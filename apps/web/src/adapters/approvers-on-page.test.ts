@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
+import { invitedSeatRightsOf, scopeOfRole } from 'vaults-core/core/seat-rights.js';
+import type * as VaultApprovers from 'vaults-core/core/vault-approvers.js';
+import { EVERY_RIGHT, type SeatRights } from 'vaults-core/core/vault-approvers.js';
 import type * as ServiceTransport from 'vaults-web-shared/service-transport.js';
 import type * as WalletAsks from 'vaults-web-shared/wallet-asks.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { invitedSeatRightsOf, scopeOfRole } from '../../../../src/core/seat-rights.js';
-import type * as VaultApprovers from '../../../../src/core/vault-approvers.js';
-import { EVERY_RIGHT, type SeatRights } from '../../../../src/core/vault-approvers.js';
 import type * as FilingJudge from './filing-judge.js';
 import { aViewOf } from './page-view.test-support.js';
 
@@ -28,7 +28,7 @@ const read = vi.hoisted(() => ({
   holdersFail: false,
   checkFault: false
 }));
-vi.mock('../../../../src/core/vault-approvers.js', async (real) => {
+vi.mock('vaults-core/core/vault-approvers.js', async (real) => {
   const actual = await real<typeof VaultApprovers>();
   return {
     ...actual,

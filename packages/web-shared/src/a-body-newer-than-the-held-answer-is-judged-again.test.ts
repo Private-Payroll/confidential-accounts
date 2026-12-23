@@ -6,17 +6,17 @@
  * refuses, and a view reads held again only once, so a service changing records cannot keep a step reading.
  */
 import { describe, it, expect } from 'vitest';
-import { newSigningKeypair, newWrappingKeypair, type Hex } from '../../../src/core/crypto.js';
-import { sealPool } from '../../../src/midnight/vault-pool.js';
+import { newSigningKeypair, newWrappingKeypair, type Hex } from 'vaults-core/core/crypto.js';
+import { sealPool } from 'vaults-core/midnight/vault-pool.js';
 import {
   FilingNotBelieved,
   HttpCompanyRecordStore,
   HttpSealedPoolStore,
   type FilingJudge
 } from './http-sealed-pool-store.js';
-import { signCompanyFiling, toCompanyWire } from '../../../src/midnight/sealed-record-wire.js';
-import { storeReachOver } from '../../../src/testing/writes-over-a-send.js';
-import { readRoutesOverSend } from '../../../src/testing/service-routes-in-memory.js';
+import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { storeReachOver } from './testing/writes-over-a-send.js';
+import { readRoutesOverSend } from './testing/service-routes-in-memory.js';
 
 const ACC = 'acc_held_behind';
 const ADA = newSigningKeypair();

@@ -1,8 +1,8 @@
 /** Proposals and runs on the real database: the signed filing kept as the record, the service's fields beside it. */
+import type { SealedAccount, SealedProposal, SealedRun } from 'vaults-core/core/types.js';
+import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it } from 'vitest';
 
-import type { SealedAccount, SealedProposal, SealedRun } from '../../core/types.js';
-import { companyLabelFrom } from '../../testing/branded-ids.js';
 import { freshDatabase } from '../../testing/fresh-store.js';
 import { aCompanyMade } from '../../testing/scopes-through-their-checks.js';
 import { PostgresStore, VersionMoved, versionOf } from '../postgres-store.js';

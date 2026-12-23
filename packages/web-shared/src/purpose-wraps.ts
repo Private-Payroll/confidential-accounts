@@ -11,11 +11,11 @@
  *   - the key epoch a believed taking-away was filed at (`revokedAtHere`), which pauses sealing until the key changes.
  * Signing and filing a change is `grants-filed-here.ts`'s, which only a wallet runs.
  */
-import type { Hex } from '../../../src/core/crypto.js';
-import { unwrapKey } from '../../../src/core/crypto.js';
-import type { PurposeKeys, Purpose } from '../../../src/core/sealed-records.js';
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import { fromHex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { unwrapKey } from 'vaults-core/core/crypto.js';
+import type { PurposeKeys, Purpose } from 'vaults-core/core/sealed-records.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { fromHex } from 'vaults-core/core/crypto.js';
 import {
   GRANTS_RECORD,
   grantsInForceOf,
@@ -26,17 +26,17 @@ import {
   type GrantsInForce,
   type GrantsQuorum,
   type GrantsVersion
-} from '../../../src/midnight/grants-record.js';
-import { companyRecordEntry } from '../../../src/midnight/record-manifest.js';
+} from 'vaults-core/midnight/grants-record.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
 import {
   fromCompanyWire,
   verifiedCompanyFiler,
   type SealedCompanyRecord
-} from '../../../src/midnight/sealed-record-wire.js';
-import { companyRecordKey } from '../../../src/midnight/seat-directory.js';
-import type { PoolSigner } from '../../../src/midnight/vault-pool.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordKey } from 'vaults-core/midnight/seat-directory.js';
+import type { PoolSigner } from 'vaults-core/midnight/vault-pool.js';
 import { judgeIn, kindAsked, type DirectoryHere, type DirectoryRead } from './vault-page-doors.js';
-import { barReadable } from '../../../src/midnight/seat-quorum.js';
+import { barReadable } from 'vaults-core/midnight/seat-quorum.js';
 import { countAsAnchoredFor, versionsWithheldIn } from './signed-record-here.js';
 import type { CompanyRecordAsked } from './records-source.js';
 

@@ -1,26 +1,27 @@
-import { deviceVaultHoldings } from '../../../../packages/web-shared/src/device-vault-holdings.js';
-import { type GovernedCallDoors } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
-import { HttpCompanyRecordStore, readsJoinedIn } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
+import { fromHex, type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { newProposalId } from 'vaults-core/core/proposal-filing.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
+import { deviceVaultHoldings } from 'vaults-web-shared/device-vault-holdings.js';
+import { type GovernedCallDoors } from 'vaults-web-shared/governed-call-on-device.js';
+import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
+import { HttpCompanyRecordStore, readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
 import {
   browserChargesInFlight,
   browserInFlightRecords,
   browserPaymentsInFlight
-} from '../../../../packages/web-shared/src/in-flight-in-this-browser.js';
-import type { InFlightOpener } from '../../../../packages/web-shared/src/in-flight-on-this-device.js';
-import { type OneOffRaiseDoors } from '../../../../packages/web-shared/src/one-off-raised-here.js';
-import { signerMaterialOf } from '../../../../packages/web-shared/src/private-state.js';
-import { type ChargeDoors } from '../../../../packages/web-shared/src/run-charged-here.js';
-import type { CompanyRecordsHere } from '../../../../packages/web-shared/src/run-rebuilt-here.js';
-import { coinsKeptOnThisDevice } from '../../../../packages/web-shared/src/vault-coins-kept-here.js';
-import { seatHereIn, vaultNotesHere } from '../../../../packages/web-shared/src/vault-notes-here.js';
-import { deviceRecordsFor, deviceSignerFrom, readersIn } from '../../../../packages/web-shared/src/vault-page-doors.js';
-import { type PayoutDoors, wireOf } from '../../../../packages/web-shared/src/vault-payment-in-flight.js';
-import { vaultServiceThrough } from '../../../../packages/web-shared/src/vault-service-through-the-view.js';
-import { fromHex, type Hex, signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import { newProposalId } from '../../../../src/core/proposal-filing.js';
-import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
-import { SealedNotePool } from '../../../../src/midnight/vault-pool.js';
+} from 'vaults-web-shared/in-flight-in-this-browser.js';
+import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
+import { type OneOffRaiseDoors } from 'vaults-web-shared/one-off-raised-here.js';
+import { signerMaterialOf } from 'vaults-web-shared/private-state.js';
+import { type ChargeDoors } from 'vaults-web-shared/run-charged-here.js';
+import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
+import { coinsKeptOnThisDevice } from 'vaults-web-shared/vault-coins-kept-here.js';
+import { seatHereIn, vaultNotesHere } from 'vaults-web-shared/vault-notes-here.js';
+import { deviceRecordsFor, deviceSignerFrom, readersIn } from 'vaults-web-shared/vault-page-doors.js';
+import { type PayoutDoors, wireOf } from 'vaults-web-shared/vault-payment-in-flight.js';
+import { vaultServiceThrough } from 'vaults-web-shared/vault-service-through-the-view.js';
+
 import { type CompanyReach, enteredFor } from './company-reach.js';
 import { type CompanyRecordsInTheWallet, type PureCircuits } from './company-records-in-the-wallet.js';
 import { type StepContext, StepRefused } from './definition.js';

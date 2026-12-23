@@ -1,8 +1,9 @@
 /** A company's vault secrets changed from this wallet after a removal: a press raises, the upkeep only finishes; the
  * page is told how many vaults ended in each state, never which. */
-import type { RotationDoors } from '../../../../packages/web-shared/src/company-key-here.js';
-import { vaultSecretsRotatedHere } from '../../../../packages/web-shared/src/vault-secret-rotated-here.js';
-import type { Hex } from '../../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { RotationDoors } from 'vaults-web-shared/company-key-here.js';
+import { vaultSecretsRotatedHere } from 'vaults-web-shared/vault-secret-rotated-here.js';
+
 import type { CompanyReach } from './company-reach.js';
 import type { StepContext } from './definition.js';
 import { retiredVaultsKeptHere } from './retired-vaults-here.js';

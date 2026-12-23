@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
-import type { AssetId } from '../core/assets.js';
-import { networkRecord } from '../core/networks.js';
+import type { AssetId } from 'vaults-core/core/assets.js';
+import { networkRecord } from 'vaults-core/core/networks.js';
 
 /**
  * **THE TEST NETWORK A TEST PAYS ON WHEN IT NEEDS A MINTED COLOUR.** The build is
@@ -36,13 +36,13 @@ export async function aBuildForTheTestNetwork(
  * only the compiled network changed. Call `afterABuildForANetwork` when the
  * test is done so no other test sees the substitute.
  */
-export async function assetsBuiltFor(network: string): Promise<typeof import('../core/assets.js')> {
+export async function assetsBuiltFor(network: string): Promise<typeof import('vaults-core/core/assets.js')> {
   vi.resetModules();
   vi.doMock('midnight-identity/network', async (original) => ({
     ...(await original<typeof import('midnight-identity/network')>()),
     NETWORK: network,
   }));
-  return import('../core/assets.js');
+  return import('vaults-core/core/assets.js');
 }
 
 /** Puts the compiled network back and forgets every module loaded for a substitute one. */

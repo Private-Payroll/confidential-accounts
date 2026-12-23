@@ -3,10 +3,15 @@
  * the public treasury, and the attempt journalled before the call.
  */
 import { NETWORK } from 'midnight-identity/network';
+import { toHex } from 'vaults-core/core/crypto.js';
+import {
+  VaultCannotAfford,
+  VaultChainUnreadable,
+  VaultPoolDisagreesWithChain
+} from 'vaults-core/midnight/vault-refusals.js';
+import { unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
 import { describe, expect, it } from 'vitest';
 
-import { toHex } from '../core/crypto.js';
-import { unshieldedPayeeFor } from '../testing/payees.js';
 import {
   BY,
   EVENTS,
@@ -21,7 +26,6 @@ import {
   SEEDED_TX,
   VAULT
 } from './a-vault-ledger-on-a-fake-chain.test-support.js';
-import { VaultCannotAfford, VaultChainUnreadable, VaultPoolDisagreesWithChain } from './vault-refusals.js';
 
 /** `failed` as the refusal it must be; throws, naming what it was instead, when it is not one. */
 const refusalOf = (failed: unknown): VaultCannotAfford => {

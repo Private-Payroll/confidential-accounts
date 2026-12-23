@@ -1,5 +1,5 @@
-import type { Hex } from '../core/crypto.js';
-import { bodyField, bodyString } from './answer-body.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
 
 /** The anchor call a test's worker builds (`anchorSentInATest`), as a test chain moves on with it. */
 export interface AnchorCallSent {

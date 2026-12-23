@@ -8,14 +8,16 @@ import { join } from 'node:path';
 import { StaticProofServerContainer } from '@midnightntwrk/testkit-js';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { Sql } from 'postgres';
+import { FEE_CEILING_SETTING, feeCeilingFrom } from 'vaults-core/midnight/fee-ceiling.js';
+import { isNetworkName } from 'vaults-core/midnight/network.js';
+import { publicDataProviderAt } from 'vaults-core/midnight/providers.js';
+import { fileFeeSink } from 'vaults-core/midnight/sponsored-fees.js';
 
-import { AccountService } from '../src/core/account.js';
+import { AccountService } from '../src/core/account-service.js';
 import { PostgresStore } from '../src/db/postgres-store.js';
 import { contractOf } from '../src/db/system-views.js';
-import { feeCeilingFrom } from '../src/midnight/fee-ceiling.js';
-import { ENDPOINTS, isNetworkName, theNetwork } from '../src/midnight/network.js';
-import { publicDataProviderAt } from '../src/midnight/providers.js';
-import { fileFeeSink } from '../src/midnight/sponsored-fees.js';
+import { ENDPOINTS, theNetwork } from '../src/network-setting.js';
+import { settingsFrom } from '../src/settings.js';
 import { ContractBook } from '../src/wiring/account-contract.js';
 import { localDatabaseDir, storeDir } from '../src/wiring/deployment.js';
 import { startProduct } from '../src/wiring/product.js';
@@ -32,7 +34,7 @@ import {
 import { standDownWhenMissing, thisRun, whatIsMissing } from './end-to-end-waits.js';
 import { fundedPartiesOver, paidFeeFrom } from './funded-wallets.js';
 import { withTheLocalDatabase } from './local-database.js';
-import { startEnvironment, testEnvironmentFor } from './test-environment.js';
+import { proofServerAnswers, QUIET_LOGGER, startEnvironment, testEnvironmentFor } from './test-environment.js';
 import { bringUpWallet } from './wallet-bringup.js';
 
 /* Without the network named and the fee payer's funded seed on this machine, nothing below runs. */
@@ -53,12 +55,12 @@ standDownWhenMissing(
 const ROOT = join(import.meta.dirname, '..');
 const NETWORK = theNetwork();
 const STATE_DIR = storeDir(ROOT, NETWORK);
-const PROVER_PORT = Number(process.env.MIDNIGHT_PROVER_PORT ?? 6301);
+const PROVER_PORT = settingsFrom().MIDNIGHT_PROVER_PORT;
 const SPONSOR_SEED_FILE = join(STATE_DIR, 'wallet.seed');
 const COMPANY_SEED_FILE = join(STATE_DIR, `${NETWORK}-company.seed`);
 const ARTIFACTS = join(ROOT, 'contracts', 'managed');
 const FEE_RECORD = join(STATE_DIR, 'sponsored-fees.jsonl');
-/* The store RUN-WEB serves from, so the company made here is the one the application opens. */
+/* The store the product serves from, so the company made here is the one the application opens. */
 const DATABASE_DIR = localDatabaseDir(NETWORK);
 
 const COMPANY_NAME = process.env.COMPANY_NAME ?? 'The First Company';
@@ -76,25 +78,13 @@ const line = (s = '') => console.log(s);
 const step = (n: number, of: number, what: string) => line(`\n  [${n}/${of}] ${what}`);
 const good = (s: string) => line(`      ${s}`);
 
-/** Reaches the proof server and says whether it answered. Nothing is proved. */
-async function proofServerAnswers(port: number): Promise<boolean> {
-  try {
-    const r = await fetch(`http://127.0.0.1:${port}/health`, {
-      signal: AbortSignal.timeout(4000)
-    });
-    return r.ok;
-  } catch {
-    return false;
-  }
-}
-
 async function main() {
   line('  ------------------------------------------------------------');
   line(`  Creating a company on ${NETWORK}, through the product`);
   line('  ------------------------------------------------------------');
 
   const ceiling = await checkWhatThisMachineHas();
-  /* Opened as RUN-WEB opens it, before any wallet: refused while another holder has the folder or its store is another network's. */
+  /* Opened as the product opens it, before any wallet: refused while another holder has the folder or its store is another network's. */
   const done = await withTheLocalDatabase(NETWORK, 'CREATE-COMPANY', good, async (sql) => {
     const store = await PostgresStore.open(sql);
     refuseAnUnseatableCompany();
@@ -122,7 +112,7 @@ async function checkWhatThisMachineHas() {
   const incomplete = refuseIncompleteSetup(present);
   if (incomplete) throw new Error(incomplete);
   /* Read before any wallet is brought up, so a missing ceiling stops this here. */
-  const ceiling = feeCeilingFrom(process.env);
+  const ceiling = feeCeilingFrom(settingsFrom()[FEE_CEILING_SETTING]);
   good('the authority is recorded, the contract is compiled, the prover answers,');
   good('and both wallets have a seed on this machine');
   return ceiling;
@@ -142,34 +132,35 @@ function refuseAnUnseatableCompany(): void {
 async function bringUpTheWallets() {
   step(2, 6, 'Bringing up the two wallets');
 
-  const logger = {
-    info: () => undefined,
-    warn: () => undefined,
-    error: () => undefined,
-    debug: () => undefined,
-    trace: () => undefined,
-    fatal: () => undefined,
-    silent: () => undefined,
-    level: 'silent',
-    child() {
-      return this;
-    }
-  };
-  const { env, how } = testEnvironmentFor(NETWORK, logger);
+  const { env, how } = testEnvironmentFor(NETWORK, QUIET_LOGGER);
   good(how);
   const cfg = await startEnvironment(env, new StaticProofServerContainer(PROVER_PORT), (s) => good(s));
 
-  const payerLive = await bringUpWallet(logger, cfg, readFileSync(SPONSOR_SEED_FILE, 'utf8').trim(), NETWORK, ROOT, {
-    withDust: true,
-    requireDust: true,
-    onNote: (m) => good(m)
-  });
+  const payerLive = await bringUpWallet(
+    QUIET_LOGGER,
+    cfg,
+    readFileSync(SPONSOR_SEED_FILE, 'utf8').trim(),
+    NETWORK,
+    ROOT,
+    {
+      withDust: true,
+      requireDust: true,
+      onNote: (m) => good(m)
+    }
+  );
   good(`the wallet that pays holds ${payerLive.night()} NIGHT and ${payerLive.dust()} DUST`);
 
-  const companyLive = await bringUpWallet(logger, cfg, readFileSync(COMPANY_SEED_FILE, 'utf8').trim(), NETWORK, ROOT, {
-    withDust: false,
-    onNote: (m) => good(m)
-  });
+  const companyLive = await bringUpWallet(
+    QUIET_LOGGER,
+    cfg,
+    readFileSync(COMPANY_SEED_FILE, 'utf8').trim(),
+    NETWORK,
+    ROOT,
+    {
+      withDust: false,
+      onNote: (m) => good(m)
+    }
+  );
   good("the company's own wallet is up, and it holds nothing, which is the point");
   return { env, cfg, payerLive, companyLive };
 }
@@ -212,7 +203,7 @@ async function assembleTheDeployment(
 
   const book = new ContractBook((company) => contractOf(sql, company), 'chain');
 
-  const capability = await deploymentWriteCapability(ROOT, process.env, { customer, sponsor });
+  const capability = await deploymentWriteCapability(ROOT, settingsFrom(), { customer, sponsor });
   if (!capability) {
     throw new Error(
       'the two wallets are up and no capability came back, which cannot happen unless the ' +
@@ -231,7 +222,7 @@ function startTheProduct(
 ) {
   step(4, 6, 'Starting the product with them');
 
-  const startup = startProduct(book, ROOT, process.env, capability);
+  const startup = startProduct(book, ROOT, settingsFrom(), capability);
   if (startup.started !== true) throw new Error(startup.refusal);
   const ledger = startup.wiring.createLedger();
   good(ledger.describe());

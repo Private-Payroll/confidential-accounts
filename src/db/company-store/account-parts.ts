@@ -1,8 +1,8 @@
 /** The account, kept as six parts by who writes them, and read back whole. */
 import type { TransactionSql } from 'postgres';
+import type { SealedAccount } from 'vaults-core/core/types.js';
 import { z } from 'zod';
 
-import type { SealedAccount } from '../../core/types.js';
 import type { CompanyScope, CompanyWrite, PersonScope } from '../company-store.js';
 import { labelTaken } from './row-taken.js';
 import { bodyOf, claimFor, writeVersioned } from './versioned.js';

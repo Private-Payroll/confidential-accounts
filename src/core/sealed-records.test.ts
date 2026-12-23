@@ -13,8 +13,8 @@ import { describe, it, expect } from 'vitest';
 import {
   purposeKey, sealRecord, openRecord, reseal, keyFingerprint,
   type SealedRecord,
-} from './sealed-records.js';
-import { newSymmetricKey } from './crypto.js';
+} from 'vaults-core/core/sealed-records.js';
+import { newSymmetricKey } from 'vaults-core/core/crypto.js';
 import { redactHex } from '../testing/redact.js';
 
 const ACCOUNT = 'acc_1';

@@ -3,12 +3,12 @@
  * is checked is how often each is asked for one view, and that each opening is a view of its own.
  */
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
+import { bodyField, bodyList } from 'vaults-core/testing/answer-body.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { aWorkerAnswering } from '../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { bodyField, bodyList } from '../../../src/testing/answer-body.js';
-import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
 import type * as serviceTransportModule from './service-transport.js';
+import { aWorkerAnswering } from './testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import type * as walletAsksModule from './wallet-asks.js';
 
 const t = vi.hoisted(() => {

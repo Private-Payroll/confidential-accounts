@@ -5,29 +5,26 @@
 import { createHash } from 'node:crypto';
 
 import { seatBarOf } from 'midnight-identity/profile/records-key';
-import { describe, expect, it, vi } from 'vitest';
-
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { assetIdHex } from '../../../src/core/assets.js';
-import { canonical, newSigningKeypair, newWrappingKeypair, seal } from '../../../src/core/crypto.js';
-import { signedFoundingState } from '../../../src/core/founding-state.js';
-import type { Role } from '../../../src/core/roles.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import { type ApproverRoster, approverRosterFrom, EVERY_RIGHT } from '../../../src/core/vault-approvers.js';
-import { companyRecordEntry, recordKeyOf } from '../../../src/midnight/record-manifest.js';
-import { type SealedCompanyRecord, signCompanyFiling } from '../../../src/midnight/sealed-record-wire.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import { assetIdHex } from 'vaults-core/core/assets.js';
+import { canonical, newSigningKeypair, newWrappingKeypair, seal } from 'vaults-core/core/crypto.js';
+import { signedFoundingState } from 'vaults-core/core/founding-state.js';
+import type { Role } from 'vaults-core/core/roles.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { type ApproverRoster, approverRosterFrom, EVERY_RIGHT } from 'vaults-core/core/vault-approvers.js';
+import { companyRecordEntry, recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
+import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
 import {
   companyRecordKey,
   type Directory,
   type DirectorySeat,
   FILING_REFUSAL
-} from '../../../src/midnight/seat-directory.js';
-import { openSpendingPolicy, sealSpendingPolicy } from '../../../src/midnight/spending-policy-record.js';
-import { serviceServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
-import { TEST_TOKEN } from '../../../src/testing/assets.js';
-import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
-import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
-import { heldFiledBy } from '../../../src/testing/record-tree-double.js';
+} from 'vaults-core/midnight/seat-directory.js';
+import { openSpendingPolicy, sealSpendingPolicy } from 'vaults-core/midnight/spending-policy-record.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { describe, expect, it, vi } from 'vitest';
+
 import { boundaryAt } from './boundary-at-the-raise.js';
 import * as companyChange from './company-change-on-device.js';
 import type { OpenedRound } from './governed-call-builder.js';
@@ -46,6 +43,9 @@ import {
   setSpendingPolicyOnDevice
 } from './spending-policy-here.js';
 import { bandsInForceHere, spendingPolicyHere } from './spending-policy-read-here.js';
+import { serviceServing } from './testing/a-device-reads-only-what-a-test-serves.js';
+import { noOneOffsHere } from './testing/no-one-offs.js';
+import { heldFiledBy } from './testing/record-tree-double.js';
 import { type DirectoryBelieved, kindAsked } from './vault-page-doors.js';
 const onDevice = { ...seatsLeaving, ...companyChange };
 

@@ -3,13 +3,8 @@ import { connect } from 'node:net';
 
 import express from 'express';
 import type { Sql } from 'postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-
-import { StoredLabelUnreadable } from '../core/company-address.js';
-import { type Hex, newSymmetricKey, sign, signingPublicKeyOf } from '../core/crypto.js';
-import type { ReaderRole } from '../core/roles.js';
-import { partVersionsOf, PostgresStore } from '../db/postgres-store.js';
-import type { CompanyWriteScopeOf } from '../db/scopes.js';
+import { type Hex, newSymmetricKey, sign, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import type { ReaderRole } from 'vaults-core/core/roles.js';
 import {
   entriesDigestOf,
   entriesInOrder,
@@ -18,8 +13,13 @@ import {
   kindsAReaderFetches,
   readersMessage,
   readersNamedIn
-} from '../midnight/grants-record.js';
-import type { DirectorySeat } from '../midnight/seat-directory.js';
+} from 'vaults-core/midnight/grants-record.js';
+import type { DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+import { StoredLabelUnreadable } from '../core/company-address.js';
+import { partVersionsOf, PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { freshDatabase } from '../testing/fresh-store.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';

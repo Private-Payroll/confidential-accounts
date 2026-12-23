@@ -1,7 +1,7 @@
 /** Scopes for tests, made by the real checks over rows seeded here: a company made, a person made or signed in. */
 import type { Sql } from 'postgres';
+import type { SealedAccount } from 'vaults-core/core/types.js';
 
-import type { SealedAccount } from '../core/types.js';
 import type { Membership } from '../db/company-store/account-parts.js';
 import { PostgresSessionStore } from '../db/postgres-sessions.js';
 import { PostgresStore } from '../db/postgres-store.js';

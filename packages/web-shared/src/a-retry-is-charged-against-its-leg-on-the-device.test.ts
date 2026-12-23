@@ -1,26 +1,24 @@
 /** A run is charged on the device as its proposal was raised: on its own, or as a retry against its leg's earlier take. */
 import { ContractState } from '@midnight-ntwrk/compact-runtime';
 import * as Ledger from '@midnightntwrk/ledger-v9';
-import { beforeEach, describe, expect, it } from 'vitest';
-
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { assetIdHex } from '../../../src/core/assets.js';
-import { fromHex, toHex } from '../../../src/core/crypto.js';
-import { sumTreeOfLeaves } from '../../../src/midnight/payout-tree.js';
-import { policyOpeningFromWire } from '../../../src/midnight/spending-policy-record.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import { assetIdHex } from 'vaults-core/core/assets.js';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { NO_KEY_FILES } from 'vaults-core/midnight/no-key-files.test-support.js';
+import { sumTreeOfLeaves } from 'vaults-core/midnight/payout-tree.js';
+import { policyOpeningFromWire } from 'vaults-core/midnight/spending-policy-record.js';
 import {
   aCallBuilder,
   type CallHanded,
   fieldHandedIn
-} from '../../../src/testing/a-call-builder-that-builds-nothing.js';
-import {
-  anAccountLedger,
-  payKeyEpochsOf
-} from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
-import { TEST_TOKEN } from '../../../src/testing/assets.js';
-import { TEST_SETTINGS } from '../../../src/testing/served-state.js';
+} from 'vaults-core/testing/a-call-builder-that-builds-nothing.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { TEST_SETTINGS } from 'vaults-core/testing/served-state.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
 import type { GovernedCallDeps } from './governed-call-builder.js';
 import { buildClearRun, type RunToChargeOnTheWire, type RunTreeOnTheWire } from './run-charge-builder.js';
+import { anAccountLedger, payKeyEpochsOf } from './testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 
 const P = pureCircuits;
 const ASSET = assetIdHex(TEST_TOKEN).toLowerCase();
@@ -93,7 +91,7 @@ const deps = (): GovernedCallDeps => ({
   contracts: aCallBuilder(handed),
   network: TEST_SETTINGS.networkId,
   accountCompiled: 'COMPILED',
-  accountZkConfig: 'ZK',
+  accountZkConfig: NO_KEY_FILES,
   accountPure: P,
   prove: async () => ({ serialize: () => new Uint8Array([1]) }),
   random: (n: number) => new Uint8Array(n)

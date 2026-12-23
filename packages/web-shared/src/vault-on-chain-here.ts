@@ -3,14 +3,12 @@
  * WebAssembly) from the indexer the person's own wallet names, and refused by name where the wallet names none.
  */
 import { sha256 } from '@noble/hashes/sha2.js';
-
-import type { Hex } from '../../../src/core/crypto.js';
-import { decodedState } from '../../../src/midnight/decoded-state.js';
-import {
-  HISTORIES_AT_ONCE,
-  indexerVaultHistories,
-  type VaultHistories
-} from '../../../src/midnight/indexer-queries.js';
+import { toBase64 } from 'vaults-core/core/base64-bytes.js';
+import { type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { type AccountPresence, accountPresenceAt as presenceAt } from 'vaults-core/midnight/account-presence.js';
+import { decodedState } from 'vaults-core/midnight/decoded-state.js';
+import { askIndexer } from 'vaults-core/midnight/indexer-asked.js';
+import { HISTORIES_AT_ONCE, indexerVaultHistories, type VaultHistories } from 'vaults-core/midnight/indexer-queries.js';
 import {
   type EventOnTheWire,
   eventOnTheWire,
@@ -20,13 +18,7 @@ import {
   type ServedEvent,
   transactionThatCreatedOutput,
   type VaultTransactions
-} from '../../../src/midnight/note-index.js';
-import { publicHoldingsOf } from '../../../src/midnight/public-balance.js';
-import { accountCircuitsIn, circuitsNotThisBuilds, startingLedgerFrom } from '../../../src/midnight/vault-circuits.js';
-import { assertVaultLedgerIsThisBuilds } from '../../../src/midnight/vault-ledger-shape.js';
-import { outputsMadeFor, vaultOutputHistoryFrom } from '../../../src/midnight/vault-output-history.js';
-import { toBase64 } from './base64-bytes.js';
-import { inParts } from './company-view-batch.js';
+} from 'vaults-core/midnight/note-index.js';
 import {
   type AccountAtOneBlock,
   accountAtOneBlockOver,
@@ -37,7 +29,13 @@ import {
   payoutChainOf,
   type PayoutChainOnTheWire,
   type VaultAtOneBlock
-} from './one-block-read.js';
+} from 'vaults-core/midnight/one-block-read.js';
+import { publicHoldingsOf } from 'vaults-core/midnight/public-balance.js';
+import { accountCircuitsIn, circuitsNotThisBuilds, startingLedgerFrom } from 'vaults-core/midnight/vault-circuits.js';
+import { assertVaultLedgerIsThisBuilds } from 'vaults-core/midnight/vault-ledger-shape.js';
+import { outputsMadeFor, vaultOutputHistoryFrom } from 'vaults-core/midnight/vault-output-history.js';
+
+import { inParts } from './company-view-batch.js';
 import { type IndexerEndpoints, publicDataProviderFor, refuseEndpointsThatCannotWork } from './public-data.js';
 import { boundedRead } from './read-bound.js';
 import type { VaultOnChainOnTheWire } from './vault-worker-client.js';
@@ -71,52 +69,13 @@ export interface VaultChainSource {
   accountPresence?(account: string): Promise<AccountPresence>;
 }
 
-const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
-
-/** What one read of the indexer says of an address: held or not, and the newest block's height and time (ms) as it names them. */
-interface AccountPresence {
-  readonly held: boolean;
-  readonly blockHeight: number;
-  readonly blockTime: number;
-}
-
-/**
- * Whether the indexer holds a contract at an address, with the chain's own time: `held: false` is only a clean answer
- * with a block and a null contract; a refusal, an error, a missing block or another shape throws.
- */
-export async function accountPresenceAt(
+/** Whether the indexer holds a contract at an address, as `presenceAt` reads it, under this device's one bound on a read. */
+export const accountPresenceAt = (
   indexerUri: string,
   account: string,
-  fetcher: typeof fetch = fetch
-): Promise<AccountPresence> {
-  const { response, body } = await boundedRead('The network indexer', async (signal) => {
-    const answered = await fetcher(indexerUri, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        query: 'query ($a: HexEncoded!) { block { height timestamp } contractAction(address: $a) { __typename } }',
-        variables: { a: account }
-      }),
-      signal
-    });
-    if (!answered.ok) return { response: answered, body: null };
-    const parsed: {
-      errors?: unknown;
-      data?: { block?: { height?: unknown; timestamp?: unknown } | null; contractAction?: unknown };
-    } = await answered.json();
-    return { response: answered, body: parsed };
-  });
-  if (!response.ok || body === null) throw new Error(`the indexer answered ${response.status}.`);
-  if (body.errors !== undefined) throw new Error('the indexer refused the read.');
-  const block = body.data?.block;
-  const height = block?.height;
-  const time = block?.timestamp;
-  if (!isSafeInteger(height) || !isSafeInteger(time) || time <= 0)
-    throw new Error('the indexer named no newest block.');
-  if (body.data === undefined || !('contractAction' in body.data))
-    throw new Error('the indexer did not answer for the address.');
-  return { held: body.data.contractAction !== null, blockHeight: height, blockTime: time };
-}
+  fetcher?: typeof fetch
+): Promise<AccountPresence> =>
+  boundedRead('The network indexer', (signal) => presenceAt(indexerUri, account, signal, fetcher));
 
 /** The chain as the indexer the wallet names serves it. */
 export const vaultChainSourceAt = (indexer: IndexerEndpoints): VaultChainSource => {
@@ -125,7 +84,7 @@ export const vaultChainSourceAt = (indexer: IndexerEndpoints): VaultChainSource 
   return {
     /* Decoded here with the contract runtime, so a refusal can read the state's authority and circuits. */
     contractState: async (address) =>
-      (await import('../../../src/midnight/contract-state-at.js')).contractStateAt(await reader, address),
+      (await import('vaults-core/midnight/contract-state-at.js')).contractStateAt(await reader, address),
     contractStates: (addresses) => contractStatesAt(indexer.indexerUri, addresses),
     deployState: async (address) => {
       const read = await (await reader).queryDeployContractState(address);
@@ -147,8 +106,6 @@ const messageOf = (e: unknown): string => {
   const message: unknown = typeof e === 'object' && e !== null && 'message' in e ? e.message : undefined;
   return typeof message === 'string' ? message : String(e);
 };
-
-const hexOf = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 
 /**
  * Reads one vault: `onChain: false` where the indexer holds no state, a refusal where a history cannot be read in full.
@@ -239,9 +196,9 @@ async function vaultReadFrom(
     /* Notes read off a ledger of another shape are about whatever field sits in that place: not handed on at all. */
     ...(notesFromThisBuild
       ? {
-          notes: [...ledger.notes].map(hexOf),
-          nonceCommitment: hexOf(ledger.nonceCommitment),
-          splitJournal: [...ledger.splitJournal].map(([spent, masked]) => [hexOf(spent), hexOf(masked)] as const)
+          notes: [...ledger.notes].map(toHex),
+          nonceCommitment: toHex(ledger.nonceCommitment),
+          splitJournal: [...ledger.splitJournal].map(([spent, masked]) => [toHex(spent), toHex(masked)] as const)
         }
       : {}),
     notesFromThisBuild,
@@ -381,23 +338,15 @@ async function statesInOneRequest(
     `query (${addresses.map((_, i) => `$a${i}: HexEncoded!`).join(', ')}) { block { protocolVersion ledgerParameters } ` +
     `${addresses.map((_, i) => `c${i}: contract(address: $a${i}) { state }`).join(' ')} }`;
   const variables = Object.fromEntries(addresses.map((a, i) => [`a${i}`, a]));
-  const { response, body } = await boundedRead('The network indexer', async (signal) => {
-    const answered = await fetcher(indexerUri, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ query, variables }),
-      signal
-    });
-    if (!answered.ok) return { response: answered, body: null };
-    const parsed: {
-      errors?: unknown;
-      data?: ({ block?: IndexerBlock | null } & Record<`c${number}`, { state?: unknown } | null>) | null;
-    } = await answered.json();
-    return { response: answered, body: parsed };
-  });
-  if (!response.ok || body === null) throw new Error(`the indexer answered ${response.status}.`);
-  if (body.errors !== undefined) throw new Error('the indexer refused the read.');
-  const data = body.data;
+  const data = await boundedRead('The network indexer', (signal) =>
+    askIndexer<{ block?: IndexerBlock | null } & Record<`c${number}`, { state?: unknown } | null>>(
+      indexerUri,
+      query,
+      variables,
+      signal,
+      fetcher
+    )
+  );
   if (typeof data !== 'object' || data === null) throw new Error(LEFT_OUT);
   const answers = addresses.map((_, i) => {
     const c = Object.hasOwn(data, `c${i}`) ? data[`c${i}`] : undefined;

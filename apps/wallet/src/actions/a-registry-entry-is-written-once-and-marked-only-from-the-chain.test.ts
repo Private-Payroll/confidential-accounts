@@ -3,8 +3,8 @@ import { base64 } from '@scure/base';
 import { identityFromSecret } from 'midnight-identity/keys/derivation';
 import { companyLabelOf } from 'midnight-identity/profile/company-label';
 import { openEntry, sealEntry, tagAt } from 'midnight-identity/profile/private-registry';
-import type { ChainCall, HandOver } from '../../../../packages/web-shared/src/hand-over.js';
-import type { Keyring, RegistryMark } from '../../../../packages/web-shared/src/keyring-blob.js';
+import type { ChainCall, HandOver } from 'vaults-web-shared/hand-over.js';
+import type { Keyring, RegistryMark } from 'vaults-web-shared/keyring-blob.js';
 import type { AccountBuilding } from '../chain/account-builder-client.js';
 import {
   registryEntryOwed,

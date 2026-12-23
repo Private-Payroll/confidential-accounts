@@ -9,168 +9,238 @@
   ],
   "exports": {
     ".": {
+      "midnight-accounts-source": "./src/index.ts",
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
     },
     "./browser": {
+      "midnight-accounts-source": "./src/browser/index.ts",
       "types": "./lib/browser/index.d.ts",
       "default": "./lib/browser/index.js"
     },
     "./profile/request": {
+      "midnight-accounts-source": "./src/profile/request.ts",
       "types": "./lib/profile/request.d.ts",
       "default": "./lib/profile/request.js"
     },
     "./profile/payload": {
+      "midnight-accounts-source": "./src/profile/payload.ts",
       "types": "./lib/profile/payload.d.ts",
       "default": "./lib/profile/payload.js"
     },
     "./profile/disclosure": {
+      "midnight-accounts-source": "./src/profile/disclosure.ts",
       "types": "./lib/profile/disclosure.d.ts",
       "default": "./lib/profile/disclosure.js"
     },
     "./profile/address-claim": {
+      "midnight-accounts-source": "./src/profile/address-claim.ts",
       "types": "./lib/profile/address-claim.d.ts",
       "default": "./lib/profile/address-claim.js"
     },
     "./profile/address-claim-signed": {
+      "midnight-accounts-source": "./src/profile/address-claim-signed.ts",
       "types": "./lib/profile/address-claim-signed.d.ts",
       "default": "./lib/profile/address-claim-signed.js"
     },
     "./profile/channel": {
+      "midnight-accounts-source": "./src/profile/channel.ts",
       "types": "./lib/profile/channel.d.ts",
       "default": "./lib/profile/channel.js"
     },
     "./profile/act-channel": {
+      "midnight-accounts-source": "./src/profile/act-channel.ts",
       "types": "./lib/profile/act-channel.d.ts",
       "default": "./lib/profile/act-channel.js"
     },
     "./profile/unlock": {
+      "midnight-accounts-source": "./src/profile/unlock.ts",
       "types": "./lib/profile/unlock.d.ts",
       "default": "./lib/profile/unlock.js"
     },
     "./profile/keyring-answer": {
+      "midnight-accounts-source": "./src/profile/keyring-answer.ts",
       "types": "./lib/profile/keyring-answer.d.ts",
       "default": "./lib/profile/keyring-answer.js"
     },
     "./profile/inbox": {
+      "midnight-accounts-source": "./src/profile/inbox.ts",
       "types": "./lib/profile/inbox.d.ts",
       "default": "./lib/profile/inbox.js"
     },
     "./profile/company-label": {
+      "midnight-accounts-source": "./src/profile/company-label.ts",
       "types": "./lib/profile/company-label.d.ts",
       "default": "./lib/profile/company-label.js"
     },
     "./profile/account-count": {
+      "midnight-accounts-source": "./src/profile/account-count.ts",
       "types": "./lib/profile/account-count.d.ts",
       "default": "./lib/profile/account-count.js"
     },
     "./profile/account-state": {
+      "midnight-accounts-source": "./src/profile/account-state.ts",
       "types": "./lib/profile/account-state.d.ts",
       "default": "./lib/profile/account-state.js"
     },
     "./profile/contract-authority": {
+      "midnight-accounts-source": "./src/profile/contract-authority.ts",
       "types": "./lib/profile/contract-authority.d.ts",
       "default": "./lib/profile/contract-authority.js"
     },
     "./profile/join-code": {
+      "midnight-accounts-source": "./src/profile/join-code.ts",
       "types": "./lib/profile/join-code.d.ts",
       "default": "./lib/profile/join-code.js"
     },
     "./profile/addresses-and-balances": {
+      "midnight-accounts-source": "./src/profile/addresses-and-balances.ts",
       "types": "./lib/profile/addresses-and-balances.d.ts",
       "default": "./lib/profile/addresses-and-balances.js"
     },
     "./profile/fingerprint": {
+      "midnight-accounts-source": "./src/profile/fingerprint.ts",
       "types": "./lib/profile/fingerprint.d.ts",
       "default": "./lib/profile/fingerprint.js"
     },
     "./profile/model": {
+      "midnight-accounts-source": "./src/profile/model.ts",
       "types": "./lib/profile/model.d.ts",
       "default": "./lib/profile/model.js"
     },
     "./profile/definition": {
+      "midnight-accounts-source": "./src/profile/definition.ts",
       "types": "./lib/profile/definition.d.ts",
       "default": "./lib/profile/definition.js"
     },
     "./profile/attributes": {
+      "midnight-accounts-source": "./src/profile/attributes.ts",
       "types": "./lib/profile/attributes.d.ts",
       "default": "./lib/profile/attributes.js"
     },
     "./profile/balance": {
+      "midnight-accounts-source": "./src/profile/balance.ts",
       "types": "./lib/profile/balance.d.ts",
       "default": "./lib/profile/balance.js"
     },
     "./profile/committee-key": {
+      "midnight-accounts-source": "./src/profile/committee-key.ts",
       "types": "./lib/profile/committee-key.d.ts",
       "default": "./lib/profile/committee-key.js"
     },
     "./profile/private-registry": {
+      "midnight-accounts-source": "./src/profile/private-registry.ts",
       "types": "./lib/profile/private-registry.d.ts",
       "default": "./lib/profile/private-registry.js"
     },
     "./profile/seat-keys": {
+      "midnight-accounts-source": "./src/profile/seat-keys.ts",
       "types": "./lib/profile/seat-keys.d.ts",
       "default": "./lib/profile/seat-keys.js"
     },
     "./profile/field-key": {
+      "midnight-accounts-source": "./src/profile/field-key.ts",
       "types": "./lib/profile/field-key.d.ts",
       "default": "./lib/profile/field-key.js"
     },
     "./profile/records-key": {
+      "midnight-accounts-source": "./src/profile/records-key.ts",
       "types": "./lib/profile/records-key.d.ts",
       "default": "./lib/profile/records-key.js"
     },
     "./profile/committee-sign": {
+      "midnight-accounts-source": "./src/profile/committee-sign.ts",
       "types": "./lib/profile/committee-sign.d.ts",
       "default": "./lib/profile/committee-sign.js"
     },
     "./profile/contract-keys": {
+      "midnight-accounts-source": "./src/profile/contract-keys.ts",
       "types": "./lib/profile/contract-keys.d.ts",
       "default": "./lib/profile/contract-keys.js"
     },
     "./profile/creation-sign": {
+      "midnight-accounts-source": "./src/profile/creation-sign.ts",
       "types": "./lib/profile/creation-sign.d.ts",
       "default": "./lib/profile/creation-sign.js"
     },
     "./profile/origin": {
+      "midnight-accounts-source": "./src/profile/origin.ts",
       "types": "./lib/profile/origin.d.ts",
       "default": "./lib/profile/origin.js"
     },
     "./network": {
+      "midnight-accounts-source": "./src/wallet/network.ts",
       "types": "./lib/wallet/network.d.ts",
       "default": "./lib/wallet/network.js"
     },
     "./wallet/address-shape": {
+      "midnight-accounts-source": "./src/wallet/address-shape.ts",
       "types": "./lib/wallet/address-shape.d.ts",
       "default": "./lib/wallet/address-shape.js"
     },
     "./wallet/released-versions": {
+      "midnight-accounts-source": "./src/wallet/released-versions.ts",
       "types": "./lib/wallet/released-versions.d.ts",
       "default": "./lib/wallet/released-versions.js"
+    },
+    "./devices/pairing": {
+      "midnight-accounts-source": "./src/devices/pairing.ts"
+    },
+    "./keys/derivation": {
+      "midnight-accounts-source": "./src/keys/derivation.ts"
+    },
+    "./passkey/bytes": {
+      "midnight-accounts-source": "./src/passkey/bytes.ts"
+    },
+    "./passkey/verify": {
+      "midnight-accounts-source": "./src/passkey/verify.ts"
+    },
+    "./profile/act-intents": {
+      "midnight-accounts-source": "./src/profile/act-intents.ts"
+    },
+    "./profile/act-shape": {
+      "midnight-accounts-source": "./src/profile/act-shape.ts"
+    },
+    "./profile/inbox-poll": {
+      "midnight-accounts-source": "./src/profile/inbox-poll.ts"
+    },
+    "./profile/read-keys-release": {
+      "midnight-accounts-source": "./src/profile/read-keys-release.ts"
+    },
+    "./profile/seal": {
+      "midnight-accounts-source": "./src/profile/seal.ts"
+    },
+    "./profile/store": {
+      "midnight-accounts-source": "./src/profile/store.ts"
+    },
+    "./recovery/pieces": {
+      "midnight-accounts-source": "./src/recovery/pieces.ts"
+    },
+    "./browser/assert-shim": {
+      "midnight-accounts-source": "./src/browser/assert-shim.ts"
+    },
+    "./wallet/address": {
+      "midnight-accounts-source": "./src/wallet/address.ts"
     }
   },
   "files": [
     "lib",
+    "src",
+    "!src/**/*.test.ts",
+    "!src/**/*.test.tsx",
+    "!src/test-setup.ts",
+    "!src/**/*.fixtures.ts",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "test": "tsc --noEmit -p tsconfig.json && vitest run",
-    "test:watch": "vitest",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "check": "npm test",
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node ../../scripts/build-library.mjs",
     "prepare": "npm run build",
-    "check:consumer": "node scripts/check-library-build.mjs",
-    "vendor-keys": "node scripts/vendor-keys.mjs"
+    "check:consumer": "node scripts/check-library-build.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "5.3.0",
-    "@fontsource-variable/jetbrains-mono": "5.3.0",
-    "@hugeicons/core-free-icons": "4.3.0",
-    "@hugeicons/react": "1.1.9",
     "@midnightntwrk/ledger-v9": "1.0.2",
-    "@midnightntwrk/wallet-sdk": "2.0.1",
     "@midnightntwrk/wallet-sdk-address-format": "4.0.1",
     "@midnightntwrk/wallet-sdk-hd": "4.0.0",
     "@noble/ciphers": "2.3.0",
@@ -180,46 +250,18 @@
     "@scure/base": "2.3.0",
     "@scure/bip39": "2.3.0",
     "buffer": "6.0.3",
-    "class-variance-authority": "0.7.1",
-    "clsx": "2.1.1",
-    "effect": "^3.22.1",
-    "radix-ui": "1.6.7",
-    "react": "19.2.8",
-    "react-dom": "19.2.8",
-    "shamir-secret-sharing": "0.0.4",
-    "tailwind-merge": "3.6.0"
+    "shamir-secret-sharing": "0.0.4"
   },
   "devDependencies": {
     "@midnightntwrk/testkit-js": "6.0.0",
-    "@midnightntwrk/zkir-v2": "2.2.0",
     "@scure/bip32": "2.3.0",
-    "@swc/core": "1.12.14",
-    "@tailwindcss/vite": "4.3.3",
     "@testing-library/dom": "10.4.1",
     "@testing-library/react": "16.3.2",
     "@types/node": "26.2.0",
-    "@types/qrcode": "1.5.5",
-    "@types/react": "19.2.18",
-    "@types/react-dom": "19.2.4",
-    "@vitejs/plugin-react": "6.0.5",
-    "esbuild": "0.27.2",
-    "fake-indexeddb": "6.2.5",
     "jsdom": "30.0.1",
-    "jsqr": "1.4.0",
-    "qrcode": "1.5.4",
-    "rollup": "4.62.4",
-    "rxjs": "7.8.2",
-    "tailwindcss": "4.3.3",
     "typescript": "7.0.2",
-    "vite": "8.2.1",
-    "vite-plugin-top-level-await": "1.6.0",
-    "vite-plugin-wasm": "3.6.0",
-    "vitest": "4.1.11"
-  },
-  "overrides": {
-    "@midnightntwrk/ledger-v9": "$@midnightntwrk/ledger-v9",
-    "@midnightntwrk/onchain-runtime-v4": "4.0.2",
-    "@midnightntwrk/zkir-v3": "3.2.1"
+    "vite": "8.2.6",
+    "vitest": "4.1.12"
   },
   "engines": {
     "node": ">=24.22 <25"

@@ -39,9 +39,9 @@ If we disagree that something is a defect, you will get the argument rather than
 
 ## Scope
 
-**In scope:** everything in this repository — the contracts under `contracts/src/`, the product under
-`src/`, the wallet under `apps/wallet/`, the key library under `packages/identity/`, and the checks
-under `.github/`.
+**In scope:** everything in this repository: the contracts under `contracts/src/`, the service under
+`src/`, the web application and the wallet under `apps/`, the shared code under `packages/` (the key
+library in `packages/identity/` among it), and the checks under `.github/`.
 
 **Out of scope, and said rather than implied:** the Midnight Network itself, the Compact compiler,
 the proof server, the indexer, and the SDK packages this project depends on. If you find something in
@@ -69,10 +69,10 @@ against SHA-256 pins in `apps/wallet/public/keys/manifest.json`, on every use, c
 included. **DESCRIPTION - CHECK BY READING** `apps/wallet/src/chain/key-material.ts`. A report that
 those digests do not match what a build produces is a report we want.
 
-**The contract's own proving and verifier keys are pinned by nothing.** They are built locally by
-`npm run compact` and `npm run compact:vault -- --full`, neither of which writes a digest, and the
-assertions that need them read them off disk. **That is a gap. It is written here rather than left
-to be inferred from the paragraph above it, and it is not closed today.**
+**The contracts' own proving and verifier keys are built on the machine that uses them**, by
+`npm run compact` and `npm run compact:vault -- --full`. The compiler pins each verifier key's SHA-256
+in the module it writes, and a run of the tests refuses a key on disk that differs, pinned by
+`contracts/test/keys-on-disk.test.ts`. Nothing compares them with keys anybody else built.
 
 ## A note on how claims are written here
 

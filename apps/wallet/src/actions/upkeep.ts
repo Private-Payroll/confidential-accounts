@@ -2,45 +2,35 @@
  * What a seat action also owes its company, done in this wallet from its own reads and never from a list the page keeps.
  * What it could not do is said and left for the next seat action; a transaction the service did not confirm stops it.
  */
-import { type KeyRotated } from '../../../../packages/web-shared/src/company-key-here.js';
-import { rotateTheCompanyKeyHere } from '../../../../packages/web-shared/src/company-key-sealed.js';
-import { withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { grantsWrappedAgainHere } from '../../../../packages/web-shared/src/grants-filed-here.js';
-import { readsJoinedIn } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
-import { browserInFlightRecords } from '../../../../packages/web-shared/src/in-flight-in-this-browser.js';
-import type { InFlightOpener } from '../../../../packages/web-shared/src/in-flight-on-this-device.js';
-import { withoutOwedEntry } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { sealPoliciesToNewSignersHere } from '../../../../packages/web-shared/src/policies-resealed-here.js';
-import {
-  keepRecoveryWindowHere,
-  recoveryWindowHere
-} from '../../../../packages/web-shared/src/recovery-window-here.js';
-import { publishedKeysOnce } from '../../../../packages/web-shared/src/sealing-keys-here.js';
-import { treeKeptHere } from '../../../../packages/web-shared/src/tree-kept-in-the-browser.js';
-import {
-  type CoinsKeptHere,
-  coinsKeptOnThisDevice
-} from '../../../../packages/web-shared/src/vault-coins-kept-here.js';
-import { ownEntryFiled, rosterFollowed } from '../../../../packages/web-shared/src/vault-keys-given.js';
-import {
-  type RebuildDoors,
-  seatHereIn,
-  unnamedKeptIn,
-  vaultNotesHere
-} from '../../../../packages/web-shared/src/vault-notes-here.js';
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { WIRE_RECORDS } from 'vaults-core/midnight/sealed-record-wire.js';
+import { mayFile } from 'vaults-core/midnight/seat-directory.js';
+import { type KeyRotated } from 'vaults-web-shared/company-key-here.js';
+import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
+import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+import { grantsWrappedAgainHere } from 'vaults-web-shared/grants-filed-here.js';
+import { readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { browserInFlightRecords } from 'vaults-web-shared/in-flight-in-this-browser.js';
+import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
+import { withoutOwedEntry } from 'vaults-web-shared/keyring-blob.js';
+import { sealPoliciesToNewSignersHere } from 'vaults-web-shared/policies-resealed-here.js';
+import { keepRecoveryWindowHere, recoveryWindowHere } from 'vaults-web-shared/recovery-window-here.js';
+import { publishedKeysOnce } from 'vaults-web-shared/sealing-keys-here.js';
+import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
+import { type CoinsKeptHere, coinsKeptOnThisDevice } from 'vaults-web-shared/vault-coins-kept-here.js';
+import { ownEntryFiled, rosterFollowed } from 'vaults-web-shared/vault-keys-given.js';
+import { type RebuildDoors, seatHereIn, unnamedKeptIn, vaultNotesHere } from 'vaults-web-shared/vault-notes-here.js';
 import {
   deviceRecordsFor,
   deviceSignerFrom,
   type DirectoryHere,
   type DirectoryRead,
   readersIn
-} from '../../../../packages/web-shared/src/vault-page-doors.js';
-import { VaultRecordsHeld } from '../../../../packages/web-shared/src/vault-records-filed-together.js';
-import { giveEachVaultSecretHere } from '../../../../packages/web-shared/src/vault-secret-given.js';
-import { type Hex, signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
-import { WIRE_RECORDS } from '../../../../src/midnight/sealed-record-wire.js';
-import { mayFile } from '../../../../src/midnight/seat-directory.js';
+} from 'vaults-web-shared/vault-page-doors.js';
+import { VaultRecordsHeld } from 'vaults-web-shared/vault-records-filed-together.js';
+import { giveEachVaultSecretHere } from 'vaults-web-shared/vault-secret-given.js';
+
 import { seatsWithNoRightsRead } from './approvers-here.js';
 import { type CompanyReach, enteredFor, governanceRecordsFor } from './company-reach.js';
 import { type ActionStep, type ShownLine, type StepContext, StepRefused, type Words } from './definition.js';

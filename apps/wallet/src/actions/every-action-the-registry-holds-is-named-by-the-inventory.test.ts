@@ -5,7 +5,7 @@
  * holds, and each action the registry holds is on the list, or is named here with why it reads no company.
  */
 import { describe, expect, it } from 'vitest';
-import { COMPANY_VIEW_INVENTORY } from '../../../../packages/web-shared/src/company-view-inventory.js';
+import { COMPANY_VIEW_INVENTORY } from 'vaults-web-shared/company-view-inventory.js';
 import { ACTIONS } from './registry.js';
 
 /* The registry's actions that the list does not hold, and why each reads no company. */

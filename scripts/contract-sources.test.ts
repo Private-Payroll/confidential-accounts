@@ -1,21 +1,21 @@
 /** The contract's source list, every reader of it seeing an edit made only in a module, and the version built on it.
  * Fixtures are written to a temporary folder, never into contracts/. */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-
-import { COMPACTC_REPORTS } from '../.github/checks/toolchain.mjs';
 import {
   CONTRACT_TABLE,
   contractSources,
   contractSourceText,
   moduleStateOf,
   tableRefusals
-} from './contract-sources.mjs';
+} from 'vaults-contracts/contract-sources';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { COMPACTC_REPORTS } from '../.github/checks/toolchain.mjs';
 import { codeHash, compilerPin, current, partHash, parts } from './contract-version.mjs';
 import { scanSourceFile } from './disclose-scan.js';
 
@@ -252,11 +252,12 @@ describe('the contract table refuses a row it cannot be read by', () => {
     /* RED WHEN: a malformed table loads, so each reader goes on with a row it cannot read. */
     const dir = mkdtempSync(join(tmpdir(), 'contract-table-'));
     try {
-      const own = readFileSync(fileURLToPath(new URL('./contract-sources.mjs', import.meta.url)), 'utf8');
-      writeFileSync(
-        join(dir, 'contract-sources.mjs'),
-        own.replace("builtFrom: ['registry']", "builtFrom: ['registri']")
+      copyFileSync(
+        fileURLToPath(new URL('../contracts/contract-sources.mjs', import.meta.url)),
+        join(dir, 'contract-sources.mjs')
       );
+      const malformed = { ...CONTRACT_TABLE, registry: { ...CONTRACT_TABLE.registry, builtFrom: ['registri'] } };
+      writeFileSync(join(dir, 'contract-table.json'), JSON.stringify(malformed));
       await expect(import(join(dir, 'contract-sources.mjs'))).rejects.toThrow(
         /contract table is malformed[\s\S]*registry: builtFrom/u
       );

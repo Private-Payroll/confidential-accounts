@@ -1,10 +1,10 @@
 /** One view's state: what it keeps once, when it has ended, and the reads every door goes through first. */
 import type { AccountRoleEntry } from 'midnight-identity/profile/records-key';
+import { recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
+import type { KindAsked, RecordName } from 'vaults-core/midnight/record-tree.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
 
-import { recordKeyOf } from '../../../src/midnight/record-manifest.js';
-import type { KindAsked, RecordName } from '../../../src/midnight/record-tree.js';
-import type { RecordsAsked } from '../../../src/midnight/records-held.js';
-import type { DirectoryFiling } from '../../../src/midnight/seat-directory.js';
 import { JoinedAsks } from './company-view-batch.js';
 import { countedDoors, once, type RolesRead, Tally, type ViewDoors } from './company-view-doors.js';
 import {

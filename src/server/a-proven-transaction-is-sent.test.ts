@@ -9,9 +9,9 @@ import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { addressOfVerifyingKey, mint } from 'midnight-identity/profile/disclosure';
+import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { bodyField, bodyString } from '../testing/answer-body.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 
@@ -28,9 +28,9 @@ type Mode = 'absent' | 'sends' | 'refuses' | 'fails' | 'unpaid' | 'fails-with-a-
 let mode: Mode = 'sends';
 const sent: { accountId: string; bytes: number[] }[] = [];
 
-const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('../core/ledger.js');
-const { NothingWasSent } = await import('../core/jobs.js');
-const { FeeNotPaid } = await import('../midnight/sponsor.js');
+const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
+const { NothingWasSent } = await import('vaults-core/core/jobs.js');
+const { FeeNotPaid } = await import('vaults-core/midnight/sponsor.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 
 const submitProven = async (accountId: string, bytes: Uint8Array) => {
@@ -60,7 +60,7 @@ handInWiring({
 });
 
 const { app } = await importTheServer();
-const { theNetwork } = await import('../midnight/network.js');
+const { theNetwork } = await import('../network-setting.js');
 const NETWORK = theNetwork();
 
 const identity = identityFromWords(TEST_MNEMONIC);

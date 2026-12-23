@@ -1,9 +1,9 @@
 /** The account's record of payments and this seat's pay keys, read from the chain through this wallet's own indexer. */
 import type { AccountPaymentFacts } from 'midnight-identity/profile/records-key';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { accountPayKeyLinks } from 'vaults-core/midnight/pay-key-commitment.js';
+import { payKeysFromOwnWrap } from 'vaults-core/midnight/pay-key-wraps.js';
 
-import type { Hex } from '../../../../src/core/crypto.js';
-import { accountPayKeyLinks } from '../../../../src/midnight/pay-key-commitment.js';
-import { payKeysFromOwnWrap } from '../../../../src/midnight/pay-key-wraps.js';
 import type { CompanyReach } from './company-reach.js';
 import { StepRefused } from './definition.js';
 

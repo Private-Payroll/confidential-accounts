@@ -1,19 +1,19 @@
 /** A seat request held to the invitation behind it, as an approving device checks it before it approves the leaf. */
 
-import { answerOpenedWith } from '../../../src/core/answer-opened.js';
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { canonical, type Hex } from '../../../src/core/crypto.js';
+import { answerOpenedWith } from 'vaults-core/core/answer-opened.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { canonical, type Hex } from 'vaults-core/core/crypto.js';
 import {
   approvedInvitationRefusal,
   type ProposalIdentityOf,
   proposalItsSaltMakes,
   seatInvitationRefusal,
   type SignedSeatInvitation
-} from '../../../src/core/invitation.js';
-import { type AddSignerByAddress, addSignerByAddressIn } from '../../../src/core/proposal-filing.js';
-import { type DirectoryWitness, type RosterWitnesses } from '../../../src/core/roster-record.js';
-import { refuseASeatKeyNotFromTheInvitee, SeatKeyNotFromTheInvitee } from '../../../src/core/seat-invite-proof.js';
-import { seatOpeningRefusal, walletKeyProvedBy } from '../../../src/core/seat-opening.js';
+} from 'vaults-core/core/invitation.js';
+import { type AddSignerByAddress, addSignerByAddressIn } from 'vaults-core/core/proposal-filing.js';
+import { type DirectoryWitness, type RosterWitnesses } from 'vaults-core/core/roster-record.js';
+import { refuseASeatKeyNotFromTheInvitee, SeatKeyNotFromTheInvitee } from 'vaults-core/core/seat-invite-proof.js';
+import { seatOpeningRefusal, walletKeyProvedBy } from 'vaults-core/core/seat-opening.js';
 import type {
   Account,
   PendingSigner,
@@ -21,8 +21,9 @@ import type {
   SealedAccount,
   SealedProposal,
   Signer
-} from '../../../src/core/types.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+} from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+
 import { refusedBeforeSending } from './hand-over.js';
 import { inviterRefusalOf, signedByASeatHeld } from './invitation-signed-by-a-seat.js';
 import { proposalRefusalHere } from './proposal-believed-here.js';

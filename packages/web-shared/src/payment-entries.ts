@@ -1,6 +1,7 @@
 /** The entries of the account's record of payments that a payroll run is checked against. */
-import type { Hex } from '../../../src/core/crypto.js';
-import { type PayRecord, payRecordNonceOf } from '../../../src/midnight/run-keys.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { type PayRecord, payRecordNonceOf } from 'vaults-core/midnight/run-keys.js';
+
 import { payKeyMadeWith } from './pay-key-made-with.js';
 import type { RaisingHere, RunMadeHere } from './what-this-device-made.js';
 

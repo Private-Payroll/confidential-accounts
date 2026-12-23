@@ -3,15 +3,15 @@
  * the worker is started when an ask needs one.
  */
 import type { AddressClaimFor, UnshieldedAddressClaim } from 'midnight-identity/profile/address-claim';
+import type { VaultCallOnChain } from 'vaults-core/midnight/note-index.js';
+import type { PayKeyWrapsRead } from 'vaults-core/midnight/pay-key-wraps.js';
+import type { PrivatePaymentOnTheWire } from 'vaults-core/midnight/private-payment-wire.js';
+import type { BatchHolders } from 'vaults-core/midnight/record-manifest.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { OwnChainCopy } from 'vaults-core/midnight/secret-copies-on-the-chain.js';
+import type { Committee } from 'vaults-core/midnight/vault-committee.js';
+import type { PaymentsFitAnswer } from 'vaults-core/midnight/vault-notes.js';
 
-import type { VaultCallOnChain } from '../../../src/midnight/note-index.js';
-import type { PayKeyWrapsRead } from '../../../src/midnight/pay-key-wraps.js';
-import type { PrivatePaymentOnTheWire } from '../../../src/midnight/private-payment-wire.js';
-import type { BatchHolders } from '../../../src/midnight/record-manifest.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import type { OwnChainCopy } from '../../../src/midnight/secret-copies-on-the-chain.js';
-import type { Committee } from '../../../src/midnight/vault-committee.js';
-import type { PaymentsFitAnswer } from '../../../src/midnight/vault-notes.js';
 import type { AnchorPlacement } from './anchor-call-builder.js';
 import type {
   AnchorsOnChain,

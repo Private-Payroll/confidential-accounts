@@ -1,9 +1,9 @@
 /** A proposal file: what a proposal carries from one device to the next, and the one check of its shape every device runs. */
 import { readCompanyLabel } from 'midnight-identity/profile/company-label';
 import { type SuperAdminChangeOnTheWire, whyNotInstallable } from 'midnight-identity/profile/request';
+import { HEX64 } from 'vaults-core/core/crypto.js';
+import type { ResumesFrom } from 'vaults-core/midnight/record-tree.js';
 
-import { HEX64 } from '../../../src/core/crypto.js';
-import type { ResumesFrom } from '../../../src/midnight/record-tree.js';
 import type { GovernanceOnTheWire } from './governed-call-builder.js';
 
 /** What names a proposal file, so a file of any other kind is never read as one. */

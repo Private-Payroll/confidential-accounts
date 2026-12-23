@@ -1,5 +1,7 @@
 import { NETWORK } from 'midnight-identity/network';
 import { checkShieldedAddress, checkUnshieldedAddress } from 'midnight-identity/wallet/address-shape';
+import { type Asset, type AssetRegistry, assets, parseAmount } from 'vaults-core/core/assets.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
 import { actOnACompanyInTheWallet } from 'vaults-web-shared/keyring.js';
 import {
   changeThresholdInTheWallet,
@@ -42,8 +44,6 @@ import {
 import type { RetryOfALeg } from 'vaults-web-shared/run-acts-in-the-wallet.js';
 import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
 
-import { type Asset, type AssetRegistry, assets, parseAmount } from '../../../../src/core/assets.js';
-import type { NetworkName } from '../../../../src/midnight/network.js';
 import { canApprove, canPay, canWithdraw, oneOffLegOf, walletKindOf } from './company-records.js';
 import { type ProposalAsks, type ProposalRow, type RunLeg } from './company-rows.js';
 import type { PageView } from './filing-judge.js';

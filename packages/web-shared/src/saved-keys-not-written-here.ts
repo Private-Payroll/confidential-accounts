@@ -1,4 +1,5 @@
-import type { SealedAccount } from '../../../src/core/types.js';
+import type { SealedAccount } from 'vaults-core/core/types.js';
+
 import type { OwedDirectoryEntry, PendingSeat } from './keyring-blob.js';
 import { seatToPromote } from './seat-repair.js';
 

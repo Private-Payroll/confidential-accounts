@@ -6,32 +6,6 @@ import { newWords } from 'midnight-identity';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import postgres from 'postgres';
-import { type Fetch, fetchMyPayslips, paymentsOnTheChain } from 'vaults-web-shared/my-payslips.js';
-import { movementOfPayslip, type PayslipCircuits } from 'vaults-web-shared/payslip-movement.js';
-import type { ChainReader } from 'vaults-web-shared/payslip-worker-client.js';
-import { describe, expect, it } from 'vitest';
-
-import { CompanyStore } from '../db/company-store.js';
-import { PostgresStore } from '../db/postgres-store.js';
-import type { CompanyWriteScopeOf } from '../db/scopes.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import type { PayoutTree } from '../midnight/payout-tree.js';
-import { buildRetryRun, buildRun, paidMovementOfLeaf, payoutLeafOf } from '../midnight/payout-tree.js';
-import { payeeSecretsAt, receiptSecretsAt } from '../midnight/run-keys.js';
-import { deployedAt } from '../testing/an-account-harness.js';
-import { registryWithTestPrivateForms } from '../testing/assets.js';
-import { freshDatabase } from '../testing/fresh-store.js';
-import { payeeFor } from '../testing/payees.js';
-import {
-  aLegRaisedHere,
-  aRunDrawnHere,
-  type CompanyHere,
-  payeeHere,
-  payingStateOf
-} from '../testing/payslips-of-a-run-drawn-here.js';
-import { vaultDetails } from '../testing/vault-details.js';
-import { AccountService } from './account.js';
-import { companyUnderLabel } from './company-address.js';
 import {
   canonical,
   type Hex,
@@ -43,27 +17,53 @@ import {
   unwrapKey,
   utf8,
   wrapKey
-} from './crypto.js';
-import { SimulatedLedger } from './ledger.js';
-import { PayrollService } from './payroll.js';
-import { payslipKeypairForWallet } from './payslip-key.js';
+} from 'vaults-core/core/crypto.js';
+import { SimulatedLedger } from 'vaults-core/core/ledger.js';
+import { payslipKeypairForWallet } from 'vaults-core/core/payslip-key.js';
 import {
   blindingWithPayslip,
   NotYourPayslip,
   openPayslip,
   payslipDigestOf,
   type SealedPayslip
-} from './payslip-open.js';
-import { SLIP_BYTES } from './run-drawing.js';
-import { legEmployees, openSealedRun, payRecordsOf } from './run-legs.js';
-import type { RosterEmployee, SealedRun } from './types.js';
+} from 'vaults-core/core/payslip-open.js';
+import { SLIP_BYTES } from 'vaults-core/core/run-drawing.js';
+import { legEmployees, openSealedRun, payRecordsOf } from 'vaults-core/core/run-legs.js';
+import type { RosterEmployee, SealedRun } from 'vaults-core/core/types.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import type { PayoutTree } from 'vaults-core/midnight/payout-tree.js';
+import { buildRetryRun, buildRun, paidMovementOfLeaf, payoutLeafOf } from 'vaults-core/midnight/payout-tree.js';
+import { payeeSecretsAt, receiptSecretsAt } from 'vaults-core/midnight/run-keys.js';
+import { registryWithTestPrivateForms } from 'vaults-core/testing/assets.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+import { type Fetch, fetchMyPayslips, paymentsOnTheChain } from 'vaults-web-shared/my-payslips.js';
+import { movementOfPayslip, type PayslipCircuits } from 'vaults-web-shared/payslip-movement.js';
+import type { ChainReader } from 'vaults-web-shared/payslip-worker-client.js';
+import { describe, expect, it } from 'vitest';
+
+import { CompanyStore } from '../db/company-store.js';
+import { PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
+import { deployedAt } from '../testing/an-account-harness.js';
+import { freshDatabase } from '../testing/fresh-store.js';
+import {
+  aLegRaisedHere,
+  aRunDrawnHere,
+  type CompanyHere,
+  payeeHere,
+  payingStateOf
+} from '../testing/payslips-of-a-run-drawn-here.js';
+import { AccountService } from './account-service.js';
+import { companyUnderLabel } from './company-address.js';
+import { PayrollService } from './payroll.js';
 
 /** The compiled contracts' own circuits, as the device's reader calls them. */
 const CIRCUITS: PayslipCircuits = { details: vaultDetails, leafOf: payoutLeafOf, movementOf: paidMovementOfLeaf };
 /** Every slip's address taken as confirmed by the payee's wallet; what an unconfirmed one reads is pinned elsewhere. */
 const CONFIRMED = () => true;
 
-import { OTHER_TEST_TOKEN, TEST_TOKEN } from '../testing/assets.js';
+import { OTHER_TEST_TOKEN, TEST_TOKEN } from 'vaults-core/testing/assets.js';
 
 const ORIGIN = 'https://payroll.example';
 /** Inside every window these runs are raised with. */

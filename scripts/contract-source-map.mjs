@@ -6,7 +6,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { ZK_MANIFEST_DIR, ZK_MANIFEST_FILE_NAME } from '@midnightntwrk/midnight-js-utils';
 import { SourceMapConsumer, SourceMapGenerator } from 'source-map-js';
@@ -80,7 +79,7 @@ export function holdMapToCheckout(folder) {
   return drop;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (import.meta.main) {
   const folders = process.argv.slice(2);
   if (folders.length === 0) {
     console.error('usage: node scripts/contract-source-map.mjs <compiled folder> ...');

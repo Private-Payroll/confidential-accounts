@@ -1,15 +1,16 @@
 /** A vault retired from the company's account, raised, approved and carried out from this device: the vault marks
  * itself retired and takes no deposit after, and what it holds stays payable. */
-import { NO_ASSET } from '../../../src/core/assets.js';
-import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
+import { NO_ASSET } from 'vaults-core/core/assets.js';
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import {
   RETIRE_VAULT,
   retireProposalIn,
   runVaultIn,
   sealGovernanceProposal
-} from '../../../src/core/proposal-filing.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import { adoptionSaltOf } from '../../../src/midnight/vault-start.js';
+} from 'vaults-core/core/proposal-filing.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { adoptionSaltOf } from 'vaults-core/midnight/vault-start.js';
+
 import { ViewEnded } from './company-view-probe.js';
 import type { RoundOnChain } from './governed-call-builder.js';
 import { handedOver, type HandOver, ownSendOf } from './hand-over.js';

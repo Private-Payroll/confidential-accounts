@@ -1,10 +1,10 @@
+import { pureCircuits } from 'vaults-contracts/vault';
+import { type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { ChainCellsRefused, sealSecretCopy, SECRET_COPY_CELLS } from 'vaults-core/midnight/on-chain-seal.js';
+import { aSeat } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { describe, expect, it } from 'vitest';
 
-import { pureCircuits } from '../../../contracts/managed-vault/contract/index.js';
-import { type Hex, toHex } from '../../../src/core/crypto.js';
-import { ChainCellsRefused, sealSecretCopy, SECRET_COPY_CELLS } from '../../../src/midnight/on-chain-seal.js';
-import { aSeat } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
-import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { argumentRefusal } from './the-vaults-own-argument-check.test-support.js';
 import type { VaultBuilderDeps } from './vault-builder.js';
 import { buildWriteSecretCopy, type SecretRunOnTheWire } from './vault-secret-built.js';

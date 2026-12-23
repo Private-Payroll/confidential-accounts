@@ -1,10 +1,9 @@
 /** Which of a payee's own payments a company's account records as made, read on the payslip reader's worker: the
  * indexer is asked for the company's contract state alone, never a payment or a person. */
 import type { ChargedState } from '@midnight-ntwrk/compact-runtime';
-
-import type { Ledger } from '../../../contracts/managed/contract/index.js';
-import { type Hex, HEX64 as HEX32 } from '../../../src/core/crypto.js';
-import { fromHex } from '../../../src/core/crypto.js';
+import type { Ledger } from 'vaults-contracts/account';
+import { type Hex, HEX64 as HEX32 } from 'vaults-core/core/crypto.js';
+import { fromHex } from 'vaults-core/core/crypto.js';
 
 /** What this reads the contract's state through. `public-data.ts` builds one. */
 export interface ContractStateSource {

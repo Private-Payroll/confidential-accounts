@@ -2,25 +2,26 @@
  * The company's key at every epoch as this device opens it, and its change after a signer leaves; a copy that does not
  * open costs only its own epoch's key, and nothing new is sealed until a seat that stays changes the key again.
  */
-import { companyKeyOfPayKey, keyCheckOf, openedPrevious } from '../../../src/core/company-key.js';
-import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { payKeyLinkInTheField } from '../../../src/midnight/pay-key-epochs.js';
-import { copiesNotSealedIn, type PayKeyWrapsRead } from '../../../src/midnight/pay-key-wraps.js';
-import { directoryEntry } from '../../../src/midnight/record-manifest.js';
+import { companyKeyOfPayKey, keyCheckOf, openedPrevious } from 'vaults-core/core/company-key.js';
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { payKeyLinkInTheField } from 'vaults-core/midnight/pay-key-epochs.js';
+import { copiesNotSealedIn, type PayKeyWrapsRead } from 'vaults-core/midnight/pay-key-wraps.js';
+import { directoryEntry } from 'vaults-core/midnight/record-manifest.js';
 import {
   type DirectoryFiling,
   type DirectoryRotation,
   type DirectorySeat,
   type PayKeyCopy,
   type RotateChange
-} from '../../../src/midnight/seat-directory.js';
+} from 'vaults-core/midnight/seat-directory.js';
+
 import { removalWaitsHere, removedHoldingTheKey } from './key-change-owed.js';
 import type { DirectoryHere, DirectoryRead } from './vault-page-doors.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
 
 export { removalWaitsHere };
-import { answerDigestOf, type SealedAnswer } from '../../../src/core/answer-opened.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { answerDigestOf, type SealedAnswer } from 'vaults-core/core/answer-opened.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 
 /** A waiting seat request or a payee's handover, as the service serves it: sealed to the company's inbox. */
 export type { SealedAnswer };

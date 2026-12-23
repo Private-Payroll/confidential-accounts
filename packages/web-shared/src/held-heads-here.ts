@@ -2,8 +2,8 @@
  * What the anchored history says at each batch, read on this device: the head each batch left, the seats each
  * header's holders name, and the company's directory as anchored.
  */
-import type { Hex } from '../../../src/core/crypto.js';
-import { type BatchHolders, EMPTY_HEAD } from '../../../src/midnight/record-manifest.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { type BatchHolders, EMPTY_HEAD } from 'vaults-core/midnight/record-manifest.js';
 import {
   HEADERS_AT_ONCE,
   headStepOf,
@@ -13,9 +13,10 @@ import {
   type TreeHeader,
   treeHeaderReadable,
   type TreeLeaf
-} from '../../../src/midnight/record-tree.js';
-import { DIRECTORY, type DirectoryVersionHeld, directoryVersionsOf } from '../../../src/midnight/records-held.js';
-import type { AccountHeld } from '../../../src/midnight/seat-directory.js';
+} from 'vaults-core/midnight/record-tree.js';
+import { DIRECTORY, type DirectoryVersionHeld, directoryVersionsOf } from 'vaults-core/midnight/records-held.js';
+import type { AccountHeld } from 'vaults-core/midnight/seat-directory.js';
+
 import type { AnchorLanded } from './governed-call-builder.js';
 import type { AnchorDoors } from './records-anchored-here.js';
 import { AnchorNotMade } from './records-as-anchored.js';

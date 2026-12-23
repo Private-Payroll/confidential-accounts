@@ -2,26 +2,15 @@
  * Checks every read of a vault's public balance goes through the one reader, `publicHoldingsOf`, over the latest contract state.
  * It reads the source because a second way in (the indexer's balance query, or a new walk over a balance map) is not an import.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { productFiles, productRoots } from 'vaults-core/testing/product-files.js';
 import { parseSync } from 'vite';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-/* Every tree that ships code: the product, its operator doors, the wallet and the shared library. */
-const WALKED = ['src', 'scripts', 'apps', 'packages'];
-
-function sourceFiles(dir: string, out: string[] = []): string[] {
-  for (const name of readdirSync(dir)) {
-    if (name === 'node_modules' || name === 'dist' || name.startsWith('.')) continue;
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) sourceFiles(path, out);
-    else if (/\.(ts|tsx|mts|js|mjs)$/u.test(name) && !/\.test\.(ts|tsx|mts|js|mjs)$/u.test(name)) out.push(path);
-  }
-  return out;
-}
 
 /** The code of a file without its comments, so a sentence about the old query is not read as a call to it. */
 const codeOf = (text: string): string =>
@@ -65,20 +54,18 @@ function withoutStrings(file: string, text: string): string {
   return out;
 }
 
-const FILES = WALKED.flatMap((d) => sourceFiles(join(ROOT, d))).map((path) => {
-  const file = relative(ROOT, path).split('\\').join('/');
-  return { file, code: codeOf(withoutStrings(file, readFileSync(path, 'utf8'))) };
-});
+/** The applications and the packages are read whole, their own scripts and configuration with them. */
+const FILES = productFiles(ROOT, [...productRoots(ROOT), 'apps', 'packages'])
+  .filter((file) => !/\.test\.tsx?$/u.test(file))
+  .map((file) => ({ file, code: codeOf(withoutStrings(file, readFileSync(join(ROOT, file), 'utf8'))) }));
 
-/** The indexer's balance query, by name. */
-const BALANCE_QUERY = /\bqueryUnshieldedBalances\b/u;
+/** The indexer's balance query, named in any way but to refuse it: Midnight.js's type makes a stand-in reader name it. */
+const BALANCE_QUERY = /\bqueryUnshieldedBalances\b(?!: (?:notOffered,|async \(\) => refused\())/u;
 /**
  * Any read of a property called `balance` that is not a call: dotted, optional, after `!`, by a quoted key or by destructuring.
  * Broad on purpose; what else it finds is listed below by file, each with its reason.
  */
 const BALANCE_READ = /\??\.\s*balance\b(?!\s*\()|\[\s*['"]balance['"]\s*\]|\{[^{}]*\bbalance\b[^{}]*\}\s*=(?!=)/gu;
-/** A test's stand-in provider, which must name every member of the type and refuses each one it is not handed. */
-const REFUSES_THE_QUERY = 'src/testing/account-providers-a-test-hands.ts';
 /** The one reader, by name: a call, a reference, or an import under another name. */
 const READER_NAMED = /\bpublicHoldingsOf\b/u;
 /** A vault's public balances, as the page holds them. */
@@ -101,15 +88,20 @@ const NOT_A_CONTRACT_BALANCE: Record<string, { count: number; why: string }> = {
     count: 2,
     why: "the wallet's own balance doors that open its wallet, not a contract state"
   },
-  'src/core/proof-system.ts': { count: 1, why: "a proof's witness, not a contract state" },
-  'src/midnight/public-balance.ts': { count: 1, why: 'the one reader' },
-  'src/midnight/vault-circuits.ts': { count: 1, why: 'a deploy is refused unless its starting balance is empty' }
+  'packages/core/src/core/proof-system.ts': { count: 1, why: "a proof's witness, not a contract state" },
+  'packages/core/src/midnight/public-balance.ts': { count: 1, why: 'the one reader' },
+  'packages/core/src/midnight/vault-circuits.ts': {
+    count: 1,
+    why: 'a deploy is refused unless its starting balance is empty'
+  }
 };
 
 describe('the census can see what it looks for', () => {
   it('matches each way in, as code would spell it', () => {
     /* RED WHEN a pattern is loosened into one that finds nothing, which would pass every file below vacuously. */
     expect(BALANCE_QUERY.test('await provider.queryUnshieldedBalances(vault)')).toBe(true);
+    expect(BALANCE_QUERY.test('const r = { queryUnshieldedBalances: provider.queryUnshieldedBalances };')).toBe(true);
+    expect(BALANCE_QUERY.test('const r = { queryUnshieldedBalances: notOffered, queryBlock };')).toBe(false);
     const reads = (code: string) => (code.match(BALANCE_READ) ?? []).length;
     /* Each is read the way the files below are read: strings blanked, then comments. */
     for (const spelled of [
@@ -145,8 +137,8 @@ describe('the census can see what it looks for', () => {
     /* And it walked the tree: the reader and its two callers are among what it read. */
     expect(FILES.map((f) => f.file)).toEqual(
       expect.arrayContaining([
-        'src/midnight/public-balance.ts',
-        'src/midnight/vault-chain-reads.ts',
+        'packages/core/src/midnight/public-balance.ts',
+        'packages/core/src/midnight/vault-chain-reads.ts',
         'src/server/vault-creation-and-deposit-routes.ts',
         'apps/wallet/src/chain/dust.ts'
       ])
@@ -157,11 +149,7 @@ describe('the census can see what it looks for', () => {
 describe("a vault's public balance has one way in", () => {
   it("nothing asks the indexer's balance query", () => {
     /* RED WHEN any product file, service route or operator door asks the indexer's balance query again. */
-    expect(where(BALANCE_QUERY)).toEqual([REFUSES_THE_QUERY]);
-    /* RED WHEN the test's stand-in provider names the query for anything but its refusal. */
-    const standIn = FILES.find((f) => f.file === REFUSES_THE_QUERY)?.code ?? '';
-    expect(standIn.split(BALANCE_QUERY)).toHaveLength(2);
-    expect(standIn).toMatch(/\bqueryUnshieldedBalances: async \(\) => refused\(/u);
+    expect(where(BALANCE_QUERY)).toEqual([]);
   });
 
   it("nothing but the reader reads a contract state's balance", () => {
@@ -173,9 +161,9 @@ describe("a vault's public balance has one way in", () => {
 
   it("the reader is named by the vault client, by the service's vault view and by the device's read of a vault, and by nothing else", () => {
     /* RED WHEN a caller reads the balance off a state itself instead of asking the one reader. */
-    expect(where(READER_NAMED).filter((f) => f !== 'src/midnight/public-balance.ts')).toEqual([
+    expect(where(READER_NAMED).filter((f) => f !== 'packages/core/src/midnight/public-balance.ts')).toEqual([
+      'packages/core/src/midnight/vault-chain-reads.ts',
       'packages/web-shared/src/vault-on-chain-here.ts',
-      'src/midnight/vault-chain-reads.ts',
       'src/server/vault-creation-and-deposit-routes.ts'
     ]);
   });

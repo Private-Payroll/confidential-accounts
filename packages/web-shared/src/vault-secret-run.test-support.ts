@@ -2,13 +2,13 @@
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { seatBarOf, signRecordsKey } from 'midnight-identity/profile/records-key';
+import { toHex } from 'vaults-core/core/crypto.js';
+import { openNonceSecrets } from 'vaults-core/midnight/company-nonce-secret.js';
+import { sealSecretCopy } from 'vaults-core/midnight/on-chain-seal.js';
 
-import { toHex } from '../../../src/core/crypto.js';
-import { openNonceSecrets } from '../../../src/midnight/company-nonce-secret.js';
-import { sealSecretCopy } from '../../../src/midnight/on-chain-seal.js';
-import { leavesOfTheContract, noRetirementOnChain } from '../../../src/testing/directory-seats.js';
-import { invitedSeatsOfTheTestChain, proposalIdentityOfTheContract } from '../../../src/testing/invitation-approved.js';
-import { anchoredEntering } from '../../../src/testing/record-tree-double.js';
+import { leavesOfTheContract, noRetirementOnChain } from './testing/directory-seats.js';
+import { invitedSeatsOfTheTestChain, proposalIdentityOfTheContract } from './testing/invitation-approved.js';
+import { anchoredEntering } from './testing/record-tree-double.js';
 import { createCompanyVault } from './vault-created-and-started.js';
 import { type SecretReaderSources } from './vault-doors.js';
 import {

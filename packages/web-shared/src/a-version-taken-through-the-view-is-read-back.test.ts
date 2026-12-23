@@ -5,8 +5,8 @@
  * that cannot be read back is said as not confirmed. A company's record filed through the view is read back the same way.
  */
 import { describe, expect, it } from 'vitest';
-import { newSigningKeypair, newWrappingKeypair } from '../../../src/core/crypto.js';
-import { sealPool, VaultPoolVersionAlreadyFiled } from '../../../src/midnight/vault-pool.js';
+import { newSigningKeypair, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { sealPool, VaultPoolVersionAlreadyFiled } from 'vaults-core/midnight/vault-pool.js';
 import {
   HttpCompanyRecordStore,
   HttpSealedPoolStore,

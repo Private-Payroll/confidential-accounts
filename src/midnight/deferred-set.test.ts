@@ -2,12 +2,8 @@
  * every fixture but two records of real deployments is derived from its lists. */
 import type { ProvableCircuitId } from '@midnightntwrk/compact-js/effect/Contract';
 import { createVerifierKey, type VerifierKey } from '@midnightntwrk/midnight-js-types';
-import { describe, expect, it, vi } from 'vitest';
-
-import accountInfo from '../../contracts/managed/compiler/contract-info.json';
-import { accountProvidersAnswering } from '../testing/account-providers-a-test-hands.js';
-import { served, testAddress } from '../testing/served-state.js';
-import { type AccountContract, compiledAccountContract } from './compiled-account.js';
+import accountInfo from 'vaults-contracts/account/contract-info.json';
+import { type AccountContract, compiledAccountContract } from 'vaults-core/midnight/compiled-account.js';
 import {
   ACCOUNT_CIRCUIT_TABLE,
   CREATION_STEPS,
@@ -16,8 +12,11 @@ import {
   isDeployedCircuit,
   PLUGIN_CIRCUITS,
   SECOND_STEP_CIRCUITS
-} from './deferral.js';
-import type { PrivateStateAnswer } from './governed-call.js';
+} from 'vaults-core/midnight/deferral.js';
+import type { PrivateStateAnswer } from 'vaults-core/midnight/governed-call.js';
+import { accountProvidersAnswering } from 'vaults-core/testing/account-providers-a-test-hands.js';
+import { served, testAddress } from 'vaults-core/testing/served-state.js';
+import { describe, expect, it, vi } from 'vitest';
 
 /** A deterministic per-circuit verifier key, distinct per name. */
 const keyFor = (name: string): Uint8Array => new TextEncoder().encode(`vk:${name}`);
@@ -72,7 +71,7 @@ vi.doMock('@midnightntwrk/midnight-js-contracts', () => ({
 }));
 
 const find = async (state: DeployedOperations | null, privateStateId: PrivateStateAnswer = 'a-key:acct') => {
-  const { findDeployedPartialContract } = await import('./partial-contract.js');
+  const { findDeployedPartialContract } = await import('vaults-core/midnight/partial-contract.js');
   const { providers, getVerifierKeys } = providersFor(state);
   const call = findDeployedPartialContract(providers, {
     compiledContract: await compiledAccountContract('contracts/managed'),

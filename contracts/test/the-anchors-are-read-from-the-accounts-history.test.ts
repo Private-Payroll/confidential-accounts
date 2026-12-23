@@ -1,13 +1,13 @@
 /* Every anchor call that landed on a company's account, read from its own history in the page's worker, never from the company's service. */
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import * as L from '@midnightntwrk/ledger-v9';
+import type { ContractHistory, ContractHistoryEntry } from 'vaults-core/midnight/contract-history.js';
+import { LATER_STEP_CIRCUITS } from 'vaults-core/midnight/deferral.js';
 import { signerRootOf } from 'vaults-web-shared/governed-call-builder.js';
+import { answeredTo, workerDepsWith } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { answerVaultAsk } from 'vaults-web-shared/vault-worker-entry.js';
 import { describe, expect, it } from 'vitest';
 
-import type { ContractHistory, ContractHistoryEntry } from '../../src/midnight/contract-history.js';
-import { LATER_STEP_CIRCUITS } from '../../src/midnight/deferral.js';
-import { answeredTo, workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import {
   AccountSimulator,

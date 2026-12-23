@@ -6,8 +6,8 @@
  * at most 256; heads and holders (`anchorHeadsKept`) in one call. An ask that fails, or that answers with an entry
  * missing, keeps nothing, so the next read asks again.
  */
-import { canonical } from '../../../src/core/crypto.js';
-import type { ProposalIdentityOf, SeatByAddressChange } from '../../../src/core/invitation.js';
+import { canonical } from 'vaults-core/core/crypto.js';
+import type { ProposalIdentityOf, SeatByAddressChange } from 'vaults-core/core/invitation.js';
 import { JoinedAsks } from './company-view-batch.js';
 import type { SeatOpeningsAnswer } from './vault-worker-wire.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';

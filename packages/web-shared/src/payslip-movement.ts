@@ -19,10 +19,10 @@
  * the page may not load them.
  */
 import { MidnightBech32m } from '@midnightntwrk/wallet-sdk-address-format';
-import { fromHex, toHex, type Hex } from '../../../src/core/crypto.js';
-import { payeeOf, recipientOf } from '../../../src/midnight/payee-address.js';
-import { isNetworkName } from '../../../src/midnight/network.js';
-import type { DetailsOfKind, PayoutLeafInput } from '../../../src/midnight/payout-tree.js';
+import { fromHex, toHex, type Hex } from 'vaults-core/core/crypto.js';
+import { payeeOf, recipientOf } from 'vaults-core/midnight/payee-address.js';
+import { isNetworkName } from 'vaults-core/midnight/network.js';
+import type { DetailsOfKind, PayoutLeafInput } from 'vaults-core/midnight/payout-tree.js';
 import type { PayslipPayment } from './payslip-worker-client.js';
 
 /** The three circuits this needs, each the compiled contract's own. */
@@ -56,8 +56,8 @@ export function movementOfPayslip(circuits: PayslipCircuits, p: PayslipPayment):
 /** The circuits of the contracts this build was compiled against, loaded the first time they are asked for. */
 export const contractCircuits = async (): Promise<PayslipCircuits> => {
   const [{ payoutLeafOf, paidMovementOfLeaf }, { vaultDetailsOf }] = await Promise.all([
-    import('../../../src/midnight/payout-tree.js'),
-    import('../../../src/midnight/vault-details.js')
+    import('vaults-core/midnight/payout-tree.js'),
+    import('vaults-core/midnight/vault-details.js')
   ]);
   return { details: await vaultDetailsOf(), leafOf: payoutLeafOf, movementOf: paidMovementOfLeaf };
 };

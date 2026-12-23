@@ -1,9 +1,9 @@
 /** The stand-in chain's change of the pay key, driven by the calls a seat's wallet sends, held to what the account's own circuit checks. */
+import { type Hex, newBlinding } from 'vaults-core/core/crypto.js';
+import { accountPayKeyLinks, payKeyCommitmentOf } from 'vaults-core/midnight/pay-key-commitment.js';
+import { earlierPayKeyOf } from 'vaults-core/midnight/pay-key-epochs.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex, newBlinding } from '../core/crypto.js';
-import { accountPayKeyLinks, payKeyCommitmentOf } from '../midnight/pay-key-commitment.js';
-import { earlierPayKeyOf } from '../midnight/pay-key-epochs.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,

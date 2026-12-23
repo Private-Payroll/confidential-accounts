@@ -1,11 +1,11 @@
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import type * as roundOpenedHereModule from 'vaults-web-shared/round-opened-here.js';
+import type * as runRebuiltHereModule from 'vaults-web-shared/run-rebuilt-here.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { aServedProposal } from 'vaults-web-shared/testing/sealed-records.js';
+import type * as vaultPageDoorsModule from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type * as roundOpenedHereModule from '../../../../packages/web-shared/src/round-opened-here.js';
-import type * as runRebuiltHereModule from '../../../../packages/web-shared/src/run-rebuilt-here.js';
-import type * as vaultPageDoorsModule from '../../../../packages/web-shared/src/vault-page-doors.js';
-import { aSealedAccount } from '../../../../src/testing/a-sealed-account-of-members.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { aServedProposal } from '../../../../src/testing/sealed-records.js';
 import { aCompanyKeyHere, aCompanyOfOneSeat, aDirectoryWith, judgesServing } from './a-company-reach.test-support.js';
 import { aViewServing } from './step-views.test-support.js';
 
@@ -13,15 +13,15 @@ import { aViewServing } from './step-views.test-support.js';
 // stops the read, so nothing is sealed to a seat whose removal it could not see.
 
 const t = vi.hoisted(() => ({ opens: 'fails' as 'fails' | 'not-a-removal' }));
-vi.mock('../../../../packages/web-shared/src/vault-page-doors.js', async (real) => ({
+vi.mock('vaults-web-shared/vault-page-doors.js', async (real) => ({
   ...(await real<typeof vaultPageDoorsModule>()),
   listedHere: (_dir: unknown, _kind: unknown, served: unknown) => served
 }));
-vi.mock('../../../../packages/web-shared/src/run-rebuilt-here.js', async (real) => ({
+vi.mock('vaults-web-shared/run-rebuilt-here.js', async (real) => ({
   ...(await real<typeof runRebuiltHereModule>()),
   standingOnChainHere: async (_records: unknown, listed: unknown) => listed
 }));
-vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real) => ({
+vi.mock('vaults-web-shared/round-opened-here.js', async (real) => ({
   ...(await real<typeof roundOpenedHereModule>()),
   openTheRoundHere: async () => {
     if (t.opens === 'fails') throw new Error('this proposal is sealed under a company key this wallet does not hold');
@@ -33,7 +33,7 @@ vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real)
  * The change to the company is loaded first: the opener stood in for above reaches it through its own imports, and
  * loaded first it is not loaded in the middle of them, so who is leaving is read through the stand-in.
  */
-await import('../../../../packages/web-shared/src/company-change-on-device.js');
+await import('vaults-web-shared/company-change-on-device.js');
 const { rotationDoorsIn } = await import('./upkeep-rotation-doors.js');
 
 const reach = () =>

@@ -1,23 +1,24 @@
 /** The scans that find a second reader of the network: of the environment, of a fallback name, of a typed endpoint. */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
-import { NETWORK_IDS } from '../core/networks.js';
+import { NETWORK_IDS } from 'vaults-core/core/networks.js';
+import { productFiles } from 'vaults-core/testing/product-files.js';
 
 /** File path to source, comments already blanked. */
 export type Sources = ReadonlyMap<string, string>;
 
 /** The one module allowed to ask the environment what network this is. */
-export const THE_ONE_READER = join('src', 'midnight', 'network.ts');
+export const THE_ONE_READER = join('src', 'network-setting.ts');
 
 /** Pins the record against values read off a chain, so it writes the urls out. */
-const THE_PIN = join('src', 'midnight', 'network.test.ts');
+const THE_PIN = join('packages', 'core', 'src', 'midnight', 'network.test.ts');
 
 /** Names a network where a fallback would sit; address-shape reports the network an address is for, `mainnet` when it has no segment. */
 const MAY_NAME_A_NETWORK: ReadonlySet<string> = new Set([
   THE_ONE_READER,
   THE_PIN,
-  join('src', 'core', 'networks.ts'),
+  join('packages', 'core', 'src', 'core', 'networks.ts'),
   join('packages', 'identity', 'src', 'wallet', 'address-shape.ts')
 ]);
 
@@ -25,7 +26,8 @@ const WAYS_TO_READ_THE_ENVIRONMENT = [
   /process\s*\.\s*env\s*\.\s*MIDNIGHT_NETWORK_ID/,
   /import\s*\.\s*meta\s*\.\s*env\s*\.\s*MIDNIGHT_NETWORK_ID/,
   /\[\s*['"`]MIDNIGHT_NETWORK_ID['"`]\s*\]/,
-  /\benv\s*\.\s*MIDNIGHT_NETWORK_ID/
+  /\b(?:env|settings|settingsFrom\([^)]*\))\s*\.\s*MIDNIGHT_NETWORK_ID/,
+  /\{[^{}]*\bMIDNIGHT_NETWORK_ID\b[^{}]*\}\s*=\s*(?:settings|process)/
 ];
 
 const FALLS_BACK_TO_A_NETWORK = new RegExp(`(?:\\?\\?|\\|\\|)\\s*['"\`](?:${NETWORK_IDS.join('|')})['"\`]`);
@@ -64,30 +66,6 @@ export const overridesAnEndpoint = (sources: Sources): string[] =>
     .sort();
 
 const SOURCE_EXT = /\.(ts|tsx|mjs|cjs|js|jsx|yml|yaml)$/;
-const SKIP_DIR = new Set(['node_modules', 'dist', 'lib', 'managed', 'managed-vault', '.vite-cache']);
-
-function walk(dir: string, out: string[], deep: boolean): string[] {
-  let entries: string[];
-  try {
-    entries = readdirSync(dir);
-  } catch {
-    return out; // a folder this tree does not have
-  }
-  for (const name of entries) {
-    if (SKIP_DIR.has(name)) continue;
-    const full = join(dir, name);
-    let s;
-    try {
-      s = statSync(full);
-    } catch {
-      continue; // gone between listing and reading
-    }
-    if (s.isDirectory()) {
-      if (deep) walk(full, out, true);
-    } else if (SOURCE_EXT.test(name)) out.push(full);
-  }
-  return out;
-}
 
 /**
  * Source with comments blanked and newlines kept; a `//` inside a string is no comment, so `https://` urls survive.
@@ -142,11 +120,11 @@ export function codeOf(src: string): string {
 
 /** Every source file under `dirs` (relative to `root`), comments blanked; `.` reads only its own level. */
 export const sourcesIn = (root: string, dirs: readonly string[]): Sources => {
-  const found: string[] = [];
-  for (const d of dirs) walk(join(root, d), found, d !== '.');
-  return new Map(
-    [...new Set(found.map((f) => relative(root, f)))]
-      .sort()
-      .map((f) => [f, codeOf(readFileSync(join(root, f), 'utf8'))])
+  const own = dirs.includes('.') ? readdirSync(root).filter((name) => SOURCE_EXT.test(name)) : [];
+  const under = productFiles(
+    root,
+    dirs.filter((d) => d !== '.'),
+    SOURCE_EXT
   );
+  return new Map([...own, ...under].sort().map((f) => [f, codeOf(readFileSync(join(root, f), 'utf8'))]));
 };

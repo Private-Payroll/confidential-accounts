@@ -1,8 +1,7 @@
+import type { Role } from 'vaults-core/core/roles.js';
+import { noAdminLeftRefusal } from 'vaults-core/core/vault-approvers.js';
+import { activeSeatsOnTheChain } from 'vaults-web-shared/approvers-read.js';
 import { describe, expect, it } from 'vitest';
-
-import { activeSeatsOnTheChain } from '../../packages/web-shared/src/approvers-read.js';
-import type { Role } from './roles.js';
-import { noAdminLeftRefusal } from './vault-approvers.js';
 
 /*
  * A removal that would leave no seat that may file the company's list of signers is refused on the raising device:

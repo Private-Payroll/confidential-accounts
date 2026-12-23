@@ -1,7 +1,7 @@
 import type { Identity } from 'midnight-identity';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
+import type { Hex } from 'vaults-core/core/crypto.js';
 
-import type { Hex } from '../../../../src/core/crypto.js';
 import { seatAt } from './seat-at.js';
 
 /** Seat 0 of a company this wallet starts, over every vault, made from the wallet's words with the account's own
@@ -26,7 +26,7 @@ export interface FoundingSeat {
 export const FOUNDING_SEAT = 0;
 
 export async function foundingSeatOf(identity: Identity, label: CompanyLabel): Promise<FoundingSeat> {
-  const { MidnightCommitments } = await import('../../../../src/midnight/commitments.js');
+  const { MidnightCommitments } = await import('vaults-core/midnight/commitments.js');
   const s = seatAt(identity, label, FOUNDING_SEAT, MidnightCommitments.allVaults(), MidnightCommitments);
   return Object.freeze({
     signingSecret: s.signingSecret,

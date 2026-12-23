@@ -1,11 +1,11 @@
 /** What a company's creation is read against: what this build compiled, and what was recorded when the company was made. */
 import { operationsFromContractState, verifierKeysMatch } from 'midnight-identity/profile/contract-keys';
+import type { AccountOpeningRecord } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { readAccountDeploy, type SubmittedTransaction } from 'vaults-core/midnight/account-deploy.js';
+import { CREATION_STEPS, FIRST_STEP_CIRCUITS, owedCreationStep } from 'vaults-core/midnight/deferral.js';
+import { accountCircuitsIn } from 'vaults-core/midnight/vault-circuits.js';
 
-import type { AccountOpeningRecord } from '../core/types.js';
-import { messageOf } from '../core/what-was-thrown.js';
-import { readAccountDeploy, type SubmittedTransaction } from '../midnight/account-deploy.js';
-import { CREATION_STEPS, FIRST_STEP_CIRCUITS, owedCreationStep } from '../midnight/deferral.js';
-import { accountCircuitsIn } from '../midnight/vault-circuits.js';
 import { refusalForCreationInsert } from '../wiring/deploy-and-handover-submission.js';
 import type { AccountCreationDeps } from './account-creation.js';
 

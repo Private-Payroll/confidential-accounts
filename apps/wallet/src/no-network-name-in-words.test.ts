@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { NETWORK_IDS } from '../../../src/core/networks.js';
+import { NETWORK_IDS } from 'vaults-core/core/networks.js';
 
 /*
  * THE SEND SCREEN NAMES NO NETWORK IN ITS OWN WORDS.

@@ -7,11 +7,10 @@ import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/
 
 import type { PostgresStore } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
+import { settingsFrom } from '../settings.js';
 
-// The one way past the address-provenance refusal is the process's environment, which a request cannot reach; read per call, and always false in a browser.
-const inDevelopment = (): boolean =>
-  (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
-    ?.ALLOW_SIMULATED_COMPANY_ADDRESS === '1';
+// The one way past the address-provenance refusal is the process's own settings, which a request cannot reach; read per call.
+const inDevelopment = (): boolean => settingsFrom().ALLOW_SIMULATED_COMPANY_ADDRESS;
 
 export type CompanyFailure =
   /** Not a member, or no such account: the same answer for both. */

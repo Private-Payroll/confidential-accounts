@@ -10,17 +10,20 @@ import {
   signDirectoryEntry,
   signRecordsKey
 } from 'midnight-identity/profile/records-key';
-
-import { type Hex, newSigningKeypair, sign, toHex } from '../core/crypto.js';
-import { type SeatInvitationTerms, type SignedSeatInvitation, signSeatInvitation } from '../core/invitation.js';
-import type { LeafOf, SeatOpening } from '../core/seat-opening.js';
-import { accountAddressFrom, companyLabelFrom } from '../testing/branded-ids.js';
-import { leafOfTheContract, seatOpenedFor } from '../testing/directory-seats.js';
-import { invitedAsRaised, invitedLeafOfTheTestChain, proposalMadeByHere } from '../testing/invitation-approved.js';
-import { applyFiling as applyWith } from './directory-filing-applied.js';
-import { believedDirectory as believedWith, directoryReplayed as replayedWith } from './directory-replayed.js';
-import { sealingKeyPairOf, sealPayKeyTo } from './on-chain-seal.js';
-import { retirementDigestOf } from './retirement-digest.js';
+import { type Hex, newSigningKeypair, sign, toHex } from 'vaults-core/core/crypto.js';
+import {
+  type SeatInvitationTerms,
+  type SignedSeatInvitation,
+  signSeatInvitation
+} from 'vaults-core/core/invitation.js';
+import type { LeafOf, SeatOpening } from 'vaults-core/core/seat-opening.js';
+import { applyFiling as applyWith } from 'vaults-core/midnight/directory-filing-applied.js';
+import {
+  believedDirectory as believedWith,
+  directoryReplayed as replayedWith
+} from 'vaults-core/midnight/directory-replayed.js';
+import { sealingKeyPairOf, sealPayKeyTo } from 'vaults-core/midnight/on-chain-seal.js';
+import { retirementDigestOf } from 'vaults-core/midnight/retirement-digest.js';
 import {
   type AccountHeld,
   asAMember,
@@ -39,7 +42,14 @@ import {
   type RetireChange,
   type RetiredOnChain,
   type RotateChange
-} from './seat-directory.js';
+} from 'vaults-core/midnight/seat-directory.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { leafOfTheContract, seatOpenedFor } from 'vaults-web-shared/testing/directory-seats.js';
+import {
+  invitedAsRaised,
+  invitedLeafOfTheTestChain,
+  proposalMadeByHere
+} from 'vaults-web-shared/testing/invitation-approved.js';
 
 export const sha = (text: string): Hex => createHash('sha256').update(text).digest('hex') as Hex;
 

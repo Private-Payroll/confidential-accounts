@@ -1,8 +1,12 @@
 /** Every statement that reads or files a company's and its vaults' sealed records, one writer per version, in order. */
+import type {
+  CompanyRecordAsked,
+  CompanyRecordKind,
+  SealedCompanyRecord
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import { assertTheNextVersion, VaultPoolVersionAlreadyFiled } from 'vaults-core/midnight/vault-pool.js';
 import { z } from 'zod';
 
-import type { CompanyRecordAsked, CompanyRecordKind, SealedCompanyRecord } from '../../midnight/sealed-record-wire.js';
-import { assertTheNextVersion, VaultPoolVersionAlreadyFiled } from '../../midnight/vault-pool.js';
 import type { CompanyScope, CompanyWrite } from '../company-store.js';
 
 /** A refusal this module raised itself, thrown so the transaction rolls back and carried out whole. */

@@ -1,14 +1,14 @@
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountHolders } from 'midnight-identity/profile/records-key';
 import type { FirstSecretShown } from 'midnight-identity/profile/request';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { ApproverRoster } from 'vaults-core/core/vault-approvers.js';
+import type { RosterVaultKeys } from 'vaults-core/core/vault-keys.js';
+import type { SeatsAsTheWalletRead } from 'vaults-core/midnight/secret-readers.js';
+import type { PoolSigner, SealedPool } from 'vaults-core/midnight/vault-pool.js';
+import type { FirstSecretRunParts } from 'vaults-core/midnight/vault-start.js';
 
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import type { ApproverRoster } from '../../../src/core/vault-approvers.js';
-import type { RosterVaultKeys } from '../../../src/core/vault-keys.js';
-import type { SeatsAsTheWalletRead } from '../../../src/midnight/secret-readers.js';
-import type { PoolSigner, SealedPool } from '../../../src/midnight/vault-pool.js';
-import type { FirstSecretRunParts } from '../../../src/midnight/vault-start.js';
 import type { DeviceRecords, DeviceSigner } from './deposit-on-device.js';
 import type { SignerMaterial } from './governed-call-builder.js';
 import type { GovernedCallService } from './governed-call-on-device.js';

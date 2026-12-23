@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { sealRecord, type Purpose } from '../../../../src/core/sealed-records.js';
-import type { SealedProposal, SealedRun } from '../../../../src/core/types.js';
+import { sealRecord, type Purpose } from 'vaults-core/core/sealed-records.js';
+import type { SealedProposal, SealedRun } from 'vaults-core/core/types.js';
 import { purposeKeysAt, type PurposeWrapsHeld } from 'vaults-web-shared/purpose-wraps.js';
 import { openProposal, openRun } from './runs-and-proposals-opened.js';
 

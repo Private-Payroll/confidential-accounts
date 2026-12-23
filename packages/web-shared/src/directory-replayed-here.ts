@@ -1,16 +1,16 @@
 /** How this device replays a company's directory for one read: every entry judged as a member, and replays kept and gone on from. */
-import { canonical, type Hex, HEX64 } from '../../../src/core/crypto.js';
+import { canonical, type Hex, HEX64 } from 'vaults-core/core/crypto.js';
 import {
   approvedInvitationOf,
   approvedInvitationRefusal,
   proposalsTheirSaltsMake,
   seatInvitationRefusal,
   type SignedSeatInvitation
-} from '../../../src/core/invitation.js';
-import type { LeafOf, SeatOpening } from '../../../src/core/seat-opening.js';
-import { type DirectoryReplayed, directoryReplayed } from '../../../src/midnight/directory-replayed.js';
-import { directoryEntry } from '../../../src/midnight/record-manifest.js';
-import { digestOfBody } from '../../../src/midnight/sealed-record-wire.js';
+} from 'vaults-core/core/invitation.js';
+import type { LeafOf, SeatOpening } from 'vaults-core/core/seat-opening.js';
+import { type DirectoryReplayed, directoryReplayed } from 'vaults-core/midnight/directory-replayed.js';
+import { directoryEntry } from 'vaults-core/midnight/record-manifest.js';
+import { digestOfBody } from 'vaults-core/midnight/sealed-record-wire.js';
 import {
   type AccountHeld,
   asAMember,
@@ -19,8 +19,9 @@ import {
   type EntryJudge,
   proofsOpenedWith,
   type RetiredOnChain
-} from '../../../src/midnight/seat-directory.js';
-import { seatsWithAnotherRecordsKey } from '../../../src/midnight/seat-records-keys.js';
+} from 'vaults-core/midnight/seat-directory.js';
+import { seatsWithAnotherRecordsKey } from 'vaults-core/midnight/seat-records-keys.js';
+
 import { directoryReplaysInMemory, type KeptReplay } from './directory-replays-kept.js';
 import { keysByPurpose } from './keys-by-purpose.js';
 import { seatsTakenAsked } from './seat-not-read-on-the-chain.js';

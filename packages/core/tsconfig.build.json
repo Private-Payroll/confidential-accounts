@@ -1,0 +1,16 @@
+{
+  // Emits the JavaScript Node loads; the typecheck reads the source. An install builds this before the contracts are
+  // compiled, so nothing outside the package is resolved and nothing is checked here.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "noCheck": true,
+    "noResolve": true,
+    "allowImportingTsExtensions": false,
+    "outDir": "./lib",
+    "rootDir": "./src",
+    "sourceMap": true
+  },
+  "include": ["src/**/*.ts", "src/**/*.json"],
+  "exclude": ["src/testing/**", "src/**/*.test.ts", "src/**/*.test-support.ts"]
+}

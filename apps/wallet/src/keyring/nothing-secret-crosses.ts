@@ -2,8 +2,7 @@
  * saved keys opened for the ask, as hex, base64 or base64url, is refused and not sent. */
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import type { ActingChannel, PaymentFailure, Refusal } from 'midnight-identity/profile/channel';
-
-import type { Keyring, UnreadParts } from '../../../../packages/web-shared/src/keyring-blob.js';
+import type { Keyring, UnreadParts } from 'vaults-web-shared/keyring-blob.js';
 
 /** A message this wallet was about to hand the page held a secret, and was not sent. */
 export class SecretWouldCross extends Error {

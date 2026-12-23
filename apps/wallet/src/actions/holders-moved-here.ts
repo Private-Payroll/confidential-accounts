@@ -6,7 +6,7 @@
  * one table (`CARRIED_BY`): the chain call each is carried out by, which the carry step declares the kind's move for.
  */
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
-import type { HoldersMove } from '../../../../packages/web-shared/src/company-view-probe.js';
+import type { HoldersMove } from 'vaults-web-shared/company-view-probe.js';
 import type { MovingSend } from './step-views.js';
 
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();

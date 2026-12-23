@@ -4,7 +4,7 @@ import * as L from '@midnightntwrk/ledger-v9';
 import { LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 import { describe, expect, it } from 'vitest';
 
-import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import type { VaultBuilderDeps } from './vault-builder.js';
 import { buildRetire, retireAnswered } from './vault-retire-built.js';
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SPENDS_NO_COIN } from '../../../../packages/web-shared/src/contract-call-built.js';
+import { SPENDS_NO_COIN } from 'vaults-core/midnight/contract-calls.js';
 import {
   registryPutBuilt,
   registryValuesAt,

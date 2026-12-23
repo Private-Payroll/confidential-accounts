@@ -1,11 +1,12 @@
 /* What a vault holds, read on a signer's device from the pool it opens against what the chain holds; public money from
  * the same read of the vault. Only the vault's address leaves this device: the notes, values and sums stay here. */
-import type { LedgerForm } from '../../../src/core/assets.js';
-import { type Hex, HEX64 as COLOUR } from '../../../src/core/crypto.js';
-import type { FitAnswer, HoldingAnswer, PaymentAsked, VaultHoldings } from '../../../src/core/vault-holdings.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { poolAgainstChain } from '../../../src/midnight/pool-against-chain.js';
-import type { PaymentsFitAnswer } from '../../../src/midnight/vault-notes.js';
+import type { LedgerForm } from 'vaults-core/core/assets.js';
+import { type Hex, HEX64 as COLOUR } from 'vaults-core/core/crypto.js';
+import type { FitAnswer, HoldingAnswer, PaymentAsked, VaultHoldings } from 'vaults-core/core/vault-holdings.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { poolAgainstChain } from 'vaults-core/midnight/pool-against-chain.js';
+import type { PaymentsFitAnswer } from 'vaults-core/midnight/vault-notes.js';
+
 import type { PoolTheChainHolds } from './deposit-on-device.js';
 import type { VaultOnChainOnTheWire } from './vault-worker-wire.js';
 

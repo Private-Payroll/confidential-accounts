@@ -3,7 +3,7 @@
  * a read proves. Sent and compared, never shown.
  */
 
-import type { CompanyRecordKind } from '../../../../src/midnight/sealed-record-wire.js';
+import type { CompanyRecordKind } from 'vaults-core/midnight/sealed-record-wire.js';
 import type { ListKind } from 'vaults-web-shared/records-source.js';
 
 /** The company's lists, each read whole. */

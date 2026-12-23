@@ -1,12 +1,10 @@
 /** Who has been paid, answered by the chain: some payees fail, exactly those are seen and paid again, and after an
  * interruption someone knowing only what the chain says can finish the run. */
-import { beforeEach, describe, expect, it } from 'vitest';
-
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import type { PaymentsAmong } from '../../src/core/ledger.js';
-import { CLOCK_AHEAD_SECONDS } from '../../src/core/proposal-filing.js';
-import { type buildPayoutTree, type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
-import { decide, emptyRegister, registerFor, skippedIndices } from '../../src/midnight/run-skips.js';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import type { PaymentsAmong } from 'vaults-core/core/ledger.js';
+import { CLOCK_AHEAD_SECONDS } from 'vaults-core/core/proposal-filing.js';
+import { type buildPayoutTree, type PayoutLeafInput } from 'vaults-core/midnight/payout-tree.js';
+import { decide, emptyRegister, registerFor, skippedIndices } from 'vaults-core/midnight/run-skips.js';
 import {
   describeRun,
   type PayeeAttempts,
@@ -14,7 +12,9 @@ import {
   runPayments,
   runStatus,
   stillToPay
-} from '../../src/midnight/run-status.js';
+} from 'vaults-core/midnight/run-status.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
 import { pureCircuits } from '../managed/contract/index.js';
 import {
   AccountSimulator,

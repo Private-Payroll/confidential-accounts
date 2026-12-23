@@ -4,7 +4,7 @@ import type {
   PassedOverVersion,
   SealedPool,
   SealedPoolStore
-} from '../../../src/midnight/vault-pool.js';
+} from 'vaults-core/midnight/vault-pool.js';
 
 /** Versions filed past the believed one are passed over by every read, and listed as filed. */
 export class PassedOverStore implements SealedPoolStore {

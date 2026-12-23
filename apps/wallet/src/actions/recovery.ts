@@ -3,11 +3,12 @@ import type { Identity } from 'midnight-identity/keys/derivation';
 import { type AccountAddress, type CompanyLabel, readAccountAddress } from 'midnight-identity/profile/company-label';
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
 import type { ActIntent } from 'midnight-identity/profile/request';
-
-import { type ProposalFile, standingNow } from '../../../../packages/web-shared/src/governance-from-the-chain.js';
-import type { RoundOnChain, SignerMaterial } from '../../../../packages/web-shared/src/governed-call-builder.js';
-import { signerMaterialOf } from '../../../../packages/web-shared/src/private-state.js';
-import { ApprovalNotOwed } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { type ProposalFile, standingNow } from 'vaults-web-shared/governance-from-the-chain.js';
+import type { RoundOnChain, SignerMaterial } from 'vaults-web-shared/governed-call-builder.js';
+import { signerMaterialOf } from 'vaults-web-shared/private-state.js';
+import { ApprovalNotOwed } from 'vaults-web-shared/proposal-approved-on-device.js';
 import {
   approveRecoveryHere,
   carryOutRecoveryHere,
@@ -16,20 +17,15 @@ import {
   type RecoveryDoors,
   RecoveryNotCarriedOut,
   RecoveryWindowNotRead
-} from '../../../../packages/web-shared/src/records-recovered-here.js';
-import {
-  recoveryFileOf,
-  type RecoveryParts,
-  recoveryPartsOf
-} from '../../../../packages/web-shared/src/recovery-file.js';
+} from 'vaults-web-shared/records-recovered-here.js';
+import { recoveryFileOf, type RecoveryParts, recoveryPartsOf } from 'vaults-web-shared/recovery-file.js';
 import type {
   CheckedHeadsStore,
   HeadersKeptStore,
   RecoveryWindowsKeptStore
-} from '../../../../packages/web-shared/src/tree-kept-here.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { type Hex, HEX64 } from '../../../../src/core/crypto.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
+} from 'vaults-web-shared/tree-kept-here.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+
 import {
   FeeRefused,
   type Handed,

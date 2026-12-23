@@ -9,44 +9,41 @@ import * as Ledger from '@midnightntwrk/ledger-v9';
 import { Transaction } from '@midnightntwrk/ledger-v9';
 import { LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { describe, expect, it } from 'vitest';
-
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { AccountService, openAccount } from '../../../src/core/account.js';
-import { NO_ASSET } from '../../../src/core/assets.js';
-import type { CompanyKeys } from '../../../src/core/company-key.js';
-import { type Hex, newBlinding, newSigningKeypair, newWrappingKeypair } from '../../../src/core/crypto.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import { openAccount } from 'vaults-core/core/account.js';
+import { NO_ASSET } from 'vaults-core/core/assets.js';
+import type { CompanyKeys } from 'vaults-core/core/company-key.js';
+import { type Hex, newBlinding, newSigningKeypair, newWrappingKeypair } from 'vaults-core/core/crypto.js';
 import {
   invitationIdOf,
   invitationProposalSalt,
   newInvitationToken,
   type SignedSeatInvitation,
   signSeatInvitation
-} from '../../../src/core/invitation.js';
-import { SimulatedLedger } from '../../../src/core/ledger.js';
-import { signedFoundingRoster } from '../../../src/core/roster-record.js';
-import { signSeatAddress } from '../../../src/core/seat-address.js';
-import { newSeatInvitation, proveSeatKeys } from '../../../src/core/seat-invite-proof.js';
-import { seatBlinding } from '../../../src/core/seat-opening.js';
-import { scopeOfRole } from '../../../src/core/seat-rights.js';
-import { storedSignerLeaf } from '../../../src/core/signer-leaf.js';
-import { MidnightCommitments } from '../../../src/midnight/commitments.js';
-import { NO_RETIREMENT, retirementDigestOf } from '../../../src/midnight/retirement-digest.js';
-import { recordsHereServing, serviceServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
+} from 'vaults-core/core/invitation.js';
+import { SimulatedLedger } from 'vaults-core/core/ledger.js';
+import { signedFoundingRoster } from 'vaults-core/core/roster-record.js';
+import { signSeatAddress } from 'vaults-core/core/seat-address.js';
+import { newSeatInvitation, proveSeatKeys } from 'vaults-core/core/seat-invite-proof.js';
+import { seatBlinding } from 'vaults-core/core/seat-opening.js';
+import { scopeOfRole } from 'vaults-core/core/seat-rights.js';
+import { storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { NO_KEY_FILES } from 'vaults-core/midnight/no-key-files.test-support.js';
+import { NO_RETIREMENT, retirementDigestOf } from 'vaults-core/midnight/retirement-digest.js';
+import { aJoinersWallet, aWalletSecret } from 'vaults-core/testing/a-joiners-wallet.js';
+import { anAddress } from 'vaults-core/testing/an-invitee.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+import { describe, expect, it } from 'vitest';
+
+import { AccountService } from '../../../src/core/account-service.js';
 import {
   aGovernanceProposalWrittenDownHere,
   aSeatRequestWaitingHere
 } from '../../../src/testing/a-governance-proposal-written-down-here.js';
-import { aJoinersWallet, aWalletSecret } from '../../../src/testing/a-joiners-wallet.js';
-import { aRosterASeatFiled } from '../../../src/testing/a-roster-a-seat-filed.js';
-import { anAccountLedger } from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
-import { anAddress } from '../../../src/testing/an-invitee.js';
-import { bodyField } from '../../../src/testing/answer-body.js';
-import { companyLabelFrom } from '../../../src/testing/branded-ids.js';
 import { aDatabaseForTheWholeFile } from '../../../src/testing/fresh-store.js';
-import { sealedProposalFor } from '../../../src/testing/sealed-records.js';
-import { aSeatRoundFiledBound, type ProposalWrittenAt } from '../../../src/testing/seat-round-bound.js';
-import { vaultDetails } from '../../../src/testing/vault-details.js';
 import { aLedgerHolding, aRunMadeHere, RUN_FRESH, RUN_VOUCHED } from './a-run-made-here.test-support.js';
 import {
   buildGovernedCall,
@@ -68,6 +65,11 @@ import {
 import { carryOrderHere } from './material-made-here.js';
 import { approveOnDevice } from './proposal-approved-on-device.js';
 import type { RecordsForTheRound } from './round-opened-here.js';
+import { recordsHereServing, serviceServing } from './testing/a-device-reads-only-what-a-test-serves.js';
+import { aRosterASeatFiled } from './testing/a-roster-a-seat-filed.js';
+import { anAccountLedger } from './testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+import { sealedProposalFor } from './testing/sealed-records.js';
+import { aSeatRoundFiledBound, type ProposalWrittenAt } from './testing/seat-round-bound.js';
 import { directoryHere } from './vault-page-doors.js';
 
 /* ── the builder, over stand-ins for the contract's pure functions ─────────── */
@@ -256,7 +258,7 @@ const depsWith = (log: string[], raising = false): GovernedCallDeps => ({
     }
   },
   accountCompiled: 'COMPILED',
-  accountZkConfig: 'ZK',
+  accountZkConfig: NO_KEY_FILES,
   accountPure,
   network: 'undeployed',
   /* The chain holds every proposal asked about open. */

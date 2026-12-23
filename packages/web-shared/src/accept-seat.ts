@@ -25,18 +25,18 @@ import {
   signingPublicKeyOf,
   toHex,
   type Hex
-} from '../../../src/core/crypto.js';
-import { storedSignerLeaf, type LeafScheme } from '../../../src/core/signer-leaf.js';
-import { isSignerRole, type Role } from '../../../src/core/roles.js';
-import { rightsScopeOf, seatRightsRecordOf } from '../../../src/core/seat-rights.js';
-import { newSeatBlinding, seatBlinding, type SeatOpening, type WalletKey } from '../../../src/core/seat-opening.js';
+} from 'vaults-core/core/crypto.js';
+import { storedSignerLeaf, type LeafScheme } from 'vaults-core/core/signer-leaf.js';
+import { isSignerRole, type Role } from 'vaults-core/core/roles.js';
+import { rightsScopeOf, seatRightsRecordOf } from 'vaults-core/core/seat-rights.js';
+import { newSeatBlinding, seatBlinding, type SeatOpening, type WalletKey } from 'vaults-core/core/seat-opening.js';
 import type { PendingSeat } from './keyring.js';
 import {
   proveSeatKeys,
   type SeatInvitation,
   type SeatProof,
   type SeatProofFor
-} from '../../../src/core/seat-invite-proof.js';
+} from 'vaults-core/core/seat-invite-proof.js';
 
 /** The keys a new seat is made of. Public halves leave; the rest never does. */
 export interface NewSeatKeys {

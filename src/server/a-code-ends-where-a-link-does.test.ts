@@ -1,8 +1,7 @@
 /** A code ends where a link does: the same package and the same seat request, over the invitation routes. */
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
 import { describe, expect, it, vi } from 'vitest';
-
-import { type Hex, HEX64 } from '../core/crypto.js';
 vi.mock('midnight-identity/network', async (original) =>
   (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
 );
@@ -15,6 +14,12 @@ import {
   signJoinCode,
   writeJoinCode
 } from 'midnight-identity/profile/join-code';
+import { acceptanceProofOf, tokenOfLink } from 'vaults-core/core/invitation.js';
+import { SimulatedCommitments } from 'vaults-core/core/ledger.js';
+import { openFromInbox, sealToInbox } from 'vaults-core/core/sealed-records.js';
+import { refuseASeatKeyNotFromTheInvitee } from 'vaults-core/core/seat-invite-proof.js';
+import type { PendingSignerPayload } from 'vaults-core/core/types.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import { type NewSeatKeys, newSeatKeys } from 'vaults-web-shared/accept-seat.js';
 import { addPayeeFromCodeHere, addSignerFromCodeHere, CodeNotTaken } from 'vaults-web-shared/invitation-by-code.js';
 import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
@@ -29,20 +34,14 @@ import {
   refuseASeatWhoseFingerprintIsNotTheJoiners,
   seatRequestFingerprint
 } from 'vaults-web-shared/seat-request-fingerprint.js';
+import { codeAsksOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 
-import { acceptanceProofOf, tokenOfLink } from '../core/invitation.js';
-import { SimulatedCommitments } from '../core/ledger.js';
-import { openFromInbox, sealToInbox } from '../core/sealed-records.js';
-import { refuseASeatKeyNotFromTheInvitee } from '../core/seat-invite-proof.js';
-import type { PendingSignerPayload } from '../core/types.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
 import {
   CLEOS_KEY,
   INVITE_ADDRESS_OF,
   LEAVES,
   SIGNS
 } from '../testing/an-invitation-is-made-on-the-device.test-support.js';
-import { codeAsksOver, writesOver } from '../testing/writes-over-a-send.js';
 import {
   ACME,
   ACME_INBOX,

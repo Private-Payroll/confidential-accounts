@@ -6,13 +6,14 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import express from 'express';
+import { DEPLOYED_CIRCUITS } from 'vaults-core/midnight/deferral.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { DEPLOYED_CIRCUITS } from '../midnight/deferral.js';
+import { settingsFrom } from '../settings.js';
 import { vaultArtefactFile, vaultArtefactPlaces, vaultArtefactRoutes } from './vault-artefacts.js';
 
 /* Only the files a device proves a vault's transactions with; nothing else by any spelling. */
-const places = vaultArtefactPlaces('/repo', {});
+const places = vaultArtefactPlaces('/repo', settingsFrom({}).MIDNIGHT_PARAMS_DIR);
 
 describe('THE PROVING MATERIAL A DEVICE MAY FETCH', () => {
   it("names the vault's own circuits, the network's shielded circuits and the public parameters", () => {
@@ -39,9 +40,9 @@ describe('THE PROVING MATERIAL A DEVICE MAY FETCH', () => {
     }
     /* RED WHEN: a circuit of the network's that no device proves here is served beside the three that are. */
     expect(vaultArtefactFile(places, '/builtin/zswap/9/keys/dust.prover')).toBeNull();
-    expect(
-      vaultArtefactFile(vaultArtefactPlaces('/repo', { MIDNIGHT_PARAMS_DIR: '/params' }), '/params/bls_midnight_2p9')
-    ).toBe('/params/bls_midnight_2p9');
+    expect(vaultArtefactFile(vaultArtefactPlaces('/repo', '/params'), '/params/bls_midnight_2p9')).toBe(
+      '/params/bls_midnight_2p9'
+    );
   });
 
   it("A VAULT CALL ALSO PROVES THE ACCOUNT'S recordPaymentFromVault, approveVaultChange OR vaultGovernance, AND A SIGNER'S DEVICE PROVES propose, approve, cancel, removeSignerAndSetThreshold, setThreshold, setVaultThreshold, adopt, setPolicy, setPolicyBar, rotateCompanyKeys, clearRun, anchor AND recoverAnchor, AND ANY DEVICE'S closeDeadProposal, ARE SERVED, AND THE ACCOUNT'S CIRCUITS NO DEVICE PROVES ARE NOT (THE WHOLE SERVED LIST IS PINNED IN vault-worker-routing.test.ts)", () => {
@@ -192,7 +193,7 @@ const get = (server: Server, path: string): Promise<{ status: number; body: Buff
 
 const serve = async (root: string): Promise<Server> => {
   const app = express();
-  app.use(vaultArtefactRoutes(vaultArtefactPlaces(root, {}), known));
+  app.use(vaultArtefactRoutes(vaultArtefactPlaces(root, settingsFrom({}).MIDNIGHT_PARAMS_DIR), known));
   return new Promise<Server>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });

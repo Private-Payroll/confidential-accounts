@@ -9,8 +9,8 @@
  * sent alone gets, and every one after it is not sent and is answered as not filed, so the next attempt files it again.
  * A change found before the first write sends nothing, and every filing of the batch is answered with that change.
  */
-import { VaultRecordRefused, type SealedPool } from '../../../src/midnight/vault-pool.js';
-import type { ManifestEntryBody } from '../../../src/midnight/record-manifest.js';
+import { VaultRecordRefused, type SealedPool } from 'vaults-core/midnight/vault-pool.js';
+import type { ManifestEntryBody } from 'vaults-core/midnight/record-manifest.js';
 import type { RecordsEntered } from './record-entered-here.js';
 import type { RecordWrite } from './records-source.js';
 

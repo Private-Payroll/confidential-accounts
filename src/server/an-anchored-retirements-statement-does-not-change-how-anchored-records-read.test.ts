@@ -1,12 +1,12 @@
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import { companyRecordKey, FILING_REFUSAL } from 'vaults-core/midnight/seat-directory.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { type DirectoryHere, judgeIn } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Hex } from '../core/crypto.js';
-import type { RecordsAsked } from '../midnight/records-held.js';
-import { companyRecordKey, FILING_REFUSAL } from '../midnight/seat-directory.js';
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
 import { aRecordFiledBy, readCompany } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

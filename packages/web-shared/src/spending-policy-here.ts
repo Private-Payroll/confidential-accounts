@@ -1,11 +1,10 @@
 /** A vault's spending policy, set and read on a signer's own device: a sealed company record that only a signer's device opens. */
 import type { AccountGovernance, AccountRoleEntry } from 'midnight-identity/profile/records-key';
 import { MOST_ROLES_ASKED } from 'midnight-identity/profile/request';
-
-import { type AssetId, assetIdHex } from '../../../src/core/assets.js';
-import { epochInForce, type KeysHeld } from '../../../src/core/company-key.js';
-import { type Hex, HEX64, newBlinding } from '../../../src/core/crypto.js';
-import { type SealedCompanyRecord, verifiedCompanyFiler } from '../../../src/midnight/sealed-record-wire.js';
+import { type AssetId, assetIdHex } from 'vaults-core/core/assets.js';
+import { epochInForce, type KeysHeld } from 'vaults-core/core/company-key.js';
+import { type Hex, HEX64, newBlinding } from 'vaults-core/core/crypto.js';
+import { type SealedCompanyRecord, verifiedCompanyFiler } from 'vaults-core/midnight/sealed-record-wire.js';
 import {
   openSpendingPolicy,
   PolicyNotOpenedHere,
@@ -15,7 +14,8 @@ import {
   policyTermsToWire,
   sealSpendingPolicy,
   type SpendingPolicySecrets
-} from '../../../src/midnight/spending-policy-record.js';
+} from 'vaults-core/midnight/spending-policy-record.js';
+
 import { type GovernanceDoors, type GovernedOutcome, governOnDevice } from './company-change-on-device.js';
 import type { SpendingPolicyKeys } from './governed-call-builder.js';
 import { refusedBeforeSending } from './hand-over.js';

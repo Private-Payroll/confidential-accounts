@@ -1,8 +1,9 @@
 /** Why the company's roster was not read on this device, and the note a refused read leaves in the console report. */
-import type { RosterWitnesses } from '../../../src/core/roster-record.js';
-import type { Account } from '../../../src/core/types.js';
-import type { RecordsHeld } from '../../../src/midnight/records-held.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
+import type { RosterWitnesses } from 'vaults-core/core/roster-record.js';
+import type { Account } from 'vaults-core/core/types.js';
+import type { RecordsHeld } from 'vaults-core/midnight/records-held.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+
 import { notePreparing } from './read-bound.js';
 import type { directoryHere } from './vault-page-doors.js';
 

@@ -4,26 +4,26 @@ import { CompactError } from '@midnight-ntwrk/compact-runtime';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import { type Hex } from 'vaults-core/core/crypto.js';
+import { PUBLIC_PAYMENT_SAYS } from 'vaults-core/core/movement.js';
+import type { SignedProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payeeFor, unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import type * as OneOffHereModule from 'vaults-web-shared/one-off-here.js';
+import type * as OneOffRaisedHereModule from 'vaults-web-shared/one-off-raised-here.js';
+import type * as ProposalApprovedOnDeviceModule from 'vaults-web-shared/proposal-approved-on-device.js';
+import { NOT_ENOUGH_APPROVALS } from 'vaults-web-shared/proposal-approved-on-device.js';
+import type * as RunChargedHereModule from 'vaults-web-shared/run-charged-here.js';
+import type * as SpendingPolicyReadHereModule from 'vaults-web-shared/spending-policy-read-here.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import type * as VaultPayPrivatelyAndMergeModule from 'vaults-web-shared/vault-pay-privately-and-merge.js';
+import type * as VaultPublicPayoutModule from 'vaults-web-shared/vault-public-payout.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
-import type * as OneOffHereModule from '../../../../packages/web-shared/src/one-off-here.js';
-import type * as OneOffRaisedHereModule from '../../../../packages/web-shared/src/one-off-raised-here.js';
-import type * as ProposalApprovedOnDeviceModule from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
-import { NOT_ENOUGH_APPROVALS } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
-import type * as RunChargedHereModule from '../../../../packages/web-shared/src/run-charged-here.js';
-import type * as SpendingPolicyReadHereModule from '../../../../packages/web-shared/src/spending-policy-read-here.js';
-import type * as VaultPayPrivatelyAndMergeModule from '../../../../packages/web-shared/src/vault-pay-privately-and-merge.js';
-import type * as VaultPublicPayoutModule from '../../../../packages/web-shared/src/vault-public-payout.js';
-import { type Hex } from '../../../../src/core/crypto.js';
-import { PUBLIC_PAYMENT_SAYS } from '../../../../src/core/movement.js';
-import type { SignedProposalFiling } from '../../../../src/core/proposal-filing.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../../src/testing/assets.js';
-import { payeeFor, unshieldedPayeeFor } from '../../../../src/testing/payees.js';
 import {
   ACCOUNT,
   aChainServing,
@@ -74,7 +74,7 @@ const t = vi.hoisted(() => ({
   vendorChecked: null as null | ((...a: VendorCheckedAsked) => Promise<void>),
   policy: null as null | ((...a: PolicyAsked) => Promise<unknown>)
 }));
-vi.mock('../../../../packages/web-shared/src/one-off-raised-here.js', async (real) => ({
+vi.mock('vaults-web-shared/one-off-raised-here.js', async (real) => ({
   ...(await real<typeof OneOffRaisedHereModule>()),
   raiseOneOffHere: (...a: RaiseAsked) => {
     t.calls.push('raise');
@@ -85,35 +85,35 @@ vi.mock('../../../../packages/web-shared/src/one-off-raised-here.js', async (rea
     return t.toPay!(...a);
   }
 }));
-vi.mock('../../../../packages/web-shared/src/run-charged-here.js', async (real) => ({
+vi.mock('vaults-web-shared/run-charged-here.js', async (real) => ({
   ...(await real<typeof RunChargedHereModule>()),
   chargeTheRunHere: (...a: ChargeAsked) => {
     t.calls.push('charge');
     return t.charge!(...a);
   }
 }));
-vi.mock('../../../../packages/web-shared/src/vault-pay-privately-and-merge.js', async (real) => ({
+vi.mock('vaults-web-shared/vault-pay-privately-and-merge.js', async (real) => ({
   ...(await real<typeof VaultPayPrivatelyAndMergeModule>()),
   payPrivatelyFromCompanyVault: (...a: PayPrivatelyAsked) => {
     t.calls.push('pay-privately');
     return t.payPrivately!(...a);
   }
 }));
-vi.mock('../../../../packages/web-shared/src/vault-public-payout.js', async (real) => ({
+vi.mock('vaults-web-shared/vault-public-payout.js', async (real) => ({
   ...(await real<typeof VaultPublicPayoutModule>()),
   payPubliclyFromCompanyVault: (...a: PayPubliclyAsked) => {
     t.calls.push('pay-publicly');
     return t.payPublicly!(...a);
   }
 }));
-vi.mock('../../../../packages/web-shared/src/proposal-approved-on-device.js', async (real) => ({
+vi.mock('vaults-web-shared/proposal-approved-on-device.js', async (real) => ({
   ...(await real<typeof ProposalApprovedOnDeviceModule>()),
   approveOnDevice: (...a: ApproveAsked) => {
     t.calls.push('approve');
     return t.approve!(...a);
   }
 }));
-vi.mock('../../../../packages/web-shared/src/one-off-here.js', async (real) => ({
+vi.mock('vaults-web-shared/one-off-here.js', async (real) => ({
   ...(await real<typeof OneOffHereModule>()),
   oneOffsHere: async () => {
     t.calls.push('every-one-off');
@@ -148,7 +148,7 @@ vi.mock('./upkeep.js', async (real) => {
     })
   };
 });
-vi.mock('../../../../packages/web-shared/src/spending-policy-read-here.js', async (real) => ({
+vi.mock('vaults-web-shared/spending-policy-read-here.js', async (real) => ({
   ...(await real<typeof SpendingPolicyReadHereModule>()),
   spendingPolicyHere: (...a: PolicyAsked) => t.policy!(...a)
 }));
@@ -157,10 +157,10 @@ const { oneOffPaymentAction } = await import('./one-off-payment.js');
 const { oneOffAskedOf } = await import('./one-off-payment-asked.js');
 const { payDoorsFor } = await import('./one-off-payment-doors.js');
 const { companyRecordsFor, pureCircuits } = await import('./company-records-in-the-wallet.js');
-const { OneOffRefused } = await import('../../../../src/midnight/one-off-kind.js');
-const op = await import('../../../../packages/web-shared/src/vault-payment-in-flight.js');
-const { LegNotRaisedHere } = await import('../../../../packages/web-shared/src/leg-raise-doors.js');
-const { ApprovalNotOwed } = await import('../../../../packages/web-shared/src/proposal-approved-on-device.js');
+const { OneOffRefused } = await import('vaults-core/midnight/one-off-kind.js');
+const op = await import('vaults-web-shared/vault-payment-in-flight.js');
+const { LegNotRaisedHere } = await import('vaults-web-shared/leg-raise-doors.js');
+const { ApprovalNotOwed } = await import('vaults-web-shared/proposal-approved-on-device.js');
 const { approveProposalAction } = await import('./approve-proposal.js');
 /* No removal is carried out in these tests: the hook that changes the vault secrets after one is never reached. */
 const AFTER_A_REMOVAL = {

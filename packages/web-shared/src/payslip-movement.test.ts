@@ -1,9 +1,9 @@
+import { toHex } from 'vaults-core/core/crypto.js';
+import { buildRun, paidMovementOfLeaf } from 'vaults-core/midnight/payout-tree.js';
+import { payeeFor, payFor, unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 import { describe, expect, it } from 'vitest';
 
-import { toHex } from '../../../src/core/crypto.js';
-import { buildRun, paidMovementOfLeaf } from '../../../src/midnight/payout-tree.js';
-import { payeeFor, payFor, unshieldedPayeeFor } from '../../../src/testing/payees.js';
-import { vaultDetails } from '../../../src/testing/vault-details.js';
 import { contractCircuits, movementOfPayslip } from './payslip-movement.js';
 
 /*

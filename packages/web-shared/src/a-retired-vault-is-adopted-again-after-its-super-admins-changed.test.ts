@@ -2,9 +2,9 @@
  * A retired vault adopted again after the super admins changed is read from its state today, since its deploy is no
  * longer held by the company's committee and never will be; a first adoption still reads its deploy.
  */
+import type { Hex } from 'vaults-core/core/crypto.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Hex } from '../../../src/core/crypto.js';
 import { createCompanyVault } from './vault-created-and-started.js';
 import {
   ACCOUNT,

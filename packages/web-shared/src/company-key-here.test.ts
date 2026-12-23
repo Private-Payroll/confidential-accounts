@@ -1,20 +1,20 @@
 /** The company's key at every epoch, and its change after a signer leaves, on each signer's own device (`companyKeyHere`, `rotateTheCompanyKeyHere`): over a directory double, and for one removal over real HTTP. */
 import { readFileSync } from 'node:fs';
 
+import { companyKeyOfPayKey, sealedPrevious } from 'vaults-core/core/company-key.js';
+import { type Hex, newSymmetricKey } from 'vaults-core/core/crypto.js';
+import { signRunFiling } from 'vaults-core/core/run-filing.js';
+import { inboxPublicKey, sealToInbox } from 'vaults-core/core/sealed-records.js';
+import { sealRecord } from 'vaults-core/core/sealed-records.js';
+import { newNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { applyFiling } from 'vaults-core/midnight/directory-filing-applied.js';
+import type * as OnChainSeal from 'vaults-core/midnight/on-chain-seal.js';
+import { payKeyCommitmentOf } from 'vaults-core/midnight/pay-key-commitment.js';
+import { recordKeyOf, runEntry } from 'vaults-core/midnight/record-manifest.js';
+import { NO_RETIREMENT } from 'vaults-core/midnight/retirement-digest.js';
+import { asAMember, type DirectoryFiling, type RotateChange } from 'vaults-core/midnight/seat-directory.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { companyKeyOfPayKey, sealedPrevious } from '../../../src/core/company-key.js';
-import { type Hex, newSymmetricKey } from '../../../src/core/crypto.js';
-import { signRunFiling } from '../../../src/core/run-filing.js';
-import { inboxPublicKey, sealToInbox } from '../../../src/core/sealed-records.js';
-import { sealRecord } from '../../../src/core/sealed-records.js';
-import { newNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
-import { applyFiling } from '../../../src/midnight/directory-filing-applied.js';
-import type * as OnChainSeal from '../../../src/midnight/on-chain-seal.js';
-import { payKeyCommitmentOf } from '../../../src/midnight/pay-key-commitment.js';
-import { recordKeyOf, runEntry } from '../../../src/midnight/record-manifest.js';
-import { NO_RETIREMENT } from '../../../src/midnight/retirement-digest.js';
-import { asAMember, type DirectoryFiling, type RotateChange } from '../../../src/midnight/seat-directory.js';
 import { fileDatabase } from '../../../src/server/a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
@@ -29,7 +29,6 @@ import {
   seatsOnTheChain,
   store
 } from '../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
-import { recordsHereServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
 import { theMembersScope } from '../../../src/testing/scopes-through-their-checks.js';
 import {
   answerDigestOf,
@@ -68,11 +67,12 @@ import { rotateTheCompanyKeyHere } from './company-key-sealed.js';
 import { keysInTheFilings } from './company-keys-in-the-filings.js';
 import { keptRunHere } from './run-rebuilt-here.js';
 import { removeSignerOnDevice } from './signer-removed-on-device.js';
+import { recordsHereServing } from './testing/a-device-reads-only-what-a-test-serves.js';
 import type { DirectoryHere } from './vault-page-doors.js';
 
 /* One stand-in a case may set, passing through to the real seal when unset: the pay key a rotation seals for a seat. */
 const stand = vi.hoisted(() => ({ sealed: null as null | ((seat: string, key: string) => string) }));
-vi.mock('../../../src/midnight/on-chain-seal.js', async (real) => {
+vi.mock('vaults-core/midnight/on-chain-seal.js', async (real) => {
   const actual = await real<typeof OnChainSeal>();
   return {
     ...actual,

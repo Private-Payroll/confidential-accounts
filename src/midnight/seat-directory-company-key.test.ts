@@ -1,29 +1,16 @@
-import { directoryReplaysInMemory, type DirectoryReplaysKept } from 'vaults-web-shared/directory-replays-kept.js';
+import { keyCheckOf, sealedPrevious } from 'vaults-core/core/company-key.js';
+import { type Hex, newSymmetricKey, sign } from 'vaults-core/core/crypto.js';
+import { seatInvitationMessage, type SeatInvitationTerms } from 'vaults-core/core/invitation.js';
+import type { SeatOpening } from 'vaults-core/core/seat-opening.js';
+import { ALL_VAULTS, rightsOfRole, rightsScopeOf, scopeOfRole } from 'vaults-core/core/seat-rights.js';
+import { EVERY_RIGHT } from 'vaults-core/core/vault-approvers.js';
 import {
-  type DirectoryBelieved,
-  directoryWithItsRecordsHere,
-  passedOverSaid,
-  type RecordsHeldHere
-} from 'vaults-web-shared/vault-page-doors.js';
-import { describe, expect, it } from 'vitest';
-
-import { keyCheckOf, sealedPrevious } from '../core/company-key.js';
-import { type Hex, newSymmetricKey, sign } from '../core/crypto.js';
-import { seatInvitationMessage, type SeatInvitationTerms } from '../core/invitation.js';
-import type { SeatOpening } from '../core/seat-opening.js';
-import { ALL_VAULTS, rightsOfRole, rightsScopeOf, scopeOfRole } from '../core/seat-rights.js';
-import { EVERY_RIGHT } from '../core/vault-approvers.js';
-import { leafOfTheContract, leavesOfTheContract } from '../testing/directory-seats.js';
-import {
-  invitedLeafOfTheTestChain,
-  invitedSeatsOfTheTestChain,
-  proposalIdentityOfTheContract,
-  proposalMadeByHere
-} from '../testing/invitation-approved.js';
-import { believedDirectory as believedWith, directoryReplayed as replayedWith } from './directory-replayed.js';
-import { directoryEntry, recordKeyOf } from './record-manifest.js';
-import { GENESIS } from './record-tree.js';
-import { DIRECTORY } from './records-held.js';
+  believedDirectory as believedWith,
+  directoryReplayed as replayedWith
+} from 'vaults-core/midnight/directory-replayed.js';
+import { directoryEntry, recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
+import { GENESIS } from 'vaults-core/midnight/record-tree.js';
+import { DIRECTORY } from 'vaults-core/midnight/records-held.js';
 import {
   type AccountHeld,
   asAMember,
@@ -34,7 +21,23 @@ import {
   emptyDirectory,
   proofsOpenedWith,
   type RetiredOnChain
-} from './seat-directory.js';
+} from 'vaults-core/midnight/seat-directory.js';
+import { directoryReplaysInMemory, type DirectoryReplaysKept } from 'vaults-web-shared/directory-replays-kept.js';
+import { leafOfTheContract, leavesOfTheContract } from 'vaults-web-shared/testing/directory-seats.js';
+import {
+  invitedLeafOfTheTestChain,
+  invitedSeatsOfTheTestChain,
+  proposalIdentityOfTheContract,
+  proposalMadeByHere
+} from 'vaults-web-shared/testing/invitation-approved.js';
+import {
+  type DirectoryBelieved,
+  directoryWithItsRecordsHere,
+  passedOverSaid,
+  type RecordsHeldHere
+} from 'vaults-web-shared/vault-page-doors.js';
+import { describe, expect, it } from 'vitest';
+
 import {
   ACCOUNT,
   ADA,

@@ -4,7 +4,7 @@
  * vault's material is never asked for a circuit it does not hold.
  */
 import { circuitOf, type ArtefactSource } from './key-material.js';
-import { ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE } from '../../../src/midnight/vault-contract.js';
+import { ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE } from 'vaults-core/midnight/vault-contract.js';
 /**
  * **A PRIVATE DEPOSIT OR PAYMENT ALSO PROVES THE NETWORK'S OWN SHIELDED CIRCUITS**
  * (`spend`, `output`, `sign`), asked for as `midnight/zswap/<circuit>`. They are

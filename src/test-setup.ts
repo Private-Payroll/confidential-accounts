@@ -3,9 +3,9 @@
  * and the guard on synchronous matchers. Do not raise the wait to cover a race: await the thing that settles it.
  */
 import { configure } from '@testing-library/dom';
+import { NETWORK_IDS, networkRecord } from 'vaults-core/core/networks.js';
 import { chai } from 'vitest';
 
-import { NETWORK_IDS, networkRecord } from './core/networks.js';
 import { refusePromisesToSyncMatchers } from './testing/no-promise-to-a-sync-matcher.js';
 
 configure({ asyncUtilTimeout: 5000 });

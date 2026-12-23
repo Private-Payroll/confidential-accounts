@@ -1,8 +1,9 @@
 /** The company's records are read one way, through its source and its view: every source file of the page, the wallet and the shared packages is scanned for a second way to the service or the chain, and the inventory of every place a company is read from is held to what exists. */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { productFiles } from 'vaults-core/testing/product-files.js';
 import { parseSync } from 'vite';
 import { describe, expect, it } from 'vitest';
 
@@ -13,14 +14,16 @@ import { howOf, THROUGH_A_DOOR, WRITES_ON_A_SOURCE, writesNotNamed } from './rec
 const CENSUS = false;
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
-/* The page, the wallet and their packages, and the repository's own `src/core` and `src/midnight` that the device imports. */
+/* The page, the wallet and their packages, and the repository's own `core` and `midnight` folders that the device imports, in `src/` and in the shared package. */
 const SCANNED = [
   'apps/web/src',
   'apps/wallet/src',
   'packages/web-shared/src',
   'packages/identity/src',
   'src/core',
-  'src/midnight'
+  'src/midnight',
+  'packages/core/src/core',
+  'packages/core/src/midnight'
 ];
 
 /** The records' own files: the only files that may name the service's paths or hold its transport. */
@@ -36,9 +39,9 @@ const FOUNDATION = new Set([
   'packages/web-shared/src/person-asks.ts',
   'packages/web-shared/src/person-on-page.ts',
   /* The wire's own definitions of the records' paths, which every device and the service name them by. */
-  'src/midnight/account-paths.ts',
-  'src/midnight/record-manifest.ts',
-  'src/midnight/sealed-record-wire.ts'
+  'packages/core/src/midnight/account-paths.ts',
+  'packages/core/src/midnight/record-manifest.ts',
+  'packages/core/src/midnight/sealed-record-wire.ts'
 ]);
 
 /**
@@ -64,11 +67,15 @@ const NOT_THE_COMPANYS_SERVICE: Readonly<Record<string, string>> = Object.freeze
   'packages/web-shared/src/vault-worker-deps.ts': 'the proving keys and parameters, in the worker',
   'packages/web-shared/src/my-payslips.ts': "the payee's own payslips",
   'packages/web-shared/src/error-sink.ts': "the development console's error report",
-  'src/core/account.ts': "the ledger's own `fetch` of an account's state record, which is no request to the service",
-  'src/core/proposal-standing.ts': "a refusal's words, which name the ledger status route to a person and send nothing",
-  'src/midnight/contract-history.ts': 'the chain indexer, by the address of the indexer the caller names',
-  'src/midnight/indexer-queries.ts': 'the chain indexer, by the address of the indexer the caller names',
-  'src/midnight/projections-dust-wallet.ts': 'the chain indexer, by the address of the indexer the caller names',
+  'packages/core/src/core/account.ts':
+    "the ledger's own `fetch` of an account's state record, which is no request to the service",
+  'packages/core/src/core/proposal-standing.ts':
+    "a refusal's words, which name the ledger status route to a person and send nothing",
+  'packages/core/src/midnight/contract-history.ts': 'the chain indexer, by the address of the indexer the caller names',
+  'packages/core/src/midnight/indexer-asked.ts': 'the chain indexer, by the address of the indexer the caller names',
+  'packages/core/src/midnight/indexer-queries.ts': 'the chain indexer, by the address of the indexer the caller names',
+  'packages/core/src/midnight/projections-dust-wallet.ts':
+    'the chain indexer, by the address of the indexer the caller names',
   'apps/wallet/src/chain/sent-to-the-companys-service.ts':
     "the relay the company hosts itself, handed a finished call through the runner's one send gate"
 });
@@ -443,7 +450,9 @@ const fileOf = (file: string, spec: string): string | null => {
     ? posix.normalize(posix.join(dirname(file), spec))
     : spec.startsWith('vaults-web-shared/')
       ? `packages/web-shared/src/${spec.slice('vaults-web-shared/'.length)}`
-      : null;
+      : spec.startsWith('vaults-core/')
+        ? `packages/core/src/${spec.slice('vaults-core/'.length)}`
+        : null;
   if (base === null) return null;
   return (
     [base, base.replace(/\.js$/u, '.ts'), base.replace(/\.js$/u, '.tsx')].find(
@@ -620,22 +629,10 @@ export function secondWaysIn(file: string, text: string): SecondWay[] {
   return found;
 }
 
-const sourceFiles = (dir: string): string[] =>
-  readdirSync(join(ROOT, dir)).flatMap((name) => {
-    const rel = `${dir}/${name}`;
-    if (name === 'node_modules' || name.startsWith('.')) return [];
-    if (statSync(join(ROOT, rel)).isDirectory()) return sourceFiles(rel);
-    return /\.tsx?$/.test(name) && !/\.test(-support)?\.tsx?$/.test(name) && !name.endsWith('.d.ts') ? [rel] : [];
-  });
+const sourceFiles = (dir: string): string[] => productFiles(ROOT, [dir], /(?<!\.d|\.test|\.test-support)\.tsx?$/u);
 
 /** Every source file under `dir`, its tests and test supports included. */
-const everyFile = (dir: string): string[] =>
-  readdirSync(join(ROOT, dir)).flatMap((name) => {
-    const rel = `${dir}/${name}`;
-    if (name === 'node_modules' || name.startsWith('.')) return [];
-    if (statSync(join(ROOT, rel)).isDirectory()) return everyFile(rel);
-    return /\.tsx?$/.test(name) && !name.endsWith('.d.ts') ? [rel] : [];
-  });
+const everyFile = (dir: string): string[] => productFiles(ROOT, [dir], /(?<!\.d)\.tsx?$/u);
 
 /* The reads and sends the view and the source replaced: none is made again, for the product or for its tests. */
 const REPLACED = [
@@ -696,7 +693,9 @@ const SOURCE_MAKERS = new Set(['serviceSource', 'sourceOnPage', 'sourceOf']);
 /* The doors made over a record source that write on it (the tree's header filing, the manifest's entry): made over one, they write with no check before it. */
 const WRITERS_OVER_A_SOURCE = new Set(['treeServiceOf', 'manifestServiceOf']);
 
-const isTestFile = (file: string): boolean => /\.test(-support)?\.tsx?$/u.test(file) || file.startsWith('src/testing/');
+const isTestFile = (file: string): boolean =>
+  /\.test(-support)?\.tsx?$/u.test(file) ||
+  /^(packages\/(core|web-shared)\/)?src\/testing\/|^apps\/wallet\/src\/testing\/a-wallet-founds/u.test(file);
 
 /** The functions a file declares by name, a declaration or a name bound to an arrow or function expression, each by its name. */
 const functionsDeclaredIn = (program: Node): Map<string, Node> => {
@@ -849,9 +848,9 @@ const OPTIONAL_PAIR_OF = (code: string, type: string): boolean =>
 
 /** Every second way in every file scanned. */
 export const census = (): SecondWay[] =>
-  SCANNED.flatMap(sourceFiles).flatMap((file) =>
-    secondWaysIn(relative(ROOT, join(ROOT, file)), readFileSync(join(ROOT, file), 'utf8'))
-  );
+  SCANNED.flatMap(sourceFiles)
+    .filter((file) => !isTestFile(file))
+    .flatMap((file) => secondWaysIn(relative(ROOT, join(ROOT, file)), readFileSync(join(ROOT, file), 'utf8')));
 
 const REGISTRY = 'apps/wallet/src/actions/registry.ts';
 
@@ -1301,13 +1300,13 @@ describe("the company's records are read one way", () => {
     ]);
     /* RED WHEN: a test builds its own stand-in for the company's view, which reads and writes with no check before a write. */
     expect(
-      [...SCANNED, 'src', 'contracts/test']
+      [...SCANNED, 'src', 'packages/core/src/wiring', 'contracts/test']
         .flatMap(everyFile)
         .filter((file) => viewMadeByHandIn(file, readFileSync(join(ROOT, file), 'utf8')))
     ).toEqual([]);
     /* RED WHEN: a test support or a product file builds its own copy of a read the view or the source already makes. */
     expect(
-      [...SCANNED, 'src', 'contracts/test']
+      [...SCANNED, 'src', 'packages/core/src/wiring', 'contracts/test']
         .flatMap(everyFile)
         .flatMap((file) => replacedMadeIn(file, readFileSync(join(ROOT, file), 'utf8')))
     ).toEqual([]);
@@ -1369,7 +1368,9 @@ describe("the company's records are read one way", () => {
         '// serviceSource(call, co).write(w)\nconst v = companyViewFor(serviceSource(call, co), d, h); await v.write([w]); kept.write(co, x);'
       )
     ).toEqual([]);
-    const files = [...SCANNED, 'src', 'contracts/test'].flatMap(everyFile).filter(isTestFile);
+    const files = [...SCANNED, 'src', 'packages/core/src/wiring', 'contracts/test']
+      .flatMap(everyFile)
+      .filter(isTestFile);
     const named = 'src/server/record-manifest-route.test.ts';
     /* RED WHEN: a write straight on a source passes in a file named only for writing through a door. */
     expect(

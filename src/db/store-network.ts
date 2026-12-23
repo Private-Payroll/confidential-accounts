@@ -1,8 +1,7 @@
 /** Which network a database's store holds, written once and checked at every start, and the wirings that wrote it. */
 import type { Sql, TransactionSql } from 'postgres';
+import { type Marked, type Provenance, provenanceOf } from 'vaults-core/core/provenance.js';
 import { z } from 'zod';
-
-import { type Marked, type Provenance, provenanceOf } from '../core/provenance.js';
 
 /** The database handle this needs: postgres.js's tagged template. */
 export type StampSql = (
@@ -57,18 +56,18 @@ export function refuseAStoreOfAnotherNetwork(seen: StoreSeen, network: string): 
       `  This service is built for "${network}", and the database it was handed already holds companies, people,\n` +
       '  sign-ins or sealed records written before it said which network its store holds. Serving it could show\n' +
       "  another network's companies against this chain. Nothing was started.\n" +
-      `  What resolves it: hand the service an empty database for ${network} with every migration applied (RUN-WEB\n` +
-      "  hands it the network's local database; a service started on its own takes the one DATABASE_URL names),\n" +
-      `  then start again; it is stamped for ${network} the first time the service starts on it. The records in\n` +
-      '  this database are left as they are.'
+      `  What resolves it: give the service an empty database for ${network}. Set MIGRATION_DATABASE_URL to it and run\n` +
+      '  npm run migrate, call provision_logins there, point DATABASE_URL at the service login that makes, then start\n' +
+      '  again. For the local database the scripts keep, move its folder aside and start again. The records here are\n' +
+      '  left as they are.'
     );
   }
   if (stamped === null) {
     return (
       'THE DATABASE DOES NOT SAY WHICH NETWORK ITS STORE HOLDS.\n\n' +
       `  The service wrote "${network}" into it and could not read it back. Nothing was started.\n` +
-      '  Run the database setup, which applies every migration and says what is wrong with the\n' +
-      '  database, then start again.'
+      '  Check that npm run migrate succeeds on this database and that the service login can read it,\n' +
+      '  then start again.'
     );
   }
   return (
@@ -76,9 +75,8 @@ export function refuseAStoreOfAnotherNetwork(seen: StoreSeen, network: string): 
     `  It was first started on "${stamped}", and this service is built for "${network}". Serving it\n` +
     "  would show one network's companies while reading and writing another network's chain.\n" +
     '  Nothing was started.\n' +
-    `  What resolves it: hand the service ${network}'s own database (RUN-WEB hands it the network's local database;\n` +
-    '  a service started on its own takes the one DATABASE_URL names; a new database is stamped for\n' +
-    `  ${network} the first time the service starts on it), or run the build for ${stamped}.`
+    `  What resolves it: give the service ${network}'s own database (set DATABASE_URL to it, or move the local\n` +
+    '  database folder aside), then start again.'
   );
 }
 

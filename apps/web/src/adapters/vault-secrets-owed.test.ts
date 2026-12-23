@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 /* The signers page's read on load of which vaults owe a new secret and why, the keyring, the wallet and the vault
  * worker stood in for; a vault whose read failed is named unread, never counted as owing nothing. */
+import { toHex } from 'vaults-core/core/crypto.js';
+import { sealingKeyPairOf } from 'vaults-core/midnight/on-chain-seal.js';
 import type * as keyringModule from 'vaults-web-shared/keyring.js';
 import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
 import type * as walletAsksModule from 'vaults-web-shared/wallet-asks.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { toHex } from '../../../../src/core/crypto.js';
-import { sealingKeyPairOf } from '../../../../src/midnight/on-chain-seal.js';
 import type * as filingJudgeModule from './filing-judge.js';
 import { aViewOf } from './page-view.test-support.js';
 

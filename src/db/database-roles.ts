@@ -2,6 +2,7 @@
 import type { Sql } from 'postgres';
 import { z } from 'zod';
 
+import { settingsFrom, URLS_THE_SERVICE_NEVER_HOLDS } from '../settings.js';
 import type { RecordsQuery } from './durable-commits.js';
 
 /** The two logins the provisioning makes, each with its password. */
@@ -9,9 +10,6 @@ export interface Logins {
   readonly service: { readonly user: string; readonly password: string };
   readonly backup: { readonly user: string; readonly password: string };
 }
-
-/** The settings that name a login the service never holds: the schema owner's and the backup's. */
-export const URLS_THE_SERVICE_NEVER_HOLDS = ['MIGRATION_DATABASE_URL', 'BACKUP_DATABASE_URL'] as const;
 
 /** `env` without the settings that name a login the service never holds, for a process that runs as the service does. */
 export const asTheServiceRuns = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
@@ -58,7 +56,7 @@ export class DatabaseLoginRefused extends Error {
   ) {
     super(
       `the database login ${login} was refused as the service's: ${RESOLVES[why]}. Nothing was read or written. ` +
-        "What resolves it: point DATABASE_URL at the service login the database setup made, and keep the owner's and the backup's URLs out of the service."
+        "What resolves it: call provision_logins on the database as a superuser, point DATABASE_URL at the service login it makes, and keep the owner's and the backup's URLs out of the service."
     );
     this.name = 'DatabaseLoginRefused';
   }
@@ -79,7 +77,10 @@ const loginRow = z.array(
  * Refuses a login that row-level security would not bind, and a process that holds a login the service never holds.
  * @throws DatabaseLoginRefused
  */
-export async function assertTheServiceLogin(sql: RecordsQuery, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+export async function assertTheServiceLogin(
+  sql: RecordsQuery,
+  held: Readonly<Partial<Record<(typeof URLS_THE_SERVICE_NEVER_HOLDS)[number], string>>> = settingsFrom()
+): Promise<void> {
   const [row] = loginRow.parse(
     await sql`
     WITH kept AS (
@@ -101,7 +102,7 @@ export async function assertTheServiceLogin(sql: RecordsQuery, env: NodeJS.Proce
   if (row.climbs) throw new DatabaseLoginRefused('may-become-unbound', row.login);
   if (row.owns) throw new DatabaseLoginRefused('table-owner', row.login);
   if (row.writes) throw new DatabaseLoginRefused('writes-a-view', row.login);
-  if (URLS_THE_SERVICE_NEVER_HOLDS.some((name) => (env[name] ?? '') !== ''))
+  if (URLS_THE_SERVICE_NEVER_HOLDS.some((name) => (held[name] ?? '') !== ''))
     throw new DatabaseLoginRefused('holds-another-login', row.login);
 }
 

@@ -3,9 +3,8 @@
 import './company-harness.test-support.js';
 
 import { NETWORK } from 'midnight-identity/network';
+import { addressFor } from 'midnight-identity/wallet/address';
 import { describe, expect, it } from 'vitest';
-
-import { addressFor } from '../../../../packages/identity/src/wallet/address.js';
 
 /* The address `addressFor` makes in node's own realm from thirty-two bytes of 7 on the page's network, printed once in a plain node process. */
 const MADE_IN_NODE =

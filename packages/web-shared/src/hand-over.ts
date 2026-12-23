@@ -1,8 +1,8 @@
 /** Where a call this device proved goes once finished: our service, the company's own service, or straight to the chain
  * from the person's own wallet; on every way but ours our service is still told what it keeps, and reads the chain. */
 
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import type { VaultCallKind } from '../../../src/wiring/vault-call-checks.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { VaultCallKind } from 'vaults-core/wiring/vault-call-checks.js';
 
 /**
  * Which way a finished call goes: through our service, through the company's own service at its address, or

@@ -1,11 +1,11 @@
-import type { KeysHeld } from '../../../src/core/company-key.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
 import { keysByPurpose } from './keys-by-purpose.js';
 import {
   openVaultKeysOffer,
   vaultKeysOfferRefusal,
   type OpenedVaultKeysOffer,
   type VaultKeysOffer
-} from '../../../src/core/vault-keys.js';
+} from 'vaults-core/core/vault-keys.js';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 
 /**

@@ -2,9 +2,10 @@
  * The company account's history, read in the vault worker at the indexer the person's own wallet names, and what is read
  * off it; nothing here is taken from the company's service.
  */
-import { type Hex, HEX64 } from '../../../src/core/crypto.js';
-import type { ContractHistory } from '../../../src/midnight/contract-history.js';
-import { removalsOnChainIn } from './account-rounds-read.js';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
+import { removalsOnChainIn } from 'vaults-core/midnight/account-rounds-read.js';
+import type { ContractHistory } from 'vaults-core/midnight/contract-history.js';
+
 import {
   accountDeployedIn,
   anchorsLandedIn,
@@ -36,7 +37,7 @@ export async function historyHere(
 ): Promise<HistoryRead> {
   const account = String(ask.account).toLowerCase();
   if (!HEX64.test(account)) throw new Error(`${what} not read: that is not a company account this device can name.`);
-  const { indexerContractHistory } = await import('../../../src/midnight/contract-history.js');
+  const { indexerContractHistory } = await import('vaults-core/midnight/contract-history.js');
   const history = (d.historyAt ?? ((i) => indexerContractHistory(i.indexerUri, i.indexerWsUri)))(ask.indexer);
   const key = `${ask.indexer.indexerUri}|${account}`;
   const latest = await history.latest(account);

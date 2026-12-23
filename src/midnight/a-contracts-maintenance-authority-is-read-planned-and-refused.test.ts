@@ -2,11 +2,9 @@ import { readFileSync } from 'node:fs';
 
 import * as L from '@midnightntwrk/ledger-v9';
 import { committeeUpdateOf } from 'midnight-identity/profile/committee-sign';
-import { describe, expect, it } from 'vitest';
-
-import { CommitteeChain } from '../../contracts/test/a-chain-holding-contracts-under-a-committee.js';
-import { ACCOUNT_KEYS, keysOnDisk, provingKeysHere } from '../../contracts/test/keys-on-disk.js';
-import { buildCommitteeChange, signaturesThatCount } from './company-authority.js';
+import { CommitteeChain } from 'vaults-contracts/test/a-chain-holding-contracts-under-a-committee';
+import { ACCOUNT_KEYS, keysOnDisk, provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import { buildCommitteeChange, signaturesThatCount } from 'vaults-core/midnight/company-authority.js';
 import {
   authorityFromContractState,
   type AuthorityRead,
@@ -21,13 +19,14 @@ import {
   readContractAuthority,
   requireBuildableAuthority,
   verifierKeyRefusals
-} from './ledger.js';
+} from 'vaults-core/midnight/ledger.js';
 import {
   type MaintenanceAuthorityChoice,
   operationVersionOfKeyFile,
   requireMaintenanceAuthority,
   type TaggedKey
-} from './partial-contract.js';
+} from 'vaults-core/midnight/partial-contract.js';
+import { describe, expect, it } from 'vitest';
 
 /* A contract's maintenance authority: read back off the chain, compared with the one chosen on disk, refused when malformed,
  * and planned into a change, none of it through a harness. */
@@ -851,20 +850,20 @@ describe("the modules that must load without the ledger read a contract's author
   const LEDGER_PACKAGES = /^@midnight-?ntwrk\//u;
   const READER = 'midnight-identity/profile/contract-authority';
 
-  it.each(['./contract-authority-read.ts', './account-deploy.ts'])(
-    "%s reads a contract's authority from the reader that imports nothing",
-    (file) => {
-      /* RED WHEN: the authority reader loads the ledger, or either module stops reading a contract's authority through `authorityIn`. */
-      const own = importsOf(file);
-      expect(
-        own.filter((s) => LEDGER_PACKAGES.test(s)),
-        `${file} loads a ledger package`
-      ).toEqual([]);
-      expect(own, `${file} reads the authority through authorityIn`).toContain(READER);
-      expect(
-        importsOf('../../packages/identity/src/profile/contract-authority.ts'),
-        'the reader loads something, so it can load the ledger'
-      ).toEqual([]);
-    }
-  );
+  it.each([
+    '../../packages/core/src/midnight/contract-authority-read.ts',
+    '../../packages/core/src/midnight/account-deploy.ts'
+  ])("%s reads a contract's authority from the reader that imports nothing", (file) => {
+    /* RED WHEN: the authority reader loads the ledger, or either module stops reading a contract's authority through `authorityIn`. */
+    const own = importsOf(file);
+    expect(
+      own.filter((s) => LEDGER_PACKAGES.test(s)),
+      `${file} loads a ledger package`
+    ).toEqual([]);
+    expect(own, `${file} reads the authority through authorityIn`).toContain(READER);
+    expect(
+      importsOf('../../packages/identity/src/profile/contract-authority.ts'),
+      'the reader loads something, so it can load the ledger'
+    ).toEqual([]);
+  });
 });

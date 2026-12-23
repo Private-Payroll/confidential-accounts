@@ -1,17 +1,17 @@
 /**
  * `connect` binds a call's witnesses onto the compiled contract it hands the vault find, the one place compact-js reads them.
  */
+import type { Contract as Vault } from 'vaults-contracts/vault';
+import type * as VaultContractModule from 'vaults-core/midnight/vault-contract.js';
+import { VaultLedger } from 'vaults-core/midnight/vault-ledger.js';
+import type { NotePool } from 'vaults-core/midnight/vault-note-pool.js';
+import { witnessesWithoutAPool } from 'vaults-core/midnight/vault-notes.js';
+import { providersAnswering } from 'vaults-core/testing/account-providers-a-test-hands.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { Contract as Vault } from '../../contracts/managed-vault/contract/index.js';
 import { aSponsorRefusing } from '../testing/a-sponsor-refusing.js';
-import { providersAnswering } from '../testing/account-providers-a-test-hands.js';
 import { CFG } from '../testing/the-service-settings-a-test-hands.js';
 import { UNBOUND_VAULT } from '../testing/the-unbound-vault.js';
-import type * as VaultContractModule from './vault-contract.js';
-import { VaultLedger } from './vault-ledger.js';
-import type { NotePool } from './vault-note-pool.js';
-import { witnessesWithoutAPool } from './vault-notes.js';
 
 type FindOptions = Parameters<typeof VaultContractModule.findDeployedVaultContract>[1];
 
@@ -25,7 +25,7 @@ const callAt = (i: number) => {
 };
 
 /* Only the find is replaced, so the real `connect` runs and what it hands over can be read. */
-vi.mock('./vault-contract.js', async (importOriginal) => ({
+vi.mock('vaults-core/midnight/vault-contract.js', async (importOriginal) => ({
   ...(await importOriginal<typeof VaultContractModule>()),
   findDeployedVaultContract: async (_providers: unknown, opts: FindOptions) => {
     handedOver.push(opts);

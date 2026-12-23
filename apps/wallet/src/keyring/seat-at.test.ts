@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity/keys/derivation';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import { FOUNDING_SEAT, foundingSeatOf } from './founding-seat.js';
 import { seatAt, type SeatAt } from './seat-at.js';
 

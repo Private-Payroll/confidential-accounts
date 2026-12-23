@@ -3,21 +3,21 @@
  * the next version, which makes every check that needs what is inside the seal; this server files it without a key.
  */
 import express from 'express';
-import { z } from 'zod';
-
-import type { Invite } from '../core/types.js';
-import { messageOf } from '../core/what-was-thrown.js';
-import type { CompanyAtStore } from '../db/company-at.js';
-import { versionOf } from '../db/postgres-store.js';
-import type { CompanyWriteScopeOf, PersonScopeOf } from '../db/scopes.js';
-import type { PostgresCompanyRecords } from '../db/vault-records.js';
+import type { Invite } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
   assertCompanyRecordId,
   type CompanyRecordsUnder,
   type PersonStanding,
   type SealedCompanyRecord,
   toCompanyWire
-} from '../midnight/sealed-record-wire.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import { z } from 'zod';
+
+import type { CompanyAtStore } from '../db/company-at.js';
+import { versionOf } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf, PersonScopeOf } from '../db/scopes.js';
+import type { PostgresCompanyRecords } from '../db/vault-records.js';
 import { personSignedInOf } from './authed.js';
 import { fileCompanyRecord, type FilingAnswer } from './company-records-route.js';
 import { listAsked, READ_AT_ONCE, READ_BODY_LIMIT } from './read-at-once.js';

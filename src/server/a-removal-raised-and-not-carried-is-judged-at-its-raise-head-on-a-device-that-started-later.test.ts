@@ -1,4 +1,7 @@
 /** A removal raised and not yet carried, judged on a device whose check of the company's records starts after the raise's head. */
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { headStepOf, treeHeaderReadable } from 'vaults-core/midnight/record-tree.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
 import { pastItsBoundaryHere, RAISE_NOT_CHECKED } from 'vaults-web-shared/record-refused-here.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { heldFor, recordsHeldHere } from 'vaults-web-shared/records-held-here.js';
@@ -8,13 +11,10 @@ import {
   refuseWhatALeaverFiledHere
 } from 'vaults-web-shared/seats-leaving-here.js';
 import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { directoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Hex } from '../core/crypto.js';
-import { headStepOf, treeHeaderReadable } from '../midnight/record-tree.js';
-import type { RecordsAsked } from '../midnight/records-held.js';
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
 import { acmeDirectoryDeps, aRecordFiledBy } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

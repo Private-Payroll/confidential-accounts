@@ -2,22 +2,9 @@
 import { identityFromSecret } from 'midnight-identity/keys/derivation';
 import type { ReadKeysReleased } from 'midnight-identity/profile/read-keys-release';
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { describe, expect, it } from 'vitest';
-
-import { rotateTheCompanyKeyHere } from '../../../../packages/web-shared/src/company-key-sealed.js';
-import {
-  grantsChangeFiledHere,
-  grantsWrappedAgainHere
-} from '../../../../packages/web-shared/src/grants-filed-here.js';
-import { keysByPurpose } from '../../../../packages/web-shared/src/keys-by-purpose.js';
-import { readerKeysHere } from '../../../../packages/web-shared/src/purpose-wraps.js';
-import { readerDirectoryFor } from '../../../../packages/web-shared/src/reader-directory-here.js';
-import { heldFromRelease } from '../../../../packages/web-shared/src/reader-keys-released.js';
-import type { AnsweredCall } from '../../../../packages/web-shared/src/records-source.js';
-import { treeKeptInMemory } from '../../../../packages/web-shared/src/tree-kept-here.js';
-import { type Hex, sign, signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import { openRoster } from '../../../../src/core/roster-record.js';
-import { purposeKey } from '../../../../src/core/sealed-records.js';
+import { type Hex, sign, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { openRoster } from 'vaults-core/core/roster-record.js';
+import { purposeKey } from 'vaults-core/core/sealed-records.js';
 import {
   grantEntryOf,
   grantsMessage,
@@ -25,7 +12,17 @@ import {
   purposeWrapsFor,
   readerIdOf,
   sealGrants
-} from '../../../../src/midnight/grants-record.js';
+} from 'vaults-core/midnight/grants-record.js';
+import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
+import { grantsChangeFiledHere, grantsWrappedAgainHere } from 'vaults-web-shared/grants-filed-here.js';
+import { keysByPurpose } from 'vaults-web-shared/keys-by-purpose.js';
+import { readerKeysHere } from 'vaults-web-shared/purpose-wraps.js';
+import { readerDirectoryFor } from 'vaults-web-shared/reader-directory-here.js';
+import { heldFromRelease } from 'vaults-web-shared/reader-keys-released.js';
+import type { AnsweredCall } from 'vaults-web-shared/records-source.js';
+import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
+import { describe, expect, it } from 'vitest';
+
 import { acmeReads } from '../../../../src/server/a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

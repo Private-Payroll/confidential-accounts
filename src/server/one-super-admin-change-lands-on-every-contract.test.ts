@@ -14,6 +14,17 @@ import {
   REQUEST_SCHEMA,
   type SuperAdminChangeOnTheWire
 } from 'midnight-identity/profile/request';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { NothingWasSent } from 'vaults-core/core/jobs.js';
+import type { SubmittedTransaction } from 'vaults-core/midnight/account-deploy.js';
+import {
+  SUPER_ADMIN_HEADER,
+  superAdminHeaderFor,
+  superAdminRequestBytes
+} from 'vaults-core/midnight/super-admin-request.js';
+import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
+import { readProvenTransaction } from 'vaults-core/wiring/proven-submission.js';
 import { type AccountVaultsView, committeeReadsOf } from 'vaults-web-shared/committee-reads.js';
 import {
   approveFromAFile,
@@ -36,17 +47,10 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import type { Hex } from '../core/crypto.js';
-import { NothingWasSent } from '../core/jobs.js';
 import { PostgresStore } from '../db/postgres-store.js';
-import type { SubmittedTransaction } from '../midnight/account-deploy.js';
-import { SUPER_ADMIN_HEADER, superAdminHeaderFor, superAdminRequestBytes } from '../midnight/super-admin-request.js';
-import { companyLabelFrom } from '../testing/branded-ids.js';
 import { freshDatabase } from '../testing/fresh-store.js';
-import { portOf } from '../testing/port-of.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
-import { readProvenTransaction } from '../wiring/proven-submission.js';
 import { type CompanyVaultDeps, companyVaultRoutes } from './company-vaults.js';
 import { account } from './company-vaults.test-support.js';
 import { companyCheck } from './readers-route.js';

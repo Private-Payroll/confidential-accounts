@@ -6,24 +6,21 @@ import {
 } from 'midnight-identity/profile/company-label';
 import type { ReadKeysReleased } from 'midnight-identity/profile/read-keys-release';
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
-
-import { companyJudges } from '../../../../packages/web-shared/src/company-judges.js';
-import type { ViewHeld } from '../../../../packages/web-shared/src/company-view.js';
-import { serviceNotReached } from '../../../../packages/web-shared/src/hand-over.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { payKeyCircuitsHere } from 'vaults-core/midnight/pay-key-commitment.js';
+import { companyJudges } from 'vaults-web-shared/company-judges.js';
+import type { ViewHeld } from 'vaults-web-shared/company-view.js';
+import { serviceNotReached } from 'vaults-web-shared/hand-over.js';
 import {
   grantsReadWith,
   type PurposeWrapsHeld,
   type ReaderKeysFound,
   readerKeysHere
-} from '../../../../packages/web-shared/src/purpose-wraps.js';
-import {
-  type ReaderDirectoryDoors,
-  readerDirectoryFor
-} from '../../../../packages/web-shared/src/reader-directory-here.js';
-import { treeKeptInMemory } from '../../../../packages/web-shared/src/tree-kept-here.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
-import { payKeyCircuitsHere } from '../../../../src/midnight/pay-key-commitment.js';
+} from 'vaults-web-shared/purpose-wraps.js';
+import { type ReaderDirectoryDoors, readerDirectoryFor } from 'vaults-web-shared/reader-directory-here.js';
+import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+
 import { companyAnchorsOnChain, ownChainReadsOf, rolesOn } from '../chain/view-doors.js';
 import { readerKeypairOfThisWallet } from '../screens/join-code-reader-key.js';
 import { type CompanyChain, RECORDS_UNREACHED } from './company-reach.js';

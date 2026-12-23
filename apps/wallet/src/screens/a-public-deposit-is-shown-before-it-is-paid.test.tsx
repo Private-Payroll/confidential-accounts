@@ -6,11 +6,11 @@ import { identityFromWords } from 'midnight-identity/keys/derivation';
 import type { Channel, ProgressStage } from 'midnight-identity/profile/channel';
 import { type BalanceRequest, parseAsk } from 'midnight-identity/profile/request';
 import { of } from 'rxjs';
+import { HEX64 } from 'vaults-core/core/crypto.js';
+import { callsIn, publicMoney } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { HEX64 } from '../../../../src/core/crypto.js';
-import { accountAddressFrom, companyLabelFrom } from '../../../../src/testing/branded-ids.js';
-import { callsIn, publicMoney } from '../../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
 import { facadeOf } from '../chain/a-facade-for-balancing.test-support.js';
 import { liveBalanceDoors } from '../chain/balance-doors.js';
 import type { BalanceDoors, FacadeForBalancing, WalletPartForBalancing } from '../chain/balance-for-page.js';

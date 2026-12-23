@@ -4,16 +4,17 @@
  */
 
 import express from 'express';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { MemorySealedPoolStore, type SealedPool, type SealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { bodyField, bodyList } from 'vaults-core/testing/answer-body.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
+import { readEachOf } from 'vaults-core/testing/vault-records-kept-in-memory.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import type { Hex } from '../core/crypto.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
-import type { WireRecord } from '../midnight/sealed-record-wire.js';
-import { MemorySealedPoolStore, type SealedPool, type SealedPoolStore } from '../midnight/vault-pool.js';
-import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
-import { bodyField, bodyList } from '../testing/answer-body.js';
 import { aDatabaseForThisFile } from '../testing/fresh-store.js';
-import { portOf } from '../testing/port-of.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { READ_AT_ONCE } from './read-at-once.js';
@@ -24,7 +25,6 @@ import {
   mountVaultRecords,
   signersOfTheVaultsCompany
 } from './vault-records-authority.js';
-import { readEachOf } from './vault-records-kept-in-memory.test-support.js';
 import { type MayTouchVaultRecords, type VaultRecordsKept, vaultRecordsRoutes } from './vault-records-route.js';
 
 const OURS = 'a1'.repeat(32);

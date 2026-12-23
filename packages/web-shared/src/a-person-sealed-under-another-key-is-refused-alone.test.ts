@@ -7,19 +7,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readPeopleHere } from './people-read-here.js';
 import { setStatusHere } from './people-on-device.js';
-import { newSigningKeypair, signingPublicKeyOf, type Hex } from '../../../src/core/crypto.js';
-import { openRecord, purposeKey, sealRecord, type PurposeKeys } from '../../../src/core/sealed-records.js';
-import { openPerson, sealPerson } from '../../../src/core/person-record.js';
+import { newSigningKeypair, signingPublicKeyOf, type Hex } from 'vaults-core/core/crypto.js';
+import { openRecord, purposeKey, sealRecord, type PurposeKeys } from 'vaults-core/core/sealed-records.js';
+import { openPerson, sealPerson } from 'vaults-core/core/person-record.js';
 import {
   fromCompanyWire,
   signCompanyFiling,
   toCompanyWire,
   type CompanyWireVersion
-} from '../../../src/midnight/sealed-record-wire.js';
-import type { RosterEmployee } from '../../../src/core/types.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import type { RosterEmployee } from 'vaults-core/core/types.js';
 import { serviceCallOf, type RecordWrite } from './records-source.js';
-import { viewOver } from '../../../src/testing/writes-over-a-send.js';
-import { readRoutesOver } from '../../../src/testing/service-routes-in-memory.js';
+import { viewOver } from './testing/writes-over-a-send.js';
+import { readRoutesOver } from './testing/service-routes-in-memory.js';
 
 /* The company's records believe every filing here, and this seat may file people, so a read turns only on whether each record opens. */
 vi.mock('./vault-page-doors.js', async (real) => ({

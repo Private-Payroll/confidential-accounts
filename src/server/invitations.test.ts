@@ -4,10 +4,10 @@
  */
 import type { Server } from 'node:http';
 
+import { randomBytes, toHex } from 'vaults-core/core/crypto.js';
+import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { randomBytes, toHex } from '../core/crypto.js';
-import { bodyField, bodyString } from '../testing/answer-body.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 
@@ -18,7 +18,7 @@ useOnlyTheseSettings({
   APP_ORIGIN: 'https://payroll.example'
 });
 
-const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('../core/ledger.js');
+const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 handInWiring({
   name: 'simulated',

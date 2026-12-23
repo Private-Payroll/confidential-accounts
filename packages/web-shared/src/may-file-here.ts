@@ -6,9 +6,9 @@
  * not file, so a filing refused here would only have been refused by every device that read it. Each caller below
  * says the refusal in its own words.
  */
-import { MAY_FILE, ROLES, mayFile, type FiledKind } from '../../../src/core/roles.js';
-import { refusalSaid } from '../../../src/core/vault-approvers.js';
-import type { DirectorySeat } from '../../../src/midnight/seat-directory.js';
+import { MAY_FILE, ROLES, mayFile, type FiledKind } from 'vaults-core/core/roles.js';
+import { refusalSaid } from 'vaults-core/core/vault-approvers.js';
+import type { DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
 import { seatNotBelievedHere, type DirectoryHere } from './vault-page-doors.js';
 
 /** Why this device's own seat may not file a kind: it is in no directory entry, this device does not believe it, or its role does not file the kind. */

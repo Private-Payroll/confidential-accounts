@@ -14,7 +14,7 @@ Some passages name circuits by the names they had before two pairs were merged t
 
 Confidential account: M of N approval over shielded state.
 
-The on-chain half of what src/core/account.ts does in TypeScript. What is
+The on-chain half of what packages/core/src/core/account.ts does in TypeScript. What is
 different here, and the reason this is worth building rather than porting a
 Safe, is what an observer of the chain can learn:
 
@@ -48,8 +48,7 @@ value.
 WHAT THIS ACCOUNT IS, ENTIRELY: an authority. It decides, by M of N, what a
 VAULT is allowed to pay, and it records in `movements` which payments were
 made so the same payee cannot be paid twice for the same run. Money is held
-by the vault. `recordPayment` and `retireVault` are the only two circuits a
-vault calls, and `recordPayment` is the only place a payment is recorded.
+by the vault. A vault records payments through `recordPaymentFromVault` and `recordBatchFromVault`, the only places a payment is recorded, and both refuse any caller but the paying vault (`requireCalledBy`). A vault also calls `approveVaultChange`, `vaultGovernance` and `removalCount`.
 
 SO THE MAP OF ASSET COUNTS IS ALSO GONE. An observer no longer learns how
 many distinct assets are involved, because nothing on chain says so.
@@ -117,30 +116,11 @@ is signers x proposals: three signers and sixty payments a year is under two
 hundred entries annually, at 32 bytes each. That is the cost of removing the
 queue and it is not close to a constraint.
 
-### `openProposals`
+### `proposals`
 
-THE OPEN PROPOSALS, one entry each, and this map is what makes them open at
-the same time.
-
-WHAT WAS HERE BEFORE: `proposal: Bytes<32>`, `proposalOpen: Boolean`,
-`proposedChange: Bytes<32>` and `approvalCount: Counter` — one of each,
-because an account could have exactly one proposal open. Payroll and a vendor
-invoice had to queue behind one another, and `cancel` existed largely so that
-one stuck proposal could not wedge the account.
-
-**That was an artefact of binding nullifiers to a global round counter, not
-a requirement.** The round was standing in for "which proposal this approval
-is for". Binding to the proposal itself answers the same question directly
-and removes the queue.
-
-Keyed by the proposal's own blinded commitment, which is already unique
-(`persistentCommit(payloadHash, freshSalt)`) and already the value approvals
-bind to. The value is the commitment to the change it authorises.
-
-WHAT AN OBSERVER LEARNS THAT THEY DID NOT BEFORE: how many proposals an
-account has open at once, rather than whether it has one. That is a coarse
-activity signal in the same class as the seat count — a count, not a subject.
-Judged worth it for removing a queue from the middle of the product.
+The open proposals, one record each, keyed by the proposal's own blinded id, so
+several are open at once and each is approved on its own. An observer learns how
+many are open, not what they are for.
 
 ### `approvalCounts`
 
@@ -174,16 +154,16 @@ block heights of the transactions themselves.
 
 EACH ENTRY IS `paidMovementOf(leaf)`.
 
-No entry is the blinded change commitment the proposal was approved against. The only write is `recordPayment`, `movements.insert(paidMovementOf(
-leaf))` — a `persistentHash` of a padded tag and ONE PAYOUT LEAF. The change
-commitment goes to `openProposals` in `propose` and reaches this set never.
+No entry is the blinded change commitment the proposal was approved against. The writes are in `markBatchPayee`, which `recordPaymentFromVault` and
+`recordBatchFromVault` reach, and the first is `movements.insert(paidMovementOf(leaf))`
+— a `persistentHash` of a padded tag and ONE PAYOUT LEAF. The change commitment is kept in the
+proposal's record in `proposals` and reaches this set never.
 
 AND THE ENTRY IS NOT CLOSED BY ANYTHING IN THIS FILE. It is said in full
 because the plausible wrong answer is easy to reach.
 
 `paidMovementOf` has no blinding and neither does `payoutLeaf`; both are
-`persistentHash`. BUT THE PREIMAGE IS NOT IN THE TRANSACTION. `recordPayment`
-takes `details` and `nonce` as ARGUMENTS of a cross-contract call, and the
+`persistentHash`. BUT THE PREIMAGE IS NOT IN THE TRANSACTION. `recordPaymentFromVault` takes `details` and `nonce` as ARGUMENTS of a cross-contract call, and the
 vault's `disclose` only permits them to reach that call: a call's arguments
 travel inside a hiding commitment with fresh randomness (the runtime's
 `createCommCommData`), and the ledger's record of a call carries no argument
@@ -305,7 +285,8 @@ one, so a stranger's vault naming your account can never spend anything. What
 it can do is exist, and be paid into.
 
 Every vault that has ever PAID is already on chain by name: `Vault.compact`
-discloses `kernel.self().bytes` to `recordPayment` as a public argument. So
+discloses `kernel.self().bytes` to
+`recordPaymentFromVault` as a public argument. So
 the chain already records every vault except the one that most needs
 recording — one that has been FUNDED and has never PAID. A company whose
 device, whose database and whose supplier have all disappeared could read its
@@ -323,71 +304,18 @@ WHAT THIS PUBLISHES: how many vaults a company runs, and their addresses.
 Accepted deliberately, as a design decision. The addresses were public
 anyway for any vault that has paid; the count is the new part.
 
-IT IS A REGISTRY AND NOT AN ACCESS CHECK, and `recordPayment` deliberately
-does not consult it. See `retireVault`.
+IT ALSO DECIDES WHO MAY RECORD A PAYMENT. `recordPaymentFromVault` and
+`recordBatchFromVault` accept a call only from a vault in this set or in
+`retiredAt` (`requireRunLive`), so a retired vault can still pay a run approved
+for it.
 
-### `Window` and `runWindow`
+### `Window`
 
-A RUN'S WINDOW — the earliest and latest times its payments may happen.
-
-THIS REPLACES A COUNTER OF UNPAID PAYEES, and the replacement is the whole
-change. The counter was decremented by every payment of a run so the last
-one could close the proposal. That is a read-modify-write of a single map
-entry performed by every payment of the same run, and Midnight rejects the
-second transaction to read a value another transaction writes (`popeq`). **So the mechanism that recorded a run finishing serialised the very
-payments the pool design made parallel** — the case the whole design exists
-for.
-
-The window replaces it by removing the question. Payments assert the block
-time lies inside it; block-time predicates read the block context rather than
-contract state, so every payment in a block sees the same answer and none of
-them contend. **Completion stops being asserted by the chain and becomes
-DERIVED from the payments it recorded** — the same principle as reading
-`movements` instead of a status column, one level up. There is no completion
-flag, so there is no completion flag anybody can set wrongly.
-
-WHY THIS IS STORED AT ALL, when the window is already bound into the
-proposal's id and passed to every payment. `cancel` needs to know whether a
-run's window has opened, and a cancel that took the window as an argument
-would be trusting the canceller's word for it. Written once by `propose`
-and never again — so payments, which never read it, cannot contend on it.
-
-WHAT AN OBSERVER LEARNS: that a run is scheduled between two dates. The
-run's existence and size were already public; its schedule now is too. It is
-an accepted leak rather than a hidden one.
-
-ONE MAP AND NOT TWO.
-
-`runStart` and `runEnd` were two `Map<Bytes<32>, Uint<64>>` in two slots
-until the layout was fixed for ever. They are ONE THING — a run's window —
-with one value-writer (`propose`), one heat, and, the coordinate that
-permitted the merge, THE SAME ABSENCE: a governance proposal had no row in
-either of them, and has no row in this one.
-
-THAT ABSENCE IS LOAD-BEARING, AND IT IS WHY THIS IS A MAP RATHER THAN A PAIR
-OF NUMBERS ON EVERY PROPOSAL. `cancel` and `closeExpiredRun` each tell a run
-from a governance proposal by asking whether this map HAS a row — `member`,
-never a stored number compared against zero. The version that compares is
-the dangerous one: a sentinel `closesAt == 0` written sloppily makes
-`blockTimeGte(0)` always true, and `closeExpiredRun` — the one circuit any
-stranger may call — would close any open GOVERNANCE proposal, destroying a
-signer removal that was one approval short at one transaction each.
-Governance proposals are the only way an account's signers are ever amended.
-NEITHER GUARD MAY BECOME A COMPARISON AGAINST ZERO.
-
-AND WHAT THE MERGE DELIBERATELY DID NOT TAKE. `openProposals` and
-`approvalCounts` are keyed by the same id and were NOT folded in with it,
-because `approve` rewrites the record it is in — and a window inside that
-record is a window `approve` can silently reset. What holds that shut is
-exactly one line in `cancel` whose condition is that `propose` is the only
-writer of this map. `approve` must never gain access to a window and
-`recordPayment` must never read one.
-
-NOTHING ELSE GOES IN `Window`. It holds `opensAt` and `closesAt` and that is
-all it will ever hold. A completion flag is the obvious third field and it
-is the unpaid counter rebuilt: completion is DERIVED from `movements`, so
-there is no completion flag anybody can set wrongly. Read the paragraph
-above.
+A RUN'S WINDOW is the earliest and latest times its payments may happen. It is
+kept in the run's record in `proposals`, written when the run is raised:
+`cancel` reads when it opens and `closeDeadProposal` when it closes. A payment
+is given the window in the run's terms and recomputes the id from them, so it
+cannot use any window but the approved one.
 
 ### `signerLeaves`
 
@@ -504,7 +432,7 @@ DELIBERATELY.
 WHICH VAULTS THIS ACCOUNT HAS RETIRED, and the only reserved field that is
 also written.
 
-WHY IT IS THE ACCOUNT'S. `retireVault` and `vaults` are both this contract's,
+WHY IT IS THE ACCOUNT'S. `vaultGovernance` and `vaults` are both this contract's,
 so a record of what was retired belongs beside the registry it was removed
 from. And it is wanted exactly when the company's device, database and
 supplier have all gone — the same recovery argument that put `vaults` on
@@ -518,7 +446,7 @@ Compact exposes `blockTimeLt`, `blockTimeGte`, `blockTimeGt` and
 `blockTimeLte` and nothing that answers _what time is it_
 (there is no `kernel.blockTime()`: a read would bind the proof to an exact timestamp).
 The alternative — taking a time as an ARGUMENT — is the caller's word for it,
-and `retireVault`'s caller is the VAULT, so it would be a number nobody
+and the caller of a retirement is the VAULT, so it would be a number nobody
 measured travelling through a contract that cannot check it. **A number nobody
 measured does not belong in a permanent field, so this field records
 THAT a vault was retired and not WHEN.**
@@ -534,9 +462,8 @@ changed and a real time can be written into it by a later circuit, which can.
 AND IT ANSWERS _EVER RETIRED_, NOT _IS RETIRED_. NOTHING REMOVES FROM THIS
 MAP, and `adopt` refuses only current membership of `vaults` — so a vault
 that is retired and then adopted again sits in `vaults` AND in here at the
-same time, with nothing distinguishing the two states. `Vault.retire` writes
-no vault state at all, so a retired vault is not disabled either: it can be
-funded and it can still pay. **A recovering party reading this map as a
+same time, with nothing distinguishing the two states. `Vault.retire` stops the vault
+taking deposits and nothing else: it can still pay. **A recovering party reading this map as a
 STATUS would skip a live vault, and a recovering party is exactly who this
 field is for.** `vaults` still holds the truth. It is a known shape — _a map
 that only grows, keyed by a thing that can be destroyed_ — and it is written
@@ -784,7 +711,7 @@ many signers may approve a vault's runs. A seat, removal, change of rights or
 change of a bar that left a vault fewer such signers than its runs need would
 leave that vault unable to pay until governance, which needs no right,
 re-seats someone. The count a signer's device is to make before approving such
-a change is written (`src/core/vault-approvers.ts`) and is NOT YET CALLED by any
+a change is written (`packages/core/src/core/vault-approvers.ts`) and is NOT YET CALLED by any
 approval: today nothing refuses such a change, on chain or on a device. A public
 count per vault would publish how many signers act on each vault, and is not
 built.
@@ -934,8 +861,7 @@ appears: the account keeps no balance map for it to index.
 
 **AND NOTHING OPENS THAT COMMITMENT AT SETTLEMENT.** `execute` was its only
 reader. `propose` still computes and stores it, `requireApproved` still
-returns it and `recordPayment` still hands it back — and the vault assigns
-it and does not read it. So do not read the sentence that used to stand
+returns it, and neither payment circuit hands it back. So do not read the sentence that used to stand
 here, that this is what stops a run approved in dollars being presented as
 the same integer of something else. THAT OUTCOME STILL HOLDS AND SOMETHING
 ELSE HOLDS IT: the token is inside `payoutDetails`, which is inside the
@@ -958,8 +884,8 @@ because their blindings differ, and an observer holding the list of every
 asset code in the world can test none of them.
 
 Deterministic, which it has to be: the same asset must produce the same key
-every time, or the id a vault recomputes in `recordPayment` would not be the
-id the signers approved.
+every time, or the id the account
+recomputes when a vault records a payment would not be the id the signers approved.
 
 ### `changeCommitmentOf`
 
@@ -1151,7 +1077,7 @@ move no money and belong to no vault, but they still need a value in the slot
 because a proposal's identity now commits to the vault it is for. This is
 that value.
 
-The same reasoning as NO_ASSET in src/core/assets.ts: a reserved name is
+The same reasoning as NO_ASSET in packages/core/src/core/assets.ts: a reserved name is
 honest where a real one would put a claim in the ledger that is not true.
 
 ### `setVaultThresholdPayload`
@@ -1210,7 +1136,7 @@ Times are seconds since the Unix epoch, matching the block-time predicates.
 THE RECORD THAT ONE PAYEE OF ONE RUN HAS BEEN PAID.
 
 Exported, and that is the point of it existing separately rather than being
-three lines inside `recordPayment`. The product has to answer "who is still
+three lines inside the payment circuits. The product has to answer "who is still
 outstanding" — after a crash, on another device, with our database unavailable
 or wrong — and the only honest answer comes from the chain: for each payee of
 a run, is this value in `movements`?
@@ -1257,19 +1183,19 @@ A claim must disclose its merkle path, because a cross-contract callee
 cannot read a witness and everything it checks must therefore be an
 argument. **The level-0 sibling in a merkle path IS the neighbouring leaf's
 hash.** So the first payment of a run publishes a leaf value for a payee who
-has not been paid yet, along with the root and the path to it. If quoting a
-leaf were enough to claim it, anyone watching the chain could mark the rest
-of the payroll paid — and the account could not refuse them, because a
-contract cannot see its caller. No money would be stolen; the run would
-simply become unpayable and have to be proposed and approved again.
+has not been paid yet, along with the root and the path to it. If
+quoting a leaf were enough to claim it, whoever could make the call could mark
+the rest of the payroll paid with no money moving, and the run would have to be
+proposed and approved again. The account refuses any caller but the paying vault
+(`requireCalledBy`), and the preimage is what still binds a claim to a payee.
 
 So a claim proves KNOWLEDGE OF THE PREIMAGE instead of quoting the hash. The
 `nonce` is a per-payee secret; `details` is the vault's own commitment to who
 is being paid, what, and how much. A sibling hash yields the leaf's VALUE and
 neither of its parts, so it buys an attacker nothing.
 
-What a completed payment publishes is that payee's own spent secret — the
-same argument that lets `recordPayment` take the run's salt as a public
+What a completed payment publishes is that payee's own spent secret — the same
+argument that lets the payment circuits take the run's salt as a public
 argument, one payee at a time instead of one run at a time.
 
 The account never learns who was paid: `details` is a hash and stays one. It
@@ -1286,13 +1212,11 @@ gives: an approval to seat a signer, to change a threshold or to pay a
 supplier must not double as an approval to declare a contract to be this
 company's. The vault's address is the whole of what is being agreed.
 
-### `retireVaultPayload`
+### `vaultChangePayload`
 
-And what they approve when they retire one.
-
-Separated from `adoptVaultPayload` for the same reason that one is separated
-from the rest: an approval to adopt must not double as an approval to retire,
-and the two payloads differ in nothing but this string.
+What the signers approve to change one vault: retiring it, or naming its
+converter. The kind of change and the vault are both in it, under its own tag, so
+an approval to adopt, or to make one change, is not an approval to make another.
 
 ### `slotOf`
 
@@ -1326,7 +1250,7 @@ loop would unroll to exactly this, so nothing is lost but the shape.
 ### `paidOnceOf`, `payKeyCommitmentKey`, `payKeyWrapKeyOf`, `payKeyCommitmentOf`, `payKeyPayload`
 
 The record of who was paid for which month, and where its key sits:
-`paidOnceOf(nonce)` is the value `recordPayment` records for the person and
+`paidOnceOf(nonce)` is the value the payment circuits record for the person and
 month a nonce stands for; `payKeyCommitmentKey()` and
 `payKeyWrapKeyOf(account, secretKey, part)` are where the commitment and each
 signer's sealed copy sit in `signerRoles`; `payKeyCommitmentOf(key)` is what
@@ -1408,34 +1332,10 @@ instead of answering it, and costs nothing.
 
 ### `closeProposal`
 
-Closes one proposal. `cancel`, `closeExpiredRun`, `amendSigner`,
-`setThreshold`, `setVaultThreshold`, `adopt` and `retireVault` all end this
-way. `recordPayment` deliberately does not — a run ends by time, not by a
-payment; see the note there.
-
-ONE COPY — three of the five callers it had then used to leave
-`proposedChange` behind — and it is now doing more work than that, because
-closing a proposal has to remove exactly its two map entries and nobody
-else's.
-
-NOTE WHAT IS NOT HERE ANY MORE: no round increment and no wiping of the
-approval set. Both existed because approvals were bound to a global round,
-so closing anything invalidated every approval on the account. Approvals
-bind to their own proposal now, so closing one leaves every other proposal
-exactly as it was, and that is the whole of the change.
-
-#### `closeProposal`, at `runWindow.remove(proposal);`
-
-And its window, if it had one, from the one map that holds them.
-
-`remove` on an absent key is not an error, so governance proposals — which
-have no window — cost ONE no-op here rather than a branch, where before the
-merge they cost two. A run that ends leaves its payments behind, because
-they happened, and its schedule does not, because it is spent.
-
-AND THIS LINE IS WHY EIGHT CIRCUITS REMOVE FROM `runWindow`: every circuit
-that closes a proposal ends here. `propose` is the only circuit that writes
-a value to it, which is the property `cancel` rests on.
+Closes one proposal: its record and its approvals go, and for a run also its
+state, its count of leaves used and its mark that paying has begun. Every
+circuit that finishes or drops a proposal ends in the same code, including
+`useLeaf` when a run's last leaf is used.
 
 ### `requireApproved`
 
@@ -1446,7 +1346,7 @@ TWO copies and not one, and the count is worth stating plainly because this
 paragraph used to claim otherwise. `requireApproved` and
 `requireApprovedForVault` each write the same two asserts, differing only in
 the threshold they read. Every governance circuit lands in the first and
-`recordPayment` lands in the second. That is down from the five copies this
+the payment circuits land in the second. That is down from the five copies this
 rule was written out in before, not down to one, and
 "enough distinct authorised people agreed to THIS" is the single rule the
 whole contract rests on.
@@ -1503,60 +1403,19 @@ the signers seated, and two keys, never any other key. `noVault()` is 32 bytes l
 number a governed round chooses, and once seated it cannot be removed —
 there is no `remove` on that map anywhere in this file.
 
-WHAT ACTUALLY HOLDS IT, NAMED BECAUSE IT IS NOT A CHECK, AND STATED IN FULL
-BECAUSE A SHORTER VERSION READS MORE REASSURINGLY THAN IS TRUE.
-
-Seating that key needs a proposal carried at the ACCOUNT'S OWN FULL
-THRESHOLD. That bounds where the road STARTS and nothing further — read to
-the end of this block before taking it for a bound on the road.
-
-IT IS NOT TRUE THAT NOBODY CAN PRESENT THE KEY AFTERWARDS. `recordPayment`
-takes the vault as an ARGUMENT and this contract constrains it with nothing:
-a contract here cannot see its caller, so what makes a real vault hand its
-own address is the vault's own code and not anything on this side. Anyone
-can call `recordPayment` with any 32 bytes, including a key that has been
-seated.
-
-WHAT SUCH A CALL CAN AND CANNOT DO, AND THE SECOND HALF IS THE PART THAT
-MATTERS. It moves no money — this contract holds none, and no vault will
-pay against a key it does not hold. But `recordPayment` is what records a
-payee as paid, and that record is permanent: nothing in this file removes
-from `movements`, and a payee written there can never be paid out of that
-run. So a seated key lowers the bar on the one circuit that can burn a
-payee without moving anything.
-
-THAT IS A LIMIT THIS CONTRACT ALREADY HAS AND THIS IS A SECOND ROAD INTO IT,
-NOT A NEW ONE. `recordPayment` carries no signer check by design — its only
-caller is a contract, and a contract holds no key and sits in no tree — so
-its whole authorisation is knowledge of its arguments, and every signer can
-reconstruct those by design. A seated key changes how many approvals that
-road needs; it does not create the road.
-
-AND THE FAR END OF THAT ROAD NEEDS NO APPROVAL OF THE CALLER'S OWN, WHICH IS
-WHY THE SENTENCE ABOUT WHERE IT STARTS IS NOT A SENTENCE ABOUT WHERE IT
-ENDS. The approvals `requireApprovedForVault` counts belong to a run the
-signers raised and approved for their own reasons, gathered before anyone
-reached for this. On that road whoever presents the arguments gathers
-nothing; on the seated road what they gather is the seated number. So the
-full-threshold requirement bounds the seating and bounds nothing after it. The seated end's bar is whatever number the row was seated at.
-
-SO THE HONEST WORD FOR THE GUARANTEE IS THAT, AND NOT "BY CONSTRUCTION".
-
-AND UNDER THE RECORD OF WHO WAS PAID FOR WHICH MONTH THAT ROAD REACHES FURTHER.
-A record written without a payment used to burn a payee LEAF. It now also
-records the PERSON AND MONTH its nonce stands for, so a correct approval screen
-then says that person was paid for that month, and occurrence 0 is used up.
-Nobody's money is lost; a person can be left unpaid until a numbered extra pays
-them. Every signer holds the pay-record key, so on the seated road one signer
-can do this for any person and month.
+WHAT HOLDS IT. A row seated at `noVault()` is never read for a payment.
+`requireRunLive` refuses a run that names `noVault()`, and accepts a call only
+from the paying vault itself, one the account holds or once held, so no caller
+can hand this contract a key of its choosing. Seating any row still needs a
+proposal carried at the account's own threshold.
 
 WHAT IT READS FROM THE HOLD. It needs the higher of the run's bar when it was
 raised and the vault's threshold now, PLUS ONE FOR EVERY SIGNER REMOVED SINCE
 IT WAS RAISED: each removed signer's approval may be among those counted.
 
 So governance uses `requireApproved`, which reads the account threshold
-directly; only `recordPayment` — the one circuit that genuinely concerns a
-vault — pays for the lookup.
+directly; only the run circuits — the ones that genuinely concern a vault — pay for the
+lookup.
 
 Behaviour is identical. This is the same rule, not a weaker one.
 
@@ -1602,7 +1461,7 @@ process's secret was `seededBytes(1)` and its blinding `seededBytes(401)`,
 a published formula in a repository that is going public: every account this
 project deployed would carry a signer that ANY READER COULD BE, from any
 machine, for ever, holding one permanent approval toward every threshold —
-including every `recordPayment` that moves a vault's money.
+including every payment that moves a vault's money.
 
 The leaf now ARRIVES. It is public, it is the FOUNDING SIGNER's, and this circuit
 calls none of the three identity witnesses — so **nothing this contract does
@@ -1614,7 +1473,7 @@ leaf handed in, guarded, disclosed and inserted.
 of THIS CONTRACT: the seat is an argument, so the deployer's own material is
 irrelevant to it and no reader of this repository can be that signer. It is
 NOT yet a property of the client: `AccountService.create` still mints every
-founding signer's key in the process that deploys (`src/core/account.ts`),
+founding signer's key in the process that deploys (`packages/core/src/core/account.ts`),
 and that gap is open rather than closed. **Anyone who reads this paragraph
 as "the secret is on the founding signer's device" has read a plan, not the code.**
 
@@ -1662,8 +1521,8 @@ was right about the failure and too weak for it. `requireApproved` asserts
 `!(approvalCounts.lookup(proposal) < threshold)`; at zero that reads `!(0
 < 0)` and PASSES, with nobody having approved anything, and a vault with
 no threshold of its own inherits the account's — so an account founded at
-zero was one where `recordPayment` moved a vault's money on a proposal no
-signer voted for.
+zero was one where a payment moved a vault's money on a proposal no signer voted
+for.
 
 A FLOOR STILL LEAVES THE KNOB, AND THE OTHER END OF IT IS THE CEILING.
 Nothing bounded the value from above. An account could be founded needing
@@ -1747,9 +1606,10 @@ THERE IS NO BALANCE MAP TO INITIALISE. The account keeps no books of its
 own. It never held money — this contract has no receive and no send
 operation of any kind — and the map that stood for what it held is gone
 along with the circuit that spent from it. Money is held by a vault and
-every payment out is recorded in `movements` by `recordPayment`.
+every payment out is recorded in `movements` by
+`recordPaymentFromVault` or `recordBatchFromVault`.
 
-`openProposals` and `movements` start empty for the original reason: a new
+`proposals` and `movements` start empty for the original reason: a new
 account has no proposals open and has paid nobody. There is no round to
 set, because there is no round any more.
 
@@ -1757,11 +1617,10 @@ AND THERE IS NO COUNTER TO INCREMENT. `signerCount` is gone;
 `signerLeaves.size()` is the same number and it is read on chain, so the
 `signerLeaves.insert` above IS the count going to one.
 
-TWO OF THE RESERVED FIELDS ARE WRITTEN HERE: the company's label into
-`signerRoles`, refused when it is zero, and the removal count of zero into
-`proposalHolds`. `successor` is not written anywhere in this file, and
-`retiredAt` only by `retireVault` - see their declarations. The label binds
-honest deployers only; see `signerRoles`.
+THE COMPANY'S LABEL IS WRITTEN HERE into `signerRoles`, refused when it is zero,
+and the first pay-key commitment into `payKeyEpochs`. `successor` is not written
+anywhere in this file, and `retiredAt` only by `vaultGovernance` - see their
+declarations. The label binds honest deployers only; see `signerRoles`.
 
 ## Governing the signers
 
@@ -1839,8 +1698,8 @@ ONE CIRCUIT FOR SEATING AND UNSEATING.
 `addSigner` and `removeSigner` were separate exported circuits until it was
 measured that eleven verifier keys are the most one deploy can carry — the
 per-extrinsic ceiling is ~65% of the block, not the 75% class total
-(`scripts/dispatch-ceiling.ts`) — and the account needed `adopt` and
-`recordPayment` on chain more than it needed two entry points for one tree.
+(`packages/core/src/midnight/dispatch-ceiling.ts`) — and the account needed `adopt` and
+a payment circuit on chain more than it needed two entry points for one tree.
 Seating and unseating are the same sparse-tree operation in opposite
 directions, so they now share one verifier key, parameterised by `removing`.
 
@@ -2218,7 +2077,7 @@ ONE CIRCUIT FOR BOTH KINDS OF PROPOSAL.
 
 `propose` and `proposeRun` were siblings until it was measured that eleven
 verifier keys are the most one deploy can carry
-(`scripts/dispatch-ceiling.ts`). The difference between them was never the
+(`packages/core/src/midnight/dispatch-ceiling.ts`). The difference between them was never the
 RULE — both open a proposal at zero approvals under a fresh salt — it was
 the payload's shape: governance hands an opaque hash, a run is built from
 its parts so the stored window provably belongs to the approved id. That is
@@ -2236,7 +2095,7 @@ payload itself from the parts.
 
 `isRun` is public (`disclose`d to branch on it), which discloses nothing
 the split circuits did not: WHICH entry point a transaction called was
-always visible on chain, and `runWindow` gaining an entry says it anyway.
+always visible on chain, and the record's kind says it anyway.
 
 #### The `payloadHash` parameter
 
@@ -2250,187 +2109,30 @@ The run's parts, exactly `proposeRun`'s. Read only when `isRun` is true.
 
 Which kind. Public, like the choice between two entry points was.
 
-#### `propose`, at `assert(disclose(payees) > 0, "a run with no payees");`
+#### `propose`, at `requireOpensBeforeCloses(disclose(opensAt), …`
 
-A run with no payees can never be completed and a backwards window can
-never be entered. Both would collect approvals and settle nothing, so they
-are refused here rather than discovered on payday.
+A run whose window is backwards could never be entered, so it is refused here.
+`openProposal` also refuses a run that names no payees, or whose window closes
+more than 28 days after it is raised.
 
-#### `propose`, at `assert(disclose(vault) != noVault(), "a run must …`
+#### `propose`, at `assert(forVault != noVault(), …`
 
-A RUN NAMES THE VAULT THAT WILL PAY IT, AND THIS IS THE LINE THAT MAKES
-THAT TRUE RATHER THAN MERELY PROMISED IN THREE TYPESCRIPT FILES. It is the
-MIRROR of the assert in the governance branch below: that one says a
-governance proposal names NO vault, and this says a run names ONE.
-Together they are the whole of what this circuit can check about a
-proposal's kind.
+A run names the vault that will pay it, or `companyWide()`. `noVault()` is the
+hash of a domain string that no address equals, so a run raised at it could never
+be paid.
 
-WHAT IT REFUSES. A run raised at `noVault()`. Such a run is well formed in
-every other respect — it takes an `openProposals` row, an `approvalCounts`
-row and a `runWindow` row, it collects approvals and it costs a fee — AND
-NO VAULT CAN EVER PAY IT. A vault presents ITSELF: both payout paths hand
-`recordPayment` `disclose(kernel.self().bytes)` (`payout` and
-`payoutUnshielded` in the vault), and `noVault()` is the hash of a domain
-string no address can equal (see `noVault`), so the id a vault recomputes can never be this one.
+#### `propose`, at `assert(forVault == noVault(), …`
 
-SAID AT ITS TRUE SIZE, BECAUSE THE OBVIOUS WORDING OVERCLAIMS. THIS IS NOT
-THE STRANDED-RUN FAILURE. A run raised through the GOVERNANCE branch below
-writes NO window, so `closeExpiredRun` refuses it for ever and `cancel`
-fails open. A run refused HERE has a window row: it is cancellable before
-it opens, sweepable after it closes, and its payees are payable from a
-fresh run, because leaves are keyed on the run id
-(`src/midnight/run-keys.ts`). WHAT IT COSTS IS A BURNT FEE AND A
-WASTED APPROVAL ROUND — a silent no-op made into a refusal, and nothing
-worse than that.
-
-SO WHY IT IS HERE AT ALL, AND THE ANSWER IS ABOUT WHAT ENFORCES THE
-INVARIANT RATHER THAN ABOUT SEVERITY. THREE TypeScript sites refuse this
-sequence and two of them say IN THEIR OWN WORDS that the contract does not
-— `src/midnight/ledger.ts` (_"the contract's run branch takes the
-vault OPAQUE — it asserts nothing about it"_),
-`src/core/ledger.ts` and `src/core/account.ts`. A
-client habit is not an enforcer, and one comparison is a cheap price for
-turning a stated invariant into a checked one. AND THIS IS THE LAST EDIT
-THIS FILE TAKES BEFORE THE LEDGER LAYOUT FREEZES, so an invariant left to
-the client here is left to the client for ever.
-
-IT REFUSES NOTHING THE PRODUCT DOES AND TURNS NO TEST RED, MEASURED RATHER
-THAN ASSUMED: all three client doors above already refuse it before a fee,
-and every `proposeRun` call site under `contracts/test/` passes an explicit
-non-sentinel vault. `contracts/test/simulator.ts` DEFAULTS an omitted
-vault to the sentinel and no caller omits one — a harness path to exactly
-this proposal that has never been walked.
-
-WHAT IT DOES NOT BUY, NAMED SO NOBODY BUILDS ON IT. It refuses ONE VALUE,
-not a class. Any other 32 bytes that is not a deployed vault is equally
-unpayable, and `thresholdFor` returns the ACCOUNT threshold for every
-value not seated in `thresholds`, so such a run reaches `movements.insert`
-at the account's own bar exactly as this one would. The contract cannot
-tell a vault address from arbitrary bytes, and it deliberately does not
-consult `vaults` on the spend path. `noVault()` is the one value it can
-name.
-
-THE OTHER POSITION, WRITTEN DOWN AND NEITHER MARKED CORRECT.
-`assert(vaults.member(disclose(vault)), ...)` would close the sentinel AND
-arbitrary bytes for the same one-change budget. Against it: it is a ledger
-READ rather than a comparison against a value this circuit already
-instantiates; it makes raising a run depend on an adopt ordering nothing
-in the product enforces yet; and IT IS NOT EVEN STRICTLY STRONGER, because
-`adopt` refuses only a vault already adopted and nothing anywhere stops
-`noVault()` itself being adopted. Recorded here rather than built.
-
-#### `propose`, at `runWindow.insert(id, Window { opensAt: disclose( …`
-
-THE ONLY WRITE OF A RUN'S WINDOW ANYWHERE IN THIS CONTRACT. Two inserts
-became one when `runStart` and `runEnd` were merged; the property that
-matters is unchanged. Nothing but this line puts a window on chain, and
-the governance branch below writes none — so a governance proposal has NO
-ROW in `runWindow` at all, which is what `cancel` and `closeExpiredRun`
-read.
-
-AND THAT IS NOW TRUE IN BOTH DIRECTIONS, WHICH IT WAS NOT ALWAYS. "Only
-this line writes a window" is not the same claim as "every id a payment
-will accept has one", and it was the second that `cancel` and
-`closeExpiredRun` were relying on. The branch below could mint a run's
-exact id with no window row until it was made to refuse a vault; the
-assert that refuses it is what makes THIS sentence a fact about every
-proposal rather than about the ones raised honestly.
-
-#### `propose`, at `assert(disclose(vault) == noVault(), "a governance …`
-
-A GOVERNANCE PROPOSAL NAMES NO VAULT, AND THIS IS THE LINE THAT MAKES THAT
-TRUE RATHER THAN MERELY STATED.
-
-WHAT WAS AVAILABLE WITHOUT IT, AND IT WAS AVAILABLE TO ANY SINGLE SIGNER.
-`runPayload` is an EXPORTED PURE circuit, so any caller evaluates it off
-chain, and both branches of this circuit take their salt from the same
-`proposalSalt()` witness. So a signer calling this branch with
-`payloadHash = runPayload(root, payees, opensAt, closesAt)` and a real
-vault produced an id BIT-IDENTICAL to the one the run branch above would
-have produced, with the same `openProposals` row and the same
-`approvalCounts` row — and NO ROW IN `runWindow` AT ALL.
-
-`recordPayment` did not notice, and paid. It recomputes the id the same
-way and reads the run's bounds FROM ITS OWN ARGUMENTS rather than from the
-ledger, so every payment settled exactly as it would for a run raised
-properly. `cancel` did notice, and FAILED OPEN: its guard is
-`runWindow.member(id) ? blockTimeLt(...) : true`, so a missing row yields
-`true` and the cancel is unconditional. Sixty payees paid, the proposal
-cancelled, the remaining forty never payable from it — the half-paid-run
-failure, reached again by a second route to the same id.
-
-AND THAT FAILURE'S FIRST FIX WAS VERIFIED IN THE WRONG DIRECTION, WHICH IS
-WHY NOBODY SAW THE SECOND ROUTE. The property that was pinned is that this
-circuit is the only value-writer of `runWindow`. That is still true and it
-is not the property `cancel` needs. What `cancel` needs is that EVERY ID A
-VAULT CAN BE PAID AGAINST HAS A WINDOW ROW, and until this assert nothing
-anywhere asserted it.
-
-SAID IN THAT NARROW FORM DELIBERATELY, AND THE BROAD FORM IS FALSE. "Every
-id `recordPayment` will accept has a window row" is NOT what this assert
-buys, because `recordPayment`'s `forVault` is a caller-chosen argument
-rather than something the chain reads: a signer calling it directly with
-`noVault()` can still complete an id that has no window row. That costs no
-money — no vault can ever pay against such an id — and it is the accepted
-fee burn, reached by a longer road than the one already open. THE LINE
-THAT MATTERS IS THE ONE ABOUT VAULTS, and writing the broad form here
-would license somebody to build on an unreachability that does not hold.
-
-WHAT ENFORCES THE INVARIANT NOW, NAMED RATHER THAN ASSUMED: THIS LINE, AND
-NOTHING ELSE DOES. With it, a governance-branch id can only ever be
-`proposalIdOf(h, noVault(), salt)`. A vault hands `recordPayment` its own
-`kernel.self().bytes` and `noVault()` is the hash of a domain string that
-no address can equal, so NO VAULT CAN EVER SATISFY
-`requireApprovedForVault` FOR A GOVERNANCE ID. The failure stops being
-GUARDED and becomes UNREPRESENTABLE — which is why the fix is one assert
-here rather than a window check added to `cancel` and a second one added to
-`closeExpiredRun`, two places whose agreement nobody would have written
-down either.
-
-AND ONE SMALLER THING CLOSES WITH IT, STATED PRECISELY BECAUSE THE OBVIOUS
-WORDING OVERCLAIMS. The run branch's two sanity asserts — no payees, and a
-backwards window — were bypassed by the same route, and a proposal built
-that way collected approvals and settled nothing. They are not bypassable
-ON A PAYABLE ID any more. The same malformed payload can still be raised
-through this branch with `noVault()`, and what it then IS is an ordinary
-governance proposal: no vault can pay it, and `cancel` removes it
-unconditionally. It is NOT reachable by `closeExpiredRun`'s permissionless
-sweep — but neither is any other governance proposal, by design, so that
-was never a thing this assert closed.
-
-IT REFUSES NOTHING THIS PRODUCT DOES, AND THAT WAS READ AT SOURCE RATHER
-THAN ASSUMED. Every governance consumer in this file already recomputes its
-id with `noVault()` — `amendSigner` in both branches, `setThreshold`,
-`setVaultThreshold`, `adopt` and `retireVault` — so an id raised with
-anything else was already unusable by all six of them.
-
-WHAT IT COSTS, STATED BECAUSE THE OTHER POSITION IS WORTH HAVING TOO: one
-comparison on a circuit that is already the largest in this contract, and
-it forecloses raising a VAULT-SCOPED proposal through the opaque branch.
-
-AND SOMETHING DOES WANT THAT SHAPE. `Accounts.propose` carries an
-optional `vault`, documented as _"WHICH VAULT'S MONEY THIS ROUND REACHES
-INTO"_, and the boundary threads it into this branch verbatim.
-`src/core/a-vault-s-own-threshold.test.ts` exercises it with two real
-vaults.
-
-WHAT THAT FEATURE HAS EVER DONE ON CHAIN IS NOTHING, AND THIS ASSERT MAKES
-THAT AUDIBLE RATHER THAN CAUSING IT. A vault-scoped GOVERNANCE id is
-consumable by no circuit in this file: every governance consumer recomputes
-with `noVault()` and so matches nothing, and the one circuit that reads a
-vault's own threshold is `recordPayment`, which requires the run payload.
-So the round it raises could be approved and then spent by nobody. Those
-tests are green because they run against the simulated ledger. **A silent
-no-op becomes a refusal, and the refusal is the honest one** — but it will
-arrive as a failed transaction after a fee unless the boundary refuses it
-first, which is the convention `proposeRun`'s two mirrored asserts already
-set and which is not built here.
+A governance proposal names no vault. `runPayload` is exported and both branches
+take their salt from the same witness, so without this line a governance
+proposal could be raised carrying a payable run's exact id. `requireRunLive`
+also refuses a run that names `noVault()`.
 
 #### `propose`, at `const salt = proposalSalt();`
 
 NO ACCOUNT-WIDE "a proposal is already open" ASSERT, and its absence is the
-feature. There is still a PER-ID one, `assert(!openProposals.member(id), "that
-proposal is already open")`, which refuses raising the SAME proposal twice and
+feature. There is still a PER-ID one, in `openProposal`,
+`assert(!proposals.member(proposal), "that proposal is already open")`, which refuses raising the SAME proposal twice and
 is a different rule from the one described here.
 
 This used to be `assert(!proposalOpen, ...)`, which meant an admin could not
@@ -2470,10 +2172,8 @@ raised for the payroll vault is not a rejected id at the treasury vault, it
 is a MEANINGLESS one: recomputing the id there produces different bytes and
 matches nothing.
 
-That is what lets a vault ask this account whether a payment was approved
-without the account needing to know who is asking — which matters, because
-a contract on Midnight cannot see its caller. The scoping lives in the
-identity rather than in an access check that cannot be written.
+So an approval is scoped to its vault by its identity, and the account also
+checks that the vault asking is the contract calling (`requireCalledBy`).
 
 `noVault()` for anything that concerns no vault: governance, and the
 account's own internal ledger.
@@ -2556,94 +2256,33 @@ opens, as before. A governance proposal may be withdrawn only by the signer
 who raised it: `withdrawKeyOf(withdrawSecret(id))` must equal the key its hold
 carries. So a signer being removed cannot withdraw their own removal.
 
-#### `cancel`, at `assert(runWindow.member(id) ? blockTimeLt( …`
+#### `cancel`, at `assert(blockTimeLt(record.window.opensAt), …`
 
-A RUN CANNOT BE CANCELLED ONCE ITS WINDOW HAS OPENED.
+A RUN CANNOT BE CANCELLED ONCE ITS WINDOW HAS OPENED. Cancelling a half-paid run
+would leave the rest of its people unpayable from it. Before the window opens no
+payment can have happened, so cancelling strands nobody, and a run approved
+months ahead stays changeable until the moment it can start paying.
 
-The failure this closes is a signer cancelling a half-paid run: sixty
-people are paid, the proposal closes, and the remaining forty can never be
-paid from it. No money is lost and forty people are unpaid, which is not a
-distinction anybody on payroll appreciates.
+STOPPING A LIVE RUN ON CHAIN is a hold or the brake, not `cancel`. A run not
+yet charged, paid or changed can be held (`holdRun`), and `pullBrake` stops a
+run that has neither been charged nor begun paying; a charged run goes on paying
+and cannot be held. A payment still goes through the paying vault,
+and the contract does not reserve the submitting of it to one person.
 
-**The boundary is the window opening, not the approval threshold**, and the
-difference matters for scheduled payroll: six months approved in one sitting
-must stay changeable, and month four has to be cancellable right up until
-the moment it can start paying. Before the window opens no payment can have
-happened, so cancelling strands nobody; after it opens, nothing may end the
-run but time.
+### `closeDeadProposal`
 
-`runWindow.member` is false for governance proposals, which keep the old
-unconditional behaviour — AND WHAT MAKES THAT SAFE IS NOT THIS LINE. Read
-as a guard it fails OPEN: no row yields `true` and the cancel is
-unconditional. It is sound only because a missing row cannot belong to
-anything a VAULT will be paid against, and the enforcer of THAT is the
-assert in `propose`'s governance branch refusing a vault. Until that
-assert existed this ternary was open to any single signer. Weaken it and
-this line stops protecting anybody, silently, and nothing here will say
-so.
-
-WHAT THIS DOES NOT TAKE AWAY. Stopping a live run needs no on-chain
-action: every payment must present that payee's secret nonce, and those
-exist only with the operator, so they stop a run by not submitting it.
-Nobody else can submit for them. That is a better brake than a circuit,
-and it is why this restriction costs the product nothing.
-
-A TERNARY AND NOT `||`, deliberately. `thresholdFor` proves this shape
-compiles and behaves; `||` with a ledger lookup on its right-hand side is
-untested here, and a circuit has no short-circuit evaluation to rely on —
-a lookup of an absent key would be reached rather than skipped.
-
-AND IT IS A `member()` CALL, NOT A COMPARISON AGAINST ZERO, and it
-survived the merge of the two window maps deliberately. A governance
-proposal has no row in `runWindow` at all; the day somebody rewrites this
-as `opensAt == 0` the absence stops being the test and a written number
-starts being it.
-
-### `closeExpiredRun`
-
-TIDYING UP A RUN WHOSE WINDOW HAS PASSED.
-
-Under the window rule nothing closes a run at the moment its last payee is
-paid — completion is derived rather than asserted — so a finished run stays
-in the open map until somebody sweeps it. This is that sweep.
-
-**DELIBERATELY PERMISSIONLESS, AND THE REASONING SHOULD BE CHECKED RATHER
-THAN TAKEN ON TRUST.** It is the only circuit here that any stranger may call.
-All it can do is remove a proposal whose window has already closed — an
-authorisation that is already dead, because every payment asserts the same
-bound. So it can neither pay anybody, prevent a payment that was still
-possible, nor close anything a signer could still have used. Requiring a
-signer would mean an account whose signers have all left keeps a growing map
-of expired rows forever, which is a worse property than a stranger being
-allowed to take out the rubbish.
-
-It does not record that the run FINISHED, because it cannot know: a run whose
-window passed with three payees unpaid closes exactly the same way. What was
-paid is in `movements`, permanently, and that is the only honest source.
-
-#### `closeExpiredRun`, at `assert(runWindow.member(id), "that is not a run");`
-
-THE `member()` CALL THAT MAKES THIS CIRCUIT SAFE TO LEAVE PERMISSIONLESS.
-Read the paragraph above first, then this one.
-
-The only thing standing between a stranger and an open GOVERNANCE proposal
-is that a governance proposal has no row in `runWindow`. WHAT ENFORCES
-THAT, NAMED IN THE RIGHT DIRECTION: the run branch's `runWindow.insert` is
-the only value-writer of the map and the governance branch writes none, so
-governance implies no row. The assert that refuses a vault in the
-governance branch enforces the CONVERSE, which is what `cancel` needs and
-this circuit does not. Written instead as `closesAt ==
-0`, `blockTimeGte(0)` is always true and any stranger could close a signer
-removal that was one approval short, at one transaction each — and
-governance proposals are the only way signers are amended and thresholds
-moved. The merge of the two window maps kept this a `member()` call for
-exactly that reason. IT MUST STAY ONE.
+TIDYING UP A PROPOSAL THAT CAN NO LONGER BE CARRIED OUT: a run whose window has
+closed, or which the seated signers can no longer approve, and a governance
+proposal whose deadline has passed or that was raised before a signer was
+removed. It asks for no signer, so anyone may call it, and nothing it closes
+could still have been used. It does not say whether a run finished: what was
+paid is in `movements`.
 
 ## Paying
 
-### `recordPayment`
+### `recordPaymentFromVault` and `recordBatchFromVault`
 
-THE CIRCUIT A VAULT CALLS.
+THE CIRCUITS A VAULT CALLS TO RECORD A PAYMENT.
 
 This is the whole interface between the account that decides and the vault
 that holds the money, and its shape is a correction to a worse earlier
@@ -2656,34 +2295,27 @@ unpaid, and a second record in the vault to stop it being paid twice, which
 is one fact written in two places and the defect this project has paid for
 more than any other.
 
-IT IS A WRITE. The vault calls it; this circuit proves the proposal is open,
-has enough approvals for ITS VAULT, and that THIS PAYEE is one the signers
-approved — then records that payee as paid and hands back what the run
-authorised. The vault pays. One transaction per payee, so a five-person
-company pays for five.
+IT IS A WRITE. The vault calls one of the two; the circuit proves the run is
+open and has enough approvals for its vault, and that each payee is one the
+signers approved, then records those payees as paid. The vault pays in the same
+transaction. `recordPaymentFromVault` takes one payee and `recordBatchFromVault`
+up to four.
 
 ATOMICITY IS THE GUARANTEE WHEN A VAULT IS THE CALLER. Inside `Vault.payout`
 this circuit runs and the coin moves in one transaction, so a failed payment
 reverts the completion with it.
 
-IT IS NOT A GUARANTEE ABOUT THE RECORD IN GENERAL. A contract on Midnight
-cannot see who called it, so nothing here can require that the caller is a
-vault. A signer acting alone can call this circuit directly and mark every
-payee of an approved run paid while no money moves. The run is then dead and
-the money stays in the vault. It is a known and accepted limit rather than an
-oversight, and the obvious fix is worse: keying `movements` on the payee AND
-the proposal, instead of the payee alone, would let a retry and its original
-both land and PAY THE PAYEE TWICE. What reconciles completions against real
-payouts is the vault's `payments` counter, read off chain.
+ONLY THE PAYING VAULT CAN CALL THEM. `requireCalledBy` reads `kernel.caller()`
+and refuses a call whose caller is not the vault named as paying, and
+`requireRunLive` refuses a vault the account neither holds nor held. A signer
+calling the account directly is refused.
 
-WHY THE SALT IS REQUIRED. Proposal ids are public the moment they are raised.
-Without proof of possession, anyone watching the chain could call this and
-BURN A PAYEE without paying. The approval survives; what is destroyed is that
-one payee's ability to be paid from this run, because its movement is in the
-set and nothing removes from it. The people in the run must then be paid from
-a fresh run raised from scratch. Recomputing the id from the salt is the same
-proof `addSigner` already uses, and the salt travels in the sealed payload to
-the people meant to act on it.
+WHAT THE CHECK DOES NOT DO. It identifies the calling contract, not its code.
+Which vaults are adopted is what the company's signers approve (`adopt`).
+
+WHY THE SALT IS PASSED. The id is recomputed from the run's terms and its salt
+(`requireRunOpen`), which proves the terms are the ones the signers approved, for
+this vault. Keeping strangers out is the caller check's job.
 
 AND WHY THE SALT IS AN ARGUMENT HERE, WHERE EVERY OTHER CIRCUIT READS IT
 FROM THE `proposalSalt()` WITNESS. It is the one place in this contract
@@ -2710,72 +2342,27 @@ Taking it as an argument costs one thing and it is worth naming precisely:
 cross-contract arguments must be disclosed, so THE SALT BECOMES PUBLIC AT
 CLAIM TIME. That is not a leak of anything that still matters, though the
 reason is not that the salt is spent. THE CLAIM DOES NOT CONSUME THE
-PROPOSAL: it consumes ONE PAYEE, by inserting that payee's movement, and the
-same salt is used again for every other payee of the run. What stops a
+PROPOSAL: it consumes ONE PAYEE, by inserting that payee's movement,
+and the same salt is used again for every other payee of the run, which closes
+only when its last leaf is used. What stops a
 watcher claiming the rest is that every leaf needs its own preimage, which
 the salt does not give them. The payload hash was already public, and the
 salt alone never let anybody approve or cancel, since those need a signer's
 key. What it
 proves is possession at the moment of claiming, which is all it was ever for.
 
-WHY NO CALLER CHECK. There is none to write: a contract cannot see who called
-it, and it cannot read another contract's state. The vault is bound into the
-proposal's identity instead, which is stronger — a proposal for another vault
-does not fail an access check here, it simply is not this id.
+THE CALLER CHECK, AND WHY THE VAULT IS ALSO IN THE ID. `kernel.caller()` names
+the calling contract. The vault is bound into the proposal's identity too, so a
+run raised for one vault is not this id for another; a company-wide run is the
+exception, and its leaves name the paying vault instead.
 
 AND WHY NO `requireSigner()`, which is the line a reader will look for.
 
 It would break the circuit for its only caller: a VAULT is a contract, and a
 contract holds no secret key and sits in no signer tree, so it could never
-satisfy it. The proof of possession above is what stands in its place.
+satisfy it. The caller check stands in its place.
 
-AND WHAT THAT COSTS. It is tempting to say this grants nothing new "because
-the salt is held by the signers and a signer can already `cancel`", and that
-the proposal "is lost and must be raised again". BOTH HALVES ARE FALSE. What
-is true:
-
-A SIGNER CANNOT ALREADY `cancel`, NOT INSIDE THE WINDOW, NOT ANY MORE.
-`cancel` is refused once `opensAt` has passed and this circuit is refused
-before it. THE TWO POWERS ARE EXACTLY DISJOINT IN TIME, so there is no
-moment at which one substitutes for the other and the equivalence that
-reasoning rests on describes a contract that no longer exists.
-
-AND WHAT IS LOST IS NOT THE PROPOSAL — IT IS THE PAYEE. `movements` is keyed
-on the LEAF ALONE, deliberately, and the paragraph at step 3 below says why;
-and NO CIRCUIT ANYWHERE REMOVES FROM IT. `closeProposal` clears
-`openProposals`, `approvalCounts` and `runWindow` and nothing else. So the
-burn is PER PAYEE AND PERMANENT: one signer, alone, with no approval from
-anybody, can rebuild every payee's secrets from the account's payout seed —
-which every signer holds, by design, so a run does not die with whoever
-raised it — and mark a whole approved run complete without a coin moving.
-Afterwards every `Vault.payout` is refused "that payment has already been
-made", `cancel` is refused because the window has opened, and every
-instrument in this product reads the chain and reports the run finished.
-
-THE MONEY IS NOT STOLEN — IT STAYS IN THE VAULT. What is destroyed is the
-run, and those people must be paid from a fresh one.
-
-THIS IS ACCEPTED AND NOT FIXED, AND THE DECISION IS WRITTEN DOWN RATHER THAN
-REMEMBERED: it is an accepted risk — _accept and detect_. IT
-CANNOT BE REMOVED FROM HERE. This circuit's whole authorisation is knowledge
-of its arguments because its only caller is a contract, and a contract on
-Midnight cannot see who called it and cannot read another contract's state.
-
-WHAT DETECTS IT: the vault's `payments` counter counts ACTUAL payouts and
-`movements` counts COMPLETIONS, two values for each: one for its leaf and one
-for the person and month. Under normal operation `movements` is twice the
-payouts; after a burn they diverge. A reader that halves `movements` fails
-open, so the two kinds are counted apart, and the divergence is readable off chain by anyone, with
-no new circuit. **Nothing in the product reads them against each other
-today**, which is a fact about today and not a mechanism.
-
-AND THE FIX A READER WILL REACH FOR IS A MONEY LOSS. Keying `movements` on
-`(leaf, proposal)` confines the burn to one proposal and undoes the
-leaf-alone key, which is what lets a retry run be submitted while the first
-is still live with whichever-lands-first winning. Re-key it and BOTH land
-and THE PAYEE IS PAID TWICE.
-
-#### `recordPayment`, at `assert(disclose(proposalIdOf(runPayload(disclose( …`
+#### `requireRunOpen`, at `assert(runIdOf(run) == run.proposal, …`
 
 1. THE PROPOSAL, AND WHAT IT APPROVED.
 
@@ -2786,16 +2373,16 @@ own check and its own place to be forgotten:
 - the caller holds the proposal's SALT, not merely its public id
 - the ROOT is the one the signers approved, not one invented afterwards
 - the PAYEE COUNT is the approved one, so the size of the run cannot be
-  restated at claim time. It is NOT a limit anybody counts against: no
-  circuit here tallies payments against it, and what bounds a run in time is
-  its window and `closeExpiredRun`
+  restated at claim time. It is also what `useLeaf` counts against: the run
+  closes when that many leaves have been used. What bounds a run in time is its
+  window
 
 The salt is public from the first claim onward. That is safe here for a
 reason that is not the cross-contract one and is worth keeping distinct:
 what stops a watcher claiming the REST of the run is not the salt, it is
 that every leaf needs its own preimage. See `payoutLeaf`.
 
-#### `recordPayment`, at `assert(blockTimeGte(disclose(opensAt)), "that run …`
+#### `requireRunOpen`, at `assert(blockTimeGte(run.opensAt), …`
 
 1a. INSIDE THE APPROVED WINDOW, and this is what replaced a counter.
 
@@ -2808,23 +2395,21 @@ The bounds came through `runPayload` above, so they are the ones the signers
 approved rather than ones the caller chose — which is why this assert can be
 trusted and why the window is inside the payload rather than beside it.
 
-A run therefore ends by TIME and by nothing else. Nobody can end it early,
-which is how the half-paid cancel disappears rather than being guarded
-against; and after it closes, who was paid is final, which is what makes a
-retry run safe to build.
+A run therefore ends when its window closes or its last leaf is used. After
+that, who was paid is final, which is what makes a retry run safe to build.
 
-#### `recordPayment`, at `const leaf = payoutLeaf(details, nonce);`
+#### `batchPayeeLeaf`, at `payoutLeaf(`
 
 2. THIS PAYEE BELONGS TO THAT RUN.
 
-The leaf is recomputed from its parts, never taken as given, and that is
-the whole of why `payoutLeaf` takes a preimage rather than a hash — read
-its comment. `merkleTreePathRoot` answers with a `MerkleTreeDigest`
-wrapping a Field rather than 32 bytes, which is why the cast is here and
-not an oversight: the account holds no tree to ask, only a root that
-arrived inside an approved commitment, so the two are compared directly.
+The leaf is recomputed from its parts, never taken as given, which is why
+`payoutLeaf` takes a preimage rather than a hash. The account holds no tree:
+`recordPaymentFromVault` rebuilds the run's root from the leaf, the amount, the
+path and the token with `sumPathRoot` and compares it with the root in the
+approved terms. A batch does the same from one leaf over its four places
+(`batchLeafOf`).
 
-#### `recordPayment`, at `const movement = disclose(paidMovementOf(leaf));`
+#### `markBatchPayee`, at `const movement = disclose(paidMovementOf(leaf));`
 
 3. PAID ONCE, IN ANY RUN.
 
@@ -2838,7 +2423,7 @@ outstanding" — on chain, so no status column of ours can disagree with it.
 `movements` is a set of independent inserts and commutes, so this line is
 not a contention point.
 
-#### `recordPayment`, at `const once = disclose(paidOnceOf(nonce));`
+#### `markBatchPayee`, at `const once = disclose(paidOnceOf(slot.nonce));`
 
 3b. AND ONCE FOR THE PERSON AND MONTH, AT ANY AMOUNT, ADDRESS OR FORM.
 
@@ -2850,25 +2435,11 @@ still refused as _that payment has already been made_, which is the sentence
 the retry paths rely on. A real second payment is raised as a later
 occurrence - a numbered extra - and passes. See `movements`.
 
-#### `recordPayment`, at `return change;`
+#### `recordPaymentFromVault`, at `useLeaf(terms.proposal, terms.payees);`
 
-4. NOTHING HAPPENS AT THE END, AND THAT IS THE DESIGN.
-
-There is no counter to decrement and no proposal to close. A run stops
-being payable when its window shuts; whether it finished is derived from
-`movements` against the run's leaves, by whoever is asking.
-
-The rule that an approved payment completes its proposal rather than
-leaving it open for housekeeping is not abandoned, it is satisfied
-differently: the proposal is not left open awaiting a decision, it expires
-on a schedule the signers themselves approved. `closeExpiredRun` sweeps
-the row afterwards and asserts nothing about completeness, because it
-cannot know and neither can any circuit at a hundred payees.
-
-The `payees` count stays in the payload and stays bound into the id even
-though nothing counts down against it. It is what tells a client how many
-leaves a run has, and dropping it would let a run be approved for one size
-and reported at another.
+4. THE LEAF IS COUNTED. Each call uses one leaf of the run (a batch is one
+   leaf), and the run closes when the number used reaches `payees`. A run whose
+   window closes first stays open until `closeDeadProposal` removes it.
 
 ## The record of who was paid for which month
 
@@ -2911,7 +2482,7 @@ to the committed key is checked by the device that opens it
 
 From one read of the account's state and the key, for each person on a run:
 which occurrences of their kind of pay for their month the chain records as
-paid (`alreadyPaidOf`, `src/midnight/ledger.ts`). The chain cannot tell a paid
+paid (`alreadyPaidOf`, `packages/core/src/midnight/ledger.ts`). The chain cannot tell a paid
 run from one whose payment was recorded without being made, so its words never
 claim more than _recorded on chain as paid_. No screen shows it yet.
 
@@ -2984,16 +2555,9 @@ past the bar or below what the key needs today needs the bar, so the road
 starts where the account is already held. But two things follow, and both
 are written out because the reassuring reading of them is wrong.
 
-FIRST, THE KEY CAN BE PRESENTED. The one reader of this map takes its key
-from `recordPayment`'s ARGUMENT, which this contract constrains with
-nothing: a contract here cannot see its caller, so a real vault handing its
-own address is the vault's property and not this contract's. Anyone may call
-`recordPayment` with a seated key. No money moves — this contract holds none
-— but `recordPayment` is what writes a payee into `movements`, permanently,
-and a payee written there is unpayable from that run for ever. A seated row
-lowers the approval bar on exactly that circuit. It is a second road into a
-limit this contract already has rather than a new door, and it is not a
-harmless one.
+FIRST, NO PAYMENT PRESENTS A KEY THAT IS NOT A VAULT'S. The payment circuits
+read this map at the run's vault, refuse `noVault()`, and accept a call only from
+the paying vault (`requireRunLive`).
 
 SECOND, IT IS NOT REVERSIBLE THE WAY THE ACCOUNT'S OWN BAR IS. Raising the
 account threshold afterwards restores nothing here: a seated key stops
@@ -3041,8 +2605,9 @@ ADOPTION IS THE ACCOUNT'S ALONE and no vault is called, which is worth saying
 because `retire` below is not. There is nothing to ask a vault here: the
 account is recording a decision about a name, and a vault that does not exist
 yet, or that is not listening, must not be able to block a company from
-writing down what it intends to fund. Retirement is the other way round
-because it turns on a fact only the vault holds.
+writing down what it intends to fund. Retirement is the other way round so that both
+sides are marked together: the vault stops taking deposits and the account
+changes its registry.
 
 #### `adopt`, at `assert(!vaults.member(disclose(vault)), "this …`
 
@@ -3052,42 +2617,19 @@ different things: adopting twice is a mistake in whoever raised the
 proposal, and a mistake that reports success is how a company ends up
 believing it adopted a DIFFERENT vault.
 
-### `retireVault`
+### `vaultGovernance`, retiring a vault
 
-RETIRING ONE.
+CALLED BY THE VAULT, NOT BY A SIGNER. The vault's `retire` makes the call, and the
+account accepts it only from the vault being retired (`requireCalledBy`). It
+recomputes the proposal's id from `vaultChangePayload` and the salt, requires the
+approvals, and requires the vault to be in `vaults`. A contract holds no signer's
+key, so there is no `requireSigner()`, and the salt becomes public.
 
-CALLED BY THE VAULT, NOT BY A SIGNER, and the direction is forced rather than
-chosen. The round must be refused while the vault still holds notes, that
-refusal must be the contract's rather than the client's, and the fact it
-turns on — the size of the vault's own `notes` set — cannot be read from
-here: a contract cannot read another contract's state. So the vault checks
-what only it can see and then calls this, which checks what only the account
-can see. The vault's `retire` is the other half; the vault document describes it.
+A retired vault can still pay a run its signers approved, because the payment
+circuits accept a vault in `vaults` or in `retiredAt`. A vault never adopted
+cannot.
 
-NO `requireSigner()`, and it is the line a reader will look for. It is the
-same answer `recordPayment` gives at length: the caller is a CONTRACT, which
-holds no secret key and sits in no signer tree, so it could never satisfy one
-— and a cross-contract callee may not read a witness in any case, which is
-measured rather than assumed (by that same offline spike). Recomputing
-the id from the salt stands in its place, exactly as it does there: it proves
-possession of something only the signers were given.
-
-THE SALT BECOMES PUBLIC at that moment. It authorises nothing on its own —
-approving and cancelling both need a signer's key, and there is no
-`execute` circuit in this contract at all. The run it completes is one the
-signers already approved.
-
-AND WHAT THIS DELIBERATELY DOES NOT DO: nothing anywhere consults `vaults`
-before authorising a payment. `recordPayment` does not, and adding the check
-there was considered and rejected. A retired or never-adopted vault can
-still pay out a run its signers approved. The reason is a standing rule of this design: a membership check on the spend path
-turns "the round that adopted this vault was raised against the wrong
-address" into money that cannot be moved, and this list exists to help a
-company FIND its money rather than to stand between the company and it.
-Refusing to FUND an unadopted vault is the product's job, and that refusal
-costs nothing when it is wrong.
-
-#### `retireVault`, at `retiredAt.insert(forVault, 1);`
+#### `vaultGovernance`, at `retiredAt.insert(forVault, 1);`
 
 AND THE RETIREMENT IS RECORDED, which is the whole of what `retiredAt` is
 for.

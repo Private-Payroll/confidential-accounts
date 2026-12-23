@@ -1,9 +1,6 @@
 /** What a payee address is: one parsed value of one kind, for one network, refused when malformed. */
 import { DustAddress, MidnightBech32m, ShieldedCoinPublicKey } from '@midnightntwrk/wallet-sdk-address-format';
 import { NETWORK } from 'midnight-identity/network';
-import { describe, expect, it } from 'vitest';
-
-import { payeeAddressFromKeys } from '../testing/payees.js';
 import {
   type PayeeAddress,
   payeeAddress,
@@ -13,7 +10,9 @@ import {
   shortPayee,
   unshieldedPayeeAddress,
   unshieldedPayeeAddressFromKeys
-} from './payee-address.js';
+} from 'vaults-core/midnight/payee-address.js';
+import { payeeAddressFromKeys } from 'vaults-core/testing/payees.js';
+import { describe, expect, it } from 'vitest';
 
 const COIN = 'aa'.repeat(32);
 const ENC = 'bb'.repeat(32);

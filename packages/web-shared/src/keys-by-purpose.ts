@@ -6,8 +6,8 @@
  * purpose keys its read grant wraps to it (`purpose-wraps.ts`), which never answer a former key, so a reader never opens
  * a person sealed under `payroll` before people had a purpose of their own.
  */
-import { keyOf, keysHeld, type KeysHeld } from '../../../src/core/company-key.js';
-import { purposeKeysOfTheCompanyKey, type PurposeKeys } from '../../../src/core/sealed-records.js';
+import { keyOf, keysHeld, type KeysHeld } from 'vaults-core/core/company-key.js';
+import { purposeKeysOfTheCompanyKey, type PurposeKeys } from 'vaults-core/core/sealed-records.js';
 import { isPurposeWraps, purposeKeysAt, purposeKeysOfEveryEpoch, type PurposeWrapsHeld } from './purpose-wraps.js';
 
 /** What a holder holds that opens records: the company's keys of each epoch it can reach, or a reader's purpose keys. */

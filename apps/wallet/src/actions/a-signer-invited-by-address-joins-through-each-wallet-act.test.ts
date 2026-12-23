@@ -10,15 +10,8 @@ import type { ActIntent } from 'midnight-identity/profile/request';
 import type * as SeatKeys from 'midnight-identity/profile/seat-keys';
 import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
 import { checkShieldedAddress } from 'midnight-identity/wallet/address-shape';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-
-import { pureCircuits } from '../../../../contracts/managed/contract/index.js';
-import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
-import type {
-  InvitedSeatOnTheWire,
-  VaultBuilderClient
-} from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { fromHex, type Hex, signingPublicKeyOf, toHex, unwrapKey, wrapKey } from '../../../../src/core/crypto.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import { fromHex, type Hex, signingPublicKeyOf, toHex, unwrapKey, wrapKey } from 'vaults-core/core/crypto.js';
 import {
   acceptanceProofOf,
   invitationIdOf,
@@ -26,20 +19,23 @@ import {
   openOffer,
   type SignerOffer,
   tokenOfLink
-} from '../../../../src/core/invitation.js';
-import { addSignerByAddressIn } from '../../../../src/core/proposal-filing.js';
-import { seatBlinding } from '../../../../src/core/seat-opening.js';
-import { storedSignerLeaf } from '../../../../src/core/signer-leaf.js';
-import type { SealedProposal } from '../../../../src/core/types.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
-import {
-  openNonceSecrets,
-  recordsKeypairFrom,
-  startNonceSecret
-} from '../../../../src/midnight/company-nonce-secret.js';
-import { theNetwork } from '../../../../src/midnight/network.js';
-import { sealingKeyPairOf } from '../../../../src/midnight/on-chain-seal.js';
-import type { SealedPool } from '../../../../src/midnight/vault-pool.js';
+} from 'vaults-core/core/invitation.js';
+import { addSignerByAddressIn } from 'vaults-core/core/proposal-filing.js';
+import { seatBlinding } from 'vaults-core/core/seat-opening.js';
+import { storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { openNonceSecrets, recordsKeypairFrom, startNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { PAIR_NETWORK } from 'vaults-core/midnight/network.js';
+import { sealingKeyPairOf } from 'vaults-core/midnight/on-chain-seal.js';
+import type { SealedPool } from 'vaults-core/midnight/vault-pool.js';
+import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
+import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import type { InvitedSeatOnTheWire, VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
 import {
   acmeChain,
   acmeReads,
@@ -67,9 +63,6 @@ import {
   theChain,
   theInviteeTakesTheSeatHere
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { bodyField, bodyString } from '../../../../src/testing/answer-body.js';
-import { anchorFunctions, anchorSentInATest } from '../../../../src/testing/record-tree-double.js';
 import { ownCopyOpenerFor } from '../keyring/own-copy-opener.js';
 import { approveProposalAction } from './approve-proposal.js';
 import type { CompanyChain } from './company-reach.js';
@@ -85,8 +78,9 @@ const AFTER_A_REMOVAL = {
     throw new Error('no removal is carried out here');
   }
 };
-import { rightsOfRole, scopeOfRole } from '../../../../src/core/seat-rights.js';
-import { portOf } from '../../../../src/testing/port-of.js';
+import { rightsOfRole, scopeOfRole } from 'vaults-core/core/seat-rights.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
+
 import { admitSignerAction } from './admit-signer.js';
 import { giveVaultKeysAction } from './give-vault-keys.js';
 import { seatInvitedAction } from './seat-invited.js';
@@ -103,7 +97,7 @@ vi.mock('midnight-identity/profile/seat-keys', async (real) => {
 
 aCompanyWhoseSignersChange();
 
-const NETWORK = theNetwork();
+const NETWORK = PAIR_NETWORK;
 const VAULT = 'fb'.repeat(32);
 const VAULTS = [VAULT, 'fc'.repeat(32)] as const;
 /* Dee is invited as an approver, so her seat carries an approver's rights on every vault. */
@@ -209,7 +203,7 @@ const chain: CompanyChain = {
 };
 
 /* What the invitee's proof hands the chain, checked as the account checks it: the coin key of the address, the proposal its terms make, and the seat its material makes. */
-const { identityOfAChange } = await import('../../../../packages/web-shared/src/governed-call-builder.js');
+const { identityOfAChange } = await import('vaults-web-shared/governed-call-builder.js');
 const seatsProved: InvitedSeatOnTheWire[] = [];
 const seatProofOf = async (input: InvitedSeatOnTheWire): Promise<string> => {
   seatsProved.push(input);

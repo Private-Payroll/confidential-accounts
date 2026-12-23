@@ -3,7 +3,7 @@ import type { WalletSeeds } from '@midnightntwrk/wallet-sdk';
 import type { DefaultConfiguration, InitParams } from '@midnightntwrk/wallet-sdk-facade';
 import type { Identity } from 'midnight-identity';
 import { INDEXER_HTTP_URL, INDEXER_WS_URL, NETWORK, NETWORK_ENDPOINTS } from '../config.js';
-import { websocketNodeOf } from '../../../../src/core/networks.js';
+import { websocketNodeOf } from 'vaults-core/core/networks.js';
 import { coinPublicKeyOf, shieldedKeysFor, walletFor, walletRestoredFrom } from './balance.js';
 import { restorableAs } from './snapshot.js';
 import { unshieldedWalletFor } from './unshielded.js';

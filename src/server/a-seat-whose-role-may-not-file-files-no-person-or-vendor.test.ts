@@ -10,6 +10,13 @@ vi.mock('midnight-identity/network', async (original) =>
 );
 import { identityFromSecret } from 'midnight-identity';
 import { signJoinCode } from 'midnight-identity/profile/join-code';
+import { sealingWith } from 'vaults-core/core/company-key.js';
+import { newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { sealPerson } from 'vaults-core/core/person-record.js';
+import type { RosterEmployee } from 'vaults-core/core/types.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
 import { type InvitationSend, inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
 import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import {
@@ -23,6 +30,7 @@ import {
 } from 'vaults-web-shared/people-on-device.js';
 import { madeHere } from 'vaults-web-shared/people-on-device.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
+import { listsOver, onlyReads, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import {
   admitVendorHere,
   changeVendorHere,
@@ -31,15 +39,7 @@ import {
   VendorNotChanged
 } from 'vaults-web-shared/vendors-on-device.js';
 
-import { sealingWith } from '../core/company-key.js';
-import { newWrappingKeypair } from '../core/crypto.js';
-import { sealPerson } from '../core/person-record.js';
-import type { RosterEmployee } from '../core/types.js';
-import { theNetwork } from '../midnight/network.js';
-import { companyRecordEntry, signedWithItsEntry } from '../midnight/record-manifest.js';
-import { toCompanyWire } from '../midnight/sealed-record-wire.js';
-import { payeeFor } from '../testing/payees.js';
-import { listsOver, onlyReads, writesOver } from '../testing/writes-over-a-send.js';
+import { theNetwork } from '../network-setting.js';
 import {
   ACME,
   acmeDirectory,

@@ -1,8 +1,8 @@
 /** Raising, approving and carrying out a recovery of the company's records from the page, as actions of the person's wallet. */
 import type { StepAt } from 'midnight-identity/profile/channel';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
+import { RECOVERY_WINDOW_RANGE, windowWhenNoneInForce } from 'vaults-core/midnight/recovery-window-record.js';
 
-import { RECOVERY_WINDOW_RANGE, windowWhenNoneInForce } from '../../../src/midnight/recovery-window-record.js';
 import { actOnACompanyInTheWallet } from './keyring.js';
 import { isProposalFile, PROPOSAL_FILE_FORMAT, proposalFileText } from './proposal-file.js';
 import { PROPOSAL_ACT, proposalActInTheWallet } from './proposal-in-the-wallet.js';

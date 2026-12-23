@@ -1,9 +1,8 @@
 /** The company key, and what came with it, that the person's wallet released to this tab for one company. */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-
-import type { Hex } from '../../../src/core/crypto.js';
-import type { OwnCopyOpener } from '../../../src/midnight/on-chain-seal.js';
-import type { OwnPayKeyOpener } from '../../../src/midnight/pay-key-wraps.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { OwnCopyOpener } from 'vaults-core/midnight/on-chain-seal.js';
+import type { OwnPayKeyOpener } from 'vaults-core/midnight/pay-key-wraps.js';
 
 /** The company key the wallet released and the company it was released for: a payslip key may be derived only from
  * the key for that same company, since one from any other key could never be worked out again. */

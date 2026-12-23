@@ -6,10 +6,10 @@ import {
   createConstructorContext,
   sampleContractAddress
 } from '@midnight-ntwrk/compact-runtime';
+import { fromHex } from 'vaults-core/core/crypto.js';
+import { FIRST_STEP_CIRCUITS, SECOND_STEP_CIRCUITS } from 'vaults-core/midnight/deferral.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { fromHex } from '../../src/core/crypto.js';
-import { FIRST_STEP_CIRCUITS, SECOND_STEP_CIRCUITS } from '../../src/midnight/deferral.js';
 import { Contract as Vault, type Witnesses } from '../managed-vault/contract/index.js';
 import { provingKeysHere } from './keys-on-disk.js';
 import { AccountSimulator, privateStateFor } from './simulator.js';

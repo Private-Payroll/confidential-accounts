@@ -1,13 +1,13 @@
 /** More records wait than one batch holds: the first anchor still holds the company's first state and roster first. */
-import { describe, expect, it } from 'vitest';
-
-import type { Hex } from '../core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import {
   companyRecordEntry,
   ENTRIES_AT_ONCE,
   type ManifestEntryBody,
   signManifestEntry
-} from '../midnight/record-manifest.js';
+} from 'vaults-core/midnight/record-manifest.js';
+import { describe, expect, it } from 'vitest';
+
 import {
   aCompanyOfTwoSeats,
   ADA,

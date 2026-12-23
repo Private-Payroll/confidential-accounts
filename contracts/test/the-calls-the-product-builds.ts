@@ -6,10 +6,10 @@ import * as runtime from '@midnight-ntwrk/compact-runtime';
 import * as L from '@midnightntwrk/ledger-v9';
 import * as midnightContracts from '@midnightntwrk/midnight-js-contracts';
 import * as types from '@midnightntwrk/midnight-js-types';
-
-import { type ContractCalls, contractCallsOf } from '../../packages/web-shared/src/contract-call-built.js';
-import { accountModuleFor } from '../../src/midnight/contract-modules.js';
-import { transactionSettingsFor } from '../../src/midnight/providers.js';
+import { contractCallsOf } from 'vaults-core/midnight/contract-call-built.js';
+import { type ContractCalls } from 'vaults-core/midnight/contract-calls.js';
+import { accountModuleFor } from 'vaults-core/midnight/contract-modules.js';
+import { transactionSettingsFor } from 'vaults-core/midnight/providers.js';
 
 type Midnight = typeof midnightContracts;
 

@@ -34,7 +34,7 @@ export interface AccountPrivateState {
    * key for one asset, or their change commitments differ. Carried through a rotation unchanged.
    */
   assetBlinding: Uint8Array;
-  /** Which asset this call concerns: its code padded to 32 bytes, as `src/core/assets.ts` encodes it. */
+  /** Which asset this call concerns: its code padded to 32 bytes, as `packages/core/src/core/assets.ts` encodes it. */
   assetId: Uint8Array;
   proposalSalt: Uint8Array;
   /**

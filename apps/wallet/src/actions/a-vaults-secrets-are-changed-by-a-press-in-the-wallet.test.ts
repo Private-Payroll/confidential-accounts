@@ -1,6 +1,6 @@
+import type * as VaultSecretRotatedHereModule from 'vaults-web-shared/vault-secret-rotated-here.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type * as VaultSecretRotatedHereModule from '../../../../packages/web-shared/src/vault-secret-rotated-here.js';
 import type * as UpkeepModule from './upkeep.js';
 import type * as VaultDoorsHereModule from './vault-doors-here.js';
 
@@ -22,9 +22,9 @@ import { readFileSync } from 'node:fs';
 
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
 import {
   ACCOUNT,
   aChainServing,
@@ -53,7 +53,7 @@ const t = vi.hoisted(() => ({
   leaving: async () => new Set<string>(['leaving']),
   admitted: async () => new Set<string>(['admitted'])
 }));
-vi.mock('../../../../packages/web-shared/src/vault-secret-rotated-here.js', async (real) => ({
+vi.mock('vaults-web-shared/vault-secret-rotated-here.js', async (real) => ({
   ...(await real<typeof VaultSecretRotatedHereModule>()),
   vaultSecretsRotatedHere: async (
     doors: Record<string, unknown>,

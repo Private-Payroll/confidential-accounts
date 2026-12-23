@@ -3,17 +3,17 @@ import { identityFromWords } from 'midnight-identity';
 import { READY_PING } from 'midnight-identity/profile/channel';
 import { parseAsk } from 'midnight-identity/profile/request';
 import { readSealedKeyring, type SealedKeyring } from 'midnight-identity/profile/unlock';
-import { afterEach, describe, expect, it } from 'vitest';
-
-import { seal, unseal } from '../../../src/core/crypto.js';
-import { KEYRING_PURPOSE, keyringAsk } from '../../../src/core/wallet-unlock.js';
+import { seal, unseal } from 'vaults-core/core/crypto.js';
+import { KEYRING_PURPOSE, keyringAsk } from 'vaults-core/core/wallet-unlock.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import {
   foundedAsTheWalletAnswers,
   keyringAsTheWalletAnswers,
   savedKeysSealKey
-} from '../../../src/testing/a-wallet-founds-a-company.js';
-import { bodyField } from '../../../src/testing/answer-body.js';
-import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
+} from 'vaults-wallet/testing/a-wallet-founds-a-company';
+import { afterEach, describe, expect, it } from 'vitest';
+
 import * as creation from './company-creation.js';
 import * as keyring from './keyring.js';
 import { openKeyring, type SavedCreation } from './keyring-blob.js';

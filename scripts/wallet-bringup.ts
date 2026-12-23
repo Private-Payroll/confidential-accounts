@@ -23,7 +23,7 @@
  * instruction.
  */
 import type { MidnightWalletProvider } from '@midnightntwrk/testkit-js';
-import type { NetworkName } from '../src/midnight/network.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
 import {
   buildWalletWithDust,
   facadeAtLedger9,
@@ -40,8 +40,8 @@ import {
 import { floorKnownAbsent } from './dust-fee-floor.js';
 import { waitForShieldedScan, type ShieldedWaitOutcome } from './shielded-wallet.js';
 import { rmSync } from 'node:fs';
-import { sleep } from '../src/midnight/retry.js';
-import { registerNightForDust } from '../src/midnight/dust-registration.js';
+import { sleep } from 'vaults-core/midnight/retry.js';
+import { registerNightForDust } from 'vaults-core/midnight/dust-registration.js';
 import { withTimeout } from './deploy-report.js';
 import { loggerWithoutSecret } from './logger-without-secret.js';
 

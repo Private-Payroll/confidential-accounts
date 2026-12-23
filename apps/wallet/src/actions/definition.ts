@@ -2,9 +2,9 @@ import type { Identity, Secret } from 'midnight-identity/keys/derivation';
 import type { RelayLabel, StepAt } from 'midnight-identity/profile/channel';
 import type { ReadKeysReleased } from 'midnight-identity/profile/read-keys-release';
 import type { ActIntent } from 'midnight-identity/profile/request';
+import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
+import type { FeeSource, InvitationSource } from 'vaults-web-shared/records-source.js';
 
-import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
-import type { FeeSource, InvitationSource } from '../../../../packages/web-shared/src/records-source.js';
 import type { HeldKeyring } from '../keyring/held-keyring.js';
 import type { StepViews, StraightDoor, ViewFor } from './step-views.js';
 

@@ -1,9 +1,9 @@
 /** Two of five seats raise, approve and pay a payroll run on the compiled account by both routes to a bar of two
  * (threshold two, or a run raised needing two); the other three never sign. The devices' path is in `src/server`. */
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import type { PayoutLeafInput } from 'vaults-core/midnight/payout-tree.js';
 import { describe, expect, it } from 'vitest';
 
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import type { PayoutLeafInput } from '../../src/midnight/payout-tree.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import { AccountSimulator, type Change, change, payoutTreeOf, privateStateFor, sumArgsOf } from './simulator.js';
 

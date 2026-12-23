@@ -1,21 +1,21 @@
 /** A governance proposal and a seat request written down as a signer's device writes them, for tests that read one back. */
 import { nanoid } from 'nanoid';
-import type { GovernedThroughTheRecords } from 'vaults-web-shared/company-change-on-device.js';
-
-import { assetIdBytes, NO_ASSET } from '../core/assets.js';
-import { commit, type Hex, newBlinding } from '../core/crypto.js';
+import { assetIdBytes, NO_ASSET } from 'vaults-core/core/assets.js';
+import { commit, type Hex, newBlinding } from 'vaults-core/core/crypto.js';
 import {
   type GovernancePayloadBody,
   newProposalId,
   sealGovernanceProposal,
   signProposalFiling
-} from '../core/proposal-filing.js';
-import { sealToInbox } from '../core/sealed-records.js';
-import type { PendingSignerPayload, Role } from '../core/types.js';
+} from 'vaults-core/core/proposal-filing.js';
+import { sealToInbox } from 'vaults-core/core/sealed-records.js';
+import type { PendingSignerPayload, Role } from 'vaults-core/core/types.js';
+import type { GovernedThroughTheRecords } from 'vaults-web-shared/company-change-on-device.js';
+import { governanceIdentityOfTheContract } from 'vaults-web-shared/testing/invitation-approved.js';
+import type { ProposalWrittenAt } from 'vaults-web-shared/testing/seat-round-bound.js';
+
 import type { CompanyWritesAt } from '../db/company-at.js';
 import { partVersionsOf } from '../db/postgres-store.js';
-import { governanceIdentityOfTheContract } from './invitation-approved.js';
-import type { ProposalWrittenAt } from './seat-round-bound.js';
 
 type GovernanceKind = Parameters<typeof sealGovernanceProposal>[0]['kind'];
 

@@ -9,9 +9,9 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 import type { Identity } from 'midnight-identity';
 import { addressFor, identityFromWords } from 'midnight-identity';
 import { EMPTY, firstValueFrom } from 'rxjs';
+import { networkRecord, websocketNodeOf } from 'vaults-core/core/networks.js';
 import { describe, expect, it } from 'vitest';
 
-import { networkRecord, websocketNodeOf } from '../../../../src/core/networks.js';
 import { NETWORK } from '../config.js';
 import { secretKeysFor, shieldedKeysFor, walletFor } from './balance.js';
 import { dustAddressFor, dustWalletFor } from './dust.js';

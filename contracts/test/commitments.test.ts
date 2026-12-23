@@ -1,12 +1,12 @@
 import { fileURLToPath } from 'node:url';
 
+import { toHex } from 'vaults-core/core/crypto.js';
+import { SimulatedCommitments } from 'vaults-core/core/ledger.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { TEST_TOKEN, testToken } from 'vaults-core/testing/assets.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { contractSourceText } from '../../scripts/contract-sources.mjs';
-import { toHex } from '../../src/core/crypto.js';
-import { SimulatedCommitments } from '../../src/core/ledger.js';
-import { MidnightCommitments } from '../../src/midnight/commitments.js';
-import { TEST_TOKEN, testToken } from '../../src/testing/assets.js';
+import { contractSourceText } from '../contract-sources.mjs';
 import { pureCircuits } from '../managed/contract/index.js';
 import { AccountSimulator, change, privateStateFor, TEST_TOKEN_BYTES, tokenBytes } from './simulator.js';
 
@@ -179,7 +179,7 @@ describe('what a commitment names, which no mirror can check', () => {
       BATCH = b(3),
       SALT = b(4);
     // The top bit of the `Uint<128>` is set, so narrowing `amount` to 64 bits moves the commitment, which a 64-bit value would not;
-    // it stays well below `MAX_AMOUNT` in `src/midnight/commitments.ts`.
+    // it stays well below `MAX_AMOUNT` in `packages/core/src/midnight/commitments.ts`.
     const AMOUNT = (1n << 127n) + 12345678901234567890n;
 
     it('assetKeyOf(asset, blinding) — the asset is the value and the blinding is the opening', () => {

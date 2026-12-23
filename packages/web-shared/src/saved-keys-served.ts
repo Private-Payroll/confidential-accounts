@@ -1,9 +1,9 @@
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
 import { MOST_SERVED, type ServedHandedIn } from 'midnight-identity/profile/request';
+import type { Sealed } from 'vaults-core/core/crypto.js';
 import { z } from 'zod';
 
-import type { Sealed } from '../../../src/core/crypto.js';
 import { kindOf } from './keyring-open-steps.js';
 import { personOnPage } from './person-on-page.js';
 import { notePreparing } from './read-bound.js';

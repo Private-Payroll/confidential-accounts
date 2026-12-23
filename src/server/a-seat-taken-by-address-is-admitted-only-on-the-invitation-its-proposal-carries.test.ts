@@ -1,5 +1,17 @@
 /* A seat taken by address is admitted only on the invitation its approved proposal carries, under the id that invitation's
    salt makes: never on another, and never stopped for good by a record filed under that id or by a chain not read. */
+import { sealingWith } from 'vaults-core/core/company-key.js';
+import { type Hex, toHex } from 'vaults-core/core/crypto.js';
+import {
+  invitationIdOf,
+  invitationProposalSalt,
+  type SeatByAddressChange,
+  seatByAddressChangeOf,
+  seatInvitationRefusal,
+  signSeatInvitation
+} from 'vaults-core/core/invitation.js';
+import { newSeatInvitation, SeatKeyNotFromTheInvitee } from 'vaults-core/core/seat-invite-proof.js';
+import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
 import { ReadRanOutOfTime } from 'vaults-web-shared/read-bound.js';
 import { admitSignerHere } from 'vaults-web-shared/roster-filed-here.js';
 import { rosterHere } from 'vaults-web-shared/roster-here.js';
@@ -11,18 +23,6 @@ import { SeatNotReadOnTheChain } from 'vaults-web-shared/seat-not-read-on-the-ch
 import { seatingOf, waitingHere, WaitingIdTaken } from 'vaults-web-shared/seat-request-here.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { sealingWith } from '../core/company-key.js';
-import { type Hex, toHex } from '../core/crypto.js';
-import {
-  invitationIdOf,
-  invitationProposalSalt,
-  type SeatByAddressChange,
-  seatByAddressChangeOf,
-  seatInvitationRefusal,
-  signSeatInvitation
-} from '../core/invitation.js';
-import { newSeatInvitation, SeatKeyNotFromTheInvitee } from '../core/seat-invite-proof.js';
-import { proposalEntry } from '../midnight/record-manifest.js';
 import { acmeReads, keptNow } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

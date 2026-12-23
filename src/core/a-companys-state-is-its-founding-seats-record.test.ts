@@ -1,16 +1,15 @@
 /** A company made on its founding signer's device keeps its state only as the first record that signer's seat signed, and the service reads its copy from it. */
 import { FieldKeyError } from 'midnight-identity/profile/field-key';
+import { foundTheCompanyHere } from 'vaults-core/core/company-founding.js';
+import { companyKeyOfPayKey } from 'vaults-core/core/company-key.js';
+import { type Hex, newSigningKeypair, newWrappingKeypair, unwrapKey, wrapKey } from 'vaults-core/core/crypto.js';
+import { newStateBlinding } from 'vaults-core/core/founding-parts.js';
+import { foundingStateRefusal, signedFoundingState, stateRecordId } from 'vaults-core/core/founding-state.js';
+import { openRoster } from 'vaults-core/core/roster-record.js';
+import { accountStartOf, assetBlindingOf } from 'vaults-core/midnight/commitments.js';
+import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it } from 'vitest';
-
-import { accountStartOf, assetBlindingOf } from '../midnight/commitments.js';
-import { type SealedCompanyRecord, signCompanyFiling } from '../midnight/sealed-record-wire.js';
-import { companyLabelFrom } from '../testing/branded-ids.js';
-import { foundTheCompanyHere } from './company-founding.js';
-import { companyKeyOfPayKey } from './company-key.js';
-import { type Hex, newSigningKeypair, newWrappingKeypair, unwrapKey, wrapKey } from './crypto.js';
-import { newStateBlinding } from './founding-parts.js';
-import { foundingStateRefusal, signedFoundingState, stateRecordId } from './founding-state.js';
-import { openRoster } from './roster-record.js';
 
 const LABEL = companyLabelFrom(`co_${'3d'.repeat(32)}`);
 const FIRST_PAY_KEY: Hex = `${'2a'.repeat(31)}00`;

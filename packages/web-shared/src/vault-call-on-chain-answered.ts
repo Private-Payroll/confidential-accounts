@@ -1,6 +1,6 @@
 import { readTransaction, type VaultBuilderDeps } from './vault-builder.js';
-import { fromBase64 } from './base64-bytes.js';
-import { indexerTransactionsByIdentifier, vaultCallByIdentifiers } from '../../../src/midnight/note-index.js';
+import { fromBase64 } from 'vaults-core/core/base64-bytes.js';
+import { indexerTransactionsByIdentifier, vaultCallByIdentifiers } from 'vaults-core/midnight/note-index.js';
 import type { WorkerDeps } from './vault-worker-entry.js';
 import type { VaultAnswer, VaultAsk } from './vault-worker-client.js';
 

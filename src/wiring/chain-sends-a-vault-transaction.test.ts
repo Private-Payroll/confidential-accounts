@@ -1,15 +1,15 @@
 import { type Bindingish, Intent, type Proofish, type SignatureEnabled, Transaction } from '@midnightntwrk/ledger-v9';
+import { NothingWasSent, saysNothingWasSent } from 'vaults-core/core/jobs.js';
+import { FeeRefused } from 'vaults-core/midnight/fee-ceiling.js';
+import { refusedAtTheDoor } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
+import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
+import { feeAnswerCodeOf, FeeNotPaid, NetworkRefused, WalletFeeSponsor } from 'vaults-core/midnight/sponsor.js';
+import { callsIn } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { readFinishedTransaction, readProvenTransaction } from 'vaults-core/wiring/proven-submission.js';
 import { describe, expect, it } from 'vitest';
 
-import { NothingWasSent, saysNothingWasSent } from '../core/jobs.js';
-import { FeeRefused } from '../midnight/fee-ceiling.js';
-import { refusedAtTheDoor } from '../midnight/fee-payer-stand-ins.test-support.js';
-import type { FeeSponsor } from '../midnight/ledger.js';
-import { feeAnswerCodeOf, FeeNotPaid, NetworkRefused, WalletFeeSponsor } from '../midnight/sponsor.js';
 import { aLaneThrough, aWalletTheFeePayerDrives } from '../server/company-vaults.test-support.js';
-import { callsIn } from './a-transaction-the-ledger-built.test-support.js';
 import { vaultTransactionReader } from './chain.js';
-import { readFinishedTransaction, readProvenTransaction } from './proven-submission.js';
 
 /* `ChainLedger.sendVault`: a transaction a device built for a vault, paid for by the fee payer alone, in the one lane. */
 

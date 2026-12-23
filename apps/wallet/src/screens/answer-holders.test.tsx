@@ -3,9 +3,9 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 import type { Channel } from 'midnight-identity/profile/channel';
 import { HOLDERS_ANSWER_SCHEMA, type HoldersAnswer } from 'midnight-identity/profile/records-key';
 import { type HoldersRequest, parseAsk } from 'midnight-identity/profile/request';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { accountAddressFrom, companyLabelFrom } from '../../../../src/testing/branded-ids.js';
 import { INDEXER_HTTP_URL, INDEXER_WS_URL } from '../config.js';
 import { cleanup, render, waitFor } from '../testing/render.js';
 import { AnswerHolders, type HoldersReader } from './answer-holders.js';

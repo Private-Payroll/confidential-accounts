@@ -1,7 +1,8 @@
 /** A payment out of a vault while it is on its way: what this device keeps of it, its doors, its failures and when it can
  * still land. */
-import type { Hex } from '../../../src/core/crypto.js';
-import type { Note } from '../../../src/midnight/vault-notes.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { Note } from 'vaults-core/midnight/vault-notes.js';
+
 import type { KeptOnThisDevice } from './in-flight-on-this-device.js';
 import type { NoteOnTheWire } from './vault-builder.js';
 import { type ChainHereDoors, type PoolDoors } from './vault-doors.js';

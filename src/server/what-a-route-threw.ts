@@ -1,7 +1,7 @@
 /** How the service answers what a route threw: a database failure 503 with a plain sentence, a refusal 400 with its own. */
 import type express from 'express';
+import { messageOf, nameOf } from 'vaults-core/core/what-was-thrown.js';
 
-import { messageOf, nameOf } from '../core/what-was-thrown.js';
 import { isADatabaseFailure } from '../db/database-failure.js';
 import { appendRefusal } from './refusal-log.js';
 

@@ -1,6 +1,6 @@
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import type { AssetId } from '../../../src/core/assets.js';
-import type { PrivatePaymentOrderOnTheWire } from '../../../src/midnight/private-payment-wire.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import type { AssetId } from 'vaults-core/core/assets.js';
+import type { PrivatePaymentOrderOnTheWire } from 'vaults-core/midnight/private-payment-wire.js';
 import type { GovernedCallDoors, RoundOnThePage } from './governed-call-on-device.js';
 import { approveOnDevice } from './proposal-approved-on-device.js';
 import { raiseOneOffHere, type OneOffAsked, type OneOffRaiseDoors } from './one-off-raised-here.js';

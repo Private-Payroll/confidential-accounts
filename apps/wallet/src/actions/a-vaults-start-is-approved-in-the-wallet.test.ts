@@ -2,15 +2,15 @@ import { readFileSync } from 'node:fs';
 
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import type * as SeatsLeavingHereModule from 'vaults-web-shared/seats-leaving-here.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import type * as VaultStartRoundModule from 'vaults-web-shared/vault-start-round.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
-import type * as SeatsLeavingHereModule from '../../../../packages/web-shared/src/seats-leaving-here.js';
-import type * as VaultStartRoundModule from '../../../../packages/web-shared/src/vault-start-round.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
 import {
   ACCOUNT,
   aChainServing,
@@ -52,7 +52,7 @@ const t = vi.hoisted(() => ({
 }));
 const CHAIN_ID = 'dd'.repeat(32);
 const PAYROLL = 'ab'.repeat(32);
-vi.mock('../../../../packages/web-shared/src/vault-start-round.js', async (real) => {
+vi.mock('vaults-web-shared/vault-start-round.js', async (real) => {
   const actual = await real<typeof VaultStartRoundModule>();
   return {
     ...actual,
@@ -80,7 +80,7 @@ vi.mock('../../../../packages/web-shared/src/vault-start-round.js', async (real)
     }
   };
 });
-vi.mock('../../../../packages/web-shared/src/seats-leaving-here.js', async (real) => ({
+vi.mock('vaults-web-shared/seats-leaving-here.js', async (real) => ({
   ...(await real<typeof SeatsLeavingHereModule>()),
   refuseARunALeaverRaisedHere: async (_records: unknown, _account: string, _keys: unknown, id: string) => {
     t.leaverAsked.push(id);
@@ -124,8 +124,8 @@ vi.mock('./upkeep.js', async (real) => {
 });
 
 const { approveProposalAction } = await import('./approve-proposal.js');
-const { StartRoundRefused } = await import('../../../../packages/web-shared/src/vault-start-round.js');
-const { START_STOP } = await import('../../../../packages/web-shared/src/vault-start-stops.js');
+const { StartRoundRefused } = await import('vaults-web-shared/vault-start-round.js');
+const { START_STOP } = await import('vaults-web-shared/vault-start-stops.js');
 
 const LABEL = drawCompanyLabel();
 const WIDE = 'cc'.repeat(32);

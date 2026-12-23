@@ -1,10 +1,10 @@
 import { x25519 } from '@noble/curves/ed25519.js';
 import type { SeatOpening } from 'midnight-identity/profile/records-key';
+import { fromHex, randomBytes, seal, signingPublicKeyOf, toHex, unseal, wrapKey } from 'vaults-core/core/crypto.js';
+import { MADE_ON_THE_DEVICE } from 'vaults-core/core/founding-request.js';
+import { inboxPublicKey } from 'vaults-core/core/sealed-records.js';
 import { describe, expect, it } from 'vitest';
 
-import { fromHex, randomBytes, seal, signingPublicKeyOf, toHex, unseal, wrapKey } from '../../../src/core/crypto.js';
-import { MADE_ON_THE_DEVICE } from '../../../src/core/founding-request.js';
-import { inboxPublicKey } from '../../../src/core/sealed-records.js';
 import {
   counterOf,
   creationIn,

@@ -2,11 +2,12 @@
  * Which signers are on their way out, and what they may no longer raise; the strict reads refuse when who is leaving
  * cannot be read in full, rather than guess.
  */
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { boundaryKeyOfEntry, type ManifestEntryBody } from '../../../src/midnight/record-manifest.js';
-import type { RecordName } from '../../../src/midnight/record-tree.js';
-import type { RecordsAsked } from '../../../src/midnight/records-held.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { boundaryKeyOfEntry, type ManifestEntryBody } from 'vaults-core/midnight/record-manifest.js';
+import type { RecordName } from 'vaults-core/midnight/record-tree.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+
 import { blockingProposalSaid, passedOverAs } from './blocking-proposal-said.js';
 import { type BoundariesAtTheRaise, boundaryAt } from './boundary-at-the-raise.js';
 import type { GovernanceDoors, GovernedThroughTheRecords } from './company-change-on-device.js';

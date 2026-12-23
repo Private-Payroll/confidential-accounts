@@ -9,7 +9,7 @@ import type { KeyMaterialProvider } from '@midnightntwrk/zkir-v2';
 import { makePinnedKeyMaterialProvider } from './key-material.js';
 import { describeFailure } from '../lib/failure-text.js';
 import { createLedger9ProofProvider } from '@midnightntwrk/midnight-js-types';
-import { provedTransaction, type Provable } from '../../../../packages/web-shared/src/vault-proof-workers.js';
+import { provedTransaction, type Provable } from 'vaults-web-shared/vault-proof-workers.js';
 
 /**
  * THE IN-BROWSER PROVER: the facade's proving service for this wallet. Each

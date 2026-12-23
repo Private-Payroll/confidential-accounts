@@ -4,14 +4,17 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'n
 import { builtinModules } from 'node:module';
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { parseSync, transformWithOxc } from 'vite';
+import { WALLET_ALIASES } from 'vaults-wallet/bundler-aliases';
+import { SERVED_TO_THE_WALLET } from 'vaults-wallet/this-builds-account-keys';
+import { defaultClientConditions, parseSync, transformWithOxc } from 'vite';
 
-import { SERVED_TO_THE_WALLET } from '../apps/wallet/this-builds-account-keys.js';
+import { exportTarget, SOURCE_CONDITION } from './package-exports.js';
 
 /** One alias, with vite's own matching rule: a string matches exactly or as a prefix followed by `/`. */
 export interface Alias {
-  find: string | RegExp;
-  replacement: string;
+  readonly find: string | RegExp;
+  /** An absolute path, or the name of a module. */
+  readonly replacement: string;
 }
 
 /** A module a build's plugin serves that no file on disk holds; the walk follows the source the plugin serves, never
@@ -32,8 +35,8 @@ export interface BrowserBuild {
   root: string;
   /** Every page that build serves. */
   pages: string[];
-  /** The build's `resolve.alias`, replacements relative to the repository root. */
-  alias: Alias[];
+  /** The build's `resolve.alias`. */
+  alias: readonly Alias[];
   /** The modules the build's plugins serve, each read from the build's own declaration. */
   virtual?: VirtualModule[];
 }
@@ -67,14 +70,14 @@ export const isNodeBuiltin = (specifier: string): boolean => {
   return BUILTINS.has(specifier) || BUILTINS.has(specifier.split('/')[0]);
 };
 
-const applyAlias = (specifier: string, alias: Alias[], repo: string): string => {
+const applyAlias = (specifier: string, alias: readonly Alias[]): string => {
   for (const a of alias) {
     if (typeof a.find === 'string') {
       if (specifier === a.find || specifier.startsWith(`${a.find}/`)) {
-        return join(repo, a.replacement) + specifier.slice(a.find.length);
+        return a.replacement + specifier.slice(a.find.length);
       }
     } else if (a.find.test(specifier)) {
-      return specifier.replace(a.find, join(repo, a.replacement));
+      return specifier.replace(a.find, a.replacement);
     }
   }
   return specifier;
@@ -115,22 +118,14 @@ const packageDirFrom = (specifier: string, from: string): string | null => {
   }
 };
 
-/** The conditions a browser build matches. `types` is never one. */
-
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object';
-const BROWSER_CONDITIONS = new Set(['browser', 'import', 'module', 'default']);
-
-/** An `exports` target: the FIRST key in the map's own order that is a matching condition, as Node and the bundler take it. */
-const exportTarget = (value: unknown): string | null => {
-  if (typeof value === 'string') return value;
-  if (!isRecord(value)) return null;
-  for (const [condition, inner] of Object.entries(value)) {
-    if (!BROWSER_CONDITIONS.has(condition)) continue;
-    const t = exportTarget(inner);
-    if (t !== null) return t;
-  }
-  return null;
-};
+/** The conditions a browser build matches: this repository's own, the bundler's for a page, and those of every import. */
+const BROWSER_CONDITIONS = [
+  SOURCE_CONDITION,
+  ...defaultClientConditions.flatMap((condition) => condition.split('|')),
+  'import',
+  'default'
+];
 
 /** A package linked back into this repository, resolved as the bundler does: `exports`, else `module` or `main`.
  * @returns the file, `unresolved` when the subpath is not exported, or null for a package outside the repository */
@@ -144,34 +139,10 @@ const resolveWorkspacePackage = (specifier: string, from: string, repo: string):
   if (!isRecord(pkg)) return 'unresolved';
   const name = String(pkg.name ?? '');
   const sub = specifier === name ? '.' : `.${specifier.slice(name.length)}`;
-  let target: string | null = null;
-  const exp = pkg.exports;
-  if (exp !== undefined && exp !== null) {
-    const map: Record<string, unknown> =
-      !isRecord(exp) || !Object.keys(exp).some((k) => k.startsWith('.')) ? { '.': exp } : exp;
-    if (sub in map) target = exportTarget(map[sub]);
-    else {
-      // The pattern with the longest part before `*` wins, whatever order the map lists them in.
-      const patterns = Object.entries(map)
-        .filter(([key]) => key.includes('*'))
-        .sort(([a], [b]) => b.indexOf('*') - a.indexOf('*'));
-      for (const [key, value] of patterns) {
-        const star = key.indexOf('*');
-        const head = key.slice(0, star);
-        const tail = key.slice(star + 1);
-        if (sub.startsWith(head) && sub.endsWith(tail) && sub.length >= key.length - 1) {
-          const t = exportTarget(value);
-          if (t !== null) target = t.replace('*', sub.slice(head.length, sub.length - tail.length));
-          break;
-        }
-      }
-    }
-  } else if (sub === '.') {
-    target = String(pkg.module ?? pkg.main ?? './index.js');
-  } else {
-    target = sub;
-  }
-  if (target === null) return 'unresolved';
+  let target: string | undefined;
+  if (pkg.exports !== undefined && pkg.exports !== null) target = exportTarget(pkg.exports, sub, BROWSER_CONDITIONS);
+  else target = sub === '.' ? String(pkg.module ?? pkg.main ?? './index.js') : sub;
+  if (target === undefined) return 'unresolved';
   return resolveFile(join(real, target)) ?? 'unresolved';
 };
 
@@ -189,7 +160,7 @@ const resolveSpecifier = (raw: string, from: string, build: BrowserBuild, repo: 
   if (!worker && /(^|&)(url|raw|inline)(&|$)/.test(query)) return { kind: 'asset' };
   const served = (build.virtual ?? []).find((v) => v.id === bare);
   if (served !== undefined) return { kind: 'virtual', module: served };
-  const aliased = applyAlias(bare, build.alias, repo);
+  const aliased = applyAlias(bare, build.alias);
   let target: string | null = null;
   if (aliased.startsWith('./') || aliased.startsWith('../')) target = resolve(dirname(from), aliased);
   else if (aliased.startsWith(repo + sep) || aliased === repo) target = aliased;
@@ -294,8 +265,7 @@ export const walkBuild = async (build: BrowserBuild, repoGiven: string): Promise
     }
   }
 
-  while (queue.length > 0) {
-    const file = queue.shift() as string;
+  for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
     const own = served.get(file);
     for (const edge of await importsOf(file, own?.source ?? readFileSync(file, 'utf8'))) {
       const r = resolveSpecifier(edge.specifier, own?.from ?? file, build, repo);
@@ -336,8 +306,7 @@ export const pagesIn = (root: string, repo: string): string[] =>
     .map((n) => `${root}/${n}`)
     .sort();
 
-/** Every build in this repository that serves a browser. Its aliases are restated by hand and nothing checks them
- * against the configs (the wallet's needs a native binary), so an alias changed there must be changed here too. */
+/** Every build in this repository that serves a browser. */
 export const BROWSER_BUILDS: BrowserBuild[] = [
   { name: 'web', config: 'apps/web/vite.config.ts', root: 'apps/web', pages: ['apps/web/index.html'], alias: [] },
   {
@@ -345,14 +314,7 @@ export const BROWSER_BUILDS: BrowserBuild[] = [
     config: 'apps/wallet/vite.config.ts',
     root: 'apps/wallet',
     pages: ['apps/wallet/index.html'],
-    alias: [
-      { find: 'assert', replacement: 'packages/identity/src/browser/assert-shim.ts' },
-      { find: '@', replacement: 'apps/wallet/src' },
-      { find: /^midnight-identity$/, replacement: 'packages/identity/src/index.ts' },
-      { find: /^midnight-identity\/browser$/, replacement: 'packages/identity/src/browser/index.ts' },
-      { find: /^midnight-identity\/network$/, replacement: 'packages/identity/src/wallet/network.ts' },
-      { find: 'midnight-identity', replacement: 'packages/identity/src' }
-    ],
+    alias: WALLET_ALIASES,
     virtual: [SERVED_TO_THE_WALLET]
   }
 ];

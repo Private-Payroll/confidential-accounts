@@ -11,21 +11,18 @@ const LINTED = /\.(ts|tsx|mts|mjs)$/;
 // A process's memory grows with the files it lints, not only with its program, so a large program is linted in parts.
 const PART = 250;
 
-// The tests outside the wallet that the wallet's configuration types, as eslint.config.mjs names them.
-const TYPED_BY_WALLET_CONFIG = new Set([
-  'packages/identity/src/profile/registry-open.test.tsx',
-  'packages/identity/src/profile/unlock.test.ts',
-  'contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts',
-  'contracts/test/a-run-on-the-signers-devices.test-support.ts',
-  'contracts/test/the-ledger-the-signers-devices-run-on.test-support.ts',
-  'contracts/test/the-wallets-own-actions-land-on-the-signers-devices.test.ts'
-]);
+/** The tests outside the wallet that reach into it: its configuration types them, and the scripts' leaves them out. */
+export const TYPED_BY_WALLET_CONFIG = JSON.parse(
+  readFileSync(join(root, 'apps', 'wallet', 'tsconfig.json'), 'utf8').replace(/^\s*\/\/.*$/gmu, '')
+)
+  .include.filter((path) => path.startsWith('../../'))
+  .map((path) => path.slice(6));
 
 // The program that types each file, first match wins; it matches the project each block of eslint.config.mjs names.
 export const GROUPS = [
-  ['untyped', (f) => f.endsWith('.mjs') || f === 'packages/identity/vitest.config.ts'],
-  ['the wallet', (f) => f.startsWith('apps/wallet/') || TYPED_BY_WALLET_CONFIG.has(f)],
-  ['scripts and contracts', (f) => /^(scripts|contracts)\//.test(f) || f === 'vitest.config.ts'],
+  ['untyped', (f) => f.endsWith('.mjs')],
+  ['the wallet', (f) => f.startsWith('apps/wallet/') || TYPED_BY_WALLET_CONFIG.includes(f)],
+  ['scripts and contracts', (f) => /^(scripts|contracts)\//.test(f) || /^vitest\.\w+\.ts$/.test(f)],
   ['the web app', (f) => f.startsWith('apps/web/')],
   ['the shared web code', (f) => f.startsWith('packages/web-shared/')],
   ['the identity library', (f) => f.startsWith('packages/identity/')],
@@ -47,7 +44,7 @@ export const everyFile = async () => {
   return found;
 };
 
-if (process.argv[1] === import.meta.filename) {
+if (import.meta.main) {
   const args = process.argv.slice(2);
   const files = (
     args[0] === '--list' ? readFileSync(0, 'utf8').split('\n') : args.length > 0 ? args : await everyFile()

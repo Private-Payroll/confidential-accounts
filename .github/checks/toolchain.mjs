@@ -6,6 +6,14 @@
 /** The pinned release. */
 export const COMPACTC_VERSION = '0.37.0';
 
+/** The sha256 of each release asset of that version, as the release publishes it. A new version brings new ones. */
+export const COMPACTC_SHA256 = {
+  'aarch64-darwin': 'dd2e0b217668badc66143f925d814bc0ab65d5860238da794c4a1e846567a6f9',
+  'aarch64-unknown-linux-musl': '2bbf25b02256821893c7a027ae4af24ab6e48943c4bac9b3060b0b4dffa163d2',
+  'x86_64-darwin': '4f906631367a5ecb1a69dbe37b36a08b35e9ea107ae3f631a2eab36f5dfe076d',
+  'x86_64-unknown-linux-musl': '883166d4f9aff4eca22173728335d6697dc5ff00ca447892905b57d903391f27'
+};
+
 /** What the compiler reports when asked: the release without any candidate suffix. */
 export const COMPACTC_REPORTS = COMPACTC_VERSION.replace(/-.*$/, '');
 
@@ -51,6 +59,17 @@ export function targetFor(platform, arch) {
  */
 export function releaseAsset(platform, arch) {
   return `compactc_v${COMPACTC_VERSION}_${targetFor(platform, arch)}.zip`;
+}
+
+/**
+ * What is wrong with a downloaded asset's digest, so nothing unpacks or runs a file other than the pinned one.
+ * @param {string} sha256 @param {string} platform @param {string} arch @returns {string | null}
+ */
+export function digestProblem(sha256, platform, arch) {
+  const pinned = COMPACTC_SHA256[targetFor(platform, arch)];
+  return sha256 === pinned
+    ? null
+    : `the download is not the pinned compiler: its sha256 is ${sha256} and the pin is ${pinned}. Nothing was unpacked.`;
 }
 
 /**

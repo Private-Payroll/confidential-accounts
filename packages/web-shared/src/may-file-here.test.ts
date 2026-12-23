@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { mayFileHere, seatThatMayFileHere } from './may-file-here.js';
 import { seatRefusalIn } from './vault-start-steps.js';
-import { newSigningKeypair, type Hex } from '../../../src/core/crypto.js';
+import { newSigningKeypair, type Hex } from 'vaults-core/core/crypto.js';
 import type { DirectoryHere } from './vault-page-doors.js';
 
 const aDirectoryOf = (role: string | null, signingKey = 'ab'.repeat(32)): DirectoryHere =>

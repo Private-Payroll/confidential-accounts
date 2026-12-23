@@ -1,5 +1,5 @@
 /** The company's records as anchored, in the terms every read and anchor shares: a read, the head, a batch's signer, what is kept. */
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import {
   boundaryKeyOfEntry,
   type DirectoryAsAnchored,
@@ -7,9 +7,10 @@ import {
   filedKindOfEntry,
   type ManifestEntryBody,
   WITNESSED_AS
-} from '../../../src/midnight/record-manifest.js';
-import type { CheckedHead } from '../../../src/midnight/record-tree.js';
-import { mayFile, mayFileTheRecord } from '../../../src/midnight/seat-directory.js';
+} from 'vaults-core/midnight/record-manifest.js';
+import type { CheckedHead } from 'vaults-core/midnight/record-tree.js';
+import { mayFile, mayFileTheRecord } from 'vaults-core/midnight/seat-directory.js';
+
 import type { AnchorLanded, AnchorsOnChain } from './governed-call-builder.js';
 import { type CheckedHeads, RECENT_KEPT } from './tree-kept-here.js';
 import type { DirectoryBelieved, HeldAsAnchored, RecordsHeldHere } from './vault-page-doors.js';

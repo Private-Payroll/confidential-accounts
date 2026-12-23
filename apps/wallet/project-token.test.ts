@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NETWORK_IDS, networkRecord } from '../../src/core/networks.js';
+import { NETWORK_IDS, networkRecord } from 'vaults-core/core/networks.js';
 import { projectTokenSettings } from './project-token.js';
 
 const asking = NETWORK_IDS.filter((id) => networkRecord(id).endpoints?.projectToken);

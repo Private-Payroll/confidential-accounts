@@ -16,9 +16,9 @@ import { answerVaultAsk, type WorkerDeps } from './vault-worker-entry.js';
 import type { VaultAsk } from './vault-worker-client.js';
 import { signedClaimRefusal } from './signed-claim-refusal.js';
 import { readPeopleHere, type ClaimRefusal } from './people-read-here.js';
-import { newSigningKeypair, signingPublicKeyOf, type Hex } from '../../../src/core/crypto.js';
-import { sealPerson } from '../../../src/core/person-record.js';
-import { signCompanyFiling, toCompanyWire } from '../../../src/midnight/sealed-record-wire.js';
+import { newSigningKeypair, signingPublicKeyOf, type Hex } from 'vaults-core/core/crypto.js';
+import { sealPerson } from 'vaults-core/core/person-record.js';
+import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { signJoinCode } from 'midnight-identity/profile/join-code';
 import { serviceCallOf, serviceSource } from './records-source.js';
 

@@ -5,7 +5,7 @@ import { KitProvider, languagesFrom, privateAmount, publicAmount } from 'vaults-
 import type { Company } from '../adapters/company-records.js';
 import { untilPageShown, untilShown } from '../page-shown.test-support.js';
 import { ENGLISH } from '../english.test-support.js';
-import { StaticAssetRegistry } from '../../../../src/core/assets.js';
+import { StaticAssetRegistry } from 'vaults-core/core/assets.js';
 import { accountBalancesFrom } from '../adapters/account-balances.js';
 
 /*

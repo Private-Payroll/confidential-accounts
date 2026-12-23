@@ -1,7 +1,8 @@
 /** One read of a company kept for one step or one opening of a screen: every answer read once, every write checked first. */
-import type { Hex } from '../../../src/core/crypto.js';
-import type { HeadersPage, KindAsked, ProofsAsk, ProofsGiven, RecordName } from '../../../src/midnight/record-tree.js';
-import type { RecordsAsked } from '../../../src/midnight/records-held.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { HeadersPage, KindAsked, ProofsAsk, ProofsGiven, RecordName } from 'vaults-core/midnight/record-tree.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+
 import type { JoinedAsks } from './company-view-batch.js';
 import type { RolesRead, ViewCounts, ViewDoors } from './company-view-doors.js';
 import { type Baseline, FACT_KEY, type HoldersStanding, ViewEnded } from './company-view-probe.js';

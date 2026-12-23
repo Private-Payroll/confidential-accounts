@@ -6,12 +6,12 @@
  * nothing.
  */
 import { describe, expect, it } from 'vitest';
-import { newSigningKeypair, newWrappingKeypair, type Hex } from '../../../src/core/crypto.js';
-import { signedWithItsEntry } from '../../../src/midnight/record-manifest.js';
-import { toCompanyWire, type SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { sealSpendingPolicy } from '../../../src/midnight/spending-policy-record.js';
-import { VaultPoolVersionAlreadyFiled } from '../../../src/midnight/vault-pool.js';
-import { TEST_TOKEN } from '../../../src/testing/assets.js';
+import { newSigningKeypair, newWrappingKeypair, type Hex } from 'vaults-core/core/crypto.js';
+import { signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { toCompanyWire, type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { sealSpendingPolicy } from 'vaults-core/midnight/spending-policy-record.js';
+import { VaultPoolVersionAlreadyFiled } from 'vaults-core/midnight/vault-pool.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import { companyViewFor, viewHeldOver } from './company-view.js';
 import { CompanyChangedMeanwhile } from './company-view-probe.js';
 import { manifestFollowing, recordsEnteredFor } from './record-entered-here.js';

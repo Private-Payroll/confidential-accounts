@@ -36,9 +36,10 @@ export {
   RELAY_PATIENCE_MS,
   type RunState
 } from './action-run-shapes.js';
-import { CompanyChangedMeanwhile } from '../../../../packages/web-shared/src/company-view-probe.js';
-import { ServiceNotReached, serviceNotReached } from '../../../../packages/web-shared/src/hand-over.js';
-import { type AnsweredCall, feeSource, invitationSource } from '../../../../packages/web-shared/src/records-source.js';
+import { CompanyChangedMeanwhile } from 'vaults-web-shared/company-view-probe.js';
+import { ServiceNotReached, serviceNotReached } from 'vaults-web-shared/hand-over.js';
+import { type AnsweredCall, feeSource, invitationSource } from 'vaults-web-shared/records-source.js';
+
 import { checkedChannel, SecretWouldCross } from '../keyring/nothing-secret-crosses.js';
 import { type ActionDefinition, type Held, type StepContext, StepRefused, type Words } from './definition.js';
 import {

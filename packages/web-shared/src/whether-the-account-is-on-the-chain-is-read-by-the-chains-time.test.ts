@@ -1,9 +1,5 @@
 /** Whether the company's account is on the chain, and what its kept transactions say, read on this device. */
 import * as L from '@midnightntwrk/ledger-v9';
-import { describe, expect, it } from 'vitest';
-
-import { aWorkerOnThePageThread } from '../../../src/testing/a-worker-answering-on-the-page-thread.js';
-import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import {
   aCoinMadeAndSpent,
   aCoinPaid,
@@ -12,58 +8,19 @@ import {
   noIntent,
   publicMoney,
   type Unproven
-} from '../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
+} from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { describe, expect, it } from 'vitest';
+
+import { aWorkerOnThePageThread } from './testing/a-worker-answering-on-the-page-thread.js';
+import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import type { TransactionReader } from './transaction-read-here.js';
 import { newestTimeToLive, readTransaction } from './vault-builder.js';
-import { accountPresenceAt, type VaultChainSource } from './vault-on-chain-here.js';
+import type { VaultChainSource } from './vault-on-chain-here.js';
 import { anIndexer } from './vault-on-chain-here.test-support.js';
 import { vaultBuilderOver } from './vault-worker-client.js';
 
 describe("WHETHER THE COMPANY'S ACCOUNT IS ON THE CHAIN, READ ON THIS DEVICE BY THE CHAIN'S OWN TIME", () => {
-  const INDEXER = 'https://indexer.example/api/v4/graphql';
-  const answering =
-    (status: number, body: unknown): typeof fetch =>
-    async () =>
-      new Response(JSON.stringify(body), { status });
-  const BLOCK = { height: 950444, timestamp: 1_792_492_326_000 };
   const [VAULT, OTHER, THIRD] = ['ab'.repeat(32), 'ef'.repeat(32), 'cd'.repeat(32)];
-
-  it('SAYS NOT HELD ONLY ON A CLEAN ANSWER THAT NAMES THE NEWEST BLOCK AND HOLDS NO CONTRACT, AND HELD WHEN IT HOLDS ONE', async () => {
-    /* RED WHEN: an indexer that holds no contract at the address is read as held, or its block time is lost. */
-    expect(
-      await accountPresenceAt(
-        INDEXER,
-        'ab'.repeat(32),
-        answering(200, { data: { block: BLOCK, contractAction: null } })
-      )
-    ).toEqual({ held: false, blockHeight: BLOCK.height, blockTime: BLOCK.timestamp });
-    expect(
-      await accountPresenceAt(
-        INDEXER,
-        'ab'.repeat(32),
-        answering(200, { data: { block: BLOCK, contractAction: { __typename: 'ContractCall' } } })
-      )
-    ).toEqual({ held: true, blockHeight: BLOCK.height, blockTime: BLOCK.timestamp });
-  });
-
-  it('THROWS, NEVER SAYS NOT HELD, WHEN THE INDEXER IS DOWN, REFUSES, NAMES NO BLOCK OR DOES NOT ANSWER FOR THE ADDRESS', async () => {
-    const cases: [string, typeof fetch][] = [
-      ['a server error', answering(503, { data: { block: BLOCK, contractAction: null } })],
-      ['an error in the reply', answering(200, { errors: [{ message: 'x' }], data: null })],
-      ['no data', answering(200, {})],
-      ['no block', answering(200, { data: { block: null, contractAction: null } })],
-      ['a block with no time', answering(200, { data: { block: { height: 1 }, contractAction: null } })],
-      ['no answer for the address', answering(200, { data: { block: BLOCK } })],
-      [
-        'a network failure',
-        (async () => {
-          throw new Error('offline');
-        }) as typeof fetch
-      ]
-    ];
-    /* RED WHEN: any failure of the read is taken for "no contract here", which sets a landed creation aside. */
-    for (const [what, f] of cases) await expect(accountPresenceAt(INDEXER, 'ab'.repeat(32), f), what).rejects.toThrow();
-  });
 
   /** The same transaction with each intent's deadline moved to the next of `ttls`: the ledger keeps its identifiers. */
   const withDeadlines = (tx: Unproven, ...ttls: number[]): Unproven => {

@@ -12,7 +12,7 @@ import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/
 import type { SuperAdminChangeOnTheWire } from 'midnight-identity/profile/request';
 import { PROPOSAL_FILE_FORMAT, type ProposalFile, type SuperAdminSignature } from './proposal-file.js';
 import type { SuperAdminDoors } from './super-admin-change.js';
-import { sameCommitteeKey } from '../../../src/midnight/vault-committee.js';
+import { sameCommitteeKey } from 'vaults-core/midnight/vault-committee.js';
 
 type Key = { readonly tag: string; readonly value: string };
 

@@ -3,12 +3,12 @@
  * against the company's directory as this device believes it, opened with this seat's key or the company's key, and
  * counted only while its filer is seated; a choice that cannot be read whole is said as unread, never taken as ours.
  */
-import { canonical, unwrapKey, type Hex } from '../../../src/core/crypto.js';
+import { canonical, unwrapKey, type Hex } from 'vaults-core/core/crypto.js';
 import {
   fromCompanyWire,
   verifiedCompanyFiler,
   type SealedCompanyRecord
-} from '../../../src/midnight/sealed-record-wire.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
 import type { CompanyRecordAsked } from './records-source.js';
 import {
   COMPANY_SERVICE_RECORD,
@@ -19,9 +19,9 @@ import {
   type ServiceInForce,
   type ServiceOpener,
   type ServiceVersion
-} from '../../../src/midnight/company-service-record.js';
-import { companyRecordKey } from '../../../src/midnight/seat-directory.js';
-import { companyRecordEntry, recordKeyOf } from '../../../src/midnight/record-manifest.js';
+} from 'vaults-core/midnight/company-service-record.js';
+import { companyRecordKey } from 'vaults-core/midnight/seat-directory.js';
+import { companyRecordEntry, recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
 import type { CompanyKeyHere } from './company-key-here.js';
 import type { companyJudges } from './company-judges.js';
 import { filingRefusalCodeOf, judgeIn, seatNotBelievedHere, type DirectoryHere } from './vault-page-doors.js';

@@ -1,10 +1,11 @@
 /** Governance while the company's records are stopped: a proposal handed between signers as a file, checked against
  * the chain at the person's own wallet's indexer, and never read from the company's service. */
-import { assetIdHex, NO_ASSET } from '../../../src/core/assets.js';
-import { commit } from '../../../src/core/crypto.js';
-import { raiseByOf } from '../../../src/core/proposal-filing.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import type { ResumesFrom } from '../../../src/midnight/record-tree.js';
+import { assetIdHex, NO_ASSET } from 'vaults-core/core/assets.js';
+import { commit } from 'vaults-core/core/crypto.js';
+import { raiseByOf } from 'vaults-core/core/proposal-filing.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { ResumesFrom } from 'vaults-core/midnight/record-tree.js';
+
 import { sameGovernance } from './governance-compared.js';
 import type { GovernanceOnTheWire, OpenedRound, RoundOnChain, SignerMaterial } from './governed-call-builder.js';
 import { refusedBeforeSending } from './hand-over.js';

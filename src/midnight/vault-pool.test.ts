@@ -4,12 +4,9 @@
  */
 import { readFileSync } from 'node:fs';
 
-import { describe, expect, it } from 'vitest';
-
-import { canonical, newSymmetricKey, newWrappingKeypair, seal, wrapKey } from '../core/crypto.js';
-import { messageOf } from '../core/what-was-thrown.js';
-import { redactHex } from '../testing/redact.js';
-import type { VaultNotes } from './vault-notes.js';
+import { canonical, newSymmetricKey, newWrappingKeypair, seal, wrapKey } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { VaultNotes } from 'vaults-core/midnight/vault-notes.js';
 import {
   assertTheNextVersion,
   isALostPoolRace,
@@ -24,7 +21,10 @@ import {
   VaultPoolVersionAlreadyFiled,
   whyThisIsNotASealedPool,
   wrapFor
-} from './vault-pool.js';
+} from 'vaults-core/midnight/vault-pool.js';
+import { describe, expect, it } from 'vitest';
+
+import { redactHex } from '../testing/redact.js';
 
 const VAULT = 'ab'.repeat(32);
 
@@ -61,7 +61,7 @@ describe('a vault pool wrapped per signer', () => {
      * A key derived from the company's, which every seat holds, would let every seat read the vault's money; a
      * source check, because such a pool opens and reads the same from every side but the server's.
      */
-    const source = readFileSync(new URL('./vault-pool.ts', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../../packages/core/src/midnight/vault-pool.ts', import.meta.url), 'utf8');
     const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     expect(code).not.toMatch(/viewingKey/);
     expect(code).not.toMatch(/purposeKey|sealRecord|openRecord/);

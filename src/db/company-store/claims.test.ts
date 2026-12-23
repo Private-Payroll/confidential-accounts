@@ -1,7 +1,7 @@
 // A claim on a send is held by one request at a time, lapses past its bound, and is released only by its holder.
+import type { SealedAccount } from 'vaults-core/core/types.js';
 import { describe, expect, it } from 'vitest';
 
-import type { SealedAccount } from '../../core/types.js';
 import { freshStore } from '../../testing/fresh-store.js';
 import { aCompanyMade } from '../../testing/scopes-through-their-checks.js';
 

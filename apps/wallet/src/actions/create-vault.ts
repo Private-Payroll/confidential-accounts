@@ -1,17 +1,17 @@
 import { readAccountAddress, readCompanyLabel, readVaultAddress } from 'midnight-identity/profile/company-label';
-
-import { createCompanyVault, VaultNotBuilt } from '../../../../packages/web-shared/src/vault-created-and-started.js';
-import { type CreateVaultDoors, type SecretKeptHere } from '../../../../packages/web-shared/src/vault-doors.js';
-import { VaultInfoRefused } from '../../../../packages/web-shared/src/vault-info-here.js';
-import { retiredBy, RetireRefused } from '../../../../packages/web-shared/src/vault-retire-round.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { createCompanyVault, VaultNotBuilt } from 'vaults-web-shared/vault-created-and-started.js';
+import { type CreateVaultDoors, type SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
+import { VaultInfoRefused } from 'vaults-web-shared/vault-info-here.js';
+import { retiredBy, RetireRefused } from 'vaults-web-shared/vault-retire-round.js';
 import {
   NOT_BUILT,
   START_READ_STOP,
   START_STOP,
   VaultNotTheCompanys,
   VaultStartOwed
-} from '../../../../packages/web-shared/src/vault-start-stops.js';
-import type { Hex } from '../../../../src/core/crypto.js';
+} from 'vaults-web-shared/vault-start-stops.js';
+
 import { type ActionDefinition, type ActionStep, type StepContext, StepRefused, type Words } from './definition.js';
 import { type VaultKeysReach, vaultKeysShown, vaultKeysSteps } from './give-vault-keys.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';

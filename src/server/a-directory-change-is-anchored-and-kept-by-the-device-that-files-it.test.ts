@@ -1,17 +1,17 @@
 /** A change to the company's directory is anchored at once by the device that files it, over real HTTP with the directory
  * and record tree as the service keeps them. */
+import { type Hex } from 'vaults-core/core/crypto.js';
+import { type RetireChange } from 'vaults-core/midnight/seat-directory.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { anchoredOnTheWayIn, directoryChangeFiledHere } from 'vaults-web-shared/anchored-on-the-way-in.js';
 import { type AnchorDoors } from 'vaults-web-shared/records-anchored-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
+import { type AnchorDoorsBare, throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
+import { anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { foundingRecordsOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { type Hex } from '../core/crypto.js';
-import { type RetireChange } from '../midnight/seat-directory.js';
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
-import { type AnchorDoorsBare, throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { bodyField } from '../testing/answer-body.js';
-import { anchorFunctions, anchorSentInATest } from '../testing/record-tree-double.js';
-import { foundingRecordsOver } from '../testing/writes-over-a-send.js';
 import {
   acmeChain,
   acmeDirectory,

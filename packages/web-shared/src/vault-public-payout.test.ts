@@ -2,12 +2,12 @@ import { payPrivatelyFromCompanyVault } from './vault-pay-privately-and-merge.js
 import { type PaymentInFlight } from './vault-payment-in-flight.js';
 import { PublicPaymentNotYetSeen, payPubliclyFromCompanyVault } from './vault-public-payout.js';
 import { type VaultService } from './vault-service.js';
-import { newWrappingKeypair } from '../../../src/core/crypto.js';
-import { MemorySealedPoolStore } from '../../../src/midnight/vault-pool.js';
+import { newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire
-} from '../../../src/midnight/private-payment-wire.js';
+} from 'vaults-core/midnight/private-payment-wire.js';
 import { describe, expect, it } from 'vitest';
 import { seatBarOf } from 'midnight-identity/profile/records-key';
 import {

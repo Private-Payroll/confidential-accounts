@@ -9,7 +9,7 @@ import { saveArrival, saveCreation, saveSecuredSetup } from '../accounts/storage
 import { forgetOpenWallet } from '../accounts/wallets-held.js';
 import { loadPendingSends, writePendingSend } from '../chain/pending.js';
 import type { PendingDraft } from '../chain/pending.js';
-import { networkRecord } from '../../../../src/core/networks.js';
+import { networkRecord } from 'vaults-core/core/networks.js';
 import { NETWORK } from '../config.js';
 import { Home } from './home.js';
 import { PendingSendsCard } from './home-wallet-cards.js';

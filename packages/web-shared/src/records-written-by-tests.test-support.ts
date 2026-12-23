@@ -31,7 +31,7 @@ export const WRITES_ON_A_SOURCE: Readonly<
     how: ['door'],
     why: "the chain double hands the tree and manifest doors over the company's source as an anchor's doors, so the tests run on it anchor as a device's anchor does"
   },
-  'src/testing/record-tree-double.ts': {
+  'packages/web-shared/src/testing/record-tree-double.ts': {
     how: ['door'],
     why: "the record tree double files the headers it builds through a tree door over the company's source, standing in for an anchor"
   },

@@ -1,6 +1,7 @@
 /** Who may approve each vault's runs once a signer is removed, counted at the bands in force: one count for every check of a removal. */
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { type ApproverRoster, type BandInForce, withBandsInForce } from '../../../src/core/vault-approvers.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { type ApproverRoster, type BandInForce, withBandsInForce } from 'vaults-core/core/vault-approvers.js';
+
 import type { GovernanceDoors } from './company-change-on-device.js';
 import { refusedBeforeSending } from './hand-over.js';
 import { NotOpenedOnThisDevice } from './round-opened-here.js';

@@ -3,21 +3,21 @@
  * Never write an empty pool over a vault the chain says holds money: an empty pool reads as a vault with nothing in it.
  */
 
-import type { Hex } from '../src/core/crypto.js';
-import { toHex } from '../src/core/crypto.js';
-import { type NonceSecretOpener, openNonceSecrets } from '../src/midnight/company-nonce-secret.js';
-import type { CreatingTransactionFound } from '../src/midnight/note-index.js';
-import { theTransactionTheseEventsAreFrom } from '../src/midnight/note-index.js';
-import type { VaultNonceSecrets } from '../src/midnight/vault-coin-nonces.js';
-import type { Note } from '../src/midnight/vault-notes.js';
-import type { SealedPool } from '../src/midnight/vault-pool.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { toHex } from 'vaults-core/core/crypto.js';
+import { type NonceSecretOpener, openNonceSecrets } from 'vaults-core/midnight/company-nonce-secret.js';
+import type { CreatingTransactionFound } from 'vaults-core/midnight/note-index.js';
+import { theTransactionTheseEventsAreFrom } from 'vaults-core/midnight/note-index.js';
+import type { VaultNonceSecrets } from 'vaults-core/midnight/vault-coin-nonces.js';
+import type { Note } from 'vaults-core/midnight/vault-notes.js';
+import type { SealedPool } from 'vaults-core/midnight/vault-pool.js';
 import {
   nameTheRecord,
   type NoteDescribedTwice,
   type RecordOfANote,
   type SettledByTheChain
-} from '../src/midnight/vault-pool-reconciled.js';
-import type { PoolRecovery } from '../src/midnight/vault-recovery.js';
+} from 'vaults-core/midnight/vault-pool-reconciled.js';
+import type { PoolRecovery } from 'vaults-core/midnight/vault-recovery.js';
 
 /** What the door may do, having looked at what the rebuild came back with. */
 export type RebuildDecision =
@@ -128,7 +128,7 @@ export const decideWhetherToWrite = (input: {
 };
 
 /** Refuses a pool write that would remove a signer's access; re-exported for the doors that import it from here. */
-export { assertNoSignerWouldLoseAccess } from '../src/midnight/vault-pool.js';
+export { assertNoSignerWouldLoseAccess } from 'vaults-core/midnight/vault-pool.js';
 
 /**
  * A rebuild replaces the whole pool from one chain read, and two disagreeing beliefs about which notes exist have no

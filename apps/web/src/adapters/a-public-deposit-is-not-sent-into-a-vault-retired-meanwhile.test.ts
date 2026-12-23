@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import type { AccountHolders } from 'midnight-identity/profile/records-key';
+import type { Asset, AssetRegistry } from 'vaults-core/core/assets.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
+import { aVaultServiceServing } from 'vaults-web-shared/vault-operation.test-support.js';
 import type { PublicDepositDoors } from 'vaults-web-shared/vault-public-deposit.js';
 import type * as walletAsksModule from 'vaults-web-shared/wallet-asks.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { aVaultServiceServing } from '../../../../packages/web-shared/src/vault-operation.test-support.js';
-import type { Asset, AssetRegistry } from '../../../../src/core/assets.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { accountAddressFrom, companyLabelFrom } from '../../../../src/testing/branded-ids.js';
 import type { DepositNow } from './deposit.js';
 
 // A public deposit from the page is sent through its own view of the company, so a vault retired while the person

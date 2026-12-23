@@ -45,7 +45,7 @@ import {
   keyLocationOf,
   type KeyMaterialSource,
   type ProvingKeyMaterial
-} from '../../../src/midnight/wasm-proving.js';
+} from 'vaults-core/midnight/wasm-proving.js';
 
 export { circuitOf };
 

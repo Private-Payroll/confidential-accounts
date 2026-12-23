@@ -2,9 +2,9 @@
 import { governOnDevice } from 'vaults-web-shared/company-change-on-device.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { describe, expect, it } from 'vitest';
 
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,

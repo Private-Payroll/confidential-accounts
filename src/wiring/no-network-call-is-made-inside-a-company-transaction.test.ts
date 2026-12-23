@@ -1,10 +1,10 @@
 /** A chain write, a chain read and a fee payer call made while a company transaction is open are refused at their own doors. */
 import { NETWORK } from 'midnight-identity/network';
+import type { AccountOpening } from 'vaults-core/core/ledger.js';
+import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
 import { describe, expect, it } from 'vitest';
 
-import type { AccountOpening } from '../core/ledger.js';
 import { finalisedTransactionCodec, RemoteFeeSponsor } from '../fee-payer/client.js';
-import type { FeeSponsor } from '../midnight/ledger.js';
 import { freshStore } from '../testing/fresh-store.js';
 import { ContractBook } from './account-contract.js';
 import { chainLedger } from './chain.js';

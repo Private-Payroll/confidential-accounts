@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { intentShapeOf, readOutcome } from 'midnight-identity/profile/act-channel';
 import { companyLabelOf, readAccountAddress } from 'midnight-identity/profile/company-label';
+import { RECOVERY_WINDOW_RANGE } from 'vaults-core/midnight/recovery-window-record.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RECOVERY_WINDOW_RANGE } from '../../../src/midnight/recovery-window-record.js';
 import { isRecoveryParts, type RecoveryParts } from './recovery-file.js';
 import type { ActOutcome } from './wallet-act.js';
 import type { Openable } from './wallet-sign-in.js';

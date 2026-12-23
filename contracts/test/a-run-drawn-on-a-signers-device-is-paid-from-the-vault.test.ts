@@ -6,6 +6,29 @@ import * as L from '@midnightntwrk/ledger-v9';
 import { identityFromWords } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { readAccountAddress } from 'midnight-identity/profile/company-label';
+import { newStateBlinding, openAccount, sealState } from 'vaults-core/core/account.js';
+import { type Asset, StaticAssetRegistry } from 'vaults-core/core/assets.js';
+import { fromHex, type Hex, newWrappingKeypair, toHex } from 'vaults-core/core/crypto.js';
+import { signedFoundingState } from 'vaults-core/core/founding-state.js';
+import { newProposalId } from 'vaults-core/core/proposal-filing.js';
+import { openSealedRun } from 'vaults-core/core/run-legs.js';
+import type { PayrollRun, RosterEmployee, SealedProposal } from 'vaults-core/core/types.js';
+import { assetBlindingOf } from 'vaults-core/midnight/commitments.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { buildRetryRun, buildRun, rootOfPayments } from 'vaults-core/midnight/payout-tree.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
+import { SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { payeeAddressFromKeys } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+import { base64FromBytes } from 'vaults-wallet/chain/balance-for-page';
+import {
+  accountFieldsIn,
+  paymentsInAccountState,
+  rolesInAccountState
+} from 'vaults-wallet/chain/company-label-on-chain';
 import { spendingPolicyKeysOf } from 'vaults-web-shared/governed-call-builder.js';
 import { openTheRoundHere } from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
@@ -22,39 +45,15 @@ import { drawRunHere } from 'vaults-web-shared/run-drawn-here.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { chainReadThroughTheWallet, setSpendingPolicyOnDevice } from 'vaults-web-shared/spending-policy-here.js';
 import { spendingPolicyHere } from 'vaults-web-shared/spending-policy-read-here.js';
+import { leavesOfTheContract, noRetirementOnChain } from 'vaults-web-shared/testing/directory-seats.js';
+import { noOneOffsHere } from 'vaults-web-shared/testing/no-one-offs.js';
+import { anchoredOver, roundsOnATestChain } from 'vaults-web-shared/testing/record-tree-double.js';
+import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { checkedHeadsInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import { attestedIn, directoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { depositIntoCompanyVault } from 'vaults-web-shared/vault-private-deposit.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { base64FromBytes } from '../../apps/wallet/src/chain/balance-for-page.js';
-import {
-  accountFieldsIn,
-  paymentsInAccountState,
-  rolesInAccountState
-} from '../../apps/wallet/src/chain/company-label-on-chain.js';
-import { newStateBlinding, openAccount, sealState } from '../../src/core/account.js';
-import { type Asset, StaticAssetRegistry } from '../../src/core/assets.js';
-import { fromHex, type Hex, newWrappingKeypair, toHex } from '../../src/core/crypto.js';
-import { signedFoundingState } from '../../src/core/founding-state.js';
-import { newProposalId } from '../../src/core/proposal-filing.js';
-import { openSealedRun } from '../../src/core/run-legs.js';
-import type { PayrollRun, RosterEmployee } from '../../src/core/types.js';
-import type { CompanyReads } from '../../src/db/company-at.js';
-import { assetBlindingOf } from '../../src/midnight/commitments.js';
-import { recordsKeypairFrom } from '../../src/midnight/company-nonce-secret.js';
-import { buildRetryRun, buildRun, rootOfPayments } from '../../src/midnight/payout-tree.js';
-import { companyRecordEntry } from '../../src/midnight/record-manifest.js';
-import { type SealedCompanyRecord, signCompanyFiling } from '../../src/midnight/sealed-record-wire.js';
-import { PaymentJournalInStore } from '../../src/midnight/vault-journal.js';
-import { SealedNotePool } from '../../src/midnight/vault-pool.js';
-import { accountAddressFrom } from '../../src/testing/branded-ids.js';
-import { leavesOfTheContract, noRetirementOnChain } from '../../src/testing/directory-seats.js';
-import { noOneOffsHere } from '../../src/testing/no-one-offs.js';
-import { payeeAddressFromKeys } from '../../src/testing/payees.js';
-import { anchoredOver, roundsOnATestChain } from '../../src/testing/record-tree-double.js';
-import { vaultDetails } from '../../src/testing/vault-details.js';
-import { viewOver } from '../../src/testing/writes-over-a-send.js';
 import {
   ACCOUNT_ID,
   accountCircuits,
@@ -167,7 +166,7 @@ describe.skipIf(!KEYS_ON_DISK)(
     /** The company's records as the founding signer's device opens them: the directory, the people, the first state, the runs and proposals, and the wallet's read of the account. */
     const recordsHere = (
       people: readonly RosterEmployee[]
-    ): CompanyRecordsHere & { proposals: () => ReturnType<CompanyReads['listProposals']> } => {
+    ): CompanyRecordsHere & { proposals: () => Promise<SealedProposal[]> } => {
       const registry = new StaticAssetRegistry([PAY_ROW]);
       /* One first state per company: every device reads the same blinding the founding seat signed. */
       const firstState = (firstStateKept ??= signedFoundingState(

@@ -1,15 +1,16 @@
 /** A company's signers are held once: on its account record until a seat files the roster record, and only in that record after. */
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { openAccount } from 'vaults-core/core/account.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { SimulatedLedger } from 'vaults-core/core/ledger.js';
+import { ROSTER_ID, sealRoster } from 'vaults-core/core/roster-record.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { VaultPoolVersionAlreadyFiled } from 'vaults-core/midnight/vault-pool.js';
 import { describe, expect, it } from 'vitest';
 
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { signCompanyFiling } from '../midnight/sealed-record-wire.js';
-import { VaultPoolVersionAlreadyFiled } from '../midnight/vault-pool.js';
 import { freshStore } from '../testing/fresh-store.js';
-import { AccountService, openAccount } from './account.js';
-import type { Hex } from './crypto.js';
-import { SimulatedLedger } from './ledger.js';
-import { ROSTER_ID, sealRoster } from './roster-record.js';
+import { AccountService } from './account-service.js';
 
 const aCompany = async () => {
   const store = await freshStore();

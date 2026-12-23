@@ -1,4 +1,4 @@
-import { randomBytes, toHex, type Hex } from './crypto.js';
+import { randomBytes, toHex, type Hex } from 'vaults-core/core/crypto.js';
 
 /**
  * ONE-USE CHALLENGES, SO A SIGNATURE CANNOT BE REPLAYED.

@@ -1,6 +1,7 @@
 /** A company whose founding seat sealed epoch 0's pay key to itself, and that seat leaving the account afterwards. */
-import { toHex } from '../../src/core/crypto.js';
-import { sealingKeyPairOf, sealPayKeyTo } from '../../src/midnight/on-chain-seal.js';
+import { toHex } from 'vaults-core/core/crypto.js';
+import { sealingKeyPairOf, sealPayKeyTo } from 'vaults-core/midnight/on-chain-seal.js';
+
 import { pureCircuits } from '../managed/contract/index.js';
 import type { AccountPrivateState } from '../src/witnesses.js';
 import { A_RETIREMENT, AccountSimulator, change, PAY_RECORD_KEY, removalPayloadFor } from './simulator.js';

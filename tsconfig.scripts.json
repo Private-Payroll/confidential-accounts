@@ -1,10 +1,11 @@
 {
-  // Typechecks what the scripts execute; tsc follows imports into src/midnight and contracts/src.
+  // Typechecks what the scripts execute; tsc follows imports into src/, packages/ and contracts/src.
   "compilerOptions": {
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "strict": false,
+    "customConditions": ["midnight-accounts-source"],
+    "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,

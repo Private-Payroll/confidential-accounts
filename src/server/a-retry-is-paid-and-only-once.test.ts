@@ -2,22 +2,21 @@
  * A retry names only people nobody has paid and nothing else can still pay, and once approved is paid privately through the
  * leg's own door. Over real HTTP; the ledger, its who-was-paid answer and the clock are named doubles.
  */
+import { runsFiledBy } from 'vaults-core/testing/runs-a-seat-filed.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-
-import { runsFiledBy } from '../testing/runs-a-seat-filed.js';
 vi.mock('midnight-identity/network', async (original) =>
   (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
 );
 import type { Server } from 'node:http';
 
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { servedProposalsOf, servedRunsOf } from 'vaults-core/core/company-records-served.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { CLOCK_AHEAD_SECONDS } from 'vaults-core/core/proposal-filing.js';
+import { noOneOffsHere } from 'vaults-web-shared/testing/no-one-offs.js';
+import { everyRunAndProposalEntered, roundsOnATestChain } from 'vaults-web-shared/testing/record-tree-double.js';
 
-import { servedProposalsOf, servedRunsOf } from '../core/company-records-served.js';
-import type { Hex } from '../core/crypto.js';
-import { CLOCK_AHEAD_SECONDS } from '../core/proposal-filing.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
-import { noOneOffsHere } from '../testing/no-one-offs.js';
-import { everyRunAndProposalEntered, roundsOnATestChain } from '../testing/record-tree-double.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 
 const database = await aDatabaseForTheWholeFile();
@@ -30,33 +29,34 @@ useOnlyTheseSettings({
 
 const ORIGIN = 'https://payroll.example';
 
-const { SimulatedLedger, SimulatedProofSystem } = await import('../core/ledger.js');
-const { MidnightCommitments } = await import('../midnight/commitments.js');
-const { payKeyCommitmentOf } = await import('../midnight/pay-key-commitment.js');
+const { SimulatedLedger, SimulatedProofSystem } = await import('vaults-core/core/ledger.js');
+const { MidnightCommitments } = await import('vaults-core/midnight/commitments.js');
+const { payKeyCommitmentOf } = await import('vaults-core/midnight/pay-key-commitment.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
-const { walletKeyOf } = await import('../core/stored-keys.js');
-const { AccountService, openAccount } = await import('../core/account.js');
-const { runLegOf, openSealedRun } = await import('../core/run-legs.js');
-const { SEED_ASSETS, assets: productAssets } = await import('../core/assets.js');
+const { walletKeyOf } = await import('vaults-core/core/stored-keys.js');
+const { openAccount } = await import('vaults-core/core/account.js');
+const { AccountService } = await import('../core/account-service.js');
+const { runLegOf, openSealedRun } = await import('vaults-core/core/run-legs.js');
+const { SEED_ASSETS, assets: productAssets } = await import('vaults-core/core/assets.js');
 const { aRunDrawnHere, payeeHere, payingStateOf } = await import('../testing/payslips-of-a-run-drawn-here.js');
 const { aLegWrittenDownHere, aRetryWrittenDownHere } = await import('../testing/a-leg-written-down-here.js');
-const { payeeFor } = await import('../testing/payees.js');
-const { directorySeats } = await import('../testing/directory-seats.js');
-const { DEVICE_RAISE_VERSION } = await import('../core/device-raise.js');
+const { payeeFor } = await import('vaults-core/testing/payees.js');
+const { directorySeats } = await import('vaults-web-shared/testing/directory-seats.js');
+const { DEVICE_RAISE_VERSION } = await import('vaults-core/core/device-raise.js');
 const { raiseOrderHere, retryOrderHere } = await import('vaults-web-shared/material-made-here.js');
 const { aCompanysRecordsReadHere, aOneSeatDirectory, ONE_SEAT, ONE_SEATS_COMMITTEE } =
-  await import('../testing/a-companys-records-read-here.js');
-const { buildRun, buildRetryRun } = await import('../midnight/payout-tree.js');
-const { pathToWire } = await import('../midnight/private-payment-wire.js');
-const { vaultDetails } = await import('../testing/vault-details.js');
+  await import('vaults-web-shared/testing/a-companys-records-read-here.js');
+const { buildRun, buildRetryRun } = await import('vaults-core/midnight/payout-tree.js');
+const { pathToWire } = await import('vaults-core/midnight/private-payment-wire.js');
+const { vaultDetails } = await import('vaults-core/testing/vault-details.js');
 const { addressOfSlot, signInWithAWallet } = await import('../testing/wallet-session.js');
-const { theNetwork } = await import('../midnight/network.js');
-const { toHex, newWrappingKeypair, signingPublicKeyOf } = await import('../core/crypto.js');
+const { theNetwork } = await import('../network-setting.js');
+const { toHex, newWrappingKeypair, signingPublicKeyOf } = await import('vaults-core/core/crypto.js');
 const { unpaidToRetry } = await import('vaults-web-shared/payroll-run-on-device.js');
 const { paymentViewHere, privatePaymentsHere } = await import('vaults-web-shared/payments-made-here.js');
-const { signedFoundingState } = await import('../core/founding-state.js');
-const { newSigningKeypair } = await import('../core/crypto.js');
-const { pureCircuits } = await import('../../contracts/managed/contract/index.js');
+const { signedFoundingState } = await import('vaults-core/core/founding-state.js');
+const { newSigningKeypair } = await import('vaults-core/core/crypto.js');
+const { pureCircuits } = await import('vaults-contracts/account');
 
 const NETWORK = theNetwork();
 const SLOT = 83;

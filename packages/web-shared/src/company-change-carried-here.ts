@@ -1,8 +1,8 @@
 /** A governance change's approval by this seat and its carrying out at its bar, from this device. */
 import type { AccountGovernance } from 'midnight-identity/profile/records-key';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { thresholdCarryBar } from 'vaults-core/core/vault-approvers.js';
 
-import type { Hex } from '../../../src/core/crypto.js';
-import { thresholdCarryBar } from '../../../src/core/vault-approvers.js';
 import type {
   ChangeCheck,
   GovernanceDoors,

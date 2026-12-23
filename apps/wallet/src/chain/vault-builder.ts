@@ -1,16 +1,11 @@
 import { sha256 } from '@noble/hashes/sha2.js';
+import VAULT_MANIFEST from 'vaults-contracts/vault/contract-manifest.json' with { type: 'json' };
+import { detailsOfKind } from 'vaults-core/midnight/vault-details.js';
+import { once } from 'vaults-web-shared/company-view-doors.js';
+import type { WorkerDeps } from 'vaults-web-shared/vault-worker-entry.js';
+import { checkedAccountKeys } from 'vaults-web-shared/vault-worker-entry.js';
+import { byCircuitName, runtimeVersionOf, verifierOnlySource, zkConfigOver } from 'vaults-web-shared/zk-config.js';
 
-import VAULT_MANIFEST from '../../../../contracts/managed-vault/compiler/contract-manifest.json' with { type: 'json' };
-import { once } from '../../../../packages/web-shared/src/company-view-doors.js';
-import type { WorkerDeps } from '../../../../packages/web-shared/src/vault-worker-entry.js';
-import { checkedAccountKeys } from '../../../../packages/web-shared/src/vault-worker-entry.js';
-import {
-  byCircuitName,
-  runtimeVersionOf,
-  verifierOnlySource,
-  zkConfigOver
-} from '../../../../packages/web-shared/src/zk-config.js';
-import { detailsOfKind } from '../../../../src/midnight/vault-details.js';
 import { accountCallsWith } from './account-builder.js';
 import {
   ACCOUNT_CIRCUITS_THE_WALLET_PROVES,
@@ -50,11 +45,12 @@ const verifiersFrom = (
 /** Loads the builder's dependencies once, on first use. */
 export const vaultBuilderDeps = (options: VaultBuilderOptions = {}): (() => Promise<WorkerDeps>) =>
   once(async () => {
-    const [pieces, vault] = await Promise.all([
+    const [pieces, vault, { compiledVault, compiledVaultWith }] = await Promise.all([
       contractPieces(),
-      import('../../../../contracts/managed-vault/contract/index.js')
+      import('vaults-contracts/vault'),
+      import('vaults-contracts/vault/compiled')
     ]);
-    const { compactJs, account } = pieces;
+    const { account } = pieces;
     const vaultVk = vault.expectedVk;
     const accountVk = account.expectedVk;
     const keyMaterial: PinnedKeyMaterial = makePinnedKeyMaterialProvider({
@@ -69,21 +65,11 @@ export const vaultBuilderDeps = (options: VaultBuilderOptions = {}): (() => Prom
       ...(options.provers === undefined ? {} : { provers: options.provers }),
       ...(options.onProof === undefined ? {} : { onProof: options.onProof })
     });
-    const { CompiledContract } = compactJs;
-    const compiledWith = (witnesses: unknown) =>
-      CompiledContract.make('Vault', vault.Contract).pipe(CompiledContract.withWitnesses(witnesses));
     const deps: WorkerDeps = {
       ...accountCallsWith(pieces, keyMaterial),
       vault,
-      compiled: compiledWith({
-        noteToSpend: () => {
-          throw new Error('a vault transaction built in this wallet spends no note.');
-        },
-        nonceSecret: () => {
-          throw new Error('a vault transaction built in this wallet reads no nonce secret.');
-        }
-      }),
-      compiledWith,
+      compiled: compiledVault,
+      compiledWith: compiledVaultWith,
       zkConfig: zkConfigOver(
         verifierOnlySource((c) => keyMaterial.vaultVerifierKey(c), 'the vault'),
         byCircuitName,

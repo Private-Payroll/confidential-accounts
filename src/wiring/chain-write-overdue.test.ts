@@ -3,33 +3,33 @@
  * write is refused by name, and the ledger says what it is waiting on.
  */
 import { NETWORK } from 'midnight-identity/network';
+import type { AccountOpening } from 'vaults-core/core/ledger.js';
+import type { LedgerUnderneath } from 'vaults-core/midnight/ledger.js';
+import type * as LedgerModule from 'vaults-core/midnight/ledger.js';
+import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
+import type { CustomerWallet } from 'vaults-core/midnight/providers.js';
+import { withRetry } from 'vaults-core/midnight/retry.js';
+import { theCompiledAccount } from 'vaults-core/testing/account-providers-a-test-hands.js';
+import type { Built } from 'vaults-core/wiring/what-the-chain-wiring-builds.test-support.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { AccountOpening } from '../core/ledger.js';
-import type * as LedgerModule from '../midnight/ledger.js';
-import type { FeeSponsor } from '../midnight/ledger.js';
-import type { CustomerWallet } from '../midnight/providers.js';
-import { withRetry } from '../midnight/retry.js';
-import { theCompiledAccount } from '../testing/account-providers-a-test-hands.js';
 import { ContractBook } from './account-contract.js';
 import {
   ChainLedger,
   chainLedger,
-  type LedgerUnderneath,
   OPENING_ATTEMPTS,
   OPENING_WAITS_MS,
   SLOWEST_RECORDED_WRITE_MS,
   WRITE_OVERDUE_AFTER_MS
 } from './chain.js';
 import type { Deployment } from './deployment.js';
-import type { Built } from './what-the-chain-wiring-builds.test-support.js';
 import type { WriteCapability } from './write-capability.js';
 
 const COMPILED = await theCompiledAccount();
 
 const built = vi.hoisted((): Built[] => []);
-vi.mock('../midnight/ledger.js', async (importOriginal) => {
-  const { recordingWhatIsBuilt } = await import('./what-the-chain-wiring-builds.test-support.js');
+vi.mock('vaults-core/midnight/ledger.js', async (importOriginal) => {
+  const { recordingWhatIsBuilt } = await import('vaults-core/wiring/what-the-chain-wiring-builds.test-support.js');
   return recordingWhatIsBuilt(await importOriginal<typeof LedgerModule>(), built);
 });
 

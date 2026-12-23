@@ -1,24 +1,24 @@
 /* A run approved under its vault's policy is charged to its period from a device, the total worked out from the company's runs. */
 /* The policy, believed runs, chain and raiser are module stand-ins; the worker and the route record what they are handed. */
+import { assetIdHex } from 'vaults-core/core/assets.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { seal } from 'vaults-core/core/crypto.js';
+import { batchDigestOf, sealTransferProposal } from 'vaults-core/core/proposal-filing.js';
+import { sealRecord } from 'vaults-core/core/sealed-records.js';
+import type { PayrollRun, SealedProposal } from 'vaults-core/core/types.js';
+import type { PrivatePaymentOrderOnTheWire } from 'vaults-core/midnight/private-payment-wire.js';
+import { vouchedFreshOf } from 'vaults-core/midnight/record-tree.js';
+import { aVendor } from 'vaults-core/testing/a-vendor.js';
+import { OTHER_TEST_TOKEN, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { assetIdHex } from '../../../src/core/assets.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { seal } from '../../../src/core/crypto.js';
-import { batchDigestOf, sealTransferProposal } from '../../../src/core/proposal-filing.js';
-import { sealRecord } from '../../../src/core/sealed-records.js';
-import type { PayrollRun, SealedProposal } from '../../../src/core/types.js';
-import type { PrivatePaymentOrderOnTheWire } from '../../../src/midnight/private-payment-wire.js';
-import { vouchedFreshOf } from '../../../src/midnight/record-tree.js';
-import { recordsHereServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
-import { aVendor } from '../../../src/testing/a-vendor.js';
-import { aWorkerAnswering } from '../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { OTHER_TEST_TOKEN, TEST_TOKEN } from '../../../src/testing/assets.js';
-import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
-import { payeeFor } from '../../../src/testing/payees.js';
-import { aProposalHeader } from '../../../src/testing/sealed-records.js';
 import type * as OneOffHere from './one-off-here.js';
 import type { ChargeInFlight } from './run-charged-here.js';
+import { recordsHereServing } from './testing/a-device-reads-only-what-a-test-serves.js';
+import { aWorkerAnswering } from './testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { aProposalHeader } from './testing/sealed-records.js';
 import type * as VaultReadHere from './vault-read-here.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
 import type { VendorsHere } from './vendors-read-here.js';

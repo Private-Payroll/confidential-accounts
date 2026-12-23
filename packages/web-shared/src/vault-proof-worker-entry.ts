@@ -16,7 +16,7 @@
  * prover's WebAssembly first; the vault worker posts nothing before it hears
  * `ready`.
  */
-import { zkirEngineFor, type KeyMaterialSource } from '../../../src/midnight/wasm-proving.js';
+import { zkirEngineFor, type KeyMaterialSource } from 'vaults-core/midnight/wasm-proving.js';
 
 type FromTheVaultWorker =
   | {

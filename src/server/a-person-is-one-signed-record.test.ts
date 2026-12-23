@@ -6,11 +6,6 @@ import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 import { signDirectoryEntry, signRecordsKey } from 'midnight-identity/profile/records-key';
-import { FilingNotBelieved, HttpCompanyRecordStore, RecordWithheld } from 'vaults-web-shared/http-sealed-pool-store.js';
-import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-on-device.js';
-import { directoryJudge } from 'vaults-web-shared/vault-page-doors.js';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-
 import {
   canonical,
   type Hex,
@@ -18,34 +13,39 @@ import {
   newSymmetricKey,
   newWrappingKeypair,
   wrapKey
-} from '../core/crypto.js';
-import { openPerson, peopleOnTheWire, peopleServed, sealPerson } from '../core/person-record.js';
-import type { RosterEmployee, SealedAccount } from '../core/types.js';
-import { type PostgresStore } from '../db/postgres-store.js';
-import type { CompanyWriteScopeOf } from '../db/scopes.js';
-import type { PostgresCompanyRecords } from '../db/vault-records.js';
-import { companyRecordEntry } from '../midnight/record-manifest.js';
+} from 'vaults-core/core/crypto.js';
+import { openPerson, peopleOnTheWire, peopleServed, sealPerson } from 'vaults-core/core/person-record.js';
+import type { RosterEmployee, SealedAccount } from 'vaults-core/core/types.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
 import {
   fromCompanyWire,
   type SealedCompanyRecord,
   signCompanyFiling,
   toCompanyWire
-} from '../midnight/sealed-record-wire.js';
-import type { ChainHolders, DirectoryEntry, DirectoryFiling } from '../midnight/seat-directory.js';
-import { directoryEntryMade } from '../midnight/seat-directory.js';
-import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
-import { bodyField } from '../testing/answer-body.js';
-import { accountAddressFrom, companyLabelFrom } from '../testing/branded-ids.js';
-import { leavesOfTheContract, seatOpenedFor } from '../testing/directory-seats.js';
-import { noRetirementOnChain } from '../testing/directory-seats.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import type { ChainHolders, DirectoryEntry, DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
+import { directoryEntryMade } from 'vaults-core/midnight/seat-directory.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
+import { FilingNotBelieved, HttpCompanyRecordStore, RecordWithheld } from 'vaults-web-shared/http-sealed-pool-store.js';
+import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-on-device.js';
+import { leavesOfTheContract, seatOpenedFor } from 'vaults-web-shared/testing/directory-seats.js';
+import { noRetirementOnChain } from 'vaults-web-shared/testing/directory-seats.js';
+import { heldEntering } from 'vaults-web-shared/testing/record-tree-double.js';
+import { readRoutesOverSend } from 'vaults-web-shared/testing/service-routes-in-memory.js';
+import { storeReachOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+import { directoryJudge } from 'vaults-web-shared/vault-page-doors.js';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { type PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
+import type { PostgresCompanyRecords } from '../db/vault-records.js';
 import { aDatabaseForThisFile } from '../testing/fresh-store.js';
 import { keptNowIn } from '../testing/kept-now.js';
-import { portOf } from '../testing/port-of.js';
-import { heldEntering } from '../testing/record-tree-double.js';
 import { theMembersScope } from '../testing/scopes-through-their-checks.js';
-import { readRoutesOverSend } from '../testing/service-routes-in-memory.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
-import { storeReachOver } from '../testing/writes-over-a-send.js';
 import { companyRecordsRoutes, fileCompanyRecord } from './company-records-route.js';
 import { companyCheck } from './readers-route.js';
 import { type DirectoryChainRead, directoryOf, seatDirectoryRoutes } from './seat-directory-route.js';

@@ -3,9 +3,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import type { ActIntent } from 'midnight-identity/profile/request';
+import { COMPANY_VIEW_INVENTORY } from 'vaults-web-shared/company-view-inventory.js';
 import { describe, expect, it } from 'vitest';
 
-import { COMPANY_VIEW_INVENTORY } from '../../../../packages/web-shared/src/company-view-inventory.js';
 import { ADA } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import { ACTION_PINS, CARRIED_PINS, FILED_ACTION_PINS } from './action-count-pins.test-support.js';
 import {

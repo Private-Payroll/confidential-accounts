@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom } from 'vaults-ui';
 import type { AddressesAndBalancesShown } from 'midnight-identity/profile/addresses-and-balances';
-import { NIGHT, StaticAssetRegistry, type Asset } from '../../../../src/core/assets.js';
+import { NIGHT, StaticAssetRegistry, type Asset } from 'vaults-core/core/assets.js';
 import { ACT_REFUSAL } from '../adapters/refusals.js';
 import type { TokenChosen } from './account-tokens.js';
 import { ENGLISH } from '../english.test-support.js';

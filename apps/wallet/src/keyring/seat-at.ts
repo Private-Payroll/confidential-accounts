@@ -3,10 +3,9 @@ import type { Identity } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
-
-import { type Hex, signingPublicKeyOf, toHex } from '../../../../src/core/crypto.js';
-import { seatBlinding } from '../../../../src/core/seat-opening.js';
-import { type LeafScheme, storedSignerLeaf } from '../../../../src/core/signer-leaf.js';
+import { type Hex, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
+import { seatBlinding } from 'vaults-core/core/seat-opening.js';
+import { type LeafScheme, storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
 
 /** Seat `n` of this wallet in the company under `label`, made from the wallet's words as the compiled account's
  * circuits work it out, so the same words make the same seat everywhere; nothing here comes from a page. */

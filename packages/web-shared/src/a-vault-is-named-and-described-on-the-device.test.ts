@@ -1,29 +1,29 @@
 /* A vault's name and description are read and filed through the one check every company record is read through. */
-import { describe, expect, it } from 'vitest';
-
-import type { CompanyKeys } from '../../../src/core/company-key.js';
-import { type Hex, newSigningKeypair } from '../../../src/core/crypto.js';
-import type { Role } from '../../../src/core/types.js';
-import { carriedEntryRefusal } from '../../../src/midnight/carried-entry.js';
+import type { CompanyKeys } from 'vaults-core/core/company-key.js';
+import { type Hex, newSigningKeypair } from 'vaults-core/core/crypto.js';
+import type { Role } from 'vaults-core/core/types.js';
+import { carriedEntryRefusal } from 'vaults-core/midnight/carried-entry.js';
 import {
   companyRecordEntry,
   type ManifestEntry,
   type ManifestEntryBody,
   recordKeyOf
-} from '../../../src/midnight/record-manifest.js';
-import type { HeldVersion } from '../../../src/midnight/records-held.js';
+} from 'vaults-core/midnight/record-manifest.js';
+import type { HeldVersion } from 'vaults-core/midnight/records-held.js';
 import {
   fromCompanyWire,
   type SealedCompanyRecord,
   signCompanyFiling,
   toCompanyWire
-} from '../../../src/midnight/sealed-record-wire.js';
-import type { DirectorySeat } from '../../../src/midnight/seat-directory.js';
-import { sealVaultInfo } from '../../../src/midnight/vault-info-record.js';
-import { readRoutesOverSend } from '../../../src/testing/service-routes-in-memory.js';
-import { storeReachOver } from '../../../src/testing/writes-over-a-send.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import type { DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
+import { sealVaultInfo } from 'vaults-core/midnight/vault-info-record.js';
+import { describe, expect, it } from 'vitest';
+
 import { aDirectoryAfterTheKeyChanged } from './a-company-after-a-key-change.test-support.js';
 import { HttpCompanyRecordStore } from './http-sealed-pool-store.js';
+import { readRoutesOverSend } from './testing/service-routes-in-memory.js';
+import { storeReachOver } from './testing/writes-over-a-send.js';
 import { fileVaultInfoHere, VaultInfoChanged, VaultInfoNotFiled } from './vault-info-filed-here.js';
 import { type VaultInfoDoors, vaultInfoHere, type VaultInfoRead, VaultInfoRefused } from './vault-info-here.js';
 import { type DirectoryHere, judgeIn } from './vault-page-doors.js';

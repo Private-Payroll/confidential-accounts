@@ -5,26 +5,27 @@ import type { Server } from 'node:http';
 
 import express from 'express';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { openAccount, sealAccount } from 'vaults-core/core/account.js';
+import { type Hex } from 'vaults-core/core/crypto.js';
+import type { Ledger } from 'vaults-core/core/ledger.js';
+import { SimulatedCommitments, SimulatedLedger } from 'vaults-core/core/ledger.js';
+import { decideList, provenanceOf, refuseSelectionOverHistory } from 'vaults-core/core/provenance.js';
+import { assembledRun } from 'vaults-core/core/run-drawing.js';
+import { signRunFiling } from 'vaults-core/core/run-filing.js';
+import { sealedRunOf } from 'vaults-core/core/run-legs.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
+import { directorySeats } from 'vaults-web-shared/testing/directory-seats.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { AccountService, openAccount, sealAccount } from '../core/account.js';
-import { type Hex } from '../core/crypto.js';
-import type { Ledger } from '../core/ledger.js';
-import { SimulatedCommitments, SimulatedLedger } from '../core/ledger.js';
-import { decideList, provenanceOf, refuseSelectionOverHistory } from '../core/provenance.js';
-import { assembledRun } from '../core/run-drawing.js';
-import { signRunFiling } from '../core/run-filing.js';
-import { sealedRunOf } from '../core/run-legs.js';
+import { AccountService } from '../core/account-service.js';
 import { PostgresStore } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { writtenBy } from '../db/store-network.js';
 import { companyCheck } from '../server/readers-route.js';
 import { runRoutes } from '../server/run-routes.js';
 import { directoryOf } from '../server/seat-directory-route.js';
-import { directorySeats } from '../testing/directory-seats.js';
 import { freshDatabase } from '../testing/fresh-store.js';
 import { keptNowIn } from '../testing/kept-now.js';
-import { portOf } from '../testing/port-of.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { wiring } from './selection.js';
 

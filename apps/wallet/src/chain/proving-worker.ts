@@ -1,4 +1,5 @@
-import { zkirEngineFor } from '../../../../src/midnight/wasm-proving.js';
+import { zkirEngineFor } from 'vaults-core/midnight/wasm-proving.js';
+
 import { describeFailure } from '../lib/failure-text.js';
 
 /**

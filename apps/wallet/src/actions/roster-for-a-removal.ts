@@ -5,8 +5,9 @@
  * roster as filed, and its approvers are counted from them alone. The removal of any other seat still stops, with
  * words saying that seat is removed first. Any other stop is thrown as it came.
  */
-import type { OpenedAccount } from '../../../../packages/web-shared/src/company-judges.js';
-import { seatingRefusedRead } from '../../../../packages/web-shared/src/roster-seating-refused.js';
+import type { OpenedAccount } from 'vaults-web-shared/company-judges.js';
+import { seatingRefusedRead } from 'vaults-web-shared/roster-seating-refused.js';
+
 import type { CompanyReach } from './company-reach.js';
 import { StepRefused } from './definition.js';
 

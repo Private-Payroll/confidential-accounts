@@ -1,7 +1,7 @@
 /** A change of the company's key is believed only when each seat's copy is its key sealed to that seat, and owed a repair while a seat has none. */
+import { newNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
 import { describe, expect, it } from 'vitest';
 
-import { newNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
 import { ADA, aRotation, aWorld, BO, CY, DEE, deviceOn, newestRotation } from './company-key-here.test-support.js';
 
 describe("A CHANGE OF THE COMPANY'S KEY IS BELIEVED ONLY WITH EVERY SEAT'S COPY SEALED TO THAT SEAT", () => {

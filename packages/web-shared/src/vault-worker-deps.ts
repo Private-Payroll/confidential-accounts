@@ -3,15 +3,15 @@
  * checked against this build before it is used.
  */
 import { sha256 } from '@noble/hashes/sha2.js';
+import type * as AccountModule from 'vaults-contracts/account';
+import type * as VaultModule from 'vaults-contracts/vault';
+import { contractCallsOf } from 'vaults-core/midnight/contract-call-built.js';
+import type { ContractHistory } from 'vaults-core/midnight/contract-history.js';
+import type { indexerTransactionsByIdentifier } from 'vaults-core/midnight/note-index.js';
+import { detailsOfKind } from 'vaults-core/midnight/vault-details.js';
+import { keyLocationOf, ZKIR_ENGINES } from 'vaults-core/midnight/wasm-proving.js';
 
-import type * as AccountModule from '../../../contracts/managed/contract/index.js';
-import type * as VaultModule from '../../../contracts/managed-vault/contract/index.js';
-import type { ContractHistory } from '../../../src/midnight/contract-history.js';
-import type { indexerTransactionsByIdentifier } from '../../../src/midnight/note-index.js';
-import { detailsOfKind } from '../../../src/midnight/vault-details.js';
-import { keyLocationOf, ZKIR_ENGINES } from '../../../src/midnight/wasm-proving.js';
 import { once } from './company-view-doors.js';
-import { contractCallsOf } from './contract-call-built.js';
 import type { GovernedCallDeps } from './governed-call-builder.js';
 import { type IDBFactoryLike, IndexedDbArtefactCache } from './key-material.js';
 import { toldOfEachCall, toldThePage } from './proving-told-to-the-page.js';
@@ -38,7 +38,7 @@ export interface LoaderScope {
 }
 
 /** What this worker builds with: the vault's builder, with the account's circuits and compiled ledger reader beside it. */
-export type WorkerDeps = Omit<VaultBuilderDeps, 'network' | 'ledger' | 'runtimeState'> & {
+export type WorkerDeps = Omit<VaultBuilderDeps, 'network' | 'ledger'> & {
   vault: typeof VaultModule;
   accountLedger: typeof AccountModule.ledger;
   accountPure: typeof AccountModule.pureCircuits;
@@ -79,17 +79,17 @@ const modulesBuiltWith = () =>
     import('@midnightntwrk/ledger-v9'),
     import('@midnight-ntwrk/compact-runtime'),
     import('@midnightntwrk/midnight-js-contracts'),
-    import('@midnightntwrk/compact-js'),
-    import('../../../contracts/managed-vault/contract/index.js'),
-    import('../../../src/midnight/wasm-proving.js'),
-    import('../../../contracts/managed/contract/index.js'),
-    import('../../../contracts/src/witnesses.js'),
-    import('../../../contracts/managed-vault/compiler/contract-manifest.json'),
-    import('../../../contracts/managed/compiler/contract-manifest.json'),
-    import('../../../apps/wallet/public/keys/manifest.json'),
+    import('vaults-contracts/vault'),
+    import('vaults-core/midnight/wasm-proving.js'),
+    import('vaults-contracts/account'),
+    import('vaults-contracts/account/compiled'),
+    import('vaults-contracts/vault/compiled'),
+    import('vaults-contracts/vault/contract-manifest.json'),
+    import('vaults-contracts/account/contract-manifest.json'),
+    import('vaults-wallet/keys/manifest.json'),
     import('@midnightntwrk/midnight-js-types'),
-    import('../../../src/midnight/providers.js'),
-    import('../../../src/midnight/contract-modules.js')
+    import('vaults-core/midnight/providers.js'),
+    import('vaults-core/midnight/contract-modules.js')
   ]);
 
 /** Everything heavy, loaded the first time it is needed and kept. */
@@ -99,11 +99,11 @@ export const loadDeps = (scope: LoaderScope): (() => Promise<WorkerDeps>) =>
       ledger,
       runtime,
       contracts,
-      compactJs,
       vault,
       proving,
       account,
-      accountWitnesses,
+      { compiledAccount },
+      { compiledVault, compiledVaultWith },
       vaultManifest,
       accountManifest,
       networkKeys,
@@ -130,20 +130,8 @@ export const loadDeps = (scope: LoaderScope): (() => Promise<WorkerDeps>) =>
     const vaultFolder = toldOfEachCall(built.vault, busy);
     /* Each proof on a thread of its own where this thread can start one (`vault-proof-workers.ts`); on this thread where it cannot. */
     const prover = await proofProviderOnWorkers(source, scope, () => proving.wasmProofProvider(source));
-    const { CompiledContract } = compactJs;
     const zkConfig = zkConfigOver(source, byCircuitName, runtimeVersionOf(vaultCompiled, 'the vault'));
     const accountRuntime = runtimeVersionOf(accountCompiled, 'the company account');
-    const compiled = CompiledContract.make('Vault', vault.Contract).pipe(
-      CompiledContract.withWitnesses({
-        /* No transaction built here spends a note, so nothing may ask for one. */
-        noteToSpend: () => {
-          throw new Error('a vault transaction built on this device spends no note.');
-        },
-        nonceSecret: () => {
-          throw new Error('a vault transaction built on this device reads no nonce secret.');
-        }
-      })
-    );
     return {
       ledger,
       vault,
@@ -162,15 +150,12 @@ export const loadDeps = (scope: LoaderScope): (() => Promise<WorkerDeps>) =>
         settingsFor: providers.transactionSettingsFor,
         accountModuleFor: modules.accountModuleFor
       }),
-      compiled,
+      compiled: compiledVault,
       /* A payment out is the one transaction built here that spends a note, and it hands in the one it chose. */
-      compiledWith: (witnesses: unknown) =>
-        CompiledContract.make('Vault', vault.Contract).pipe(CompiledContract.withWitnesses(witnesses)),
+      compiledWith: compiledVaultWith,
       zkConfig,
       /* The company account with its own witnesses: each call is handed its record as a value, never a store. */
-      accountCompiled: CompiledContract.make('ConfidentialAccount', account.Contract).pipe(
-        CompiledContract.withWitnesses(accountWitnesses.witnesses)
-      ),
+      accountCompiled: compiledAccount,
       accountZkConfig: zkConfigOver(source, byCircuitName, accountRuntime),
       accountPure: account.pureCircuits,
       accountExpectedVk: account.expectedVk,

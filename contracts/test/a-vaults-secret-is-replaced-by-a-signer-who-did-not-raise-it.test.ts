@@ -1,7 +1,15 @@
 /** A vault's secret replaced on the simulated ledger by a signer who did not raise its run, through the product's own pieces. */
-import { describe, expect, it } from 'vitest';
-
-import type { CreateVaultDoors } from '../../packages/web-shared/src/vault-doors.js';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { sealVaultSecretProposal, signProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { openNonceSecrets, startNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { copyPathOf, pathEntriesOf } from 'vaults-core/midnight/sealed-copies-tree.js';
+import { readersCopyOnTheChain } from 'vaults-core/midnight/secret-copies-on-the-chain.js';
+import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
+import { digestOfHex, type SecretRun, secretRunOf, startStandingOf } from 'vaults-core/midnight/vault-start.js';
+import { noFurtherNote } from 'vaults-core/midnight/vault-step-notes.js';
+import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import type { CreateVaultDoors } from 'vaults-web-shared/vault-doors.js';
 import {
   ACCOUNT,
   builder,
@@ -9,19 +17,11 @@ import {
   serviceFrom,
   startDoors,
   walletReadsTheVault
-} from '../../packages/web-shared/src/vault-operation.test-support.js';
-import { runSecretOfTheRecord, startRecordOpened } from '../../packages/web-shared/src/vault-secret-run-record.js';
-import { theSecretToSpend } from '../../packages/web-shared/src/vault-secret-to-spend.js';
-import { fromHex, type Hex, toHex } from '../../src/core/crypto.js';
-import { sealVaultSecretProposal, signProposalFiling } from '../../src/core/proposal-filing.js';
-import type { SealedProposal } from '../../src/core/types.js';
-import { openNonceSecrets, startNonceSecret } from '../../src/midnight/company-nonce-secret.js';
-import { copyPathOf, pathEntriesOf } from '../../src/midnight/sealed-copies-tree.js';
-import { readersCopyOnTheChain } from '../../src/midnight/secret-copies-on-the-chain.js';
-import { MemorySealedPoolStore } from '../../src/midnight/vault-pool.js';
-import { digestOfHex, type SecretRun, secretRunOf, startStandingOf } from '../../src/midnight/vault-start.js';
-import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
-import { aSeat, readerOf } from '../../src/testing/a-seat-that-opens-its-own-copy.js';
+} from 'vaults-web-shared/vault-operation.test-support.js';
+import { runSecretOfTheRecord, startRecordOpened } from 'vaults-web-shared/vault-secret-run-record.js';
+import { theSecretToSpend } from 'vaults-web-shared/vault-secret-to-spend.js';
+import { describe, expect, it } from 'vitest';
+
 import { pureCircuits as P } from '../managed/contract/index.js';
 import { pureCircuits as V } from '../managed-vault/contract/index.js';
 import { A, ACCOUNT_KEYS_ON_DISK, B, C, NOW, World, ZERO } from './a-vault-with-its-account.js';

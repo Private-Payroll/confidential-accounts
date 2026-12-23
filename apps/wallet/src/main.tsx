@@ -29,7 +29,7 @@ import { SessionProvider } from './session.js';
  * production build holds none of the sink; the import is awaited so the sink is
  * watching before the wallet is drawn.
  */
-if (import.meta.env.DEV) await import('../../../packages/web-shared/src/error-sink.js');
+if (import.meta.env.DEV) await import('vaults-web-shared/error-sink.js');
 
 const mount = document.getElementById('app');
 if (!mount) throw new Error('index.html has no #app element.');

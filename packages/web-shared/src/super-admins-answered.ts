@@ -6,7 +6,7 @@
  */
 import { committeeReadsOf } from './committee-reads.js';
 import { superAdminLedgerOf } from './super-admin-ledger.js';
-import { fromBase64, toBase64 } from './base64-bytes.js';
+import { fromBase64, toBase64 } from 'vaults-core/core/base64-bytes.js';
 import type { SuperAdminAnswer, SuperAdminAsk } from './super-admin-asks.js';
 import type { WorkerDeps } from './vault-worker-entry.js';
 

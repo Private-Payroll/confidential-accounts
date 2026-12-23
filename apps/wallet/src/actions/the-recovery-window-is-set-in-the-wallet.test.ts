@@ -1,20 +1,20 @@
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { intentShapeOf, routeOf } from 'midnight-identity/profile/request';
-import { describe, expect, it, vi } from 'vitest';
-
-import { CompanyKeyBeingChanged, CompanyKeyNotHeld } from '../../../../packages/web-shared/src/company-key-here.js';
-import { treeKeptInMemory } from '../../../../packages/web-shared/src/tree-kept-here.js';
-import type * as VaultPageDoors from '../../../../packages/web-shared/src/vault-page-doors.js';
-import { type Hex } from '../../../../src/core/crypto.js';
-import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
-import { companyRecordEntry } from '../../../../src/midnight/record-manifest.js';
-import { RECOVERY_WINDOW_RANGE, sealRecoveryWindow } from '../../../../src/midnight/recovery-window-record.js';
+import { type Hex } from 'vaults-core/core/crypto.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { RECOVERY_WINDOW_RANGE, sealRecoveryWindow } from 'vaults-core/midnight/recovery-window-record.js';
 import {
   fromCompanyWire,
   signCompanyFiling,
   toCompanyWire,
   verifiedCompanyFiler
-} from '../../../../src/midnight/sealed-record-wire.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import { CompanyKeyBeingChanged, CompanyKeyNotHeld } from 'vaults-web-shared/company-key-here.js';
+import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
+import type * as VaultPageDoors from 'vaults-web-shared/vault-page-doors.js';
+import { describe, expect, it, vi } from 'vitest';
+
 import { aCompanyKeyHere, HELD, judgesServing, WORDS } from './a-company-reach.test-support.js';
 import {
   actDoors,
@@ -38,7 +38,7 @@ vi.mock('./leaving-read-in-the-wallet.js', async (real) => ({
   ...(await real<typeof LeavingRead>()),
   stopsFor: () => async () => null
 }));
-vi.mock('../../../../packages/web-shared/src/vault-page-doors.js', async (real) => {
+vi.mock('vaults-web-shared/vault-page-doors.js', async (real) => {
   const actual = await real<typeof VaultPageDoors>();
   return {
     ...actual,
@@ -58,8 +58,7 @@ vi.mock('../../../../packages/web-shared/src/vault-page-doors.js', async (real) 
 });
 
 const { setRecoveryWindowAction, WINDOW_STATE } = await import('./set-recovery-window.js');
-const { keepRecoveryWindowHere, recoveryWindowHere } =
-  await import('../../../../packages/web-shared/src/recovery-window-here.js');
+const { keepRecoveryWindowHere, recoveryWindowHere } = await import('vaults-web-shared/recovery-window-here.js');
 
 const COMPANY = 'acc_window';
 const RECORD = { company: COMPANY, kind: 'policy', id: 'recovery-window' } as const;

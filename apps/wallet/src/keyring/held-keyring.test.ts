@@ -2,9 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { keyringKeyFor } from 'midnight-identity/profile/unlock';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { z } from 'zod';
-
+import { type Hex, seal, signingPublicKeyOf, toHex, unseal } from 'vaults-core/core/crypto.js';
 import {
   counterOf,
   type Keyring,
@@ -16,9 +14,11 @@ import {
   withPin,
   withRegistryMark,
   withSeatSetAside
-} from '../../../../packages/web-shared/src/keyring-blob.js';
-import { aCreation } from '../../../../packages/web-shared/src/saved-entries.test-support.js';
-import { type Hex, seal, signingPublicKeyOf, toHex, unseal } from '../../../../src/core/crypto.js';
+} from 'vaults-web-shared/keyring-blob.js';
+import { aCreation } from 'vaults-web-shared/saved-entries.test-support.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
 import { keyringMarkOf, raiseKeyringMark } from '../accounts/storage.js';
 import { forgetOpenWallet } from '../accounts/wallets-held.js';
 import {

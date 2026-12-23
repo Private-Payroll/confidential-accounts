@@ -1,8 +1,7 @@
 /** The ledger's part in a change of the super admins: the bytes each update is signed over and the signature checks.
  * Made where the ledger loads (the vault worker or a test); the page asks the worker, so the ledger never loads there. */
 import { joinedBy } from 'midnight-identity/profile/committee-sign';
-
-import { committeeReplacement, type ReplacementPrimitives } from '../../../src/midnight/vault-committee.js';
+import { committeeReplacement, type ReplacementPrimitives } from 'vaults-core/midnight/vault-committee.js';
 
 type Key = { readonly tag: string; readonly value: string };
 

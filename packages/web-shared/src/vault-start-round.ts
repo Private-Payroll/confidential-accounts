@@ -2,11 +2,12 @@
  * A round of a vault's start, or a run replacing its secret, approved or carried out by a signer who did not raise
  * it.
  */
-import type { Hex } from '../../../src/core/crypto.js';
-import { ADOPT_VAULT, proposalFilingRefusal, VAULT_SECRET } from '../../../src/core/proposal-filing.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import { refuseLeavingAVaultShort } from '../../../src/core/vault-approvers.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { ADOPT_VAULT, proposalFilingRefusal, VAULT_SECRET } from 'vaults-core/core/proposal-filing.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { refuseLeavingAVaultShort } from 'vaults-core/core/vault-approvers.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+
 import { refusedBeforeSending, saysNothingWasSent } from './hand-over.js';
 import { ADOPTED_AGAIN_SINCE, adoptionAlreadyClosed } from './vault-adopt-again.js';
 import type { CreateVaultDoors } from './vault-doors.js';

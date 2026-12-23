@@ -4,6 +4,13 @@
  */
 import './a-leg-is-raised-on-the-device.test-support.js';
 
+import { pureCircuits } from 'vaults-contracts/account';
+import { NIGHT } from 'vaults-core/core/assets.js';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { newNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { payRecordNonceOf } from 'vaults-core/midnight/run-keys.js';
+import { unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 import { openTheRoundHere } from 'vaults-web-shared/governed-call-on-device.js';
 import { legToPayHere } from 'vaults-web-shared/payments-made-here.js';
 import { raiseRetryOnDevice, raiseRunOnDevice } from 'vaults-web-shared/payroll-run-on-device.js';
@@ -11,14 +18,7 @@ import { drawRunHere } from 'vaults-web-shared/run-drawn-here.js';
 import { refuseWhatThisDeviceDidNotMake } from 'vaults-web-shared/what-this-device-made.js';
 import { describe, expect } from 'vitest';
 
-import { pureCircuits } from '../../contracts/managed/contract/index.js';
-import { NIGHT } from '../core/assets.js';
-import { fromHex, type Hex, toHex } from '../core/crypto.js';
-import { newNonceSecret } from '../midnight/company-nonce-secret.js';
-import { payRecordNonceOf } from '../midnight/run-keys.js';
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
-import { unshieldedPayeeFor } from '../testing/payees.js';
-import { vaultDetails } from '../testing/vault-details.js';
 import { ADA, BO, CO } from './a-company-of-two-seats.test-support.js';
 import {
   AFTER,

@@ -17,8 +17,8 @@ import {
 } from 'midnight-identity/profile/records-key';
 import { type FirstSecretShown, type InvitedBy, REQUEST_SCHEMA } from 'midnight-identity/profile/request';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
+import { randomBytes, toHex } from 'vaults-core/core/crypto.js';
 
-import { randomBytes, toHex } from '../../../src/core/crypto.js';
 import { askWallet, type Openable, type WalletDialog } from './wallet-sign-in.js';
 
 /** How long the wallet has to answer. */

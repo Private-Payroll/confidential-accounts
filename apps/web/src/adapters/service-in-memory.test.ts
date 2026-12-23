@@ -1,9 +1,9 @@
+import { readPaths } from 'vaults-core/midnight/account-paths.js';
+import { manifestPaths } from 'vaults-core/midnight/record-manifest.js';
+import { companyWirePaths, wirePaths } from 'vaults-core/midnight/sealed-record-wire.js';
 import { serviceSource } from 'vaults-web-shared/records-source.js';
 import { describe, expect, it } from 'vitest';
 
-import { readPaths } from '../../../../src/midnight/account-paths.js';
-import { manifestPaths } from '../../../../src/midnight/record-manifest.js';
-import { companyWirePaths, wirePaths } from '../../../../src/midnight/sealed-record-wire.js';
 import { answeringTheView } from './service-in-memory.test-support.js';
 
 const CO = 'acc_paths';

@@ -1,13 +1,13 @@
 /** What this device keeps of a company's record tree, the kinds its stores hold, and a store kept in this page's memory. */
-import type { Hex } from '../../../src/core/crypto.js';
-import type { ManifestEntry } from '../../../src/midnight/record-manifest.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
 import {
   type CheckedHead,
   leafHashOf,
   type TreeHeader,
   type TreeLeaf,
   ZERO
-} from '../../../src/midnight/record-tree.js';
+} from 'vaults-core/midnight/record-tree.js';
 
 /** The heads this device checked of a company's record tree, kept on the device so the service cannot serve them back older. */
 export interface CheckedHeads {

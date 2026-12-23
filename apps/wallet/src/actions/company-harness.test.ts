@@ -1,12 +1,14 @@
 /* The harness that counts a wallet action's calls is itself checked here: the company it makes, its counted calls and doors, and an invitation's reads pinned at two sizes. */
 import { intentShapeOf } from 'midnight-identity/profile/request';
+import { pureCircuits } from 'vaults-contracts/account';
+import { assetIdHex, NIGHT } from 'vaults-core/core/assets.js';
+import { newBlinding } from 'vaults-core/core/crypto.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { spendingPolicyKeysOf } from 'vaults-web-shared/governed-call-arguments.js';
+import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { describe, expect, it } from 'vitest';
 
-import { pureCircuits } from '../../../../contracts/managed/contract/index.js';
-import { spendingPolicyKeysOf } from '../../../../packages/web-shared/src/governed-call-arguments.js';
-import { anchorTheRecordsHere } from '../../../../packages/web-shared/src/records-anchored-here.js';
-import { assetIdHex, NIGHT } from '../../../../src/core/assets.js';
-import { newBlinding } from '../../../../src/core/crypto.js';
 import { recordsUnder, vaultStoreOf } from '../../../../src/server/a-company-of-two-seats.test-support.js';
 import {
   ADA,
@@ -19,8 +21,6 @@ import {
   rolesOnTheChain,
   takenFromTheOwnWallet
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
-import { throughAView } from '../../../../src/testing/anchor-doors-through-a-view.js';
-import { bodyField } from '../../../../src/testing/answer-body.js';
 import {
   aCompanyOf,
   addressOfWallet,

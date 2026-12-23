@@ -1,11 +1,11 @@
 /** A read grant taken away stays taken away once a signer of the taking-away is removed, over real HTTP. */
+import { grantEntryOf, GRANTS_RECORD } from 'vaults-core/midnight/grants-record.js';
+import { recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
 import { grantsChangeFiledHere, grantsWrappedAgainHere } from 'vaults-web-shared/grants-filed-here.js';
 import { grantsHere } from 'vaults-web-shared/purpose-wraps.js';
 import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device.js';
 import { describe, expect, it } from 'vitest';
 
-import { grantEntryOf, GRANTS_RECORD } from '../midnight/grants-record.js';
-import { recordKeyOf } from '../midnight/record-manifest.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,

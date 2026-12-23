@@ -1,18 +1,9 @@
 import type { Server } from 'node:http';
 
 import express from 'express';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-
-import REGISTRY_INFO from '../../contracts/managed-registry/compiler/contract-info.json' with { type: 'json' };
-import { NothingWasSent } from '../core/jobs.js';
-import { PostgresStore } from '../db/postgres-store.js';
-import type { CompanyWriteScopeOf } from '../db/scopes.js';
-import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
-import { bodyField } from '../testing/answer-body.js';
-import { freshDatabase } from '../testing/fresh-store.js';
-import { portOf } from '../testing/port-of.js';
-import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
-import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
+import REGISTRY_INFO from 'vaults-contracts/registry/contract-info.json' with { type: 'json' };
+import { NothingWasSent } from 'vaults-core/core/jobs.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
 import {
   aPersonsCoinSpent,
   aPublicCoinSpent,
@@ -20,8 +11,17 @@ import {
   callsIn,
   noIntent,
   type Unproven
-} from '../wiring/a-transaction-the-ledger-built.test-support.js';
-import { REGISTRY_PUT } from '../wiring/registry-call-checks.js';
+} from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
+import { REGISTRY_PUT } from 'vaults-core/wiring/registry-call-checks.js';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
+import { freshDatabase } from '../testing/fresh-store.js';
+import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
+import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { type CompanyVaultDeps, companyVaultRoutes } from './company-vaults.js';
 import { companyCheck } from './readers-route.js';
 

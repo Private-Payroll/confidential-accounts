@@ -4,27 +4,27 @@ import { join } from 'node:path';
 
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import * as L from '@midnightntwrk/ledger-v9';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-
-import * as accountModule from '../../../../contracts/managed/contract/index.js';
-import { Chain } from '../../../../contracts/test/a-chain-of-one-transaction-a-block.js';
-import { keysOnDisk, provingKeysHere, walletKeysProblems } from '../../../../contracts/test/keys-on-disk.js';
+import * as accountModule from 'vaults-contracts/account';
+import { Chain } from 'vaults-contracts/test/a-chain-of-one-transaction-a-block';
+import { keysOnDisk, provingKeysHere, walletKeysProblems } from 'vaults-contracts/test/keys-on-disk';
 import {
   accountDeployOf,
   FIRST_PAY_KEY_COMMITMENT,
   leafOfDevice,
   PAY_RECORD_KEY,
   privateStateFor
-} from '../../../../contracts/test/simulator.js';
+} from 'vaults-contracts/test/simulator';
+import { NO_ASSET } from 'vaults-core/core/assets.js';
+import { sealingKeyPairOf, sealPayKeyTo } from 'vaults-core/midnight/on-chain-seal.js';
 import {
   buildGovernedCall,
   type GovernedCallOrder,
   type OpenedRound
-} from '../../../../packages/web-shared/src/governed-call-builder.js';
-import { answerVaultAsk, type WorkerDeps } from '../../../../packages/web-shared/src/vault-worker-entry.js';
-import { NO_ASSET } from '../../../../src/core/assets.js';
-import { sealingKeyPairOf, sealPayKeyTo } from '../../../../src/midnight/on-chain-seal.js';
-import { answeredTo } from '../../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+} from 'vaults-web-shared/governed-call-builder.js';
+import { answeredTo } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { answerVaultAsk, type WorkerDeps } from 'vaults-web-shared/vault-worker-entry.js';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
 import { ProverThread } from './a-proving-thread-for-the-wallets-tests.test-support.js';
 import { accountBuilderDeps, answerAccountAsk } from './account-builder.js';
 import { keptProvers } from './proving.js';

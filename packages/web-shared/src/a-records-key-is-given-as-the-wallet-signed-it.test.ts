@@ -3,21 +3,21 @@ import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { signDirectoryEntry, signRecordsKey } from 'midnight-identity/profile/records-key';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
-import { newSigningKeypair, toHex } from '../../../src/core/crypto.js';
+import { newSigningKeypair, toHex } from 'vaults-core/core/crypto.js';
 import {
   openVaultKeysOffer,
   vaultKeysAreTheSigners,
   vaultKeysOfferRefusal,
   type OpenedVaultKeysOffer,
   type VaultKeysOffer
-} from '../../../src/core/vault-keys.js';
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
+} from 'vaults-core/core/vault-keys.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
 import { offerVaultKeysHere } from './roster-filed-here.js';
 import { answerVaultAsk } from './vault-worker-entry.js';
-import { storedSignerLeaf } from '../../../src/core/signer-leaf.js';
-import { MidnightCommitments } from '../../../src/midnight/commitments.js';
-import { viewOver } from '../../../src/testing/writes-over-a-send.js';
-import { readRoutesOver } from '../../../src/testing/service-routes-in-memory.js';
+import { storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { viewOver } from './testing/writes-over-a-send.js';
+import { readRoutesOver } from './testing/service-routes-in-memory.js';
 
 /*
  * A signer's vault keys are offered to the company with their wallet's own

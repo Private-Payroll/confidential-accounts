@@ -2,17 +2,17 @@ import { readFileSync } from 'node:fs';
 
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import { EVERY_RIGHT, type SeatRights } from 'vaults-core/core/vault-approvers.js';
+import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import type * as CompanyChangeOnDeviceModule from 'vaults-web-shared/company-change-on-device.js';
+import type * as RoundOpenedHereModule from 'vaults-web-shared/round-opened-here.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { aServedProposal } from 'vaults-web-shared/testing/sealed-records.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
-import type * as CompanyChangeOnDeviceModule from '../../../../packages/web-shared/src/company-change-on-device.js';
-import type * as RoundOpenedHereModule from '../../../../packages/web-shared/src/round-opened-here.js';
-import { EVERY_RIGHT, type SeatRights } from '../../../../src/core/vault-approvers.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
-import { aServedProposal } from '../../../../src/testing/sealed-records.js';
 import {
   ACCOUNT,
   aChainServing,
@@ -49,7 +49,7 @@ const t = vi.hoisted(() => ({
   outrun: {} as Record<string, number>,
   anchored: [] as string[]
 }));
-vi.mock('../../../../packages/web-shared/src/company-change-on-device.js', async (real) => ({
+vi.mock('vaults-web-shared/company-change-on-device.js', async (real) => ({
   ...(await real<typeof CompanyChangeOnDeviceModule>()),
   changeThresholdOnDevice: async (...[doors, input]: ThresholdAsked) => {
     t.onDevice.push({ kind: 'threshold', input, doors });
@@ -60,7 +60,7 @@ vi.mock('../../../../packages/web-shared/src/company-change-on-device.js', async
     return t.outcome!('vault-threshold', input);
   }
 }));
-vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real) => ({
+vi.mock('vaults-web-shared/round-opened-here.js', async (real) => ({
   ...(await real<typeof RoundOpenedHereModule>()),
   openTheRoundHere: async () => {
     if (t.opened instanceof Error) throw t.opened;

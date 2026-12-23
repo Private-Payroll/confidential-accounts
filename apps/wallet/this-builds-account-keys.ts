@@ -3,7 +3,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { FIRST_STEP_CIRCUITS, LATER_STEP_CIRCUITS, PLUGIN_CIRCUITS } from '../../src/midnight/deferral.js';
+import { CONTRACT_TABLE } from 'vaults-contracts/contract-sources';
+import { sharedPackageNotBuilt } from 'vaults-web-shared/shared-package-not-built';
+
+/* Asked for here and not at the top, where a library not built yet stops every configuration with no word on why. */
+const { FIRST_STEP_CIRCUITS, LATER_STEP_CIRCUITS, PLUGIN_CIRCUITS } =
+  await import('vaults-core/midnight/deferral.js').catch(sharedPackageNotBuilt);
 
 /** This build's company-account key digests, made from the compiled key files when the wallet is built, so the founding
  * wallet checks every key it signs for against them; where the files are missing it signs no creation. */
@@ -18,9 +23,9 @@ export interface AccountKeyDigests {
   readonly verifiers: readonly (readonly [string, string])[];
 }
 
-/** The digests, read from `<root>/contracts/managed/keys`. */
+/** The digests of the account's compiled keys in the repository at `root`. */
 export function accountKeyDigests(root: string): AccountKeyDigests {
-  const dir = join(root, 'contracts', 'managed', 'keys');
+  const dir = join(root, CONTRACT_TABLE.account.compiled, 'keys');
   const every = [...FIRST_STEP_CIRCUITS, ...LATER_STEP_CIRCUITS, ...PLUGIN_CIRCUITS];
   const absent = every.filter((c) => !existsSync(join(dir, `${c}.verifier`)));
   if (absent.length > 0) {

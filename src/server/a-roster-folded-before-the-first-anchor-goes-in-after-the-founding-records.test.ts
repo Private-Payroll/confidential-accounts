@@ -2,14 +2,14 @@
    the first anchor holds them below it, and that anchor is made. */
 import { identityFromSecret } from 'midnight-identity';
 import { signRecordsKey } from 'midnight-identity/profile/records-key';
+import { sealAccount } from 'vaults-core/core/account.js';
+import { type Hex, toHex } from 'vaults-core/core/crypto.js';
+import type { Account } from 'vaults-core/core/types.js';
 import { type Folded, foldOffersHere, offerVaultKeysHere } from 'vaults-web-shared/roster-filed-here.js';
 import { type RosterDoors } from 'vaults-web-shared/roster-here.js';
+import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { describe, expect, it } from 'vitest';
 
-import { sealAccount } from '../core/account.js';
-import { type Hex, toHex } from '../core/crypto.js';
-import type { Account } from '../core/types.js';
-import { viewOver } from '../testing/writes-over-a-send.js';
 import {
   acmeReads,
   aCompanyOfTwoSeats,

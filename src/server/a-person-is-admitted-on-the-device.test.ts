@@ -11,6 +11,12 @@ vi.mock('midnight-identity/network', async (original) =>
 import { identityFromSecret } from 'midnight-identity';
 import { addressFingerprint, payeeCodeFingerprint } from 'midnight-identity/profile/fingerprint';
 import { type JoinCode, signJoinCode } from 'midnight-identity/profile/join-code';
+import type { SealedAnswer } from 'vaults-core/core/answer-opened.js';
+import { canonical } from 'vaults-core/core/crypto.js';
+import { openPerson, sealPerson } from 'vaults-core/core/person-record.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { signCompanyFiling, toCompanyWire, verifiedCompanyFiler } from 'vaults-core/midnight/sealed-record-wire.js';
+import { payeeFor, unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
 import { addPayeeFromCodeHere } from 'vaults-web-shared/invitation-by-code.js';
 import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
 import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
@@ -26,16 +32,10 @@ import {
   setStatusHere
 } from 'vaults-web-shared/people-on-device.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
+import { codeAsksOver, listsOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 
-import type { SealedAnswer } from '../core/answer-opened.js';
-import { canonical } from '../core/crypto.js';
-import { openPerson, sealPerson } from '../core/person-record.js';
-import { theNetwork } from '../midnight/network.js';
-import { companyRecordEntry } from '../midnight/record-manifest.js';
-import { signCompanyFiling, toCompanyWire, verifiedCompanyFiler } from '../midnight/sealed-record-wire.js';
+import { theNetwork } from '../network-setting.js';
 import { aPayeesCode } from '../testing/a-payee-code-as-its-fingerprint-reads-it.js';
-import { payeeFor, unshieldedPayeeFor } from '../testing/payees.js';
-import { codeAsksOver, listsOver, writesOver } from '../testing/writes-over-a-send.js';
 import {
   ACME,
   ACME_INBOX,
@@ -253,7 +253,7 @@ describe('ADMITTING: THE DECISION THAT MAKES SOMEBODY PAYABLE, MADE ON THE ADMIT
     const other = codeOf(48, addressOf(48), OTHER_LABEL);
     const opened = await openInvitationHere(made.link, sendAs(null));
     const { payeeHandoverOf } = await import('vaults-web-shared/invitation-taken-on-device.js');
-    const { acceptanceProofOf, tokenOfLink } = await import('../core/invitation.js');
+    const { acceptanceProofOf, tokenOfLink } = await import('vaults-core/core/invitation.js');
     await sendAs('usr_48')(`/api/invites/${made.id}/accept-payee`, {
       method: 'POST',
       body: JSON.stringify({
@@ -287,9 +287,9 @@ describe('ADMITTING: THE DECISION THAT MAKES SOMEBODY PAYABLE, MADE ON THE ADMIT
 
   it('REFUSES, EACH BY ITS OWN SENTENCE: NOTHING HANDED OVER, A HAND-OVER SEALED TO ANOTHER COMPANY, AND A PERSON ALREADY ADMITTED', async () => {
     const { payeeHandoverOf } = await import('vaults-web-shared/invitation-taken-on-device.js');
-    const { acceptanceProofOf, tokenOfLink } = await import('../core/invitation.js');
-    const { inboxPublicKey } = await import('../core/sealed-records.js');
-    const { newSymmetricKey } = await import('../core/crypto.js');
+    const { acceptanceProofOf, tokenOfLink } = await import('vaults-core/core/invitation.js');
+    const { inboxPublicKey } = await import('vaults-core/core/sealed-records.js');
+    const { newSymmetricKey } = await import('vaults-core/core/crypto.js');
     /* RED WHEN: a person who handed nothing over is admitted. */
     const nothing = await inviteHere(ACME, ADA, 'employee', pay(20), ORIGIN, writesOver(fromAda));
     await expect(
@@ -397,7 +397,7 @@ describe('ADMITTING: THE DECISION THAT MAKES SOMEBODY PAYABLE, MADE ON THE ADMIT
     expect(back.payeeCode).toEqual(here.person.payeeCode);
     const now = (await readPeopleHere(adasDevice())).people.find((p) => p.person.id === w.id)!;
     expect(now.person.status).toBe('active');
-    const { payeeFor: aPayee } = await import('../testing/payees.js');
+    const { payeeFor: aPayee } = await import('vaults-core/testing/payees.js');
     const theirs = aPayee('99'.repeat(32), NETWORK);
     for (const [what, swapped, why] of [
       [
@@ -561,8 +561,8 @@ describe('A SIGNER MAKES THEMSELVES PAYABLE FROM THEIR OWN DEVICE', () => {
 
 describe("A PAYEE WHO HANDED OVER BEFORE THE COMPANY'S KEY CHANGED", () => {
   it('is admitted only when the change of key named what they handed over', async () => {
-    const { newSymmetricKey } = await import('../core/crypto.js');
-    const { answerDigestOf } = await import('../core/answer-opened.js');
+    const { newSymmetricKey } = await import('vaults-core/core/crypto.js');
+    const { answerDigestOf } = await import('vaults-core/core/answer-opened.js');
     const KEY1 = newSymmetricKey();
     const keysNaming = (named: readonly SealedAnswer[]) => ({
       epoch: 1,

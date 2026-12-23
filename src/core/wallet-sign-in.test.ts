@@ -1,6 +1,8 @@
 /**
  * Signing in with the wallet and its four bindings, with every sign-in minted and verified by the wallet's own package against real origins.
  */
+import { join } from 'node:path';
+
 import { signatureVerifyingKey } from '@midnightntwrk/ledger-v9';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity';
@@ -10,20 +12,22 @@ import type { DisclosureResponse } from 'midnight-identity/profile/disclosure';
 import { addressOfVerifyingKey, mint } from 'midnight-identity/profile/disclosure';
 import type { Sent } from 'midnight-identity/profile/model';
 import type { Sql } from 'postgres';
+import { SimulatedCommitments, SimulatedLedger } from 'vaults-core/core/ledger.js';
+import { walletKeyOf } from 'vaults-core/core/stored-keys.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
+import { PAIR_NETWORK } from 'vaults-core/midnight/network.js';
+import { productFiles } from 'vaults-core/testing/product-files.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { PostgresSessionStore } from '../db/postgres-sessions.js';
 import { PostgresStore } from '../db/postgres-store.js';
-import type { NetworkName } from '../midnight/network.js';
-import { PAIR_NETWORK, theNetwork } from '../midnight/network.js';
+import { theNetwork } from '../network-setting.js';
 import { freshDatabase } from '../testing/fresh-store.js';
 import { aPersonSignedIn, theCompaniesAPersonIsOn, whoATokenNames } from '../testing/scopes-through-their-checks.js';
-import { AccountService } from './account.js';
+import { AccountService } from './account-service.js';
 import { MemoryChallengeStore } from './challenges.js';
 import { TooManyAttempts } from './identity.js';
-import { SimulatedCommitments, SimulatedLedger } from './ledger.js';
 import { type LimitPolicy, PostgresRateLimiter, type RateLimiter } from './rate-limit.js';
-import { walletKeyOf } from './stored-keys.js';
 import { signInAsk, WalletIdentityService, WalletSignInError, walletSignInOrigin } from './wallet-identity.js';
 
 const US = 'https://payroll.example';
@@ -585,10 +589,8 @@ describe('§3 — ONE WALLET MAY CREATE AND BELONG TO AS MANY COMPANIES AS IT LI
 
   it('NOTHING IN THIS REPOSITORY REFUSES A REUSED SUBWALLET ANY MORE', async () => {
     // RED WHEN the reused-subwallet refusal comes back; it reads the tree, since importing a missing file is a type error, not a test.
-    const { readdirSync } = await import('node:fs');
-    const { fileURLToPath } = await import('node:url');
-    const here = fileURLToPath(new URL('.', import.meta.url));
-    expect(readdirSync(here)).not.toContain('subwallet-binding.ts');
+    const files = productFiles(join(import.meta.dirname, '../..'));
+    expect(files.filter((file) => file.endsWith('/subwallet-binding.ts'))).toEqual([]);
   });
 });
 

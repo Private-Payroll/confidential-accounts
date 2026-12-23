@@ -2,12 +2,13 @@
  * The signatures the service keeps for a change of who holds a company's contracts, per contract and counter, so super
  * admins can sign on different devices and times; each place signs for one committee at a time, so nothing outgrows it.
  */
-import { type CollectedCommitteeSignatures, signaturesAt } from '../core/committee-kept.js';
+import { type CollectedCommitteeSignatures, signaturesAt } from 'vaults-core/core/committee-kept.js';
+import { bare as fold } from 'vaults-core/midnight/account-deploy.js';
+import type { PlaceSignature } from 'vaults-core/midnight/company-authority.js';
+import { type Committee, sameCommittee } from 'vaults-core/midnight/vault-committee.js';
+
 import { type PostgresStore, versionOf } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
-import { bare as fold } from '../midnight/account-deploy.js';
-import type { PlaceSignature } from '../midnight/company-authority.js';
-import { type Committee, sameCommittee } from '../midnight/vault-committee.js';
 
 /** What the routes of a change of the committee read and write of the signatures kept. */
 export const committeeSignaturesKept = (deps: { readonly store: Pick<PostgresStore, 'at'> }) => {

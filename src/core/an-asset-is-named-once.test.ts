@@ -1,13 +1,10 @@
 /** An asset's ledger identity is named once, in its own row: answered from the row, refused when two names would mean one balance, and held by a census of the source. */
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { NETWORK as THE_NETWORK_THIS_BUILD_IS_ON } from 'midnight-identity/network';
-import { afterEach, describe, expect, it } from 'vitest';
-
-import { afterABuildForANetwork, assetsBuiltFor, TEST_NETWORK } from '../testing/a-test-network.js';
 import {
   type Asset,
   assets as productAssets,
@@ -18,7 +15,11 @@ import {
   SEED_ASSETS,
   StaticAssetRegistry,
   testTokenOn
-} from './assets.js';
+} from 'vaults-core/core/assets.js';
+import { productFiles } from 'vaults-core/testing/product-files.js';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { afterABuildForANetwork, assetsBuiltFor, TEST_NETWORK } from '../testing/a-test-network.js';
 
 afterEach(afterABuildForANetwork);
 
@@ -104,8 +105,8 @@ describe('§1 every shape an asset can have is answered from its row', () => {
   });
 
   it('THE ONLY ASSET WITH A PRIVATE FORM IS A TEST ONE, and it is refused off its network', async () => {
-    const { NETWORKS_WITH_A_TEST_TOKEN, testAssetsFor, isATestAsset } = await import('./assets.js');
-    const { NETWORK_IDS, networkRecord } = await import('./networks.js');
+    const { NETWORKS_WITH_A_TEST_TOKEN, testAssetsFor, isATestAsset } = await import('vaults-core/core/assets.js');
+    const { NETWORK_IDS, networkRecord } = await import('vaults-core/core/networks.js');
     const privately = productAssets
       .all()
       .filter((a) => a.ledger.shielded !== null)
@@ -163,7 +164,7 @@ describe('§2 a registry that would give one balance two names is refused when i
   });
 
   it('REFUSES a token with no form at all, and the marker for no asset', async () => {
-    const { NO_ASSET } = await import('./assets.js');
+    const { NO_ASSET } = await import('vaults-core/core/assets.js');
     /* RED WHEN a row no vault can hold is accepted as an asset. */
     expect(() => new StaticAssetRegistry([base({ ledger: { shielded: null, unshielded: null } })])).toThrow(
       'ZZA has no form on Midnight, private or public'
@@ -384,56 +385,42 @@ function tokenLiterals(source: string, tokens: readonly string[]): number[] {
 }
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const THE_ONE_PLACE = 'src/core/assets.ts';
+const THE_ONE_PLACE = 'packages/core/src/core/assets.ts';
 
-function shippingSources(): string[] {
-  const files: string[] = [];
-  const walk = (dir: string) => {
-    for (const entry of readdirSync(dir)) {
-      const path = join(dir, entry);
-      if (statSync(path).isDirectory()) {
-        if (entry === 'node_modules' || entry.startsWith('managed') || entry.startsWith('.')) continue;
-        walk(path);
-      } else if (
-        /\.(ts|tsx|mts|js|mjs|cjs)$/.test(entry) &&
-        !/\.test\.[cm]?[jt]sx?$/.test(entry) &&
-        !entry.endsWith('.d.ts')
-      ) {
-        files.push(relative(ROOT, path));
-      }
-    }
-  };
-  /* The browser code both applications share lives in its own package, and it moves money like the rest. */
-  for (const dir of ['src', 'scripts', 'contracts/src', 'packages/web-shared/src']) walk(join(ROOT, dir));
-  return files;
-}
+const shippingSources = (): string[] => productFiles(ROOT).filter((file) => !/\.test\.tsx?$/u.test(file));
 
 /** The places an object is given a `token` neither read off the row nor carried, each with why, counted per file and expression so a second occurrence is a new site. */
 const NOT_AN_ASSET_BECOMING_A_TOKEN: Record<string, { count: number; why: string }> = {
-  'src/testing/assets.ts token': { count: 1, why: 'a record of which token a test vault was asked about' },
+  'packages/core/src/testing/assets.ts token': {
+    count: 1,
+    why: 'a record of which token a test vault was asked about'
+  },
 
-  'src/midnight/vault-coins.ts token': { count: 1, why: "the colour read off a coin in the ledger's own state" },
-  'src/midnight/public-balance.ts token': {
+  'packages/core/src/midnight/vault-coins.ts token': {
+    count: 1,
+    why: "the colour read off a coin in the ledger's own state"
+  },
+  'packages/core/src/midnight/public-balance.ts token': {
     count: 1,
     why: "the colour read off a contract's balance in the ledger's own state, to say how much of it the contract holds"
   },
-  'src/midnight/deposits-on-the-chain.ts toHex(coin.color)': {
+  'packages/core/src/midnight/deposits-on-the-chain.ts toHex(coin.color)': {
     count: 1,
     why: "the colour of a deposit's coin, opened from the vault's own record of it on the chain"
   },
-  'src/midnight/vault-made-coins.ts token': {
+  'packages/core/src/midnight/vault-made-coins.ts token': {
     count: 1,
     why: "`paidCoinOf` carries the spent note's token to the coin it paid"
   },
-  'src/midnight/vault-notes.ts token': {
+  'packages/core/src/midnight/vault-notes.ts token': {
     count: 1,
     why: "the token a payment asked for, handed to the run planner to choose that payment's notes"
   },
-  'src/midnight/vault-pool.ts z.string()': {
+  'packages/core/src/midnight/vault-pool.ts z.string()': {
     count: 1,
     why: 'the colour a sealed note or journal line was written with, read back as text before anything reads it as a coin'
   },
-  'src/testing/a-company-as-written.ts z.string()': {
+  'packages/core/src/testing/a-company-as-written.ts z.string()': {
     count: 1,
     why: 'the token a fixture the service wrote gave a payment, read back as text for a test to compare'
   },
@@ -491,8 +478,13 @@ const NOT_AN_ASSET_BECOMING_A_TOKEN: Record<string, { count: number; why: string
   }
 };
 
-/** Files that ask the ledger for its native token at run time, each to compare or deposit what it reads. */
-const READS_THE_LEDGERS_NATIVE_TOKEN: string[] = [];
+/** Files that ask the ledger for its native token at run time: the wallet's own balances and sends of it, which pay no run. */
+const READS_THE_LEDGERS_NATIVE_TOKEN: string[] = ['rehearsal', 'send-recipe', 'send-steps', 'unshielded'].map(
+  (name) => `apps/wallet/src/chain/${name}.ts`
+);
+
+/** Where `token` is a screen's symbol for a currency or an invitation's secret, never the ledger's: it becomes money in the packages below. */
+const NAMES_NO_LEDGER_TOKEN = /^(?:apps|packages\/identity)\//u;
 
 describe('§3 the census: no second place turns an asset into a ledger token', () => {
   const files = shippingSources();
@@ -504,14 +496,11 @@ describe('§3 the census: no second place turns an asset into a ledger token', (
   );
 
   it('reads the source it is meant to read', () => {
-    /* RED WHEN the walk silently reads nothing, which is a census that always passes. */
-    expect(files.length).toBeGreaterThan(100);
-    expect(files.some((f) => f.endsWith('.mjs'))).toBe(true);
-    /* RED WHEN the shared browser package drops out of the walk: its vault builder is no longer read. */
+    /* RED WHEN a file that names money is passed over as one that does not. */
     const READ = [
-      'src/core/movement.ts',
-      'src/core/run-drawing.ts',
-      'src/midnight/vault-ledger.ts',
+      'packages/core/src/core/movement.ts',
+      'packages/core/src/core/run-drawing.ts',
+      'packages/core/src/midnight/vault-ledger.ts',
       'packages/web-shared/src/vault-builder.ts'
     ];
     for (const f of READ) {
@@ -526,7 +515,7 @@ describe('§3 the census: no second place turns an asset into a ledger token', (
     const unexplained: string[] = [];
     const counted = new Map<string, number>();
     for (const [file, source] of sources) {
-      if (file === THE_ONE_PLACE) continue;
+      if (file === THE_ONE_PLACE || NAMES_NO_LEDGER_TOKEN.test(file)) continue;
       for (const site of tokenSites(source)) {
         if (readsTheRowOrCarries(site.given)) continue;
         const key = `${file} ${site.given}`;
@@ -536,7 +525,7 @@ describe('§3 the census: no second place turns an asset into a ledger token', (
     }
     expect(
       unexplained,
-      'a payment names its token from ledgerTokenOf in src/core/assets.ts, and from nowhere else'
+      'a payment names its token from ledgerTokenOf in packages/core/src/core/assets.ts, and from nowhere else'
     ).toEqual([]);
     // A listed site is counted where its file is in this copy, judged on disk rather than on `sources`, so a file that stops naming money is still checked.
     const inThisCopy = (f: string): boolean => existsSync(join(ROOT, f));

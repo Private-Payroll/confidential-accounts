@@ -1,6 +1,6 @@
 import { publicAmount, type PublicAmount } from 'vaults-ui';
 import { readPublicHoldings } from 'vaults-web-shared/device-vault-holdings.js';
-import { assets, type AssetRegistry } from '../../../../src/core/assets.js';
+import { assets, type AssetRegistry } from 'vaults-core/core/assets.js';
 
 /*
  * WHAT A VAULT HOLDS PUBLICLY, HANDED TO A SCREEN AS AMOUNTS.

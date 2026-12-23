@@ -1,8 +1,8 @@
 import { readVaultAddress } from 'midnight-identity/profile/company-label';
 import type { ActIntent } from 'midnight-identity/profile/request';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import type { Hex } from '../../../../src/core/crypto.js';
 import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import {
   type ActionDefinition,

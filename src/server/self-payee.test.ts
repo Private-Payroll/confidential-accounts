@@ -13,9 +13,9 @@ import type { Server } from 'node:http';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { addressFor, identityFromWords } from 'midnight-identity';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
 
-import { newWrappingKeypair } from '../core/crypto.js';
-import { bodyField, bodyString } from '../testing/answer-body.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 import { signInWithAWallet } from '../testing/wallet-session.js';
@@ -31,7 +31,7 @@ useOnlyTheseSettings({
 
 const ORIGIN = 'https://payroll.example';
 /** The routes run over a simulated ledger handed in before the entry point is imported: these cases are no evidence about a chain. */
-const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('../core/ledger.js');
+const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 handInWiring({
   name: 'simulated',
@@ -43,7 +43,7 @@ handInWiring({
 const { app } = await importTheServer();
 /* The one the SERVER is running, worked out the same way it works it out;
  * a network name disagreeing across two applications is what that costs. */
-const { theNetwork } = await import('../midnight/network.js');
+const { theNetwork } = await import('../network-setting.js');
 const NETWORK = theNetwork();
 
 const identity = identityFromWords(TEST_MNEMONIC);

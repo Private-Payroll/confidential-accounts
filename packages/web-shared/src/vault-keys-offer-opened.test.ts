@@ -5,13 +5,13 @@ import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { signDirectoryEntry, signRecordsKey } from 'midnight-identity/profile/records-key';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
-import { newSigningKeypair, toHex, type Hex } from '../../../src/core/crypto.js';
-import type { CompanyKeys } from '../../../src/core/company-key.js';
-import type { VaultKeysOffer } from '../../../src/core/vault-keys.js';
+import { newSigningKeypair, toHex, type Hex } from 'vaults-core/core/crypto.js';
+import type { CompanyKeys } from 'vaults-core/core/company-key.js';
+import type { VaultKeysOffer } from 'vaults-core/core/vault-keys.js';
 import { offerVaultKeysHere } from './roster-filed-here.js';
 import { vaultKeysOfferOpened } from './vault-keys-offer-opened.js';
-import { viewOver } from '../../../src/testing/writes-over-a-send.js';
-import { readRoutesOver } from '../../../src/testing/service-routes-in-memory.js';
+import { viewOver } from './testing/writes-over-a-send.js';
+import { readRoutesOver } from './testing/service-routes-in-memory.js';
 
 /*
  * The one step that opens a kept vault-keys offer and holds it to the company it names. The fold of the roster and the

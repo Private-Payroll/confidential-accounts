@@ -1,9 +1,9 @@
 import { seatBarOf } from 'midnight-identity/profile/records-key';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { openNonceSecrets } from 'vaults-core/midnight/company-nonce-secret.js';
+import { vaultNoteCommitment } from 'vaults-core/midnight/note-index.js';
 import { describe, expect, it } from 'vitest';
 
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { openNonceSecrets } from '../../../src/midnight/company-nonce-secret.js';
-import { vaultNoteCommitment } from '../../../src/midnight/note-index.js';
 import type { Kept } from './in-flight-on-this-device.js';
 import type { EventOnTheWire } from './vault-builder.js';
 import { confirmPayment } from './vault-builder.js';

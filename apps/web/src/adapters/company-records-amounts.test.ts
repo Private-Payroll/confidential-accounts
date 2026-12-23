@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
+import { StaticAssetRegistry } from 'vaults-core/core/assets.js';
+import { SEED_ASSETS } from 'vaults-core/core/assets.js';
+import type { Employee, PayrollRun } from 'vaults-core/core/types.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { StaticAssetRegistry } from '../../../../src/core/assets.js';
-import { SEED_ASSETS } from '../../../../src/core/assets.js';
-import type { Employee, PayrollRun } from '../../../../src/core/types.js';
 import {
   chain,
   filedPerson,
@@ -144,7 +144,7 @@ describe('amounts, marked by how they are paid', () => {
   /* RED WHEN: the people a leg names are not the wallet's own for it (`legEmployees`, in the run's order and the leaves' order); or unpaid places, amounts or the closing time are not read off the leg's own record. */
   it("names the people of a leg in the wallet's order, and the places the chain shows unpaid among them", async () => {
     const { readCompany } = await load();
-    const { legEmployees } = await import('../../../../src/core/run-legs.js');
+    const { legEmployees } = await import('vaults-core/core/run-legs.js');
     const other = 'f0'.repeat(32);
     const employees = [
       { id: 'e1', name: 'Ana', asset: NIGHT.code, amount: 5n, paidTo: PRIVATE_ADDRESS, wrappingPublicKey: null },

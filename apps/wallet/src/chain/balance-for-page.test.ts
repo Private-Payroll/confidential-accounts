@@ -6,10 +6,10 @@ import { SyncProgress as PublicProgress } from '@midnightntwrk/wallet-sdk-unshie
 import { Effect, Predicate } from 'effect';
 import type { PaymentFailure } from 'midnight-identity/profile/channel';
 import { of } from 'rxjs';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { type AClaim, type Call, callsIn } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
-import { type AClaim, type Call, callsIn } from '../../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
 import { facadeOf } from './a-facade-for-balancing.test-support.js';
 import type {
   BalanceDoors,

@@ -1,16 +1,17 @@
 /** A signer invited by address, raised and approved from this device, each only for the invitation, address, person, rights,
  * role and approvals its proposal holds; an address already seated or invited is refused before anything is approved. */
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import type { Hex } from '../../../src/core/crypto.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import {
   approvedInvitationRefusal,
   type Inviter,
   seatByAddressChangeOf,
   type SignedSeatInvitation
-} from '../../../src/core/invitation.js';
-import { addSignerByAddressIn, addSignerInvitationRefusalIn } from '../../../src/core/proposal-filing.js';
-import { invitedSeatRightsOf } from '../../../src/core/seat-rights.js';
-import type { Role, SealedProposal } from '../../../src/core/types.js';
+} from 'vaults-core/core/invitation.js';
+import { addSignerByAddressIn, addSignerInvitationRefusalIn } from 'vaults-core/core/proposal-filing.js';
+import { invitedSeatRightsOf } from 'vaults-core/core/seat-rights.js';
+import type { Role, SealedProposal } from 'vaults-core/core/types.js';
+
 import { addressReadsOf, addressSeatedOrInvitedRefusal, type InviteAddressOf } from './address-seated-or-invited.js';
 import {
   type GovernanceDoors,

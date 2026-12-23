@@ -1,13 +1,14 @@
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import type { SealedProposal, SealedRun } from '../../../src/core/types.js';
-import type { ManifestEntry } from '../../../src/midnight/record-manifest.js';
-import type { HeldVersion } from '../../../src/midnight/records-held.js';
-import { type DirectorySeat, emptyDirectory } from '../../../src/midnight/seat-directory.js';
-import { aOneSeatDirectory } from '../../../src/testing/a-companys-records-read-here.js';
-import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import type { SealedProposal, SealedRun } from 'vaults-core/core/types.js';
+import type { ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
+import type { HeldVersion } from 'vaults-core/midnight/records-held.js';
+import { type DirectorySeat, emptyDirectory } from 'vaults-core/midnight/seat-directory.js';
+
 import type { FilingJudge } from './http-sealed-pool-store.js';
 import type { CompanyRecordsHere } from './run-rebuilt-here.js';
 import type { SpendingPoliciesHere } from './spending-policy-read-here.js';
+import { aOneSeatDirectory } from './testing/a-companys-records-read-here.js';
+import { noOneOffsHere } from './testing/no-one-offs.js';
 import type { DirectoryHere } from './vault-page-doors.js';
 
 /** The directory versions a test company has: its change of the key is the third. */

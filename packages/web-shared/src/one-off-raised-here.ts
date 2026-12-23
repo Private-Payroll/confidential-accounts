@@ -6,22 +6,22 @@ import {
   assetIdHex,
   type AssetRegistry,
   assets as theAssets
-} from '../../../src/core/assets.js';
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { sealingWith } from '../../../src/core/company-key.js';
-import { canonical, type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { DEVICE_RAISE_VERSION } from '../../../src/core/device-raise.js';
-import type { PaymentsAmong } from '../../../src/core/ledger.js';
-import type { Privacy } from '../../../src/core/movement.js';
+} from 'vaults-core/core/assets.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { sealingWith } from 'vaults-core/core/company-key.js';
+import { canonical, type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { DEVICE_RAISE_VERSION } from 'vaults-core/core/device-raise.js';
+import type { PaymentsAmong } from 'vaults-core/core/ledger.js';
+import type { Privacy } from 'vaults-core/core/movement.js';
 import {
   batchDigestOf,
   raiseByOf,
   sealTransferProposal,
   signProposalFiling
-} from '../../../src/core/proposal-filing.js';
-import { refuseARunNoVaultCanPay } from '../../../src/core/run-raising.js';
-import { refuseWhatTheVaultCannotPay } from '../../../src/core/vault-holdings.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+} from 'vaults-core/core/proposal-filing.js';
+import { refuseARunNoVaultCanPay } from 'vaults-core/core/run-raising.js';
+import { refuseWhatTheVaultCannotPay } from 'vaults-core/core/vault-holdings.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
   newOneOffId,
   newOneOffSeed,
@@ -34,16 +34,17 @@ import {
   oneOffTidied,
   openOneOff,
   sealOneOff
-} from '../../../src/midnight/one-off-record.js';
-import { rootOfPayments } from '../../../src/midnight/payout-tree.js';
+} from 'vaults-core/midnight/one-off-record.js';
+import { rootOfPayments } from 'vaults-core/midnight/payout-tree.js';
 import {
   assemblePrivatePayments,
   type PrivatePaymentOrderOnTheWire
-} from '../../../src/midnight/private-payment-wire.js';
-import { companyRecordEntry, proposalEntry } from '../../../src/midnight/record-manifest.js';
-import { oneOffSaltOf } from '../../../src/midnight/run-keys.js';
-import { type SealedCompanyRecord, verifiedCompanyFiler } from '../../../src/midnight/sealed-record-wire.js';
-import { VaultPoolVersionAlreadyFiled } from '../../../src/midnight/vault-pool.js';
+} from 'vaults-core/midnight/private-payment-wire.js';
+import { companyRecordEntry, proposalEntry } from 'vaults-core/midnight/record-manifest.js';
+import { oneOffSaltOf } from 'vaults-core/midnight/run-keys.js';
+import { type SealedCompanyRecord, verifiedCompanyFiler } from 'vaults-core/midnight/sealed-record-wire.js';
+import { VaultPoolVersionAlreadyFiled } from 'vaults-core/midnight/vault-pool.js';
+
 import type { OpenedRound, RaiseRunOrder } from './governed-call-builder.js';
 import { builtOnTheChainNow, type RoundOnThePage, theRoundAsked } from './governed-call-on-device.js';
 import { FilingNotBelieved } from './http-sealed-pool-store.js';

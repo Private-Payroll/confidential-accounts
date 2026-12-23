@@ -1,6 +1,6 @@
 /** Where the sources write a table: the census the one-writer guards read. */
 import type { Sql } from 'postgres';
-import { globSync } from 'tinyglobby';
+import { productFiles, productRoots } from 'vaults-core/testing/product-files.js';
 
 /** The tables only the network module writes. */
 export const NETWORK_TABLES = ['store_network', 'store_written_by'];
@@ -15,16 +15,11 @@ export const NOT_SOURCES = [
   '**/build/**'
 ];
 
-const SOURCES = [
-  'src/**/*.{ts,tsx,js,mjs,cjs}',
-  'scripts/**/*.{ts,js,mjs,cjs}',
-  'apps/**/*.{ts,tsx,js,mjs,cjs}',
-  'packages/**/*.{ts,tsx,js,mjs,cjs}',
-  'contracts/**/*.{ts,js,mjs}'
-];
-
-/** Every source file under `root` a census reads, as a path from `root`. */
-export const sourcesIn = (root: string): string[] => globSync(SOURCES, { cwd: root, ignore: NOT_SOURCES, dot: true });
+/** Every source file under `root` a census reads, tests left out: the product's folders, and the packages holding them whole. */
+export const sourcesIn = (root: string): string[] =>
+  productFiles(root, [...productRoots(root), 'apps', 'packages', 'contracts']).filter(
+    (file) => !/\.test\.tsx?$/u.test(file)
+  );
 
 /** Every table that holds a company's rows, read off the migrated schema. */
 export const companyTablesIn = async (sql: Sql): Promise<string[]> =>

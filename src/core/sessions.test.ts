@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 
 import postgres from 'postgres';
+import { HEX64 } from 'vaults-core/core/crypto.js';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
 import { PostgresSessionStore } from '../db/postgres-sessions.js';
@@ -14,7 +15,6 @@ import {
   whoATokenNames,
   whyATokenIsRefused
 } from '../testing/scopes-through-their-checks.js';
-import { HEX64 } from './crypto.js';
 import { newToken, type SessionStore, tokenHash } from './sessions.js';
 
 describe('postgres sessions', () => {

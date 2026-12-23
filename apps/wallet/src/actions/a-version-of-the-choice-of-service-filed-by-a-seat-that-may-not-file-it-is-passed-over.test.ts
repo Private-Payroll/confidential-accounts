@@ -5,16 +5,16 @@
  * a role that may not file (`FILING_REFUSAL`), as `judgeIn` gives it, and believes the other seats.
  */
 import { describe, it, expect } from 'vitest';
-import { newSigningKeypair, unwrapKey, type Hex } from '../../../../src/core/crypto.js';
-import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
+import { newSigningKeypair, unwrapKey, type Hex } from 'vaults-core/core/crypto.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
 import {
   OUR_SERVICE,
   openedWithTheCompanyKey,
   sealCompanyService,
   type CompanyService
-} from '../../../../src/midnight/company-service-record.js';
-import { FILING_REFUSAL } from '../../../../src/midnight/seat-directory.js';
-import { signCompanyFiling, type SealedCompanyRecord } from '../../../../src/midnight/sealed-record-wire.js';
+} from 'vaults-core/midnight/company-service-record.js';
+import { FILING_REFUSAL } from 'vaults-core/midnight/seat-directory.js';
+import { signCompanyFiling, type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import { serviceFromVersions, serviceVersionsFrom } from './company-service-read.js';
 
 const COMPANY = 'acc_choice';

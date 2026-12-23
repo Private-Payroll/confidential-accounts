@@ -1,8 +1,8 @@
 /** What a deployment is told when it cannot write, and when it is short of one thing rather than all of them; the rule
  * is pure over five booleans, so its refusing branch is reached without funding a wallet. */
+import { theCompiledAccount } from 'vaults-core/testing/account-providers-a-test-hands.js';
 import { describe, expect, it } from 'vitest';
 
-import { theCompiledAccount } from '../testing/account-providers-a-test-hands.js';
 import {
   refusalForCapability,
   refusalForMissingWrite,

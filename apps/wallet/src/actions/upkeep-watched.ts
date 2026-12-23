@@ -1,8 +1,8 @@
 /** The step's view of the company, watched so a stop or an unconfirmed send cannot be swallowed on the way. */
 import { intentShapeOf, routeOf, sendsIn } from 'midnight-identity/profile/request';
+import type { CompanyView } from 'vaults-web-shared/company-view.js';
+import { type RecordWrite, serviceSource } from 'vaults-web-shared/records-source.js';
 
-import type { CompanyView } from '../../../../packages/web-shared/src/company-view.js';
-import { type RecordWrite, serviceSource } from '../../../../packages/web-shared/src/records-source.js';
 import type { CompanyReach } from './company-reach.js';
 import type { StepContext } from './definition.js';
 import { ActionStopped } from './run.js';

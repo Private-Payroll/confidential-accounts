@@ -8,10 +8,10 @@ import type { Channel, ChannelWindow, ProgressStage } from 'midnight-identity/pr
 import { type BalanceRequest, parseAsk } from 'midnight-identity/profile/request';
 import { fingerprintOf } from 'midnight-identity/recovery/pieces';
 import { of } from 'rxjs';
+import { aCoinPaid, callsIn } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { accountAddressFrom, companyLabelFrom } from '../../../../src/testing/branded-ids.js';
-import { aCoinPaid, callsIn } from '../../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
 import { openWalletId } from '../accounts/wallets-held.js';
 import { facadeOf } from '../chain/a-facade-for-balancing.test-support.js';
 import type { BalanceDoors, LedgerForBalancing, WalletPartForBalancing } from '../chain/balance-for-page.js';

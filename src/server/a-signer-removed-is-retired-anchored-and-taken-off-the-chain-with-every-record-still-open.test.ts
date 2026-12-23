@@ -1,15 +1,15 @@
 /** One signer removed, followed from the signers' own devices to the chain, with every record still open to those who stay. */
+import { payoutSeedOfPayKey } from 'vaults-core/core/company-key.js';
 import { companyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { rosterHere } from 'vaults-web-shared/roster-here.js';
 import { seatsLeavingHere } from 'vaults-web-shared/seats-leaving-here.js';
 import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { attestedIn } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
-import { payoutSeedOfPayKey } from '../core/company-key.js';
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
 import { aRecordFiledBy, keptNow } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

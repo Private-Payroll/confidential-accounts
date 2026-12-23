@@ -1,21 +1,16 @@
 import { NETWORK } from 'midnight-identity/network';
 import { readVaultAddress } from 'midnight-identity/profile/company-label';
 import type { ActIntent } from 'midnight-identity/profile/request';
+import { type AssetId, type AssetRegistry, assets as theAssets } from 'vaults-core/core/assets.js';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
+import { privacyOf } from 'vaults-core/core/movement.js';
+import { newProposalId } from 'vaults-core/core/proposal-filing.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
+import { newOneOffSeed, type OneOffOpened, OneOffRefused, oneOffTidied } from 'vaults-core/midnight/one-off-record.js';
+import { payeeOf } from 'vaults-core/midnight/payee-address.js';
+import { type OneOffAsked } from 'vaults-web-shared/one-off-raised-here.js';
 
-import { type OneOffAsked } from '../../../../packages/web-shared/src/one-off-raised-here.js';
-import { type AssetId, type AssetRegistry, assets as theAssets } from '../../../../src/core/assets.js';
-import { type Hex, HEX64 } from '../../../../src/core/crypto.js';
-import { privacyOf } from '../../../../src/core/movement.js';
-import { newProposalId } from '../../../../src/core/proposal-filing.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
-import type { NetworkName } from '../../../../src/midnight/network.js';
-import {
-  newOneOffSeed,
-  type OneOffOpened,
-  OneOffRefused,
-  oneOffTidied
-} from '../../../../src/midnight/one-off-record.js';
-import { payeeOf } from '../../../../src/midnight/payee-address.js';
 import { type Words } from './definition.js';
 
 /* What the page asks of a one-off payment, read and checked against the record that pays it. */

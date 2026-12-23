@@ -2,8 +2,9 @@
  * **A CALL TO THE COMPANY ACCOUNT AS IT CROSSES FROM THE PAGE**: a raise's two halves, a run, a change to the
  * company, and the order a governed call is built from, each in the plain values a message carries.
  */
-import type { RetirementTerms } from '../../../src/core/proposal-filing.js';
-import type { PolicyOpeningOnTheWire } from '../../../src/midnight/spending-policy-record.js';
+import type { RetirementTerms } from 'vaults-core/core/proposal-filing.js';
+import type { PolicyOpeningOnTheWire } from 'vaults-core/midnight/spending-policy-record.js';
+
 import type { MadeHere, VouchedHere } from './what-this-device-made.js';
 
 /** The account's half of a raise, as the company's service hands it over: each value hexadecimal, the amount digits. */

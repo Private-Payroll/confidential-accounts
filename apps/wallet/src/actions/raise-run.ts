@@ -1,37 +1,37 @@
 import type { ActIntent } from 'midnight-identity/profile/request';
-
-import type { RecordReadAt } from '../../../../packages/web-shared/src/company-view.js';
+import { type AssetRegistry, assets as theAssets, formatAmount } from 'vaults-core/core/assets.js';
+import { fromHex, type Hex, randomBytes, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
+import { legChoiceOf, legEmployees, legOf, listOfRun } from 'vaults-core/core/run-legs.js';
+import type { PayrollRun } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { buildRetryRun, buildRun, rootOfPayments } from 'vaults-core/midnight/payout-tree.js';
+import type { RecordReadAt } from 'vaults-web-shared/company-view.js';
 import {
   nothingWasSentBy,
   type RoundOnThePage,
   theRoundAsked,
   withCompanyKeys
-} from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
-import type { LegRaiseDoors } from '../../../../packages/web-shared/src/leg-raise-doors.js';
-import { payrollRoundsHere } from '../../../../packages/web-shared/src/payroll-rounds-here.js';
+} from 'vaults-web-shared/governed-call-on-device.js';
+import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
+import type { LegRaiseDoors } from 'vaults-web-shared/leg-raise-doors.js';
+import { payrollRoundsHere } from 'vaults-web-shared/payroll-rounds-here.js';
 import {
   raiseRetryOnDevice,
   raiseRunOnDevice,
   sendRaiseFromDevice,
   sendRetryFromDevice
-} from '../../../../packages/web-shared/src/payroll-run-on-device.js';
-import { ApprovalNotOwed, approveOnDevice } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
-import { openTheRoundHere } from '../../../../packages/web-shared/src/round-opened-here.js';
+} from 'vaults-web-shared/payroll-run-on-device.js';
+import { ApprovalNotOwed, approveOnDevice } from 'vaults-web-shared/proposal-approved-on-device.js';
+import { openTheRoundHere } from 'vaults-web-shared/round-opened-here.js';
 import {
   drawnFromIn,
   fileRunDrawnHere,
   type RunDrawDoors,
   runDrawnHere,
   samePeopleAsDrawn
-} from '../../../../packages/web-shared/src/run-drawn-here.js';
-import { keptRunHere, proposalsListedHere } from '../../../../packages/web-shared/src/run-rebuilt-here.js';
-import { type AssetRegistry, assets as theAssets, formatAmount } from '../../../../src/core/assets.js';
-import { fromHex, type Hex, randomBytes, signingPublicKeyOf, toHex } from '../../../../src/core/crypto.js';
-import { legChoiceOf, legEmployees, legOf, listOfRun } from '../../../../src/core/run-legs.js';
-import type { PayrollRun } from '../../../../src/core/types.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
-import { buildRetryRun, buildRun, rootOfPayments } from '../../../../src/midnight/payout-tree.js';
+} from 'vaults-web-shared/run-drawn-here.js';
+import { keptRunHere, proposalsListedHere } from 'vaults-web-shared/run-rebuilt-here.js';
+
 import { type CompanyReach, companyReachFor, enteredFor, keptReach } from './company-reach.js';
 import {
   companyRecordsFor,

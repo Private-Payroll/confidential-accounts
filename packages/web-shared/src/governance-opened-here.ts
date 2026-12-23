@@ -1,21 +1,22 @@
 /** A change of seats, thresholds or a spending policy, opened on this device from its proposal's sealed body and checked. */
-import { openAccount } from '../../../src/core/account.js';
-import { answerOpenedWith } from '../../../src/core/answer-opened.js';
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { type Hex, HEX64 } from '../../../src/core/crypto.js';
+import { openAccount } from 'vaults-core/core/account.js';
+import { answerOpenedWith } from 'vaults-core/core/answer-opened.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
 import {
   approvedInvitationRefusal,
   seatByAddressChangeOf,
   seatInvitationRefusal,
   type SignedSeatInvitation
-} from '../../../src/core/invitation.js';
-import type { StateChange } from '../../../src/core/ledger.js';
-import type { RetirementTerms } from '../../../src/core/proposal-filing.js';
-import { refuseASeatKeyNotFromTheInvitee, SeatKeyNotFromTheInvitee } from '../../../src/core/seat-invite-proof.js';
-import type { PendingSignerPayload, SealedAccount, SealedProposal } from '../../../src/core/types.js';
-import { wholeThreshold } from '../../../src/core/vault-approvers.js';
-import { retirementDigestOf, retirementTermsOf } from '../../../src/midnight/retirement-digest.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
+} from 'vaults-core/core/invitation.js';
+import type { StateChange } from 'vaults-core/core/ledger.js';
+import type { RetirementTerms } from 'vaults-core/core/proposal-filing.js';
+import { refuseASeatKeyNotFromTheInvitee, SeatKeyNotFromTheInvitee } from 'vaults-core/core/seat-invite-proof.js';
+import type { PendingSignerPayload, SealedAccount, SealedProposal } from 'vaults-core/core/types.js';
+import { wholeThreshold } from 'vaults-core/core/vault-approvers.js';
+import { retirementDigestOf, retirementTermsOf } from 'vaults-core/midnight/retirement-digest.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+
 import type { GovernanceOnTheWire, RoundChangeOnTheWire } from './governed-call-builder.js';
 import type { GovernedCallService } from './governed-call-on-device.js';
 import { invitationByAddressRefusal, linkInvitationRefusal, NOT_APPROVED_SAID } from './invitation-signed-by-a-seat.js';

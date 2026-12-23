@@ -1,8 +1,8 @@
 import { intentShapeOf, readOutcome } from 'midnight-identity/profile/act-channel';
+import type * as CompanyKeySealedModule from 'vaults-web-shared/company-key-sealed.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type * as CompanyKeySealedModule from '../../../../packages/web-shared/src/company-key-sealed.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import {
   aChainServing,
   aCompanyKeyHere,
@@ -25,7 +25,7 @@ const t = vi.hoisted(() => ({
   newest: 1,
   rotated: null as null | (() => unknown)
 }));
-vi.mock('../../../../packages/web-shared/src/company-key-sealed.js', async (real) => ({
+vi.mock('vaults-web-shared/company-key-sealed.js', async (real) => ({
   ...(await real<typeof CompanyKeySealedModule>()),
   rotateTheCompanyKeyHere: async (_doors: unknown, o: unknown) => {
     t.calls.push('rotate');

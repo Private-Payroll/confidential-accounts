@@ -1,8 +1,9 @@
 /** What an anchor reads and writes through: the step's one view of the company, so each write checks first that the
  * company has not changed and the view forgets what the write can change. */
-import { FOUNDING_KEY_EPOCH, stateRecordId } from '../../../src/core/founding-state.js';
-import { ROSTER_ID } from '../../../src/core/roster-record.js';
-import type { RecordsAsked } from '../../../src/midnight/records-held.js';
+import { FOUNDING_KEY_EPOCH, stateRecordId } from 'vaults-core/core/founding-state.js';
+import { ROSTER_ID } from 'vaults-core/core/roster-record.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+
 import type { CompanyView } from './company-view.js';
 import type { AnchorsOnChain } from './governed-call-builder.js';
 import { governedCallServiceThrough, type GovernedView, proposalsServed } from './governed-call-through-the-view.js';

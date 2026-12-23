@@ -1,11 +1,11 @@
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { type WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { SealedPool } from 'vaults-core/midnight/vault-pool.js';
+import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
+import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { describe, expect, it } from 'vitest';
 
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import { type WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import type { SealedPool } from '../../../src/midnight/vault-pool.js';
-import { MemorySealedPoolStore } from '../../../src/midnight/vault-pool.js';
-import { aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
 import { VaultSecretBeingChanged } from './deposit-on-device.js';
 import {
   ACCOUNT,

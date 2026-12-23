@@ -1,11 +1,13 @@
 {
-  // Settings for a typecheck or editor opened on this package; the check that runs is the root tsconfig.json.
+  // This package's own typecheck, its tests included.
   // Repeated rather than inherited, so a change to an application's settings does not change this package.
   "compilerOptions": {
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "customConditions": ["midnight-accounts-source"],
     "strict": true,
+    "isolatedModules": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
@@ -14,5 +16,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "../../src/vite-env.d.ts"]
+  "include": ["src"]
 }

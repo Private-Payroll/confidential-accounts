@@ -1,7 +1,7 @@
+import type { ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
 import { describe, expect, it } from 'vitest';
 
-import type { ManifestEntry } from '../../../src/midnight/record-manifest.js';
-import type { RecordsAsked } from '../../../src/midnight/records-held.js';
 import { companyViewFor, viewHeldOver } from './company-view.js';
 import {
   A_HEADER,

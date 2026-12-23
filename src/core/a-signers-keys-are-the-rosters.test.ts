@@ -8,17 +8,11 @@ import {
   readAccountAddress
 } from 'midnight-identity/profile/company-label';
 import { signRecordsKey } from 'midnight-identity/profile/records-key';
-import { beforeEach, describe, expect, it } from 'vitest';
-
-import type { PostgresStore } from '../db/postgres-store.js';
-import type { CompanyWriteScopeOf } from '../db/scopes.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { freshStore } from '../testing/fresh-store.js';
-import { AccountService, openAccount } from './account.js';
-import type { Hex } from './crypto.js';
-import { SimulatedLedger } from './ledger.js';
-import { sealRecord } from './sealed-records.js';
-import type { Account } from './types.js';
+import { openAccount } from 'vaults-core/core/account.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { SimulatedLedger } from 'vaults-core/core/ledger.js';
+import { sealRecord } from 'vaults-core/core/sealed-records.js';
+import type { Account } from 'vaults-core/core/types.js';
 import {
   openVaultKeysOffer,
   RecordsKeyNotSignedForYourSeat,
@@ -29,7 +23,14 @@ import {
   vaultKeyIndexOf,
   VaultKeysAlreadyGiven,
   VaultKeysNotYours
-} from './vault-keys.js';
+} from 'vaults-core/core/vault-keys.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import type { PostgresStore } from '../db/postgres-store.js';
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
+import { freshStore } from '../testing/fresh-store.js';
+import { AccountService } from './account-service.js';
 
 let recorded: string | null | undefined;
 /** An account address, refusing a value that is not one. */

@@ -1,9 +1,8 @@
 /** A retry drawn for another account, run or pay key than the payment it retries is refused in words a person can act on. */
+import { refuseRetryMaterialThatIsNotItsPeople } from 'vaults-core/core/run-raising.js';
+import type { PayrollRun, RunPayout } from 'vaults-core/core/types.js';
+import { anEmptyRun } from 'vaults-web-shared/testing/a-round-as-a-one-off-test-reads-it.js';
 import { describe, expect, it } from 'vitest';
-
-import { anEmptyRun } from '../testing/a-round-as-a-one-off-test-reads-it.js';
-import { refuseRetryMaterialThatIsNotItsPeople } from './run-raising.js';
-import type { PayrollRun, RunPayout } from './types.js';
 
 const LEG = 'aa'.repeat(32) + ':shielded';
 const ROOT = '03'.repeat(32);

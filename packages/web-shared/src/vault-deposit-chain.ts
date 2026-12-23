@@ -1,7 +1,8 @@
 /** What a private deposit into a company vault is built on: the chain at one block, its parameters, and the coin chosen here. */
 
-import type { Hex } from '../../../src/core/crypto.js';
-import type { DepositMoney } from '../../../src/midnight/deposits-on-the-chain.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { DepositMoney } from 'vaults-core/midnight/deposits-on-the-chain.js';
+
 import { depositCoinOnThisDevice } from './deposit-on-device.js';
 import type { BuiltOnHereDoors } from './vault-doors.js';
 import { theChainWins } from './vault-pool-opened.js';

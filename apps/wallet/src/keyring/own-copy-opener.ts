@@ -3,12 +3,12 @@ import type { Identity } from 'midnight-identity';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { CopyHandedIn, PayKeyCopyHandedIn } from 'midnight-identity/profile/request';
 import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import type { OwnCopyOpener } from 'vaults-core/midnight/on-chain-seal.js';
+import { sealingKeyPairOf } from 'vaults-core/midnight/on-chain-seal.js';
+import { openSecretCopy, payKeyOpenerOf, SealUnopened } from 'vaults-core/midnight/on-chain-seal-opened.js';
+import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
 
-import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { fromHex, type Hex, toHex } from '../../../../src/core/crypto.js';
-import type { OwnCopyOpener } from '../../../../src/midnight/on-chain-seal.js';
-import { sealingKeyPairOf } from '../../../../src/midnight/on-chain-seal.js';
-import { openSecretCopy, payKeyOpenerOf, SealUnopened } from '../../../../src/midnight/on-chain-seal-opened.js';
 import { FOUNDING_SEAT } from './founding-seat.js';
 import { watchFor } from './nothing-secret-crosses.js';
 

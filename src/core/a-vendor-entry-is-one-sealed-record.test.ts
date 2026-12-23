@@ -4,19 +4,20 @@
  * one payable check every list uses, and the address it pays is fixed when it is added: a later version may change
  * it only with a new code signed by the same wallet that first handed one over.
  */
-import { describe, it, expect } from 'vitest';
 import { identityFromSecret } from 'midnight-identity';
 import { signJoinCode } from 'midnight-identity/profile/join-code';
-import { newSymmetricKey } from './crypto.js';
-import { openRecord } from './sealed-records.js';
-import { whyVendorNotPayable } from './person-record.js';
+import { newSymmetricKey } from 'vaults-core/core/crypto.js';
+import { whyVendorNotPayable } from 'vaults-core/core/person-record.js';
+import { openRecord } from 'vaults-core/core/sealed-records.js';
 import {
-  openVendor, sealVendor, VENDOR_PURPOSE, vendorAmountOnTheRun, vendorRecordRefusal, vendorVersionsRefusal, type VendorRecord,
-} from './vendor-record.js';
-import { whyThisIsNotACompanyRecord } from '../midnight/sealed-record-wire.js';
-import { payeeFor } from '../testing/payees.js';
-import { payeeOf } from '../midnight/payee-address.js';
-import { theNetwork } from '../midnight/network.js';
+  openVendor, sealVendor, VENDOR_PURPOSE, vendorAmountOnTheRun, type VendorRecord,
+vendorRecordRefusal, vendorVersionsRefusal, } from 'vaults-core/core/vendor-record.js';
+import { payeeOf } from 'vaults-core/midnight/payee-address.js';
+import { whyThisIsNotACompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
+import { describe, expect,it } from 'vitest';
+
+import { theNetwork } from '../network-setting.js';
 
 const NETWORK = theNetwork();
 const LABEL = `co_${'a7'.repeat(32)}`;

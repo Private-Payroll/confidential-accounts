@@ -1,10 +1,10 @@
 /** The recovery of a vault whose approval threshold nobody can meet, run offline against the real compiled contracts: leave it above the seats, see a payment refused for that reason, lower it by a governed round, and pay a run raised again. */
 import type { ChargedState } from '@midnight-ntwrk/compact-runtime';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { type PayoutLeafInput } from 'vaults-core/midnight/payout-tree.js';
+import { noFurtherNote } from 'vaults-core/midnight/vault-step-notes.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import { type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
-import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
 import { ledger as accountLedger, pureCircuits } from '../managed/contract/index.js';
 import {
   type Contract as Vault,

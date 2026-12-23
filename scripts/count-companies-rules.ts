@@ -4,7 +4,7 @@ import {
   type ReleasedContract,
   type ReleasedVersion
 } from 'midnight-identity/wallet/released-versions';
-import { contractStateOfHex, publishedBuildOfState } from '../apps/wallet/src/chain/published-build.js';
+import { contractStateOfHex, publishedBuildOfState } from 'vaults-wallet/chain/published-build';
 
 /*
  * What the count of companies decides, with nothing that reaches a network.

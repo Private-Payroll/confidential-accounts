@@ -8,17 +8,17 @@ import {
   ZK_MANIFEST_DIR,
   ZK_MANIFEST_FILE_NAME
 } from '@midnightntwrk/midnight-js-utils';
-
-import { operationOfKeyFile } from '../../packages/identity/src/profile/contract-keys.js';
+import { operationOfKeyFile } from 'midnight-identity/profile/contract-keys';
 import {
   type CircuitDigests,
   RELEASED_CONTRACTS,
   type ReleasedContract,
   type SlotDigests,
   type UnreleasedDigests
-} from '../../packages/identity/src/wallet/released-versions.js';
-import { CONTRACT_TABLE } from '../../scripts/contract-sources.mjs';
-import { PLUGIN_CIRCUITS } from '../../src/midnight/deferral.js';
+} from 'midnight-identity/wallet/released-versions';
+import { PLUGIN_CIRCUITS } from 'vaults-core/midnight/deferral.js';
+
+import { CONTRACT_TABLE } from '../contract-sources.mjs';
 
 /** The repository's root, from this file's own place in it. */
 export const ROOT = join(import.meta.dirname, '..', '..');

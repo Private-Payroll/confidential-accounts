@@ -1,38 +1,38 @@
 /** Bo's device believes of the records Ada's device files only what folds into the head the anchor holds: two devices anchoring
  * at once both finish, and a retried leg is charged once; the chain is the test's, moving only as the account's circuit would. */
+import { bodyField, bodyList } from 'vaults-core/testing/answer-body.js';
+import { type AnchorDoorsBare, throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
-import { type AnchorDoorsBare, throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { bodyField, bodyList } from '../testing/answer-body.js';
 vi.mock('midnight-identity/network', async (original) =>
   (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
 );
-import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
-import { type PeopleDevice, readPeopleHere, setStatusHere } from 'vaults-web-shared/people-on-device.js';
-import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
-import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
-import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
-import { directoryHere } from 'vaults-web-shared/vault-page-doors.js';
-
-import { pureCircuits } from '../../contracts/managed/contract/index.js';
-import type { PolicyOpening } from '../../contracts/src/witnesses.js';
+import { pureCircuits } from 'vaults-contracts/account';
 import {
   AccountSimulator,
   change,
   payoutTreeOf,
   privateStateFor,
   TEST_TOKEN_BYTES
-} from '../../contracts/test/simulator.js';
-import type { Hex } from '../core/crypto.js';
-import { fromHex, toHex } from '../core/crypto.js';
-import { theNetwork } from '../midnight/network.js';
-import { newestAnchored } from '../midnight/records-held.js';
-import { type SealedCompanyRecord, toCompanyWire } from '../midnight/sealed-record-wire.js';
-import { NO_LEG, retryArgsOf } from '../midnight/spending-policy-record.js';
-import { anchoredOver, anchorFunctions, anchorSentInATest } from '../testing/record-tree-double.js';
-import { foundingRecordsOver, listsOver, writesOver } from '../testing/writes-over-a-send.js';
+} from 'vaults-contracts/test/simulator';
+import type { PolicyOpening } from 'vaults-contracts/witnesses';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { newestAnchored } from 'vaults-core/midnight/records-held.js';
+import { type SealedCompanyRecord, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { NO_LEG, retryArgsOf } from 'vaults-core/midnight/spending-policy-record.js';
+import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
+import { type PeopleDevice, readPeopleHere, setStatusHere } from 'vaults-web-shared/people-on-device.js';
+import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
+import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
+import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
+import { anchoredOver, anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { foundingRecordsOver, listsOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+import { directoryHere } from 'vaults-web-shared/vault-page-doors.js';
+
+import { theNetwork } from '../network-setting.js';
 import {
   ACME,
   acmeChain,

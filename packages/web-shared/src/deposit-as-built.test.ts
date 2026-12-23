@@ -1,7 +1,7 @@
 import * as L from '@midnightntwrk/ledger-v9';
+import { type AClaim, type Call, callsIn } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
 import { describe, expect, it } from 'vitest';
 
-import { type AClaim, type Call, callsIn } from '../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
 import { whyNotTheDepositBuilt } from './deposit-as-built.js';
 import { readTransaction, type TransactionRead, type TransactionReader } from './transaction-read-here.js';
 

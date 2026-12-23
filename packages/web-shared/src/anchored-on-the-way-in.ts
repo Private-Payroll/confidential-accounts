@@ -1,8 +1,9 @@
 /** The anchoring and filing again a seat action does on its way in and at its end, so no entry a seat filed is lost. */
-import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { WITNESSED_AS } from '../../../src/midnight/record-manifest.js';
-import { mayFile, type SeatChange } from '../../../src/midnight/seat-directory.js';
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { WITNESSED_AS } from 'vaults-core/midnight/record-manifest.js';
+import { mayFile, type SeatChange } from 'vaults-core/midnight/seat-directory.js';
+
 import { heldHere, throughTheView } from './anchored-through-the-view.js';
 import { type AnchorDoors, type Anchored, AnchorNotMade, anchorTheRecordsHere } from './records-anchored-here.js';
 import { type DirectoryBelieved, directoryNotYetAnchored } from './vault-page-doors.js';

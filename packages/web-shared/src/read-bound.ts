@@ -1,18 +1,15 @@
 /// <reference types="vite/client" />
-/** The one bound on every read this page makes of the service or the chain while a company is being finished or its vault made. */
-export const SERVICE_READ_BOUND_MS = 20_000;
+/** The page's reads of the service and the chain, each ended at one bound and, in a development build, written down. */
+import { READ_BOUND_MS } from 'vaults-core/midnight/indexer-asked.js';
+
+/** The one bound on every read this page makes of the service or the chain. */
+export const SERVICE_READ_BOUND_MS = READ_BOUND_MS;
 
 /** The same bound in seconds, for the words that name it. */
-export const SERVICE_READ_BOUND_SECONDS = '20';
+export const SERVICE_READ_BOUND_SECONDS = String(READ_BOUND_MS / 1000);
 
-/**
- * **WHERE THE PAGE'S READS ARE WRITTEN DOWN, IN A DEVELOPMENT BUILD.** With the console report on (`error-sink.ts`, on
- * the same test), each read bound here writes one console warning when it ends, which the report carries to the
- * service's log: what it read, its status and how long it took, what it failed with, or that it ran out of time. Only
- * the read's name, a status, a time and an error's kind and message: never what it answered. Every line sits behind
- * `import.meta.env.DEV`, so a production build carries none of it; outside a bundler `import.meta` has no `env` and
- * nothing is written.
- */
+/* Every note sits behind `import.meta.env.DEV`, so a production build carries none of it. Never add what a read answered:
+ * a note holds its name, status, time and error only. */
 const readsAreNoted = (): boolean => import.meta.env?.DEV === true && import.meta.env.VITE_DEV_ERROR_SINK === '1';
 const noteRead = (line: string): void => {
   try {
@@ -29,11 +26,7 @@ const statusOf = (v: unknown): string => {
 };
 const errorOf = (e: unknown): string => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
 
-/**
- * **A STEP THE PAGE TOOK WHILE PREPARING AN ASK, WRITTEN THE SAME WAY.** One line on the same console report as the
- * reads, so a report shows which step an ask stopped at between the reads it made. The caller writes only the step's
- * name and an error's kind: never a key, a secret, an address or an amount.
- */
+/** Writes one step of preparing an ask on the same report: the step's name and an error's kind, never a key, secret, address or amount. */
 export function notePreparing(line: string): void {
   if (import.meta.env?.DEV && readsAreNoted()) noteRead(line);
 }

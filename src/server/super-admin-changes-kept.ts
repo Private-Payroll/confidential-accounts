@@ -7,16 +7,16 @@ import { createHash } from 'node:crypto';
 import type express from 'express';
 import { joinedBy, type SignatureCheck, superAdminChangeBytes } from 'midnight-identity/profile/committee-sign';
 import { whyNotInstallable } from 'midnight-identity/profile/request';
+import type { KeptSuperAdminChange } from 'vaults-core/core/committee-kept.js';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
+import { bare as fold } from 'vaults-core/midnight/account-deploy.js';
+import type { AuthorityRead } from 'vaults-core/midnight/ledger.js';
+import { SUPER_ADMIN_HEADER, superAdminAsksOf } from 'vaults-core/midnight/super-admin-request.js';
+import { sameCommittee, sameCommitteeKey } from 'vaults-core/midnight/vault-committee.js';
 import { z } from 'zod';
 
-import type { KeptSuperAdminChange } from '../core/committee-kept.js';
-import { type Hex, HEX64 } from '../core/crypto.js';
 import { type PostgresStore, versionOf } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
-import { bare as fold } from '../midnight/account-deploy.js';
-import type { AuthorityRead } from '../midnight/ledger.js';
-import { SUPER_ADMIN_HEADER, superAdminAsksOf } from '../midnight/super-admin-request.js';
-import { sameCommittee, sameCommitteeKey } from '../midnight/vault-committee.js';
 import { companyScopeOf } from './request-scope.js';
 import { theLedgersCheck } from './super-admin-guard.js';
 

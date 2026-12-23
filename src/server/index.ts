@@ -4,10 +4,10 @@
  */
 import cors from 'cors';
 import express from 'express';
+import { bigintJsonReplacer } from 'vaults-core/core/crypto.js';
+import type { Invite } from 'vaults-core/core/types.js';
 import { z } from 'zod';
 
-import { bigintJsonReplacer } from '../core/crypto.js';
-import type { Invite } from '../core/types.js';
 import { accountRoutes } from './account-routes.js';
 import { authedBy } from './authed.js';
 import { payslipRoutes } from './payslip-routes.js';
@@ -33,6 +33,7 @@ import {
   proofs,
   recordsSql,
   refuseToStart,
+  settings,
   startup,
   store,
   walletIdentity,
@@ -69,7 +70,7 @@ const meteredOfferLookup = async (req: express.Request, res: express.Response): 
   res.status(429).json({
     error:
       'too many invitation lookups from here. This door answers anybody who has a link, ' +
-      `so it is metered — try again in ${decision.retryAfterSeconds} seconds.`,
+      `so it is metered. Try again in ${decision.retryAfterSeconds} seconds.`,
     retryAfterSeconds: decision.retryAfterSeconds
   });
   return false;
@@ -82,8 +83,11 @@ const meteredOfferLookup = async (req: express.Request, res: express.Response): 
 const authed: express.RequestHandler = authedBy({
   identity,
   cookieScope,
-  appOrigin: () => process.env.APP_ORIGIN
+  appOrigin: () => settings.APP_ORIGIN
 });
+
+/* The folders the public proving files are served from, and put in place under when the server starts. */
+const artefactPlaces = vaultArtefactPlaces(process.cwd(), settings.MIDNIGHT_PARAMS_DIR);
 
 /* Every account-scoped route passes this; the same 404 for a missing account and one not yours, so no id is enumerated. */
 const member: express.RequestHandler = companyCheck;
@@ -117,6 +121,7 @@ await mountRecordsAndChainRoutes(app, {
   companyRecords,
   writeCapability,
   NETWORK,
+  artefactPlaces,
   authed,
   member,
   refuseSigningSecret,
@@ -126,26 +131,26 @@ await mountRecordsAndChainRoutes(app, {
 app.use(express.json({ limit: '1mb' }));
 
 /* Said at boot: such a company's address was invented here, and every key derived from it changes on a real deployment. */
-if (process.env.ALLOW_SIMULATED_COMPANY_ADDRESS === '1') {
+if (settings.ALLOW_SIMULATED_COMPANY_ADDRESS) {
   console.warn(
-    '\n  !! ALLOW_SIMULATED_COMPANY_ADDRESS=1 — companies whose address this server\n' +
+    '\n  !! ALLOW_SIMULATED_COMPANY_ADDRESS=1: companies whose address this server\n' +
       '     invented can be unlocked with a wallet. Every key derived from one changes\n' +
       '     the day a contract is deployed. Development only.\n'
   );
 }
 
 /* Said at boot: with this set, any page served from this machine can write to a file through a route with no sign-in. */
-const WEB_CONSOLE_SINK = process.env.ALLOW_WEB_CONSOLE_SINK === '1';
+const WEB_CONSOLE_SINK = settings.ALLOW_WEB_CONSOLE_SINK;
 if (WEB_CONSOLE_SINK) {
   console.warn(
-    '\n  !! ALLOW_WEB_CONSOLE_SINK=1 — any page on this machine can write to\n' +
+    '\n  !! ALLOW_WEB_CONSOLE_SINK=1: any page on this machine can write to\n' +
       `     ${webConsoleLogPath()}\n` +
       '     No session is required. Development only.\n'
   );
 }
 
 /* Not defaulted: trusting `X-Forwarded-For` when nothing sets it lets a client pick its own address and escape the limit. */
-if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY);
+if (settings.TRUST_PROXY) app.set('trust proxy', settings.TRUST_PROXY);
 
 signInRoutes(app, { identity, cookieScope, walletIdentity, walletIdentityRefusal, authed, wrap, context });
 
@@ -248,13 +253,13 @@ app.use(databaseFailuresAnswered);
 /** The app, for tests to drive over HTTP; importing this module does not listen. */
 export { app };
 
-if (process.env.SERVE !== '0') {
+if (settings.SERVE) {
   /*
    * Exits rather than listening: a process refusing everything looks broken to its users and started to whoever deployed it.
    * The cause is printed whole, without a stack.
    */
   if (!startup.started) refuseToStart(startup.refusal);
-  const PORT = Number(process.env.PORT ?? 8787);
+  const { PORT } = settings;
   /* Loopback only: this process can hold a funded wallet, and binding every interface would let anyone nearby spend with it. */
   app.listen(PORT, '127.0.0.1', () => {
     console.log(`api        http://localhost:${PORT}`);
@@ -264,8 +269,8 @@ if (process.env.SERVE !== '0') {
     console.log(`refusals   ${refusalLogPath()}`);
     /* Fetched when missing, each checked against the digest Midnight publishes; a failed fetch does not hold up the start. */
     startProvingParameters({
-      places: vaultArtefactPlaces(process.cwd(), process.env),
-      sources: parameterSources(process.env)
+      places: artefactPlaces,
+      sources: parameterSources(settings.MIDNIGHT_PARAM_SOURCE)
     });
   });
 }

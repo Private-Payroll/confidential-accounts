@@ -1,6 +1,7 @@
 /** Whether an invitation open on the chain would raise the approvals a removal needs once its seat is taken, checked by
  * the removal before each send. */
-import type { KeysHeld } from '../../../src/core/company-key.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+
 import { blockingProposalSaid, passedOverAs } from './blocking-proposal-said.js';
 import type { OpenedRound } from './governed-call-builder.js';
 import { refusedBeforeSending } from './hand-over.js';

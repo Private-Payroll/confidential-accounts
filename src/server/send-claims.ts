@@ -1,9 +1,9 @@
 // A send held by a claim in the company's rows, so two requests, on any instance, never make one send at once.
 import type express from 'express';
+import { ANOTHER_REQUEST_HOLDS_IT } from 'vaults-core/core/another-request-holds-it.js';
+import { WRITE_OVERDUE_AFTER_MS } from 'vaults-core/core/chain-write-bound.js';
+import { NothingWasSent } from 'vaults-core/core/jobs.js';
 
-import { ANOTHER_REQUEST_HOLDS_IT } from '../core/another-request-holds-it.js';
-import { WRITE_OVERDUE_AFTER_MS } from '../core/chain-write-bound.js';
-import { NothingWasSent } from '../core/jobs.js';
 import type { CompanyWritesAt } from '../db/company-at.js';
 
 /** A claim held: renewed as its send's write starts, so it lapses only its bound after that, and released by its holder. */

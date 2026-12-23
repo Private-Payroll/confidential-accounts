@@ -1,12 +1,47 @@
 # What never enters this repository.
 
 
+# Everything at the top of the tree is left out, and the `!` lines name what is published.
+/*
+!/.editorconfig
+!/.env.example
+!/.github/
+!/.gitignore
+!/.nvmrc
+!/.prettierignore
+!/.prettierrc.json
+!/CHANGELOG.md
+!/CODE_OF_CONDUCT.md
+!/CONTRIBUTING.md
+!/LICENSE
+!/README.md
+!/SECURITY.md
+!/apps/
+!/contracts/
+!/db/
+!/docs/
+!/eslint-suppressions.json
+!/eslint.config.mjs
+!/lint/
+!/package-lock.json
+!/package.json
+!/packages/
+!/scripts/
+!/src/
+!/tsconfig.json
+!/tsconfig.scripts.json
+!/vitest.config.ts
+!/vitest.projects.ts
+
+
 # Editor, operating system and local machine files
 .DS_Store
 .fuse_hidden*
 *.log
 NOTES.md
 scratch/
+# Folders of things set aside, cleared out by hand.
+_*/
 
 
 # Build output and installed dependencies
@@ -14,12 +49,10 @@ node_modules/
 dist/
 .data/
 
-# Compact build output. Regenerate with `npm run compact`.
+# Compact build output. Regenerate with `npm run setup`.
 contracts/managed/
 contracts/managed-vault/
 contracts/managed-registry/
-# keys a quick compile sets aside while it runs (scripts/compile-contracts.sh)
-contracts/.keys-kept-*
 # Symlink compile-vault.sh makes so the vault's caller finds the account's generated module.
 contracts/Acct
 contracts/build/
@@ -32,38 +65,24 @@ contracts/chainprobe/
 # Network state, keys and secrets. A key in a published history cannot be taken back.
 .midnight/
 .env
-.env.example
+.env.local
 .keys-backup/
 .wallet-state/
 # The private state store: contract-address-keyed, rebuilt on demand, and it
 # holds signer secrets in an encrypted LevelDB.
 midnight-level-db/
-# NOT IN THE CONFIG. A local convenience file that has never existed here and
-# would carry the same values as `.env` if it did.
-.env.local
 
 
 # Reports and logs left behind by local scripts
 REPORT-*.txt
-REPORT.txt
 logs/
-
-# Local scratch and archives, cleared out by hand.
-_to_delete/
 .pre-reset-*/
-.s38-scratch/
 
-# Name the directory, never a file inside it: this file ships, so a filename would publish it.
-Claude outputs/
-
-
-# Cloned source that belongs to somebody else
-midnight-src/
-/SAFE/
 
 # Wallet and library build output and downloads, plus one test fixture.
 # Proving keys are re-downloadable and checked against manifest.json, so only the manifest is committed.
 /packages/identity/lib/
+/packages/core/lib/
 /packages/identity/dist/
 /packages/identity/.vite-cache/
 /apps/wallet/dist/
@@ -97,113 +116,18 @@ id_ed25519
 id_ecdsa
 id_dsa
 
-# `.env.*` and not `.env` or `.env.example`: git takes the last matching rule, and those two are decided above.
+# Every `.env` file but the example, which holds placeholders only. Git takes the last matching rule.
 .env.*
-
-# The wallet's dependency cache, which its config deliberately keeps out of
-# node_modules: a cache is not a dependency.
-/.vite-cache/
-
-# Working documents for the wallet, not part of the software.
-docs/wallet/
-
-
-# Files a commit is built from, rewritten for every commit
-COMMIT-MESSAGE.md
-COMMIT-FILES.txt
-COMMIT-BRANCH.txt
-# Record of one apply run: describes one machine at one moment.
-PUBLIC-REPO-APPLIED.txt
-
-# Files read at the root by local checks
-ADMIT-REASON.txt
-BACKUP-PROCESS-FILES.txt
-
-
-# Publication tooling and its lists, not software
-PUBLIC-REPO-CONFIG.json
-PUBLIC-REPO-TAKE-LIST.txt
-
+!/.env.example
 
 # Local convenience scripts, never committed
 *.command
 
-# Maintainer tooling, one directory excluded whole so a new tool is private by where it is put.
-.maintainer/
 
-
-# Working documents at the root, not part of the software
-AUDIT-FABLE.md
-BACKLOG.md
-CLAUDE.md
-HANDOVER.md
-KICKOFF.md
-UPSTREAM-DUST-WALLET.md
-pi4a-cut.mjs
-/XXkUxM9m
-
-
-# docs/: working notes that are not in the index
-docs/ROUND-*.md
-docs/HANDOFF-*.md
-docs/HOLD-*.md
-docs/scope-*.md
-docs/report-*.md
-docs/brief-*
-docs/OPEN-ROWS-TRIAGE-*.md
-docs/reports/
-docs/commit-messages/
-docs/midnight/
-docs/round-index.md
-
-docs/BOARD.md
-docs/BUILD-ORDER.md
-docs/BUILD-ORDER.html
-docs/BUILD-ORDER-WHY.md
-docs/NEXT.md
-docs/THE-MIGRATION.md
-docs/accepted-risks.md
-docs/build-log.md
-docs/cleanup-before-github.md
-docs/corrections.md
-docs/how-money-can-be-lost.md
-docs/scopes.md
-docs/the-doc-set.md
-docs/questions-for-midnight.md
-
-docs/foundation-divergences.md
-
-docs/account-contract-extension.md
-docs/accounts-and-identity.md
-docs/browser-proving-findings.md
-docs/command-index.md
-docs/command-order.md
-docs/company-accounts.md
-docs/contract-stack-briefing.md
-docs/converter*.md
-docs/foundation-threaded-wasm-request.md
-docs/how-we-run-things.md
-docs/stagenet.md
-docs/the-burn-detector.md
-docs/the-deploy-problem.md
-docs/vaults.md
-
-
-# docs/design/ holds generated output; only the two hand-written contract pages ship.
-# The rule excludes the contents, not the directory, so the `!` lines below can take effect.
+# Under docs/ only the two hand-written contract pages are published. The rules exclude contents, not
+# folders, so the `!` lines can take effect.
+docs/*
+!docs/design/
 docs/design/*
 !docs/design/the-account-contract.md
 !docs/design/the-vault-contract.md
-docs/design/edges.json
-docs/handoff/
-
-# docs/decisions/ is excluded as a folder, so no file names are published to say they are private.
-docs/decisions/
-
-
-# Local assistant configuration, not the software
-.claude/
-
-
-# Saved analysis output, about 77 MB, kept out of the index.
-.mg36-decisions/

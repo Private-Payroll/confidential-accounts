@@ -1,6 +1,6 @@
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it } from 'vitest';
 
-import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
 import { companyViewFor, viewHeldOver } from './company-view.js';
 import { aService, aView, COMPANY, holdersOf, NO_HELD, reasonOf, seated } from './company-view.test-support.js';
 import { ViewEnded } from './company-view-probe.js';

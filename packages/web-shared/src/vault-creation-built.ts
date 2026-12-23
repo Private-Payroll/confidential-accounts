@@ -1,14 +1,15 @@
 /** A company's account and vault deployed held by their committees from the first transaction, and the creation's
  * later steps, built and proved on the signer's own device. */
 import type { ContractAction, PreBinding, Proof, SignatureEnabled, Transaction } from '@midnightntwrk/ledger-v9';
+import type { ZKConfigProvider } from '@midnightntwrk/midnight-js-types';
 import { buildCreationInsert } from 'midnight-identity/profile/contract-keys';
+import { accountConstructorArgs, type AccountStart } from 'vaults-core/midnight/account-start.js';
+import { CREATION_STEPS, FIRST_STEP_CIRCUITS, overTheCeiling } from 'vaults-core/midnight/deferral.js';
+import { heldStateFromTheStart } from 'vaults-core/midnight/held-from-the-start.js';
+import { INTENT_LIFETIME_MS } from 'vaults-core/midnight/intent-lifetime.js';
+import type { Committee } from 'vaults-core/midnight/vault-committee.js';
+import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
 
-import { CREATION_STEPS, FIRST_STEP_CIRCUITS, overTheCeiling } from '../../../src/midnight/deferral.js';
-import { heldStateFromTheStart } from '../../../src/midnight/held-from-the-start.js';
-import { INTENT_LIFETIME_MS } from '../../../src/midnight/intent-lifetime.js';
-import type { Committee } from '../../../src/midnight/vault-committee.js';
-import { VAULT_CIRCUITS } from '../../../src/midnight/vault-contract.js';
-import { accountConstructorArgs, type AccountStart } from './account-start.js';
 import { refusedBeforeSending } from './hand-over.js';
 import { fromHex, HEX64, ledgerSigningKey, type SigningKeyLike, type VaultBuilderDeps } from './vault-builder.js';
 
@@ -63,7 +64,7 @@ export async function buildVaultBornHeld(
 export async function buildAccountDeploy(
   deps: Parameters<typeof deployHeldFromTheStart>[0] & {
     readonly accountCompiled: unknown;
-    readonly accountKeys: unknown;
+    readonly accountKeys: ZKConfigProvider<string>;
   },
   input: AccountStart & { readonly foundingKey: SigningKeyLike }
 ): Promise<HeldDeploy> {

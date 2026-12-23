@@ -10,13 +10,9 @@ import type {
   UnboundTx,
   WalletFacade
 } from '@midnightntwrk/wallet-sdk';
+import type { SubmittedTransaction } from 'vaults-core/midnight/account-deploy.js';
+import { type ChainCall, ourServiceTookNothing, serviceNotReached } from 'vaults-web-shared/hand-over.js';
 
-import {
-  type ChainCall,
-  ourServiceTookNothing,
-  serviceNotReached
-} from '../../../../packages/web-shared/src/hand-over.js';
-import type { SubmittedTransaction } from '../../../../src/midnight/account-deploy.js';
 import {
   noPublicOffer,
   noShieldedOffer,

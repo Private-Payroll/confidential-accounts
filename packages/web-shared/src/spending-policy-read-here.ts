@@ -1,16 +1,15 @@
 /** A signer's device reads a vault's spending policy here, believing a version only as a seat it believes filed it and sealed it to seats it believes. */
 import { MOST_ROLES_ASKED } from 'midnight-identity/profile/request';
-
-import type { PolicyOpening } from '../../../contracts/src/witnesses.js';
-import { type AssetId, assetIdHex } from '../../../src/core/assets.js';
-import { type KeysHeld } from '../../../src/core/company-key.js';
-import { canonical, type Hex } from '../../../src/core/crypto.js';
-import type { BandInForce } from '../../../src/core/vault-approvers.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { isReaderId } from '../../../src/midnight/grants-record.js';
-import { companyRecordEntry, recordKeyOf } from '../../../src/midnight/record-manifest.js';
-import { type SealedCompanyRecord, verifiedCompanyFiler } from '../../../src/midnight/sealed-record-wire.js';
-import { companyRecordKey, notOnTheChainNow } from '../../../src/midnight/seat-directory.js';
+import type { PolicyOpening } from 'vaults-contracts/witnesses';
+import { type AssetId, assetIdHex } from 'vaults-core/core/assets.js';
+import { type KeysHeld } from 'vaults-core/core/company-key.js';
+import { canonical, type Hex } from 'vaults-core/core/crypto.js';
+import type { BandInForce } from 'vaults-core/core/vault-approvers.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { isReaderId } from 'vaults-core/midnight/grants-record.js';
+import { companyRecordEntry, recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
+import { type SealedCompanyRecord, verifiedCompanyFiler } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordKey, notOnTheChainNow } from 'vaults-core/midnight/seat-directory.js';
 import {
   openSpendingPolicy,
   periodOf,
@@ -19,8 +18,9 @@ import {
   type PolicyOpeningOnTheWire,
   SPENDING_POLICY_KIND,
   type SpendingPolicySecrets
-} from '../../../src/midnight/spending-policy-record.js';
-import type { PoolSigner } from '../../../src/midnight/vault-pool.js';
+} from 'vaults-core/midnight/spending-policy-record.js';
+import type { PoolSigner } from 'vaults-core/midnight/vault-pool.js';
+
 import type { SpendingPolicyKeys } from './governed-call-builder.js';
 import { assetBlindingHere, type CompanyRecordsHere } from './run-rebuilt-here.js';
 import {

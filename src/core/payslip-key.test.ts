@@ -3,12 +3,11 @@ import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords, newWords, Purposes } from 'midnight-identity';
 import { parseAsk } from 'midnight-identity/profile/request';
 import { unlockKeyFor } from 'midnight-identity/profile/unlock';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { payslipKeypairForWallet, payslipKeypairFrom } from 'vaults-core/core/payslip-key.js';
+import { UNLOCK_PURPOSE, UNLOCK_WINDOW_MS, unlockAsk } from 'vaults-core/core/wallet-unlock.js';
+import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it } from 'vitest';
-
-import { companyLabelFrom } from '../testing/branded-ids.js';
-import { fromHex, toHex } from './crypto.js';
-import { payslipKeypairForWallet, payslipKeypairFrom } from './payslip-key.js';
-import { UNLOCK_PURPOSE, UNLOCK_WINDOW_MS, unlockAsk } from './wallet-unlock.js';
 
 const ORIGIN = 'https://payroll.example';
 /* Two companies, by their labels. */

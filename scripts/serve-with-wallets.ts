@@ -6,16 +6,18 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { StaticProofServerContainer } from '@midnightntwrk/testkit-js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { coinlessCustomer } from 'vaults-core/midnight/coinless-customer.js';
+import { FEE_CEILING_SETTING, feeCeilingFrom } from 'vaults-core/midnight/fee-ceiling.js';
+import { type NetworkName } from 'vaults-core/midnight/network.js';
+import { publicDataProviderAt } from 'vaults-core/midnight/providers.js';
+import { fileFeeSink } from 'vaults-core/midnight/sponsored-fees.js';
 
-import { messageOf } from '../src/core/what-was-thrown.js';
 import { loadEnvFile } from '../src/db/connect.js';
-import { coinlessCustomer } from '../src/midnight/coinless-customer.js';
-import { feeCeilingFrom } from '../src/midnight/fee-ceiling.js';
-import { ENDPOINTS, type NetworkName, theNetwork } from '../src/midnight/network.js';
-import { publicDataProviderAt } from '../src/midnight/providers.js';
-import { fileFeeSink } from '../src/midnight/sponsored-fees.js';
+import { ENDPOINTS, theNetwork } from '../src/network-setting.js';
 import { ensureProvingParameters, parameterSources } from '../src/server/proving-parameters.js';
 import { vaultArtefactPlaces } from '../src/server/vault-artefacts.js';
+import { settingsFrom } from '../src/settings.js';
 import { localDatabaseDir, storeDir } from '../src/wiring/deployment.js';
 import { handInFundedParties } from '../src/wiring/handed-in-wallets.js';
 import { describeDustView } from './dust-wallet.js';
@@ -33,7 +35,7 @@ import {
   somethingAlreadyServes,
   waitForThePages
 } from './serve-with-wallets-rules.js';
-import { startEnvironment, testEnvironmentFor } from './test-environment.js';
+import { proofServerAnswers, QUIET_LOGGER, startEnvironment, testEnvironmentFor } from './test-environment.js';
 import type { LiveWallet } from './wallet-bringup.js';
 import { bringUpWallet, dustViewAtTip } from './wallet-bringup.js';
 
@@ -41,7 +43,6 @@ const ROOT = join(import.meta.dirname, '..');
 /* Resolved once, here: an unusable network name must be refused before it names a seed file or reaches the screen. */
 const NETWORK: NetworkName = theNetwork();
 const STATE_DIR = storeDir(ROOT, NETWORK);
-const PROVER_PORT = Number(process.env.MIDNIGHT_PROVER_PORT ?? 6301);
 const SPONSOR_SEED_FILE = join(STATE_DIR, 'wallet.seed');
 const ARTIFACTS = join(ROOT, 'contracts', 'managed');
 const FEE_RECORD = join(STATE_DIR, 'sponsored-fees.jsonl');
@@ -53,7 +54,7 @@ const good = (s: string) => line(`      ${s}`);
 showNoTokenInTheConsole(console);
 stopEverythingOnExit();
 
-/* The database this launcher started, once it has: a refusal waits for it to stop before exiting. */
+/* The database this script started, once it has: a refusal waits for it to stop before exiting. */
 let database: LocalDatabase | null = null;
 
 /** Whether a page answers at an origin with a success status. No answer, or any other status, is no. */
@@ -61,15 +62,6 @@ async function answersAt(origin: string): Promise<boolean> {
   try {
     const r = await fetch(`${origin}/`, { signal: AbortSignal.timeout(2000) });
     await r.body?.cancel();
-    return r.ok;
-  } catch {
-    return false;
-  }
-}
-
-async function proofServerAnswers(port: number): Promise<boolean> {
-  try {
-    const r = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(4000) });
     return r.ok;
   } catch {
     return false;
@@ -92,6 +84,9 @@ async function main() {
 async function checkWhatThisMachineHas() {
   step(1, 5, 'Checking what this machine has, before any wallet is brought up');
 
+  /* Before any setting is read, so one written in `.env` is the one used. */
+  loadEnvFile();
+
   const devScript = String((JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).scripts ?? {}).dev ?? '');
   const posture = postureFrom(devScript);
   const refusal = refuseToServe({
@@ -101,19 +96,18 @@ async function checkWhatThisMachineHas() {
       fundedSeed: existsSync(SPONSOR_SEED_FILE),
       maintenanceAuthority: existsSync(join(STATE_DIR, 'maintenance-authority.json')),
       compiledContract: existsSync(join(ARTIFACTS, 'keys')),
-      proofServer: await proofServerAnswers(PROVER_PORT)
+      proofServer: await proofServerAnswers(settingsFrom().MIDNIGHT_PROVER_PORT)
     }
   });
   if (refusal) throw new Error(refusal);
-  loadEnvFile();
-  /* Started here, before the wallet sync that takes minutes; set after `.env` is read, so a database named there is not used. */
+  /* Started here, before the wallet sync that takes minutes; set after `.env` is read above, so a database named there is not used. */
   const local = await startTheLocalDatabase(localDatabaseDir(NETWORK), 'RUN-WEB', process.env, good);
   database = local;
   /* The library's own exit hook takes SIGINT and SIGTERM only; this one also stops it on SIGHUP and on process.exit. */
   stopOnExit(() => void local.stop());
   process.env.DATABASE_URL = local.url;
   /* Read before any wallet is brought up, so a missing ceiling stops this before the slow part. */
-  const ceiling = feeCeilingFrom(process.env);
+  const ceiling = feeCeilingFrom(settingsFrom()[FEE_CEILING_SETTING]);
   const chosen = applicationPageFrom(process.env);
   if ('refusal' in chosen) throw new Error(chosen.refusal);
   const plan = pageStartsFor(posture, chosen.page);
@@ -125,9 +119,9 @@ async function checkWhatThisMachineHas() {
   let parametersInPlace = true;
   if (chosen.page === 'web') {
     good('putting in place the files the page proves with (the first time, this downloads them)');
-    const places = vaultArtefactPlaces(ROOT, process.env);
+    const places = vaultArtefactPlaces(ROOT, settingsFrom().MIDNIGHT_PARAMS_DIR);
     const said = parametersBeforeServing(
-      await ensureProvingParameters({ places, sources: parameterSources(process.env) }),
+      await ensureProvingParameters({ places, sources: parameterSources(settingsFrom().MIDNIGHT_PARAM_SOURCE) }),
       places.params
     );
     parametersInPlace = said.inPlace;
@@ -140,26 +134,19 @@ async function checkWhatThisMachineHas() {
 async function bringUpThePayer() {
   step(2, 5, 'Bringing up the wallet that pays (this is the slow part: a sync, then DUST)');
 
-  const logger = {
-    info: () => undefined,
-    warn: () => undefined,
-    error: () => undefined,
-    debug: () => undefined,
-    trace: () => undefined,
-    fatal: () => undefined,
-    silent: () => undefined,
-    level: 'silent',
-    child() {
-      return this;
-    }
-  };
-  const { env, how } = testEnvironmentFor(NETWORK, logger);
+  const { env, how } = testEnvironmentFor(NETWORK, QUIET_LOGGER);
   good(how);
-  const cfg = await startEnvironment(env, new StaticProofServerContainer(PROVER_PORT), (s) => good(s));
+  const cfg = await startEnvironment(env, new StaticProofServerContainer(settingsFrom().MIDNIGHT_PROVER_PORT), (s) =>
+    good(s)
+  );
 
   const payerSeed = readFileSync(SPONSOR_SEED_FILE, 'utf8').trim();
   const bringUpPayer = (): Promise<LiveWallet> =>
-    bringUpWallet(logger, cfg, payerSeed, NETWORK, ROOT, { withDust: true, requireDust: true, onNote: (m) => good(m) });
+    bringUpWallet(QUIET_LOGGER, cfg, payerSeed, NETWORK, ROOT, {
+      withDust: true,
+      requireDust: true,
+      onNote: (m) => good(m)
+    });
   const payerLive = await bringUpPayer();
   const payer = feePayerHeldFrom(payerLive, bringUpPayer, { seed: payerSeed, network: NETWORK, root: ROOT }, (note) =>
     good(note)

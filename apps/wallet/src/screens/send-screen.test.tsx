@@ -3,9 +3,9 @@ import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { Buffer as PolyfillBuffer } from 'buffer/';
 import type { Identity, Secret } from 'midnight-identity';
 import { addressFor, identityFromWords, newSecret, secretFromWords } from 'midnight-identity';
+import { NETWORK_IDS, networkRecord } from 'vaults-core/core/networks.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { NETWORK_IDS, networkRecord } from '../../../../src/core/networks.js';
 import { saveLastUsedWallet } from '../accounts/storage.js';
 import { dustAddressFor } from '../chain/dust.js';
 import type { SendDoors, SendFacts, SendPlan, SendState } from '../chain/send.js';

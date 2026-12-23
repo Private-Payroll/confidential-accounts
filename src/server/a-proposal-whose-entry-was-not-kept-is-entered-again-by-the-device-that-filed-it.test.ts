@@ -1,13 +1,13 @@
 /* A proposal whose entry was not kept is entered again by the device that filed it when it anchors, and by no other seat;
    one the service made up under a seat's key is never entered. */
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { signProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Hex } from '../core/crypto.js';
-import { signProposalFiling } from '../core/proposal-filing.js';
-import type { SealedProposal } from '../core/types.js';
-import { proposalEntry } from '../midnight/record-manifest.js';
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
 import {
   aCompanyOfTwoSeats,
   ADA,

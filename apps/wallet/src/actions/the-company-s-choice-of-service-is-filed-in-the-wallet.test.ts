@@ -1,10 +1,6 @@
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { intentShapeOf, routeOf } from 'midnight-identity/profile/request';
-import { describe, expect, it, vi } from 'vitest';
-
-import { CompanyKeyNotHeld } from '../../../../packages/web-shared/src/company-key-here.js';
-import type * as VaultPageDoors from '../../../../packages/web-shared/src/vault-page-doors.js';
-import type { Hex } from '../../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import {
   COMPANY_WRAP_ID,
   type CompanyService,
@@ -12,9 +8,13 @@ import {
   openedWithTheCompanyKey,
   OUR_SERVICE,
   sealCompanyService
-} from '../../../../src/midnight/company-service-record.js';
-import { companyRecordEntry } from '../../../../src/midnight/record-manifest.js';
-import { signCompanyFiling, verifiedCompanyFiler } from '../../../../src/midnight/sealed-record-wire.js';
+} from 'vaults-core/midnight/company-service-record.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { signCompanyFiling, verifiedCompanyFiler } from 'vaults-core/midnight/sealed-record-wire.js';
+import { CompanyKeyNotHeld } from 'vaults-web-shared/company-key-here.js';
+import type * as VaultPageDoors from 'vaults-web-shared/vault-page-doors.js';
+import { describe, expect, it, vi } from 'vitest';
+
 import { HELD, WORDS } from './a-company-reach.test-support.js';
 import {
   actDoors,
@@ -38,7 +38,7 @@ vi.mock('./leaving-read-in-the-wallet.js', async (real) => ({
   ...(await real<typeof LeavingRead>()),
   stopsFor: () => async () => null
 }));
-vi.mock('../../../../packages/web-shared/src/vault-page-doors.js', async (real) => {
+vi.mock('vaults-web-shared/vault-page-doors.js', async (real) => {
   const actual = await real<typeof VaultPageDoors>();
   return {
     ...actual,

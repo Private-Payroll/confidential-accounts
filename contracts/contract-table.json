@@ -1,0 +1,25 @@
+{
+  "account": {
+    "source": "src/ConfidentialAccount.compact",
+    "compiled": "managed",
+    "name": "ConfidentialAccount",
+    "builtFrom": ["account", "witnesses"],
+    "links": {}
+  },
+  "vault": {
+    "source": "src/Vault.compact",
+    "compiled": "managed-vault",
+    "name": "Vault",
+    "builtFrom": ["vault", "account", "witnesses"],
+    "links": {
+      "Acct": "account"
+    }
+  },
+  "registry": {
+    "source": "src/PrivateRegistry.compact",
+    "compiled": "managed-registry",
+    "name": "PrivateRegistry",
+    "builtFrom": ["registry"],
+    "links": {}
+  }
+}

@@ -1,15 +1,13 @@
 /* A device raising, approving and withdrawing over a service and a worker that write down what they were asked, in order. */
 
-import { type LedgerForm, ledgerTokenOf, NIGHT } from '../../../src/core/assets.js';
-import { type Hex } from '../../../src/core/crypto.js';
-import { paysCommitmentOf } from '../../../src/core/proposal-filing.js';
-import { emptyDirectory } from '../../../src/midnight/seat-directory.js';
-import { recordsHereServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
-import { holdersAdopting } from '../../../src/testing/account-holders-adopting.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../src/testing/assets.js';
-import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
-import { heldEntering } from '../../../src/testing/record-tree-double.js';
-import { opensAs } from '../../../src/testing/sealed-records.js';
+import { type LedgerForm, ledgerTokenOf, NIGHT } from 'vaults-core/core/assets.js';
+import { type Hex } from 'vaults-core/core/crypto.js';
+import { paysCommitmentOf } from 'vaults-core/core/proposal-filing.js';
+import { emptyDirectory } from 'vaults-core/midnight/seat-directory.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+
 import { type ChainNotesView, deviceVaultHoldings, type PoolNote } from './device-vault-holdings.js';
 import type { RoundOnChain } from './governed-call-builder.js';
 import { type GovernedCallService, type RoundOnThePage } from './governed-call-on-device.js';
@@ -22,6 +20,9 @@ import {
   type RaiseOrderOnTheWire,
   type RetryOrderOnTheWire
 } from './payroll-run-on-device.js';
+import { recordsHereServing } from './testing/a-device-reads-only-what-a-test-serves.js';
+import { heldEntering } from './testing/record-tree-double.js';
+import { opensAs } from './testing/sealed-records.js';
 import { paymentsFitNotes } from './vault-builder.js';
 import type { DirectoryHere } from './vault-page-doors.js';
 

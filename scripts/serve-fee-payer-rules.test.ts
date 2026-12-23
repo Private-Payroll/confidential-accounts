@@ -1,18 +1,12 @@
-/**
- * **THE FEE PAYER'S PROCESS REFUSES TO START ON ANYTHING IT CAN KNOW BEFORE A
- * WALLET IS BROUGHT UP, AND IT NAMES ALL OF IT AT ONCE.**
- */
-import { describe, it, expect } from 'vitest';
+/** The fee payer's process refuses to start on anything it can know before a wallet is brought up, and names all of it at once. */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  feePayerSetupFrom,
-  FEE_PAYER_PORT_SETTING,
-  FEE_PAYER_SEED_SETTING,
-  FEE_PAYER_HOST
-} from './serve-fee-payer-rules.js';
-import { FEE_CEILING_SETTING } from '../src/midnight/fee-ceiling.js';
-import { FEE_PAYER_SECRET_SETTING } from '../src/fee-payer/client.js';
+
+import { FEE_CEILING_SETTING } from 'vaults-core/midnight/fee-ceiling.js';
+import { describe, expect, it } from 'vitest';
+
+import { FEE_PAYER_PORT_SETTING, FEE_PAYER_SECRET_SETTING, FEE_PAYER_SEED_SETTING } from '../src/settings.js';
+import { FEE_PAYER_HOST, feePayerSetupFrom } from './serve-fee-payer-rules.js';
 
 const ROOT = '/deployment';
 const good = {
@@ -22,6 +16,12 @@ const good = {
   [FEE_CEILING_SETTING]: '20000'
 };
 const everywhere = () => true;
+
+/** Every refusal of a setup, one to a line; a setup that starts fails the case. */
+const refusalsOf = (setup: ReturnType<typeof feePayerSetupFrom>): string => {
+  if (!('refusals' in setup)) throw new Error('the fee payer started');
+  return setup.refusals.join('\n');
+};
 
 describe('what the fee payer needs before it brings a wallet up', () => {
   /* RED WHEN: any setting is dropped from the setup. */
@@ -37,14 +37,14 @@ describe('what the fee payer needs before it brings a wallet up', () => {
   /* RED WHEN: the named seed file is not the one used, so the wallet that pays cannot be swapped. */
   it('pays from the seed its settings name', () => {
     const s = feePayerSetupFrom({ ...good, [FEE_PAYER_SEED_SETTING]: '/elsewhere/payer.seed' }, ROOT, everywhere);
-    expect((s as { seedFile: string }).seedFile).toBe('/elsewhere/payer.seed');
+    expect(s).toMatchObject({ seedFile: '/elsewhere/payer.seed' });
   });
 
   /* RED WHEN: a named seed file that is not there is accepted. */
   it('refuses a seed file that is not there', () => {
     const s = feePayerSetupFrom(good, ROOT, () => false);
     expect('refusals' in s, 'a fee payer started without its seed').toBe(true);
-    expect((s as { refusals: string[] }).refusals.join()).toMatch(/no seed for the wallet that pays/);
+    expect(refusalsOf(s)).toMatch(/no seed for the wallet that pays/);
   });
 
   /*
@@ -55,18 +55,17 @@ describe('what the fee payer needs before it brings a wallet up', () => {
     const { [FEE_PAYER_SEED_SETTING]: _unset, ...rest } = good;
     const s = feePayerSetupFrom(rest, ROOT, everywhere);
     expect('refusals' in s, 'a fee payer started with a seed nobody named').toBe(true);
-    expect((s as { refusals: string[] }).refusals.join()).toMatch(new RegExp(`${FEE_PAYER_SEED_SETTING} is not set`));
-    expect(join(ROOT, '.midnight', 'wallet.seed')).not.toBe((s as any).seedFile);
+    expect(refusalsOf(s)).toMatch(new RegExp(`${FEE_PAYER_SEED_SETTING} is not set`));
   });
 
   /* RED WHEN: the refusals stop at the first, or any one of the four checks is removed. */
   it('names everything missing in one go', () => {
-    const s = feePayerSetupFrom({}, ROOT, () => false) as { refusals: string[] };
-    expect(s.refusals).toHaveLength(4);
-    expect(s.refusals.join('\n')).toContain(FEE_PAYER_PORT_SETTING);
-    expect(s.refusals.join('\n')).toContain(FEE_PAYER_SECRET_SETTING);
-    expect(s.refusals.join('\n')).toContain(FEE_PAYER_SEED_SETTING);
-    expect(s.refusals.join('\n')).toContain(FEE_CEILING_SETTING);
+    const s = feePayerSetupFrom({}, ROOT, () => false);
+    expect(refusalsOf(s).split('\n')).toHaveLength(4);
+    expect(refusalsOf(s)).toContain(FEE_PAYER_PORT_SETTING);
+    expect(refusalsOf(s)).toContain(FEE_PAYER_SECRET_SETTING);
+    expect(refusalsOf(s)).toContain(FEE_PAYER_SEED_SETTING);
+    expect(refusalsOf(s)).toContain(FEE_CEILING_SETTING);
   });
 
   /* RED WHEN: the port or secret checks are loosened. */
@@ -77,7 +76,7 @@ describe('what the fee payer needs before it brings a wallet up', () => {
     }
     const s = feePayerSetupFrom({ ...good, [FEE_PAYER_SECRET_SETTING]: 'x'.repeat(31) }, ROOT, everywhere);
     expect('refusals' in s, 'a 31-character secret was accepted').toBe(true);
-    expect((s as { refusals: string[] }).refusals.join()).toMatch(/too short/);
+    expect(refusalsOf(s)).toMatch(/too short/);
   });
 
   /* RED WHEN: the refusal prints the secret it refused. */
@@ -85,7 +84,7 @@ describe('what the fee payer needs before it brings a wallet up', () => {
     const secret = 'short-but-secret';
     const s = feePayerSetupFrom({ ...good, [FEE_PAYER_SECRET_SETTING]: secret }, ROOT, everywhere);
     expect('refusals' in s, 'a short secret was accepted').toBe(true);
-    expect((s as { refusals: string[] }).refusals.join()).not.toContain(secret);
+    expect(refusalsOf(s)).not.toContain(secret);
   });
 });
 

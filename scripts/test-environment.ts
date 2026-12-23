@@ -1,37 +1,67 @@
-/**
- * The testkit environment for a network, built from the network's one record.
- *
- * testkit-js ships classes of its own for some networks, each with hosts
- * written into the package and no project token, and none for others.
- * `EnvVarRemoteTestEnvironment` reads its endpoints from `MN_TEST_*` variables,
- * so every network goes through it, filled from the record by
- * `exportTestkitEnv`: one table of endpoints in the project, with a network's
- * project token joined where its record asks for one, and the same endpoints
- * for the wallets a door brings up and the readers beside them.
- *
- * Every script that brings up a wallet goes through here, so anything they all
- * do lives in one module.
- */
+/** The testkit environment of a network, reached at the endpoints of the network's one record, for every script with a wallet. */
 import { EnvVarRemoteTestEnvironment } from '@midnightntwrk/testkit-js';
+import { endpointsOf, shownAddress, websocketNodeOf } from 'vaults-core/core/networks.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
 
-import { shownAddress } from '../src/core/networks.js';
-import { type NetworkName, exportTestkitEnv } from '../src/midnight/network.js';
+import { settingOrProjectToken } from '../src/network-setting.js';
+
+/** Sets the variables `EnvVarRemoteTestEnvironment` reads: testkit's own classes carry their own hosts and no token. */
+function exportTestkitEnv(name: string): Record<string, string> {
+  const e = endpointsOf(name, settingOrProjectToken());
+  const vars: Record<string, string> = {
+    MN_TEST_NETWORK_ID: name,
+    MN_TEST_WALLET_NETWORK_ID: name,
+    MN_TEST_INDEXER: e.indexer,
+    MN_TEST_INDEXER_WS: e.indexerWs,
+    MN_TEST_NODE: e.node,
+    MN_TEST_NODE_WS: websocketNodeOf(e)
+  };
+  if (e.faucet !== null) vars.MN_TEST_FAUCET = e.faucet;
+  for (const [k, v] of Object.entries(vars)) process.env[k] = v;
+  return vars;
+}
+
+/** A logger that says nothing, for a script that prints its own lines. */
+export const QUIET_LOGGER = {
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+  debug: () => undefined,
+  trace: () => undefined,
+  fatal: () => undefined,
+  silent: () => undefined,
+  level: 'silent',
+  child() {
+    return this;
+  }
+};
+
+/** Whether a proof server answers on this machine's `port`; nothing is proved. */
+export async function proofServerAnswers(port: number): Promise<boolean> {
+  try {
+    return (await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(4000) })).ok;
+  } catch {
+    return false; // no answer is what this asks about
+  }
+}
+
+type Logger = ConstructorParameters<typeof EnvVarRemoteTestEnvironment>[0];
+
+/* The scripts hand in quiet loggers holding only what the testkit calls, not all of its logger's type. */
+const isLogger = (logger: object): logger is Logger => 'info' in logger && 'warn' in logger && 'error' in logger;
 
 export type EnvironmentChoice = {
-  env: any;
+  env: EnvVarRemoteTestEnvironment;
   /** Which endpoints it was built with, for the log, each without its query so no project token is printed. */
   how: string;
 };
 
-/**
- * Builds a testkit environment for `network` from its record, and says which
- * endpoints it reaches: a run that names them costs one line and saves the
- * confusion of a transaction quietly going to the wrong chain.
- */
-export function testEnvironmentFor(network: NetworkName, logger: unknown): EnvironmentChoice {
+/** The testkit environment of `network`, and which endpoints it reaches, so a run says which chain it talks to. */
+export function testEnvironmentFor(network: NetworkName, logger: object): EnvironmentChoice {
+  if (!isLogger(logger)) throw new Error('a test environment is built with a logger, and this is not one.');
   const vars = exportTestkitEnv(network);
   return {
-    env: new (EnvVarRemoteTestEnvironment as any)(logger),
+    env: new EnvVarRemoteTestEnvironment(logger),
     how:
       `"${network}", reached at the endpoints its record names:\n` +
       `      node    ${shownAddress(vars.MN_TEST_NODE!)}\n` +
@@ -40,13 +70,11 @@ export function testEnvironmentFor(network: NetworkName, logger: unknown): Envir
   };
 }
 
-/**
- * What a failed health check says, with the endpoint it asked named by its host
- * and path only, so a project token in the query never reaches a door's output.
- */
-export function healthCheckFailure(e: any): string {
-  const message = String(e?.message ?? e).split('\n')[0];
-  const url = e?.config?.url;
+/** What a failed health check says, naming the endpoint it asked without its query, where a project token travels. */
+export function healthCheckFailure(e: unknown): string {
+  const message = (e instanceof Error ? e.message : String(e)).split('\n')[0]!;
+  const config: unknown = e instanceof Error && 'config' in e ? e.config : undefined;
+  const url = typeof config === 'object' && config !== null && 'url' in config ? config.url : undefined;
   if (typeof url !== 'string') return message;
   let where = url.split('?')[0]!;
   try {
@@ -58,38 +86,32 @@ export function healthCheckFailure(e: any): string {
   return `${message}, from ${where}`;
 }
 
-/**
- * Whether a failed health check is worth asking again: a timeout, a dropped
- * connection, or a gateway answering that it is busy or that what is behind it
- * did not answer (502, 503, 504). Anything else is the network saying no.
- */
-export const looksTransient = (why: string): boolean =>
-  /timeout|ECONNABORTED|ECONNRESET|ETIMEDOUT|socket hang up|status code 50[234]/i.test(why);
+/** The codes a request carries when it was dropped or not answered in time, by Node and by the client testkit uses. */
+const DROPPED: ReadonlySet<unknown> = new Set(['ECONNABORTED', 'ECONNRESET', 'ETIMEDOUT']);
+const BUSY: ReadonlySet<unknown> = new Set([502, 503, 504]);
 
-/**
- * Starts a testkit environment, RETRYING THE HEALTH CHECK.
- *
- * `env.start()` pings the node, the indexer, the proof server and the faucet
- * with a one-second timeout written into testkit-js, which the caller cannot
- * change. Against public endpoints one second is marginal, so a slow moment
- * anywhere would end the run before it starts, saying nothing about which
- * endpoint was slow. The check is a liveness probe with no side effects, so
- * running it again is safe and a transient blip is what a retry is for; a
- * network that really is down still fails after the last attempt. Every script
- * that brings up a wallet starts its environment here, so none goes without it.
- */
-export async function startEnvironment(
-  env: any,
-  container: unknown,
+/** Whether a failed health check is worth asking again: it was dropped, timed out, or a gateway answered that it is busy. */
+export const looksTransient = (failure: unknown): boolean => {
+  if (typeof failure !== 'object' || failure === null) return false;
+  if ('code' in failure && DROPPED.has(failure.code)) return true;
+  const response = 'response' in failure ? failure.response : undefined;
+  return typeof response === 'object' && response !== null && 'status' in response && BUSY.has(response.status);
+};
+
+/** Starts a testkit environment, asking its health check again on a passing failure: its one second timeout is written into
+ * testkit-js, and a public endpoint can be slower. */
+export async function startEnvironment<Container, Started>(
+  env: { start(container: Container): Promise<Started> },
+  container: Container,
   note: (s: string) => void,
   attempts = 4
-): Promise<any> {
+): Promise<Started> {
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       return await env.start(container);
-    } catch (e: any) {
+    } catch (e) {
       const why = healthCheckFailure(e);
-      if (attempt === attempts || !looksTransient(why)) throw new Error(why, { cause: e });
+      if (attempt === attempts || !looksTransient(e)) throw new Error(why, { cause: e });
       note(`  the environment health check failed (${why}) — attempt ${attempt} of ${attempts}, retrying`);
       note('  its timeout is one second and is written into the testkit, so it cannot be raised here');
       await new Promise((r) => setTimeout(r, 3000 * attempt));

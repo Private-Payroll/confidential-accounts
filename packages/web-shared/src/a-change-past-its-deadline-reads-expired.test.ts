@@ -1,12 +1,12 @@
 /** A change to the company still held on the chain past its deadline reads as expired; a run never does. */
 import { ContractState } from '@midnight-ntwrk/compact-runtime';
+import { ProposalKind, pureCircuits } from 'vaults-contracts/account';
+import { CLOCK_AHEAD_SECONDS } from 'vaults-core/core/proposal-filing.js';
+import { roundsOnChainIn } from 'vaults-core/midnight/account-rounds-read.js';
+import { aProposalRecord } from 'vaults-core/testing/a-proposal-record.js';
 import { describe, expect, it } from 'vitest';
 
-import { ProposalKind, pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { CLOCK_AHEAD_SECONDS } from '../../../src/core/proposal-filing.js';
-import { aProposalRecord } from '../../../src/testing/a-proposal-record.js';
-import { anAccountLedger } from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
-import { roundsOnChainIn } from './account-rounds-read.js';
+import { anAccountLedger } from './testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 
 const ID = 'a1'.repeat(32);
 const DEADLINE = 1_900_000_000n;

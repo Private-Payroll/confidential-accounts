@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel, type AccountAddress } from 'midnight-identity/profile/company-label';
 import { companyFingerprint } from 'midnight-identity/profile/fingerprint';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import { seatAt } from '../keyring/seat-at.js';
 import { ABSENT_IN_A_ROW, authorityPassedOver, registryEntriesFound } from './private-registry-on-chain.js';
 import {

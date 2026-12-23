@@ -1,19 +1,19 @@
 // An approved leg is paid by one loop over the plan's steps, by kind: what the device makes, the charge, the raiser's
 // check and the step functions are module stand-ins that record what they were handed; the pool is real.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { newWrappingKeypair } from '../../../src/core/crypto.js';
-import type * as paymentPlanModule from '../../../src/midnight/payment-plan.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import { newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import type * as paymentPlanModule from 'vaults-core/midnight/payment-plan.js';
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire
-} from '../../../src/midnight/private-payment-wire.js';
-import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import type { Note } from '../../../src/midnight/vault-notes.js';
-import { MemorySealedPoolStore, SealedNotePool } from '../../../src/midnight/vault-pool.js';
-import { bodyField, bodyList } from '../../../src/testing/answer-body.js';
-import { vaultDetails } from '../../../src/testing/vault-details.js';
+} from 'vaults-core/midnight/private-payment-wire.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { Note } from 'vaults-core/midnight/vault-notes.js';
+import { MemorySealedPoolStore, SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
+import { bodyField, bodyList } from 'vaults-core/testing/answer-body.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { recordsServing } from './a-company-after-a-key-change.test-support.js';
 import { messageOf } from './company-view.test-support.js';
 import type { LegDoors, LegHere, LegPaid, LegStepSent } from './leg-paid-here.js';
@@ -148,7 +148,7 @@ vi.mock('./seats-leaving-here.js', () => ({
 /* The run planner, the real one; a test may hand the plan it answers, and every input it was asked with is kept. */
 let planned: Parameters<typeof paymentPlanModule.planRun>[0][] = [];
 let planAnswer: unknown = null;
-vi.mock('../../../src/midnight/payment-plan.js', async (real) => {
+vi.mock('vaults-core/midnight/payment-plan.js', async (real) => {
   const actual = await real<typeof paymentPlanModule>();
   return {
     ...actual,

@@ -5,38 +5,24 @@ import {
   sampleContractAddress
 } from '@midnight-ntwrk/compact-runtime';
 import * as ocrt from '@midnightntwrk/onchain-runtime-v4';
-import { describe, expect, it } from 'vitest';
-
-import {
-  Contract as Account,
-  pureCircuits as accountPure,
-  VaultChange
-} from '../../../../contracts/managed/contract/index.js';
-import {
-  Contract as Vault,
-  pureCircuits as vaultPure,
-  type Witnesses
-} from '../../../../contracts/managed-vault/contract/index.js';
-import { type AccountPrivateState, witnesses as accountWitnesses } from '../../../../contracts/src/witnesses.js';
-import { aDepositInto } from '../../../../contracts/test/a-vault-spending-one-note.js';
-import { provingKeysHere } from '../../../../contracts/test/keys-on-disk.js';
-import {
-  AccountSimulator,
-  change,
-  payoutTreeOf,
-  privateStateFor,
-  vaultRunOf
-} from '../../../../contracts/test/simulator.js';
-import { startTheVault, TEST_VAULT_SECRET } from '../../../../contracts/test/start-a-vault.js';
-import type { ArgumentsOf } from '../../../../packages/web-shared/src/vault-builder.js';
-import { fromHex, toHex } from '../../../../src/core/crypto.js';
+import { Contract as Account, pureCircuits as accountPure, VaultChange } from 'vaults-contracts/account';
+import { aDepositInto } from 'vaults-contracts/test/a-vault-spending-one-note';
+import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import { AccountSimulator, change, payoutTreeOf, privateStateFor, vaultRunOf } from 'vaults-contracts/test/simulator';
+import { startTheVault, TEST_VAULT_SECRET } from 'vaults-contracts/test/start-a-vault';
+import { Contract as Vault, pureCircuits as vaultPure, type Witnesses } from 'vaults-contracts/vault';
+import { type AccountPrivateState, witnesses as accountWitnesses } from 'vaults-contracts/witnesses';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
 import {
   ACCOUNT_CIRCUITS_A_VAULT_CALLS,
   ACCOUNT_CIRCUITS_EVERY_VAULT_CIRCUIT_CALLS,
   type VaultCircuit
-} from '../../../../src/midnight/vault-contract.js';
-import { noFurtherNote, notePlaces } from '../../../../src/midnight/vault-step-notes.js';
-import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
+} from 'vaults-core/midnight/vault-contract.js';
+import { noFurtherNote, notePlaces } from 'vaults-core/midnight/vault-step-notes.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import type { ArgumentsOf } from 'vaults-web-shared/vault-builder.js';
+import { describe, expect, it } from 'vitest';
+
 import {
   ACCOUNT_CIRCUITS_EACH_VAULT_CIRCUIT_CALLS,
   ACCOUNT_CIRCUITS_THE_WALLET_HOLDS_KEYS_FOR,

@@ -1,4 +1,4 @@
-import { HEX64 as HEX64_KEY } from '../../../src/core/crypto.js';
+import { HEX64 as HEX64_KEY } from 'vaults-core/core/crypto.js';
 
 /** A committee key as the wallet gave it, or null when it is not one. */
 export const schnorrKeyOf = (k: { tag: string; value: string } | null): { tag: 'schnorr'; value: string } | null => {

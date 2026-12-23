@@ -2,12 +2,12 @@
  * The company's records anchored from this device: every filing not yet anchored, in one header of the record tree that
  * moves the head the chain holds in one call, checked from the account's own history at the person's own indexer.
  */
-import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { FOUNDING_KEY_EPOCH, foundingStateRefusal, stateRecordId } from '../../../src/core/founding-state.js';
-import { proposalFilingRefusal } from '../../../src/core/proposal-filing.js';
-import { foundingRosterRefusal, ROSTER_ID } from '../../../src/core/roster-record.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { FOUNDING_KEY_EPOCH, foundingStateRefusal, stateRecordId } from 'vaults-core/core/founding-state.js';
+import { proposalFilingRefusal } from 'vaults-core/core/proposal-filing.js';
+import { foundingRosterRefusal, ROSTER_ID } from 'vaults-core/core/roster-record.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
   type BatchHolders,
   companyRecordEntry,
@@ -20,7 +20,7 @@ import {
   recordKeyOf,
   signManifestEntry,
   supersededSaid
-} from '../../../src/midnight/record-manifest.js';
+} from 'vaults-core/midnight/record-manifest.js';
 import {
   type CheckedHead,
   checkForward,
@@ -37,10 +37,11 @@ import {
   type TreeHeader,
   treeKeyOf,
   type TreeLeaf
-} from '../../../src/midnight/record-tree.js';
-import { DIRECTORY, newestAnchored } from '../../../src/midnight/records-held.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import type { DirectoryFiling } from '../../../src/midnight/seat-directory.js';
+} from 'vaults-core/midnight/record-tree.js';
+import { DIRECTORY, newestAnchored } from 'vaults-core/midnight/records-held.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
+
 import { chainAfterARace, chainNowOf, freshViewAfter, heldHere, throughTheView } from './anchored-through-the-view.js';
 import type { BoundariesAtTheRaise } from './boundary-at-the-raise.js';
 import type { ViewHeld } from './company-view.js';

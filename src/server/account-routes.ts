@@ -1,20 +1,20 @@
 import type express from 'express';
 import { readCompanyLabel } from 'midnight-identity/profile/company-label';
+import { HEX64 } from 'vaults-core/core/crypto.js';
+import { saysNothingWasSent } from 'vaults-core/core/jobs.js';
+import type { Ledger } from 'vaults-core/core/ledger.js';
+import { decideList, type ListVerdict, type Marked, type WiringName } from 'vaults-core/core/provenance.js';
+import { isRole, type Role } from 'vaults-core/core/roles.js';
+import { messageOf, nameOf } from 'vaults-core/core/what-was-thrown.js';
+import { feeAnswerCodeOf } from 'vaults-core/midnight/sponsor.js';
 import { z } from 'zod';
 
-import { type AccountService, CompanyLabelTaken, NotACompanyLabel } from '../core/account.js';
+import { type AccountService, CompanyLabelTaken, NotACompanyLabel } from '../core/account-service.js';
 import { companyForSession, NoCompanyAddress } from '../core/company-address.js';
-import { HEX64 } from '../core/crypto.js';
 import type { IdentityService } from '../core/identity.js';
-import { saysNothingWasSent } from '../core/jobs.js';
-import type { Ledger } from '../core/ledger.js';
-import { decideList, type ListVerdict, type Marked, type WiringName } from '../core/provenance.js';
-import { isRole, type Role } from '../core/roles.js';
-import { messageOf, nameOf } from '../core/what-was-thrown.js';
 import type { PostgresStore } from '../db/postgres-store.js';
 import { companyAccessIn, type CompanyWriteScopeOf } from '../db/scopes.js';
 import type { PostgresCompanyRecords } from '../db/vault-records.js';
-import { feeAnswerCodeOf } from '../midnight/sponsor.js';
 import { personSignedInOf, signedInOf, userSignedInOf } from './authed.js';
 import { aCompanyCreatedOnTheLedger } from './company-made-on-the-device.js';
 import { withoutReaders } from './readers-route.js';

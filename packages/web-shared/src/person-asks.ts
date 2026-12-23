@@ -1,6 +1,6 @@
 /* What the person signed in asks of the service for themself; kept apart from `records-source.ts` so a page that only
  * signs a person in does not load the records' own code. */
-import { accountPath } from '../../../src/midnight/account-paths.js';
+import { accountPath } from 'vaults-core/midnight/account-paths.js';
 
 /** The path that answers who is signed in now. */
 export const WHO_IS_SIGNED_IN = '/api/me';

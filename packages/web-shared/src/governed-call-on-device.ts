@@ -1,12 +1,13 @@
 /* What this device and the company's service say to each other about a proposal, and where a sent one stands: the
  * service writes it down and sends it, the device proves it, and an answer about another proposal is refused. */
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { type DEVICE_RAISE_VERSION } from '../../../src/core/device-raise.js';
-import type { SignedProposalFiling } from '../../../src/core/proposal-filing.js';
-import type { SignedRunFiling } from '../../../src/core/run-filing.js';
-import type { SealedAccount, SealedProposal } from '../../../src/core/types.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { type DEVICE_RAISE_VERSION } from 'vaults-core/core/device-raise.js';
+import type { SignedProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import type { SignedRunFiling } from 'vaults-core/core/run-filing.js';
+import type { SealedAccount, SealedProposal } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+
 import type { GovernedCallOrder, OpenedRound, SignerMaterial } from './governed-call-builder.js';
 import { type HandOver, NotHandedOver, saysNothingWasSent, serviceNotReached } from './hand-over.js';
 import { NotOpenedOnThisDevice, openTheRoundHere } from './round-opened-here.js';
@@ -117,7 +118,7 @@ export interface GovernedCallDoors {
   readonly handOver?: HandOver;
 }
 
-export { HEX64 } from '../../../src/core/crypto.js';
+export { HEX64 } from 'vaults-core/core/crypto.js';
 
 /** `order` built and proved on this device against the account as the chain holds it now, the page told each stage. */
 export async function builtOnTheChainNow(

@@ -1,17 +1,13 @@
 /** How far a vault's start has got, read off its two ledgers stood in by maps, and the start made the same way each time,
  * with the contracts' own functions. */
 import { sha256 } from '@noble/hashes/sha2.js';
-import { describe, expect, it } from 'vitest';
-
-import { type Proposal, ProposalKind, pureCircuits as P } from '../../contracts/managed/contract/index.js';
-import { pureCircuits as V } from '../../contracts/managed-vault/contract/index.js';
-import { fromHex, toHex } from '../core/crypto.js';
-import { aProposalRecord } from '../testing/a-proposal-record.js';
-import { anAccountLedger } from '../testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
-import { cellsOf, ChainCellsRefused, SEALING_KEY_BYTES, sealingKeyPairOf } from './on-chain-seal.js';
-import { openSecretCopy } from './on-chain-seal-opened.js';
-import { copiesTreeOf, MOST_COPIES, pathEntriesOf } from './sealed-copies-tree.js';
-import { secretRunWindowFrom } from './secret-run-window.js';
+import { type Proposal, ProposalKind, pureCircuits as P } from 'vaults-contracts/account';
+import { pureCircuits as V } from 'vaults-contracts/vault';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { cellsOf, ChainCellsRefused, SEALING_KEY_BYTES, sealingKeyPairOf } from 'vaults-core/midnight/on-chain-seal.js';
+import { openSecretCopy } from 'vaults-core/midnight/on-chain-seal-opened.js';
+import { copiesTreeOf, MOST_COPIES, pathEntriesOf } from 'vaults-core/midnight/sealed-copies-tree.js';
+import { secretRunWindowFrom } from 'vaults-core/midnight/secret-run-window.js';
 import {
   type AccountLedgerForAStart,
   adoptionRoundOf,
@@ -22,7 +18,10 @@ import {
   secretRunProposalOf,
   startStandingOf,
   type VaultLedgerForAStart
-} from './vault-start.js';
+} from 'vaults-core/midnight/vault-start.js';
+import { aProposalRecord } from 'vaults-core/testing/a-proposal-record.js';
+import { anAccountLedger } from 'vaults-web-shared/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+import { describe, expect, it } from 'vitest';
 
 const circuits = { vault: V, account: P };
 const VAULT = 'ab'.repeat(32);

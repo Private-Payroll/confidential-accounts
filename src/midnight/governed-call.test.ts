@@ -1,16 +1,15 @@
 /** The rule that a governed call is not built without its private state, asked by the rule, the call interface and the find. */
 import { createVerifierKey } from '@midnightntwrk/midnight-js-types';
-import { describe, expect, it, vi } from 'vitest';
-
-import { accountProvidersAnswering } from '../testing/account-providers-a-test-hands.js';
-import { served, testAddress } from '../testing/served-state.js';
-import { compiledAccountContract } from './compiled-account.js';
+import { compiledAccountContract } from 'vaults-core/midnight/compiled-account.js';
 import {
   aCallInterfaceThatRefuses,
   CIRCUITS_THAT_READ_NO_WITNESS,
   refuseACallWithoutItsPrivateState,
   whyThisCallCannotBeBuilt
-} from './governed-call.js';
+} from 'vaults-core/midnight/governed-call.js';
+import { accountProvidersAnswering } from 'vaults-core/testing/account-providers-a-test-hands.js';
+import { served, testAddress } from 'vaults-core/testing/served-state.js';
+import { describe, expect, it, vi } from 'vitest';
 
 /** A circuit that opens with a signer check, and one the contract leaves open. */
 const READS_A_WITNESS = 'propose';
@@ -208,7 +207,7 @@ describe('the find requires the answer and hands back an interface that refuses'
         return { [READS_A_WITNESS]: async () => 'TX', [READS_NONE]: async () => 'TX' };
       }
     }));
-    const { findDeployedPartialContract } = await import('./partial-contract.js');
+    const { findDeployedPartialContract } = await import('vaults-core/midnight/partial-contract.js');
     const providers = accountProvidersAnswering({
       publicDataProvider: { queryContractState: async () => served({ operation: () => undefined }) },
       zkConfigProvider: { getVerifierKeys: async (ids) => ids.map((id) => [id, createVerifierKey(new Uint8Array())]) }

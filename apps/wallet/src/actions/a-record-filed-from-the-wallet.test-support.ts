@@ -1,20 +1,20 @@
 /* A company a wallet test files one record of: its seats, a service that keeps what is filed, and the reach over both. */
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { ActIntent } from 'midnight-identity/profile/request';
-
-import { CompanyKeyBeingChanged } from '../../../../packages/web-shared/src/company-key-here.js';
-import { type Hex, newSigningKeypair, unwrapKey } from '../../../../src/core/crypto.js';
-import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
-import { openedWithTheCompanyKey } from '../../../../src/midnight/company-service-record.js';
-import type { HeldVersion } from '../../../../src/midnight/records-held.js';
+import { type Hex, newSigningKeypair, unwrapKey } from 'vaults-core/core/crypto.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { openedWithTheCompanyKey } from 'vaults-core/midnight/company-service-record.js';
+import type { HeldVersion } from 'vaults-core/midnight/records-held.js';
 import {
   type CompanyRecordKind,
   fromCompanyWire,
   type SealedCompanyRecord,
   toCompanyWire
-} from '../../../../src/midnight/sealed-record-wire.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { CompanyKeyBeingChanged } from 'vaults-web-shared/company-key-here.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+
 import {
   aChainServing,
   aCompanyKeyHere,

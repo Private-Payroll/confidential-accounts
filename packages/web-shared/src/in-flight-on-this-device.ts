@@ -4,8 +4,7 @@ import { gcm } from '@noble/ciphers/aes.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-
-import { fromHex, type Hex, randomBytes, toHex, utf8 } from '../../../src/core/crypto.js';
+import { fromHex, type Hex, randomBytes, toHex, utf8 } from 'vaults-core/core/crypto.js';
 
 /** The signer this device keeps records for: their seat, and the secret only they open with. */
 export interface InFlightOpener {

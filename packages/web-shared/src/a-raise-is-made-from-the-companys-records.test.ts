@@ -3,10 +3,7 @@
  * order), compared against fixed values the payroll service held for the same proposals, kept beside this file.
  */
 
-import { describe, expect, it, vi } from 'vitest';
-import { z } from 'zod';
-
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
+import { pureCircuits } from 'vaults-contracts/account';
 import {
   canonical,
   type Hex,
@@ -17,19 +14,19 @@ import {
   type Sealed,
   toHex,
   unseal
-} from '../../../src/core/crypto.js';
-import { paymentChecked, paymentsOnTheWire } from '../../../src/core/device-raise.js';
-import { openStateRecord, signedFoundingState } from '../../../src/core/founding-state.js';
-import { paysCommitmentOf } from '../../../src/core/proposal-filing.js';
-import { legFieldsOf, openSealedRun, proposalListOf, runLegOf } from '../../../src/core/run-legs.js';
-import { openRecord, sealRecord } from '../../../src/core/sealed-records.js';
-import type { SealedProposal, SealedRun } from '../../../src/core/types.js';
-import { aCompanyAsWritten, aFixtureRead, aPaymentAsWritten } from '../../../src/testing/a-company-as-written.js';
-import { aOneSeatDirectory, ONE_SEAT, ONE_SEATS_COMMITTEE } from '../../../src/testing/a-companys-records-read-here.js';
-import { OTHER_TEST_TOKEN, registryWithTestPrivateForms, TEST_TOKEN } from '../../../src/testing/assets.js';
-import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
-import { everyRunAndProposalEntered, roundsOnATestChain } from '../../../src/testing/record-tree-double.js';
-import { runsFiledBy } from '../../../src/testing/runs-a-seat-filed.js';
+} from 'vaults-core/core/crypto.js';
+import { paymentChecked, paymentsOnTheWire } from 'vaults-core/core/device-raise.js';
+import { openStateRecord, signedFoundingState } from 'vaults-core/core/founding-state.js';
+import { paysCommitmentOf } from 'vaults-core/core/proposal-filing.js';
+import { legFieldsOf, openSealedRun, proposalListOf, runLegOf } from 'vaults-core/core/run-legs.js';
+import { openRecord, sealRecord } from 'vaults-core/core/sealed-records.js';
+import type { SealedProposal, SealedRun } from 'vaults-core/core/types.js';
+import { aCompanyAsWritten, aFixtureRead, aPaymentAsWritten } from 'vaults-core/testing/a-company-as-written.js';
+import { OTHER_TEST_TOKEN, registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { runsFiledBy } from 'vaults-core/testing/runs-a-seat-filed.js';
+import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+
 import type { RoundOnChain } from './governed-call-builder.js';
 import {
   carryOrderHere,
@@ -41,6 +38,9 @@ import {
   retryPaymentsHere
 } from './material-made-here.js';
 import type { CompanyRecordsHere } from './run-rebuilt-here.js';
+import { aOneSeatDirectory, ONE_SEAT, ONE_SEATS_COMMITTEE } from './testing/a-companys-records-read-here.js';
+import { noOneOffsHere } from './testing/no-one-offs.js';
+import { everyRunAndProposalEntered, roundsOnATestChain } from './testing/record-tree-double.js';
 
 const hex = z.string();
 /** A run's leg written down to be raised, with its recorded payments, the order the service would send and its legs; and

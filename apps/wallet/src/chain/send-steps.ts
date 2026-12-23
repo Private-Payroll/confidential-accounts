@@ -5,8 +5,8 @@ import type { BalancingRecipe, CombinedTokenTransfer } from '@midnightntwrk/wall
 import { MidnightBech32m, ShieldedAddress, UnshieldedAddress } from '@midnightntwrk/wallet-sdk-address-format';
 import { Predicate } from 'effect';
 import { firstValueFrom } from 'rxjs';
+import { causesOf, submissionRejectionOf } from 'vaults-core/midnight/wallet-sdk-failure.js';
 
-import { causesOf, submissionRejectionOf } from '../../../../src/midnight/wallet-sdk-failure.js';
 import { describeFailure } from '../lib/failure-text.js';
 import type { ChainAnswer, PendingOutcome } from './pending.js';
 import { outcomeOfAnswer, TTL_SETTLE_MARGIN_MS } from './pending.js';

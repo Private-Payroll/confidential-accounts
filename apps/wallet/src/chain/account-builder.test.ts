@@ -1,22 +1,19 @@
 import { randomBytes } from 'node:crypto';
 
 import * as runtime from '@midnight-ntwrk/compact-runtime';
-import { describe, expect, it, vi } from 'vitest';
-
-import * as accountModule from '../../../../contracts/managed/contract/index.js';
-import { witnesses } from '../../../../contracts/src/witnesses.js';
-import { foundedAndSealed, seatLeaves } from '../../../../contracts/test/a-founding-seat-that-sealed.js';
+import * as accountModule from 'vaults-contracts/account';
+import { foundedAndSealed, seatLeaves } from 'vaults-contracts/test/a-founding-seat-that-sealed';
 import {
   COMPANY_LABEL,
   FIRST_PAY_KEY_COMMITMENT,
   leafOfDevice,
   PAY_RECORD_KEY,
   privateStateFor
-} from '../../../../contracts/test/simulator.js';
-import {
-  COMPANY_ADDRESS_NOT_VALID,
-  companyAddressRefusal
-} from '../../../../packages/web-shared/src/company-address-refused.js';
+} from 'vaults-contracts/test/simulator';
+import { witnesses } from 'vaults-contracts/witnesses';
+import { COMPANY_ADDRESS_NOT_VALID, companyAddressRefusal } from 'vaults-web-shared/company-address-refused.js';
+import { describe, expect, it, vi } from 'vitest';
+
 import {
   type AccountBuilderAsk,
   accountBuilderDeps,

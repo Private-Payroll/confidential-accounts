@@ -17,16 +17,13 @@ import {
   type Asset,
   type AssetId,
   type AssetRegistry
-} from '../../../../src/core/assets.js';
-import type { GovernanceOnTheWire } from '../../../../packages/web-shared/src/governed-call-builder.js';
-import { nothingWasSentBy, withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import type { GovernedOutcome } from '../../../../packages/web-shared/src/company-change-on-device.js';
-import {
-  ApprovalNotOwed,
-  WithdrawnWhileSent
-} from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
-import { seatsUnderARaisedRemovalHere } from '../../../../packages/web-shared/src/seats-leaving-here.js';
-import { openTheRoundHere } from '../../../../packages/web-shared/src/round-opened-here.js';
+} from 'vaults-core/core/assets.js';
+import type { GovernanceOnTheWire } from 'vaults-web-shared/governed-call-builder.js';
+import { nothingWasSentBy, withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+import type { GovernedOutcome } from 'vaults-web-shared/company-change-on-device.js';
+import { ApprovalNotOwed, WithdrawnWhileSent } from 'vaults-web-shared/proposal-approved-on-device.js';
+import { seatsUnderARaisedRemovalHere } from 'vaults-web-shared/seats-leaving-here.js';
+import { openTheRoundHere } from 'vaults-web-shared/round-opened-here.js';
 import {
   approveSpendingPolicyOnDevice,
   PolicyNotOpenedHere,
@@ -35,13 +32,9 @@ import {
   type PolicyGovernanceDoors,
   type PolicyRead,
   type PolicySteps
-} from '../../../../packages/web-shared/src/spending-policy-here.js';
-import {
-  vaultInfoHere,
-  vaultInfoRecordsFor,
-  type VaultInfoRead
-} from '../../../../packages/web-shared/src/vault-info-here.js';
-import { readsJoinedIn } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
+} from 'vaults-web-shared/spending-policy-here.js';
+import { vaultInfoHere, vaultInfoRecordsFor, type VaultInfoRead } from 'vaults-web-shared/vault-info-here.js';
+import { readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
 import { governanceDoorsFor, type CompanyReach } from './company-reach.js';
 import { type Handed } from './hand-over-in-the-wallet.js';
 import { policiesInTheWallet } from './policy-doors-in-the-wallet.js';

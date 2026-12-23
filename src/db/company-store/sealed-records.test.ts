@@ -1,18 +1,18 @@
 import { randomBytes } from 'node:crypto';
 
 import type { Sql, TransactionSql } from 'postgres';
-import { describe, expect, it } from 'vitest';
-
-import type { Hex } from '../../core/crypto.js';
-import { newWrappingKeypair } from '../../core/crypto.js';
-import type { SealedCompanyRecord } from '../../midnight/sealed-record-wire.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import {
   type PoolSigner,
   sealPool,
   VaultPoolVersionAlreadyFiled,
   VaultRecordRefused
-} from '../../midnight/vault-pool.js';
-import { aSealedAccount } from '../../testing/a-sealed-account-of-members.js';
+} from 'vaults-core/midnight/vault-pool.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { describe, expect, it } from 'vitest';
+
 import { freshDatabase } from '../../testing/fresh-store.js';
 import { aCompanyMade } from '../../testing/scopes-through-their-checks.js';
 import { CompanyStore } from '../company-store.js';

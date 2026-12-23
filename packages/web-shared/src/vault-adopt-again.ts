@@ -1,5 +1,6 @@
-import type { Hex } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+
 import { refusedBeforeSending } from './hand-over.js';
 import type { CreateVaultDoors } from './vault-doors.js';
 import { theWalletsIndexer } from './vault-read-here.js';

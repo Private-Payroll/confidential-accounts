@@ -1,10 +1,10 @@
 /** A change to a vault that moves no money (`approveVaultChange`) is approved once, at that vault's payment bar, called
  * by the vault itself, and records no payment. */
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { type PayoutLeafInput } from 'vaults-core/midnight/payout-tree.js';
+import { paymentsInAccountState } from 'vaults-wallet/chain/company-label-on-chain';
 import { describe, expect, it } from 'vitest';
 
-import { paymentsInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import { type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import {
   AccountSimulator,

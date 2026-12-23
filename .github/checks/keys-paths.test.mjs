@@ -11,11 +11,28 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { changedFiles, KEYS_PATHS, keysAnswer, keysPassedBefore, keysTouched, pathMatches } from './keys-paths.mjs';
+import {
+  changedFiles,
+  KEYS_PATHS,
+  keysAnswer,
+  keysPassedBefore,
+  keysTouched,
+  pathMatches,
+  pathsNamingNothing
+} from './keys-paths.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
+
+test('every path on the list names something in the repository', () => {
+  const root = join(HERE, '..', '..');
+  /* RED WHEN: a listed file moves and its row stays, so a change to it starts no key test. */
+  assert.deepEqual(pathsNamingNothing(root), []);
+  /* RED WHEN: a file or folder that is not there passes for one that is. */
+  const gone = ['scripts/no-such-file.ts', 'no-such-folder/**'];
+  assert.deepEqual(pathsNamingNothing(root, ['src/**', 'package.json', ...gone]), gone);
+});
 
 test('the list is every file a key test loads, this workflow and this list', () => {
   /* RED WHEN: a path a key test loads is taken off the list, or one is added that nothing here agreed to. */
@@ -30,31 +47,32 @@ test('the list is every file a key test loads, this workflow and this list', () 
       'scripts/compile-contract.sh',
       'scripts/compile-contracts.sh',
       'scripts/compile-vault.sh',
-      'scripts/contract-sources.mjs',
+      'contracts/contract-sources.mjs',
       'scripts/contract-version.mjs',
       'scripts/contract-source-map.mjs',
       'scripts/fetch-proving-parameters.ts',
       'scripts/fetch-proving-parameters-rules.ts',
       'scripts/artifact-freshness.ts',
       'scripts/artifact-freshness.globalSetup.ts',
-      'scripts/artifact-scan.ts',
-      'scripts/string-aware-scan.ts',
-      'scripts/identity-lib-fresh.ts',
-      'scripts/identity-lib-fresh.globalSetup.ts',
+      'scripts/a-lost-pool-is-rebuilt-from-its-filed-versions.test.ts',
+      'scripts/a-lost-pool-is-rebuilt-from-its-journals.test.ts',
+      'scripts/built-lib-fresh.ts',
+      'scripts/built-lib-fresh.globalSetup.ts',
+      'scripts/build-library.mjs',
       'scripts/ledger-limit.ts',
       'scripts/ledger-limit.globalSetup.ts',
-      'scripts/dispatch-ceiling.ts',
       'scripts/reconcile-vault-pool-rules.ts',
       'scripts/browser-graph.ts',
       'scripts/serve-rules.ts',
       'scripts/find-compactc.sh',
-      'scripts/run-directly.mjs',
+      'scripts/package-exports.ts',
+      'scripts/workspace-members.mjs',
       'package.json',
       'package-lock.json',
-      '.npmrc',
       '.nvmrc',
       'tsconfig.json',
       'vitest.config.ts',
+      'vitest.projects.ts',
       'db/migrations/**',
       'scripts/embedded-server.ts',
       'scripts/local-database-rules.ts',

@@ -20,14 +20,14 @@
  * A leg paid in public money spends no note, so it is not planned: each person
  * still owed is paid through `payPubliclyFromCompanyVault`.
  */
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { planRun, type PlanStep } from '../../../src/midnight/payment-plan.js';
-import { SealedNotePool } from '../../../src/midnight/vault-pool.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { planRun, type PlanStep } from 'vaults-core/midnight/payment-plan.js';
+import { SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire
-} from '../../../src/midnight/private-payment-wire.js';
+} from 'vaults-core/midnight/private-payment-wire.js';
 import {
   mergeNotesInCompanyVault,
   NotesMovedUnderAStep,

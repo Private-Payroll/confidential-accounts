@@ -4,16 +4,16 @@
  */
 import type { canonicalContractAddress } from '@midnight-ntwrk/compact-runtime';
 import type { ContractPrivateStates, PrivateStateProvider } from '@midnightntwrk/midnight-js-types';
-
-import type { AccountPrivateState, SignerRights } from '../../../contracts/src/witnesses.js';
-import { fromHex, type Hex, toHex } from '../../../src/core/crypto.js';
-import { type RightsRecord, rightsScopeOf } from '../../../src/core/seat-rights.js';
+import type { AccountPrivateState, SignerRights } from 'vaults-contracts/witnesses';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { type RightsRecord, rightsScopeOf } from 'vaults-core/core/seat-rights.js';
 import {
   type NeverPersistedField,
   persistableAccountHalf,
   refuseToPersistWhatMustNotBeStored,
   type SignerOnlyField
-} from '../../../src/midnight/what-a-device-may-persist.js';
+} from 'vaults-core/midnight/what-a-device-may-persist.js';
+
 import { ABSENT_FROM_A_SIGNERS_CALL, recordAnswering } from './account-record.js';
 
 /** The signer's own material as the keyring holds it; structural, so a thread with no wallet loaded can compose a record. */

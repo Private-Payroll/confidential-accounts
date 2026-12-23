@@ -6,7 +6,7 @@
  * proposal's sealed record names. A kind with `never` is refused with those words; with `unlessOutrun` too, it is
  * refused only while the chain does not hold it as outrun, which the page cannot see, so the page never offers it.
  */
-import { ADOPT_VAULT, PAY_KEY, RETIRE_VAULT, VAULT_SECRET } from '../../../src/core/proposal-filing.js';
+import { ADOPT_VAULT, PAY_KEY, RETIRE_VAULT, VAULT_SECRET } from 'vaults-core/core/proposal-filing.js';
 
 /** One kind as the wallet names it: the kind its sealed record names, and the words that refuse its withdrawal. */
 export interface KindInTheWallet {

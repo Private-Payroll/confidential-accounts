@@ -1,25 +1,26 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { readOutcome } from 'midnight-identity/profile/act-channel';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import type { Signer } from 'vaults-core/core/types.js';
+import { mayApproveOn, type SeatRights } from 'vaults-core/core/vault-approvers.js';
+import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { productFiles } from 'vaults-core/testing/product-files.js';
+import type { HoldersMove } from 'vaults-web-shared/company-view-probe.js';
+import type * as RoundOpened from 'vaults-web-shared/round-opened-here.js';
+import type * as SeatsLeaving from 'vaults-web-shared/seats-leaving-here.js';
+import type * as SignerRemoved from 'vaults-web-shared/signer-removed-on-device.js';
+import type * as SpendingPolicy from 'vaults-web-shared/spending-policy-read-here.js';
+import { aOneSeatDirectory } from 'vaults-web-shared/testing/a-companys-records-read-here.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
-import type { HoldersMove } from '../../../../packages/web-shared/src/company-view-probe.js';
-import type * as RoundOpened from '../../../../packages/web-shared/src/round-opened-here.js';
-import type * as SeatsLeaving from '../../../../packages/web-shared/src/seats-leaving-here.js';
-import type * as SignerRemoved from '../../../../packages/web-shared/src/signer-removed-on-device.js';
-import type * as SpendingPolicy from '../../../../packages/web-shared/src/spending-policy-read-here.js';
-import type { Signer } from '../../../../src/core/types.js';
-import { mayApproveOn, type SeatRights } from '../../../../src/core/vault-approvers.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
-import { aOneSeatDirectory } from '../../../../src/testing/a-companys-records-read-here.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
 import {
   ACCOUNT,
   aChainServing,
@@ -70,11 +71,11 @@ const { SEATS, LEAVER } = vi.hoisted(() => {
   const seats = ['a1', 'a2', 'a3', 'a4'].map((x) => x.repeat(32));
   return { SEATS: seats, LEAVER: seats[3]! };
 });
-vi.mock('../../../../packages/web-shared/src/spending-policy-read-here.js', async (real) => ({
+vi.mock('vaults-web-shared/spending-policy-read-here.js', async (real) => ({
   ...(await real<typeof SpendingPolicy>()),
   bandsInForceHere: async () => t.bands
 }));
-vi.mock('../../../../packages/web-shared/src/seats-leaving-here.js', async (real) => ({
+vi.mock('vaults-web-shared/seats-leaving-here.js', async (real) => ({
   ...(await real<typeof SeatsLeaving>()),
   /* The company's removals as its records list them: those withdrawn of the seat asked, one still open of it, and one withdrawn of another seat. */
   removalsOpenHere: async () => [
@@ -83,7 +84,7 @@ vi.mock('../../../../packages/web-shared/src/seats-leaving-here.js', async (real
     { id: 'prp_other', leaf: SEATS[2]!, status: 'cancelled' }
   ]
 }));
-vi.mock('../../../../packages/web-shared/src/signer-removed-on-device.js', async (real) => ({
+vi.mock('vaults-web-shared/signer-removed-on-device.js', async (real) => ({
   ...(await real<typeof SignerRemoved>()),
   removeSignerOnDevice: async (...[doors, input]: RemovalAsked) => {
     t.onDevice.push({ input });
@@ -91,7 +92,7 @@ vi.mock('../../../../packages/web-shared/src/signer-removed-on-device.js', async
     return t.outcome!(input);
   }
 }));
-vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real) => ({
+vi.mock('vaults-web-shared/round-opened-here.js', async (real) => ({
   ...(await real<typeof RoundOpened>()),
   openTheRoundHere: async () => {
     if (t.opened instanceof Error) throw t.opened;
@@ -121,12 +122,12 @@ vi.mock('./upkeep.js', async (real) => {
 });
 
 /* The change to the company is loaded first, so every reader it brings in through its own imports takes the stand-ins above. */
-await import('../../../../packages/web-shared/src/company-change-on-device.js');
+await import('vaults-web-shared/company-change-on-device.js');
 const { RemovalRefused, removalKind, removeSignerAction } = await import('./remove-signer.js');
 const { approveProposalAction } = await import('./approve-proposal.js');
 const { ActionStopped } = await import('./run.js');
-const { RosterNotBelieved } = await import('../../../../packages/web-shared/src/roster-here.js');
-const { seatingRefusedHolding } = await import('../../../../packages/web-shared/src/roster-seating-refused.js');
+const { RosterNotBelieved } = await import('vaults-web-shared/roster-here.js');
+const { seatingRefusedHolding } = await import('vaults-web-shared/roster-seating-refused.js');
 const { UNREAD_SEAT_NAME } = await import('./roster-for-a-removal.js');
 
 const LABEL = drawCompanyLabel();
@@ -919,12 +920,10 @@ describe("THE WALLET ASKS THE PAGE ONLY FOR THE CALLS THE ACT LISTS, IN WORDS IT
 
   it('only the two files that ask the wallet for acts of the signers page, and the list of every place a company is read from, name the removal or the vault secret change: no screen does', () => {
     const root = fileURLToPath(new URL('../../../../', import.meta.url));
-    const shipping = (dir: string): string[] =>
-      readdirSync(dir).flatMap((n) => {
-        const p = join(dir, n);
-        if (statSync(p).isDirectory()) return n === 'node_modules' ? [] : shipping(p);
-        return /\.(ts|tsx)$/u.test(n) && !/\.test(-support)?\.tsx?$/u.test(n) ? [p] : [];
-      });
+    const shipping = (dirs: readonly string[]): string[] =>
+      productFiles(root, dirs)
+        .filter((p) => /\.tsx?$/u.test(p) && !/\.test(-support)?\.tsx?$/u.test(p))
+        .map((p) => join(root, p));
     const acts = '(remove-signer|rotate-vault-secrets)';
     const onAPage = new RegExp(
       `(name|act|intent)\\s*:\\s*['"]${acts}['"]|kind\\s*:\\s*['"]removal['"]|:\\s*['"]${acts}['"]\\s*[,}]`,
@@ -939,10 +938,8 @@ describe("THE WALLET ASKS THE PAGE ONLY FOR THE CALLS THE ACT LISTS, IN WORDS IT
       listed
     ];
     const asks = [
-      ...shipping(join(root, 'apps/web/src')).filter(
-        (p) => !allowed.includes(p) && onAPage.test(readFileSync(p, 'utf8'))
-      ),
-      ...shipping(join(root, 'packages/web-shared/src')).filter(
+      ...shipping(['apps/web/src']).filter((p) => !allowed.includes(p) && onAPage.test(readFileSync(p, 'utf8'))),
+      ...shipping(['packages/web-shared/src', 'packages/core/src']).filter(
         (p) => !allowed.includes(p) && inShared.test(readFileSync(p, 'utf8'))
       )
     ];

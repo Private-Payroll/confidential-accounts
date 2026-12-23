@@ -1,7 +1,7 @@
 /* The person's saved keys for one action: opened once on a step's first use, kept through the page, let go at the end. */
 import type { ActStop, KeptOver, StepAt } from 'midnight-identity/profile/channel';
+import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
 
-import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
 import {
   type HeldHere,
   type HeldKeyring,

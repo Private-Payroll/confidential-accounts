@@ -1,11 +1,12 @@
 /** Which of this wallet's seats an invitation takes on a company, and what the company already names. */
-import type { PendingSeat, SavedAccountKeys } from '../../../../packages/web-shared/src/keyring-blob.js';
-import type { Answered } from '../../../../packages/web-shared/src/records-source.js';
-import { type Hex, signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import type { Inviter, SignerOffer } from '../../../../src/core/invitation.js';
-import type { SeatOpening } from '../../../../src/core/seat-opening.js';
-import type { RightsRecord } from '../../../../src/core/seat-rights.js';
-import { storedSignerLeaf } from '../../../../src/core/signer-leaf.js';
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import type { Inviter, SignerOffer } from 'vaults-core/core/invitation.js';
+import type { SeatOpening } from 'vaults-core/core/seat-opening.js';
+import type { RightsRecord } from 'vaults-core/core/seat-rights.js';
+import { storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
+import type { PendingSeat, SavedAccountKeys } from 'vaults-web-shared/keyring-blob.js';
+import type { Answered } from 'vaults-web-shared/records-source.js';
+
 import type { StepContext } from './definition.js';
 import { fieldOf, refuse } from './seat-invited-reach.js';
 

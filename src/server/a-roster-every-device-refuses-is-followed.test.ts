@@ -2,11 +2,10 @@
  * A roster version every device refuses, for who filed it or for a signer it leaves out, is followed by the next version filed above it.
  * A version served short of the company's records, or as other bytes, is never followed. Over real HTTP: Ada, Bo and Cy are seated and believed.
  */
+import { servedAccountOf } from 'vaults-core/core/company-records-served.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
 import type * as PageDoors from 'vaults-web-shared/vault-page-doors.js';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-
-import { servedAccountOf } from '../core/company-records-served.js';
-import { acmeAccountOf } from '../testing/acme-account-of-signers.js';
 /* The company's one check as the roster's reader uses it, with `inForce`, the key epoch a case may set: a roster sealed at an older one is refused. */
 const oneCheck = vi.hoisted(() => ({ inForce: null as number | null }));
 vi.mock('vaults-web-shared/vault-page-doors.js', async (importOriginal) => {
@@ -26,18 +25,18 @@ vi.mock('vaults-web-shared/vault-page-doors.js', async (importOriginal) => {
 });
 import { identityFromSecret } from 'midnight-identity';
 import { signRecordsKey } from 'midnight-identity/profile/records-key';
+import { openAccount, sealAccount } from 'vaults-core/core/account.js';
+import { type Hex, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
+import { type RosterSecrets, sealRoster, signedFoundingRoster } from 'vaults-core/core/roster-record.js';
+import type { Account, Signer } from 'vaults-core/core/types.js';
+import { signVaultKeys, vaultKeyIndexOf } from 'vaults-core/core/vault-keys.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { fileTheRosterFollowedHere, foldOffersHere, offerVaultKeysHere } from 'vaults-web-shared/roster-filed-here.js';
 import { rosterBelievedHere, type RosterDoors, rosterHere } from 'vaults-web-shared/roster-here.js';
+import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { attestedIn } from 'vaults-web-shared/vault-page-doors.js';
 
-import { openAccount, sealAccount } from '../core/account.js';
-import { type Hex, signingPublicKeyOf, toHex } from '../core/crypto.js';
-import { type RosterSecrets, sealRoster, signedFoundingRoster } from '../core/roster-record.js';
-import type { Account, Signer } from '../core/types.js';
-import { signVaultKeys, vaultKeyIndexOf } from '../core/vault-keys.js';
-import { companyRecordEntry } from '../midnight/record-manifest.js';
-import { signCompanyFiling, toCompanyWire } from '../midnight/sealed-record-wire.js';
-import { viewOver } from '../testing/writes-over-a-send.js';
 import {
   acmeReads,
   aCompanyOfTwoSeats,

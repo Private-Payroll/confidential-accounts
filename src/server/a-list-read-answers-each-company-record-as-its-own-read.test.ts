@@ -4,20 +4,20 @@
  */
 
 import express from 'express';
+import { FOUNDING_KEY_EPOCH, stateRecordId } from 'vaults-core/core/founding-state.js';
+import { ROSTER_ID } from 'vaults-core/core/roster-record.js';
+import type { SealedAccount } from 'vaults-core/core/types.js';
+import { type CompanyRecordKind, type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { bodyField, bodyList } from 'vaults-core/testing/answer-body.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
+import { wrappedForTheDatabase } from 'vaults-web-shared/testing/sealed-records.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { FOUNDING_KEY_EPOCH, stateRecordId } from '../core/founding-state.js';
-import { ROSTER_ID } from '../core/roster-record.js';
-import type { SealedAccount } from '../core/types.js';
 import { partVersionsOf } from '../db/postgres-store.js';
 import type { PostgresCompanyRecords } from '../db/vault-records.js';
-import { type CompanyRecordKind, type SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
-import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
-import { bodyField, bodyList } from '../testing/answer-body.js';
 import { aDatabaseForThisFile } from '../testing/fresh-store.js';
-import { portOf } from '../testing/port-of.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
-import { wrappedForTheDatabase } from '../testing/sealed-records.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { companyRecordsRoutes } from './company-records-route.js';
 import { READ_AT_ONCE } from './read-at-once.js';

@@ -1,11 +1,8 @@
 import type { Identity } from 'midnight-identity/keys/derivation';
-import {
-  DEPOSIT_CLOCKS_MAY_DIFFER_MS,
-  DEPOSIT_TIME_TO_LIVE_MS
-} from '../../../../packages/web-shared/src/vault-private-deposit.js';
-import { CompanyChangedMeanwhile } from '../../../../packages/web-shared/src/company-view-probe.js';
-import type { VaultService } from '../../../../packages/web-shared/src/vault-service.js';
-import { timeShown } from '../../../../packages/web-shared/src/vault-step-reads.js';
+import { DEPOSIT_CLOCKS_MAY_DIFFER_MS, DEPOSIT_TIME_TO_LIVE_MS } from 'vaults-web-shared/vault-private-deposit.js';
+import { CompanyChangedMeanwhile } from 'vaults-web-shared/company-view-probe.js';
+import type { VaultService } from 'vaults-web-shared/vault-service.js';
+import { timeShown } from 'vaults-web-shared/vault-step-reads.js';
 import type { BalanceDoors } from '../chain/balance-for-page.js';
 import { dustFromSpecks, exactSpecks } from '../chain/amount.js';
 import {

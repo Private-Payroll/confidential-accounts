@@ -1,8 +1,9 @@
 /** The reads a vault's notes rebuild starts from: the nonce secrets, the coins kept here, the pool and the payment journal. */
-import type { Hex } from '../../../src/core/crypto.js';
-import { openNonceSecrets } from '../../../src/midnight/company-nonce-secret.js';
-import { attemptsFromJournalVersions } from '../../../src/midnight/vault-journal.js';
-import type { FiledPoolVersion, PassedOverVersion, SealedNotePool } from '../../../src/midnight/vault-pool.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { openNonceSecrets } from 'vaults-core/midnight/company-nonce-secret.js';
+import { attemptsFromJournalVersions } from 'vaults-core/midnight/vault-journal.js';
+import type { FiledPoolVersion, PassedOverVersion, SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
+
 import { nonceSecretOpenerOf } from './own-copy-opened.js';
 import type { CoinKept } from './vault-coins-kept-here.js';
 import type { RebuildDoors } from './vault-notes-here.js';

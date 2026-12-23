@@ -11,7 +11,8 @@
  * keeping an opening only where the account's own `signerLeaf` over it is that
  * seat's leaf. Nothing here reads the chain or believes the service.
  */
-import type { SeatOpening } from '../../../src/core/seat-opening.js';
+import type { SeatOpening } from 'vaults-core/core/seat-opening.js';
+
 import type { VaultBuilderClient } from './vault-worker-client.js';
 
 /** What mapping the tags asks of this device: the company's account and the page's vault worker. */

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { VAULT_INFO_KIND } from '../../../../src/midnight/vault-info-record.js';
+import { VAULT_INFO_KIND } from 'vaults-core/midnight/vault-info-record.js';
 import { readVaultName } from './company-vaults-read.js';
 import type { PageView } from './filing-judge.js';
 import { PROVEN } from './view-asks.js';

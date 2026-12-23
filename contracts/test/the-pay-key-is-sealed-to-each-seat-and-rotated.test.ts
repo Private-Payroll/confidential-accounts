@@ -2,9 +2,7 @@
  * Each seat publishes its own sealing key once and is sealed the newest pay key by any holder of it; a new pay key
  * starts an epoch that keeps the previous key masked by the new one; a seat that leaves takes its seals with it.
  */
-import { describe, expect, it } from 'vitest';
-
-import { fromHex, type Hex, toHex } from '../../src/core/crypto.js';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
 import {
   cellsOf,
   contextOf,
@@ -13,9 +11,11 @@ import {
   sealedLengthOf,
   sealingKeyPairOf,
   sealPayKeyTo
-} from '../../src/midnight/on-chain-seal.js';
-import { openSealed, payKeyOpenerOf } from '../../src/midnight/on-chain-seal-opened.js';
-import { ownPayKeyIn, ownWrapsIn, payKeyWrapsIn } from '../../src/midnight/pay-key-wraps.js';
+} from 'vaults-core/midnight/on-chain-seal.js';
+import { openSealed, payKeyOpenerOf } from 'vaults-core/midnight/on-chain-seal-opened.js';
+import { ownPayKeyIn, ownWrapsIn, payKeyWrapsIn } from 'vaults-core/midnight/pay-key-wraps.js';
+import { describe, expect, it } from 'vitest';
+
 import { pureCircuits } from '../managed/contract/index.js';
 import {
   A_RETIREMENT,

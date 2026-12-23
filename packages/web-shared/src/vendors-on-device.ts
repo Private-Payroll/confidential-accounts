@@ -20,24 +20,19 @@
  * Adding a vendor is inviting one (`inviteHere`), which files their first entry. What is filed is the next version of
  * the entry, sealed and signed here; the service checks who filed it and opens nothing.
  */
-import { sealingWith } from '../../../src/core/company-key.js';
-import type { Invite } from '../../../src/core/types.js';
-import { stopDateRefusal } from '../../../src/core/person-record.js';
-import {
-  sealVendor,
-  vendorTermsRefusal,
-  type VendorRecord,
-  type VendorTerms
-} from '../../../src/core/vendor-record.js';
-import { assets as defaultAssets, whyTheMoneyCannotReach } from '../../../src/core/assets.js';
-import { toCompanyWire } from '../../../src/midnight/sealed-record-wire.js';
-import { companyRecordEntry, signedWithItsEntry } from '../../../src/midnight/record-manifest.js';
+import { sealingWith } from 'vaults-core/core/company-key.js';
+import type { Invite } from 'vaults-core/core/types.js';
+import { stopDateRefusal } from 'vaults-core/core/person-record.js';
+import { sealVendor, vendorTermsRefusal, type VendorRecord, type VendorTerms } from 'vaults-core/core/vendor-record.js';
+import { assets as defaultAssets, whyTheMoneyCannotReach } from 'vaults-core/core/assets.js';
+import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
 import type { PayeeParts } from 'midnight-identity/profile/join-code';
 import { judgeIn, kindAsked } from './vault-page-doors.js';
 import { mayFileHere } from './may-file-here.js';
 import { payeeAt, writtenOrRefused } from './invitation-on-device.js';
 import type { RecordWrite } from './records-source.js';
-import { signingPublicKeyOf } from '../../../src/core/crypto.js';
+import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import {
   madeHere,
   payeeCodeHandedOver,

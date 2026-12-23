@@ -1,15 +1,15 @@
 /** The fee payer as a service, driven over loopback by the client the web process uses, over a stand-in wallet. */
 import type { Server } from 'node:http';
 
+import { saysNothingWasSent } from 'vaults-core/core/jobs.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { refusedAtTheDoor } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
+import { sponsorWalletStandIn } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
+import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
+import { type SponsorWallet, WalletFeeSponsor } from 'vaults-core/midnight/sponsor.js';
+import type { SponsoredFee } from 'vaults-core/midnight/sponsored-fees.js';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { saysNothingWasSent } from '../core/jobs.js';
-import { messageOf } from '../core/what-was-thrown.js';
-import { refusedAtTheDoor } from '../midnight/fee-payer-stand-ins.test-support.js';
-import { sponsorWalletStandIn } from '../midnight/fee-payer-stand-ins.test-support.js';
-import type { FeeSponsor } from '../midnight/ledger.js';
-import { type SponsorWallet, WalletFeeSponsor } from '../midnight/sponsor.js';
-import type { SponsoredFee } from '../midnight/sponsored-fees.js';
 import { RemoteFeeSponsor } from './client.js';
 import {
   feePayerApp,

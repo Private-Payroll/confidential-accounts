@@ -2,10 +2,9 @@
  * **WHAT THE COMPANY'S FEE PAYER PAYS FOR WHEN A VAULT IS RETIRED**: the vault's own `retire` and the company's
  * account's `vaultGovernance` it asks, in one transaction that moves no coin.
  */
+import { aCoinToAPerson, callsIn } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { refusalForRetire } from 'vaults-core/wiring/vault-retire-submission.js';
 import { describe, expect, it } from 'vitest';
-
-import { aCoinToAPerson, callsIn } from './a-transaction-the-ledger-built.test-support.js';
-import { refusalForRetire } from './vault-retire-submission.js';
 
 const ACCOUNT = 'c0'.repeat(32);
 const VAULT = 'ab'.repeat(32);

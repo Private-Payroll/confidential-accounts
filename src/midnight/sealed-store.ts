@@ -33,8 +33,8 @@
  */
 import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Sealed, Hex } from '../core/crypto.js';
-import type { SealedStateStore } from './ledger.js';
+import type { Sealed, Hex } from 'vaults-core/core/crypto.js';
+import type { SealedStateStore } from 'vaults-core/midnight/ledger.js';
 
 /** Rejects anything that could escape the directory, before it is used as a path. */
 const safeSegment = (value: string, what: string): string => {

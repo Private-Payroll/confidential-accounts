@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { KEYS_PATHS, pathMatches } from '../.github/checks/keys-paths.mjs';
+import { spelledOut } from '../.github/checks/npm-scripts.mjs';
 import {
   type ArtifactPair,
   assertArtifactsFresh,
@@ -28,6 +29,7 @@ import {
 import { codeHash } from './contract-version.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const SCRIPTS = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).scripts;
 
 /** The fixture's own pair. Deliberately not one of the real ones. */
 const PAIR: ArtifactPair = {
@@ -290,6 +292,15 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     expect(config.test?.include).toContain('scripts/**/*.test.ts');
   });
 
+  it("the setup that refuses keys this build did not make is the contract tests' own, in every run of them", async () => {
+    const projects = (await import('../vitest.config.ts')).default.test?.projects ?? [];
+    const logic = projects.find((p) => typeof p === 'object' && 'test' in p && p.test?.name === 'contracts-logic');
+    const setup =
+      logic !== undefined && typeof logic === 'object' && 'test' in logic ? logic.test?.globalSetup : undefined;
+    /* RED WHEN: the contract tests run with no setup refusing a build whose keys are not its own. */
+    expect(setup).toEqual(['./contracts/test/keys-on-disk.globalSetup.ts']);
+  });
+
   it('the wired module itself refuses, its default export, called, over a stale tree', async () => {
     // The module vitest loads, called as vitest calls it, so a try/catch or an environment gate around it is seen.
     const mod = await import('./artifact-freshness.globalSetup.js');
@@ -392,6 +403,12 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     readonly groups: readonly WorkflowGroup[];
   };
 
+  /** A command, or the tool's own command when it is an `npm run` of a script that is one tool. */
+  const asTool = (command: string): string => {
+    const spelled = spelledOut(command, SCRIPTS);
+    return spelled.length === 2 && spelled[1]?.startsWith('npx ') ? spelled[1] : command;
+  };
+
   const parseWorkflow = (text: string): WorkflowJob[] => {
     const lines = text.split('\n');
     const jobsAt = lines.findIndex((l) => l === 'jobs:');
@@ -424,7 +441,8 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
           ...job,
           steps: job.steps.map((st) => ({
             ...st,
-            run: st.run === null ? null : st.run.replace('${{ matrix.files }}', all)
+            // An `npm run` of the runner is read as the runner's command, so a filter written into the script shows.
+            run: st.run === null ? null : asTool(st.run.replace('${{ matrix.files }}', all))
           }))
         });
       }
@@ -590,31 +608,32 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     'scripts/compile-contract.sh',
     'scripts/compile-contracts.sh',
     'scripts/compile-vault.sh',
-    'scripts/contract-sources.mjs',
+    'contracts/contract-sources.mjs',
     'scripts/contract-version.mjs',
     'scripts/contract-source-map.mjs',
     'scripts/fetch-proving-parameters.ts',
     'scripts/fetch-proving-parameters-rules.ts',
     'scripts/artifact-freshness.ts',
     'scripts/artifact-freshness.globalSetup.ts',
-    'scripts/artifact-scan.ts',
-    'scripts/string-aware-scan.ts',
-    'scripts/identity-lib-fresh.ts',
-    'scripts/identity-lib-fresh.globalSetup.ts',
+    'scripts/a-lost-pool-is-rebuilt-from-its-filed-versions.test.ts',
+    'scripts/a-lost-pool-is-rebuilt-from-its-journals.test.ts',
+    'scripts/built-lib-fresh.ts',
+    'scripts/built-lib-fresh.globalSetup.ts',
+    'scripts/build-library.mjs',
     'scripts/ledger-limit.ts',
     'scripts/ledger-limit.globalSetup.ts',
-    'scripts/dispatch-ceiling.ts',
     'scripts/reconcile-vault-pool-rules.ts',
     'scripts/browser-graph.ts',
     'scripts/serve-rules.ts',
     'scripts/find-compactc.sh',
-    'scripts/run-directly.mjs',
+    'scripts/package-exports.ts',
+    'scripts/workspace-members.mjs',
     'package.json',
     'package-lock.json',
-    '.npmrc',
     '.nvmrc',
     'tsconfig.json',
     'vitest.config.ts',
+    'vitest.projects.ts',
     'db/migrations/**',
     'scripts/embedded-server.ts',
     'scripts/local-database-rules.ts',
@@ -767,9 +786,11 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     // AFTER the build, not merely in the same job. Ordered the other way, the
     // tests run against no keys, skip, and report green.
     const after = job.steps.slice(at + 1);
-    const reads = after.filter((s) => s.run !== null && /(^|&&\s*)(npx )?vitest run(\s|$)/.test(s.run));
+    const reads = after.filter(
+      (s): s is WorkflowStep & { run: string } => s.run !== null && /(^|&&\s*)(npx )?vitest run(\s|$)/.test(s.run)
+    );
     if (reads.length === 0) return `nothing in ${job.id} runs the suite after the keys are built`;
-    const runs = (s: WorkflowStep, f: string): boolean => (s.run as string).split(/\s+/).includes(f);
+    const runs = (s: { readonly run: string }, f: string): boolean => s.run.split(/\s+/).includes(f);
     for (const missing of gated.filter((f) => !reads.some((s) => runs(s, f)))) {
       return `${missing} gates on the keys and is run by no step after they are built`;
     }
@@ -783,7 +804,7 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
         return `the step that builds the vault's keys in ${job.id} is conditional, so it need never run`;
       if (job.steps[v]!.tolerated)
         return `the step that builds the vault's keys in ${job.id} tolerates its own failure`;
-      const afterVault = job.steps.slice(v + 1).filter((s) => reads.includes(s));
+      const afterVault = reads.filter((s) => job.steps.indexOf(s) > v);
       for (const missing of vaultGated.filter((f) => !afterVault.some((s) => runs(s, f)))) {
         return `${missing} reads the vault's keys and is run by no step after they are built`;
       }
@@ -799,7 +820,7 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
         return `the step that copies the account's keys into the wallet in ${job.id} is conditional, so it need never run`;
       if (job.steps[c]!.tolerated)
         return `the step that copies the account's keys into the wallet in ${job.id} tolerates its own failure`;
-      const afterCopy = after.slice(c - at).filter((s) => reads.includes(s));
+      const afterCopy = reads.filter((s) => job.steps.indexOf(s) > c);
       for (const missing of walletAccountGated.filter((f) => !afterCopy.some((s) => runs(s, f)))) {
         return `${missing} proves with the account's keys in the wallet and is run by no step after they are copied there`;
       }
@@ -817,10 +838,10 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     for (const s of reads) {
       if (s.conditional) return `a step in ${job.id} that reads the keys is conditional, so it need never run`;
       if (s.tolerated) return `a step in ${job.id} that reads the keys tolerates its own failure`;
-      if (/--passWithNoTests/.test(s.run as string)) return `a step in ${job.id} passes when it collects nothing`;
-      if (/\|\|/.test(s.run as string))
+      if (/--passWithNoTests/.test(s.run)) return `a step in ${job.id} passes when it collects nothing`;
+      if (/\|\|/.test(s.run))
         return `a step in ${job.id} that reads the keys carries ||, so its failure need not count`;
-      const flags = (s.run as string).split(/\s+/).filter((w) => w.startsWith('-'));
+      const flags = s.run.split(/\s+/).filter((w) => w.startsWith('-'));
       if (flags.length > 0) return `a step in ${job.id} that reads the keys filters its run with ${flags.join(' ')}`;
       if (s.env.NO_PROVING_KEYS !== undefined)
         return `a step in ${job.id} that reads the keys declares a run with no keys (NO_PROVING_KEYS), so a missing key stands down green`;
@@ -878,8 +899,8 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
       'contracts/test/keys-on-disk.test.ts',
       'contracts/test/the-compiled-keys-are-the-keys-on-disk.test.ts',
       'contracts/test/a-crash-mid-call-leaves-the-money-spendable.test.ts',
-      'contracts/test/a-lost-pool-is-rebuilt-from-its-filed-versions.test.ts',
-      'contracts/test/a-lost-pool-is-rebuilt-from-its-journals.test.ts',
+      'scripts/a-lost-pool-is-rebuilt-from-its-filed-versions.test.ts',
+      'scripts/a-lost-pool-is-rebuilt-from-its-journals.test.ts',
       'contracts/test/vault-registry.test.ts',
       'contracts/test/vault-split.test.ts',
       'contracts/test/vault-threshold-recovery.test.ts',
@@ -989,6 +1010,7 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
       'src',
       'scripts',
       'contracts/test',
+      'packages/core/src',
       'packages/web-shared/src',
       'apps/wallet/src',
       'apps/web/src'
@@ -1085,7 +1107,7 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     );
     refuses(
       'the runner is replaced by something that only prints',
-      real.replace('- run: npx vitest run ${{ matrix.files }}', '- run: echo npx vitest run ${{ matrix.files }}'),
+      real.replace('- run: npm run test:run -- ${{ matrix.files }}', '- run: echo npx vitest run ${{ matrix.files }}'),
       /runs the suite after/
     );
     // Matches the file wherever it sits on the line, so a third file in the job still applies the mutation.
@@ -1099,13 +1121,13 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     );
     refuses(
       'the run passes when it collects nothing',
-      real.replace(/- run: npx vitest run /, '- run: npx vitest run --passWithNoTests '),
+      real.replace(/- run: npm run test:run -- /, '- run: npm run test:run -- --passWithNoTests '),
       /collects nothing/
     );
     refuses(
       'THE CHEAP ONE: the keys are built AFTER the tests that read them',
       real.replace(
-        / {6}- name: build the proving and verifier keys\n {8}run: npm run compact\n((?: {6}#[^\n]*\n| {6}- name: (?:build the vault|fetch Midnight|fetch the network|copy the company account)[^\n]*\n(?: {8}timeout-minutes: \d+\n)? {8}run: [^\n]*\n)*)( {6}- run: npx vitest run [^\n]*\n)/,
+        / {6}- name: build the proving and verifier keys\n {8}run: npm run compact\n((?: {6}#[^\n]*\n| {6}- name: (?:build the vault|fetch Midnight|fetch the network|copy the company account)[^\n]*\n(?: {8}timeout-minutes: \d+\n)? {8}run: [^\n]*\n)*)( {6}- run: npm run test:run -- [^\n]*\n)/,
         '$1$2      - name: build the proving and verifier keys\n        run: npm run compact\n'
       ),
       /runs the suite after/
@@ -1121,7 +1143,7 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     refuses(
       "the vault's keys are built AFTER the tests that read them",
       real.replace(
-        /( {6}- name: build the vault's proving and verifier keys\n {8}run: npm run compact:vault -- --full\n)((?: {6}#[^\n]*\n| {6}- name: (?:fetch (?:Midnight|the network)|copy the company account)[^\n]*\n(?: {8}timeout-minutes: \d+\n)? {8}run: [^\n]*\n)*)( {6}- run: npx vitest run [^\n]*\n)/,
+        /( {6}- name: build the vault's proving and verifier keys\n {8}run: npm run compact:vault -- --full\n)((?: {6}#[^\n]*\n| {6}- name: (?:fetch (?:Midnight|the network)|copy the company account)[^\n]*\n(?: {8}timeout-minutes: \d+\n)? {8}run: [^\n]*\n)*)( {6}- run: npm run test:run -- [^\n]*\n)/,
         '$2$3$1'
       ),
       /reads the vault's keys and is run by no step after they are built/
@@ -1164,7 +1186,7 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     refuses(
       "the account's keys are copied into the wallet AFTER the tests that prove with them",
       real.replace(
-        /( {6}- name: copy the company account's and the vault's keys into the wallet\n {8}run: npm run vendor-keys:account\n)( {6}- run: npx vitest run [^\n]*\n(?: {8}env:\n(?: {10}[^\n]*\n)*)?)/,
+        /( {6}- name: copy the company account's and the vault's keys into the wallet\n {8}run: npm run vendor-keys:account\n)( {6}- run: npm run test:run -- [^\n]*\n(?: {8}env:\n(?: {10}[^\n]*\n)*)?)/,
         '$2$1'
       ),
       /proves with the account's keys in the wallet and is run by no step after they are copied there/
@@ -1240,19 +1262,25 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     );
     refuses(
       'the run line swallows its failure',
-      real.replace('- run: npx vitest run ${{ matrix.files }}', '- run: npx vitest run ${{ matrix.files }} || true'),
+      real.replace(
+        '- run: npm run test:run -- ${{ matrix.files }}',
+        '- run: npm run test:run -- ${{ matrix.files }} || true'
+      ),
       /carries \|\|/
     );
     refuses(
       'the run is filtered to some tests',
-      real.replace('- run: npx vitest run ${{ matrix.files }}', '- run: npx vitest run -t nothing ${{ matrix.files }}'),
+      real.replace(
+        '- run: npm run test:run -- ${{ matrix.files }}',
+        '- run: npm run test:run -- -t nothing ${{ matrix.files }}'
+      ),
       /filters its run with -t/
     );
     refuses(
       'the run declares it has no keys',
       real.replace(
-        '- run: npx vitest run ${{ matrix.files }}\n',
-        "- run: npx vitest run ${{ matrix.files }}\n        env:\n          NO_PROVING_KEYS: '1'\n"
+        '- run: npm run test:run -- ${{ matrix.files }}\n',
+        "- run: npm run test:run -- ${{ matrix.files }}\n        env:\n          NO_PROVING_KEYS: '1'\n"
       ),
       /declares a run with no keys/
     );

@@ -7,9 +7,16 @@ import type { Identity } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { type AccountAddress, type CompanyLabel, readAccountAddress } from 'midnight-identity/profile/company-label';
 import { signDirectoryEntry } from 'midnight-identity/profile/records-key';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { seatBlinding, type SeatOpening } from 'vaults-core/core/seat-opening.js';
+import type { Account } from 'vaults-core/core/types.js';
+import { foundingInDeployState, holdersInAccountState } from 'vaults-wallet/chain/company-label-on-chain';
 import { fileTheOwedDirectoryEntry } from 'vaults-web-shared/directory-filed-here.js';
 import type { FreshJudge } from 'vaults-web-shared/http-sealed-pool-store.js';
 import { type OwedDirectoryEntry } from 'vaults-web-shared/keyring-blob.js';
+import { leavesOfTheContract } from 'vaults-web-shared/testing/directory-seats.js';
+import { anchoredOver } from 'vaults-web-shared/testing/record-tree-double.js';
+import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import {
   attestedIn,
   directoryHere,
@@ -18,15 +25,8 @@ import {
   type DirectoryRead
 } from 'vaults-web-shared/vault-page-doors.js';
 
-import { foundingInDeployState, holdersInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
-import type { Hex } from '../../src/core/crypto.js';
-import { seatBlinding, type SeatOpening } from '../../src/core/seat-opening.js';
-import type { Account } from '../../src/core/types.js';
 import { type DirectoryChainRead, directoryOf, type DirectoryStore } from '../../src/server/seat-directory-route.js';
 import { type MayFileUnder, mayFileUnderTheirSeat } from '../../src/server/vault-records-authority.js';
-import { leavesOfTheContract } from '../../src/testing/directory-seats.js';
-import { anchoredOver } from '../../src/testing/record-tree-double.js';
-import { viewOver } from '../../src/testing/writes-over-a-send.js';
 import { ledger, pureCircuits } from '../managed/contract/index.js';
 
 const hexOf = (b: Uint8Array): string => Buffer.from(b).toString('hex');

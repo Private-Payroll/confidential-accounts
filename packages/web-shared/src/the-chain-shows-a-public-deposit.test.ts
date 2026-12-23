@@ -1,16 +1,16 @@
 // Whether the chain shows one vault call of a transaction this device holds, as the vault worker looks for it at the
 // wallet's indexer; the ledger and the indexer are stood in, and the indexer's question is read off what is posted.
 import { entryPointHash } from '@midnightntwrk/ledger-v9';
-import { describe, expect, it } from 'vitest';
-
 import {
   indexerTransactionsByIdentifier,
   NoteIndexUnaskable,
   NoteIndexUnreadable,
   type TransactionByIdentifier,
   vaultCallOnChain
-} from '../../../src/midnight/note-index.js';
-import { bodyField } from '../../../src/testing/answer-body.js';
+} from 'vaults-core/midnight/note-index.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { describe, expect, it } from 'vitest';
+
 import { messageOf } from './company-view.test-support.js';
 import type { VaultAsk } from './vault-worker-client.js';
 import { answerVaultAsk } from './vault-worker-entry.js';

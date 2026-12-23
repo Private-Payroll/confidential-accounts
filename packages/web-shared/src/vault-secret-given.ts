@@ -1,9 +1,10 @@
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import {
   admitToNonceSecret,
   type NonceSecretReader,
   openNonceSecrets
-} from '../../../src/midnight/company-nonce-secret.js';
+} from 'vaults-core/midnight/company-nonce-secret.js';
+
 import type { DeviceRecords, DeviceSigner } from './deposit-on-device.js';
 import { nonceSecretOpenerOf } from './own-copy-opened.js';
 

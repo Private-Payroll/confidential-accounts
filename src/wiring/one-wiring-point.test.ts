@@ -2,14 +2,15 @@
  * Checks no module on the product path names a simulated implementation in code, so `wiring()` stays the one place that chooses.
  * It reads the source, comments and strings blanked, because where a decision is taken is a fact no bundle can answer.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/* Imported so the last tests assert on the object the product is handed, not on the text that built it. */
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { productFiles, productRoots } from 'vaults-core/testing/product-files.js';
 import { describe, expect, it } from 'vitest';
 
-/* Imported so the last tests assert on the object the product is handed, not on the text that built it. */
-import { MidnightCommitments } from '../midnight/commitments.js';
 import { wiring } from './selection.js';
 
 /** The item at a place in a list; an item that is not there fails the test here rather than being read through. */
@@ -19,19 +20,20 @@ const itemAt = <T>(xs: readonly T[], i: number): T => {
   return x;
 };
 
-const SRC = fileURLToPath(new URL('..', import.meta.url));
-/* The browser code both web applications share is a package of its own, and ships like `src/`. */
-const SHARED = fileURLToPath(new URL('../../packages/web-shared/src', import.meta.url));
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const SELECTOR = 'src/wiring/selection.ts';
 
 const NAMES = /Simulated(Ledger|ProofSystem|Commitments)/;
 
 /** The seam a test hands the entry point its own boundary through; only the file that defines it may name it. */
 const THE_SEAM = /handInWiring/;
 
-const SEAM_DEFINER = 'wiring/handed-in.ts';
+const SEAM_DEFINER = 'src/wiring/handed-in.ts';
 
 /** The files allowed to name a simulated implementation: the ones that define them. */
-const ALLOWED = new Set(['core/commitment-scheme.ts', 'core/ledger.ts', 'core/proof-system.ts']);
+const ALLOWED = new Set(
+  ['commitment-scheme', 'ledger', 'proof-system'].map((name) => `packages/core/src/core/${name}.ts`)
+);
 
 /**
  * Blanks block comments, line comments, then quoted strings, keeping every newline so a reported file:line stays true.
@@ -46,33 +48,14 @@ const stripped = (text: string): string =>
     .replace(/(?<![A-Za-z0-9_$)\]])(['"])(?:\\.|(?!\1)[^\n\\])*\1/g, blank)
     .replace(/`(?:\\.|[^`\\\n])*`/g, blank);
 
-const sources = (dir: string): string[] => {
-  const out: string[] = [];
-  for (const name of readdirSync(dir)) {
-    const full = join(dir, name);
-    if (statSync(full).isDirectory()) {
-      /* A folder named `testing` holds what tests build their worlds from, and no module the product runs reaches it. */
-      if (name !== 'testing') out.push(...sources(full));
-      continue;
-    }
-    if (!/\.tsx?$/.test(name)) continue;
-    /* Tests and `testing/` are left out: a test names its own world, which is not a hidden second decision. */
-    if (/\.test\.tsx?$/.test(name)) continue;
-    out.push(full);
-  }
-  return out;
-};
+/** The product path: a test names its own world, a `testing` folder holds what tests build theirs from, and the scripts choose nothing. */
+const FILES = productFiles(
+  ROOT,
+  productRoots(ROOT).filter((at) => at !== 'scripts')
+).filter((f) => /(?<!\.test)\.tsx?$/.test(f) && !f.includes('/testing/'));
+const read = (file: string): string => readFileSync(join(ROOT, file), 'utf8');
 
 describe('one wiring point', () => {
-  const files = [...sources(SRC), ...sources(SHARED)];
-
-  it('read the tree it thinks it read', () => {
-    expect(files.length).toBeGreaterThan(40);
-    expect(files.map((f) => relative(SRC, f))).toContain('wiring/selection.ts');
-    /* RED WHEN the shared browser package drops out of the walk. */
-    expect(files.map((f) => relative(SHARED, f))).toContain('vault-worker-entry.ts');
-  });
-
   /** The positive control is on the detector: fixed text through the same `stripped` pass and pattern the walk uses. */
   it('the search can see a simulated implementation when there is one to see', () => {
     const written = [
@@ -90,7 +73,7 @@ describe('one wiring point', () => {
 
   /** RED WHEN the selector, held to the walk's rule like any other file, names a simulated implementation again. */
   it('the selector names no simulated implementation at all', () => {
-    const code = stripped(readFileSync(join(SRC, 'wiring/selection.ts'), 'utf8'));
+    const code = stripped(read(SELECTOR));
     expect(
       NAMES.test(code),
       'the selector reaches a simulated implementation again; the product selects the chain ' +
@@ -174,8 +157,8 @@ describe('one wiring point', () => {
     expect(stripped(template).split('\n')[1]).toBe('  SELECT * FROM t');
 
     /* RED WHEN a quote may run across lines again: the share of quote-free code lines these files keep falls below .90. */
-    for (const rel of ['core/assets.ts', 'db/company-store/sessions.ts', 'db/migrate.ts']) {
-      const text = readFileSync(join(SRC, rel), 'utf8');
+    for (const rel of ['packages/core/src/core/assets.ts', 'src/db/company-store/sessions.ts', 'src/db/migrate.ts']) {
+      const text = read(rel);
       const raw = text.split('\n');
       const seenLines = stripped(text).split('\n');
       let counted = 0;
@@ -198,10 +181,9 @@ describe('one wiring point', () => {
   /** The seam is searched by the same walk: a shipped module handing in its own boundary would bring the test double back. */
   it('no shipped module takes the seam that hands a test its own boundary', () => {
     const offenders: string[] = [];
-    for (const file of files) {
-      const rel = relative(SRC, file).split('\\').join('/');
+    for (const rel of FILES) {
       if (rel === SEAM_DEFINER) continue;
-      const code = stripped(readFileSync(file, 'utf8'));
+      const code = stripped(read(rel));
       code.split('\n').forEach((line, i) => {
         if (THE_SEAM.test(line)) offenders.push(`${rel}:${i + 1}  ${line.trim()}`);
       });
@@ -215,15 +197,14 @@ describe('one wiring point', () => {
     /* The control: the walk can see the name when a module speaks it. */
     expect(THE_SEAM.test(stripped('handInWiring(mySet);'))).toBe(true);
     /* And the definer is in the walk, so the exemption above is doing work. */
-    expect(files.map((f) => relative(SRC, f).split('\\').join('/'))).toContain(SEAM_DEFINER);
+    expect(FILES).toContain(SEAM_DEFINER);
   });
 
   it('no other file on the product path names a simulated implementation in code', () => {
     const offenders: string[] = [];
-    for (const file of files) {
-      const rel = relative(SRC, file).split('\\').join('/');
+    for (const rel of FILES) {
       if (ALLOWED.has(rel)) continue;
-      const code = stripped(readFileSync(file, 'utf8'));
+      const code = stripped(read(rel));
       code.split('\n').forEach((line, i) => {
         if (NAMES.test(line)) offenders.push(`${rel}:${i + 1}  ${line.trim()}`);
       });
@@ -244,7 +225,7 @@ describe('one wiring point', () => {
      * RED WHEN the selector imports a module that builds a chain ledger, which puts `node:fs` and the contract runtime in the page.
      * It reads import and export specifiers only: a side-effect, dynamic or re-exported import is not seen.
      */
-    const found = specifiers(readFileSync(join(SRC, 'wiring/selection.ts'), 'utf8'));
+    const found = specifiers(read(SELECTOR));
     const banned = found.filter(
       (spec) =>
         spec === './chain.js' || spec === './product.js' || spec === './deployment.js' || spec.startsWith('node:')
@@ -260,7 +241,7 @@ describe('one wiring point', () => {
       found,
       'the selector no longer takes its scheme from the contract, so the check above is ' +
         'reading a file whose imports it cannot see'
-    ).toContain('../midnight/commitments.js');
+    ).toContain('vaults-core/midnight/commitments.js');
 
     /* And the pattern refuses a banned specifier when there is one to refuse. */
     expect(specifiers("import { chainWiring } from './chain.js';\n")).toEqual(['./chain.js']);

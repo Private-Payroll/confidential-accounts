@@ -1,14 +1,15 @@
 /* A private payment out of a company's vault, and a merge of its notes, from a signer's own device; nothing that
  * opens a note leaves it, and the pool advances only once the chain shows the step. */
-import type { Hex } from '../../../src/core/crypto.js';
-import { STEP_LIMITS } from '../../../src/midnight/payment-plan.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { STEP_LIMITS } from 'vaults-core/midnight/payment-plan.js';
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire
-} from '../../../src/midnight/private-payment-wire.js';
-import { PaymentJournalInStore } from '../../../src/midnight/vault-journal.js';
-import type { Note } from '../../../src/midnight/vault-notes.js';
-import { SealedNotePool } from '../../../src/midnight/vault-pool.js';
+} from 'vaults-core/midnight/private-payment-wire.js';
+import { PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
+import type { Note } from 'vaults-core/midnight/vault-notes.js';
+import { SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
+
 import { handedOver, refusedBeforeSending } from './hand-over.js';
 import { refuseUnlessPayableNow } from './payment-payable-now.js';
 import type { EventOnTheWire, NoteOnTheWire } from './vault-builder.js';

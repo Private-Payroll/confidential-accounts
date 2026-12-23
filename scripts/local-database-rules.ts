@@ -25,7 +25,11 @@ export function localDatabasePortFrom(
   env: Readonly<Record<string, string | undefined>>
 ): { port: number } | { refusal: string } {
   const chosen = portFrom(env, LOCAL_DATABASE_PORT_SETTING, LOCAL_DATABASE_PORT);
-  return 'refusal' in chosen ? { refusal: `${chosen.refusal}, so the local database was not started.` } : chosen;
+  return 'refusal' in chosen
+    ? {
+        refusal: `${chosen.refusal}, so the local database was not started. Set it to such a port, or remove it to use ${LOCAL_DATABASE_PORT}.`
+      }
+    : chosen;
 }
 
 /** The file the process holding the folder names itself in, beside the folder. */
@@ -73,7 +77,7 @@ export function launcherNamed(text: string): Taker | null {
 /** The refusal of a take that another process won between this one's look and its own create. */
 export const takenThisMoment = (dir: string): string =>
   `another process took ${dir} at the same moment. Nothing was started and nothing was stopped. ` +
-  'Close the other window, or start again once it has finished.';
+  'Stop the other process, or start again once it has finished.';
 
 /**
  * Taken unless the file names a live taker: another process, running the script the file names, that started no later
@@ -90,8 +94,8 @@ export function launcherStep(found: {
   if (!seen.command.includes(basename(named.script)) || seen.startedAt > named.startedAt) return 'take';
   return {
     refusal:
-      `${named.holder} is already ${HOLDERS[named.holder].doing} ${found.dir} (process ${named.pid}). Nothing was started and nothing was stopped. ` +
-      'Close that window first, then start again.'
+      `${basename(named.script)} is already ${HOLDERS[named.holder].doing} ${found.dir} (process ${named.pid}). Nothing was started and nothing was stopped. ` +
+      'Stop that process, then start again.'
   };
 }
 
@@ -164,7 +168,7 @@ export function refuseAPasswordOthersCanRead(file: string, mode: number): string
 export function refuseATakenDatabasePort(port: number, answers: boolean): string | null {
   if (!answers) return null;
   return (
-    `something on this machine already answers on port ${port}, and it is not the local database this launcher keeps. ` +
+    `something on this machine already answers on port ${port}, and it is not the local database these scripts keep. ` +
     `Nothing was started. Stop it, or set ${LOCAL_DATABASE_PORT_SETTING} to a free port.`
   );
 }

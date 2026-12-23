@@ -16,16 +16,8 @@ import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { companyLabelOf } from 'midnight-identity/profile/company-label';
 import type { DirectoryEntryStatement } from 'midnight-identity/profile/records-key';
 import { signDirectoryEntry, signRecordsKey } from 'midnight-identity/profile/records-key';
-import { describe, expect, it } from 'vitest';
-
-import {
-  accountFieldsIn,
-  holdersOnChain,
-  paymentsInAccountState
-} from '../../apps/wallet/src/chain/company-label-on-chain.js';
-import { Contract, pureCircuits } from '../../contracts/managed/contract/index.js';
-import { ledger as readAccountLedger } from '../../contracts/managed/contract/index.js';
-import { witnesses } from '../../contracts/src/witnesses.js';
+import { Contract, pureCircuits } from 'vaults-contracts/account';
+import { ledger as readAccountLedger } from 'vaults-contracts/account';
 import {
   AccountSimulator,
   change,
@@ -35,52 +27,52 @@ import {
   PAY_RECORD_KEY,
   privateStateFor,
   removalPayloadFor
-} from '../../contracts/test/simulator.js';
-import { foundingSeatHere } from '../../packages/web-shared/src/founding-seat-here.js';
-import {
-  type CompanyRecordsHere,
-  RunNotReadHere,
-  runRebuiltHere
-} from '../../packages/web-shared/src/run-rebuilt-here.js';
-import { type DirectoryHere, directoryHere } from '../../packages/web-shared/src/vault-page-doors.js';
-import { payKeyMadeWith, refuseWhatThisDeviceDidNotMake } from '../../packages/web-shared/src/what-this-device-made.js';
-import { newStateBlinding, sealState } from '../core/account.js';
-import { fromHex, type Hex, newSigningKeypair, newSymmetricKey, toHex } from '../core/crypto.js';
-import { openStateRecord, signedFoundingState } from '../core/founding-state.js';
-import { invitationIdOf, newInvitationToken } from '../core/invitation.js';
-import { signRunFiling } from '../core/run-filing.js';
-import { factsOfThePaid, runLegOf } from '../core/run-legs.js';
-import { sealRecord } from '../core/sealed-records.js';
-import { seatBlinding, type SeatOpening } from '../core/seat-opening.js';
-import type { Employee, PayrollRun, RosterEmployee, SealedRun } from '../core/types.js';
-import { assetBlindingOf } from '../midnight/commitments.js';
-import { buildRun } from '../midnight/payout-tree.js';
-import { vouchedFreshOf } from '../midnight/record-tree.js';
-import { type SealedCompanyRecord, signCompanyFiling } from '../midnight/sealed-record-wire.js';
-import type { DirectoryFiling, RetireChange } from '../midnight/seat-directory.js';
-import { directoryEntryMade } from '../midnight/seat-directory.js';
-import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../testing/assets.js';
-import { accountAddressFrom } from '../testing/branded-ids.js';
-import { leavesOfTheContract } from '../testing/directory-seats.js';
-import { noRetirementOnChain, retirementsOnChain } from '../testing/directory-seats.js';
-import { freshStore } from '../testing/fresh-store.js';
+} from 'vaults-contracts/test/simulator';
+import { witnesses } from 'vaults-contracts/witnesses';
+import { newStateBlinding, sealState } from 'vaults-core/core/account.js';
+import { fromHex, type Hex, newSigningKeypair, newSymmetricKey, toHex } from 'vaults-core/core/crypto.js';
+import { openStateRecord, signedFoundingState } from 'vaults-core/core/founding-state.js';
+import { invitationIdOf, newInvitationToken } from 'vaults-core/core/invitation.js';
+import { signRunFiling } from 'vaults-core/core/run-filing.js';
+import { factsOfThePaid, runLegOf } from 'vaults-core/core/run-legs.js';
+import { sealRecord } from 'vaults-core/core/sealed-records.js';
+import { seatBlinding, type SeatOpening } from 'vaults-core/core/seat-opening.js';
+import type { Employee, PayrollRun, RosterEmployee, SealedRun } from 'vaults-core/core/types.js';
+import { assetBlindingOf } from 'vaults-core/midnight/commitments.js';
+import { buildRun } from 'vaults-core/midnight/payout-tree.js';
+import { vouchedFreshOf } from 'vaults-core/midnight/record-tree.js';
+import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { DirectoryFiling, RetireChange } from 'vaults-core/midnight/seat-directory.js';
+import { directoryEntryMade } from 'vaults-core/midnight/seat-directory.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+import { accountFieldsIn, holdersOnChain, paymentsInAccountState } from 'vaults-wallet/chain/company-label-on-chain';
+import { foundingSeatHere } from 'vaults-web-shared/founding-seat-here.js';
+import { type CompanyRecordsHere, RunNotReadHere, runRebuiltHere } from 'vaults-web-shared/run-rebuilt-here.js';
+import { leavesOfTheContract } from 'vaults-web-shared/testing/directory-seats.js';
+import { noRetirementOnChain, retirementsOnChain } from 'vaults-web-shared/testing/directory-seats.js';
 import {
   invitedAsRaised,
   invitedSeatsOfTheTestChain,
   proposalIdentityOfTheContract
-} from '../testing/invitation-approved.js';
-import { noOneOffsHere } from '../testing/no-one-offs.js';
-import { payeeFor } from '../testing/payees.js';
+} from 'vaults-web-shared/testing/invitation-approved.js';
+import { noOneOffsHere } from 'vaults-web-shared/testing/no-one-offs.js';
 import {
   anchoredEntering,
   everyRunAndProposalEntered,
   type FoundedWith,
   heldEntering
-} from '../testing/record-tree-double.js';
+} from 'vaults-web-shared/testing/record-tree-double.js';
+import { type DirectoryHere, directoryHere } from 'vaults-web-shared/vault-page-doors.js';
+import { payKeyMadeWith, refuseWhatThisDeviceDidNotMake } from 'vaults-web-shared/what-this-device-made.js';
+import { describe, expect, it } from 'vitest';
+
+import { freshStore } from '../testing/fresh-store.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { stateBytesServedBy } from '../testing/the-state-a-simulated-account-serves.js';
-import { vaultDetails } from '../testing/vault-details.js';
 import { directoryChainFromTheContract, directoryOf } from './seat-directory-route.js';
 
 const ACCOUNT = accountAddressFrom('dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8');
@@ -617,7 +609,7 @@ describe("THE DIRECTORY REPLAYED FROM THE SEATS' FILINGS NAMES THE FOUNDING SIGN
     await expect(runRebuiltHere(records, CO, 'prp_2', KEY)).rejects.toThrow(
       /No payroll run of this company raised this proposal/
     );
-    const { signedStateHere } = await import('../../packages/web-shared/src/run-rebuilt-here.js');
+    const { signedStateHere } = await import('vaults-web-shared/run-rebuilt-here.js');
     expect((await signedStateHere(recordsOver(here, STATE, STATE, first), CO, KEY)).payKey).toBe(PAY_KEY);
 
     /* RED WHEN: a state that will not open with this device's key is read as if it had opened. */
@@ -765,7 +757,7 @@ describe("THE DIRECTORY REPLAYED FROM THE SEATS' FILINGS NAMES THE FOUNDING SIGN
     expect([founding.person, founding.signingKey]).toEqual(['f', signing.F.publicKey]);
     /* RED WHEN: F's retirement, believed through the replay, takes the company's founding seat away with it. */
     expect(founding.retired).not.toBeNull();
-    const { signedStateHere } = await import('../../packages/web-shared/src/run-rebuilt-here.js');
+    const { signedStateHere } = await import('vaults-web-shared/run-rebuilt-here.js');
     expect((await signedStateHere(recordsOver(here, STATE, STATE, filings.slice(0, 2)), CO, KEY)).payKey).toBe(PAY_KEY);
     /* RED WHEN: a first state X signed is believed through the claim X filed first. */
     const { filedBy: _f, ...unsignedState } = STATE;

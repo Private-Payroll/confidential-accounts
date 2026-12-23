@@ -19,8 +19,8 @@ import { buildSetting } from 'midnight-identity/profile/origin';
 import type { ServedHandedIn } from 'midnight-identity/profile/request';
 import { REQUEST_SCHEMA } from 'midnight-identity/profile/request';
 import type { KeyringHandedIn, SealedKeyring } from 'midnight-identity/profile/unlock';
+import { randomBytes, toHex } from 'vaults-core/core/crypto.js';
 
-import { randomBytes, toHex } from '../../../src/core/crypto.js';
 import { serviceNotReached } from './hand-over.js';
 import {
   askWallet,

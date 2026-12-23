@@ -5,8 +5,10 @@
     // which the component kit's `@/` aliases need.
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "customConditions": ["midnight-accounts-source"],
     "lib": ["ES2022", "DOM"],
     "strict": true,
+    "isolatedModules": true,
     "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
@@ -17,8 +19,5 @@
     "jsx": "react-jsx",
     "rootDir": "src"
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx"],
-  // Two tests that import the application are typechecked by apps/wallet/tsconfig.json,
-  // which resolves both halves; this package's vitest still runs them.
-  "exclude": ["src/profile/registry-open.test.tsx", "src/profile/unlock.test.ts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
 }

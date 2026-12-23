@@ -1,10 +1,10 @@
 /** Approval thresholds per vault, and the reserved signer scope that a seat's rights are read from. */
 import { fileURLToPath } from 'node:url';
 
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { contractSourceText } from '../../scripts/contract-sources.mjs';
-import { fromHex, toHex } from '../../src/core/crypto.js';
+import { contractSourceText } from '../contract-sources.mjs';
 import { pureCircuits } from '../managed/contract/index.js';
 import { AccountSimulator, type Change, change, payoutTreeOf, privateStateFor, sumArgsOf } from './simulator.js';
 

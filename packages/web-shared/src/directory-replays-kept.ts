@@ -1,5 +1,5 @@
 /** Replays of each company's directory, kept in this page's memory under what they were replayed from. */
-import type { DirectoryReplayKept } from '../../../src/midnight/directory-replayed.js';
+import type { DirectoryReplayKept } from 'vaults-core/midnight/directory-replayed.js';
 
 /**
  * A replay kept under what it was replayed from: `judged`, a digest of the judge's inputs, and `marks`, one per version

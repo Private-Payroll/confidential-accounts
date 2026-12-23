@@ -1,7 +1,7 @@
 /** The statements that read and write a sign-in's row, each keyed on its token's hash or on its own person. */
 import type { TransactionSql } from 'postgres';
+import { toHex } from 'vaults-core/core/crypto.js';
 
-import { toHex } from '../../core/crypto.js';
 import { tokenHash, type WhyNotLive } from '../../core/sessions.js';
 import type { CompanyStore, LookupScope, PersonScope } from '../company-store.js';
 

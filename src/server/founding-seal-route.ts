@@ -1,13 +1,13 @@
 /** The route that sends a finished company's founding seal: the founding seat's one `sealToSeat` call. */
 import type express from 'express';
+import type { CompanyCreationState } from 'vaults-core/core/company-founding.js';
+import type { AccountDeploy, SealedAccount } from 'vaults-core/core/types.js';
+import type { SubmittedTransaction } from 'vaults-core/midnight/account-deploy.js';
+import { refusalForFoundingSeal } from 'vaults-core/wiring/calls-moving-nothing.js';
 import { z } from 'zod';
 
-import type { CompanyCreationState } from '../core/company-founding.js';
-import type { AccountDeploy, SealedAccount } from '../core/types.js';
 import type { CompanyWritesAt } from '../db/company-at.js';
 import type { PostgresStore } from '../db/postgres-store.js';
-import type { SubmittedTransaction } from '../midnight/account-deploy.js';
-import { refusalForFoundingSeal } from '../wiring/calls-moving-nothing.js';
 import { companyScopeOf } from './request-scope.js';
 import { type Answer, answerHeld, answerOnceReleased, claimed } from './send-claims.js';
 

@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { intentShapeOf, routeOf, type ActIntent } from 'midnight-identity/profile/request';
-import { signingPublicKeyOf } from '../../../../src/core/crypto.js';
+import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import { StepRefused, type StepContext, type Words } from './definition.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../../src/testing/assets.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import { NO_VIEW_OPENED, stepOverItsCall } from './step-views.test-support.js';
 
 /*
@@ -27,12 +27,12 @@ const t = vi.hoisted(() => ({
   raised: 'waiting-for-approvals'
 }));
 const CHAIN_ID = 'dd'.repeat(32);
-vi.mock('../../../../packages/web-shared/src/seats-leaving-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/seats-leaving-here.js')>()),
+vi.mock('vaults-web-shared/seats-leaving-here.js', async (real) => ({
+  ...(await real<typeof import('vaults-web-shared/seats-leaving-here.js')>()),
   seatsUnderARaisedRemovalHere: async () => new Set<string>()
 }));
-vi.mock('../../../../packages/web-shared/src/may-file-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/may-file-here.js')>()),
+vi.mock('vaults-web-shared/may-file-here.js', async (real) => ({
+  ...(await real<typeof import('vaults-web-shared/may-file-here.js')>()),
   mayFileHere: async (read: () => Promise<unknown>, key: string, kind: string) => {
     await read();
     t.mayFile.push({ key, kind });
@@ -40,8 +40,8 @@ vi.mock('../../../../packages/web-shared/src/may-file-here.js', async (real) => 
     return t.refusal;
   }
 }));
-vi.mock('../../../../packages/web-shared/src/spending-policy-here.js', async (real) => {
-  const actual = await real<typeof import('../../../../packages/web-shared/src/spending-policy-here.js')>();
+vi.mock('vaults-web-shared/spending-policy-here.js', async (real) => {
+  const actual = await real<typeof import('vaults-web-shared/spending-policy-here.js')>();
   /* The shared code: a raise files the proposal with the raiser's approval; a carrying out closes it. */
   const governed = (kind: string, doors: unknown, input: any) => {
     t.onDevice.push({ kind, doors, input });

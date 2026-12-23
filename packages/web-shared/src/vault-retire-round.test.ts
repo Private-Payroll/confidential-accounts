@@ -4,13 +4,13 @@
  * where each proposal stands and what the vault holds, moved by what the device sends.
  */
 import { describe, it, expect } from 'vitest';
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { sealTransferProposal, signProposalFiling } from '../../../src/core/proposal-filing.js';
-import type { SealedProposal } from '../../../src/core/types.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { sealTransferProposal, signProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
 import { identityOfAChange, type RoundOnChain } from './governed-call-builder.js';
 import { proposalsKeptInATest } from './a-vaults-start-proposals.test-support.js';
-import { adoptionRoundOf } from '../../../src/midnight/vault-start.js';
+import { adoptionRoundOf } from 'vaults-core/midnight/vault-start.js';
 import {
   approveRetireHere,
   carryRetireHere,

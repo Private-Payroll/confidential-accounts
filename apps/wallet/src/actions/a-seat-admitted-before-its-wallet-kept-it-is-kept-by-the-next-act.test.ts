@@ -2,17 +2,17 @@ import { x25519 } from '@noble/curves/ed25519.js';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
+import { type Hex, signingPublicKeyOf, toHex, wrapKey } from 'vaults-core/core/crypto.js';
+import type { SignerOffer } from 'vaults-core/core/invitation.js';
+import { aServedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import type * as companyJudgesModule from 'vaults-web-shared/company-judges.js';
+import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
+import type { PendingSeat } from 'vaults-web-shared/keyring-entry-readers.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type * as companyJudgesModule from '../../../../packages/web-shared/src/company-judges.js';
-import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
-import type { PendingSeat } from '../../../../packages/web-shared/src/keyring-entry-readers.js';
-import { type Hex, signingPublicKeyOf, toHex, wrapKey } from '../../../../src/core/crypto.js';
-import type { SignerOffer } from '../../../../src/core/invitation.js';
-import { aServedAccount } from '../../../../src/testing/a-sealed-account-of-members.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
 import { aChainServing, aKeyringReading, aStepContext, intent } from './a-company-reach.test-support.js';
 import { firstReadsAnswered } from './step-views.test-support.js';
 
@@ -20,7 +20,7 @@ import { firstReadsAnswered } from './step-views.test-support.js';
 // the id of the wrap its seat opens. The judges are stood in: what they believe of the roster is each case's.
 
 const t = vi.hoisted(() => ({ roster: null as unknown }));
-vi.mock('../../../../packages/web-shared/src/company-judges.js', async (real) => ({
+vi.mock('vaults-web-shared/company-judges.js', async (real) => ({
   ...(await real<typeof companyJudgesModule>()),
   companyJudges: () => ({ companyKeysFor: async () => ({}), openedHere: async () => t.roster })
 }));

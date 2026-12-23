@@ -12,38 +12,39 @@ import type * as SeatKeys from 'midnight-identity/profile/seat-keys';
 import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
 import type * as Unlock from 'midnight-identity/profile/unlock';
 import { checkShieldedAddress } from 'midnight-identity/wallet/address-shape';
+import { pureCircuits } from 'vaults-contracts/account';
+import { NIGHT } from 'vaults-core/core/assets.js';
+import { fromHex, type Hex, toHex, wrapKey } from 'vaults-core/core/crypto.js';
+import { decideList } from 'vaults-core/core/provenance.js';
+import { storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
+import type { SealedRun } from 'vaults-core/core/types.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { startNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { PAIR_NETWORK } from 'vaults-core/midnight/network.js';
+import { sealingKeyPairOf, sealPayKeyTo } from 'vaults-core/midnight/on-chain-seal.js';
+import { payKeyCommitmentOf } from 'vaults-core/midnight/pay-key-commitment.js';
+import { SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
+import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
+import { payKeysReadOff } from 'vaults-core/testing/pay-keys-a-wallet-reads-off-the-chain.js';
+import { unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
+import { spendingPolicyKeysOf } from 'vaults-web-shared/governed-call-arguments.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
+import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
+import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
+import type { AnsweredCall } from 'vaults-web-shared/records-source.js';
+import { superAdminWorkerOver } from 'vaults-web-shared/super-admin-asks.js';
+import { type AnchorDoorsBare, throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
+import { anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { storeReachOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+import { fileVaultInfoHere } from 'vaults-web-shared/vault-info-filed-here.js';
+import { vaultInfoRecordsFor } from 'vaults-web-shared/vault-info-here.js';
+import { judgeIn } from 'vaults-web-shared/vault-page-doors.js';
+import { LEDGER_PARAMETERS_HEADER } from 'vaults-web-shared/vault-private-deposit.js';
+import type { InvitedSeatOnTheWire, VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import { afterAll, beforeAll, vi } from 'vitest';
 
-import { pureCircuits } from '../../../../contracts/managed/contract/index.js';
-import { spendingPolicyKeysOf } from '../../../../packages/web-shared/src/governed-call-arguments.js';
-import { inviteHere } from '../../../../packages/web-shared/src/invitation-on-device.js';
-import {
-  acceptAsPayeeHere,
-  openInvitationHere
-} from '../../../../packages/web-shared/src/invitation-taken-on-device.js';
-import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { anchorTheRecordsHere } from '../../../../packages/web-shared/src/records-anchored-here.js';
-import type { AnsweredCall } from '../../../../packages/web-shared/src/records-source.js';
-import { superAdminWorkerOver } from '../../../../packages/web-shared/src/super-admin-asks.js';
-import { fileVaultInfoHere } from '../../../../packages/web-shared/src/vault-info-filed-here.js';
-import { vaultInfoRecordsFor } from '../../../../packages/web-shared/src/vault-info-here.js';
-import { judgeIn } from '../../../../packages/web-shared/src/vault-page-doors.js';
-import { LEDGER_PARAMETERS_HEADER } from '../../../../packages/web-shared/src/vault-private-deposit.js';
-import type {
-  InvitedSeatOnTheWire,
-  VaultBuilderClient
-} from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { NIGHT } from '../../../../src/core/assets.js';
-import { fromHex, type Hex, toHex, wrapKey } from '../../../../src/core/crypto.js';
-import { decideList } from '../../../../src/core/provenance.js';
-import { storedSignerLeaf } from '../../../../src/core/signer-leaf.js';
-import type { SealedRun } from '../../../../src/core/types.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
-import { startNonceSecret } from '../../../../src/midnight/company-nonce-secret.js';
-import { theNetwork } from '../../../../src/midnight/network.js';
-import { sealingKeyPairOf, sealPayKeyTo } from '../../../../src/midnight/on-chain-seal.js';
-import { payKeyCommitmentOf } from '../../../../src/midnight/pay-key-commitment.js';
-import { SealedNotePool } from '../../../../src/midnight/vault-pool.js';
 import {
   chainRead,
   fileDatabase,
@@ -90,14 +91,7 @@ import {
 import { companyCheck } from '../../../../src/server/readers-route.js';
 import { runRoutes } from '../../../../src/server/run-routes.js';
 import { directoryOf as directoryNowOf } from '../../../../src/server/seat-directory-route.js';
-import { type AnchorDoorsBare, throughAView } from '../../../../src/testing/anchor-doors-through-a-view.js';
-import { bodyField, bodyString } from '../../../../src/testing/answer-body.js';
-import { payKeysReadOff } from '../../../../src/testing/pay-keys-a-wallet-reads-off-the-chain.js';
-import { unshieldedPayeeFor } from '../../../../src/testing/payees.js';
-import { portOf } from '../../../../src/testing/port-of.js';
-import { anchorFunctions, anchorSentInATest } from '../../../../src/testing/record-tree-double.js';
 import { signedInByTheTestHeader } from '../../../../src/testing/signed-in-here.js';
-import { storeReachOver, writesOver } from '../../../../src/testing/writes-over-a-send.js';
 import { FOUNDING_SEAT } from '../keyring/founding-seat.js';
 import type { CompanyChain } from './company-reach.js';
 import { companyReachFor, keptReach } from './company-reach.js';
@@ -107,6 +101,7 @@ import { carriedNotAsHeld, loggedInSendOrder, recordsCarried } from './records-c
 import { MOST_SEATS } from './seat-invited-seat-found.js';
 import { madeByTheWords, pinnedIn } from './seats-the-words-make.test-support.js';
 import { stepOverItsCall } from './step-views.test-support.js';
+import { keysOfSeats } from './unlock-keys-of-seats.test-support.js';
 import { rebuildDoorsIn, upkeepSteps } from './upkeep.js';
 import type * as VaultSecretKept from './vault-secret-kept.js';
 
@@ -135,18 +130,11 @@ vi.mock('midnight-identity/profile/seat-keys', async (real) => {
   const { committeeKeyFor: keyFor } = await import('midnight-identity/profile/committee-key');
   return seatKeysAsSeated(await real<typeof SeatKeys>(), keyFor);
 });
-/* A seat of this company signed its directory entry for a records key made from a fixed secret, so the key its wallet holds is the one its entry attests; any other wallet holds the key its identity gives. */
-const keysOfSeats = vi.hoisted(() => new Map<string, Uint8Array>());
+/* Each seat's wallet gives the key its directory entry attests. */
 vi.mock('midnight-identity/profile/unlock', async (real) => {
-  const actual = await real<typeof Unlock>();
-  const { committeeKeyFor: committeeKeyOf } = await import('midnight-identity/profile/committee-key');
-  return {
-    ...actual,
-    unlockKeyFor: (identity: Identity, ask: Parameters<typeof actual.unlockKeyFor>[1]) => {
-      const seat = keysOfSeats.get(committeeKeyOf(identity, ask.company).value);
-      return seat === undefined ? actual.unlockKeyFor(identity, ask) : Uint8Array.from(seat);
-    }
-  };
+  const { unlockAsSeated } = await import('./unlock-keys-of-seats.test-support.js');
+  const { committeeKeyFor: keyFor } = await import('midnight-identity/profile/committee-key');
+  return unlockAsSeated(await real<typeof Unlock>(), keyFor);
 });
 vi.mock('./vault-secret-kept.js', async (real) => {
   const actual = await real<typeof VaultSecretKept>();
@@ -182,7 +170,7 @@ if (!hadAWindow) g.window = { location: { hostname: 'wallet.example', origin: 'h
 const { actionFor } = await import('./registry.js');
 if (!hadAWindow) delete g.window;
 
-const NETWORK = theNetwork();
+const NETWORK = PAIR_NETWORK;
 
 /*
  * A person's own wallet in this company: it holds the DUST to pay a call's fee, pays it with one spend, and sends the

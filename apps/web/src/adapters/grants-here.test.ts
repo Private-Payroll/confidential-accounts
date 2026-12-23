@@ -1,16 +1,11 @@
 // @vitest-environment jsdom
+import { type Hex, newSymmetricKey, sign, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { entriesInOrder, type GrantEntry, grantEntryOf, grantsMessage } from 'vaults-core/midnight/grants-record.js';
 import type * as keyringModule from 'vaults-web-shared/keyring.js';
 import type * as purposeWrapsModule from 'vaults-web-shared/purpose-wraps.js';
 import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { type Hex, newSymmetricKey, sign, signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import {
-  entriesInOrder,
-  type GrantEntry,
-  grantEntryOf,
-  grantsMessage
-} from '../../../../src/midnight/grants-record.js';
 import type * as filingJudgeModule from './filing-judge.js';
 import { aViewOf } from './page-view.test-support.js';
 import { ACT_REFUSAL } from './refusals.js';

@@ -1,14 +1,14 @@
 /** What a seat whose removal is approved files is not entered from its own wallet; a removal only raised stops nobody. */
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import type * as RoundOpenedHereModule from 'vaults-web-shared/round-opened-here.js';
+import type * as RunRebuiltHereModule from 'vaults-web-shared/run-rebuilt-here.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { aServedProposal } from 'vaults-web-shared/testing/sealed-records.js';
+import type * as VaultPageDoorsModule from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type * as RoundOpenedHereModule from '../../../../packages/web-shared/src/round-opened-here.js';
-import type * as RunRebuiltHereModule from '../../../../packages/web-shared/src/run-rebuilt-here.js';
-import type * as VaultPageDoorsModule from '../../../../packages/web-shared/src/vault-page-doors.js';
-import { signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
-import { aServedProposal } from '../../../../src/testing/sealed-records.js';
 import {
   ACCOUNT,
   aCompanyKeyHere,
@@ -24,15 +24,15 @@ const LEAF = 'e1'.repeat(32);
 const RAISER = 'e2'.repeat(32);
 
 const t = vi.hoisted(() => ({ opens: 'removal' as 'removal' | 'fails', opened: 0 }));
-vi.mock('../../../../packages/web-shared/src/vault-page-doors.js', async (real) => ({
+vi.mock('vaults-web-shared/vault-page-doors.js', async (real) => ({
   ...(await real<typeof VaultPageDoorsModule>()),
   listedHere: (_dir: unknown, _kind: unknown, served: unknown) => served
 }));
-vi.mock('../../../../packages/web-shared/src/run-rebuilt-here.js', async (real) => ({
+vi.mock('vaults-web-shared/run-rebuilt-here.js', async (real) => ({
   ...(await real<typeof RunRebuiltHereModule>()),
   standingOnChainHere: async (_records: unknown, listed: unknown) => listed
 }));
-vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real) => ({
+vi.mock('vaults-web-shared/round-opened-here.js', async (real) => ({
   ...(await real<typeof RoundOpenedHereModule>()),
   openTheRoundHere: async (...a: Parameters<typeof RoundOpenedHereModule.openTheRoundHere>) => {
     t.opened += 1;
@@ -48,11 +48,11 @@ vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real)
 }));
 
 /* Loaded first, the change to the company reaches the opener above through its own imports, never half loaded. */
-await import('../../../../packages/web-shared/src/company-change-on-device.js');
+await import('vaults-web-shared/company-change-on-device.js');
 const { enteredFor } = await import('./company-reach.js');
 const { leavingForTheAnchor } = await import('./leaving-read-in-the-wallet.js');
-const { FiledNotEntered } = await import('../../../../packages/web-shared/src/record-entered-here.js');
-const { RosterNotBelieved } = await import('../../../../packages/web-shared/src/roster-here.js');
+const { FiledNotEntered } = await import('vaults-web-shared/record-entered-here.js');
+const { RosterNotBelieved } = await import('vaults-web-shared/roster-here.js');
 
 const SECRET = '01'.repeat(32);
 const MINE = signingPublicKeyOf(SECRET).toLowerCase();

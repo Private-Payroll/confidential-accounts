@@ -19,8 +19,8 @@
  * dropped, or never kept, is not left out of every batch for as long as the
  * service likes. A page loaded afresh keeps nothing from before.
  */
-import type { Hex } from '../../../src/core/crypto.js';
-import type { RunToFile } from '../../../src/core/run-filing.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { RunToFile } from 'vaults-core/core/run-filing.js';
 import {
   ENTRIES_AT_ONCE,
   entryIdOf,
@@ -30,8 +30,8 @@ import {
   SUPERSEDED,
   type ManifestEntry,
   type ManifestEntryBody
-} from '../../../src/midnight/record-manifest.js';
-import type { HeadersPage, ProofsAsk, ProofsGiven, RecordName, TreeHeader } from '../../../src/midnight/record-tree.js';
+} from 'vaults-core/midnight/record-manifest.js';
+import type { HeadersPage, ProofsAsk, ProofsGiven, RecordName, TreeHeader } from 'vaults-core/midnight/record-tree.js';
 import { inParts } from './company-view-batch.js';
 
 /**

@@ -4,20 +4,20 @@
  */
 
 import express from 'express';
+import { type Hex, newSigningKeypair } from 'vaults-core/core/crypto.js';
+import { kindsAReaderFetches } from 'vaults-core/midnight/grants-record.js';
+import { type ManifestEntry, type ManifestEntryBody, signManifestEntry } from 'vaults-core/midnight/record-manifest.js';
+import { EMPTY_ROOT, GENESIS, nextTreeHeader, provenRefusal, treeKeyOf } from 'vaults-core/midnight/record-tree.js';
+import { DIRECTORY, FOUNDING_RECORDS } from 'vaults-core/midnight/records-held.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { bodyField, bodyList } from 'vaults-core/testing/answer-body.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
 import { serviceSource } from 'vaults-web-shared/records-source.js';
+import { tagInATest } from 'vaults-web-shared/testing/record-tree-double.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { type Hex, newSigningKeypair } from '../core/crypto.js';
 import { partVersionsOf } from '../db/postgres-store.js';
-import { kindsAReaderFetches } from '../midnight/grants-record.js';
-import { type ManifestEntry, type ManifestEntryBody, signManifestEntry } from '../midnight/record-manifest.js';
-import { EMPTY_ROOT, GENESIS, nextTreeHeader, provenRefusal, treeKeyOf } from '../midnight/record-tree.js';
-import { DIRECTORY, FOUNDING_RECORDS } from '../midnight/records-held.js';
-import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
-import { bodyField, bodyList } from '../testing/answer-body.js';
 import { aDatabaseForThisFile } from '../testing/fresh-store.js';
-import { portOf } from '../testing/port-of.js';
-import { tagInATest } from '../testing/record-tree-double.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { type AccountWithReaders, companyCheck, type ReadersKept } from './readers-route.js';

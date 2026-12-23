@@ -5,22 +5,22 @@ import {
   createConstructorContext,
   sampleContractAddress
 } from '@midnight-ntwrk/compact-runtime';
-
-import { fromHex, type Hex, toHex } from '../../src/core/crypto.js';
-import { depositsOpened } from '../../src/midnight/deposits-on-the-chain.js';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { depositsOpened } from 'vaults-core/midnight/deposits-on-the-chain.js';
 import {
   indexForSpend,
   type NoteEvents,
   type ServedEvent,
   vaultNoteCommitment,
   type VaultTransactions
-} from '../../src/midnight/note-index.js';
-import type { buildPayoutTree, PayoutLeafInput } from '../../src/midnight/payout-tree.js';
-import { changeCoinOf, type VaultCoin } from '../../src/midnight/vault-coins.js';
-import { type Note, notesToSpend, paymentsFit, smallestNoteCovering } from '../../src/midnight/vault-notes.js';
-import { reconcileVaultPool } from '../../src/midnight/vault-pool-reconciled.js';
-import { commitmentForNote, replayVault, type VaultEvent } from '../../src/midnight/vault-recovery.js';
-import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
+} from 'vaults-core/midnight/note-index.js';
+import type { buildPayoutTree, PayoutLeafInput } from 'vaults-core/midnight/payout-tree.js';
+import { changeCoinOf, type VaultCoin } from 'vaults-core/midnight/vault-coins.js';
+import { type Note, notesToSpend, paymentsFit, smallestNoteCovering } from 'vaults-core/midnight/vault-notes.js';
+import { reconcileVaultPool } from 'vaults-core/midnight/vault-pool-reconciled.js';
+import { commitmentForNote, replayVault, type VaultEvent } from 'vaults-core/midnight/vault-recovery.js';
+import { noFurtherNote } from 'vaults-core/midnight/vault-step-notes.js';
+
 import { pureCircuits } from '../managed/contract/index.js';
 import {
   Contract as Vault,

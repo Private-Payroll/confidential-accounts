@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Button, Card, CardContent, Section } from 'vaults-ui';
 import { NETWORK } from '../config.js';
-import { networkIsReal, networkRecord } from '../../../../src/core/networks.js';
+import { networkIsReal, networkRecord } from 'vaults-core/core/networks.js';
 import type { ownedAddressFor } from '../accounts/owned-address.js';
 import type { RehearsalScenario } from '../chain/rehearsal.js';
 import type { SendWiring } from '../chain/send-context.js';

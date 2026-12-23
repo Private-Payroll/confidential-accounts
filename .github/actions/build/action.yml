@@ -15,12 +15,6 @@ runs:
           package-lock.json
           lint/package-lock.json
 
-    # THE NPM THAT INSTALLS IS THE ONE package.json NAMES in packageManager,
-    # so a runner's own npm cannot resolve the lockfile differently.
-    - name: use the npm the manifest names
-      shell: bash
-      run: corepack enable npm
-
     # The compiler is fetched once per machine and kept; the key carries the version, so a new pin fetches anew.
     - uses: actions/cache@v4
       with:
@@ -29,7 +23,7 @@ runs:
 
     - name: fetch the pinned Compact compiler if it is not already here
       shell: bash
-      run: node .github/checks/fetch-compiler.mjs >> "$GITHUB_ENV"
+      run: npm run fetch:compiler
 
     - name: install what the manifest pins
       shell: bash
@@ -38,17 +32,7 @@ runs:
         PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
       run: npm ci
 
-    # The account compiles first: the vault's generated caller imports the account's generated module.
-    # Proving keys are skipped; nothing here reads them.
-    - name: compile the account
+    # Proving keys are not built here; the account is compiled first, because the vault's caller imports its module.
+    - name: compile the contracts and build the packages loaded from built files
       shell: bash
-      run: npm run compact:fast
-
-    - name: compile the vault
-      shell: bash
-      run: npm run compact:vault
-
-    # The shared library is consumed through its built output, which is not in the repository.
-    - name: build the shared library
-      shell: bash
-      run: npm run identity:build
+      run: npm run build:clone

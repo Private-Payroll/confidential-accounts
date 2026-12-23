@@ -1,11 +1,11 @@
 /** A signer is removed from each signer's own device: the raise, the approvals, the retirement, and the carrying out. */
 
+import { type Hex } from 'vaults-core/core/crypto.js';
+import type { RetirementTerms } from 'vaults-core/core/proposal-filing.js';
+import { messageOf, nameOf } from 'vaults-core/core/what-was-thrown.js';
+import { NO_RETIREMENT } from 'vaults-core/midnight/retirement-digest.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { type Hex } from '../../../src/core/crypto.js';
-import type { RetirementTerms } from '../../../src/core/proposal-filing.js';
-import { messageOf, nameOf } from '../../../src/core/what-was-thrown.js';
-import { NO_RETIREMENT } from '../../../src/midnight/retirement-digest.js';
 import {
   aCompany,
   ADA,

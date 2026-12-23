@@ -3,10 +3,10 @@
  * may file a spending policy files each policy in force again, unchanged, to every seat it believes now; how a version is
  * believed and which is in force is `spending-policy-read-here.ts`'s (`policiesInForceHere`).
  */
-import { epochInForce } from '../../../src/core/company-key.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { sealSpendingPolicy, SPENDING_POLICY_KIND } from '../../../src/midnight/spending-policy-record.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
+import { epochInForce } from 'vaults-core/core/company-key.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { sealSpendingPolicy, SPENDING_POLICY_KIND } from 'vaults-core/midnight/spending-policy-record.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import { mayFileHere } from './may-file-here.js';
 import { kindAsked, namedHere, readersOf } from './vault-page-doors.js';
 import {

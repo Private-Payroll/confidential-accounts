@@ -1,13 +1,8 @@
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { signDirectoryEntry, signRecordsKey } from 'midnight-identity/profile/records-key';
-import { leaversStatementIn } from 'vaults-web-shared/vault-page-doors.js';
-import { describe, expect, it } from 'vitest';
-
-import { type Hex, newSigningKeypair } from '../core/crypto.js';
-import { accountAddressFrom } from '../testing/branded-ids.js';
-import { seatOpenedFor } from '../testing/directory-seats.js';
-import { WITNESSED_AS } from './record-manifest.js';
+import { type Hex, newSigningKeypair } from 'vaults-core/core/crypto.js';
+import { WITNESSED_AS } from 'vaults-core/midnight/record-manifest.js';
 import {
   type AccountHeld,
   actingSeatOf,
@@ -22,7 +17,13 @@ import {
   mayFile,
   signerSeatOf,
   vaultRecordKey
-} from './seat-directory.js';
+} from 'vaults-core/midnight/seat-directory.js';
+import { seatsWithAnotherRecordsKey } from 'vaults-core/midnight/seat-records-keys.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { seatOpenedFor } from 'vaults-web-shared/testing/directory-seats.js';
+import { leaversStatementIn } from 'vaults-web-shared/vault-page-doors.js';
+import { describe, expect, it } from 'vitest';
+
 import {
   ACCOUNT,
   ADA,
@@ -46,7 +47,6 @@ import {
   seatOf,
   withAll
 } from './seat-directory.test-support.js';
-import { seatsWithAnotherRecordsKey } from './seat-records-keys.js';
 
 describe("A RETIREMENT IS BELIEVED ONLY AS THE CHAIN RECORDED IT WHEN IT CARRIED THE SEAT'S REMOVAL", () => {
   const dir = withAll([ADA, BO, CY], 2);

@@ -1,10 +1,10 @@
 /** Proposals and runs: each signed filing kept as it was sent, with the columns a guard reads and the service's fields. */
 import { createHash } from 'node:crypto';
 
+import { canonical } from 'vaults-core/core/crypto.js';
+import type { SealedProposal, SealedRun } from 'vaults-core/core/types.js';
 import { z } from 'zod';
 
-import { canonical } from '../../core/crypto.js';
-import type { SealedProposal, SealedRun } from '../../core/types.js';
 import type { CompanyScope, CompanyWrite } from '../company-store.js';
 import { bodyOf, stamped, VersionMoved, writeVersioned } from './versioned.js';
 

@@ -4,6 +4,9 @@
  */
 import { addressFor, identityFromSecret } from 'midnight-identity';
 import { checkShieldedAddress } from 'midnight-identity/wallet/address-shape';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { signSeatInvitation } from 'vaults-core/core/invitation.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import { InvitationNotBound } from 'vaults-web-shared/company-change-on-device.js';
 import { identityOfAChange } from 'vaults-web-shared/governed-call-builder.js';
 import { inviteHere, type KeptSeatInvitation } from 'vaults-web-shared/invitation-on-device.js';
@@ -16,14 +19,11 @@ import {
 } from 'vaults-web-shared/seat-invited-on-device.js';
 import { seatSignerOnDevice } from 'vaults-web-shared/signer-by-link.js';
 import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device.js';
+import { writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Hex } from '../core/crypto.js';
-import { signSeatInvitation } from '../core/invitation.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { theNetwork } from '../midnight/network.js';
+import { theNetwork } from '../network-setting.js';
 import { signerOfferOf } from '../testing/a-signer-offer-as-a-link-opens-it.js';
-import { writesOver } from '../testing/writes-over-a-send.js';
 import { ACME, fromAda, keptNow, ORIGIN } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
@@ -39,7 +39,7 @@ import {
   sendAs
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 
-const { pureCircuits } = await import('../../contracts/managed/contract/index.js');
+const { pureCircuits } = await import('vaults-contracts/account');
 
 aCompanyWhoseSignersChange();
 

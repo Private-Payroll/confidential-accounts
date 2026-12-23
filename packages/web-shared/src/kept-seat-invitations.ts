@@ -1,5 +1,5 @@
-import { canonical } from '../../../src/core/crypto.js';
-import { whyThisOfferIsNotSigned, type SignedOffer, type SignerOffer } from '../../../src/core/invitation.js';
+import { canonical } from 'vaults-core/core/crypto.js';
+import { whyThisOfferIsNotSigned, type SignedOffer, type SignerOffer } from 'vaults-core/core/invitation.js';
 import type { Keyring } from './keyring-blob.js';
 import type { KeptSeatInvitation } from './invitation-on-device.js';
 

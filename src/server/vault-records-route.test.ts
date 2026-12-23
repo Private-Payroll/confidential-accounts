@@ -5,22 +5,12 @@
 import { readFileSync } from 'node:fs';
 
 import express from 'express';
-import {
-  type FilingJudge,
-  FilingNotBelieved,
-  type FreshJudge,
-  HttpSealedPoolStore
-} from 'vaults-web-shared/http-sealed-pool-store.js';
-import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-on-device.js';
-import { serviceAnswered } from 'vaults-web-shared/service-transport.js';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-
-import { type Hex, newSigningKeypair, newWrappingKeypair } from '../core/crypto.js';
-import { startNonceSecret } from '../midnight/company-nonce-secret.js';
-import { vaultRecordEntry } from '../midnight/record-manifest.js';
-import { signFiling, toWire, type WireRecord } from '../midnight/sealed-record-wire.js';
-import { FILING_REFUSAL } from '../midnight/seat-directory.js';
-import { DepositJournalInStore, PaymentJournalInStore } from '../midnight/vault-journal.js';
+import { type Hex, newSigningKeypair, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { startNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { vaultRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { signFiling, toWire, type WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { FILING_REFUSAL } from 'vaults-core/midnight/seat-directory.js';
+import { DepositJournalInStore, PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
 import {
   MemorySealedPoolStore,
   SealedNotePool,
@@ -30,18 +20,28 @@ import {
   sealPool,
   VaultPoolVersionAlreadyFiled,
   VaultRecordRefused
-} from '../midnight/vault-pool.js';
-import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
-import { aSeat, readerOf } from '../testing/a-seat-that-opens-its-own-copy.js';
-import { bodyField } from '../testing/answer-body.js';
+} from 'vaults-core/midnight/vault-pool.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
+import { readEachOf } from 'vaults-core/testing/vault-records-kept-in-memory.js';
+import {
+  type FilingJudge,
+  FilingNotBelieved,
+  type FreshJudge,
+  HttpSealedPoolStore
+} from 'vaults-web-shared/http-sealed-pool-store.js';
+import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-on-device.js';
+import { serviceAnswered } from 'vaults-web-shared/service-transport.js';
+import { readRoutesOverSend } from 'vaults-web-shared/testing/service-routes-in-memory.js';
+import { manifestKept, storeReachOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
 import { aDatabaseForThisFile } from '../testing/fresh-store.js';
-import { portOf } from '../testing/port-of.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
-import { readRoutesOverSend } from '../testing/service-routes-in-memory.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
-import { manifestKept, storeReachOver } from '../testing/writes-over-a-send.js';
 import { companyCheck } from './readers-route.js';
-import { readEachOf } from './vault-records-kept-in-memory.test-support.js';
 import { type MayTouchVaultRecords, VAULT_RECORD_BODY_LIMIT, vaultRecordsRoutes } from './vault-records-route.js';
 
 const VAULT = 'ab'.repeat(32);

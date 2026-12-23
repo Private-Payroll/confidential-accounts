@@ -1,14 +1,14 @@
 import { intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { SEALED_KEY_BYTES } from 'vaults-core/midnight/on-chain-seal.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { aDirectoryFiling } from 'vaults-web-shared/company-view.test-support.js';
+import type { AnsweredCall } from 'vaults-web-shared/records-source.js';
+import { inFlightInMemory } from 'vaults-web-shared/vault-operation.test-support.js';
+import type { DepositInFlight } from 'vaults-web-shared/vault-private-deposit.js';
+import { NOT_SEALED } from 'vaults-web-shared/vault-records-filed-again-here.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { aDirectoryFiling } from '../../../../packages/web-shared/src/company-view.test-support.js';
-import type { AnsweredCall } from '../../../../packages/web-shared/src/records-source.js';
-import { inFlightInMemory } from '../../../../packages/web-shared/src/vault-operation.test-support.js';
-import type { DepositInFlight } from '../../../../packages/web-shared/src/vault-private-deposit.js';
-import { NOT_SEALED } from '../../../../packages/web-shared/src/vault-records-filed-again-here.js';
-import { type Hex, signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import { SEALED_KEY_BYTES } from '../../../../src/midnight/on-chain-seal.js';
-import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
 import {
   aChainServing,
   aCompanyKeyHere,

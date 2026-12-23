@@ -1,5 +1,5 @@
 /** The service's chain settings as a test hands them: local addresses nothing answers, and the compiled account's real path. */
-import type { MidnightConfig } from '../midnight/ledger.js';
+import type { MidnightConfig } from 'vaults-core/midnight/ledger.js';
 
 export const CFG: MidnightConfig = {
   indexerUrl: 'http://indexer',

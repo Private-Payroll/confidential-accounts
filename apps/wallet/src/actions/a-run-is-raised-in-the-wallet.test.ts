@@ -3,37 +3,37 @@
 import { type ActingChannel, readOutcome } from 'midnight-identity/profile/channel';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { type ActIntent, type ActRequest, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import type { PayrollRound } from 'vaults-core/core/account.js';
+import { formatAmount } from 'vaults-core/core/assets.js';
+import { HEX64, newWrappingKeypair, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { PUBLIC_PAYMENT_SAYS } from 'vaults-core/core/movement.js';
+import type { Employee, PayrollRun, RosterEmployee, RunLeg } from 'vaults-core/core/types.js';
+import { refuseWhatTheVaultCannotPay, type VaultHoldings } from 'vaults-core/core/vault-holdings.js';
+import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { emptyRegister } from 'vaults-core/midnight/run-skips.js';
+import { aPerson } from 'vaults-core/testing/a-person.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
+import { createTranslator } from 'vaults-ui/i18n/provider';
+import type { RoundOnThePage } from 'vaults-web-shared/governed-call-on-device.js';
+import type * as Rounds from 'vaults-web-shared/payroll-rounds-here.js';
+import type * as RunOnDevice from 'vaults-web-shared/payroll-run-on-device.js';
+import type * as PeopleRead from 'vaults-web-shared/people-read-here.js';
+import type * as Approved from 'vaults-web-shared/proposal-approved-on-device.js';
+import type * as RecordEntered from 'vaults-web-shared/record-entered-here.js';
+import type * as RoundOpened from 'vaults-web-shared/round-opened-here.js';
+import type { ChargeInFlight } from 'vaults-web-shared/run-charged-here.js';
+import type * as RunDrawn from 'vaults-web-shared/run-drawn-here.js';
+import type * as RunRebuilt from 'vaults-web-shared/run-rebuilt-here.js';
+import { aOneSeatDirectory } from 'vaults-web-shared/testing/a-companys-records-read-here.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { inFlightInMemory } from 'vaults-web-shared/vault-operation.test-support.js';
+import type { PaymentInFlight } from 'vaults-web-shared/vault-payment-in-flight.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createTranslator } from '../../../../packages/ui/src/i18n/provider.js';
-import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
-import type { RoundOnThePage } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import type * as Rounds from '../../../../packages/web-shared/src/payroll-rounds-here.js';
-import type * as RunOnDevice from '../../../../packages/web-shared/src/payroll-run-on-device.js';
-import type * as PeopleRead from '../../../../packages/web-shared/src/people-read-here.js';
-import type * as Approved from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
-import type * as RecordEntered from '../../../../packages/web-shared/src/record-entered-here.js';
-import type * as RoundOpened from '../../../../packages/web-shared/src/round-opened-here.js';
-import type { ChargeInFlight } from '../../../../packages/web-shared/src/run-charged-here.js';
-import type * as RunDrawn from '../../../../packages/web-shared/src/run-drawn-here.js';
-import type * as RunRebuilt from '../../../../packages/web-shared/src/run-rebuilt-here.js';
-import { inFlightInMemory } from '../../../../packages/web-shared/src/vault-operation.test-support.js';
-import type { PaymentInFlight } from '../../../../packages/web-shared/src/vault-payment-in-flight.js';
-import type { PayrollRound } from '../../../../src/core/account.js';
-import { formatAmount } from '../../../../src/core/assets.js';
-import { HEX64, newWrappingKeypair, signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import { PUBLIC_PAYMENT_SAYS } from '../../../../src/core/movement.js';
-import type { Employee, PayrollRun, RosterEmployee, RunLeg } from '../../../../src/core/types.js';
-import { refuseWhatTheVaultCannotPay, type VaultHoldings } from '../../../../src/core/vault-holdings.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
-import { emptyRegister } from '../../../../src/midnight/run-skips.js';
-import { aOneSeatDirectory } from '../../../../src/testing/a-companys-records-read-here.js';
-import { aPerson } from '../../../../src/testing/a-person.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../../src/testing/assets.js';
-import { payeeFor } from '../../../../src/testing/payees.js';
 import {
   ACCOUNT,
   aChainServing,
@@ -99,7 +99,7 @@ const SEAT = {
 };
 /* This seat's filing key, as a run it filed names it. */
 const OWN_KEY = signingPublicKeyOf(SEAT.signingSecret);
-vi.mock('../../../../packages/web-shared/src/payroll-run-on-device.js', async (real) => {
+vi.mock('vaults-web-shared/payroll-run-on-device.js', async (real) => {
   /* The raise as the chain answers it: refused when the test says so, or dropped after the proposal was handed over. */
   const handed = async (
     name: string,
@@ -135,7 +135,7 @@ vi.mock('../../../../packages/web-shared/src/payroll-run-on-device.js', async (r
     }
   };
 });
-vi.mock('../../../../packages/web-shared/src/proposal-approved-on-device.js', async (real) => ({
+vi.mock('vaults-web-shared/proposal-approved-on-device.js', async (real) => ({
   ...(await real<typeof Approved>()),
   approveOnDevice: async (...a: ApprovedWith) => {
     t.calls.push('approve');
@@ -143,7 +143,7 @@ vi.mock('../../../../packages/web-shared/src/proposal-approved-on-device.js', as
     return a[1].round;
   }
 }));
-vi.mock('../../../../packages/web-shared/src/run-rebuilt-here.js', async (real) => ({
+vi.mock('vaults-web-shared/run-rebuilt-here.js', async (real) => ({
   ...(await real<typeof RunRebuilt>()),
   keptRunHere: async (...a: Parameters<typeof RunRebuilt.keptRunHere>) => {
     const [, accountId, runId] = a;
@@ -169,18 +169,18 @@ vi.mock('../../../../packages/web-shared/src/run-rebuilt-here.js', async (real) 
     };
   }
 }));
-vi.mock('../../../../packages/web-shared/src/payroll-rounds-here.js', async (real) => ({
+vi.mock('vaults-web-shared/payroll-rounds-here.js', async (real) => ({
   ...(await real<typeof Rounds>()),
   payrollRoundsHere: () => t.rounds
 }));
-vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real) => ({
+vi.mock('vaults-web-shared/round-opened-here.js', async (real) => ({
   ...(await real<typeof RoundOpened>()),
   openTheRoundHere: async () => {
     t.calls.push('opened');
     return setFirst(t.opened, 'the opened round');
   }
 }));
-vi.mock('../../../../packages/web-shared/src/run-drawn-here.js', async (real) => {
+vi.mock('vaults-web-shared/run-drawn-here.js', async (real) => {
   const actual = await real<typeof RunDrawn>();
   return {
     ...actual,
@@ -199,11 +199,11 @@ vi.mock('../../../../packages/web-shared/src/run-drawn-here.js', async (real) =>
     }
   };
 });
-vi.mock('../../../../packages/web-shared/src/people-read-here.js', async (real) => ({
+vi.mock('vaults-web-shared/people-read-here.js', async (real) => ({
   ...(await real<typeof PeopleRead>()),
   readPeopleHere: async () => setFirst(t.people, 'the people read')
 }));
-vi.mock('../../../../packages/web-shared/src/record-entered-here.js', async (real) => ({
+vi.mock('vaults-web-shared/record-entered-here.js', async (real) => ({
   ...(await real<typeof RecordEntered>()),
   recordsEnteredFor: () => ({
     enter: async () => {
@@ -239,7 +239,7 @@ const { ActionStopped, runAction } = await import('./run.js');
 const { viewOfTheStep } = await import('./company-reach.js');
 /* A draw as the page asks it: no run named, so no people or total. */
 const DRAW_OF_THE_PAGE = { run: undefined, payees: undefined, total: undefined };
-const { pureCircuits: P } = await import('../../../../contracts/managed/contract/index.js');
+const { pureCircuits: P } = await import('vaults-contracts/account');
 const { approveProposalAction } = await import('./approve-proposal.js');
 /* No removal is carried out in these tests: the hooks that change the vault secrets around one are never reached. */
 const AFTER_A_REMOVAL = {

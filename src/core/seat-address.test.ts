@@ -5,11 +5,11 @@
  * leaf or company, or no address at all - is refused by its reason.
  */
 import { describe, it, expect } from 'vitest';
-import type { Hex } from './crypto.js';
-import { SimulatedCommitments } from './ledger.js';
-import { seatAddressSignedFor, signSeatAddress } from './seat-address.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { aJoinersWallet, aWalletSecret } from '../testing/a-joiners-wallet.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { SimulatedCommitments } from 'vaults-core/core/ledger.js';
+import { seatAddressSignedFor, signSeatAddress } from 'vaults-core/core/seat-address.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { aJoinersWallet, aWalletSecret } from 'vaults-core/testing/a-joiners-wallet.js';
 
 const COMPANY = 'acc_seat_address';
 const LEAF = '1a'.repeat(32) as Hex;

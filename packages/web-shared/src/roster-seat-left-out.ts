@@ -1,11 +1,12 @@
 /** The seats the chain holds that a roster leaves out, and whether someone invited waits for each: a roster is refused for one nobody does. */
-import { answerOpenedWith } from '../../../src/core/answer-opened.js';
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { invitationsByAddressIn, seatInvitationIn } from '../../../src/core/proposal-filing.js';
-import { type RosterWitnesses, seatsStaying as stayingIn } from '../../../src/core/roster-record.js';
-import { refuseASeatKeyNotFromTheInvitee } from '../../../src/core/seat-invite-proof.js';
-import type { Account, PendingSignerPayload, SealedAccount, SealedProposal, Signer } from '../../../src/core/types.js';
-import type { DirectorySeat } from '../../../src/midnight/seat-directory.js';
+import { answerOpenedWith } from 'vaults-core/core/answer-opened.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { invitationsByAddressIn, seatInvitationIn } from 'vaults-core/core/proposal-filing.js';
+import { type RosterWitnesses, seatsStaying as stayingIn } from 'vaults-core/core/roster-record.js';
+import { refuseASeatKeyNotFromTheInvitee } from 'vaults-core/core/seat-invite-proof.js';
+import type { Account, PendingSignerPayload, SealedAccount, SealedProposal, Signer } from 'vaults-core/core/types.js';
+import type { DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
+
 import { signedByASeatHeld } from './invitation-signed-by-a-seat.js';
 import { classOf, ROSTER_CHECK, RosterNotBelieved, type RosterReadHeld } from './roster-not-believed.js';
 import { seatingRefusedHolding } from './roster-seating-refused.js';

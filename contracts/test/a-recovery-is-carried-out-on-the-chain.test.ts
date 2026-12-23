@@ -5,6 +5,10 @@ import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { CompiledContract } from '@midnightntwrk/compact-js';
 import * as L from '@midnightntwrk/ledger-v9';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
+import { assetIdBytes, NO_ASSET } from 'vaults-core/core/assets.js';
+import { commit, type Hex } from 'vaults-core/core/crypto.js';
+import { EMPTY_HEAD } from 'vaults-core/midnight/record-manifest.js';
+import { refusalForProven } from 'vaults-core/wiring/proven-submission.js';
 import { proposalFileRead, proposalFileText, raiseFromTheChain } from 'vaults-web-shared/governance-from-the-chain.js';
 import type {
   GovernanceOnTheWire,
@@ -18,16 +22,12 @@ import {
   type RecoveryDoors,
   RecoveryNotCarriedOut
 } from 'vaults-web-shared/records-recovered-here.js';
+import { workerDepsWith } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import type { Provable } from 'vaults-web-shared/vault-proof-workers.js';
 import type { AccountCallChainOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { assetIdBytes, NO_ASSET } from '../../src/core/assets.js';
-import { commit, type Hex } from '../../src/core/crypto.js';
-import { EMPTY_HEAD } from '../../src/midnight/record-manifest.js';
-import { workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
-import { refusalForProven } from '../../src/wiring/proven-submission.js';
 import * as accountModule from '../managed/contract/index.js';
 import { type AccountPrivateState, witnesses } from '../src/witnesses.js';
 import { type AnyTransaction, Chain } from './a-chain-of-one-transaction-a-block.js';

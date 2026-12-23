@@ -8,6 +8,15 @@ import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { Ask, KeyringRequest } from 'midnight-identity/profile/request';
 import { parseAsk } from 'midnight-identity/profile/request';
 import { unlockKeyFor } from 'midnight-identity/profile/unlock';
+import { HEX64, type Sealed } from 'vaults-core/core/crypto.js';
+import { fromHex, seal, signingPublicKeyOf, toHex, unseal, unwrapKey, wrapKey } from 'vaults-core/core/crypto.js';
+import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import {
+  foundedAsTheWalletAnswers,
+  keyringAsTheWalletAnswers,
+  savedKeysSealKey
+} from 'vaults-wallet/testing/a-wallet-founds-a-company';
 import type * as CompanyCreation from 'vaults-web-shared/company-creation.js';
 import type { CompanyToFound } from 'vaults-web-shared/company-creation.js';
 import type * as Keyring from 'vaults-web-shared/keyring.js';
@@ -15,16 +24,6 @@ import type * as ServiceTransport from 'vaults-web-shared/service-transport.js';
 import type { Openable, WalletWindow } from 'vaults-web-shared/wallet-sign-in.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-
-import {
-  foundedAsTheWalletAnswers,
-  keyringAsTheWalletAnswers,
-  savedKeysSealKey
-} from '../testing/a-wallet-founds-a-company.js';
-import { bodyField, bodyString } from '../testing/answer-body.js';
-import { accountAddressFrom, companyLabelFrom } from '../testing/branded-ids.js';
-import { HEX64, type Sealed } from './crypto.js';
-import { fromHex, seal, signingPublicKeyOf, toHex, unseal, unwrapKey, wrapKey } from './crypto.js';
 
 /** Starting a company runs against a recording server and a real wallet over a real channel, so its order is read off what happened. */
 

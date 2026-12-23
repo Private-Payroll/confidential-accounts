@@ -6,10 +6,10 @@
  * which is said as `not-in-access`, never as a grant taken away: whether the grant still stands is the wallet's answer
  * to a release, not a route's. What a proposal pays is sealed under the company key and is not read here.
  */
-import { reviveBigints } from '../../../../src/core/crypto.js';
-import { openRoster } from '../../../../src/core/roster-record.js';
-import type { PayrollRun, SealedAccount, SealedProposal, SealedRun } from '../../../../src/core/types.js';
-import type { SealedCompanyRecord } from '../../../../src/midnight/sealed-record-wire.js';
+import { reviveBigints } from 'vaults-core/core/crypto.js';
+import { openRoster } from 'vaults-core/core/roster-record.js';
+import type { PayrollRun, SealedAccount, SealedProposal, SealedRun } from 'vaults-core/core/types.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { NotOnTheService } from 'vaults-web-shared/service-transport.js';
 import { accountOnPage, indexerOnPage } from 'vaults-web-shared/company-view-on-page.js';

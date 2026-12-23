@@ -1,7 +1,7 @@
 import { privateAmount, publicAmount, type TokenAmount } from 'vaults-ui';
-import { reviveBigints } from '../../../../src/core/crypto.js';
-import { assets, type AssetRegistry } from '../../../../src/core/assets.js';
-import { classificationOn, payLineOn, payLinesOf } from '../../../../src/core/person-record.js';
+import { reviveBigints } from 'vaults-core/core/crypto.js';
+import { assets, type AssetRegistry } from 'vaults-core/core/assets.js';
+import { classificationOn, payLineOn, payLinesOf } from 'vaults-core/core/person-record.js';
 import { typedAddressIsShielded } from 'midnight-identity/profile/address-claim';
 import type {
   Account,
@@ -11,8 +11,8 @@ import type {
   SealedAccount,
   SealedProposal,
   SealedRun
-} from '../../../../src/core/types.js';
-import { ROSTER_ID, type RefusedEntry, type RosterEntryRefusal } from '../../../../src/core/roster-record.js';
+} from 'vaults-core/core/types.js';
+import { ROSTER_ID, type RefusedEntry, type RosterEntryRefusal } from 'vaults-core/core/roster-record.js';
 import { canOpenCompanies, openKeysWithWallet } from 'vaults-web-shared/keyring.js';
 import { companyKeysQuietlyFor, directoryHereFor, openedQuietly, sealedIn, type PageView } from './filing-judge.js';
 import {
@@ -23,7 +23,7 @@ import {
   WALLET_KIND
 } from 'vaults-web-shared/proposal-in-the-wallet.js';
 import { PROPOSAL_STANDING, type ProposalStanding } from './proposal-standing-on-chain.js';
-import type { CompanyKeys } from '../../../../src/core/company-key.js';
+import type { CompanyKeys } from 'vaults-core/core/company-key.js';
 import { theVaultBuilder } from './vault-builder.js';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { paidPublicly } from 'vaults-web-shared/public-payment.js';
@@ -37,8 +37,8 @@ import { readPeopleHere, type PeopleReader } from 'vaults-web-shared/people-read
 import { readVendorsHere, type VendorHere } from 'vaults-web-shared/vendors-read-here.js';
 import { openRun } from './runs-and-proposals-opened.js';
 import { NETWORK } from 'midnight-identity/network';
-import type { NetworkName } from '../../../../src/midnight/network.js';
-import { addSignerByAddressIn, type AddSignerByAddress } from '../../../../src/core/proposal-filing.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
+import { addSignerByAddressIn, type AddSignerByAddress } from 'vaults-core/core/proposal-filing.js';
 import {
   ASKS_UNREAD,
   NOT_READ,

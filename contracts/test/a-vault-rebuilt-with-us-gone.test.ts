@@ -8,37 +8,37 @@ import {
   createConstructorContext,
   sampleContractAddress
 } from '@midnight-ntwrk/compact-runtime';
-import { beforeEach, describe, expect, it } from 'vitest';
-
-import { fromHex, type Hex, newWrappingKeypair, randomBytes, toHex } from '../../src/core/crypto.js';
-import { newNonceSecret } from '../../src/midnight/company-nonce-secret.js';
-import { depositCoinFor, depositReferenceOf, depositsOpened } from '../../src/midnight/deposits-on-the-chain.js';
+import { fromHex, type Hex, newWrappingKeypair, randomBytes, toHex } from 'vaults-core/core/crypto.js';
+import { newNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { depositCoinFor, depositReferenceOf, depositsOpened } from 'vaults-core/midnight/deposits-on-the-chain.js';
 import {
   creatingTransactionsAmong,
   type NoteEvents,
   type ServedEvent,
   vaultNoteCommitment,
   type VaultTransactions
-} from '../../src/midnight/note-index.js';
-import { type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
+} from 'vaults-core/midnight/note-index.js';
+import { type PayoutLeafInput } from 'vaults-core/midnight/payout-tree.js';
 import {
   type CompanyRecords,
   compiledOutputCommitment,
   walkCompanyRecords
-} from '../../src/midnight/rebuild-from-records.js';
-import { changeCoinOf, type VaultCoin } from '../../src/midnight/vault-coins.js';
+} from 'vaults-core/midnight/rebuild-from-records.js';
+import { changeCoinOf, type VaultCoin } from 'vaults-core/midnight/vault-coins.js';
 import {
   attemptsFromJournalVersions,
   DepositJournalInStore,
   PaymentJournalInStore
-} from '../../src/midnight/vault-journal.js';
-import { changeNoteOf } from '../../src/midnight/vault-made-coins.js';
-import { type Note, smallestNoteCovering } from '../../src/midnight/vault-notes.js';
-import { vaultOutputHistoryFrom } from '../../src/midnight/vault-output-history.js';
-import { MemorySealedPoolStore, type PoolSigner, SealedNotePool } from '../../src/midnight/vault-pool.js';
-import { reconcileVaultPool } from '../../src/midnight/vault-pool-reconciled.js';
-import { commitmentForNote, describeRecovery } from '../../src/midnight/vault-recovery.js';
-import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
+} from 'vaults-core/midnight/vault-journal.js';
+import { changeNoteOf } from 'vaults-core/midnight/vault-made-coins.js';
+import { type Note, smallestNoteCovering } from 'vaults-core/midnight/vault-notes.js';
+import { vaultOutputHistoryFrom } from 'vaults-core/midnight/vault-output-history.js';
+import { MemorySealedPoolStore, type PoolSigner, SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
+import { reconcileVaultPool } from 'vaults-core/midnight/vault-pool-reconciled.js';
+import { commitmentForNote, describeRecovery } from 'vaults-core/midnight/vault-recovery.js';
+import { noFurtherNote } from 'vaults-core/midnight/vault-step-notes.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
 import { pureCircuits } from '../managed/contract/index.js';
 import {
   Contract as Vault,

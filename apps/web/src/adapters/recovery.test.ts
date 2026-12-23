@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 /** The recovery adapter: what the wallet is asked, the file made from what it tells and opened again, and what the chain is read for. */
+import { RECOVERY_WINDOW_RANGE } from 'vaults-core/midnight/recovery-window-record.js';
 import type * as KeyringModule from 'vaults-web-shared/keyring.js';
 import { recoveryFileTextOf } from 'vaults-web-shared/recovery-in-the-wallet.js';
 import type * as ServiceTransportModule from 'vaults-web-shared/service-transport.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { RECOVERY_WINDOW_RANGE } from '../../../../src/midnight/recovery-window-record.js';
 import type * as FilingJudgeModule from './filing-judge.js';
 import type * as KeyringPersonModule from './keyring-person.js';
 import { aViewOf } from './page-view.test-support.js';

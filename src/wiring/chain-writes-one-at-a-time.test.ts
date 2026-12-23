@@ -1,16 +1,17 @@
 /** Writes over one fee payer run one at a time: the fee payer keeps whose transaction it pays for on itself, so two at
  * once would file the first company's fee against the second, wrongly and beyond recovery from a shielded transaction. */
 import { NETWORK } from 'midnight-identity/network';
+import type { AccountOpening } from 'vaults-core/core/ledger.js';
+import { sponsorWalletStandIn } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
+import type { LedgerUnderneath } from 'vaults-core/midnight/ledger.js';
+import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
+import { WalletFeeSponsor } from 'vaults-core/midnight/sponsor.js';
+import type { SponsoredFee } from 'vaults-core/midnight/sponsored-fees.js';
+import { aLedgerUnderneath } from 'vaults-core/testing/a-ledger-underneath-answering-only-what-a-test-hands-it.js';
+import { theCompiledAccount } from 'vaults-core/testing/account-providers-a-test-hands.js';
 import { describe, expect, it } from 'vitest';
 
-import type { AccountOpening } from '../core/ledger.js';
-import { sponsorWalletStandIn } from '../midnight/fee-payer-stand-ins.test-support.js';
-import type { FeeSponsor } from '../midnight/ledger.js';
-import { WalletFeeSponsor } from '../midnight/sponsor.js';
-import type { SponsoredFee } from '../midnight/sponsored-fees.js';
-import { aLedgerUnderneath } from '../testing/a-ledger-underneath-answering-only-what-a-test-hands-it.js';
-import { theCompiledAccount } from '../testing/account-providers-a-test-hands.js';
-import { ChainLedger, type LedgerUnderneath } from './chain.js';
+import { ChainLedger } from './chain.js';
 import type { Deployment } from './deployment.js';
 import type { WriteCapability } from './write-capability.js';
 

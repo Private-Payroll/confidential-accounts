@@ -21,24 +21,24 @@
  * Nothing here signs or files anything.
  */
 import { sha256 } from '@noble/hashes/sha2.js';
-import { parseCanonical, toHex, unseal, utf8, type Hex, type Sealed } from '../../../src/core/crypto.js';
-import { keyOf, type KeysHeld } from '../../../src/core/company-key.js';
-import { openRecord } from '../../../src/core/sealed-records.js';
-import { TRANSFER } from '../../../src/core/proposal-filing.js';
-import { payeeKeysRefusal } from '../../../src/core/payee-keys.js';
-import type { AssetRegistry } from '../../../src/core/assets.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import type { buildOneOffRun, DetailsOfKind, PaidTree } from '../../../src/midnight/payout-tree.js';
-import { oneOffEntryOf, oneOffSecretsOf, type OneOffSecrets } from '../../../src/midnight/run-keys.js';
+import { parseCanonical, toHex, unseal, utf8, type Hex, type Sealed } from 'vaults-core/core/crypto.js';
+import { keyOf, type KeysHeld } from 'vaults-core/core/company-key.js';
+import { openRecord } from 'vaults-core/core/sealed-records.js';
+import { TRANSFER } from 'vaults-core/core/proposal-filing.js';
+import { payeeKeysRefusal } from 'vaults-core/core/payee-keys.js';
+import type { AssetRegistry } from 'vaults-core/core/assets.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import type { buildOneOffRun, DetailsOfKind, PaidTree } from 'vaults-core/midnight/payout-tree.js';
+import { oneOffEntryOf, oneOffSecretsOf, type OneOffSecrets } from 'vaults-core/midnight/run-keys.js';
 import {
   verifiedCompanyFiler,
   type CompanyRecordKind,
   type SealedCompanyRecord
-} from '../../../src/midnight/sealed-record-wire.js';
-import type { openOneOff, OneOffOpened } from '../../../src/midnight/one-off-record.js';
-import { ONE_OFF_KIND, ONE_OFF_VERSION, OneOffRefused } from '../../../src/midnight/one-off-kind.js';
-import { companyRecordEntry } from '../../../src/midnight/record-manifest.js';
-import { companyRecordKey } from '../../../src/midnight/seat-directory.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import type { openOneOff, OneOffOpened } from 'vaults-core/midnight/one-off-record.js';
+import { ONE_OFF_KIND, ONE_OFF_VERSION, OneOffRefused } from 'vaults-core/midnight/one-off-kind.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { companyRecordKey } from 'vaults-core/midnight/seat-directory.js';
 import { judgeIn, kindAsked, namedHere, type DirectoryRead } from './vault-page-doors.js';
 import type { CompanyRecordsHere } from './run-rebuilt-here.js';
 import type { OneOffMadeHere } from './what-this-device-made.js';

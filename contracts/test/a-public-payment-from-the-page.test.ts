@@ -4,14 +4,9 @@ import { randomBytes } from 'node:crypto';
 
 import * as L from '@midnightntwrk/ledger-v9';
 import { drawCompanyLabel, readAccountAddress } from 'midnight-identity/profile/company-label';
-import { payPrivatelyFromCompanyVault } from 'vaults-web-shared/vault-pay-privately-and-merge.js';
-import { payPubliclyFromCompanyVault } from 'vaults-web-shared/vault-public-payout.js';
-import { beforeEach, describe, expect, it } from 'vitest';
-
-import { AccountService } from '../../src/core/account.js';
-import { type Asset, StaticAssetRegistry } from '../../src/core/assets.js';
-import { fromHex, type Hex, newWrappingKeypair, toHex } from '../../src/core/crypto.js';
-import { SimulatedLedger } from '../../src/core/ledger.js';
+import { type Asset, StaticAssetRegistry } from 'vaults-core/core/assets.js';
+import { fromHex, type Hex, newWrappingKeypair, toHex } from 'vaults-core/core/crypto.js';
+import { SimulatedLedger } from 'vaults-core/core/ledger.js';
 import {
   assetOfLeg,
   factsOfThePaid,
@@ -22,24 +17,29 @@ import {
   payRecordsOf,
   runIdForLeg,
   runLegOf
-} from '../../src/core/run-legs.js';
-import type { PayrollRun, RosterEmployee, RunLeg } from '../../src/core/types.js';
-import { MidnightCommitments } from '../../src/midnight/commitments.js';
-import { recordsKeypairFrom } from '../../src/midnight/company-nonce-secret.js';
-import type { Payee } from '../../src/midnight/payee-address.js';
-import { buildRun } from '../../src/midnight/payout-tree.js';
-import { assemblePrivatePayments } from '../../src/midnight/private-payment-wire.js';
+} from 'vaults-core/core/run-legs.js';
+import type { PayrollRun, RosterEmployee, RunLeg } from 'vaults-core/core/types.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import type { Payee } from 'vaults-core/midnight/payee-address.js';
+import { buildRun } from 'vaults-core/midnight/payout-tree.js';
+import { assemblePrivatePayments } from 'vaults-core/midnight/private-payment-wire.js';
+import { unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import { payeeAddressFromKeys, payFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+import { refusalForPayout, refusalForPublicPayout } from 'vaults-core/wiring/payout-submission.js';
+import { payPrivatelyFromCompanyVault } from 'vaults-web-shared/vault-pay-privately-and-merge.js';
+import { payPubliclyFromCompanyVault } from 'vaults-web-shared/vault-public-payout.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { AccountService } from '../../src/core/account-service.js';
 import { freshStore } from '../../src/testing/fresh-store.js';
-import { unshieldedPayeeFor } from '../../src/testing/payees.js';
-import { payeeAddressFromKeys, payFor } from '../../src/testing/payees.js';
 import {
   aRunDrawnHere,
   type CompanyHere,
   payeeHere,
   payingStateOf
 } from '../../src/testing/payslips-of-a-run-drawn-here.js';
-import { vaultDetails } from '../../src/testing/vault-details.js';
-import { refusalForPayout, refusalForPublicPayout } from '../../src/wiring/payout-submission.js';
 import {
   ACCOUNT_ID,
   accountCircuits,

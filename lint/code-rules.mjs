@@ -61,6 +61,10 @@ const textUse = (message, sourceCode) => {
   return undefined;
 };
 
+// By its real place: TypeScript calls a workspace package, reached through node_modules, a library's.
+const isOurs = (file, program) =>
+  !file.fileName.includes('/node_modules/') && !program.isSourceFileDefaultLibrary(file);
+
 // An error class declared in this repository's own files; a library's, a built-in's, any other shape, or no type at
 // all is not ours.
 const declaredHere = (type, program) => {
@@ -75,10 +79,7 @@ const declaredHere = (type, program) => {
       return (
         Boolean(symbol && symbol.flags & SymbolFlags.Class) &&
         declarations.length > 0 &&
-        declarations.every((d) => {
-          const file = d.getSourceFile();
-          return !program.isSourceFileFromExternalLibrary(file) && !program.isSourceFileDefaultLibrary(file);
-        })
+        declarations.every((d) => isOurs(d.getSourceFile(), program))
       );
     })
   );
@@ -109,9 +110,7 @@ const comparedToAnAssert = (message, services, texts) => {
   if (symbol && symbol.flags & SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
   const [d, ...more] = symbol?.declarations ?? [];
   if (!d || more.length > 0 || !isVariableDeclaration(d) || !(d.parent.flags & NodeFlags.Const)) return false;
-  const file = d.getSourceFile();
-  if (services.program.isSourceFileFromExternalLibrary(file) || services.program.isSourceFileDefaultLibrary(file))
-    return false;
+  if (!isOurs(d.getSourceFile(), services.program)) return false;
   return Boolean(d.initializer && isStringLiteral(d.initializer) && texts.has(d.initializer.text));
 };
 

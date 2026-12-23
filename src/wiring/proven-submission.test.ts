@@ -4,14 +4,10 @@
  */
 import * as L from '@midnightntwrk/ledger-v9';
 import { NETWORK } from 'midnight-identity/network';
-import { describe, expect, it } from 'vitest';
-
-import { saysNothingWasSent } from '../core/jobs.js';
-import { FeeRefused } from '../midnight/fee-ceiling.js';
-import { feeAnswerCodeOf, FeeNotPaid } from '../midnight/sponsor.js';
-import { aLedgerUnderneath } from '../testing/a-ledger-underneath-answering-only-what-a-test-hands-it.js';
-import { theCompiledAccount } from '../testing/account-providers-a-test-hands.js';
-import { finalisedEmpty } from '../testing/ledger-transactions.js';
+import { saysNothingWasSent } from 'vaults-core/core/jobs.js';
+import { FeeRefused } from 'vaults-core/midnight/fee-ceiling.js';
+import { feeAnswerCodeOf, FeeNotPaid } from 'vaults-core/midnight/sponsor.js';
+import { aLedgerUnderneath } from 'vaults-core/testing/a-ledger-underneath-answering-only-what-a-test-hands-it.js';
 import {
   aCoinMadeAndSpent,
   aCoinPaid,
@@ -24,10 +20,14 @@ import {
   callsIn,
   noIntent,
   type Proven
-} from './a-transaction-the-ledger-built.test-support.js';
+} from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { theCompiledAccount } from 'vaults-core/testing/account-providers-a-test-hands.js';
+import { refusalForProven, refusalUnlessOnlyACallTo } from 'vaults-core/wiring/proven-submission.js';
+import { describe, expect, it } from 'vitest';
+
+import { finalisedEmpty } from '../testing/ledger-transactions.js';
 import { ChainLedger } from './chain.js';
 import type { Deployment } from './deployment.js';
-import { refusalForProven, refusalUnlessOnlyACallTo } from './proven-submission.js';
 import type { WriteCapability } from './write-capability.js';
 
 const COMPILED = await theCompiledAccount();

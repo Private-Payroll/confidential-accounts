@@ -1,28 +1,25 @@
-/**
- * THE PRIVATE REGISTRY IS DEPLOYED HELD BY NO ONE, AND ONLY THE REGISTRY IS.
- *
- * The door that deploys it spends a fee and is never run here, so its decisions are pinned through
- * the file it imports them from: the holders it builds, what the assembly of a contract's starting
- * state does with them, and the verdict on the authority read back from the chain. Every account
- * and vault keeps the rule that a contract born held has keys.
- */
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+/** The private registry is deployed held by no one, and only the registry is; the door itself spends a fee and is never run here. */
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
-import * as L from '@midnightntwrk/ledger-v9';
+
 import * as runtime from '@midnight-ntwrk/compact-runtime';
-import { heldStateFromTheStart, type HeldStateDeps } from '../src/midnight/held-from-the-start.js';
-import type { AuthorityRead, OnChainAuthority } from '../src/midnight/contract-authority-read.js';
-import { authorityShapeOf } from '../src/midnight/contract-authority-read.js';
+import * as L from '@midnightntwrk/ledger-v9';
+import { LedgerTransaction } from '@midnightntwrk/midnight-js-types';
+import { blank } from 'vaults-contracts/contract-sources';
+import type { AuthorityRead, OnChainAuthority } from 'vaults-core/midnight/contract-authority-read.js';
+import { authorityShapeOf } from 'vaults-core/midnight/contract-authority-read.js';
+import { type HeldStateDeps, heldStateFromTheStart } from 'vaults-core/midnight/held-from-the-start.js';
+import { NO_KEY_FILES } from 'vaults-core/midnight/no-key-files.test-support.js';
+import { describe, expect, it } from 'vitest';
+
 import {
+  afterSendingRefusal,
   NO_OWNER,
   REGISTRY_CIRCUITS,
-  afterSendingRefusal,
   registryAuthorityRefusal,
   registryDeployMissing
 } from './deploy-registry-rules.js';
-import { blank } from './contract-sources.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ADDRESS = 'ab'.repeat(32);
@@ -36,12 +33,16 @@ const deps: HeldStateDeps = {
   contracts: {
     buildDeploy: async () => ({
       public: { contractAddress: ADDRESS, initialContractState: new runtime.ContractState() },
-      private: { unprovenTx: { protocolVersion: 0n, stage: 'Unproven' } as never, transaction: {}, newCoins: [] }
+      private: {
+        unprovenTx: LedgerTransaction.seal('v9', 'Unproven', L.Transaction.fromParts('undeployed')),
+        transaction: L.Transaction.fromParts('undeployed'),
+        newCoins: []
+      }
     })
   }
 };
 const assembled = (holders: Parameters<typeof heldStateFromTheStart>[1]['holders']) =>
-  heldStateFromTheStart(deps, { compiled: null, zkConfig: null, args: [], circuits: [], holders });
+  heldStateFromTheStart(deps, { compiled: null, zkConfig: NO_KEY_FILES, args: [], circuits: [], holders });
 
 const read = (committee: OnChainAuthority['committee'], threshold: number): AuthorityRead => ({
   state: 'read',
@@ -64,18 +65,19 @@ describe('the holders the registry is deployed under', () => {
 
   it('are assembled into a starting state held by no keys at threshold one, at counter 0', async () => {
     const state = await assembled(NO_OWNER);
-    const authority = state.maintenanceAuthority as { committee: unknown[]; threshold: number; counter: bigint };
+    const authority = state.maintenanceAuthority;
     /* RED WHEN: the assembly drops the holders' word that no keys is meant, and refuses or builds another authority. */
     expect([authority.committee.length, authority.threshold, authority.counter]).toEqual([0, 1, 0n]);
   });
 
   it('are the only holders with no keys the assembly builds: a copy made anywhere else is refused', async () => {
     /* RED WHEN: the assembly accepts no keys from any holders that look like the no-owner value, rather than from that value alone. */
-    await expect(assembled({ committee: [], threshold: 1, emptyCommitteeIsDeliberate: true } as never)).rejects.toThrow(
-      /this maintenance authority will not be built/u
-    );
-    await expect(assembled({ ...NO_OWNER } as never)).rejects.toThrow(/this maintenance authority will not be built/u);
-    await expect(assembled({ ...NO_OWNER, threshold: 2 } as never)).rejects.toThrow(
+    const saysItIsMeant = { committee: [], threshold: 1, emptyCommitteeIsDeliberate: true };
+    await expect(assembled(saysItIsMeant)).rejects.toThrow(/this maintenance authority will not be built/u);
+    await expect(assembled({ ...NO_OWNER })).rejects.toThrow(/this maintenance authority will not be built/u);
+    const another: typeof NO_OWNER = Reflect.construct(NO_OWNER.constructor, []);
+    await expect(assembled(another)).rejects.toThrow(/this maintenance authority will not be built/u);
+    await expect(assembled({ ...NO_OWNER, threshold: 2 })).rejects.toThrow(
       /this maintenance authority will not be built/u
     );
   });
@@ -109,9 +111,9 @@ describe('every other contract born held keeps its keys', () => {
         .map((f) => relative('.', f))
         .sort()
     ).toEqual([
+      'packages/core/src/midnight/held-from-the-start.ts',
       'scripts/deploy-registry-rules.ts',
-      'scripts/deploy-registry.ts',
-      'src/midnight/held-from-the-start.ts'
+      'scripts/deploy-registry.ts'
     ]);
   });
 });

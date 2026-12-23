@@ -1,20 +1,15 @@
 // The full check of a company's records from the first header, once per device, keeping only the heads, so a check
 // cut short carries on from where it stopped.
 import { IDBFactory } from 'fake-indexeddb';
+import { type Hex, newSigningKeypair } from 'vaults-core/core/crypto.js';
+import { entryIdOf, type ManifestEntryBody, signManifestEntry } from 'vaults-core/midnight/record-manifest.js';
+import { GENESIS, signTreeHeader, type TreeHeader } from 'vaults-core/midnight/record-tree.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex, newSigningKeypair } from '../../../src/core/crypto.js';
-import { entryIdOf, type ManifestEntryBody, signManifestEntry } from '../../../src/midnight/record-manifest.js';
-import { GENESIS, signTreeHeader, type TreeHeader } from '../../../src/midnight/record-tree.js';
-import { bodyField } from '../../../src/testing/answer-body.js';
-import {
-  aTreeCompany,
-  headsByTheAccount,
-  HELD_IN_A_TEST,
-  tagInATest
-} from '../../../src/testing/record-tree-double.js';
 import type { TreeService } from './record-entered-here.js';
 import { type FullCheckDoors, fullCheckHere, treeHeaderHere } from './records-anchored-here.js';
+import { aTreeCompany, headsByTheAccount, HELD_IN_A_TEST, tagInATest } from './testing/record-tree-double.js';
 import { type CheckedHeads, checkedHeadsInMemory, type CheckedHeadsStore, type KeptHeader } from './tree-kept-here.js';
 import { treeKeptHere } from './tree-kept-in-the-browser.js';
 

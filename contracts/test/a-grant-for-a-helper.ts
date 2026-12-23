@@ -6,10 +6,10 @@ import {
   CompactTypeMerkleTreePath,
   StateBoundedMerkleTree
 } from '@midnight-ntwrk/compact-runtime';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import type { PayoutTree } from 'vaults-core/midnight/payout-tree.js';
+import { NO_LEG } from 'vaults-core/midnight/spending-policy-record.js';
 
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import type { PayoutTree } from '../../src/midnight/payout-tree.js';
-import { NO_LEG } from '../../src/midnight/spending-policy-record.js';
 import { type GrantPay, type GrantTerms, PayeeKind, pureCircuits } from '../managed/contract/index.js';
 import { pureCircuits as vaultCircuits } from '../managed-vault/contract/index.js';
 import type { AccountPrivateState, PolicyOpening } from '../src/witnesses.js';

@@ -12,10 +12,10 @@
  * running on. That is what keeps the macOS and iOS clients able to reuse all of
  * it by writing their own twenty-line equivalent of this file and nothing else.
  */
-import { JobQueue, type JobRunner } from '../../../src/core/jobs.js';
-import { KeyValueJobStore } from '../../../src/core/jobs-store.js';
-import { IndexedDbKeyValue } from '../../../src/core/jobs-store-idb.js';
-import { serveJobs, changeReporter, type Port } from '../../../src/core/jobs-worker.js';
+import { JobQueue, type JobRunner } from 'vaults-core/core/jobs.js';
+import { KeyValueJobStore } from 'vaults-core/core/jobs-store.js';
+import { IndexedDbKeyValue } from 'vaults-core/core/jobs-store-idb.js';
+import { serveJobs, changeReporter, type Port } from 'vaults-core/core/jobs-worker.js';
 
 /**
  * The Worker's own global, as a `Port`.

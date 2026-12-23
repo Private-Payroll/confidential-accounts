@@ -5,14 +5,11 @@ import { join } from 'node:path';
 import * as rt from '@midnight-ntwrk/compact-runtime';
 import * as L from '@midnightntwrk/ledger-v9';
 import { buildCreationInsert, type CreationInsertPrimitives } from 'midnight-identity/profile/contract-keys';
-import { describe, expect, it } from 'vitest';
-
-import { Contract } from '../../contracts/managed/contract/index.js';
-import { type AccountPrivateState, witnesses } from '../../contracts/src/witnesses.js';
-import type { AnyTransaction } from '../../contracts/test/a-chain-of-one-transaction-a-block.js';
-import { provingKeysHere } from '../../contracts/test/keys-on-disk.js';
-import { AccountSimulator, privateStateFor } from '../../contracts/test/simulator.js';
-import { BYTES_WRITTEN_LIMIT, extrinsicCeiling } from '../../scripts/dispatch-ceiling.js';
+import { Contract } from 'vaults-contracts/account';
+import type { AnyTransaction } from 'vaults-contracts/test/a-chain-of-one-transaction-a-block';
+import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import { AccountSimulator, privateStateFor } from 'vaults-contracts/test/simulator';
+import { type AccountPrivateState, witnesses } from 'vaults-contracts/witnesses';
 import {
   CREATION_STEPS,
   creationStepOf,
@@ -22,8 +19,10 @@ import {
   PLUGIN_CIRCUITS,
   SECOND_STEP_CIRCUITS,
   THIRD_STEP_CIRCUITS
-} from './deferral.js';
-import { ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE } from './vault-contract.js';
+} from 'vaults-core/midnight/deferral.js';
+import { BYTES_WRITTEN_LIMIT, extrinsicCeiling } from 'vaults-core/midnight/dispatch-ceiling.js';
+import { ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE } from 'vaults-core/midnight/vault-contract.js';
+import { describe, expect, it } from 'vitest';
 
 const HEADER = new TextEncoder().encode('midnight:verifier-key[v6]:');
 const standIn = (name: string) => {

@@ -1,10 +1,11 @@
 /** Who founded a company, as this device believes it from the company's first header and its account's deploy. */
-import { FOUNDING_KEY_EPOCH, stateRecordId } from '../../../src/core/founding-state.js';
-import { ROSTER_ID } from '../../../src/core/roster-record.js';
-import { companyRecordEntry, recordKeyOf } from '../../../src/midnight/record-manifest.js';
-import type { RecordsAsked } from '../../../src/midnight/records-held.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import type { DirectorySeat } from '../../../src/midnight/seat-directory.js';
+import { FOUNDING_KEY_EPOCH, stateRecordId } from 'vaults-core/core/founding-state.js';
+import { ROSTER_ID } from 'vaults-core/core/roster-record.js';
+import { companyRecordEntry, recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
+
 import type { AccountDeployed } from './governed-call-builder.js';
 import { ANCHOR_REFUSAL, pastAStop } from './record-refused-here.js';
 import type { DirectoryHere } from './vault-page-doors.js';

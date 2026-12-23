@@ -3,8 +3,8 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { Purposes, type Identity } from 'midnight-identity';
 import { readCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { JoinCodeRequest } from 'midnight-identity/profile/request';
-import type { WrappingKeypair } from '../../../../src/core/crypto.js';
-import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
+import type { WrappingKeypair } from 'vaults-core/core/crypto.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
 import { watchFor } from '../keyring/nothing-secret-crosses.js';
 import { payslipKeyOfThisWallet } from './join-code-payslip-key.js';
 

@@ -1,11 +1,10 @@
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { buildPayoutTree, buildRetryRun, buildRun, type PayoutLeafInput } from 'vaults-core/midnight/payout-tree.js';
+import { assemblePrivatePayments, pathFromWire, pathToWire } from 'vaults-core/midnight/private-payment-wire.js';
+import { payeeFor, unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import { payFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 import { describe, expect, it } from 'vitest';
-
-import type { Hex } from '../core/crypto.js';
-import { payeeFor, unshieldedPayeeFor } from '../testing/payees.js';
-import { payFor } from '../testing/payees.js';
-import { vaultDetails } from '../testing/vault-details.js';
-import { buildPayoutTree, buildRetryRun, buildRun, type PayoutLeafInput } from './payout-tree.js';
-import { assemblePrivatePayments, pathFromWire, pathToWire } from './private-payment-wire.js';
 
 /*
  * A payee's path in the sum tree crosses from the service to the device's builder as

@@ -1,20 +1,20 @@
 import { MOST_READER_NAME } from 'midnight-identity/profile/request';
-import { assert, describe, expect, it } from 'vitest';
-
-import { NO_ASSET } from '../../../src/core/assets.js';
-import { type Hex, type Sealed } from '../../../src/core/crypto.js';
+import { NO_ASSET } from 'vaults-core/core/assets.js';
+import { type Hex, type Sealed } from 'vaults-core/core/crypto.js';
 import {
   sealGovernanceProposal,
   sealVaultSecretProposal,
   signProposalFiling
-} from '../../../src/core/proposal-filing.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import { approverRosterFrom, EVERY_RIGHT } from '../../../src/core/vault-approvers.js';
-import { openNonceSecrets, recordsKeypairFrom, startNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
-import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { READER_REFUSAL } from '../../../src/midnight/secret-readers.js';
-import { MemorySealedPoolStore } from '../../../src/midnight/vault-pool.js';
-import { readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
+} from 'vaults-core/core/proposal-filing.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { approverRosterFrom, EVERY_RIGHT } from 'vaults-core/core/vault-approvers.js';
+import { openNonceSecrets, recordsKeypairFrom, startNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { READER_REFUSAL } from 'vaults-core/midnight/secret-readers.js';
+import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
+import { readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { assert, describe, expect, it } from 'vitest';
+
 import { proposalsKeptInATest } from './a-vaults-start-proposals.test-support.js';
 import { createCompanyVault } from './vault-created-and-started.js';
 import { type CreateVaultDoors, type SecretReaderSources } from './vault-doors.js';

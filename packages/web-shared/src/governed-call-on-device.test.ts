@@ -1,13 +1,10 @@
 /* Raising, approving and sending from a device: each call checked on the device, sent, and waited for on the chain. */
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { DEVICE_RAISE_VERSION, WRITTEN_DOWN_IS_NOT_WHAT_IS_CHECKED } from 'vaults-core/core/device-raise.js';
+import { signProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import { PAYEES_NOT_AS_APPROVED, VaultCannotPayThisProposal } from 'vaults-core/core/vault-holdings.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { DEVICE_RAISE_VERSION, WRITTEN_DOWN_IS_NOT_WHAT_IS_CHECKED } from '../../../src/core/device-raise.js';
-import { signProposalFiling } from '../../../src/core/proposal-filing.js';
-import { PAYEES_NOT_AS_APPROVED, VaultCannotPayThisProposal } from '../../../src/core/vault-holdings.js';
-import { legRaiseDoorsServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
-import { readRoutesOver } from '../../../src/testing/service-routes-in-memory.js';
-import { viewOver } from '../../../src/testing/writes-over-a-send.js';
 import {
   aDevice,
   AT_THE_DEADLINE,
@@ -42,6 +39,9 @@ import { withdrawOnDevice } from './proposal-withdrawn-on-device.js';
 import type * as RetryRaisedHere from './retry-raised-here.js';
 import type * as RoundOpenedHere from './round-opened-here.js';
 import type * as RunRaisedHere from './run-raised-here.js';
+import { legRaiseDoorsServing } from './testing/a-device-reads-only-what-a-test-serves.js';
+import { readRoutesOver } from './testing/service-routes-in-memory.js';
+import { viewOver } from './testing/writes-over-a-send.js';
 
 vi.mock('./material-made-here.js', async (importOriginal) =>
   (await import('./made-here-stood-in.test-support.js')).madeAsStoodIn(await importOriginal<typeof MaterialMadeHere>())

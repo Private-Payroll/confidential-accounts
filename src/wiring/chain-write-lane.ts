@@ -1,6 +1,6 @@
 /** One write at a time per fee payer: the lane each write waits in, and the refusal for a write behind an overdue one. */
-import { WRITE_OVERDUE_AFTER_MS } from '../core/chain-write-bound.js';
-import type { FeeSponsor } from '../midnight/ledger.js';
+import { WRITE_OVERDUE_AFTER_MS } from 'vaults-core/core/chain-write-bound.js';
+import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
 
 /** The clock a lane is judged by; only a test passes another. */
 export interface LaneClock {

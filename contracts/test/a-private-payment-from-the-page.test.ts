@@ -7,6 +7,11 @@ import { randomBytes } from 'node:crypto';
 import * as L from '@midnightntwrk/ledger-v9';
 import * as contracts from '@midnightntwrk/midnight-js-contracts';
 import { readAccountAddress } from 'midnight-identity/profile/company-label';
+import { fromHex } from 'vaults-core/core/crypto.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
+import { SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
+import { refusalForPayout } from 'vaults-core/wiring/payout-submission.js';
 import {
   mergeNotesInCompanyVault,
   payPrivatelyFromCompanyVault
@@ -15,11 +20,6 @@ import { type PaymentInFlight } from 'vaults-web-shared/vault-payment-in-flight.
 import { depositIntoCompanyVault } from 'vaults-web-shared/vault-private-deposit.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { fromHex } from '../../src/core/crypto.js';
-import { recordsKeypairFrom } from '../../src/midnight/company-nonce-secret.js';
-import { PaymentJournalInStore } from '../../src/midnight/vault-journal.js';
-import { SealedNotePool } from '../../src/midnight/vault-pool.js';
-import { refusalForPayout } from '../../src/wiring/payout-submission.js';
 import {
   accountCircuits,
   accountLedgerOf,

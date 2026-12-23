@@ -3,23 +3,23 @@
  * upkeep can change a secret on the same doors without loading any action.
  */
 import { readVaultAddress } from 'midnight-identity/profile/company-label';
+import { fromHex, type Hex } from 'vaults-core/core/crypto.js';
+import { rosterVaultKeys } from 'vaults-core/core/vault-keys.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { rosterRefusalOf } from 'vaults-core/midnight/secret-readers.js';
+import type { SealedPool } from 'vaults-core/midnight/vault-pool.js';
+import type { DeviceRecords } from 'vaults-web-shared/deposit-on-device.js';
+import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
+import { readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { signerMaterialOf } from 'vaults-web-shared/private-state.js';
+import type { RecordWrite, VaultStartStep } from 'vaults-web-shared/records-source.js';
+import type { CreateVaultDoors, SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
+import { vaultInfoRecordsFor } from 'vaults-web-shared/vault-info-here.js';
+import { unnamedKeptIn } from 'vaults-web-shared/vault-notes-here.js';
+import { deviceRecordsFor, deviceSignerFrom, readersIn } from 'vaults-web-shared/vault-page-doors.js';
+import type { VaultService } from 'vaults-web-shared/vault-service.js';
+import { vaultServiceThrough } from 'vaults-web-shared/vault-service-through-the-view.js';
 
-import type { DeviceRecords } from '../../../../packages/web-shared/src/deposit-on-device.js';
-import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
-import { readsJoinedIn } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
-import { signerMaterialOf } from '../../../../packages/web-shared/src/private-state.js';
-import type { RecordWrite, VaultStartStep } from '../../../../packages/web-shared/src/records-source.js';
-import type { CreateVaultDoors, SecretKeptHere } from '../../../../packages/web-shared/src/vault-doors.js';
-import { vaultInfoRecordsFor } from '../../../../packages/web-shared/src/vault-info-here.js';
-import { unnamedKeptIn } from '../../../../packages/web-shared/src/vault-notes-here.js';
-import { deviceRecordsFor, deviceSignerFrom, readersIn } from '../../../../packages/web-shared/src/vault-page-doors.js';
-import type { VaultService } from '../../../../packages/web-shared/src/vault-service.js';
-import { vaultServiceThrough } from '../../../../packages/web-shared/src/vault-service-through-the-view.js';
-import { fromHex, type Hex } from '../../../../src/core/crypto.js';
-import { rosterVaultKeys } from '../../../../src/core/vault-keys.js';
-import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
-import { rosterRefusalOf } from '../../../../src/midnight/secret-readers.js';
-import type { SealedPool } from '../../../../src/midnight/vault-pool.js';
 import { fromIndexerAt, vaultOnChain } from '../chain/view-doors.js';
 import { approversHere, runsOutrunHere } from './approvers-here.js';
 import { chainTimeOf } from './chain-time.js';

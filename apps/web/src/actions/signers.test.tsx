@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { ALL_VAULTS } from 'vaults-core/core/seat-rights.js';
 import { KitProvider, languagesFrom } from 'vaults-ui';
 import type * as keyringModule from 'vaults-web-shared/keyring.js';
 import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ALL_VAULTS } from '../../../../src/core/seat-rights.js';
 import type * as companyRecordsModule from '../adapters/company-records.js';
 import type * as filingJudgeModule from '../adapters/filing-judge.js';
 import type * as handoverStateModule from '../adapters/handover-state.js';
@@ -164,7 +164,7 @@ const read = (value: unknown) => ({ of: 'read', value });
 const youJustAdded = (entryFiled: boolean | null) =>
   read([
     standing('s1', 'You', false, true, { you: false, entryFiled: true }),
-    standing('s2', 'KC-Wallet 2', false, true, { you: true, entryFiled })
+    standing('s2', 'Work laptop', false, true, { you: true, entryFiled })
   ]);
 const invited = (over: Record<string, unknown> = {}) => ({
   proposal: 'prop_1',

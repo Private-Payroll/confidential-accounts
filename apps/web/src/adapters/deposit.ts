@@ -1,4 +1,8 @@
 import type { CopyHandedIn } from 'midnight-identity/profile/request';
+import { type AssetId, type AssetRegistry, assets } from 'vaults-core/core/assets.js';
+import { fromHex, type Hex } from 'vaults-core/core/crypto.js';
+import { VAULT as VAULT_STANDS, type VaultStanding, vaultStandingIsFunded } from 'vaults-core/core/vault-standing.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
 import { type PrivateAmount, privateAmount, type PublicAmount, publicAmount } from 'vaults-ui';
 import {
   checkWhatThisBrowserDeposited,
@@ -33,14 +37,10 @@ import {
 } from 'vaults-web-shared/vault-public-deposit.js';
 import type { VaultService } from 'vaults-web-shared/vault-service.js';
 import { vaultServiceThrough } from 'vaults-web-shared/vault-service-through-the-view.js';
-import { VAULT as VAULT_STANDS, type VaultStanding, vaultStandingIsFunded } from 'vaults-web-shared/vault-standing.js';
 import type { ProofInProgress } from 'vaults-web-shared/vault-worker-ask.js';
 import { payIntoAVaultFromTheWallet } from 'vaults-web-shared/wallet-asks.js';
 import type { ActOutcome } from 'vaults-web-shared/wallet-sign-in.js';
 
-import { type AssetId, type AssetRegistry, assets } from '../../../../src/core/assets.js';
-import { fromHex, type Hex } from '../../../../src/core/crypto.js';
-import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
 import { FAULT, Fault } from '../faults.js';
 import { onTheChainIn, type PageView, readThroughAViewOf, walletIndexerIn } from './filing-judge.js';
 import { keyringFor } from './keyring-person.js';

@@ -1,9 +1,9 @@
 /** What a deployment must hold before it can write to the chain, in one place, with a refusal naming each piece it lacks;
  * a deployment built only to watch holds none, and that is the ordinary case. */
-import type { CompiledAccount } from '../midnight/compiled-account.js';
-import type { FeeSponsor } from '../midnight/ledger.js';
-import type { MaintenanceAuthorityChoice } from '../midnight/partial-contract.js';
-import type { CustomerWallet } from '../midnight/providers.js';
+import type { CompiledAccount } from 'vaults-core/midnight/compiled-account.js';
+import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
+import type { MaintenanceAuthorityChoice } from 'vaults-core/midnight/partial-contract.js';
+import type { CustomerWallet } from 'vaults-core/midnight/providers.js';
 
 /** The five, whole: every field is present or the object does not exist, as four of five can only fail later. */
 export interface WriteCapability {

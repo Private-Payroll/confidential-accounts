@@ -4,10 +4,10 @@ import type { StepAt } from 'midnight-identity/profile/channel';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { readAccountAddress } from 'midnight-identity/profile/company-label';
 import type { KeysRead, SealedKeyring } from 'midnight-identity/profile/unlock';
+import { COMPANY_CREATION_STATES, type CompanyCreationState } from 'vaults-core/core/company-founding.js';
+import type { SignerRole } from 'vaults-core/core/types.js';
 import { z } from 'zod';
 
-import { COMPANY_CREATION_STATES, type CompanyCreationState } from '../../../src/core/company-founding.js';
-import type { SignerRole } from '../../../src/core/types.js';
 import { creationOnPage, walletCallsOnPage } from './asks-on-page.js';
 import { accountReadByTheWallet, walletShowsFoundingSealed } from './chain-before-a-view.js';
 import { readsAreStale, STALE } from './company-reads-stale.js';

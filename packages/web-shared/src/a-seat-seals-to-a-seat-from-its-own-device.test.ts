@@ -1,25 +1,26 @@
 import { ContractState } from '@midnight-ntwrk/compact-runtime';
 import * as Ledger from '@midnightntwrk/ledger-v9';
-import { describe, expect, it } from 'vitest';
-
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { fromHex, toHex } from '../../../src/core/crypto.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { NO_KEY_FILES } from 'vaults-core/midnight/no-key-files.test-support.js';
 import {
   cellsOf,
   SEALED_KEY_BYTES,
   SEALING_KEY_BYTES,
   sealingKeyPairOf,
   sealPayKeyTo
-} from '../../../src/midnight/on-chain-seal.js';
+} from 'vaults-core/midnight/on-chain-seal.js';
 import {
   aCallBuilder,
   builtUnchanged,
   type CallHanded,
   fieldHandedIn,
   recordHandedIn
-} from '../../../src/testing/a-call-builder-that-builds-nothing.js';
-import { anAccountLedger } from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+} from 'vaults-core/testing/a-call-builder-that-builds-nothing.js';
+import { describe, expect, it } from 'vitest';
+
 import { buildSealToSeatCall, type GovernedCallDeps, RecordChangedByTheCall } from './governed-call-builder.js';
+import { anAccountLedger } from './testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 
 const ACCOUNT = 'c0'.repeat(32);
 const SEAT = '0a'.repeat(32);
@@ -39,7 +40,7 @@ const depsHanding = (
   contracts: over.contracts ?? aCallBuilder(handed),
   accountCompiled: 'COMPILED',
   network: 'undeployed',
-  accountZkConfig: 'ZK',
+  accountZkConfig: NO_KEY_FILES,
   accountPure: pureCircuits,
   prove: async () => ({ serialize: () => new Uint8Array([9]) }),
   random: (n) => new Uint8Array(n).fill(7)

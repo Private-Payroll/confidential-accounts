@@ -14,7 +14,7 @@ import { MidnightBech32m } from '@midnightntwrk/wallet-sdk-address-format';
 import { addressFor, identityFromSecret, identityFromWords, newSecret, secretFromWords } from 'midnight-identity';
 import type { Identity, Secret } from 'midnight-identity';
 import { INDEXER_HOST, INDEXER_HTTP_URL, INDEXER_WS_URL, NETWORK } from '../config.js';
-import { networkRecord } from '../../../../src/core/networks.js';
+import { networkRecord } from 'vaults-core/core/networks.js';
 import { VIEWING_KEY_FIELD, mentionsViewingKey } from '../../scripts/viewing-key-tripwire.mjs';
 import {
   GIVE_UP_AFTER_MS,

@@ -1,11 +1,11 @@
 /** A vault's start, its nonce secrets and its sealed copies, with its account in the same call: every refusal. */
 import { CompactTypeBytes, CompactTypeMerkleTreeDigest } from '@midnight-ntwrk/compact-runtime';
 import * as L from '@midnightntwrk/ledger-v9';
+import { toHex } from 'vaults-core/core/crypto.js';
+import { depositReferenceOf } from 'vaults-core/midnight/deposits-on-the-chain.js';
+import { noFurtherNote } from 'vaults-core/midnight/vault-step-notes.js';
 import { describe, expect, it } from 'vitest';
 
-import { toHex } from '../../src/core/crypto.js';
-import { depositReferenceOf } from '../../src/midnight/deposits-on-the-chain.js';
-import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
 import { pureCircuits as P } from '../managed/contract/index.js';
 import { pureCircuits as V } from '../managed-vault/contract/index.js';
 import {

@@ -1,16 +1,18 @@
+import { ContractState } from '@midnight-ntwrk/compact-runtime';
 import * as L from '@midnightntwrk/ledger-v9';
 import { schnorr } from '@noble/curves/secp256k1.js';
 import { committeeInstallRefusals, parseAsk, REQUEST_SCHEMA } from 'midnight-identity/profile/request';
+import { authorityValueRefusals } from 'vaults-core/midnight/authority-replacement.js';
+import { contractsOwingAChange } from 'vaults-core/midnight/committee-change.js';
+import { heldStateFromTheStart } from 'vaults-core/midnight/held-from-the-start.js';
+import type { AuthorityRead, OnChainAuthority } from 'vaults-core/midnight/ledger.js';
+import { NO_KEY_FILES } from 'vaults-core/midnight/no-key-files.test-support.js';
+import type { Committee } from 'vaults-core/midnight/vault-committee.js';
+import { updateIn } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
 import { committeeChangeRefusal } from 'vaults-web-shared/committee-change-on-device.js';
 import { describe, expect, it } from 'vitest';
 
-import { updateIn } from '../wiring/a-transaction-the-ledger-built.test-support.js';
 import { refusalForCommitteeChange, refusalForHandover } from '../wiring/deploy-and-handover-submission.js';
-import { authorityValueRefusals } from './authority-replacement.js';
-import { contractsOwingAChange } from './committee-change.js';
-import { heldStateFromTheStart } from './held-from-the-start.js';
-import type { AuthorityRead, OnChainAuthority } from './ledger.js';
-import type { Committee } from './vault-committee.js';
 
 /* One rule decides which committee may be installed on a contract, and the wallet, the device and the service each ask it. */
 /** A wallet's committee key: the x-only public key of a secret made of one repeated byte. */
@@ -149,8 +151,8 @@ const doors: Record<string, (c: Case) => boolean | Promise<boolean>> = {
   'a contract built held from its first transaction': async (c) => {
     try {
       await heldStateFromTheStart(
-        { ledger: undefined, runtimeState: undefined, contracts: noDeploy, network: 'undeployed' },
-        { compiled: null, zkConfig: null, args: [], circuits: [], holders: c.to }
+        { ledger: L, runtimeState: ContractState, contracts: noDeploy, network: 'undeployed' },
+        { compiled: null, zkConfig: NO_KEY_FILES, args: [], circuits: [], holders: c.to }
       );
       return true;
     } catch (e) {

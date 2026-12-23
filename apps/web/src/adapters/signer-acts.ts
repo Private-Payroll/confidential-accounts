@@ -1,3 +1,4 @@
+import { mayInvite } from 'vaults-core/midnight/seat-directory.js';
 import { actOnACompanyInTheWallet } from 'vaults-web-shared/keyring.js';
 import {
   removalOutcomeOf,
@@ -10,7 +11,6 @@ import {
 } from 'vaults-web-shared/proposal-in-the-wallet.js';
 import { admitSignerInTheWallet, approveSignerInTheWallet } from 'vaults-web-shared/signer-in-the-wallet.js';
 
-import { mayInvite } from '../../../../src/midnight/seat-directory.js';
 import type { PageView } from './filing-judge.js';
 import { namedBefore } from './named-before.js';
 import { ACT_REFUSAL, type ActRefusal, refusalOf } from './refusals.js';

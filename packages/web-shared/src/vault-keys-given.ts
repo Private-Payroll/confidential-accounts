@@ -1,7 +1,7 @@
-import type { Hex } from '../../../src/core/crypto.js';
-import type { CompanyKeys } from '../../../src/core/company-key.js';
-import type { CommitteeKey } from '../../../src/midnight/seat-directory.js';
-import type { Signer } from '../../../src/core/types.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { CompanyKeys } from 'vaults-core/core/company-key.js';
+import type { CommitteeKey } from 'vaults-core/midnight/seat-directory.js';
+import type { Signer } from 'vaults-core/core/types.js';
 import {
   recordsKeySignedBy,
   type DirectoryEntryStatement,

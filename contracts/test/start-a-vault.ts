@@ -3,10 +3,10 @@
  * sealed copy and that copy written; a vault takes no money until then.
  */
 import type { CircuitContext, CircuitResults } from '@midnight-ntwrk/compact-runtime';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { CELL_BYTES, cellsOf, SEALED_KEY_BYTES } from 'vaults-core/midnight/on-chain-seal.js';
+import { copiesTreeOf, copyPathOf, pathEntriesOf } from 'vaults-core/midnight/sealed-copies-tree.js';
 
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import { CELL_BYTES, cellsOf, SEALED_KEY_BYTES } from '../../src/midnight/on-chain-seal.js';
-import { copiesTreeOf, copyPathOf, pathEntriesOf } from '../../src/midnight/sealed-copies-tree.js';
 import { pureCircuits as P } from '../managed/contract/index.js';
 import { type ImpureCircuits, pureCircuits as V } from '../managed-vault/contract/index.js';
 import { type AccountSimulator, change, payoutTreeOf, type privateStateFor, sumArgsOf } from './simulator.js';

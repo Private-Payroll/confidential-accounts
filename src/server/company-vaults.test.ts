@@ -1,15 +1,15 @@
 /** The company-vault routes' own refusals, with the chain and the fee payer stood in. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-import { NothingWasSent } from '../core/jobs.js';
-import { CompanyWritesAt } from '../db/company-at.js';
-import { keyFileAround } from '../testing/an-operation-holding.js';
+import { NothingWasSent } from 'vaults-core/core/jobs.js';
 import {
   aCoinPaid,
   aCoinSpent,
   aPersonsCoinSpent,
   callsIn
-} from '../wiring/a-transaction-the-ledger-built.test-support.js';
+} from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { keyFileAround } from 'vaults-core/testing/an-operation-holding.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { CompanyWritesAt } from '../db/company-at.js';
 import { vaultState } from './company-vaults.js';
 import {
   account,

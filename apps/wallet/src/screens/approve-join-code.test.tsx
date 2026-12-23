@@ -14,7 +14,7 @@ import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { secretFromWords } from 'midnight-identity/keys/derivation';
 import type { ChannelWindow } from 'midnight-identity/profile/channel';
 import { NETWORK } from 'midnight-identity/network';
-import { payslipKeypairFrom } from '../../../../src/core/payslip-key-derive.js';
+import { payslipKeypairFrom } from 'vaults-core/core/payslip-key-derive.js';
 import { unlockKeyFor } from 'midnight-identity/profile/unlock';
 import type { UnlockRequest } from 'midnight-identity/profile/request';
 import { receivingAddressesOf } from '../accounts/derived.js';

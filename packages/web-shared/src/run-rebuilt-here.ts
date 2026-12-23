@@ -1,17 +1,16 @@
 /** A payroll proposal's run, read on this device from the company's own records so it can be made again before approval. */
 import type { AccountPaymentFacts } from 'midnight-identity/profile/records-key';
-
-import type { AssetRegistry } from '../../../src/core/assets.js';
-import { keyOf, type KeysHeld, payKeysHeld } from '../../../src/core/company-key.js';
-import { fromHex, type Hex, toHex } from '../../../src/core/crypto.js';
+import type { AssetRegistry } from 'vaults-core/core/assets.js';
+import { keyOf, type KeysHeld, payKeysHeld } from 'vaults-core/core/company-key.js';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
 import {
   CREATED_BEFORE_SIGNED_STATE,
   FOUNDING_KEY_EPOCH,
   foundingStateRefusal,
   openStateRecord,
   stateRecordId
-} from '../../../src/core/founding-state.js';
-import { runFilingRefusal } from '../../../src/core/run-filing.js';
+} from 'vaults-core/core/founding-state.js';
+import { runFilingRefusal } from 'vaults-core/core/run-filing.js';
 import {
   assetOfLeg,
   legEmployees,
@@ -19,9 +18,9 @@ import {
   openSealedRun,
   payRecordsOf,
   runIdForLeg
-} from '../../../src/core/run-legs.js';
-import type { Account, PayrollRun, RunLeg, RunPayout, SealedProposal, SealedRun } from '../../../src/core/types.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+} from 'vaults-core/core/run-legs.js';
+import type { Account, PayrollRun, RunLeg, RunPayout, SealedProposal, SealedRun } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
   payKeyAmong,
   payKeyEpochsRead,
@@ -29,12 +28,13 @@ import {
   type PayKeyLinks,
   PayKeyNotOnTheChain,
   payKeysWalkedBack
-} from '../../../src/midnight/pay-key-epochs.js';
-import { type OwnPayKeyOpener, payKeysFromOwnWrap } from '../../../src/midnight/pay-key-wraps.js';
-import { runEntry } from '../../../src/midnight/record-manifest.js';
-import { type PayRecord, payRecordNonceOf } from '../../../src/midnight/run-keys.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { companyRecordKey } from '../../../src/midnight/seat-directory.js';
+} from 'vaults-core/midnight/pay-key-epochs.js';
+import { type OwnPayKeyOpener, payKeysFromOwnWrap } from 'vaults-core/midnight/pay-key-wraps.js';
+import { runEntry } from 'vaults-core/midnight/record-manifest.js';
+import { type PayRecord, payRecordNonceOf } from 'vaults-core/midnight/run-keys.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordKey } from 'vaults-core/midnight/seat-directory.js';
+
 import { FOUNDING_ASKED, foundingRecordRefusalHere } from './founding-seat-here.js';
 import type { RoundOnChain } from './governed-call-builder.js';
 import { keysByPurpose } from './keys-by-purpose.js';

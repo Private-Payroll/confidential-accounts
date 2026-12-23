@@ -1,18 +1,18 @@
 /* An invitation by address taken up again raises its own record, though a service serves another seat's record for the
    same address and rights beside it. */
-import { raiseSeatInvitationOnDevice } from 'vaults-web-shared/seat-invited-on-device.js';
-import { describe, expect, it } from 'vitest';
-
-import { type Hex, signingPublicKeyOf, toHex } from '../core/crypto.js';
+import { type Hex, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
 import {
   invitationIdOf,
   invitationProposalSalt,
   seatByAddressChangeOf,
   signSeatInvitation
-} from '../core/invitation.js';
-import type { SignedProposalFiling } from '../core/proposal-filing.js';
-import { scopeOfRole } from '../core/seat-rights.js';
-import { proposalEntry } from '../midnight/record-manifest.js';
+} from 'vaults-core/core/invitation.js';
+import type { SignedProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import { scopeOfRole } from 'vaults-core/core/seat-rights.js';
+import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
+import { raiseSeatInvitationOnDevice } from 'vaults-web-shared/seat-invited-on-device.js';
+import { describe, expect, it } from 'vitest';
+
 import { fromAda, readCompany, served } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

@@ -2,12 +2,12 @@
  * **A VAULT'S NOTES REBUILT ON THIS DEVICE** from the chain and the company's
  * records (`vaultNotesHere`).
  */
-import type { Hex } from '../../../src/core/crypto.js';
-import { signingPublicKeyOf } from '../../../src/core/crypto.js';
-import type { Role } from '../../../src/core/types.js';
-import { type SeatRights } from '../../../src/core/vault-approvers.js';
-import { noteKey } from '../../../src/midnight/vault-journal.js';
-import type { Note } from '../../../src/midnight/vault-notes.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import type { Role } from 'vaults-core/core/types.js';
+import { type SeatRights } from 'vaults-core/core/vault-approvers.js';
+import { noteKey } from 'vaults-core/midnight/vault-journal.js';
+import type { Note } from 'vaults-core/midnight/vault-notes.js';
 import {
   type FiledPoolVersion,
   isALostPoolRace,
@@ -15,7 +15,8 @@ import {
   type PassedOverVersion,
   type PoolSigner,
   SealedNotePool
-} from '../../../src/midnight/vault-pool.js';
+} from 'vaults-core/midnight/vault-pool.js';
+
 import { type DeviceRecords, type DeviceSigner } from './deposit-on-device.js';
 import { versionsBelievedOf } from './http-sealed-pool-store.js';
 import { ownCopyAmong } from './own-copy-opened.js';

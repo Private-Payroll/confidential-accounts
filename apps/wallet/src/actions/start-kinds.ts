@@ -14,10 +14,10 @@
  */
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { readVaultAddress } from 'midnight-identity/profile/company-label';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { nothingWasSentBy } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { ApprovalNotOwed } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
-import { refuseARunALeaverRaisedHere } from '../../../../packages/web-shared/src/seats-leaving-here.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { nothingWasSentBy } from 'vaults-web-shared/governed-call-on-device.js';
+import { ApprovalNotOwed } from 'vaults-web-shared/proposal-approved-on-device.js';
+import { refuseARunALeaverRaisedHere } from 'vaults-web-shared/seats-leaving-here.js';
 import {
   approveStartRoundHere,
   carryStartRoundHere,
@@ -26,9 +26,9 @@ import {
   startRoundOpenedHere,
   type StartRoundKind,
   type StartRoundNamed
-} from '../../../../packages/web-shared/src/vault-start-round.js';
-import { SAID, START_STOP, VaultStartOwed } from '../../../../packages/web-shared/src/vault-start-stops.js';
-import { type CreateVaultDoors } from '../../../../packages/web-shared/src/vault-doors.js';
+} from 'vaults-web-shared/vault-start-round.js';
+import { SAID, START_STOP, VaultStartOwed } from 'vaults-web-shared/vault-start-stops.js';
+import { type CreateVaultDoors } from 'vaults-web-shared/vault-doors.js';
 import { approversHere, runsOutrunHere } from './approvers-here.js';
 import { governanceDoorsFor, type CompanyChain, type CompanyReach } from './company-reach.js';
 import { handOverMarked, type Handed } from './hand-over-in-the-wallet.js';

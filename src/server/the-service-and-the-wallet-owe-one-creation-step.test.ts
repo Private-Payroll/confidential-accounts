@@ -1,9 +1,9 @@
 /** The service reads the owed step of a company's creation off an account state by the rule the wallet reads it by. */
 import { ContractState } from '@midnightntwrk/ledger-v9';
+import { CREATION_STEPS, DEPLOYED_CIRCUITS, owedCreationStep, PLUGIN_CIRCUITS } from 'vaults-core/midnight/deferral.js';
+import { keyFileAround, operationHolding } from 'vaults-core/testing/an-operation-holding.js';
 import { describe, expect, it } from 'vitest';
 
-import { CREATION_STEPS, DEPLOYED_CIRCUITS, owedCreationStep, PLUGIN_CIRCUITS } from '../midnight/deferral.js';
-import { keyFileAround, operationHolding } from '../testing/an-operation-holding.js';
 import { creationChecks } from './account-creation-checks.js';
 
 const keyOf = (circuit: string) => keyFileAround(`the key of ${circuit}`);

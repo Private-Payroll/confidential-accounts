@@ -1,12 +1,13 @@
 /** A vault start's proposal record: whether its raise may still land, withdrawn when it cannot, written down afresh,
  * and each step sent. */
-import { sealingWith } from '../../../src/core/company-key.js';
-import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { DEVICE_RAISE_VERSION } from '../../../src/core/device-raise.js';
-import { newProposalId, raiseByOf, signProposalFiling } from '../../../src/core/proposal-filing.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { proposalEntry } from '../../../src/midnight/record-manifest.js';
+import { sealingWith } from 'vaults-core/core/company-key.js';
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { DEVICE_RAISE_VERSION } from 'vaults-core/core/device-raise.js';
+import { newProposalId, raiseByOf, signProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
+
 import { handedOver, refusedBeforeSending } from './hand-over.js';
 import type { CreateVaultDoors, VaultStartProposals } from './vault-doors.js';
 import type { StartRound } from './vault-start-steps.js';

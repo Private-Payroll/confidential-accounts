@@ -5,10 +5,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { type FieldPath, fieldPathsOf } from '../packages/web-shared/src/ledger-field-paths.js';
-import { messageOf } from '../src/core/what-was-thrown.js';
-import { fieldTablesDisagree, indexDescriptor } from './artifact-scan.js';
-import { CONTRACT_TABLE } from './contract-sources.mjs';
+import { CONTRACT_TABLE } from 'vaults-contracts/contract-sources';
+import { fieldTablesDisagree, indexDescriptor } from 'vaults-contracts/scripts/artifact-scan';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { type FieldPath, fieldPathsOf } from 'vaults-core/midnight/ledger-field-paths.js';
 
 /** One compiled contract the guard reads, and the command that builds it. */
 export type LedgerLimitTarget = {

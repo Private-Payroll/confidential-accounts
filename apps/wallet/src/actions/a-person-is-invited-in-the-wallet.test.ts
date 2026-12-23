@@ -7,16 +7,7 @@ import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { signDirectoryEntry } from 'midnight-identity/profile/records-key';
 import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
-import type * as InvitationOnDeviceModule from '../../../../packages/web-shared/src/invitation-on-device.js';
-import type { KeptSeatInvitation } from '../../../../packages/web-shared/src/invitation-on-device.js';
-import { withSeatInvitationKept } from '../../../../packages/web-shared/src/kept-seat-invitations.js';
-import { type Keyring, metadataOf } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { FiledNotEntered } from '../../../../packages/web-shared/src/record-entered-here.js';
-import type * as SeatInvitedOnDeviceModule from '../../../../packages/web-shared/src/seat-invited-on-device.js';
-import { fromHex, type Hex, HEX64, signingPublicKeyOf } from '../../../../src/core/crypto.js';
+import { fromHex, type Hex, HEX64, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import {
   invitationIdOf,
   invitationLink,
@@ -26,21 +17,30 @@ import {
   type SignedOffer,
   signOffer,
   signSeatInvitation
-} from '../../../../src/core/invitation.js';
-import { sealPerson } from '../../../../src/core/person-record.js';
-import { scopeOfRole } from '../../../../src/core/seat-rights.js';
-import type { RosterEmployee } from '../../../../src/core/types.js';
-import { EVERY_RIGHT } from '../../../../src/core/vault-approvers.js';
-import { sealVendor, type VendorRecord } from '../../../../src/core/vendor-record.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
-import { companyRecordEntry } from '../../../../src/midnight/record-manifest.js';
-import { signCompanyFiling, toCompanyWire } from '../../../../src/midnight/sealed-record-wire.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
-import { bodyField, bodyList, bodyString } from '../../../../src/testing/answer-body.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../../src/testing/assets.js';
-import { heldEntering } from '../../../../src/testing/record-tree-double.js';
+} from 'vaults-core/core/invitation.js';
+import { sealPerson } from 'vaults-core/core/person-record.js';
+import { scopeOfRole } from 'vaults-core/core/seat-rights.js';
+import type { RosterEmployee } from 'vaults-core/core/types.js';
+import { EVERY_RIGHT } from 'vaults-core/core/vault-approvers.js';
+import { sealVendor, type VendorRecord } from 'vaults-core/core/vendor-record.js';
+import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { bodyField, bodyList, bodyString } from 'vaults-core/testing/answer-body.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import type * as InvitationOnDeviceModule from 'vaults-web-shared/invitation-on-device.js';
+import type { KeptSeatInvitation } from 'vaults-web-shared/invitation-on-device.js';
+import { withSeatInvitationKept } from 'vaults-web-shared/kept-seat-invitations.js';
+import { type Keyring, metadataOf } from 'vaults-web-shared/keyring-blob.js';
+import { FiledNotEntered } from 'vaults-web-shared/record-entered-here.js';
+import type * as SeatInvitedOnDeviceModule from 'vaults-web-shared/seat-invited-on-device.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { heldEntering } from 'vaults-web-shared/testing/record-tree-double.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import {
   ACCOUNT,
   aChainServing,
@@ -91,14 +91,14 @@ vi.mock('./leaving-read-in-the-wallet.js', async (real) => ({
   ...(await real<typeof LeavingReadInTheWalletModule>()),
   stopsFor: () => async () => null
 }));
-vi.mock('../../../../packages/web-shared/src/invitation-on-device.js', async (real) => ({
+vi.mock('vaults-web-shared/invitation-on-device.js', async (real) => ({
   ...(await real<typeof InvitationOnDeviceModule>()),
   inviteHere: (...a: InviteAsked) => {
     t.calls.push(`invite ${a[2]}`);
     return t.invite!(...a);
   }
 }));
-vi.mock('../../../../packages/web-shared/src/seat-invited-on-device.js', async (real) => {
+vi.mock('vaults-web-shared/seat-invited-on-device.js', async (real) => {
   const actual = await real<typeof SeatInvitedOnDeviceModule>();
   return {
     ...actual,
@@ -133,7 +133,7 @@ vi.mock('./upkeep.js', async (real) => {
 });
 
 const { inviteAction, INVITE_STATE } = await import('./invite.js');
-const { InvitationRaisedNotFiled } = await import('../../../../packages/web-shared/src/invitation-on-device.js');
+const { InvitationRaisedNotFiled } = await import('vaults-web-shared/invitation-on-device.js');
 
 const NET = 'undeployed' as const;
 const secret = newSecret();

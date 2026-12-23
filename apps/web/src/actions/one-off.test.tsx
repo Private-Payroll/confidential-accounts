@@ -107,7 +107,7 @@ const { SessionProvider } = await import('../session.js');
 const { DEFAULT_PREFERENCES } = await import('../preferences.js');
 const { addressOf } = await import('../router.js');
 const { VIEWS } = await import('../pages.js');
-const { assets } = await import('../../../../src/core/assets.js');
+const { assets } = await import('vaults-core/core/assets.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
   observe() {

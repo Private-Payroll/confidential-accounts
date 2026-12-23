@@ -9,10 +9,62 @@ import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 import { type JoinCode, signJoinCode } from 'midnight-identity/profile/join-code';
 import { signDirectoryEntry, signRecordsKey } from 'midnight-identity/profile/records-key';
 import type { Sql } from 'postgres';
+import { newStateBlinding, sealState } from 'vaults-core/core/account.js';
+import { companyKeyOfPayKey } from 'vaults-core/core/company-key.js';
+import { type Hex, newSigningKeypair } from 'vaults-core/core/crypto.js';
+import { isManifestEntry, isTreeHeader } from 'vaults-core/core/filings-checked.js';
+import { signedFoundingState } from 'vaults-core/core/founding-state.js';
+import { invitationIdOf, newInvitationToken, type SeatByAddressChange } from 'vaults-core/core/invitation.js';
+import type { SignerRole } from 'vaults-core/core/roles.js';
+import { sealRoster } from 'vaults-core/core/roster-record.js';
+import { inboxPublicKey } from 'vaults-core/core/sealed-records.js';
+import { invitedSeatRightsOf, scopeOfRole } from 'vaults-core/core/seat-rights.js';
+import type { SealedAccount, SealedProposal } from 'vaults-core/core/types.js';
+import { assetBlindingOf } from 'vaults-core/midnight/commitments.js';
+import {
+  companyRecordEntry,
+  type ManifestEntry,
+  type ManifestEntryBody
+} from 'vaults-core/midnight/record-manifest.js';
+import type { TreeHeader } from 'vaults-core/midnight/record-tree.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import { retirementDigestOf } from 'vaults-core/midnight/retirement-digest.js';
+import {
+  type CompanyRecordKind,
+  type PersonStanding,
+  type SealedCompanyRecord,
+  signCompanyFiling,
+  toCompanyWire,
+  type WireRecord
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import type {
+  ChainHolders,
+  DirectoryEntry,
+  DirectoryFiling,
+  RetireChange
+} from 'vaults-core/midnight/seat-directory.js';
+import { directoryEntryMade } from 'vaults-core/midnight/seat-directory.js';
+import { MemorySealedPoolStore, type SealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
+import { keptInMemory } from 'vaults-core/testing/vault-records-kept-in-memory.js';
 import type { InvitationSend, InvitingCompany, InvitingSeat } from 'vaults-web-shared/invitation-on-device.js';
 import { recordsEnteredFor } from 'vaults-web-shared/record-entered-here.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
+import { leavesOfTheContract, seatOpenedFor } from 'vaults-web-shared/testing/directory-seats.js';
+import { invitedAsRaised, invitedLeafOfTheTestChain } from 'vaults-web-shared/testing/invitation-approved.js';
+import {
+  aChainAnchor,
+  anchoredOver,
+  anchorFunctions,
+  anchorSentInATest,
+  heldBy
+} from 'vaults-web-shared/testing/record-tree-double.js';
+import { wrappedForTheDatabase } from 'vaults-web-shared/testing/sealed-records.js';
+import { foundingRecordsOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import {
   type DirectoryHere,
   directoryHere,
@@ -22,68 +74,25 @@ import {
 } from 'vaults-web-shared/vault-page-doors.js';
 import { afterAll, beforeAll, expect, onTestFinished, vi } from 'vitest';
 
-import { newStateBlinding, sealState } from '../core/account.js';
-import { companyKeyOfPayKey } from '../core/company-key.js';
-import { type Hex, newSigningKeypair } from '../core/crypto.js';
-import { signedFoundingState } from '../core/founding-state.js';
-import { invitationIdOf, newInvitationToken, type SeatByAddressChange } from '../core/invitation.js';
-import type { SignerRole } from '../core/roles.js';
-import { sealRoster } from '../core/roster-record.js';
-import { inboxPublicKey } from '../core/sealed-records.js';
-import { invitedSeatRightsOf, scopeOfRole } from '../core/seat-rights.js';
-import type { SealedAccount, SealedProposal } from '../core/types.js';
 import { type CompanyReads, CompanyReadsAt, type ReaderReads, ReaderReadsAt } from '../db/company-at.js';
 import type { CompanyOps } from '../db/company-store/operations.js';
 import { type PostgresStore } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import type { PostgresCompanyRecords } from '../db/vault-records.js';
-import { assetBlindingOf } from '../midnight/commitments.js';
-import { companyRecordEntry, type ManifestEntry, type ManifestEntryBody } from '../midnight/record-manifest.js';
-import type { TreeHeader } from '../midnight/record-tree.js';
-import type { RecordsAsked } from '../midnight/records-held.js';
-import { retirementDigestOf } from '../midnight/retirement-digest.js';
-import {
-  type CompanyRecordKind,
-  type PersonStanding,
-  type SealedCompanyRecord,
-  signCompanyFiling,
-  toCompanyWire,
-  type WireRecord
-} from '../midnight/sealed-record-wire.js';
-import type { ChainHolders, DirectoryEntry, DirectoryFiling, RetireChange } from '../midnight/seat-directory.js';
-import { directoryEntryMade } from '../midnight/seat-directory.js';
-import { MemorySealedPoolStore, type SealedPoolStore } from '../midnight/vault-pool.js';
 import { aServiceMethodOf } from '../testing/a-service-method.js';
 import { everyRowOf } from '../testing/an-account-harness.js';
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { bodyField } from '../testing/answer-body.js';
-import { accountAddressFrom, companyLabelFrom } from '../testing/branded-ids.js';
-import { leavesOfTheContract, seatOpenedFor } from '../testing/directory-seats.js';
 import { aDatabaseForThisFile } from '../testing/fresh-store.js';
-import { invitedAsRaised, invitedLeafOfTheTestChain } from '../testing/invitation-approved.js';
 import { keptNowIn } from '../testing/kept-now.js';
-import { portOf } from '../testing/port-of.js';
-import {
-  aChainAnchor,
-  anchoredOver,
-  anchorFunctions,
-  anchorSentInATest,
-  heldBy
-} from '../testing/record-tree-double.js';
 import { theMembersScope } from '../testing/scopes-through-their-checks.js';
-import { wrappedForTheDatabase } from '../testing/sealed-records.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
-import { foundingRecordsOver } from '../testing/writes-over-a-send.js';
 import { companyRecordsRoutes } from './company-records-route.js';
-import { isManifestEntry, isTreeHeader } from './filings-checked.js';
 import { invitationRoutes } from './invitations-route.js';
 import { peopleRoutes } from './people-route.js';
 import { companyCheck } from './readers-route.js';
 import { filedAsIn, recordManifestRoutes } from './record-manifest-route.js';
 import { type DirectoryChainRead, type DirectoryOf, directoryOf, seatDirectoryRoutes } from './seat-directory-route.js';
 import { companyVaultAt, mayFileUnderTheirSeat, mountVaultRecords } from './vault-records-authority.js';
-import { keptInMemory } from './vault-records-kept-in-memory.test-support.js';
 import { type VaultRecordsKept } from './vault-records-route.js';
 
 export const CO = 'acc_invites';
@@ -548,7 +557,7 @@ export const seatsTakenByInvitation = new Map<string, string>();
 
 const { identityOfAChange } = await import('vaults-web-shared/governed-call-builder.js');
 const { seatsInvitedIn } = await import('vaults-web-shared/seats-invited-in.js');
-const { pureCircuits } = await import('../../contracts/managed/contract/index.js');
+const { pureCircuits } = await import('vaults-contracts/account');
 
 export const acmeReads = {
   /* What the account recorded for each seat's retirement, as a device's own wallet reads it. */

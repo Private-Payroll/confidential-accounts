@@ -34,6 +34,17 @@ const folderOf = (name: string): string => realpathSync(`${REPO}/node_modules/${
 const readdirOf = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir) : []);
 const ENTRIES = Object.keys(WORKERS).map((e) => fileURLToPath(new URL(e, new URL('../', import.meta.url))));
 
+describe('the application, served or previewed', () => {
+  it('is framed by nobody: the page that holds a wallet must be the top of the tab', () => {
+    /* RED WHEN: the page is served without the headers that refuse a frame, so a stranger's page can sit around the wallet. */
+    for (const headers of [config.server?.headers, config.preview?.headers])
+      expect(headers).toMatchObject({
+        'Content-Security-Policy': "frame-ancestors 'none'",
+        'X-Frame-Options': 'DENY'
+      });
+  });
+});
+
 describe('the development server: what it may serve', () => {
   /* RED WHEN: the server may not serve the font package, a worker's folder or the folder of a package that carries WebAssembly, may serve the repository, its packages or its modules folder, or the list it serves from is not the one the config uses. */
   it("may serve this application, each worker's folder, the font package and the folders of the four WebAssembly packages, and nothing else", () => {

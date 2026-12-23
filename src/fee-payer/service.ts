@@ -61,9 +61,9 @@
  */
 import express from 'express';
 import { randomUUID, timingSafeEqual, createHash } from 'node:crypto';
-import type { FeeSponsor } from '../midnight/ledger.js';
-import { saysNothingWasSent } from '../core/jobs.js';
-import { feeAnswerCodeOf } from '../midnight/sponsor.js';
+import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
+import { saysNothingWasSent } from 'vaults-core/core/jobs.js';
+import { feeAnswerCodeOf } from 'vaults-core/midnight/sponsor.js';
 
 /** How a transaction crosses the wire, in both directions. */
 export interface TransactionCodec {

@@ -9,23 +9,23 @@ import { join } from 'node:path';
 
 import { NETWORK } from 'midnight-identity/network';
 import postgres, { type Sql, type TransactionSql } from 'postgres';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-
-import type { Hex } from '../core/crypto.js';
-import { newWrappingKeypair } from '../core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { newWrappingKeypair } from 'vaults-core/core/crypto.js';
 import {
   attemptsFromJournalVersions,
   DepositJournalInStore,
   PaymentJournalInStore
-} from '../midnight/vault-journal.js';
+} from 'vaults-core/midnight/vault-journal.js';
 import {
   openPool,
   type PoolSigner,
   SealedNotePool,
   sealPool,
   VaultPoolVersionAlreadyFiled
-} from '../midnight/vault-pool.js';
-import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
+} from 'vaults-core/midnight/vault-pool.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
 import { emptyDatabase, freshDatabase } from '../testing/fresh-store.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { CompanyStore } from './company-store.js';

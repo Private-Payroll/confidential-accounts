@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { recordsKeySignedBy, directoryEntrySignedBy } from 'midnight-identity/profile/records-key';
-import { signingPublicKeyOf } from '../../../../src/core/crypto.js';
+import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { StepRefused, type StepContext } from './definition.js';
 import { NO_VIEW_OPENED, stepOverItsCall } from './step-views.test-support.js';
@@ -25,15 +25,15 @@ vi.mock('./company-reach.js', async (real) => ({
   ...(await real<typeof import('./company-reach.js')>()),
   companyReachFor: async () => t.reach ?? reach()
 }));
-vi.mock('../../../../src/midnight/secret-readers.js', async (real) => ({
-  ...(await real<typeof import('../../../../src/midnight/secret-readers.js')>()),
+vi.mock('vaults-core/midnight/secret-readers.js', async (real) => ({
+  ...(await real<typeof import('vaults-core/midnight/secret-readers.js')>()),
   rosterRefusalOf: (input: { seats: unknown }) => {
     t.refusalSeats.push(input.seats);
     return t.refusal;
   }
 }));
-vi.mock('../../../../src/core/vault-keys.js', async (real) => ({
-  ...(await real<typeof import('../../../../src/core/vault-keys.js')>()),
+vi.mock('vaults-core/core/vault-keys.js', async (real) => ({
+  ...(await real<typeof import('vaults-core/core/vault-keys.js')>()),
   rosterVaultKeys: (account: { signers: Array<{ id: string; vaultKeys?: { recordsKey: string } }> }) =>
     account.signers.map((x) => ({
       signerId: x.id,
@@ -43,15 +43,15 @@ vi.mock('../../../../src/core/vault-keys.js', async (real) => ({
       keys: x.vaultKeys === undefined ? null : { recordsKey: x.vaultKeys.recordsKey }
     }))
 }));
-vi.mock('../../../../packages/web-shared/src/directory-filed-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/directory-filed-here.js')>()),
+vi.mock('vaults-web-shared/directory-filed-here.js', async (real) => ({
+  ...(await real<typeof import('vaults-web-shared/directory-filed-here.js')>()),
   fileTheOwedDirectoryEntry: async (_id: string, owed: { read(): unknown }) => {
     t.order.push(owed.read() === null ? 'filed with nothing owed' : 'filed what was kept');
     return t.filed;
   }
 }));
-vi.mock('../../../../packages/web-shared/src/roster-filed-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/roster-filed-here.js')>()),
+vi.mock('vaults-web-shared/roster-filed-here.js', async (real) => ({
+  ...(await real<typeof import('vaults-web-shared/roster-filed-here.js')>()),
   offerVaultKeysHere: async () => {
     t.order.push('offered');
   },

@@ -4,8 +4,8 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { appendFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 /** Every file the key tests load or read, the scripts and settings that build and run them, and this workflow and list. */
 export const KEYS_PATHS = Object.freeze([
@@ -20,32 +20,33 @@ export const KEYS_PATHS = Object.freeze([
   'scripts/compile-contract.sh',
   'scripts/compile-contracts.sh',
   'scripts/compile-vault.sh',
-  'scripts/contract-sources.mjs',
+  'contracts/contract-sources.mjs',
   'scripts/contract-version.mjs',
   'scripts/contract-source-map.mjs',
   'scripts/fetch-proving-parameters.ts',
   'scripts/fetch-proving-parameters-rules.ts',
   'scripts/artifact-freshness.ts',
   'scripts/artifact-freshness.globalSetup.ts',
-  'scripts/artifact-scan.ts',
-  'scripts/string-aware-scan.ts',
-  'scripts/identity-lib-fresh.ts',
-  'scripts/identity-lib-fresh.globalSetup.ts',
+  'scripts/a-lost-pool-is-rebuilt-from-its-filed-versions.test.ts',
+  'scripts/a-lost-pool-is-rebuilt-from-its-journals.test.ts',
+  'scripts/built-lib-fresh.ts',
+  'scripts/built-lib-fresh.globalSetup.ts',
+  'scripts/build-library.mjs',
   'scripts/ledger-limit.ts',
   'scripts/ledger-limit.globalSetup.ts',
-  'scripts/dispatch-ceiling.ts',
   'scripts/reconcile-vault-pool-rules.ts',
   'scripts/browser-graph.ts',
   'scripts/serve-rules.ts',
   'scripts/find-compactc.sh',
-  'scripts/run-directly.mjs',
+  'scripts/package-exports.ts',
+  'scripts/workspace-members.mjs',
   // the package versions and the lockfile, and what runs the tests
   'package.json',
   'package-lock.json',
-  '.npmrc',
   '.nvmrc',
   'tsconfig.json',
   'vitest.config.ts',
+  'vitest.projects.ts',
   'db/migrations/**',
   'scripts/embedded-server.ts',
   'scripts/local-database-rules.ts',
@@ -56,6 +57,15 @@ export const KEYS_PATHS = Object.freeze([
   '.github/checks/fetch-compiler.mjs',
   '.github/checks/toolchain.mjs'
 ]);
+
+/**
+ * The listed paths that name nothing in the tree: a file that moved would leave its row starting no key test.
+ * @param {string} root
+ * @param {readonly string[]} [paths]
+ * @returns {string[]}
+ */
+export const pathsNamingNothing = (root, paths = KEYS_PATHS) =>
+  paths.filter((path) => !existsSync(join(root, path.replace(/\/\*\*$/u, ''))));
 
 /**
  * A path filter read the way GitHub reads one: `**` crosses folders, `*` does
@@ -181,7 +191,7 @@ const main = async () => {
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `keys=${answer}\n`);
 };
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main) {
   main().catch((e) => {
     // Whatever went wrong, the key tests run; only an output that cannot be written fails the job.
     process.stderr.write(`the answer could not be worked out, so the key tests run: ${String(e)}\n`);

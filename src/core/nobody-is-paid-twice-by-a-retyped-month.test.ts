@@ -63,6 +63,8 @@ describe('the served routes hand the period to the same reader', () => {
     expect(served).not.toMatch(/\bb\.period\b/);
     /* RED WHEN the route that keeps a run drawn on a device stops asking whether its month is written as a month, by the one reader. */
     expect(sourceOf('../server/run-routes.ts')).toMatch(/runFilingRefusal\(company, /);
-    expect(sourceOf('./run-filing.ts')).toMatch(/canonicalPeriod\(r\.period\) !== r\.period/);
+    expect(sourceOf('../../packages/core/src/core/run-filing.ts')).toMatch(
+      /canonicalPeriod\(r\.period\) !== r\.period/
+    );
   });
 });

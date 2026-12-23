@@ -9,12 +9,12 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 
 import postgres from 'postgres';
+import { portOf } from 'vaults-core/testing/port-of.js';
 
 import { type EmbeddedServerSettings, startedServer, stopTheServerLeftIn } from '../../scripts/embedded-server.js';
 import { LOCAL_LOGINS, portFrom, SERVER_USER, urlOf } from '../../scripts/local-database-rules.js';
 import { type Logins, provisionLogins } from '../db/database-roles.js';
 import { localDataDir } from '../wiring/deployment.js';
-import { portOf } from './port-of.js';
 
 declare module 'vitest' {
   export interface ProvidedContext {

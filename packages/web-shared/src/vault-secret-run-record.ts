@@ -1,19 +1,20 @@
 /** A vault's secret run as the company's proposals hold it: the record a raise seals, what a signer's device opens
  * from it, and its record written down once the vault takes money under the new secret. */
-import { keyOf, type KeysHeld } from '../../../src/core/company-key.js';
-import { type Hex, HEX64, type Sealed } from '../../../src/core/crypto.js';
-import { parseCanonical, unseal } from '../../../src/core/crypto.js';
+import { keyOf, type KeysHeld } from 'vaults-core/core/company-key.js';
+import { type Hex, HEX64, type Sealed } from 'vaults-core/core/crypto.js';
+import { parseCanonical, unseal } from 'vaults-core/core/crypto.js';
 import {
   proposalFilingRefusal,
   raiseByOf,
   raiseMayStillLandAt,
   sealVaultSecretProposal,
   VAULT_SECRET
-} from '../../../src/core/proposal-filing.js';
-import { openRecord } from '../../../src/core/sealed-records.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { SECRET_COPY_CELLS } from '../../../src/midnight/on-chain-seal.js';
+} from 'vaults-core/core/proposal-filing.js';
+import { openRecord } from 'vaults-core/core/sealed-records.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { SECRET_COPY_CELLS } from 'vaults-core/midnight/on-chain-seal.js';
+
 import { refusedBeforeSending } from './hand-over.js';
 import { ownCopyAmong } from './own-copy-opened.js';
 import type { CreateVaultDoors } from './vault-doors.js';

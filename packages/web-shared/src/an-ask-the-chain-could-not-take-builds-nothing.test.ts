@@ -3,7 +3,7 @@
 import * as L from '@midnightntwrk/ledger-v9';
 import { describe, expect, it } from 'vitest';
 
-import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { buildCommitteeHandover } from './vault-builder.js';
 import { answerVaultAsk } from './vault-worker-entry.js';
 

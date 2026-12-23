@@ -4,13 +4,13 @@
  * this device reads it; an invitation signed by any other key, or naming another company, address or rights, is refused.
  * On the link and code paths the address must also be the one the person waiting signed with their own wallet.
  */
-import { canonical } from '../../../src/core/crypto.js';
-import { seatInvitationRefusal, type NotApproved, type SignedSeatInvitation } from '../../../src/core/invitation.js';
-import { NO_VAULT_COUNTED, vaultsOfferedRefusal } from '../../../src/core/seat-rights.js';
-import { NO_SIGNED_ADDRESS, seatAddressSignedFor, type InviteAddressOf } from '../../../src/core/seat-address.js';
-import type { PendingSignerPayload } from '../../../src/core/types.js';
-import type { DirectoryWitness } from '../../../src/core/roster-record.js';
-import { mayInvite } from '../../../src/midnight/seat-directory.js';
+import { canonical } from 'vaults-core/core/crypto.js';
+import { seatInvitationRefusal, type NotApproved, type SignedSeatInvitation } from 'vaults-core/core/invitation.js';
+import { NO_VAULT_COUNTED, vaultsOfferedRefusal } from 'vaults-core/core/seat-rights.js';
+import { NO_SIGNED_ADDRESS, seatAddressSignedFor, type InviteAddressOf } from 'vaults-core/core/seat-address.js';
+import type { PendingSignerPayload } from 'vaults-core/core/types.js';
+import type { DirectoryWitness } from 'vaults-core/core/roster-record.js';
+import { mayInvite } from 'vaults-core/midnight/seat-directory.js';
 /**
  * Whether `invited` is signed by the filing key of a seat this device believes,
  * whose role may invite (`mayInvite`), and which it has not seen retired - or,

@@ -1,9 +1,9 @@
 /** What raising a payroll leg on this device is handed, and the refusal it answers with. */
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import type { buildRetryRun, buildRun, DetailsOfKind, rootOfPayments } from 'vaults-core/midnight/payout-tree.js';
 
-import type { Hex } from '../../../src/core/crypto.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import type { buildRetryRun, buildRun, DetailsOfKind, rootOfPayments } from '../../../src/midnight/payout-tree.js';
 import type { RaiseDoors } from './payroll-run-on-device.js';
 import type { RecordsEntered } from './record-entered-here.js';
 import type { CompanyRecordsHere } from './run-rebuilt-here.js';

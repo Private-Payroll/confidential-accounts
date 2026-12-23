@@ -46,7 +46,7 @@ export const PRECONDITIONS: (keyof CreatePreconditions)[] = [
 /** Every missing piece, by the state that resolves it, or null when nothing is missing: one run names them all. */
 export function refuseIncompleteSetup(
   present: Partial<CreatePreconditions>,
-  /** The pieces this door needs; every door but the company creator needs no company wallet. */
+  /** The pieces this script needs; every script but the company creator needs no company wallet. */
   needed: readonly (keyof CreatePreconditions)[] = PRECONDITIONS
 ): string | null {
   const missing = PRECONDITIONS.filter((p) => needed.includes(p) && !present[p]);
@@ -77,10 +77,9 @@ export function refuseUnseatableCompany(signerCount: number, threshold: number):
   }
   if (signerCount > 1) {
     return (
-      `this door can seat one signer and was given ${signerCount}. The contract creates ` +
-      "the founding signer's seat; every seat after it is raised, approved and added by that signer " +
-      'from their own device, and there is no screen for that yet. Start the company with ' +
-      'its founding signer alone.'
+      `this script seats one signer and was given ${signerCount}. The contract creates the founding signer's seat; ` +
+      'that signer invites and approves every other from the web application. Start the company with its founding ' +
+      'signer alone.'
     );
   }
   if (!Number.isInteger(threshold) || threshold !== 1) {
@@ -134,7 +133,7 @@ export function refuseUnprovenCompany(c: CreatedCompany): string | null {
   return null;
 }
 
-/** Whom CREATE-MY-COMPANY seats: the one person signed in (0), nobody (4), or several, listed (5). */
+/** Whom a company made for the person signed in seats: the one person signed in (0), nobody (4), or several, listed (5). */
 export function theOneSignedIn(ids: readonly string[]): {
   readonly code: 0 | 4 | 5;
   readonly stdout: string;

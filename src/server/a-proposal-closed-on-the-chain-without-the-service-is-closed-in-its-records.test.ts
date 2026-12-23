@@ -2,14 +2,14 @@
  * A proposal carried out or withdrawn by a call a signer's wallet sent straight to the chain is closed in the service's record, as the chain's history shows it closed.
  * Over real HTTP, beside one company of two seats; nothing here sends a call, so the ledger's door for a proven call refuses every one.
  */
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { LedgerStatus } from 'vaults-core/core/ledger.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Hex } from '../core/crypto.js';
-import type { LedgerStatus } from '../core/ledger.js';
-import type { SealedProposal } from '../core/types.js';
 import { type CompanyReads, CompanyReadsAt } from '../db/company-at.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { bodyField } from '../testing/answer-body.js';
 import {
   aCompanyOfTwoSeats,
   ADA,

@@ -1,27 +1,25 @@
 /** The record a charge hands its call answers only what a charge reads, and the contract's refusal is told in its words. */
 import { CompactError, ContractState } from '@midnight-ntwrk/compact-runtime';
 import * as Ledger from '@midnightntwrk/ledger-v9';
-import { describe, expect, it } from 'vitest';
-
-import { pureCircuits as P } from '../../../contracts/managed/contract/index.js';
-import { fromHex, toHex } from '../../../src/core/crypto.js';
-import { sumTreeOfLeaves } from '../../../src/midnight/payout-tree.js';
-import { NO_LEG, policyOpeningFromWire } from '../../../src/midnight/spending-policy-record.js';
+import { pureCircuits as P } from 'vaults-contracts/account';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { NO_KEY_FILES } from 'vaults-core/midnight/no-key-files.test-support.js';
+import { sumTreeOfLeaves } from 'vaults-core/midnight/payout-tree.js';
+import { NO_LEG, policyOpeningFromWire } from 'vaults-core/midnight/spending-policy-record.js';
 import {
   aCallBuilder,
   type CallAsked,
   type CallBuilt,
   type CallHanded,
   recordHandedIn
-} from '../../../src/testing/a-call-builder-that-builds-nothing.js';
-import {
-  anAccountLedger,
-  payKeyEpochsOf
-} from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
-import { TEST_TOKEN } from '../../../src/testing/assets.js';
-import { TEST_SETTINGS } from '../../../src/testing/served-state.js';
+} from 'vaults-core/testing/a-call-builder-that-builds-nothing.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { TEST_SETTINGS } from 'vaults-core/testing/served-state.js';
+import { describe, expect, it } from 'vitest';
+
 import type { GovernedCallDeps } from './governed-call-builder.js';
 import { buildClearRun, type RunToChargeOnTheWire } from './run-charge-builder.js';
+import { anAccountLedger, payKeyEpochsOf } from './testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 
 const VAULT = 'a1'.repeat(32);
 const PAY_KEY = 'd1'.repeat(32);
@@ -107,7 +105,7 @@ const charged = async (answer?: (asked: CallAsked) => Promise<CallBuilt>) => {
     contracts: aCallBuilder(handed, answer),
     network: TEST_SETTINGS.networkId,
     accountCompiled: 'COMPILED',
-    accountZkConfig: 'ZK',
+    accountZkConfig: NO_KEY_FILES,
     accountPure: P,
     prove: async () => ({ serialize: () => new Uint8Array([1]) }),
     random: (n: number) => new Uint8Array(n)

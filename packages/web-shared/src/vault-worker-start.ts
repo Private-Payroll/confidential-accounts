@@ -1,8 +1,10 @@
 /** A vault's start and its secret, answered in the proving worker and handed back as base64; the seat's signing
  * secret and the vault's secret are kept here by nothing. */
 import type { ChargedState } from '@midnight-ntwrk/compact-runtime';
-
-import type { CopiesTreeCircuits } from '../../../src/midnight/sealed-copies-tree.js';
+import { fromBase64, toBase64 } from 'vaults-core/core/base64-bytes.js';
+import { approvalMarkerOf } from 'vaults-core/midnight/account-rounds-read.js';
+import { payoutChainFromWire } from 'vaults-core/midnight/one-block-read.js';
+import type { CopiesTreeCircuits } from 'vaults-core/midnight/sealed-copies-tree.js';
 import {
   readersOnTheChain,
   type RoundMadeOf,
@@ -11,10 +13,8 @@ import {
   secretRunOf,
   type StartStanding,
   startStandingOf
-} from '../../../src/midnight/vault-start.js';
-import { approvalMarkerOf } from './account-rounds-read.js';
-import { fromBase64, toBase64 } from './base64-bytes.js';
-import { payoutChainFromWire } from './one-block-read.js';
+} from 'vaults-core/midnight/vault-start.js';
+
 import type { VaultBuilderDeps } from './vault-builder.js';
 import { buildSetNonceSecret, buildWriteSecretCopy, type SecretRunOnTheWire } from './vault-secret-built.js';
 import type { VaultAnswer, VaultAsk } from './vault-worker-client.js';

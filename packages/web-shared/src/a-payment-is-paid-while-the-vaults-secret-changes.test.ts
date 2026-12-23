@@ -2,21 +2,21 @@
  * While a vault's secret changes its money still moves: until the company's records hold the new secret, payments, merges and carries take it from this signer's own copy on the chain.
  * A record a wallet kept is never filed over a newer one that carries more secrets.
  */
-import { describe, expect, it } from 'vitest';
-
-import { toHex } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { toHex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
   newNonceSecret,
   openNonceSecrets,
   rotateNonceSecret,
   startNonceSecret
-} from '../../../src/midnight/company-nonce-secret.js';
-import { vaultNoteCommitment } from '../../../src/midnight/note-index.js';
-import { sealSecretCopy, type SecretReader } from '../../../src/midnight/on-chain-seal.js';
-import { PaymentJournalInStore } from '../../../src/midnight/vault-journal.js';
-import { MemorySealedPoolStore, type SealedPoolStore } from '../../../src/midnight/vault-pool.js';
-import { aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
+} from 'vaults-core/midnight/company-nonce-secret.js';
+import { vaultNoteCommitment } from 'vaults-core/midnight/note-index.js';
+import { sealSecretCopy, type SecretReader } from 'vaults-core/midnight/on-chain-seal.js';
+import { PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
+import { MemorySealedPoolStore, type SealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
+import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { describe, expect, it } from 'vitest';
+
 import type { CreateVaultDoors } from './vault-doors.js';
 import {
   ADA,

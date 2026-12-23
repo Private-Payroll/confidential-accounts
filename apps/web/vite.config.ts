@@ -4,11 +4,15 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import tailwindcss from '@tailwindcss/vite';
-import { defineConfig, type Plugin } from 'vite';
+import { sharedPackageNotBuilt } from 'vaults-web-shared/shared-package-not-built';
+import { defaultClientConditions, defineConfig, type Plugin } from 'vite';
 import wasm from 'vite-plugin-wasm';
 
-import { framingHeadersFor } from '../../packages/identity/src/profile/origin.js';
-import { SERVICE_PROXY } from '../../scripts/serve-rules.js';
+/* Asked for here and not at the top, where a library not built yet stops the configuration with no word on why. */
+const { framingHeadersFor } = await import('midnight-identity/profile/origin').catch(sharedPackageNotBuilt);
+const { ANSWERED_BY_THE_SERVICE, SERVICE_PORT } = await import('vaults-core/core/service-address.js').catch(
+  sharedPackageNotBuilt
+);
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 
@@ -16,7 +20,7 @@ const ROOT = fileURLToPath(new URL('.', import.meta.url));
  * The most bytes the first download may be: the entry's script, what it imports without waiting, and their
  * stylesheets, fonts excluded. The first-download test holds it within a kilobyte, so lower it when the download falls.
  */
-export const FIRST_DOWNLOAD_BUDGET = 699_409;
+export const FIRST_DOWNLOAD_BUDGET = 694_423;
 
 /**
  * The workers this application starts, by entry path, each with why: loaded when it starts, outside the first
@@ -40,30 +44,27 @@ export const WASM_PACKAGES = [
   '@midnightntwrk/onchain-runtime-v4'
 ] as const;
 
-/**
- * Where a package really is: the nearest modules folder above this one that holds it, with any link followed, so
- * that a modules folder shared or hoisted from elsewhere is listed by the place the files are served from.
- */
-function packageFolder(name: string): string {
-  for (let dir = ROOT; ; dir = dirname(dir)) {
+/** Where a package really is, any link followed: the nearest modules folder that holds it, at or above the folder asked from. */
+function packageFolder(name: string, from = ROOT): string {
+  for (let dir = from; ; dir = dirname(dir)) {
     const candidate = join(dir, 'node_modules', name);
     if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate);
     if (dirname(dir) === dir)
       throw new Error(
-        `${name} is not installed, so the development server cannot be allowed to serve its WebAssembly. Install the packages.`
+        `${name} is not installed, so the development server cannot be allowed to serve its files. Install the packages.`
       );
   }
 }
 
 /*
  * Folders the development server may serve by path: each worker's entry folder, the WebAssembly packages,
- * and the font package, which sits above this folder.
+ * and the font package, which the interface kit declares.
  */
 export const SERVED_FROM = [
   ROOT.replace(/\/$/, ''),
   ...new Set(Object.keys(WORKERS).map((entry) => dirname(fileURLToPath(new URL(entry, import.meta.url))))),
-  fileURLToPath(new URL('../../node_modules/@fontsource-variable/inter', import.meta.url)),
-  ...WASM_PACKAGES.map(packageFolder)
+  packageFolder('@fontsource-variable/inter', packageFolder('vaults-ui')),
+  ...WASM_PACKAGES.map((name) => packageFolder(name))
 ];
 
 /*
@@ -158,6 +159,8 @@ export function firstDownloadBudget(budget = FIRST_DOWNLOAD_BUDGET): Plugin {
 export default defineConfig({
   root: ROOT,
   plugins: [tailwindcss(), firstDownloadBudget()],
+  /* The shared package is bundled from its source, as it is typechecked. */
+  resolve: { conditions: ['midnight-accounts-source', ...defaultClientConditions] },
   /*
    * The server does not follow `new Worker(new URL(...))`, so a dependency only a worker imports
    * would be found late and reload the page; listing entries replaces the default, so the page is named too.
@@ -178,7 +181,7 @@ export default defineConfig({
     hmr: false,
     fs: { allow: SERVED_FROM, deny: REFUSED },
     /* The service is reached through this origin, so its sign-in cookie and the wallet's framing see one address. */
-    proxy: { ...SERVICE_PROXY },
+    proxy: Object.fromEntries(ANSWERED_BY_THE_SERVICE.map((path) => [path, `http://localhost:${SERVICE_PORT}`])),
     headers: { ...framingHeadersFor(null) }
   },
   preview: { headers: { ...framingHeadersFor(null) } },

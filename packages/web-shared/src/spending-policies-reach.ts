@@ -5,9 +5,9 @@
  * beside the seats. It files a policy only through a filing door its caller hands it: the wallet hands one only to the
  * acts that set a policy, which sign with the seat it holds; every other caller files nothing.
  */
-import type { Hex } from '../../../src/core/crypto.js';
-import { fromCompanyWire, type SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { SPENDING_POLICY_KIND } from '../../../src/midnight/spending-policy-record.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { fromCompanyWire, type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { SPENDING_POLICY_KIND } from 'vaults-core/midnight/spending-policy-record.js';
 import type { CompanyRecordsHere } from './run-rebuilt-here.js';
 import { chainReadThroughTheWallet } from './spending-policy-here.js';
 import { type SpendingPoliciesHere } from './spending-policy-read-here.js';

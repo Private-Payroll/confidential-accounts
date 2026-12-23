@@ -1,51 +1,24 @@
-/**
- * THE RULES THE STAGENET LAUNCHER REFUSES BY, IN A FILE THAT BRINGS NOTHING UP.
- *
- * The launcher brings up the wallet that pays, which takes a seed, a proof server, a
- * sync and minutes, and then serves a product that can spend a fee. Every
- * refusal it makes before that would otherwise be reachable only by arranging
- * all of it, so the refusals live here and are pinned without a wallet.
- */
-import type { CreatePreconditions } from './create-company-rules.js';
-import { refuseIncompleteSetup, PRECONDITIONS } from './create-company-rules.js';
-import { pageStartsFor } from './serve-rules.js';
-import type { ParameterOutcome } from '../src/server/proving-parameters.js';
-import { PAIR_NETWORK } from '../src/midnight/network.js';
-import { shownAddressesIn } from '../src/core/networks.js';
+/** What the script that serves the product able to write refuses before it brings a wallet up; this file brings nothing up. */
+import { shownAddressesIn } from 'vaults-core/core/networks.js';
+import { PAIR_NETWORK } from 'vaults-core/midnight/network.js';
 
-/**
- * The one network this launcher serves, which is the one both products are
- * compiled for.
- *
- * **IT IS NOT A SECOND NAME.** It used to be a string literal here, and a
- * literal that happens to match the constant is a literal that stops matching
- * the day the pair moves - leaving a launcher that refuses the only network its
- * own wallet can sign on.
- */
+import type { ParameterOutcome } from '../src/server/proving-parameters.js';
+import type { CreatePreconditions } from './create-company-rules.js';
+import { PRECONDITIONS, refuseIncompleteSetup } from './create-company-rules.js';
+import { pageStartsFor } from './serve-rules.js';
+
+/** The one network this script serves: the one both products are compiled for. */
 export const SERVED_NETWORK: string = PAIR_NETWORK;
 
-/**
- * Settings the development script declares that this launcher does NOT carry.
- *
- * **`ALLOW_SIMULATED_COMPANY_ADDRESS` IS THE ONE, AND IT IS LEFT BEHIND ON
- * PURPOSE.** It lets a person unlock a company whose address this machine
- * invented. Every company this launcher can create has an address a chain
- * assigned, so the setting buys nothing here and would only widen what a
- * server that can spend will accept.
- */
+/** Settings the development script declares that are left behind: every company made here has an address a chain assigned. */
 export const POSTURE_NOT_CARRIED: readonly string[] = ['ALLOW_SIMULATED_COMPANY_ADDRESS'];
 
 /** What the served product and its two pages cannot run without. */
 export const POSTURE_REQUIRED: readonly string[] = ['APP_ORIGIN', 'WALLET_ORIGIN', 'VITE_WALLET_ORIGIN'];
 
 /**
- * The development posture, read off the development script's own command line.
- *
- * **READ, NOT RESTATED.** The origins the server checks signatures against and
- * the origin the page opens the wallet at are declared once, in the script a
- * developer runs; a second copy here would agree until somebody edited one.
- * Only the leading `NAME=VALUE` assignments count, and a name assigned nothing
- * does not count as set.
+ * The development posture, read off the development script's own command line, so each origin is declared once.
+ * Only the leading `NAME=VALUE` assignments count, and a name assigned nothing does not count as set.
  */
 export function postureFrom(devScript: string): Record<string, string> {
   const lead = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/.exec(devScript)?.[0] ?? '';
@@ -61,35 +34,18 @@ export function postureFrom(devScript: string): Record<string, string> {
   return out;
 }
 
-/**
- * **WHAT THIS LAUNCHER NEEDS: EVERYTHING THE COMPANY CREATOR DOES EXCEPT A
- * COMPANY WALLET.** It brings no company wallet up. Every transaction the
- * product sends moves no coins, so the company's side is one that holds nothing;
- * a company's money comes from its own signer's wallet, with the request that
- * needs it.
- */
+/** What serving needs: all that creating a company does but a company wallet, since a company's money comes from its own signer's. */
 export const SERVED_PRECONDITIONS: readonly (keyof CreatePreconditions)[] = PRECONDITIONS.filter(
   (p) => p !== 'companySeed'
 );
 
-/**
- * **WHETHER TWO SEED FILES WOULD BRING UP ONE WALLET.** Compared after the
- * differences that do not change which wallet a seed makes - surrounding space,
- * letter case and a leading `0x` - so a copy that differs only in those is still
- * caught. Two seeds that differ in any other way are two wallets.
- */
+/** Whether two seed files bring up one wallet: compared after the space, letter case and leading `0x` that do not change it. */
 export function seedsAreOneParty(first: string, second: string): boolean {
   const norm = (s: string) => s.trim().toLowerCase().replace(/^0x/, '');
   return norm(first) === norm(second);
 }
 
-/**
- * Everything knowable before a wallet is brought up, refused at once.
- *
- * **EVERY MISSING PIECE IS NAMED, NOT THE FIRST.** A launcher that stops at the
- * first is a launcher somebody runs five times, each run minutes of waiting for
- * a wallet to sync before the next refusal arrives.
- */
+/** Every reason this machine cannot serve, all at once, before a wallet that takes minutes to sync is brought up; null for none. */
 export function refuseToServe(input: {
   readonly network: string;
   readonly present: Omit<CreatePreconditions, 'companySeed'>;
@@ -98,7 +54,7 @@ export function refuseToServe(input: {
   const reasons: string[] = [];
   if (input.network !== SERVED_NETWORK) {
     reasons.push(
-      `this launcher serves ${SERVED_NETWORK} and nothing else, and this machine is set to ` +
+      `this script serves ${SERVED_NETWORK} and nothing else, and this machine is set to ` +
         `"${input.network}". A server that can spend is a thing to start on one network on ` +
         'purpose, not on whichever one a setting happened to name'
     );
@@ -108,7 +64,7 @@ export function refuseToServe(input: {
     reasons.push(
       `the development script no longer declares ${missingPosture.join(', ')}. Without them ` +
         'the server refuses every wallet sign-in and the page has no wallet to open, so ' +
-        'nobody could reach the button this launcher exists for'
+        'nobody could reach the button this script exists for'
     );
   }
   if (missingPosture.length === 0) {
@@ -129,15 +85,8 @@ export function refuseToServe(input: {
 }
 
 /**
- * **WHAT THE PAGE WILL PROVE WITH, SAID BEFORE IT IS SERVED.**
- *
- * The files a device proves with are fetched and checked before the page is
- * offered, so a person does not meet a missing one halfway through a deposit.
- * What could not be put in place is said here in plain words, with what it
- * breaks and what fixes it; the page is still served, because everything that
- * does not prove works without them.
- *
- * `inPlace` is false when anything a device will prove with is missing.
+ * What the page will prove with, said before it is served: what was put in place, and what is missing with what it breaks.
+ * The page is served either way; `inPlace` is false when anything a device proves with is missing.
  */
 export function parametersBeforeServing(o: ParameterOutcome, paramsDir: string): { inPlace: boolean; lines: string[] } {
   const lines: string[] = [];
@@ -158,8 +107,8 @@ export function parametersBeforeServing(o: ParameterOutcome, paramsDir: string):
   if (network.length > 0) {
     problems.push(
       `the network's own shielded circuits could not be read from ${paramsDir}/zswap/9, so every private deposit ` +
-        'and private payment will fail when the page proves it. Nothing fetches them yet: they come from the proof ' +
-        "server's own cache. Put them in place, then close this window and start it again"
+        'and private payment will fail when the page proves it. Run npm run vendor-keys, copy the files in ' +
+        `apps/wallet/public/keys/zswap/9 into ${paramsDir}/zswap/9, then close this window and start it again`
     );
   }
   for (const u of other) problems.push(`${u}, so the page cannot prove this circuit until that is fixed`);
@@ -172,10 +121,10 @@ export function parametersBeforeServing(o: ParameterOutcome, paramsDir: string):
   return { inPlace: false, lines };
 }
 
-/** How long the pages have to start answering before the launcher gives up and says which did not. */
+/** How long the pages have to start answering before the script gives up and says which did not. */
 export const PAGES_START_WITHIN_MS = 180_000;
 
-/** What is known about the pages while the launcher waits for them. */
+/** What is known about the pages while the script waits for them. */
 export interface PagesSoFar {
   /** Every page started, by the label a person reads. */
   readonly labels: readonly string[];
@@ -188,16 +137,8 @@ export interface PagesSoFar {
 }
 
 /**
- * **READY ONLY WHEN EVERY PAGE'S ORIGIN ANSWERS AND NO PAGE IT STARTED HAS
- * ENDED, AND A PAGE THAT ENDED IS NAMED.** A page that stops on start - its
- * port taken, its configuration broken - would otherwise leave a launcher
- * saying READY over an address where nothing is served, and a person opening
- * it would meet a browser error with no reason given. That the answer comes
- * from this launcher's own page, and not from something already on the port,
- * is `somethingAlreadyServes`'s question, asked before any page is started.
- *
- * `wait` means ask again. A page that ended is a refusal even if it had
- * answered before, because what it answered is no longer being served.
+ * Ready only when every page's origin answers and no page's process has ended; one that ended is a refusal naming it,
+ * even if it answered before, because what it answered is no longer served. `wait` means ask again.
  */
 export function pagesVerdict(
   s: PagesSoFar,
@@ -231,14 +172,7 @@ export interface EndsOnce {
   once(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
 }
 
-/**
- * **ASKED BEFORE ANY PAGE IS STARTED: DOES SOMETHING ALREADY ANSWER WHERE A
- * PAGE IS ABOUT TO BE SERVED?** If it does, the page this launcher starts
- * cannot take the port, and the answer the wait then hears would be that other
- * process's - so READY would be printed over a page this launcher does not
- * serve, on the origin the server trusts for sign-in. Refused instead, naming
- * the origin, with nothing started.
- */
+/** The origins something already answers at before any page is started, as a refusal: READY would be said over a page not ours. */
 export async function somethingAlreadyServes(
   starts: readonly { readonly label: string; readonly origin: string }[],
   answersAt: AnswersAt
@@ -247,18 +181,16 @@ export async function somethingAlreadyServes(
   for (const s of starts) if (await answersAt(s.origin)) taken.push(`${s.origin} (${s.label})`);
   if (taken.length === 0) return null;
   return (
-    `something is already serving at ${taken.join(' and ')}, before this launcher started its own page ` +
+    `something is already serving at ${taken.join(' and ')}, before this script started its own page ` +
     'there, so no page was started and nothing was offered as ready. What resolves it: stop whatever is ' +
-    'serving there - another launcher, the development server, or a page left running - then run this again.'
+    'serving there - another copy of this script, the development server, or a page left running - then run this again.'
   );
 }
 
 /**
- * **WAITS UNTIL EVERY PAGE STARTED ANSWERS AT ITS ORIGIN, WATCHING EACH PAGE'S
- * PROCESS AS IT GOES**, and throws `pagesVerdict`'s words when one ended or the
- * wait ran out. `started` is in the order of `starts`. A page that answers is
- * asked once more a pass later, so a process that answers and then dies at
- * once is caught here rather than after READY.
+ * Waits until every page answers at its origin, watching each process, and asks once more a pass later for one that dies at once.
+ * @param o `started` is in the order of `starts`
+ * @throws `pagesVerdict`'s words when a page ended or the wait ran out
  */
 export async function waitForThePages(o: {
   readonly starts: readonly { readonly label: string; readonly origin: string }[];
@@ -304,10 +236,8 @@ export async function waitForThePages(o: {
 const CONSOLE_LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const;
 
 /**
- * Wraps the console once so that every string, and every error's stack, passes through `shownAddressesIn` before it is
- * printed: the node library's own disconnect lines name the node's address with the network's project token in its
- * query. `also` runs after that, for a caller that knows the token itself and takes it out wherever else it sits.
- * Other values are printed as they are.
+ * Wraps the console so no string or error printed carries a node's address with the network's project token in its query.
+ * `also` runs after, for a caller that knows the token and takes it out wherever else it sits.
  */
 export function showNoTokenInTheConsole(
   target: Pick<Console, (typeof CONSOLE_LEVELS)[number]>,

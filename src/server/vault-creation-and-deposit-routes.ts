@@ -1,18 +1,18 @@
 /** A vault created, handed over, read and paid into, behind the gate. */
 import type { SignatureVerifyingKey } from '@midnightntwrk/ledger-v9';
 import type express from 'express';
+import { toBase64 } from 'vaults-core/core/base64-bytes.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { PublicBalanceUnreadable, publicHoldingsOf } from 'vaults-core/midnight/public-balance.js';
 import { z } from 'zod';
 
-import type { Hex } from '../core/crypto.js';
-import { messageOf } from '../core/what-was-thrown.js';
-import { PublicBalanceUnreadable, publicHoldingsOf } from '../midnight/public-balance.js';
 import { readVaultDeploy, refusalForHandover } from '../wiring/deploy-and-handover-submission.js';
 import { refusalForDeposit, refusalForPublicDeposit } from '../wiring/deposit-submission.js';
 import type { ContractAnswer } from '../wiring/vault-funding-gate.js';
 import {
   type AccountNotReady,
   type CompanyVaultReads,
-  toBase64,
   VAULT_TX_LIMIT,
   vaultState
 } from './company-vault-reads-and-sends.js';

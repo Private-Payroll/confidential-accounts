@@ -6,9 +6,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { StateValue } from '@midnight-ntwrk/compact-runtime';
+import { fieldPathsOf } from 'vaults-core/midnight/ledger-field-paths.js';
 
-import { fieldPathsOf } from '../../packages/web-shared/src/ledger-field-paths.js';
-import { CONTRACT_TABLE } from '../../scripts/contract-sources.mjs';
+import { CONTRACT_TABLE } from '../contract-sources.mjs';
 import { addressFactsOf } from './facts-at-an-address.js';
 import type {
   CompiledJson,

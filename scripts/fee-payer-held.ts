@@ -13,8 +13,8 @@
  */
 import { rmSync } from 'node:fs';
 
-import { dustViewCovers } from '../src/midnight/sponsor.js';
-import type { NetworkName } from '../src/midnight/network.js';
+import { dustViewCovers } from 'vaults-core/midnight/sponsor.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
 import { dustCachePath, saveWalletState } from './dust-wallet.js';
 import { feePayerViewOf } from './funded-wallets.js';
 import type { LiveWallet } from './wallet-bringup.js';

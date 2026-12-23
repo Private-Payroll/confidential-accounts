@@ -2,12 +2,17 @@
 import { basename } from 'node:path';
 
 import postgres from 'postgres';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 
-import { messageOf } from '../src/core/what-was-thrown.js';
 import { describeDb, loadEnvFile, migrationEnvFile } from '../src/db/connect.js';
 import { migrate } from '../src/db/migrate.js';
 
-loadEnvFile(migrationEnvFile());
+try {
+  loadEnvFile(migrationEnvFile());
+} catch (e: unknown) {
+  console.error(`\n  ${messageOf(e)}\n`);
+  process.exit(1);
+}
 
 const url = process.env.MIGRATION_DATABASE_URL;
 

@@ -3,25 +3,25 @@
  * vault: on a transaction context in first position, never as a trailing argument, which is one argument too many.
  */
 import { withContractScopedTransaction } from '@midnightntwrk/midnight-js-contracts';
+import type { Contract as Vault } from 'vaults-contracts/vault';
+import { arityFrom, assertArity, forgetArities } from 'vaults-core/midnight/circuit-arity.js';
+import type { MidnightConfig } from 'vaults-core/midnight/ledger.js';
+import { planCall } from 'vaults-core/midnight/vault-call-plan.js';
+import type * as VaultContractModule from 'vaults-core/midnight/vault-contract.js';
+import { VaultLedger } from 'vaults-core/midnight/vault-ledger.js';
+import type { NotePool } from 'vaults-core/midnight/vault-note-pool.js';
+import { providersAnswering } from 'vaults-core/testing/account-providers-a-test-hands.js';
+import { V9_HEAD } from 'vaults-core/testing/served-state.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { Contract as Vault } from '../../contracts/managed-vault/contract/index.js';
 import { aSponsorRefusing } from '../testing/a-sponsor-refusing.js';
-import { providersAnswering } from '../testing/account-providers-a-test-hands.js';
-import { V9_HEAD } from '../testing/served-state.js';
 import { UNBOUND_VAULT } from '../testing/the-unbound-vault.js';
-import { arityFrom, assertArity, forgetArities } from './circuit-arity.js';
-import type { MidnightConfig } from './ledger.js';
-import { planCall } from './vault-call-plan.js';
-import type * as VaultContractModule from './vault-contract.js';
-import { VaultLedger } from './vault-ledger.js';
-import type { NotePool } from './vault-note-pool.js';
 
 /** What the deployed vault's circuit was handed, in order, by the one call a test makes. */
 const received: unknown[] = [];
 
 /* Only the find is replaced, so the real `connect`, `submit` and scope run and the circuit sees what they hand it. */
-vi.mock('./vault-contract.js', async (importOriginal) => ({
+vi.mock('vaults-core/midnight/vault-contract.js', async (importOriginal) => ({
   ...(await importOriginal<typeof VaultContractModule>()),
   findDeployedVaultContract: async () => ({
     callTx: {

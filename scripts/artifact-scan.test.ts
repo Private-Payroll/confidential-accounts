@@ -1,9 +1,6 @@
 /** The extractor can be wrong without anything going red, so contract and kernel access are each tested both ways. */
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it } from 'vitest';
-
-import { HEX64 } from '../src/core/crypto.js';
 import {
   ARTIFACTS,
   callSpansFlat,
@@ -15,7 +12,9 @@ import {
   readContract,
   spanEnd,
   topLevelStrings
-} from './artifact-scan.js';
+} from 'vaults-contracts/scripts/artifact-scan';
+import { HEX64 } from 'vaults-core/core/crypto.js';
+import { describe, expect, it } from 'vitest';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 

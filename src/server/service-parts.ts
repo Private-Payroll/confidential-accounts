@@ -1,17 +1,17 @@
 /**
- * The parts the server's routes are built from, made from the environment once when this module loads; it refuses to
- * start, naming what is missing, when the deployment cannot be told.
+ * The parts the server's routes are built from, made from the settings once when this module loads; it refuses to
+ * start, naming everything missing, when the deployment cannot be told.
  */
 import postgres from 'postgres';
+import { refuseSelectionOverHistory } from 'vaults-core/core/provenance.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 
-import { AccountService } from '../core/account.js';
+import { AccountService } from '../core/account-service.js';
 import { MemoryChallengeStore } from '../core/challenges.js';
 import { IdentityService } from '../core/identity.js';
 import { PayrollService } from '../core/payroll.js';
-import { refuseSelectionOverHistory } from '../core/provenance.js';
 import { PostgresRateLimiter } from '../core/rate-limit.js';
 import { WalletIdentityService, walletSignInOrigin } from '../core/wallet-identity.js';
-import { messageOf } from '../core/what-was-thrown.js';
 import { describeDb, loadEnvFile } from '../db/connect.js';
 import { refuseWhileMigrationsPending } from '../db/migrate.js';
 import { PostgresSessionStore } from '../db/postgres-sessions.js';
@@ -19,7 +19,8 @@ import { PostgresStore } from '../db/postgres-store.js';
 import { refuseAStoreOfAnotherNetwork, stampedFor, writtenBy } from '../db/store-network.js';
 import { contractOf } from '../db/system-views.js';
 import { openCompanyRecords } from '../db/vault-records.js';
-import { theNetwork } from '../midnight/network.js';
+import { theNetwork } from '../network-setting.js';
+import { requiredSettingsMissing, type Settings, settingsFrom } from '../settings.js';
 import { ContractBook } from '../wiring/account-contract.js';
 import { handedInWiring } from '../wiring/handed-in.js';
 import { handedInFundedParties } from '../wiring/handed-in-wallets.js';
@@ -31,15 +32,25 @@ import { cookieScopeFor } from './session-cookie.js';
 
 /**
  * `.env` is read here and fills only names left unset, so the environment still wins. Called here, not inside an import:
- * a module-scope `process.env` read in anything imported above this line runs first and sees nothing.
+ * a setting read at the top of anything imported above this line is read before the file is.
  */
-loadEnvFile();
+function theSettings(): Settings {
+  try {
+    loadEnvFile();
+    return settingsFrom();
+  } catch (e) {
+    return refuseToStart(messageOf(e));
+  }
+}
+
+/** The settings every part below is made from, read once. */
+export const settings = theSettings();
 
 /**
  * The network this deployment's money is on: the wallet's, so every payee address is refused at onboarding if it is for
  * another network; a `MIDNIGHT_NETWORK_ID` naming a different one stops the server.
  */
-export const NETWORK = theNetwork();
+export const NETWORK = theNetwork(settings);
 
 /** Stops the process before anything is served, saying why. */
 export function refuseToStart(why: string): never {
@@ -47,15 +58,10 @@ export function refuseToStart(why: string): never {
   process.exit(1);
 }
 
-const DATABASE_URL = process.env.DATABASE_URL;
-if (DATABASE_URL === undefined || DATABASE_URL === '') {
-  refuseToStart(
-    'DATABASE_URL is not set, so nothing was started.\n\n' +
-      '  The service keeps every company, session and sealed record in PostgreSQL, and DATABASE_URL\n' +
-      '  names that database. Set it (in the environment or in .env) to the database for this\n' +
-      '  network, with every migration applied. RUN-WEB starts a local one and sets it itself.'
-  );
-}
+const { DATABASE_URL } = settings;
+const missing = requiredSettingsMissing();
+/* A test builds the service without listening and without a chain, so only the database is needed then. */
+if (DATABASE_URL === undefined || (settings.SERVE && missing !== '')) refuseToStart(missing);
 
 /** The one pool every part below reads and writes through. */
 export const recordsSql = postgres(DATABASE_URL, { onnotice: () => undefined });
@@ -82,10 +88,10 @@ export const book = new ContractBook((company) => contractOf(recordsSql, company
  */
 export const writeCapability: WriteCapability | undefined = await deploymentWriteCapability(
   process.cwd(),
-  process.env,
+  settings,
   handedInFundedParties()
 );
-export const startup = startProduct(book, process.cwd(), process.env, writeCapability);
+export const startup = startProduct(book, process.cwd(), settings, writeCapability);
 /* A wiring a test handed in before importing this file; `handInWiring` is refused in every shipped file, so this is null in production. */
 export const handed = handedInWiring();
 export const chosen = handed ?? startup.wiring;
@@ -116,7 +122,7 @@ export let walletIdentity: WalletIdentityService | null = null;
 export let walletIdentityRefusal = '';
 try {
   walletIdentity = new WalletIdentityService(store, sessions, limiter, challenges, {
-    origin: walletSignInOrigin(process.env.APP_ORIGIN),
+    origin: walletSignInOrigin(settings.APP_ORIGIN),
     network: NETWORK
   });
 } catch (e) {
@@ -125,4 +131,4 @@ try {
 }
 
 /* Where the sign-in cookie belongs, decided at start-up: two origins that share no site stop the server here with the reason. */
-export const cookieScope = cookieScopeFor(process.env.APP_ORIGIN, process.env.WALLET_ORIGIN);
+export const cookieScope = cookieScopeFor(settings.APP_ORIGIN, settings.WALLET_ORIGIN);

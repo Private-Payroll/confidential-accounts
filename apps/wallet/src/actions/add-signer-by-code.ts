@@ -1,17 +1,17 @@
 import type { ActIntent } from 'midnight-identity/profile/request';
-import type { Hex } from '../../../../src/core/crypto.js';
-import type { SeatOpening } from '../../../../src/core/seat-opening.js';
-import { isSignerRole } from '../../../../src/core/roles.js';
-import type { Role } from '../../../../src/core/types.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { SeatOpening } from 'vaults-core/core/seat-opening.js';
+import { isSignerRole } from 'vaults-core/core/roles.js';
+import type { Role } from 'vaults-core/core/types.js';
 import {
   InvitationNotMade,
   InvitationRefused,
   SeatMayNotInvite,
   type InvitingCompany
-} from '../../../../packages/web-shared/src/invitation-on-device.js';
-import { addSignerFromCodeHere, CodeNotTaken } from '../../../../packages/web-shared/src/invitation-by-code.js';
-import { withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
+} from 'vaults-web-shared/invitation-on-device.js';
+import { addSignerFromCodeHere, CodeNotTaken } from 'vaults-web-shared/invitation-by-code.js';
+import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import { liveLeafReader, type LeafReader } from '../chain/seat-leaf.js';
 import { companyReachFor, keptReach, writesOfTheStep, type CompanyChain, type CompanyReach } from './company-reach.js';
 import {

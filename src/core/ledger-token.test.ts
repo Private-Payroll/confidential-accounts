@@ -3,10 +3,10 @@ import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
 vi.mock('midnight-identity/network', async (original) => (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original));
 import { nativeToken } from '@midnightntwrk/midnight-js-protocol/v9';
 
-import { assetIdBytes, assets, ledgerTokenOf, NIGHT } from './assets.js';
-import { toHex } from './crypto.js';
-import { transferFacts, transferOf } from './movement.js';
-import { payeeFor, unshieldedPayeeFor } from '../testing/payees.js';
+import { assetIdBytes, assets, ledgerTokenOf, NIGHT } from 'vaults-core/core/assets.js';
+import { toHex } from 'vaults-core/core/crypto.js';
+import { transferFacts, transferOf } from 'vaults-core/core/movement.js';
+import { payeeFor, unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
 
 /**
  * **THE TOKEN A PAYMENT MOVES IS THE LEDGER'S, AND AN ASSET IS THAT TOKEN.**

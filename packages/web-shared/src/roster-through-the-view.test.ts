@@ -4,8 +4,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { rosterServiceOf, type RosterView } from './roster-through-the-view.js';
-import { viewOver } from '../../../src/testing/writes-over-a-send.js';
-import { readRoutesOver } from '../../../src/testing/service-routes-in-memory.js';
+import { viewOver } from './testing/writes-over-a-send.js';
+import { readRoutesOver } from './testing/service-routes-in-memory.js';
 
 const viewThatKeeps = () => {
   const asked: string[] = [];

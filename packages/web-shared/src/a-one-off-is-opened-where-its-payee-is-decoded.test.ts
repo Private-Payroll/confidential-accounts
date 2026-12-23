@@ -7,13 +7,13 @@
  * to pay (`oneOffBuiltHere`), never the secrets; a record the key does not open, or one not as sealed, is refused, never read.
  */
 import { describe, expect, it } from 'vitest';
-import { newSymmetricKey, type Hex } from '../../../src/core/crypto.js';
-import { SEED_ASSETS } from '../../../src/core/assets.js';
-import { newOneOffId, newOneOffSeed, openOneOff, sealOneOff } from '../../../src/midnight/one-off-record.js';
-import { buildOneOffRun } from '../../../src/midnight/payout-tree.js';
-import { oneOffSecretsOf } from '../../../src/midnight/run-keys.js';
-import { unshieldedPayeeFor } from '../../../src/testing/payees.js';
-import { vaultDetails } from '../../../src/testing/vault-details.js';
+import { newSymmetricKey, type Hex } from 'vaults-core/core/crypto.js';
+import { SEED_ASSETS } from 'vaults-core/core/assets.js';
+import { newOneOffId, newOneOffSeed, openOneOff, sealOneOff } from 'vaults-core/midnight/one-off-record.js';
+import { buildOneOffRun } from 'vaults-core/midnight/payout-tree.js';
+import { oneOffSecretsOf } from 'vaults-core/midnight/run-keys.js';
+import { unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 import { oneOffBuiltHere } from './one-off-here.js';
 import { answerVaultAsk, type WorkerDeps } from './vault-worker-entry.js';
 import type { VaultAsk } from './vault-worker-client.js';

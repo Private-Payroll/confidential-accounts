@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import express from 'express';
+import { portOf } from 'vaults-core/testing/port-of.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { freshDatabase } from '../testing/fresh-store.js';
-import { portOf } from '../testing/port-of.js';
 import { databaseFailuresAnswered, RECORDS_UNREACHABLE, wrap } from './what-a-route-threw.js';
 
 /** What a real database says about a table it does not hold. */

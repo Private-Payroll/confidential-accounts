@@ -1,5 +1,5 @@
 import { privateAmount, publicAmount, type PrivateAmount, type PublicAmount } from 'vaults-ui';
-import { assets, type AssetId, type AssetRegistry } from '../../../../src/core/assets.js';
+import { assets, type AssetId, type AssetRegistry } from 'vaults-core/core/assets.js';
 import { openWalletDialog, US_TO_A_WALLET } from 'vaults-web-shared/wallet-sign-in.js';
 import { walletInThisPage } from 'vaults-web-shared/wallet-frame.js';
 import {

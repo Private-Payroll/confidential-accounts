@@ -2,6 +2,8 @@
  * A roster is filed without a signer who was removed: Bo's device files it again without Cy, so the vault-key index
  * counts the two seats that stay and a vault can be created.
  */
+import { rosterVaultKeys } from 'vaults-core/core/vault-keys.js';
+import { readerRefusalOf, rosterRefusalOf } from 'vaults-core/midnight/secret-readers.js';
 import { companyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
 import { fileTheRosterFollowedHere } from 'vaults-web-shared/roster-filed-here.js';
@@ -10,8 +12,6 @@ import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device
 import { directoryHere, readersIn } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
-import { rosterVaultKeys } from '../core/vault-keys.js';
-import { readerRefusalOf, rosterRefusalOf } from '../midnight/secret-readers.js';
 import { acmeDirectoryDeps, keptNow } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

@@ -3,9 +3,8 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { z } from 'zod';
-
-import { messageOf } from '../core/what-was-thrown.js';
 
 export interface Migration {
   version: string;
@@ -103,7 +102,7 @@ export const DATABASE_WAKE: DatabaseWake = {
 };
 
 /** What applies the migrations, as the out-of-date refusal says it for the service's own database. */
-export const THE_SETUP_APPLIES_THEM = 'Run the database setup first, which applies them, then start again.';
+export const MIGRATE_APPLIES_THEM = 'Run npm run migrate, which applies them, then start again.';
 
 /**
  * Why the service must not start on this database (a migration unrecorded, or no answer after asking again), or null.
@@ -114,7 +113,7 @@ export async function refuseWhileMigrationsPending(
   sql: SqlQuery,
   dir = MIGRATIONS_DIR,
   wake: DatabaseWake = DATABASE_WAKE,
-  whatAppliesThem = THE_SETUP_APPLIES_THEM
+  whatAppliesThem = MIGRATE_APPLIES_THEM
 ): Promise<string | null> {
   let pending: Migration[] | null = null;
   let last: unknown;
@@ -128,7 +127,7 @@ export async function refuseWhileMigrationsPending(
         return (
           'THE DATABASE COULD NOT BE CHECKED FOR UNAPPLIED MIGRATIONS.\n\n' +
           `  ${messageOf(e)}\n\n` +
-          '  Nothing was started. Run the database setup, which says what is wrong with the database, then start again.'
+          '  Nothing was started. Run npm run migrate, which says what is wrong with the database, then start again.'
         );
       }
       if (attempt < wake.tries) await wake.sleep(wake.pauseMs);

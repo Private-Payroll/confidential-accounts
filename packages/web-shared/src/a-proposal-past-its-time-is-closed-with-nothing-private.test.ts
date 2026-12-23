@@ -1,16 +1,17 @@
 /** `closeDeadProposal` built on a device for a proposal the chain holds open past its time or voided, with no private state. */
 import { ContractState } from '@midnight-ntwrk/compact-runtime';
 import * as Ledger from '@midnightntwrk/ledger-v9';
+import { ProposalKind, pureCircuits as P } from 'vaults-contracts/account';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { CLOCK_AHEAD_SECONDS } from 'vaults-core/core/proposal-filing.js';
+import { NO_KEY_FILES } from 'vaults-core/midnight/no-key-files.test-support.js';
+import { aCallBuilder, type CallHanded } from 'vaults-core/testing/a-call-builder-that-builds-nothing.js';
+import { TEST_SETTINGS } from 'vaults-core/testing/served-state.js';
 import { describe, expect, it } from 'vitest';
 
-import { ProposalKind, pureCircuits as P } from '../../../contracts/managed/contract/index.js';
-import { fromHex, toHex } from '../../../src/core/crypto.js';
-import { CLOCK_AHEAD_SECONDS } from '../../../src/core/proposal-filing.js';
-import { aCallBuilder, type CallHanded } from '../../../src/testing/a-call-builder-that-builds-nothing.js';
-import { anAccountLedger } from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
-import { TEST_SETTINGS } from '../../../src/testing/served-state.js';
 import { buildExpiredClose, NotClosable } from './expired-proposal-closed.js';
 import type { GovernedCallDeps } from './governed-call-builder.js';
+import { anAccountLedger } from './testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 
 const ID = 'd1'.repeat(32);
 const DEADLINE = 1_800_000_000n;
@@ -46,7 +47,7 @@ const closing = async (at: { seconds: bigint; open?: boolean; run?: boolean; rem
     contracts: aCallBuilder(handed),
     network: TEST_SETTINGS.networkId,
     accountCompiled: 'COMPILED',
-    accountZkConfig: 'ZK',
+    accountZkConfig: NO_KEY_FILES,
     accountPure: P,
     prove: async () => ({ serialize: () => new Uint8Array([7]) }),
     random: (n: number) => new Uint8Array(n),

@@ -3,13 +3,13 @@
 import type { ContractState } from '@midnight-ntwrk/compact-runtime';
 import type { PublicDataProvider } from '@midnightntwrk/midnight-js-types';
 import express from 'express';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
+import type { CompanyVault } from 'vaults-core/core/types.js';
+import { contractStateAt } from 'vaults-core/midnight/contract-state-at.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 
-import { type Hex, HEX64 } from '../core/crypto.js';
-import type { CompanyVault } from '../core/types.js';
 import type { PostgresStore } from '../db/postgres-store.js';
 import type { CompanyScopeOf, CompanyWriteScopeOf } from '../db/scopes.js';
-import { contractStateAt } from '../midnight/contract-state-at.js';
-import type { WireRecord } from '../midnight/sealed-record-wire.js';
 import { type DirectoryOf, filerSeatNow } from './seat-directory-route.js';
 import {
   type MayTouchVaultRecords,
@@ -93,7 +93,7 @@ export const vaultAccountFromTheIndexer =
   async (vault) => {
     const state = await contractStateAt(query, vault);
     if (state === null) return null;
-    const read = readLedger ?? (await import('../../contracts/managed-vault/contract/index.js')).ledger;
+    const read = readLedger ?? (await import('vaults-contracts/vault')).ledger;
     let bytes: Uint8Array;
     try {
       bytes = read(state.data).account.bytes;

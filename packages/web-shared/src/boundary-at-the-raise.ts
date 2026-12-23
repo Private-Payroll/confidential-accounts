@@ -1,9 +1,10 @@
 /** A leaving seat's boundary: the last version of each record it filed that the anchored head of its removal's raise holds. */
-import { boundaryKeyOfEntry, MANIFEST_STORES, type ManifestStore } from '../../../src/midnight/record-manifest.js';
-import type { HeldVersion } from '../../../src/midnight/records-held.js';
-import type { DirectorySeat } from '../../../src/midnight/seat-directory.js';
-import type { AnchorsOnChain } from './account-anchors-read.js';
-import type { RemovalOnChain } from './account-rounds-read.js';
+import type { AnchorsOnChain } from 'vaults-core/midnight/account-anchors-read.js';
+import type { RemovalOnChain } from 'vaults-core/midnight/account-rounds-read.js';
+import { boundaryKeyOfEntry, MANIFEST_STORES, type ManifestStore } from 'vaults-core/midnight/record-manifest.js';
+import type { HeldVersion } from 'vaults-core/midnight/records-held.js';
+import type { DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
+
 import type { LeavingBoundaries } from './vault-page-doors.js';
 
 type History = ReadonlyMap<string, readonly HeldVersion[]>;

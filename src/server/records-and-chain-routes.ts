@@ -1,27 +1,28 @@
 import { ChargedState } from '@midnight-ntwrk/compact-runtime';
 import type express from 'express';
+import { ledger as readAccountLedger, pureCircuits as accountPure } from 'vaults-contracts/account';
+import { pureCircuits as vaultPure } from 'vaults-contracts/vault';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { Ledger } from 'vaults-core/core/ledger.js';
+import { networkRecord } from 'vaults-core/core/networks.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { DEPLOYED_CIRCUITS } from 'vaults-core/midnight/deferral.js';
+import { publicDataProviderAt } from 'vaults-core/midnight/providers.js';
+import { adoptionRoundOf, firstSecretRunCarriedOf } from 'vaults-core/midnight/vault-start.js';
+import { accountVerifierKeysIn, vaultVerifierKeysIn } from 'vaults-core/midnight/verifier-keys.js';
+import { readFinishedTransaction, readProvenTransaction } from 'vaults-core/wiring/proven-submission.js';
 
-import { ledger as readAccountLedger, pureCircuits as accountPure } from '../../contracts/managed/contract/index.js';
-import { pureCircuits as vaultPure } from '../../contracts/managed-vault/contract/index.js';
-import type { Hex } from '../core/crypto.js';
-import type { Ledger } from '../core/ledger.js';
-import { networkRecord } from '../core/networks.js';
 import {
   openVaultRecords,
   type PostgresCompanyRecords,
   type RecordsSql,
   refuseVaultsTheOperatorToolsKeep
 } from '../db/vault-records.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { DEPLOYED_CIRCUITS } from '../midnight/deferral.js';
-import type { theNetwork } from '../midnight/network.js';
-import { publicDataProviderAt } from '../midnight/providers.js';
-import { adoptionRoundOf, firstSecretRunCarriedOf } from '../midnight/vault-start.js';
+import type { theNetwork } from '../network-setting.js';
 import type { ContractBook } from '../wiring/account-contract.js';
 import { storeDir } from '../wiring/deployment.js';
 import type { HandedInWiring } from '../wiring/handed-in.js';
 import type { Startup } from '../wiring/product.js';
-import { readFinishedTransaction, readProvenTransaction } from '../wiring/proven-submission.js';
 import type { WriteCapability } from '../wiring/write-capability.js';
 import { type AccountCreationDeps, accountCreationRoutes } from './account-creation.js';
 import { companyRecordsRoutes } from './company-records-route.js';
@@ -45,14 +46,12 @@ import {
   seatDirectoryRoutes
 } from './seat-directory-route.js';
 import { signerRoutes, type SignerRouteStore } from './signer-routes.js';
-import { vaultArtefactPlaces, vaultArtefactRoutes } from './vault-artefacts.js';
+import { type VaultArtefactPlaces, vaultArtefactRoutes } from './vault-artefacts.js';
 import {
   accountCreationExpectationsIn,
   accountTemporaryVerifyingKey,
-  accountVerifierKeysIn,
   committeeChangeWith,
-  vaultChainFromTheIndexer,
-  vaultVerifierKeysIn
+  vaultChainFromTheIndexer
 } from './vault-chain.js';
 import {
   companyVaultAt,
@@ -91,6 +90,7 @@ export interface RecordsAndChainParts {
   readonly companyRecords: Pick<PostgresCompanyRecords, 'under' | 'readsUnder'>;
   readonly writeCapability: WriteCapability | undefined;
   readonly NETWORK: ReturnType<typeof theNetwork>;
+  readonly artefactPlaces: VaultArtefactPlaces;
   readonly authed: express.RequestHandler;
   readonly member: express.RequestHandler;
   readonly refuseSigningSecret: express.RequestHandler;
@@ -256,7 +256,7 @@ function proposalRoutes(app: express.Express, parts: RecordsAndChainParts, reads
         const address = (await ledger.address(accountId))?.value ?? null;
         if (address === null) return 'unknown';
         const [{ indexerContractHistory }, runtime, chainLedger] = await Promise.all([
-          import('../midnight/contract-history.js'),
+          import('vaults-core/midnight/contract-history.js'),
           import('@midnight-ntwrk/compact-runtime'),
           import('@midnightntwrk/ledger-v9')
         ]);
@@ -278,7 +278,7 @@ function proposalRoutes(app: express.Express, parts: RecordsAndChainParts, reads
         if (!startup.started) throw new Error(startup.refusal);
         const address = (await ledger.address(accountId))?.value ?? null;
         if (address === null) throw new Error('this company has no account on the chain');
-        const { accountPresenceAt } = await import('../../packages/web-shared/src/vault-on-chain-here.js');
+        const { accountPresenceAt } = await import('vaults-core/midnight/account-presence.js');
         return (
           await accountPresenceAt(startup.deployment.indexerUrl, String(address).toLowerCase().replace(/^0x/u, ''))
         ).blockTime;
@@ -314,7 +314,7 @@ async function vaultRoutes(app: express.Express, parts: RecordsAndChainParts, re
   const { authed, member, store, ledger, startup, book, companyRecords, writeCapability, NETWORK } = parts;
   const { records, theChain, directoryChain, directoryNow } = reads;
   /* Mounted before the general parser: a deploy is larger than most bodies. */
-  app.use(vaultArtefactRoutes(vaultArtefactPlaces(process.cwd(), process.env)));
+  app.use(vaultArtefactRoutes(parts.artefactPlaces));
   app.use(
     seatDirectoryRoutes({
       signedIn: (req, res, next) => authed(req, res, next),

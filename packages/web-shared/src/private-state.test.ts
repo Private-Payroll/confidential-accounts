@@ -1,10 +1,10 @@
 /** The signer's own material goes in to a circuit and never comes back out to anything that writes; the write has no
  * symptom, so the cases assert on what reached the store rather than on what the write returned. */
 import { canonicalContractAddress, CompactError } from '@midnight-ntwrk/compact-runtime';
+import type { AccountPrivateState } from 'vaults-contracts/witnesses';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
 import { describe, expect, it } from 'vitest';
 
-import type { AccountPrivateState } from '../../../contracts/src/witnesses.js';
-import { fromHex, toHex } from '../../../src/core/crypto.js';
 import { recordAnswering } from './account-record.js';
 import {
   type AccountHalfStore,
@@ -302,7 +302,7 @@ describe('the ways a record could leave this device, and the fact that none of t
 
 describe('the rights a seat was given reach every run it proves', () => {
   it("a seat's rights record is handed to the circuit, and one its scope does not commit to is refused", async () => {
-    const { rightsOfRole, rightsScopeOf } = await import('../../../src/core/seat-rights.js');
+    const { rightsOfRole, rightsScopeOf } = await import('vaults-core/core/seat-rights.js');
     const { signerMaterialOf } = await import('./private-state.js');
     const record = rightsOfRole('approver', ['9a'.repeat(32)]);
     const seat = {
@@ -324,7 +324,7 @@ describe('the rights a seat was given reach every run it proves', () => {
   });
 
   it('the rights record is never written to storage beside the account half', async () => {
-    const { neverPersistedFieldsIn } = await import('../../../src/midnight/what-a-device-may-persist.js');
+    const { neverPersistedFieldsIn } = await import('vaults-core/midnight/what-a-device-may-persist.js');
     /* RED WHEN: a seat's rights are kept a second time outside its saved keys. */
     expect(neverPersistedFieldsIn({ rights: null })).toEqual(['rights']);
   });

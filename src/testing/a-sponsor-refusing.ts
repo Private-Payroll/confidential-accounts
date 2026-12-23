@@ -1,4 +1,4 @@
-import type { FeeSponsor } from '../midnight/ledger.js';
+import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
 
 /** A fee sponsor that pays, submits, releases, names and counts nothing: every door refuses with `why`. */
 export const aSponsorRefusing = (why: string): FeeSponsor => ({

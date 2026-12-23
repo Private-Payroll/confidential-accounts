@@ -1,22 +1,22 @@
 import type express from 'express';
-import { z } from 'zod';
-
-import { canonical } from '../core/crypto.js';
-import { DEVICE_RAISE_VERSION, reloadThePage } from '../core/device-raise.js';
-import { NothingWasSent } from '../core/jobs.js';
-import { proposalFilingRefusal, type SignedProposalFiling } from '../core/proposal-filing.js';
+import { canonical } from 'vaults-core/core/crypto.js';
+import { DEVICE_RAISE_VERSION, reloadThePage } from 'vaults-core/core/device-raise.js';
+import { isProposalFiling, isRunFiling } from 'vaults-core/core/filings-checked.js';
+import { NothingWasSent } from 'vaults-core/core/jobs.js';
+import { proposalFilingRefusal, type SignedProposalFiling } from 'vaults-core/core/proposal-filing.js';
 import {
   chainHoldsIt,
   notSentBecauseItIs,
   type ProposalStanding,
   standingOf,
   THE_CHAIN_ALREADY_HOLDS_IT
-} from '../core/proposal-standing.js';
-import { runFilingMessage, runFilingRefusal, type SignedRunFiling } from '../core/run-filing.js';
-import type { SealedProposal, SealedRun } from '../core/types.js';
+} from 'vaults-core/core/proposal-standing.js';
+import { runFilingMessage, runFilingRefusal, type SignedRunFiling } from 'vaults-core/core/run-filing.js';
+import type { SealedProposal, SealedRun } from 'vaults-core/core/types.js';
+import { z } from 'zod';
+
 import { type CompanyOps, versionOf } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
-import { isProposalFiling, isRunFiling } from './filings-checked.js';
 import {
   answerASend,
   beforeSending,

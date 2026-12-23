@@ -1,8 +1,8 @@
 import { fileURLToPath } from 'node:url';
 
+import { contractSources, contractSourceText } from 'vaults-contracts/contract-sources';
 import { describe, expect, it } from 'vitest';
 
-import { contractSources, contractSourceText } from '../../../scripts/contract-sources.mjs';
 import { PROPOSAL_CLOSING_CIRCUITS } from './governed-call-builder.js';
 
 // The history reader knows a call that closes a proposal only by its circuit's name, so every circuit of the account

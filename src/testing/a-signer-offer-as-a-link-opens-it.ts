@@ -1,4 +1,4 @@
-import type { InvitationOffer, SignerOffer } from '../core/invitation.js';
+import type { InvitationOffer, SignerOffer } from 'vaults-core/core/invitation.js';
 
 /** The seat an offer is for; throws when the offer is for another kind. */
 export const signerOfferOf = (offered: InvitationOffer['for']): SignerOffer => {

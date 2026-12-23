@@ -1,48 +1,38 @@
 /**
- * THE BROWSER ERROR SINK, DRIVEN BY A FAKE WINDOW.
- *
- * ── WHY A FAKE AND NOT A DOM ─────────────────────────────────────────────
- *
- * Everything this module can be wrong about is a decision it makes about
- * things it was handed — whether it calls the original `console.error`,
- * whether it re-throws what `fetch` rejected with, whether the text it posts
- * still has a seed in it. **A DOM would supply the same four objects and hide
- * the posted body**, which is the one thing worth reading. So the window is a
- * plain object and `post` is a function that keeps what it was given.
- *
- * The half this cannot see is that a real browser fires these events at all.
- * That is `WEB-CHECK.command`'s job, and it is why both checks exist.
+ * The page's error sink, driven by a made-up window and a `post` that keeps what it is given, so what would have crossed
+ * the wire is read here; that a real browser fires these events is not something this can show.
  */
-import { describe, it, expect, vi } from 'vitest';
-import { installErrorSink, sinkUrlFor, type SinkPost, type SinkWindow } from './error-sink.js';
+import { describe, expect, it } from 'vitest';
 
-type Listener = (event: any) => void;
+import { installErrorSink, type SinkPost, sinkUrlFor, type SinkWindow } from './error-sink.js';
+
+type Listener = (event: unknown) => void;
 
 /** A window that records instead of doing, and the posts made through it. */
 const rig = () => {
-  const listeners = new Map<string, Listener[]>();
+  const listeners = new Map<string, { handler: Listener; capture: boolean }[]>();
   const posted: SinkPost[] = [];
   const originalCalls: string[] = [];
-  const responses: any[] = [];
+  const responses: unknown[] = [];
 
   const w: SinkWindow = {
-    addEventListener: (type, handler) => {
-      listeners.set(type, [...(listeners.get(type) ?? []), handler]);
+    addEventListener: (type, handler, capture = false) => {
+      listeners.set(type, [...(listeners.get(type) ?? []), { handler, capture }]);
     },
-    fetch: vi.fn(async (..._args: any[]) => {
+    fetch: async () => {
       const next = responses.shift();
       if (next instanceof Error) throw next;
       return next ?? { ok: true, status: 200 };
-    }),
+    },
     console: {
-      error: (...a: any[]) => originalCalls.push(`error:${a.join(' ')}`),
-      warn: (...a: any[]) => originalCalls.push(`warn:${a.join(' ')}`)
+      error: (...a: unknown[]) => originalCalls.push(`error:${a.join(' ')}`),
+      warn: (...a: unknown[]) => originalCalls.push(`warn:${a.join(' ')}`)
     },
     location: { href: 'http://localhost:5173/' },
     // Synchronous, so a test never waits: the debounce is not what is under test.
     setTimeout: (fn: () => void) => {
       fn();
-      return 0 as any;
+      return 0;
     }
   };
 
@@ -55,9 +45,13 @@ const rig = () => {
     posted,
     originalCalls,
     /** Queue what the next `fetch` should do: a response, or an Error to reject with. */
-    willAnswer: (value: any) => responses.push(value),
-    fire: (type: string, event: any) => {
-      for (const handler of listeners.get(type) ?? []) handler(event);
+    willAnswer: (value: unknown) => responses.push(value),
+    fire: (type: string, event: unknown) => {
+      for (const { handler } of listeners.get(type) ?? []) handler(event);
+    },
+    /** An event fired at an element that does not bubble: it reaches a window's capturing listeners only. */
+    fireAtAnElement: (type: string, event: unknown) => {
+      for (const { handler, capture } of listeners.get(type) ?? []) if (capture) handler(event);
     },
     /** Everything posted, flattened to text — what would reach the report. */
     text: () => JSON.stringify(posted)
@@ -77,11 +71,9 @@ describe('the browser error sink', () => {
   });
 
   it('THE ONE A WHITE PAGE NEEDS: a script that fails to load is kept too', () => {
-    // This event is fired at the element and does not bubble, so it only ever
-    // reaches the window on the way down. It is the failure that leaves a page
-    // blank with nothing else to say.
+    // RED WHEN: the listener stops capturing: this event does not bubble, and is the failure that leaves a page blank.
     const r = rig();
-    r.fire('error', { target: { src: 'http://localhost:5173/main.tsx' } });
+    r.fireAtAnElement('error', { target: { src: 'http://localhost:5173/main.tsx' } });
     expect(r.posted[0]!.entries[0]!.level).toBe('resource');
     expect(r.posted[0]!.entries[0]!.message).toContain('failed to load');
   });
@@ -117,15 +109,7 @@ describe('the browser error sink', () => {
     expect(r.posted[0]!.entries[0]!.message).toBe('503 /api/me');
   });
 
-  /*
-   * A refusal recorded as `400 POST /api/accounts` and nothing else is
-   * a refusal nobody can tell from a different refusal, which is what cost a
-   * morning on 24 Aug. These three are the sink half of the row.
-   *
-   * `settled` is a macrotask boundary, not a poll: the body's promise is
-   * already resolved, and there is no condition to wait FOR. the discipline
-   * here is to await the thing, never poll for it.
-   */
+  /* One turn of the event loop: the body's promise is already resolved, so there is nothing to wait for. */
   const settled = () =>
     new Promise((resolve) => {
       setTimeout(resolve, 0);
@@ -134,7 +118,7 @@ describe('the browser error sink', () => {
   /** A response whose body can be read once, like a real one. */
   const answering = (status: number, body: string) => {
     let taken = false;
-    const response: any = {
+    return {
       ok: false,
       status,
       text: async () => {
@@ -144,10 +128,9 @@ describe('the browser error sink', () => {
       },
       clone: () => ({ text: async () => body })
     };
-    return response;
   };
 
-  it('C157: the REASON is kept beside the status, so two refusals are two events', async () => {
+  it('the REASON is kept beside the status, so two refusals are two events', async () => {
     const r = rig();
     r.willAnswer(answering(400, JSON.stringify({ error: 'you are already on this account' })));
     await r.w.fetch('/api/accounts');
@@ -169,7 +152,7 @@ describe('the browser error sink', () => {
     ]);
   });
 
-  it('C157: and the caller still gets the body, because the sink read a CLONE', async () => {
+  it('and the caller still gets the body, because the sink read a CLONE', async () => {
     // Reading `response.text()` here would drain the stream the screen
     // is about to read, and every refusal would render as an empty one.
     const r = rig();
@@ -178,19 +161,11 @@ describe('the browser error sink', () => {
     const got = await r.w.fetch('/api/accounts/a1/invites');
     await settled();
     expect(got).toBe(response);
-    expect(await got.text()).toBe('{"error":"that signer already has access"}');
+    expect(await response.text()).toBe('{"error":"that signer already has access"}');
   });
 
-  it('C157: A SECRET IS REDACTED BEFORE THE BODY IS CUT, NOT AFTER', async () => {
-    /*
-     * The order, pinned. A key cut in half is twenty hex characters, which is
-     * under every threshold the redactor has — so cutting first would post a
-     * fragment of a real key and the redaction downstream could not see it.
-     *
-     * The padding puts the key across the 300-character cap deliberately.
-     * The deliberate defect here swaps the two operations round, and this
-     * is the test that has to die when it does.
-     */
+  it('A SECRET IS REDACTED BEFORE THE BODY IS CUT, NOT AFTER', async () => {
+    // RED WHEN: the body is cut first: half a key is too short for the redactor to see. The padding puts the key across the cut.
     const key = '0123456789abcdef'.repeat(4);
     const padding = 'the service refused this request. '.repeat(9).slice(0, 279);
     const r = rig();
@@ -222,7 +197,7 @@ describe('the browser error sink', () => {
     expect(r.posted[0]!.entries[0]!.message).toContain('connection refused');
   });
 
-  it('THE ONE C145 ASKS OF THE PAGE: nothing shaped like a secret crosses the wire', () => {
+  it('nothing shaped like a secret crosses the wire', () => {
     const r = rig();
     r.w.console.error('login failed for ' + '{"password":"hunter2","authKey":"0123456789abcdef0123456789abcdef"}');
     r.fire('error', {

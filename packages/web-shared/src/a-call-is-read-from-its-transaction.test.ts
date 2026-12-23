@@ -2,19 +2,19 @@
 // and the installed ledger are real, and no proof is made, so the bytes carry the pre-proof marker.
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import * as L from '@midnightntwrk/ledger-v9';
-import { describe, expect, it } from 'vitest';
-
-import ACCOUNT_INFO from '../../../contracts/managed/compiler/contract-info.json' with { type: 'json' };
-import { ledger as accountReader } from '../../../contracts/managed/contract/index.js';
+import { ledger as accountReader } from 'vaults-contracts/account';
+import ACCOUNT_INFO from 'vaults-contracts/account/contract-info.json' with { type: 'json' };
 import {
   AccountSimulator,
   change,
   invitePayloadFor,
   privateStateFor,
   transactionOfCalls
-} from '../../../contracts/test/simulator.js';
+} from 'vaults-contracts/test/simulator';
+import { fieldPathsOf } from 'vaults-core/midnight/ledger-field-paths.js';
+import { describe, expect, it } from 'vitest';
+
 import { type CallOnTheAccount, callsOnTheAccountIn } from './governed-call-builder.js';
-import { fieldPathsOf } from './ledger-field-paths.js';
 
 const A = privateStateFor(1);
 const B = privateStateFor(2);

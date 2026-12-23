@@ -2,15 +2,15 @@
  * The checks every payroll round must pass, run alike by the device that raises it and every device that approves it, on
  * facts each read itself, so nothing the chain or the company would refuse collects an approval or a fee.
  */
-import type { PayrollRound } from '../../../src/core/account.js';
-import { confirmationCovers, unaccountedOnChain } from '../../../src/core/already-paid.js';
-import type { AssetRegistry } from '../../../src/core/assets.js';
-import { type AssetId, assets as theAssets } from '../../../src/core/assets.js';
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { evaluatePolicy } from '../../../src/core/company-policy.js';
-import { CLOCK_AHEAD_SECONDS } from '../../../src/core/proposal-filing.js';
-import { isLiveRound } from '../../../src/core/retry-cover.js';
-import { assetOfLeg, legEmployees, legName, listOfRun, openSealedRun } from '../../../src/core/run-legs.js';
+import type { PayrollRound } from 'vaults-core/core/account.js';
+import { confirmationCovers, unaccountedOnChain } from 'vaults-core/core/already-paid.js';
+import type { AssetRegistry } from 'vaults-core/core/assets.js';
+import { type AssetId, assets as theAssets } from 'vaults-core/core/assets.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { evaluatePolicy } from 'vaults-core/core/company-policy.js';
+import { CLOCK_AHEAD_SECONDS } from 'vaults-core/core/proposal-filing.js';
+import { isLiveRound } from 'vaults-core/core/retry-cover.js';
+import { assetOfLeg, legEmployees, legName, listOfRun, openSealedRun } from 'vaults-core/core/run-legs.js';
 import {
   earlierRoundOfLeg,
   type ProposalStandingRead,
@@ -22,11 +22,12 @@ import {
   refusePeopleDecidedNotToPay,
   refuseRaisingOverAnotherRun,
   unaccountedRefusalHere
-} from '../../../src/core/run-raising.js';
-import type { Account, PayrollRun, Role, RunLeg, SealedProposal } from '../../../src/core/types.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import type { PaymentFacts } from '../../../src/midnight/payout-tree.js';
-import { registerFor, skippedIndices } from '../../../src/midnight/run-skips.js';
+} from 'vaults-core/core/run-raising.js';
+import type { Account, PayrollRun, Role, RunLeg, SealedProposal } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { PaymentFacts } from 'vaults-core/midnight/payout-tree.js';
+import { registerFor, skippedIndices } from 'vaults-core/midnight/run-skips.js';
+
 import { keysByPurpose } from './keys-by-purpose.js';
 import { payableFactsOf, type PayeesHere, payeesHere } from './payees-here.js';
 import { knownEntriesOf } from './payment-entries.js';

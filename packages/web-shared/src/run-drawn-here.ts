@@ -1,12 +1,11 @@
 /** A payroll run drawn on this signer's device over one of the company's lists from its own records, then filed sealed and signed. */
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
-
-import type { PayrollRound } from '../../../src/core/account.js';
-import { type AssetRegistry, assets as theAssets } from '../../../src/core/assets.js';
-import { type KeysHeld, sealingWith } from '../../../src/core/company-key.js';
-import { type Hex, randomBytes } from '../../../src/core/crypto.js';
-import { datesOfTheRecordRefusal, earliestStopOf, outsideTheirDates } from '../../../src/core/payable-days.js';
-import { isLiveRound } from '../../../src/core/retry-cover.js';
+import type { PayrollRound } from 'vaults-core/core/account.js';
+import { type AssetRegistry, assets as theAssets } from 'vaults-core/core/assets.js';
+import { type KeysHeld, sealingWith } from 'vaults-core/core/company-key.js';
+import { type Hex, randomBytes } from 'vaults-core/core/crypto.js';
+import { datesOfTheRecordRefusal, earliestStopOf, outsideTheirDates } from 'vaults-core/core/payable-days.js';
+import { isLiveRound } from 'vaults-core/core/retry-cover.js';
 import {
   amountOnTheRun,
   assembledRun,
@@ -17,12 +16,13 @@ import {
   refuseAPeriodAlreadyRaised,
   samePeriod,
   withNumberedExtras
-} from '../../../src/core/run-drawing.js';
-import { signRunFiling } from '../../../src/core/run-filing.js';
-import { canonicalPeriod, listOfRun, openSealedRun, runsOfList, sealedRunOf } from '../../../src/core/run-legs.js';
-import type { PayrollRun, RunList, RunRepeatRecord, RunSkip, SealedProposal } from '../../../src/core/types.js';
-import { vendorAmountOnTheRun } from '../../../src/core/vendor-record.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+} from 'vaults-core/core/run-drawing.js';
+import { signRunFiling } from 'vaults-core/core/run-filing.js';
+import { canonicalPeriod, listOfRun, openSealedRun, runsOfList, sealedRunOf } from 'vaults-core/core/run-legs.js';
+import type { PayrollRun, RunList, RunRepeatRecord, RunSkip, SealedProposal } from 'vaults-core/core/types.js';
+import { vendorAmountOnTheRun } from 'vaults-core/core/vendor-record.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+
 import type { CompanyView, RecordReadAt } from './company-view.js';
 import { keysByPurpose } from './keys-by-purpose.js';
 import { type ListPayee, type PayeesHere, payeesHere, twoEntriesAtOneAddress } from './payees-here.js';

@@ -1,3 +1,20 @@
+import { sealingWith } from 'vaults-core/core/company-key.js';
+import { type Hex, newSymmetricKey } from 'vaults-core/core/crypto.js';
+import { DEVICE_RAISE_VERSION } from 'vaults-core/core/device-raise.js';
+import {
+  batchDigestOf,
+  newProposalId,
+  sealTransferProposal,
+  signProposalFiling
+} from 'vaults-core/core/proposal-filing.js';
+import { newOneOffId, newOneOffSeed, type OneOffGiven } from 'vaults-core/midnight/one-off-record.js';
+import { buildOneOffRun, paidMovementOfLeaf, paidOnceOfNonce } from 'vaults-core/midnight/payout-tree.js';
+import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
+import { oneOffSecretsOf } from 'vaults-core/midnight/run-keys.js';
+import { NO_LEG } from 'vaults-core/midnight/spending-policy-record.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 import { oneOffsHere } from 'vaults-web-shared/one-off-here.js';
 import {
   fileOneOffHere,
@@ -8,27 +25,15 @@ import {
 import { RAISE_CHECKS } from 'vaults-web-shared/raise-checks-here.js';
 import { openTheRoundHere } from 'vaults-web-shared/round-opened-here.js';
 import { checkedAgainstTheRecordsAndTheWallet } from 'vaults-web-shared/run-rebuilt-here.js';
-import { refuseWhatThisDeviceDidNotMake } from 'vaults-web-shared/what-this-device-made.js';
-import { beforeEach, describe, expect, it } from 'vitest';
-
-import { sealingWith } from '../core/company-key.js';
-import { type Hex, newSymmetricKey } from '../core/crypto.js';
-import { DEVICE_RAISE_VERSION } from '../core/device-raise.js';
-import { batchDigestOf, newProposalId, sealTransferProposal, signProposalFiling } from '../core/proposal-filing.js';
-import { newOneOffId, newOneOffSeed, type OneOffGiven } from '../midnight/one-off-record.js';
-import { buildOneOffRun, paidMovementOfLeaf, paidOnceOfNonce } from '../midnight/payout-tree.js';
-import { proposalEntry } from '../midnight/record-manifest.js';
-import { oneOffSecretsOf } from '../midnight/run-keys.js';
-import { NO_LEG } from '../midnight/spending-policy-record.js';
 import {
   anEmptyRun,
   factsReadingOnly,
   nothingPaidOf,
   oneOffMadeOf
-} from '../testing/a-round-as-a-one-off-test-reads-it.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../testing/assets.js';
-import { payeeFor } from '../testing/payees.js';
-import { vaultDetails } from '../testing/vault-details.js';
+} from 'vaults-web-shared/testing/a-round-as-a-one-off-test-reads-it.js';
+import { refuseWhatThisDeviceDidNotMake } from 'vaults-web-shared/what-this-device-made.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
 import { readCompany } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
@@ -46,7 +51,7 @@ import {
   VAULT
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 
-const { pureCircuits } = await import('../../contracts/managed/contract/index.js');
+const { pureCircuits } = await import('vaults-contracts/account');
 
 /**
  * A one-off payment from the company's vault, raised on one signer's device and checked on another's before it would approve it.

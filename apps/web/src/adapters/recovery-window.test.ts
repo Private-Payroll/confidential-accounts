@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
+import type { Hex } from 'vaults-core/core/crypto.js';
 import type * as KeyringModule from 'vaults-web-shared/keyring.js';
 import type * as RecoveryWindowHereModule from 'vaults-web-shared/recovery-window-here.js';
 import type * as ServiceTransportModule from 'vaults-web-shared/service-transport.js';
 import type * as WalletAsksModule from 'vaults-web-shared/wallet-asks.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { Hex } from '../../../../src/core/crypto.js';
 import type * as FilingJudgeModule from './filing-judge.js';
 import { aViewOf } from './page-view.test-support.js';
 import type * as VaultPrivateMoneyModule from './vault-private-money.js';

@@ -1,9 +1,9 @@
 import type * as ActIntentsModule from 'midnight-identity/profile/act-intents';
 import type { ActEnded, ActingChannel, CalledOver, Relayed, StepAt } from 'midnight-identity/profile/channel';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { bodyField, bodyList } from 'vaults-core/testing/answer-body.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { bodyField, bodyList } from '../../../../src/testing/answer-body.js';
 import { ACCOUNT, anActingChannel, anActRequest, endedInto, HELD } from './a-company-reach.test-support.js';
 import { type ActionDefinition, type ActionStep, type StepContext, StepRefused } from './definition.js';
 import { adopted } from './holders-moved-here.js';

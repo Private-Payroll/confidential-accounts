@@ -1,7 +1,8 @@
 /** The reads and writes an invitation's link is served, each one transaction that sees only that invitation's rows. */
-import { alreadyOnTheCompany } from '../core/invitation.js';
-import type { Invite, SealedAccount } from '../core/types.js';
-import type { DirectoryFiling } from '../midnight/seat-directory.js';
+import { alreadyOnTheCompany } from 'vaults-core/core/invitation.js';
+import type { Invite, SealedAccount } from 'vaults-core/core/types.js';
+import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
+
 import type { CompanyScope, CompanyStore, CompanyWrite } from './company-store.js';
 import { namedBy, seatsOf, waitsAsPendingSigner, writePart } from './company-store/account-parts.js';
 import { releaseClaim, renewClaim, takeClaim } from './company-store/claims.js';

@@ -3,19 +3,19 @@ import { identityFromWords } from 'midnight-identity/keys/derivation';
 import { companyLabelOf, readAccountAddress } from 'midnight-identity/profile/company-label';
 import { COPY_CELLS, type KeyringRequest, SEALED_SECRET_BYTES } from 'midnight-identity/profile/request';
 import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
-import { describe, expect, it } from 'vitest';
-
-import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { ownCopyAmong, releasedCopyOpener } from '../../../../packages/web-shared/src/own-copy-opened.js';
-import { SavedKeysDidNotOpen } from '../../../../packages/web-shared/src/saved-keys-refused.js';
-import { type Hex, toHex } from '../../../../src/core/crypto.js';
+import { type Hex, toHex } from 'vaults-core/core/crypto.js';
 import {
   SEALED_KEY_BYTES,
   sealingKeyPairOf,
   sealPayKeyTo,
   sealSecretCopy,
   SECRET_COPY_CELLS
-} from '../../../../src/midnight/on-chain-seal.js';
+} from 'vaults-core/midnight/on-chain-seal.js';
+import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
+import { ownCopyAmong, releasedCopyOpener } from 'vaults-web-shared/own-copy-opened.js';
+import { SavedKeysDidNotOpen } from 'vaults-web-shared/saved-keys-refused.js';
+import { describe, expect, it } from 'vitest';
+
 import { forgetWatched, refuseIfItCarriesASecret, SecretWouldCross } from './nothing-secret-crosses.js';
 import { ownCopyOpenerFor } from './own-copy-opener.js';
 import { readFor } from './read-for-the-page.js';

@@ -1,14 +1,14 @@
 import type { ActIntent } from 'midnight-identity/profile/request';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { SeatKeyNotFromTheInvitee } from 'vaults-core/core/seat-invite-proof.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { FiledNotEntered } from 'vaults-web-shared/record-entered-here.js';
+import { admitSignerHere } from 'vaults-web-shared/roster-filed-here.js';
+import { rosterHere } from 'vaults-web-shared/roster-here.js';
+import { SeatNotReadOnTheChain } from 'vaults-web-shared/seat-not-read-on-the-chain.js';
+import { WaitingIdTaken } from 'vaults-web-shared/seat-request-here.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 
-import { FiledNotEntered } from '../../../../packages/web-shared/src/record-entered-here.js';
-import { admitSignerHere } from '../../../../packages/web-shared/src/roster-filed-here.js';
-import { rosterHere } from '../../../../packages/web-shared/src/roster-here.js';
-import { SeatNotReadOnTheChain } from '../../../../packages/web-shared/src/seat-not-read-on-the-chain.js';
-import { WaitingIdTaken } from '../../../../packages/web-shared/src/seat-request-here.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { SeatKeyNotFromTheInvitee } from '../../../../src/core/seat-invite-proof.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
 import {
   type CompanyChain,
   type CompanyReach,

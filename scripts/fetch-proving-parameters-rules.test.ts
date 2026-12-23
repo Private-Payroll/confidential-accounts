@@ -111,8 +111,10 @@ describe('the fetch is part of the keys check, ahead of the tests that need it',
   /* RED WHEN: the script stops checking what it fetched, or exits clean on a refusal, so CI stands the real prover down green. */
   it('the script fetches into the places the origin serves from and exits non-zero on a refusal', () => {
     const script = code('scripts/fetch-proving-parameters.ts');
-    expect(script).toMatch(/vaultArtefactPlaces\(process\.cwd\(\), process\.env\)/);
-    expect(script).toMatch(/ensureProvingParameters\(\{\s*places,\s*sources: parameterSources\(process\.env\),/);
+    expect(script).toMatch(/vaultArtefactPlaces\(process\.cwd\(\), MIDNIGHT_PARAMS_DIR\)/);
+    expect(script).toMatch(
+      /ensureProvingParameters\(\{\s*places,\s*sources: parameterSources\(MIDNIGHT_PARAM_SOURCE\),/
+    );
     expect(script).toMatch(/parametersFetched\(/);
     expect(script).toMatch(/if \(!(\w+)\.ok\) process\.exitCode = 1;/);
     expect(script).toMatch(/catch[\s\S]*process\.exitCode = 1/);
@@ -126,8 +128,12 @@ describe('the fetch is part of the keys check, ahead of the tests that need it',
     const end = after === -1 ? lines.length : after;
     const job = lines.slice(keys, end);
     const build = job.findIndex((l) => l.includes('npm run compact:vault -- --full'));
-    const fetchAt = job.findIndex((l) => l.includes('npx tsx scripts/fetch-proving-parameters.ts'));
-    const tests = job.findIndex((l) => /run: npx vitest run/.test(l));
+    const fetchAt = job.findIndex((l) => l.includes('run: npm run fetch:parameters'));
+    const tests = job.findIndex((l) => /run: npm run test:run --/.test(l));
+    const { scripts } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+    expect(scripts['fetch:parameters']).toBe(
+      'tsx --conditions=midnight-accounts-source scripts/fetch-proving-parameters.ts --every-compiled-circuit'
+    );
     expect(build).toBeGreaterThan(-1);
     expect(fetchAt).toBeGreaterThan(build);
     expect(tests).toBeGreaterThan(fetchAt);
@@ -142,6 +148,17 @@ describe('the fetch is part of the keys check, ahead of the tests that need it',
     /* RED WHEN: a hung source stops the job on its own timeout, with no step named. */
     expect(step).toMatch(/^ {8}timeout-minutes: 10$/m);
     /* RED WHEN: the keys job fetches only what a device is served, so a test proving any other circuit has no parameters. */
-    expect(job[fetchAt]).toMatch(/^ {8}run: npx tsx scripts\/fetch-proving-parameters\.ts --every-compiled-circuit$/);
+    expect(job[fetchAt]).toMatch(/^ {8}run: npm run fetch:parameters$/m);
+  });
+
+  /* RED WHEN: a step added to the keys job or to `setup:keys` is missed by the other. */
+  it('the keys job runs what `setup:keys` runs, in its order', () => {
+    const text = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+    const job = /^ {2}keys:\n([\s\S]*?)^ {2}\S/m.exec(text)![1]!;
+    const run = [...job.matchAll(/^ +(?:- )?run: (npm run (?!test:run).+)$/gm)].map((m) => m[1]);
+    const { scripts }: { scripts: Record<string, string> } = JSON.parse(
+      readFileSync(join(ROOT, 'package.json'), 'utf8')
+    );
+    expect(run).toEqual((scripts['setup:keys'] ?? '').split(' && '));
   });
 });

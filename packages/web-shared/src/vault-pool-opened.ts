@@ -1,12 +1,13 @@
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import {
   keepsEveryEpochOf,
   type NonceSecretOpener,
   type NonceSecretReader,
   openNonceSecrets,
   refileNonceSecret
-} from '../../../src/midnight/company-nonce-secret.js';
-import { SealedNotePool, type SealedPool } from '../../../src/midnight/vault-pool.js';
+} from 'vaults-core/midnight/company-nonce-secret.js';
+import { SealedNotePool, type SealedPool } from 'vaults-core/midnight/vault-pool.js';
+
 import { fileTheChainsSecretAsTheNewest, startVaultNonceSecretOnThisDevice } from './deposit-on-device.js';
 import { nonceSecretOpenerOf } from './own-copy-opened.js';
 import type { PoolDoors, VaultChainView } from './vault-doors.js';

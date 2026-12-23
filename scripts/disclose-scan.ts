@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { blank, contractSources } from './contract-sources.mjs';
+import { blank, contractSources } from 'vaults-contracts/contract-sources';
 
 export type DiscloseSite = {
   /** The file the site was read from, when the scan read a contract's files (`scanSourceFile`). */
@@ -173,7 +173,7 @@ function bodiesOf(code: string, file: number): Body[] {
   return bodies;
 }
 
-/** A contract read whole: its main file and every file it brings in (`scripts/contract-sources.mjs`), each site naming its file. */
+/** A contract read whole: its main file and every file it brings in (`contracts/contract-sources.mjs`), each site naming its file. */
 export function scanSourceFile(root: string, rel: string): SourceCircuit[] {
   return link(
     contractSources(root, rel).map((file: string) => ({ file, text: readFileSync(join(root, file), 'utf8') }))

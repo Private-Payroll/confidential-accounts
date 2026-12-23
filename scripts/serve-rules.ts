@@ -1,59 +1,10 @@
-/**
- * THE RULES BOTH WAYS OF STARTING THE PRODUCT FOLLOW, IN A FILE THAT STARTS
- * NOTHING.
- *
- * The product is three things on one machine: the payroll application, the
- * service it talks to, and the wallet. Two commands start them - one read-only,
- * one that first brings up the wallet that pays - and both start them the same
- * way, from what is decided here.
- *
- * -- THE WALLET IS NEVER STARTED ON THE APPLICATION'S ORIGIN ---------------
- *
- * A wallet's keys are made for the origin it is served from. Serving it from
- * the application's origin would look like one server fewer and would bind every
- * wallet to wherever the application happens to be hosted, which is the
- * boundary the wallet exists to keep. So the two are started on two origins,
- * and settings that put both on one port are refused before anything starts.
- *
- * -- AN ORIGIN IS STARTED WHERE IT IS NAMED --------------------------------
- *
- * The origins are declared once, as the leading settings of the development
- * script. Each page is started on the port its origin names and refuses to take
- * another, so the origin the application opens the wallet at is the origin the
- * wallet is actually on - rather than whichever port happened to be free.
- *
- * -- ONE APPLICATION ORIGIN, AND WHICH APPLICATION IS ON IT ----------------
- *
- * The application in `apps/web` is served on the application's origin. Which
- * application is a setting read here, never an argument, so a later one can be
- * added beside it; when nothing sets it, `apps/web` is served.
- *
- * -- THE WALLET ANSWERS ONLY THE PAGE IT WAS BUILT FOR ---------------------
- *
- * The wallet is started by its own script, which names the one page origin it
- * answers (`VITE_APP_ORIGIN` in the `wallet` script of `package.json`). An
- * application started anywhere else is opened, asks the wallet, and waits in
- * silence until its deadline; so a plan whose application origin is not that
- * one is refused before anything starts.
- */
+/** The rules both ways of starting the product follow, in a file that starts nothing. The wallet is never started on the
+ * application's origin: its keys are made for the origin it is served from. */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-/**
- * WHAT THE PAGE SERVER PASSES ON TO THE SERVICE, WHICHEVER APPLICATION IT SERVES.
- *
- * Both applications are served on the same origin and talk to the same service,
- * so the paths handed on to it, and the address they are sent to (the service's
- * default port), are one list.
- * Each application's page configuration reads this rather than writing its own.
- */
-export const SERVICE_PROXY: Readonly<Record<string, string>> = {
-  '/api': 'http://localhost:8787',
-  '/artefacts/vault': 'http://localhost:8787'
-};
-
 /** The command the development script runs to start the product. */
-export const LAUNCHER_COMMAND = 'tsx scripts/serve.ts';
+export const LAUNCHER_COMMAND = 'tsx --conditions=midnight-accounts-source scripts/serve.ts';
 
 /** The one address the pages listen on: this machine's own loopback. */
 export const LOOPBACK_HOST = 'localhost';
@@ -72,28 +23,22 @@ export interface PageStart {
 /** The setting that names which application is served on `APP_ORIGIN`. */
 export const PAGE_SETTING = 'PAYROLL_PAGE';
 
-/**
- * The applications that can be served on `APP_ORIGIN`, and the arguments that
- * point the page server at each one's own configuration.
- */
+/** The applications that can be served on `APP_ORIGIN`, with the arguments that name each one's configuration. */
 export const APPLICATION_PAGES = {
   web: { label: 'the payroll application', config: ['--config', 'apps/web/vite.config.ts'] as readonly string[] }
 } as const;
 
 export type ApplicationPage = keyof typeof APPLICATION_PAGES;
 
-/**
- * Which application to serve, read from the setting, or why it cannot be.
- *
- * **UNSET MEANS `apps/web`.** A value that names no application is refused
- * rather than taken as the default, because a person who set it meant something.
- */
+const isApplicationPage = (name: string): name is ApplicationPage => Object.hasOwn(APPLICATION_PAGES, name);
+
+/** Which application to serve: the web application where the setting is empty, or why the one it names cannot be. */
 export function applicationPageFrom(
   settings: Record<string, string | undefined>
 ): { page: ApplicationPage } | { refusal: string } {
   const value = settings[PAGE_SETTING];
   if (value === undefined || value === '') return { page: 'web' };
-  if (Object.hasOwn(APPLICATION_PAGES, value)) return { page: value as ApplicationPage };
+  if (isApplicationPage(value)) return { page: value };
   return {
     refusal:
       `${PAGE_SETTING} is "${value}", which names no application. It is one of ` +
@@ -102,7 +47,7 @@ export function applicationPageFrom(
 }
 
 /** Every leading `NAME=VALUE` of a script, including ones assigned nothing. */
-export function leadingAssignments(script: string): Array<{ name: string; value: string }> {
+export function leadingAssignments(script: string): { name: string; value: string }[] {
   const lead = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/.exec(script)?.[0] ?? '';
   return lead
     .split(/\s+/)
@@ -119,10 +64,7 @@ export function commandOf(script: string): string {
   return script.slice(lead.length).trim();
 }
 
-/**
- * An origin this machine can serve on its loopback, normalised, or the reason
- * it cannot be.
- */
+/** An origin this machine can serve on its loopback, normalised, or the reason it cannot be. */
 export function servableOrigin(
   setting: string,
   value: string | undefined
@@ -152,18 +94,8 @@ export function servableOrigin(
   return { origin: u.origin, port: u.port };
 }
 
-/**
- * The application and the wallet, each on the origin its setting names, or
- * every reason they cannot be started.
- *
- * `page` is which application goes on the application's origin; the origin
- * itself does not change with it.
- *
- * **THE PAGE OPENS THE WALLET AT `VITE_WALLET_ORIGIN`, AND THE WALLET IS
- * STARTED AT `WALLET_ORIGIN`.** The two are one decision declared twice - once
- * for the server, once for the page - so they must agree, or the page opens a
- * wallet where nothing is listening.
- */
+/** The application and the wallet, each on the origin its setting names, or every reason they cannot be started. The page
+ * opens the wallet at `VITE_WALLET_ORIGIN` and the wallet is started at `WALLET_ORIGIN`, so the two must agree. */
 export function pageStartsFor(
   settings: Record<string, string | undefined>,
   page: ApplicationPage = 'web',
@@ -172,7 +104,7 @@ export function pageStartsFor(
   const refusals: string[] = [];
   const app = servableOrigin('APP_ORIGIN', settings.APP_ORIGIN);
   if ('origin' in app) {
-    let answered: string | null = null;
+    let answered: string | null;
     try {
       answered = walletAnswers === null ? null : new URL(walletAnswers).origin;
     } catch {
@@ -220,16 +152,7 @@ export function pageStartsFor(
   };
 }
 
-/**
- * **EVERY ORIGIN A SCRIPT NAMES THAT THE DEVELOPMENT SCRIPT DOES NOT START.**
- *
- * The defect this exists for: the development script named the wallet's origin
- * and started only the application and its service, so a person following it
- * had a page that opened a wallet nothing was serving. The development script is
- * the one command that starts the product, so every origin any script names -
- * where a page is served, where the page opens the wallet, and which page the
- * wallet agrees to sit inside - must be an origin that command starts.
- */
+/** Every origin a script names that the development script does not start, where a person would meet nothing. */
 export function originsNotStarted(scripts: Record<string, string>): string[] {
   const dev = scripts.dev ?? '';
   const devSettings = Object.fromEntries(leadingAssignments(dev).map((a) => [a.name, a.value]));
@@ -257,15 +180,8 @@ export function originsNotStarted(scripts: Record<string, string>): string[] {
   return out;
 }
 
-/**
- * What the server said about itself, held to what the command that started it
- * promised.
- *
- * **THE READ-ONLY COMMAND STOPS IF THE SERVER SAYS IT CAN WRITE.** Nothing it
- * runs hands the server a wallet, and this is not the thing that prevents one;
- * it is the thing that notices if that ever stops being true, before a page is
- * offered to anybody.
- */
+/** What the server said of itself, held to what the command that started it promised: the read-only command stops when the
+ * server says it can write, before a page is offered to anybody. */
 export function refuseWhatTheServerSaid(
   promised: 'can write' | 'cannot write',
   said: string,
@@ -286,16 +202,14 @@ export function refuseWhatTheServerSaid(
     : null;
 }
 
-/**
- * The one page origin the wallet's own script builds it to answer: `VITE_APP_ORIGIN` among the leading settings of the
- * `wallet` script in `package.json`, or null when the script names none.
- */
+/** The one page origin the wallet is built to answer, from the `wallet` script's own settings, or null when it names none. */
 export function theWalletsBuiltPageOrigin(
   packageJson: string = fileURLToPath(new URL('../package.json', import.meta.url))
 ): string | null {
   let scripts: Record<string, string>;
   try {
-    scripts = (JSON.parse(readFileSync(packageJson, 'utf8')) as { scripts?: Record<string, string> }).scripts ?? {};
+    const manifest: { scripts?: Record<string, string> } = JSON.parse(readFileSync(packageJson, 'utf8'));
+    scripts = manifest.scripts ?? {};
   } catch {
     return null;
   }

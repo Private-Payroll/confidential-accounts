@@ -1,27 +1,20 @@
 import { createHash } from 'node:crypto';
 
-import { assert, describe, expect, it } from 'vitest';
-
-import { NO_ASSET } from '../../../src/core/assets.js';
-import {
-  fromHex,
-  type Hex,
-  parseCanonical,
-  type Sealed,
-  signingPublicKeyOf,
-  unseal
-} from '../../../src/core/crypto.js';
+import { NO_ASSET } from 'vaults-core/core/assets.js';
+import { fromHex, type Hex, parseCanonical, type Sealed, signingPublicKeyOf, unseal } from 'vaults-core/core/crypto.js';
 import {
   raiseByOf,
   sealGovernanceProposal,
   sealVaultSecretProposal,
   signProposalFiling
-} from '../../../src/core/proposal-filing.js';
-import { openRecord } from '../../../src/core/sealed-records.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import { openNonceSecrets, startNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
-import { runFor } from '../../../src/midnight/vault-start.js';
-import { readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
+} from 'vaults-core/core/proposal-filing.js';
+import { openRecord } from 'vaults-core/core/sealed-records.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { openNonceSecrets, startNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { runFor } from 'vaults-core/midnight/vault-start.js';
+import { readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { assert, describe, expect, it } from 'vitest';
+
 import { proposalsKeptInATest } from './a-vaults-start-proposals.test-support.js';
 import { ReadRanOutOfTime } from './read-bound.js';
 import { createCompanyVault } from './vault-created-and-started.js';

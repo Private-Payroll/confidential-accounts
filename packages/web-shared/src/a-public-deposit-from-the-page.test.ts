@@ -3,17 +3,15 @@
  * is done only once the chain at the wallet's indexer shows it applied; the service and the vault worker are stood in.
  */
 import { seatBarOf } from 'midnight-identity/profile/records-key';
+import { type Asset, StaticAssetRegistry } from 'vaults-core/core/assets.js';
+import { type Hex, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { VaultCallOnChain } from 'vaults-core/midnight/note-index.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
+import { accountAddressFrom, companyLabelFrom, vaultAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Asset, StaticAssetRegistry } from '../../../src/core/assets.js';
-import { type Hex, newWrappingKeypair } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import type { VaultCallOnChain } from '../../../src/midnight/note-index.js';
-import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { MemorySealedPoolStore } from '../../../src/midnight/vault-pool.js';
-import { accountAddressFrom, companyLabelFrom, vaultAddressFrom } from '../../../src/testing/branded-ids.js';
-import { readRoutesOver } from '../../../src/testing/service-routes-in-memory.js';
-import { holdersAdopting, vaultServiceOver } from '../../../src/testing/writes-over-a-send.js';
 import {
   type DepositAsk,
   depositFromSource,
@@ -23,6 +21,8 @@ import {
 } from './deposit-source.js';
 import { inFlightInMemory, type SealedInFlight, sealedOnThisDevice } from './in-flight-on-this-device.js';
 import { ReadRanOutOfTime } from './read-bound.js';
+import { readRoutesOver } from './testing/service-routes-in-memory.js';
+import { holdersAdopting, vaultServiceOver } from './testing/writes-over-a-send.js';
 import type { TransactionRead } from './transaction-read-here.js';
 import { whyNotOnlyThisPublicDeposit } from './vault-builder.js';
 import { type VaultChainView } from './vault-doors.js';

@@ -1,12 +1,12 @@
 // A send's own start hook runs as its write leaves the fee payer's queue, so a claim it renews lapses from then.
 import { NETWORK } from 'midnight-identity/network';
+import { saysNothingWasSent } from 'vaults-core/core/jobs.js';
+import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
+import type { CustomerWallet } from 'vaults-core/midnight/providers.js';
+import { callsIn } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { theCompiledAccount } from 'vaults-core/testing/account-providers-a-test-hands.js';
 import { describe, expect, it } from 'vitest';
 
-import { saysNothingWasSent } from '../core/jobs.js';
-import type { FeeSponsor } from '../midnight/ledger.js';
-import type { CustomerWallet } from '../midnight/providers.js';
-import { theCompiledAccount } from '../testing/account-providers-a-test-hands.js';
-import { callsIn } from './a-transaction-the-ledger-built.test-support.js';
 import { ContractBook } from './account-contract.js';
 import { chainLedger } from './chain.js';
 import type { Deployment } from './deployment.js';

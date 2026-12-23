@@ -2,9 +2,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+import { fieldAt, fieldPathsOf } from 'vaults-core/midnight/ledger-field-paths.js';
 import { describe, expect, it } from 'vitest';
-
-import { fieldAt, fieldPathsOf } from './ledger-field-paths.js';
 
 const fixture = (n: string): unknown =>
   JSON.parse(

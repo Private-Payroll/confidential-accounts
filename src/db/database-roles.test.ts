@@ -221,11 +221,9 @@ describe('a scope lives only as long as its transaction', () => {
   it('NO SOURCE SETS A SETTING FOR THE WHOLE SESSION', () => {
     // RED WHEN: a set_config or a SET of a scope's setting outlives its transaction, so a pooled connection carries it.
     const root = new URL('../..', import.meta.url).pathname;
-    const lasting = sourcesIn(root)
-      .filter((f) => f.startsWith('src/'))
-      .filter((f) =>
-        /set_config\([^)]*,\s*false\s*\)|\bSET\s+(?:SESSION\s+)?app\./iu.test(readFileSync(root + f, 'utf8'))
-      );
+    const lasting = sourcesIn(root).filter((f) =>
+      /set_config\([^)]*,\s*false\s*\)|\bSET\s+(?:SESSION\s+)?app\./iu.test(readFileSync(root + f, 'utf8'))
+    );
     expect(lasting).toStrictEqual([]);
   });
 });

@@ -3,26 +3,23 @@
  * compiled circuits, or every honest approval would be refused; the company is a fixed record beside this file.
  */
 
+import { pureCircuits } from 'vaults-contracts/account';
+import { fromHex, type Hex, newSigningKeypair, toHex } from 'vaults-core/core/crypto.js';
+import { signedFoundingState } from 'vaults-core/core/founding-state.js';
+import { vouchedFreshOf } from 'vaults-core/midnight/record-tree.js';
+import { aCompanyAsWritten, aFixtureRead } from 'vaults-core/testing/a-company-as-written.js';
+import { registryWithTestPrivateForms } from 'vaults-core/testing/assets.js';
+import { runsFiledBy } from 'vaults-core/testing/runs-a-seat-filed.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { fromHex, type Hex, newSigningKeypair, toHex } from '../../../src/core/crypto.js';
-import { signedFoundingState } from '../../../src/core/founding-state.js';
-import { vouchedFreshOf } from '../../../src/midnight/record-tree.js';
-import { aCompanyAsWritten, aFixtureRead } from '../../../src/testing/a-company-as-written.js';
-import { aOneSeatDirectory, ONE_SEAT, ONE_SEATS_COMMITTEE } from '../../../src/testing/a-companys-records-read-here.js';
 import { aRunRaisedAgainHere } from '../../../src/testing/a-run-raised-again-here.js';
-import {
-  anAccountLedger,
-  payKeyEpochsOf
-} from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
-import { registryWithTestPrivateForms } from '../../../src/testing/assets.js';
-import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
-import { everyRunAndProposalEntered, roundsOnATestChain } from '../../../src/testing/record-tree-double.js';
-import { runsFiledBy } from '../../../src/testing/runs-a-seat-filed.js';
-import { vaultDetails } from '../../../src/testing/vault-details.js';
 import { type CompanyRecordsHere, runRebuiltHere } from './run-rebuilt-here.js';
+import { aOneSeatDirectory, ONE_SEAT, ONE_SEATS_COMMITTEE } from './testing/a-companys-records-read-here.js';
+import { anAccountLedger, payKeyEpochsOf } from './testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+import { noOneOffsHere } from './testing/no-one-offs.js';
+import { everyRunAndProposalEntered, roundsOnATestChain } from './testing/record-tree-double.js';
 import { refuseWhatThisDeviceDidNotMake } from './what-this-device-made.js';
 
 /** What the service wrote when it drew and raised the run, kept as it was; its leg is raised again here. */

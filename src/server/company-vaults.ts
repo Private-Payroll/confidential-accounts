@@ -3,15 +3,15 @@
  * service builds and signs no transaction; it refuses what a route is not for and pays only the network fee.
  */
 import express from 'express';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { Ledger } from 'vaults-core/core/ledger.js';
+import type { SubmittedTransaction } from 'vaults-core/midnight/account-deploy.js';
+import type { PlaceSignature } from 'vaults-core/midnight/company-authority.js';
+import type { AuthorityRead } from 'vaults-core/midnight/ledger.js';
+import type { VaultStartingLedger } from 'vaults-core/midnight/vault-circuits.js';
+import type { Committee } from 'vaults-core/midnight/vault-committee.js';
 
-import type { Hex } from '../core/crypto.js';
-import type { Ledger } from '../core/ledger.js';
 import type { PostgresStore } from '../db/postgres-store.js';
-import type { SubmittedTransaction } from '../midnight/account-deploy.js';
-import type { PlaceSignature } from '../midnight/company-authority.js';
-import type { AuthorityRead } from '../midnight/ledger.js';
-import type { VaultStartingLedger } from '../midnight/vault-circuits.js';
-import type { Committee } from '../midnight/vault-committee.js';
 import { callStateRoutes } from './call-state-routes.js';
 import { companyVaultReads } from './company-vault-reads-and-sends.js';
 import { contractHoldersRoutes } from './contract-holders-routes.js';

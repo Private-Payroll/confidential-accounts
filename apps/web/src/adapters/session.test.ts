@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { accountAddressFrom, companyLabelFrom } from '../../../../src/testing/branded-ids.js';
 import { aListedCompany } from './listed-company.test-support.js';
 
 /* Signing in, who is signed in, and signing out through the adapter, with the shared code that talks to the account running as it is; the account's frame and the service are stood in for. */

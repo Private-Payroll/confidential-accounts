@@ -1,8 +1,8 @@
 /** An approved leg's payments, and who it has paid, made on a signer's device from the company's records it opened. */
 
-import { keyOf, type KeysHeld } from '../../../src/core/company-key.js';
-import { fromHex, type Hex, parseCanonical, type Sealed, toHex, unseal } from '../../../src/core/crypto.js';
-import type { PaymentsAmong, StateChange } from '../../../src/core/ledger.js';
+import { keyOf, type KeysHeld } from 'vaults-core/core/company-key.js';
+import { fromHex, type Hex, parseCanonical, type Sealed, toHex, unseal } from 'vaults-core/core/crypto.js';
+import type { PaymentsAmong, StateChange } from 'vaults-core/core/ledger.js';
 import {
   assetOfLeg,
   legChoiceOf,
@@ -10,24 +10,25 @@ import {
   legFieldsOf,
   payRecordsOf,
   raisedLegOf
-} from '../../../src/core/run-legs.js';
-import { openRecord } from '../../../src/core/sealed-records.js';
-import type { PayrollRun, RunLeg, SealedProposal } from '../../../src/core/types.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+} from 'vaults-core/core/run-legs.js';
+import { openRecord } from 'vaults-core/core/sealed-records.js';
+import type { PayrollRun, RunLeg, SealedProposal } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
   buildRetryRun,
   buildRun,
   type DetailsOfKind,
   type PaymentFacts,
   rootOfPayments
-} from '../../../src/midnight/payout-tree.js';
+} from 'vaults-core/midnight/payout-tree.js';
 import {
   assemblePrivatePayments,
   type PrivatePaymentOrderOnTheWire
-} from '../../../src/midnight/private-payment-wire.js';
-import { type Vouched, vouchedRefusal } from '../../../src/midnight/record-tree.js';
-import { type PayRecord, payRecordNonceOf } from '../../../src/midnight/run-keys.js';
-import { type RunInputs, type RunPayments, runPayments, type RunWindow } from '../../../src/midnight/run-status.js';
+} from 'vaults-core/midnight/private-payment-wire.js';
+import { type Vouched, vouchedRefusal } from 'vaults-core/midnight/record-tree.js';
+import { type PayRecord, payRecordNonceOf } from 'vaults-core/midnight/run-keys.js';
+import { type RunInputs, type RunPayments, runPayments, type RunWindow } from 'vaults-core/midnight/run-status.js';
+
 import { type LegNamed, NotMadeHere } from './material-made-here.js';
 import { paymentsReadFor } from './payments-read-here.js';
 import {

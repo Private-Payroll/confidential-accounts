@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Hex } from '../../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import type { StepContext } from './definition.js';
 
 /* The registry the removal's hooks are read from reads the page's address when it loads. */

@@ -6,10 +6,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import express from 'express';
+import { keysOnDisk, provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import { HEX64 } from 'vaults-core/core/crypto.js';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { keysOnDisk, provingKeysHere } from '../../contracts/test/keys-on-disk.js';
-import { HEX64 } from '../core/crypto.js';
+import { settingsFrom } from '../settings.js';
 import {
   describeParameters,
   ensureProvingParameters,
@@ -43,9 +44,9 @@ describe('THE DIGESTS A PARAMETER FILE IS CHECKED AGAINST', () => {
 
   it("fetches from the published sources unless the variable Midnight's own tools read names one", () => {
     /* RED WHEN: the list is empty, the override is ignored, or a trailing slash doubles up in the address. */
-    expect(parameterSources({})).toEqual(PARAMETER_SOURCES);
+    expect(parameterSources(undefined)).toEqual(PARAMETER_SOURCES);
     expect(PARAMETER_SOURCES.length).toBeGreaterThan(0);
-    expect(parameterSources({ MIDNIGHT_PARAM_SOURCE: 'http://127.0.0.1:9/' })).toEqual(['http://127.0.0.1:9']);
+    expect(parameterSources('http://127.0.0.1:9/')).toEqual(['http://127.0.0.1:9']);
   });
 });
 
@@ -91,7 +92,7 @@ describe.skipIf(!KEYS_ON_DISK)(
     it('groups the served circuits by the size each needs, and names any it could not read', async () => {
       /* RED WHEN: a circuit is left out of its group, or a missing or unreadable one is passed over in silence. */
       const root = mkdtempSync(join(tmpdir(), 'needs-'));
-      const places = vaultArtefactPlaces(root, {});
+      const places = vaultArtefactPlaces(root, settingsFrom({}).MIDNIGHT_PARAMS_DIR);
       const circuits = servedCircuits(places);
       const labels = circuits.map((c) => c.label);
       expect(labels).toContain('deposit (vault)');
@@ -227,7 +228,7 @@ describe('ON START THE SERVER FETCHES WHAT IT LACKS, CHECKS IT, AND SAYS SO', ()
   let server: Server | undefined;
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'on-start-'));
-    places = vaultArtefactPlaces(root, {});
+    places = vaultArtefactPlaces(root, settingsFrom({}).MIDNIGHT_PARAMS_DIR);
     for (const c of servedCircuits(places)) {
       mkdirSync(dirname(c.ir), { recursive: true });
       writeFileSync(c.ir, standInFor(c.label));
@@ -311,7 +312,7 @@ describe('ON START THE SERVER FETCHES WHAT IT LACKS, CHECKS IT, AND SAYS SO', ()
 
     const onlyForged = async (): Promise<Answer> => answer(forged);
     const root2 = mkdtempSync(join(tmpdir(), 'forged-'));
-    const places2 = vaultArtefactPlaces(root2, {});
+    const places2 = vaultArtefactPlaces(root2, settingsFrom({}).MIDNIGHT_PARAMS_DIR);
     for (const c of servedCircuits(places2)) {
       mkdirSync(dirname(c.ir), { recursive: true });
       writeFileSync(c.ir, standInFor(c.label));

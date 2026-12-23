@@ -7,9 +7,9 @@
  * `setThreshold` checks its own. Every assertion names the change that turns it red.
  */
 import { describe, it, expect } from 'vitest';
-import { SimulatedLedger, SimulatedCommitments, type InvitedSeat, type SignerRef, type StateChange } from './ledger.js';
-import { toHex, randomBytes, type Hex } from './crypto.js';
-import { anInvitee } from '../testing/an-invitee.js';
+import { SimulatedLedger, SimulatedCommitments, type InvitedSeat, type SignerRef, type StateChange } from 'vaults-core/core/ledger.js';
+import { toHex, randomBytes, type Hex } from 'vaults-core/core/crypto.js';
+import { anInvitee } from 'vaults-core/testing/an-invitee.js';
 
 const C = SimulatedCommitments;
 const change = (): StateChange => ({ asset: 'GBP', amount: 0n, batchDigest: toHex(randomBytes(32)), salt: toHex(randomBytes(32)) });

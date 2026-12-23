@@ -1,9 +1,7 @@
 /* A payroll run is read for approval on this device from the company's own records: the state its founding seat signed,
  * the run opened with the viewing key, and the people this device believes and would pay. */
-import { describe, expect, it } from 'vitest';
-
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { newStateBlinding, sealState } from '../../../src/core/account.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import { newStateBlinding, sealState } from 'vaults-core/core/account.js';
 import {
   canonical,
   fromHex,
@@ -13,12 +11,12 @@ import {
   seal,
   type Sealed,
   toHex
-} from '../../../src/core/crypto.js';
-import { CREATED_BEFORE_SIGNED_STATE, openStateRecord, signedFoundingState } from '../../../src/core/founding-state.js';
-import { CLOCK_AHEAD_SECONDS, signProposalFiling } from '../../../src/core/proposal-filing.js';
-import { signRunFiling } from '../../../src/core/run-filing.js';
-import { factsOfThePaid, proposalListOf, runLegOf } from '../../../src/core/run-legs.js';
-import { openRecord, sealRecord } from '../../../src/core/sealed-records.js';
+} from 'vaults-core/core/crypto.js';
+import { CREATED_BEFORE_SIGNED_STATE, openStateRecord, signedFoundingState } from 'vaults-core/core/founding-state.js';
+import { CLOCK_AHEAD_SECONDS, signProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import { signRunFiling } from 'vaults-core/core/run-filing.js';
+import { factsOfThePaid, proposalListOf, runLegOf } from 'vaults-core/core/run-legs.js';
+import { openRecord, sealRecord } from 'vaults-core/core/sealed-records.js';
 import type {
   Employee,
   PayrollRun,
@@ -26,29 +24,22 @@ import type {
   RunPayout,
   SealedProposal,
   SealedRun
-} from '../../../src/core/types.js';
-import { assetBlindingOf } from '../../../src/midnight/commitments.js';
-import { newNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
-import { sealingKeyPairOf, sealPayKeyTo } from '../../../src/midnight/on-chain-seal.js';
-import { payKeyOpenerOf } from '../../../src/midnight/on-chain-seal-opened.js';
-import { payKeyCommitmentOf } from '../../../src/midnight/pay-key-commitment.js';
-import type { RecordsAsked } from '../../../src/midnight/records-held.js';
-import { type SealedCompanyRecord, signCompanyFiling } from '../../../src/midnight/sealed-record-wire.js';
-import { aPerson } from '../../../src/testing/a-person.js';
-import { holdersAdopting } from '../../../src/testing/account-holders-adopting.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../src/testing/assets.js';
-import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
-import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
-import { payKeysReadOff } from '../../../src/testing/pay-keys-a-wallet-reads-off-the-chain.js';
-import { payeeFor } from '../../../src/testing/payees.js';
-import {
-  anchoredOver,
-  everyRunAndProposalEntered,
-  type FoundedWith,
-  heldEntering,
-  heldServing,
-  noRoundHeld
-} from '../../../src/testing/record-tree-double.js';
+} from 'vaults-core/core/types.js';
+import { assetBlindingOf } from 'vaults-core/midnight/commitments.js';
+import { newNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { sealingKeyPairOf, sealPayKeyTo } from 'vaults-core/midnight/on-chain-seal.js';
+import { payKeyOpenerOf } from 'vaults-core/midnight/on-chain-seal-opened.js';
+import { payKeyCommitmentOf } from 'vaults-core/midnight/pay-key-commitment.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { aPerson } from 'vaults-core/testing/a-person.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { payKeysReadOff } from 'vaults-core/testing/pay-keys-a-wallet-reads-off-the-chain.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
+import { describe, expect, it } from 'vitest';
+
 import { foundedOnChainHere } from './founding-seat-here.js';
 import { RecordWithheld } from './http-sealed-pool-store.js';
 import { payrollRoundsHere, roundClosesAtHere, unheldPastItsWindow } from './payroll-rounds-here.js';
@@ -63,6 +54,15 @@ import {
   runRebuiltHere,
   standingOnChainHere
 } from './run-rebuilt-here.js';
+import { noOneOffsHere } from './testing/no-one-offs.js';
+import {
+  anchoredOver,
+  everyRunAndProposalEntered,
+  type FoundedWith,
+  heldEntering,
+  heldServing,
+  noRoundHeld
+} from './testing/record-tree-double.js';
 import type { DirectoryHere } from './vault-page-doors.js';
 
 const CO = 'acc_1';

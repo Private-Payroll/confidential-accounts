@@ -1,0 +1,240 @@
+{
+  "harness": [
+    "apps/wallet/src/actions/records-carried.test-support.ts",
+    "src/core/account-service.ts",
+    "src/db/company-at.ts",
+    "src/db/postgres-store.ts",
+    "src/db/scopes.ts",
+    "src/db/vault-records.ts",
+    "src/server/a-company-of-two-seats.test-support.ts",
+    "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts",
+    "src/server/a-read-grant.test-support.ts",
+    "src/server/company-made-on-the-device.ts",
+    "src/server/company-records-route.ts",
+    "src/server/company-vaults.ts",
+    "src/server/proposal-relays.ts",
+    "src/server/proving-parameters-needed.ts",
+    "src/server/proving-parameters.ts",
+    "src/server/readers-route.ts",
+    "src/server/record-manifest-route.ts",
+    "src/server/run-routes.ts",
+    "src/server/seat-directory-route.ts",
+    "src/server/signed-in-request.ts",
+    "src/server/vault-artefacts.ts",
+    "src/server/vault-chain.ts",
+    "src/server/vault-records-authority.ts",
+    "src/server/web-console-log.ts",
+    "src/testing/a-governance-proposal-written-down-here.ts",
+    "src/testing/a-run-raised-again-here.ts",
+    "src/testing/fresh-store.ts",
+    "src/testing/kept-now.ts",
+    "src/testing/payslips-of-a-run-drawn-here.ts",
+    "src/testing/scopes-through-their-checks.ts",
+    "src/testing/signed-in-here.ts",
+    "src/wiring/chain.ts",
+    "src/wiring/deposit-submission.ts"
+  ],
+  "tests": {
+    "apps/wallet/src/actions/a-change-to-who-is-seated-is-raised-while-a-payment-is-open.test.ts": [
+      "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts"
+    ],
+    "apps/wallet/src/actions/a-policy-is-sealed-to-the-readers-the-wallet-reads.test.ts": [
+      "src/server/a-company-of-two-seats.test-support.ts",
+      "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts",
+      "src/server/a-read-grant.test-support.ts"
+    ],
+    "apps/wallet/src/actions/a-reader-is-given-only-the-keys-its-grant-in-force-names.test.ts": [
+      "src/server/a-company-of-two-seats.test-support.ts",
+      "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts",
+      "src/server/a-read-grant.test-support.ts"
+    ],
+    "apps/wallet/src/actions/a-signer-invited-by-address-joins-through-each-wallet-act.test.ts": [
+      "src/server/a-company-of-two-seats.test-support.ts",
+      "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts"
+    ],
+    "apps/wallet/src/actions/a-vault-that-cannot-be-read-stops-only-its-own-secret-change.test.ts": [
+      "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts"
+    ],
+    "apps/wallet/src/actions/action-counts.test-support.ts": [
+      "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts"
+    ],
+    "apps/wallet/src/actions/actions-counted-on-a-company-of-their-own.test-support.ts": [
+      "src/server/a-company-of-two-seats.test-support.ts",
+      "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts"
+    ],
+    "apps/wallet/src/actions/actions-set-up-first.test-support.ts": [
+      "src/server/a-company-of-two-seats.test-support.ts",
+      "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts"
+    ],
+    "apps/wallet/src/actions/asked-by-kind.test-support.ts": [
+      "src/server/a-company-of-two-seats.test-support.ts",
+      "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts"
+    ],
+    "apps/wallet/src/actions/company-harness.test-support.ts": [
+      "src/server/a-company-of-two-seats.test-support.ts",
+      "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts",
+      "src/server/readers-route.ts",
+      "src/server/run-routes.ts",
+      "src/server/seat-directory-route.ts",
+      "src/testing/signed-in-here.ts"
+    ],
+    "apps/wallet/src/actions/company-harness.test.ts": [
+      "src/server/a-company-of-two-seats.test-support.ts",
+      "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts"
+    ],
+    "apps/wallet/src/actions/every-action-reads-once.test.ts": [
+      "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts"
+    ],
+    "apps/wallet/src/actions/every-first-opening-reads-once.test.ts": [
+      "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts"
+    ],
+    "apps/wallet/src/actions/records-carried.test-support.ts": [
+      "src/server/a-company-of-two-seats.test-support.ts",
+      "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts"
+    ],
+    "apps/wallet/src/dev-error-report.test.ts": ["src/server/web-console-log.ts"],
+    "apps/wallet/src/keyring/a-company-the-wallet-founds-is-taken-by-the-service.test.ts": [
+      "src/db/postgres-store.ts",
+      "src/db/vault-records.ts",
+      "src/server/company-made-on-the-device.ts",
+      "src/testing/fresh-store.ts",
+      "src/testing/scopes-through-their-checks.ts"
+    ],
+    "apps/wallet/the-newest-released-version-is-this-build.test.ts": ["src/server/proving-parameters-needed.ts"],
+    "apps/web/src/dev-error-report.test.ts": ["src/server/web-console-log.ts"],
+    "apps/web/src/screens/a-record-entered-between-the-held-read-and-the-body-read.test.tsx": [
+      "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts",
+      "src/server/signed-in-request.ts"
+    ],
+    "apps/web/src/screens/company-harness.test-support.ts": ["apps/wallet/src/actions/records-carried.test-support.ts"],
+    "apps/web/src/screens/screen-carried.test-support.ts": ["apps/wallet/src/actions/records-carried.test-support.ts"],
+    "contracts/test/a-company-vault-from-the-page.test.ts": [
+      "src/db/postgres-store.ts",
+      "src/db/vault-records.ts",
+      "src/server/company-vaults.ts",
+      "src/server/proposal-relays.ts",
+      "src/server/readers-route.ts",
+      "src/server/record-manifest-route.ts",
+      "src/server/seat-directory-route.ts",
+      "src/server/vault-records-authority.ts",
+      "src/testing/fresh-store.ts",
+      "src/testing/kept-now.ts",
+      "src/testing/scopes-through-their-checks.ts",
+      "src/testing/signed-in-here.ts",
+      "src/wiring/chain.ts"
+    ],
+    "contracts/test/a-deposit-made-on-the-device.test.ts": [
+      "src/db/company-at.ts",
+      "src/db/postgres-store.ts",
+      "src/server/readers-route.ts",
+      "src/server/vault-records-authority.ts",
+      "src/testing/fresh-store.ts",
+      "src/testing/scopes-through-their-checks.ts",
+      "src/testing/signed-in-here.ts"
+    ],
+    "contracts/test/a-public-payment-from-the-page.test.ts": [
+      "src/core/account-service.ts",
+      "src/testing/fresh-store.ts",
+      "src/testing/payslips-of-a-run-drawn-here.ts"
+    ],
+    "contracts/test/a-public-token-is-put-into-the-vault-from-the-page.test.ts": ["src/wiring/deposit-submission.ts"],
+    "contracts/test/a-run-on-the-signers-devices.test-support.ts": [
+      "src/db/postgres-store.ts",
+      "src/db/vault-records.ts",
+      "src/server/company-records-route.ts",
+      "src/server/company-vaults.ts",
+      "src/server/proposal-relays.ts",
+      "src/server/readers-route.ts",
+      "src/server/record-manifest-route.ts",
+      "src/server/run-routes.ts",
+      "src/server/seat-directory-route.ts",
+      "src/server/vault-records-authority.ts",
+      "src/testing/fresh-store.ts",
+      "src/testing/kept-now.ts",
+      "src/testing/scopes-through-their-checks.ts",
+      "src/testing/signed-in-here.ts",
+      "src/wiring/chain.ts"
+    ],
+    "contracts/test/a-run-under-a-grant-is-proved-at-full-size.test.ts": [
+      "src/server/proving-parameters.ts",
+      "src/server/vault-artefacts.ts"
+    ],
+    "contracts/test/a-vault-paying-through-the-page.test-support.ts": [
+      "src/db/company-at.ts",
+      "src/db/postgres-store.ts",
+      "src/db/scopes.ts",
+      "src/db/vault-records.ts",
+      "src/server/company-vaults.ts",
+      "src/server/proposal-relays.ts",
+      "src/server/readers-route.ts",
+      "src/server/record-manifest-route.ts",
+      "src/server/run-routes.ts",
+      "src/server/seat-directory-route.ts",
+      "src/server/vault-records-authority.ts",
+      "src/testing/fresh-store.ts",
+      "src/testing/scopes-through-their-checks.ts",
+      "src/testing/signed-in-here.ts",
+      "src/wiring/chain.ts"
+    ],
+    "contracts/test/a-vaults-committee-changes-with-its-signers.test.ts": [
+      "src/db/postgres-store.ts",
+      "src/db/vault-records.ts",
+      "src/server/company-vaults.ts",
+      "src/server/proposal-relays.ts",
+      "src/server/readers-route.ts",
+      "src/server/record-manifest-route.ts",
+      "src/server/seat-directory-route.ts",
+      "src/server/vault-chain.ts",
+      "src/server/vault-records-authority.ts",
+      "src/testing/fresh-store.ts",
+      "src/testing/kept-now.ts",
+      "src/testing/scopes-through-their-checks.ts",
+      "src/testing/signed-in-here.ts",
+      "src/wiring/chain.ts"
+    ],
+    "contracts/test/keys-folded-into-the-roster.ts": ["src/db/postgres-store.ts", "src/db/scopes.ts"],
+    "contracts/test/the-chain-as-a-wallet-reads-it.ts": [
+      "src/server/seat-directory-route.ts",
+      "src/server/vault-records-authority.ts"
+    ],
+    "contracts/test/the-wallets-own-actions-land-on-the-signers-devices.test.ts": [
+      "src/testing/scopes-through-their-checks.ts"
+    ],
+    "contracts/test/what-a-signer-is.test.ts": ["src/core/account-service.ts", "src/testing/fresh-store.ts"],
+    "packages/web-shared/src/a-company-is-created-held-from-the-browser.test.ts": [
+      "src/server/company-made-on-the-device.ts"
+    ],
+    "packages/web-shared/src/a-deposit-built-on-the-device.test.ts": ["src/wiring/deposit-submission.ts"],
+    "packages/web-shared/src/a-key-swapped-in-the-inbox-is-not-seated.test.ts": [
+      "src/core/account-service.ts",
+      "src/testing/a-governance-proposal-written-down-here.ts",
+      "src/testing/fresh-store.ts",
+      "src/testing/kept-now.ts"
+    ],
+    "packages/web-shared/src/a-leg-is-paid-from-what-the-device-made.test.ts": [
+      "src/testing/a-run-raised-again-here.ts",
+      "src/testing/payslips-of-a-run-drawn-here.ts"
+    ],
+    "packages/web-shared/src/a-public-deposit-is-proved-on-the-device.test.ts": [
+      "src/server/proving-parameters.ts",
+      "src/server/vault-artefacts.ts"
+    ],
+    "packages/web-shared/src/a-read-writes-what-it-got-in-the-console-report.test.ts": [
+      "src/server/web-console-log.ts"
+    ],
+    "packages/web-shared/src/a-run-the-service-raised-is-made-again-the-same-here.test.ts": [
+      "src/testing/a-run-raised-again-here.ts"
+    ],
+    "packages/web-shared/src/an-action-in-the-wallet-writes-where-it-got-to.test.ts": ["src/server/web-console-log.ts"],
+    "packages/web-shared/src/company-key-here.test.ts": [
+      "src/server/a-company-of-two-seats.test-support.ts",
+      "src/server/a-company-whose-signers-change-on-the-chain.test-support.ts",
+      "src/testing/scopes-through-their-checks.ts"
+    ],
+    "packages/web-shared/src/the-device-proves-what-it-opened.test.ts": [
+      "src/core/account-service.ts",
+      "src/testing/a-governance-proposal-written-down-here.ts",
+      "src/testing/fresh-store.ts"
+    ]
+  }
+}

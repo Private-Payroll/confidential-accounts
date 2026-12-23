@@ -9,7 +9,8 @@
  */
 import { existsSync } from 'node:fs';
 import { relative } from 'node:path';
-import { aNetworkIsNamed, theNetwork } from '../src/midnight/network.js';
+
+import { aNetworkIsNamed, theNetwork } from '../src/network-setting.js';
 
 /** The network a run is asked to use, and whether it was named for the run rather than taken from the build. */
 export interface TheRun {

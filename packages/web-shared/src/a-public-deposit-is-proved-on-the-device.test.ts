@@ -15,17 +15,17 @@ import * as midnightTypes from '@midnightntwrk/midnight-js-types';
 import { createLedger9ProofProvider, LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 import express from 'express';
 import { IDBFactory } from 'fake-indexeddb';
+import { keysOnDisk, provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import * as vaultModule from 'vaults-contracts/vault';
+import { contractCallsOf } from 'vaults-core/midnight/contract-call-built.js';
+import { accountModuleFor } from 'vaults-core/midnight/contract-modules.js';
+import { transactionSettingsFor } from 'vaults-core/midnight/providers.js';
+import { fileKeyMaterialSource, wasmProofProvider } from 'vaults-core/midnight/wasm-proving.js';
+import { aVaultStartedAs } from 'vaults-core/testing/a-vault-started-here.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
-import { keysOnDisk, provingKeysHere } from '../../../contracts/test/keys-on-disk.js';
-import { accountModuleFor } from '../../../src/midnight/contract-modules.js';
-import { transactionSettingsFor } from '../../../src/midnight/providers.js';
-import { fileKeyMaterialSource, wasmProofProvider } from '../../../src/midnight/wasm-proving.js';
 import { publishedByMidnight } from '../../../src/server/proving-parameters.js';
 import { vaultArtefactPlaces, vaultArtefactRoutes } from '../../../src/server/vault-artefacts.js';
-import { aVaultStartedAs } from '../../../src/testing/a-vault-started-here.js';
-import { contractCallsOf } from './contract-call-built.js';
 import { whyNotTheDepositBuilt } from './deposit-as-built.js';
 import {
   buildPublicDeposit,
@@ -39,7 +39,7 @@ import type { VaultAsk } from './vault-worker-client.js';
 import { startVaultWorker } from './vault-worker-entry.js';
 
 const ROOT = join(import.meta.dirname, '..', '..', '..');
-const PLACES = vaultArtefactPlaces(ROOT, process.env);
+const PLACES = vaultArtefactPlaces(ROOT);
 const CIRCUIT = 'depositUnshielded';
 const PARAMETERS = 'bls_midnight_2p9';
 const NET = 'undeployed';
@@ -125,7 +125,7 @@ type Posted = {
 };
 
 describe.skipIf(!KEYS_ON_DISK)(
-  'A PUBLIC DEPOSIT IS PROVED FOR REAL ON THE DEVICE [needs contracts/managed-vault/keys and the bls_midnight_2p9 public parameter file; `npm run compact` then `npm run compact:vault -- --full` build the keys, `npx tsx scripts/fetch-proving-parameters.ts --every-compiled-circuit` fetches the file]',
+  'A PUBLIC DEPOSIT IS PROVED FOR REAL ON THE DEVICE [needs contracts/managed-vault/keys and the bls_midnight_2p9 public parameter file; `npm run compact` then `npm run compact:vault -- --full` build the keys, `npm run fetch:parameters` fetches the file]',
   () => {
     beforeAll(() => {
       const missing = missingHere();

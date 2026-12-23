@@ -4,21 +4,21 @@
  */
 import { identityFromSecret } from 'midnight-identity';
 import { type RecordsKeyStatement, signRecordsKey } from 'midnight-identity/profile/records-key';
+import { type Hex } from 'vaults-core/core/crypto.js';
+import type { Role } from 'vaults-core/core/types.js';
+import type { ManifestEntryBody } from 'vaults-core/midnight/record-manifest.js';
+import type { RecordsHeld } from 'vaults-core/midnight/records-held.js';
+import { type DirectoryFiling, type RetireChange } from 'vaults-core/midnight/seat-directory.js';
 import { anchorTheRecordsHere, seatAsAnchoredHere } from 'vaults-web-shared/records-anchored-here.js';
 import { recordsHeldHere } from 'vaults-web-shared/records-held-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
+import { type AnchorDoorsBare, throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
+import { anchoredEntering, anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { foundingRecordsOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { type DirectoryBelieved, directoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex } from '../core/crypto.js';
-import type { Role } from '../core/types.js';
-import type { ManifestEntryBody } from '../midnight/record-manifest.js';
-import type { RecordsHeld } from '../midnight/records-held.js';
-import { type DirectoryFiling, type RetireChange } from '../midnight/seat-directory.js';
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
-import { type AnchorDoorsBare, throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { anchoredEntering, anchorFunctions, anchorSentInATest } from '../testing/record-tree-double.js';
-import { foundingRecordsOver } from '../testing/writes-over-a-send.js';
 import {
   acmeChain,
   acmeDirectoryWithItsFold,

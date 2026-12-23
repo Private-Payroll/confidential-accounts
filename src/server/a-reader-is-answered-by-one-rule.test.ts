@@ -4,18 +4,18 @@
  */
 
 import express from 'express';
+import { FOUNDING_KEY_EPOCH, stateRecordId } from 'vaults-core/core/founding-state.js';
+import { ROSTER_ID } from 'vaults-core/core/roster-record.js';
+import { DIRECTORY_RECORD, type ManifestEntryBody } from 'vaults-core/midnight/record-manifest.js';
+import { COMPANY_RECORD_KINDS, type CompanyRecordKind } from 'vaults-core/midnight/sealed-record-wire.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { FOUNDING_KEY_EPOCH, stateRecordId } from '../core/founding-state.js';
-import { ROSTER_ID } from '../core/roster-record.js';
 import { partVersionsOf } from '../db/postgres-store.js';
 import { aReaderMay } from '../db/scopes.js';
 import type { PostgresCompanyRecords } from '../db/vault-records.js';
-import { DIRECTORY_RECORD, type ManifestEntryBody } from '../midnight/record-manifest.js';
-import { COMPANY_RECORD_KINDS, type CompanyRecordKind } from '../midnight/sealed-record-wire.js';
-import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { aDatabaseForThisFile } from '../testing/fresh-store.js';
-import { portOf } from '../testing/port-of.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { companyRecordsRoutes } from './company-records-route.js';

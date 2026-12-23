@@ -1,8 +1,8 @@
 import { ContractState } from '@midnightntwrk/ledger-v9';
+import { decodedState } from 'vaults-core/midnight/decoded-state.js';
+import { owedCreationStep } from 'vaults-core/midnight/deferral.js';
+import { publicDataProviderFor } from 'vaults-web-shared/public-data.js';
 
-import { publicDataProviderFor } from '../../../../packages/web-shared/src/public-data.js';
-import { decodedState } from '../../../../src/midnight/decoded-state.js';
-import { owedCreationStep } from '../../../../src/midnight/deferral.js';
 import { INDEXER_HTTP_URL, INDEXER_WS_URL } from '../config.js';
 import { accountAtOneBlockOver, accountPresenceAt } from './view-doors.js';
 

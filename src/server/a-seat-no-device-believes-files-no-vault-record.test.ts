@@ -3,17 +3,17 @@
  * it again, and a seat the chain no longer holds files nothing.
  */
 import express from 'express';
+import { type Hex, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
 import { HttpSealedPoolStore } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { storeReachOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { type RebuildDoors, seatHereIn, vaultNotesHere } from 'vaults-web-shared/vault-notes-here.js';
 import { directoryJudge } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex, newWrappingKeypair } from '../core/crypto.js';
-import { recordsKeypairFrom } from '../midnight/company-nonce-secret.js';
-import type { WireRecord } from '../midnight/sealed-record-wire.js';
-import { SealedNotePool } from '../midnight/vault-pool.js';
-import { holdersAdopting } from '../testing/account-holders-adopting.js';
-import { storeReachOver } from '../testing/writes-over-a-send.js';
 import {
   acmeDirectory,
   acmeDirectoryDeps,

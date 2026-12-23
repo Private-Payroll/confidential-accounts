@@ -1,10 +1,10 @@
 /** A read grant taken away while one of its signers' removal is under way stays taken away, over real HTTP. */
+import { grantEntryOf } from 'vaults-core/midnight/grants-record.js';
 import { grantsChangeFiledHere, grantsWrappedAgainHere } from 'vaults-web-shared/grants-filed-here.js';
 import { grantsHere } from 'vaults-web-shared/purpose-wraps.js';
 import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device.js';
 import { describe, expect, it } from 'vitest';
 
-import { grantEntryOf } from '../midnight/grants-record.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,

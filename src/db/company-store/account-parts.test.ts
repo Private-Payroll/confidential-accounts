@@ -1,8 +1,8 @@
 /** The account kept as six parts on the real database, read back whole. */
+import type { PendingSigner, SealedAccount } from 'vaults-core/core/types.js';
+import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it } from 'vitest';
 
-import type { PendingSigner, SealedAccount } from '../../core/types.js';
-import { companyLabelFrom } from '../../testing/branded-ids.js';
 import { freshDatabase } from '../../testing/fresh-store.js';
 import { aCompanyMade, theCompaniesAPersonIsOn } from '../../testing/scopes-through-their-checks.js';
 import { CompanyAlreadyKept, CompanyStore } from '../company-store.js';

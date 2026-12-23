@@ -4,7 +4,7 @@
  * seat found are not in the pool the other seat filed.
  */
 import { describe, expect, it } from 'vitest';
-import { VaultPoolVersionAlreadyFiled } from '../../../../src/midnight/vault-pool.js';
+import { VaultPoolVersionAlreadyFiled } from 'vaults-core/midnight/vault-pool.js';
 import { heldFilingsSent } from './upkeep.js';
 
 const batchOf = (...outcomes: PromiseSettledResult<void>[]) => ({

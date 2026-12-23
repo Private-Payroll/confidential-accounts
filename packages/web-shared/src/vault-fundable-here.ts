@@ -5,7 +5,7 @@
  * `takesDepositsOrThrow`, which also refuses a vault carrying its own retired
  * mark: a vault adopted again still pays out, and takes no deposit.
  */
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import { VaultNotReadHere, VaultNotTheCompanys } from './vault-start-stops.js';
 import { type ChainHereDoors, type VaultChainView } from './vault-doors.js';
 import {

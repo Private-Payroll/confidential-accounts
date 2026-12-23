@@ -24,7 +24,7 @@
  * per key location (a circuit of one contract), for `KEPT_IDLE_MS`; one is let go as soon as
  * a proof needs its place.
  */
-import { proverKindOf, type KeyMaterialSource } from '../../../src/midnight/wasm-proving.js';
+import { proverKindOf, type KeyMaterialSource } from 'vaults-core/midnight/wasm-proving.js';
 import { PROOF_CEILING_MS } from './proof-ceiling.js';
 import type { UnprovenTransaction } from '@midnightntwrk/ledger-v9';
 import type { UnprovenTx } from '@midnightntwrk/midnight-js-types';

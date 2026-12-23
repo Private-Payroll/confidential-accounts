@@ -4,6 +4,27 @@
  */
 import './a-leg-is-raised-on-the-device.test-support.js';
 
+import { pureCircuits } from 'vaults-contracts/account';
+import { NIGHT } from 'vaults-core/core/assets.js';
+import { assetIdHex } from 'vaults-core/core/assets.js';
+import { canonical, commit, fromHex, type Hex, HEX64, toHex } from 'vaults-core/core/crypto.js';
+import {
+  paymentChecked,
+  paymentsCheckedDigest,
+  WRITTEN_DOWN_IS_NOT_WHAT_IS_CHECKED
+} from 'vaults-core/core/device-raise.js';
+import { paysCommitmentOf, signProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import { signRunFiling } from 'vaults-core/core/run-filing.js';
+import { openSealedRun, sealedRunOf } from 'vaults-core/core/run-legs.js';
+import { openRecord } from 'vaults-core/core/sealed-records.js';
+import { VaultCannotPayThisProposal } from 'vaults-core/core/vault-holdings.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { proposalEntry, runEntry } from 'vaults-core/midnight/record-manifest.js';
+import { vouchedFreshOf } from 'vaults-core/midnight/record-tree.js';
+import { signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { sealSpendingPolicy } from 'vaults-core/midnight/spending-policy-record.js';
+import { unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 import { spendingPolicyKeysOf } from 'vaults-web-shared/governed-call-builder.js';
 import { openTheRoundHere, SentAndNotYetSeen } from 'vaults-web-shared/governed-call-on-device.js';
 import { LegNotRaisedHere, type LegRaiseDoors } from 'vaults-web-shared/leg-raise-doors.js';
@@ -17,31 +38,14 @@ import {
 import { readPeopleHere, setStatusHere } from 'vaults-web-shared/people-on-device.js';
 import { drawRunHere } from 'vaults-web-shared/run-drawn-here.js';
 import { type CompanyRecordsHere, keptRunHere, runRebuiltHere } from 'vaults-web-shared/run-rebuilt-here.js';
+import { headsCheckedHere, heldServing } from 'vaults-web-shared/testing/record-tree-double.js';
+import { onlyReads } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { refuseWhatThisDeviceDidNotMake } from 'vaults-web-shared/what-this-device-made.js';
 import { describe, expect, vi } from 'vitest';
 
-import { pureCircuits } from '../../contracts/managed/contract/index.js';
-import { NIGHT } from '../core/assets.js';
-import { assetIdHex } from '../core/assets.js';
-import { canonical, commit, fromHex, type Hex, HEX64, toHex } from '../core/crypto.js';
-import { paymentChecked, paymentsCheckedDigest, WRITTEN_DOWN_IS_NOT_WHAT_IS_CHECKED } from '../core/device-raise.js';
-import { paysCommitmentOf, signProposalFiling } from '../core/proposal-filing.js';
-import { signRunFiling } from '../core/run-filing.js';
-import { openSealedRun, sealedRunOf } from '../core/run-legs.js';
-import { openRecord } from '../core/sealed-records.js';
-import { VaultCannotPayThisProposal } from '../core/vault-holdings.js';
 import { CompanyWritesAt } from '../db/company-at.js';
 import type { CompanyOps } from '../db/postgres-store.js';
-import { recordsKeypairFrom } from '../midnight/company-nonce-secret.js';
-import { proposalEntry, runEntry } from '../midnight/record-manifest.js';
-import { vouchedFreshOf } from '../midnight/record-tree.js';
-import { signCompanyFiling } from '../midnight/sealed-record-wire.js';
-import { sealSpendingPolicy } from '../midnight/spending-policy-record.js';
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
-import { unshieldedPayeeFor } from '../testing/payees.js';
-import { headsCheckedHere, heldServing } from '../testing/record-tree-double.js';
-import { vaultDetails } from '../testing/vault-details.js';
-import { onlyReads } from '../testing/writes-over-a-send.js';
 import {
   acmeDirectory,
   ADA,

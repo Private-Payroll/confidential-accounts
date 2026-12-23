@@ -2,16 +2,16 @@ import { readFileSync } from 'node:fs';
 
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountPaymentFacts } from 'midnight-identity/profile/records-key';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { ONE_OFF_KIND, ONE_OFF_VERSION } from 'vaults-core/midnight/one-off-kind.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import type * as PeopleReadHereModule from 'vaults-web-shared/people-read-here.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { type CheckedHeads, treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type * as PeopleReadHereModule from '../../../../packages/web-shared/src/people-read-here.js';
-import { type CheckedHeads, treeKeptInMemory } from '../../../../packages/web-shared/src/tree-kept-here.js';
-import { fromHex, toHex } from '../../../../src/core/crypto.js';
-import { ONE_OFF_KIND, ONE_OFF_VERSION } from '../../../../src/midnight/one-off-kind.js';
-import type { SealedCompanyRecord } from '../../../../src/midnight/sealed-record-wire.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
-import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
 import { VIEWING_KEY_FIELD } from '../../scripts/viewing-key-tripwire.mjs';
 import {
   aChainServing,
@@ -27,7 +27,7 @@ import { NO_VIEW_OPENED } from './step-views.test-support.js';
  * payment decides on what is read one way. Pinned: what each part reads, and that no payment action builds its own door.
  */
 const t = vi.hoisted(() => ({ readers: [] as Parameters<typeof PeopleReadHereModule.readPeopleHere>[0][] }));
-vi.mock('../../../../packages/web-shared/src/people-read-here.js', async (real) => ({
+vi.mock('vaults-web-shared/people-read-here.js', async (real) => ({
   ...(await real<typeof PeopleReadHereModule>()),
   readPeopleHere: async (d: Parameters<typeof PeopleReadHereModule.readPeopleHere>[0]) => {
     t.readers.push(d);

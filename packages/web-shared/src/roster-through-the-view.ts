@@ -4,12 +4,12 @@
  * offer). Every one of them goes through the step's or screen's view, so the view's check runs before each write and
  * its baseline moves by what the write's own entries enter.
  */
-import { ROSTER_ID } from '../../../src/core/roster-record.js';
+import { ROSTER_ID } from 'vaults-core/core/roster-record.js';
 import {
   fromCompanyWire,
   type CompanyRecordKind,
   type SealedCompanyRecord
-} from '../../../src/midnight/sealed-record-wire.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
 import type { CompanyView } from './company-view.js';
 import { manifestFollowing, type ManifestService } from './record-entered-here.js';
 import type { RecordWrite } from './records-source.js';

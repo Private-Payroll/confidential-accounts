@@ -7,59 +7,40 @@ import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/com
 import type { AccountHoldersRead, AccountPaymentFacts, AccountRoleEntry } from 'midnight-identity/profile/records-key';
 import { REQUEST_SCHEMA, type UnlockRequest } from 'midnight-identity/profile/request';
 import { unlockKeyFor } from 'midnight-identity/profile/unlock';
-
-import { anchorHeadsKept } from '../../../../packages/web-shared/src/builder-answers-kept.js';
-import type { GovernanceDoors } from '../../../../packages/web-shared/src/company-change-on-device.js';
+import { SERVED, servedOr } from 'vaults-core/core/company-records-served.js';
+import { type Hex, HEX64, randomBytes, signingPublicKeyOf, toHex, unwrapKey } from 'vaults-core/core/crypto.js';
+import { newProposalId } from 'vaults-core/core/proposal-filing.js';
+import type { SealedAccount, SealedProposal } from 'vaults-core/core/types.js';
+import { type ServiceOpener } from 'vaults-core/midnight/company-service-record.js';
+import type { OwnCopyOpener } from 'vaults-core/midnight/on-chain-seal.js';
+import { payKeyCircuitsHere } from 'vaults-core/midnight/pay-key-commitment.js';
+import type { OwnPayKeyOpener } from 'vaults-core/midnight/pay-key-wraps.js';
+import { anchorHeadsKept } from 'vaults-web-shared/builder-answers-kept.js';
+import type { GovernanceDoors } from 'vaults-web-shared/company-change-on-device.js';
 import {
   companyJudges,
   openAccountWith,
   type OpenedAccount,
   seatsAdmittedWith
-} from '../../../../packages/web-shared/src/company-judges.js';
-import type { CompanyKeyHere } from '../../../../packages/web-shared/src/company-key-here.js';
-import type { ViewHeld } from '../../../../packages/web-shared/src/company-view.js';
-import { withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
-import { type HandOver, serviceNotReached } from '../../../../packages/web-shared/src/hand-over.js';
-import {
-  type AccountKeys,
-  type Keyring,
-  type SavedAccountKeys,
-  withNewSeat
-} from '../../../../packages/web-shared/src/keyring-blob.js';
-import type { ListsView } from '../../../../packages/web-shared/src/people-read-here.js';
-import { signerMaterialOf } from '../../../../packages/web-shared/src/private-state.js';
-import {
-  manifestFollowing,
-  type ManifestService,
-  recordsEnteredFor
-} from '../../../../packages/web-shared/src/record-entered-here.js';
-import type { CompanyRecordAsked, CompanyWrites } from '../../../../packages/web-shared/src/records-source.js';
-import {
-  AccountNotServed,
-  type RosterDoors,
-  RosterNotBelieved
-} from '../../../../packages/web-shared/src/roster-here.js';
-import { firstFiledThrough } from '../../../../packages/web-shared/src/roster-through-the-view.js';
-import type { CompanyRecordsHere } from '../../../../packages/web-shared/src/run-rebuilt-here.js';
-import { treeKeptHere } from '../../../../packages/web-shared/src/tree-kept-in-the-browser.js';
-import { deviceSignerFrom } from '../../../../packages/web-shared/src/vault-page-doors.js';
-import type {
-  AccountCallChainOnTheWire,
-  VaultBuilderClient
-} from '../../../../packages/web-shared/src/vault-worker-client.js';
-import {
-  vaultsReadInTheView,
-  type VaultsReadOnce
-} from '../../../../packages/web-shared/src/vaults-read-in-the-view.js';
-import { SERVED, servedOr } from '../../../../src/core/company-records-served.js';
-import { type Hex, HEX64, randomBytes, signingPublicKeyOf, toHex, unwrapKey } from '../../../../src/core/crypto.js';
-import { newProposalId } from '../../../../src/core/proposal-filing.js';
-import type { SealedAccount, SealedProposal } from '../../../../src/core/types.js';
-import { type ServiceOpener } from '../../../../src/midnight/company-service-record.js';
-import type { OwnCopyOpener } from '../../../../src/midnight/on-chain-seal.js';
-import { payKeyCircuitsHere } from '../../../../src/midnight/pay-key-commitment.js';
-import type { OwnPayKeyOpener } from '../../../../src/midnight/pay-key-wraps.js';
+} from 'vaults-web-shared/company-judges.js';
+import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
+import type { ViewHeld } from 'vaults-web-shared/company-view.js';
+import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
+import { type HandOver, serviceNotReached } from 'vaults-web-shared/hand-over.js';
+import { type AccountKeys, type Keyring, type SavedAccountKeys, withNewSeat } from 'vaults-web-shared/keyring-blob.js';
+import type { ListsView } from 'vaults-web-shared/people-read-here.js';
+import { signerMaterialOf } from 'vaults-web-shared/private-state.js';
+import { manifestFollowing, type ManifestService, recordsEnteredFor } from 'vaults-web-shared/record-entered-here.js';
+import type { CompanyRecordAsked, CompanyWrites } from 'vaults-web-shared/records-source.js';
+import { AccountNotServed, type RosterDoors, RosterNotBelieved } from 'vaults-web-shared/roster-here.js';
+import { firstFiledThrough } from 'vaults-web-shared/roster-through-the-view.js';
+import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
+import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
+import { deviceSignerFrom } from 'vaults-web-shared/vault-page-doors.js';
+import type { AccountCallChainOnTheWire, VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+import { vaultsReadInTheView, type VaultsReadOnce } from 'vaults-web-shared/vaults-read-in-the-view.js';
+
 import type { OwnWalletDoors } from '../chain/sent-straight-to-the-chain.js';
 import { companyAnchorsOnChain, holdersOn, ownChainReadsOf, rolesOn } from '../chain/view-doors.js';
 import { FOUNDING_SEAT } from '../keyring/founding-seat.js';

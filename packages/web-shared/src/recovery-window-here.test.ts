@@ -5,7 +5,7 @@
  * where no version of it was anchored since.
  */
 import { describe, expect, it } from 'vitest';
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import { keepRecoveryWindowHere, type WindowRead } from './recovery-window-here.js';
 import { treeKeptInMemory } from './tree-kept-here.js';
 

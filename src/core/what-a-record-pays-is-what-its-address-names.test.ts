@@ -4,19 +4,20 @@
  * versions, and where a run's payments are worked out. Each list is judged by its own rule, chosen by what the record
  * is and never by a field it happens to carry, and the two lists never share an id.
  */
-import { describe, it, expect } from 'vitest';
 import { identityFromSecret } from 'midnight-identity';
 import { signJoinCode } from 'midnight-identity/profile/join-code';
-import { newSymmetricKey } from './crypto.js';
-import { openPerson, sealPerson, whyNotPayable, whyVendorNotPayable } from './person-record.js';
-import { openVendor, sealVendor, vendorVersionsRefusal, type VendorRecord } from './vendor-record.js';
-import { factsOfThePaid } from './run-legs.js';
-import { payeeKeysRefusal } from './payee-keys.js';
-import { payeeFor } from '../testing/payees.js';
-import { payeeOf } from '../midnight/payee-address.js';
-import { theNetwork } from '../midnight/network.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../testing/assets.js';
-import type { RosterEmployee } from './types.js';
+import { newSymmetricKey } from 'vaults-core/core/crypto.js';
+import { payeeKeysRefusal } from 'vaults-core/core/payee-keys.js';
+import { openPerson, sealPerson, whyNotPayable, whyVendorNotPayable } from 'vaults-core/core/person-record.js';
+import { factsOfThePaid } from 'vaults-core/core/run-legs.js';
+import type { RosterEmployee } from 'vaults-core/core/types.js';
+import { openVendor, sealVendor, type VendorRecord,vendorVersionsRefusal } from 'vaults-core/core/vendor-record.js';
+import { payeeOf } from 'vaults-core/midnight/payee-address.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
+import { describe, expect,it } from 'vitest';
+
+import { theNetwork } from '../network-setting.js';
 
 const NETWORK = theNetwork();
 const LABEL = `co_${'a7'.repeat(32)}`;

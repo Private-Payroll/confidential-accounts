@@ -10,11 +10,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
   DATABASE_WAKE,
+  MIGRATE_APPLIES_THEM,
   pendingMigrations,
   readMigrations,
   refuseWhileMigrationsPending,
-  type SqlQuery,
-  THE_SETUP_APPLIES_THEM
+  type SqlQuery
 } from './migrate.js';
 
 let dir: string;
@@ -44,23 +44,23 @@ describe('the service does not start on a database that is behind its migrations
     expect(said).toContain('0002_second.sql');
     expect(said).toContain('0003_third.sql');
     expect(said).not.toContain('0001_first.sql');
-    expect(said).toContain('Run the database setup first');
+    expect(said).toContain('Run npm run migrate, which applies them');
   });
 
   /*
    * RED WHEN: the refusal ends on anything but what its caller says applies the migrations, or on nothing by default.
    */
-  it('ends on what applies them: the database setup by default, or the sentence its caller gives', async () => {
+  it('ends on what applies them: the migrate command by default, or the sentence its caller gives', async () => {
     const byDefault = await refuseWhileMigrationsPending(databaseRecording(['0001']), dir);
-    expect(byDefault?.split('\n').at(-1)).toBe(`  ${THE_SETUP_APPLIES_THEM}`);
+    expect(byDefault?.split('\n').at(-1)).toBe(`  ${MIGRATE_APPLIES_THEM}`);
     const given = await refuseWhileMigrationsPending(
       databaseRecording(['0001']),
       dir,
       DATABASE_WAKE,
-      'Start RUN-WEB once.'
+      'Start the product once.'
     );
-    expect(given?.split('\n').at(-1)).toBe('  Start RUN-WEB once.');
-    expect(given).not.toContain('database setup');
+    expect(given?.split('\n').at(-1)).toBe('  Start the product once.');
+    expect(given).not.toContain('npm run migrate');
   });
 
   /*
@@ -110,7 +110,7 @@ describe('the service does not start on a database that is behind its migrations
     expect(said).toContain('connection refused');
     expect(said).toContain('start again in a minute');
     expect(said).toContain('DATABASE_URL');
-    expect(said).not.toContain('database setup');
+    expect(said).not.toContain('npm run migrate');
   });
 
   /*
@@ -161,7 +161,7 @@ describe('the service does not start on a database that is behind its migrations
     expect(paused).toEqual([]);
     expect(said).toContain('COULD NOT BE CHECKED');
     expect(said).toContain('permission denied');
-    expect(said).toContain('the database setup');
+    expect(said).toContain('Run npm run migrate, which says');
   });
 
   /*

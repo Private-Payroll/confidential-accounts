@@ -1,5 +1,6 @@
 /** The coins this device keeps for a vault, handed to another signer as a file and taken from one. */
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+
 import { type CoinKept, type CoinsFileCompany, coinsFileRead, coinsFileText } from './vault-coins-kept-here.js';
 import type { RebuildDoors } from './vault-notes-here.js';
 import { NO_VAULT_YET, readHere } from './vault-read-here.js';

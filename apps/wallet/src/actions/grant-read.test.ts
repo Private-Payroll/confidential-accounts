@@ -11,7 +11,7 @@ import { identityFromSecret } from 'midnight-identity/keys/derivation';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 import { signJoinCode, writeJoinCode, type JoinCode, type ReaderParts } from 'midnight-identity/profile/join-code';
 import { readerCodeFingerprint } from 'midnight-identity/profile/fingerprint';
-import { grantEntryOf } from '../../../../src/midnight/grants-record.js';
+import { grantEntryOf } from 'vaults-core/midnight/grants-record.js';
 import type { StepContext, Words } from './definition.js';
 import type { CompanyReach } from './company-reach.js';
 

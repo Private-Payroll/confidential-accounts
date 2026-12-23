@@ -16,11 +16,11 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 import postgres from 'postgres';
+import { HEX64 } from 'vaults-core/core/crypto.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { HEX64 } from '../src/core/crypto.js';
 import { stampedFor, storeStamp } from '../src/db/store-network.js';
-import { portOf } from '../src/testing/port-of.js';
 import { processSeen, serverLeftIn, stopTheServerLeftIn } from './embedded-server.js';
 import { NoLocalDatabase, startTheLocalDatabase, withTheLocalDatabase } from './local-database.js';
 import {
@@ -267,7 +267,7 @@ describe('the local database', () => {
       expect(refused).toContain(`    ${latest?.name}`);
       /* RED WHEN a reader of the local database is sent to the service's setup or its .env. */
       expect(refused.split('\n').at(-1)).toBe(
-        '  Start RUN-WEB once on this network, which applies them, then start again.'
+        '  Run npx tsx --conditions=midnight-accounts-source scripts/serve-with-wallets.ts once on this network, which applies them, then start again.'
       );
       expect(refused).not.toMatch(/database setup|\.env/u);
       expect(existsSync(launcherFileFor(dir)), `${holder} kept the folder`).toBe(false);
@@ -285,11 +285,13 @@ describe('the local database', () => {
     const runWeb = aProcessNaming('/repo/scripts/serve-with-wallets.ts');
     try {
       writeFileSync(launcherFileFor(dir), launcherText(takerOf(reset.pid, 'RESET-DATA', reset.script)));
-      await expect(started(dir, port, 'RUN-WEB')).rejects.toThrow(/^RESET-DATA is already emptying /u);
+      await expect(started(dir, port, 'RUN-WEB')).rejects.toThrow(/^reset-test-store\.ts is already emptying /u);
       expect(await stampOf(first.url)).toBeNull();
       const runWebFile = launcherText(takerOf(runWeb.pid, 'RUN-WEB', runWeb.script));
       writeFileSync(launcherFileFor(dir), runWebFile);
-      await expect(started(dir, port, 'RESET-DATA')).rejects.toThrow(/^RUN-WEB is already serving from /u);
+      await expect(started(dir, port, 'RESET-DATA')).rejects.toThrow(
+        /^serve-with-wallets\.ts is already serving from /u
+      );
       expect(await stampOf(first.url)).toBeNull();
       expect(readFileSync(launcherFileFor(dir), 'utf8')).toBe(runWebFile);
       /* A file naming a live process that runs another script is stale. */
@@ -324,7 +326,7 @@ describe('the local database', () => {
         said.join(' | ')
       ).toHaveLength(1);
       expect(said.find((l) => l !== 'took')).toMatch(
-        /^refused (RUN-WEB is already serving from|CREATE-COMPANY is already founding a company in|another process took) /u
+        /^refused (\S+ is already (?:serving from|founding a company in)|another process took) /u
       );
       const winner = racers[said.indexOf('took')];
       expect(winner, said.join(' | ')).toBeDefined();

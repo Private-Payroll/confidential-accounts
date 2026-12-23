@@ -7,11 +7,11 @@ import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { INVITATION_REFUSAL } from 'vaults-core/core/invitation.js';
+import { bodyString } from 'vaults-core/testing/answer-body.js';
 import { installErrorSink, type SinkPost, type SinkWindow } from 'vaults-web-shared/error-sink.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { INVITATION_REFUSAL } from '../core/invitation.js';
-import { bodyString } from '../testing/answer-body.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 
@@ -27,7 +27,7 @@ useOnlyTheseSettings({
 });
 
 /** The routes run over a simulated ledger handed in before the entry point is imported: these cases are no evidence about a chain. */
-const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('../core/ledger.js');
+const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 handInWiring({
   name: 'simulated',
@@ -74,6 +74,13 @@ const aBrowser = () => {
   return { w, posted };
 };
 
+/** What the page's own call for `path` is handed back: the response itself. */
+const answeredBy = async (w: SinkWindow, path: string): Promise<Response> => {
+  const answer = await w.fetch(`${base}${path}`);
+  if (!(answer instanceof Response)) throw new Error('the page was handed something other than the response');
+  return answer;
+};
+
 /* A macrotask boundary so the clone's already-resolved body read lands. Not a
  * poll: there is no condition being watched for. */
 const settled = () =>
@@ -85,7 +92,7 @@ describe('a refusal, read the way a walk reads one', () => {
   it('ONE EVENT IN BOTH: the log and the sink give the same reason for one refusal', async () => {
     const { w, posted } = aBrowser();
 
-    const response = await w.fetch(`${base}/api/invites/nothing-here/offer`);
+    const response = await answeredBy(w, '/api/invites/nothing-here/offer');
     expect(response.status).toBe(404);
     await settled();
 
@@ -106,7 +113,7 @@ describe('a refusal, read the way a walk reads one', () => {
     expect(written).toContain(`not-found: ${shown}`);
 
     /* A person holding both artefacts holds one event: two refusals of one route from different causes differ here. */
-    expect(kept.endsWith(shown), `sink kept: ${kept}`).toBe(true);
+    expect(kept.slice(-shown.length)).toBe(shown);
     expect(written).toContain(shown);
   });
 
@@ -116,7 +123,7 @@ describe('a refusal, read the way a walk reads one', () => {
     const { w, posted } = aBrowser();
     const secret = 'ab'.repeat(32);
 
-    const response = await w.fetch(`${base}/api/invites/${secret}/offer`);
+    const response = await answeredBy(w, `/api/invites/${secret}/offer`);
     expect(response.status).toBe(404);
     await settled();
 

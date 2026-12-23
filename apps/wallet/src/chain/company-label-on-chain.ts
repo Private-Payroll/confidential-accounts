@@ -24,12 +24,11 @@ import type {
   AccountSeats,
   VaultHolders
 } from 'midnight-identity/profile/records-key';
-
-import type { Ledger } from '../../../../contracts/managed/contract/index.js';
-import type { Ledger as VaultLedger } from '../../../../contracts/managed-vault/contract/index.js';
-import { foundingSealIn } from '../../../../src/midnight/founding-seal.js';
-import { wrapsSealedTo } from '../../../../src/midnight/pay-key-wraps.js';
-import { assertVaultLedgerIsThisBuilds } from '../../../../src/midnight/vault-ledger-shape.js';
+import type { Ledger } from 'vaults-contracts/account';
+import type { Ledger as VaultLedger } from 'vaults-contracts/vault';
+import { foundingSealIn } from 'vaults-core/midnight/founding-seal.js';
+import { wrapsSealedTo } from 'vaults-core/midnight/pay-key-wraps.js';
+import { assertVaultLedgerIsThisBuilds } from 'vaults-core/midnight/vault-ledger-shape.js';
 
 export { holdersInAccountState, seatsInAccountState };
 
@@ -37,7 +36,7 @@ export { holdersInAccountState, seatsInAccountState };
 async function accountDecoder(): Promise<(serialized: Uint8Array) => Ledger> {
   const [runtime, account] = await Promise.all([
     import('@midnight-ntwrk/compact-runtime'),
-    import('../../../../contracts/managed/contract/index.js')
+    import('vaults-contracts/account')
   ]);
   return (serialized) => account.ledger(runtime.ContractState.deserialize(serialized).data);
 }
@@ -54,7 +53,7 @@ const NOT_A_VAULT = "that contract's state is not laid out as a company's vault.
 export async function vaultFieldsIn(serialized: Uint8Array): Promise<VaultLedger> {
   const [runtime, vault] = await Promise.all([
     import('@midnight-ntwrk/compact-runtime'),
-    import('../../../../contracts/managed-vault/contract/index.js')
+    import('vaults-contracts/vault')
   ]);
   const state = runtime.ContractState.deserialize(serialized);
   try {
@@ -373,7 +372,7 @@ export type PolicyBarKeyRead = () => Promise<string>;
 
 /** The account's own `policyBarKey`, run in this wallet from the compiled contract it already loads. */
 export const barKeyOfTheContract: PolicyBarKeyRead = async () => {
-  const account = await import('../../../../contracts/managed/contract/index.js');
+  const account = await import('vaults-contracts/account');
   return hexOf32(account.pureCircuits.policyBarKey());
 };
 
@@ -412,7 +411,7 @@ export async function holdersOnChain(
       founding: founding.seat,
       foundingCommittee: founding.committee
     };
-    const { pureCircuits } = await import('../../../../contracts/managed/contract/index.js');
+    const { pureCircuits } = await import('vaults-contracts/account');
     const before = payments ? await predecessorFieldsOf(fields, read) : null;
     return {
       of: 'read',

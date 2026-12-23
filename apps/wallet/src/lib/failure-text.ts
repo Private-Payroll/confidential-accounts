@@ -31,7 +31,7 @@
  * failure as a blank.** Not as `''`, and not as `[object Object]` either —
  * a blank wearing a disguise is still a blank.
  */
-import { shownAddressesIn } from '../../../../src/core/networks.js';
+import { shownAddressesIn } from 'vaults-core/core/networks.js';
 
 /** How deep the `cause` chain is walked before the text is cut short. */
 const MAX_DEPTH = 8;

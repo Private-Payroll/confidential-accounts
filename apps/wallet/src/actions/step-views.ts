@@ -1,23 +1,22 @@
 // The company as one step of an action reads it, and the gate every send of the step passes first: the company is
 // still as the step read it, moved only by what the step declared, and still adopts each vault a send pays into.
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
-
 import {
   type CompanyView,
   companyViewFor,
   type HeldReader,
   type ViewHeld,
   viewHeldOver
-} from '../../../../packages/web-shared/src/company-view.js';
-import type { ViewDoors } from '../../../../packages/web-shared/src/company-view-doors.js';
+} from 'vaults-web-shared/company-view.js';
+import type { ViewDoors } from 'vaults-web-shared/company-view-doors.js';
 import {
   adopts,
   CompanyChangedMeanwhile,
   type HoldersMove,
   holdersStandingOf,
   VaultNotAdopted
-} from '../../../../packages/web-shared/src/company-view-probe.js';
-import { THE_STEP_SENT } from '../../../../packages/web-shared/src/company-view-written.js';
+} from 'vaults-web-shared/company-view-probe.js';
+import { THE_STEP_SENT } from 'vaults-web-shared/company-view-written.js';
 import {
   type AnsweredCall,
   type RecordSource,
@@ -25,7 +24,8 @@ import {
   type ServiceCall,
   serviceCallOf,
   serviceSource
-} from '../../../../packages/web-shared/src/records-source.js';
+} from 'vaults-web-shared/records-source.js';
+
 import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
 import type { Words } from './definition.js';
 

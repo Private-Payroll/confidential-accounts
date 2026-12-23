@@ -9,21 +9,21 @@
  * `dishonest`, when the header was given whole and fails (the anchoring key's
  * doing). The one to read first is "A HEADER IS CHECKED AGAINST THE ONE BEFORE IT".
  */
-import { tagInATest } from '../testing/record-tree-double.js';
+import { tagInATest } from 'vaults-web-shared/testing/record-tree-double.js';
 import { describe, expect, it } from 'vitest';
-import { newSigningKeypair, type Hex } from '../core/crypto.js';
-import { directoryEntry, entryIdOf, signManifestEntry, type BatchHolders, type ManifestEntry, type ManifestEntryBody } from './record-manifest.js';
+import { newSigningKeypair, type Hex } from 'vaults-core/core/crypto.js';
+import { directoryEntry, entryIdOf, signManifestEntry, type BatchHolders, type ManifestEntry, type ManifestEntryBody } from 'vaults-core/midnight/record-manifest.js';
 import {
   checkedAfter, checkForward, EMPTY_ROOT, GENESIS, kindListRefusal, kindPrefixOf, leafHashOf, nextTreeHeader, provenRefusal, signTreeHeader,
   SparseTree, transitionRefusal, transitionStopSaid, treeBatchOf, treeHeaderShapeRefusal, treeHeaderSigned, treeKeyOf, ZERO,
   headersPageOf, pendingAt, proofsOf, rootFrom, treeHeaderFilingRefusal, TreeKept, type CheckedHead, type KeptTree, type TreeHeader, type TreeLeaf,
   vouchedFreshOf, vouchedRefusal,
-} from './record-tree.js';
+} from 'vaults-core/midnight/record-tree.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { fromHex as bytesOfHex, toHex as hexOfBytes, utf8 } from '../core/crypto.js';
-import { EMPTY_HEAD } from './record-manifest.js';
-import { keptAfter } from '../../packages/web-shared/src/records-as-anchored.js';
-import { checkedHeadsInMemory, type CheckedHeads } from '../../packages/web-shared/src/tree-kept-here.js';
+import { fromHex as bytesOfHex, toHex as hexOfBytes, utf8 } from 'vaults-core/core/crypto.js';
+import { EMPTY_HEAD } from 'vaults-core/midnight/record-manifest.js';
+import { keptAfter } from 'vaults-web-shared/records-as-anchored.js';
+import { checkedHeadsInMemory, type CheckedHeads } from 'vaults-web-shared/tree-kept-here.js';
 
 const COMPANY = 'acct_tree';
 const A = newSigningKeypair();

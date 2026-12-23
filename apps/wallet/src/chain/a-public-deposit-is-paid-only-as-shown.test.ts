@@ -3,9 +3,9 @@
 import * as L from '@midnightntwrk/ledger-v9';
 import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
 import { of } from 'rxjs';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
 import { facadeOf } from './a-facade-for-balancing.test-support.js';
 import type { BalanceDoors, LedgerForBalancing, UnboundTransactionLike } from './balance-for-page.js';
 import {

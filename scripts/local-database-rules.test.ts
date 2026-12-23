@@ -78,7 +78,7 @@ describe('the local database', () => {
       };
       expect(launcherStep(found), holder).toEqual({
         refusal: expect.stringMatching(
-          new RegExp(`^${holder} is already ${HOLDERS[holder].doing} ${dir} \\(process 41\\)`, 'u')
+          new RegExp(`^a-door\\.ts is already ${HOLDERS[holder].doing} ${dir} \\(process 41\\)`, 'u')
         )
       });
       expect(launcherStep({ ...found, seen: { ...found.seen, startedAt: named.startedAt - 1000 } }), holder).not.toBe(

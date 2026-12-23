@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatTokenAmount, PublicAmount, visibilityOf } from 'vaults-ui/format/token-amount';
-import { SEED_ASSETS, StaticAssetRegistry, type Asset } from '../../../../src/core/assets.js';
+import { SEED_ASSETS, StaticAssetRegistry, type Asset } from 'vaults-core/core/assets.js';
 import { vaultPublicMoney } from './vault-public-money.js';
 
 /*

@@ -2,22 +2,14 @@
  * The payload a governance proposal commits to, made by the account's own functions, and the checked values a change
  * travels as between the page and the proving worker; a device without the function refuses by name.
  */
-import { VaultChange } from '../../../contracts/managed/contract/index.js';
-import { fromHex } from '../../../src/core/crypto.js';
-import { HEX64 } from '../../../src/midnight/directory-change-shape.js';
-import { policyOpeningFromWire, type PolicyOpeningOnTheWire } from '../../../src/midnight/spending-policy-record.js';
+import { VaultChange } from 'vaults-contracts/account';
+import { bytesOf, toHex } from 'vaults-core/core/crypto.js';
+import { policyOpeningFromWire, type PolicyOpeningOnTheWire } from 'vaults-core/midnight/spending-policy-record.js';
+
 import type { GovernedCallDeps, RoundChangeOnTheWire } from './governed-call-builder.js';
 
 const DIGITS = /^[0-9]+$/u;
 
-export const hexOf = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-
-export const bytesOf = (name: string, value: string): Uint8Array => {
-  if (typeof value !== 'string' || !HEX64.test(value)) {
-    throw new Error(`the ${name} this proposal was handed is not thirty-two bytes, so nothing was built.`);
-  }
-  return fromHex(value);
-};
 export const digitsOf = (name: string, value: string): bigint => {
   if (typeof value !== 'string' || !DIGITS.test(value)) {
     throw new Error(`the ${name} this proposal was handed is not a whole number, so nothing was built.`);
@@ -155,7 +147,7 @@ export const assetKeyMadeHere = (
   if (typeof deps.accountPure.assetKeyOf !== 'function') {
     throw new Error("this device was not given the account's function for a currency's key, so nothing was built.");
   }
-  return hexOf(deps.accountPure.assetKeyOf(bytesOf('currency', asset), bytesOf("account's asset blinding", blinding)));
+  return toHex(deps.accountPure.assetKeyOf(bytesOf('currency', asset), bytesOf("account's asset blinding", blinding)));
 };
 
 /**
@@ -173,7 +165,7 @@ export const refuseAnAssetBlindingNotOfThePayKey = (
       "this device was not given the account's function for the company's asset blinding, so nothing was built."
     );
   }
-  if (hexOf(deps.accountPure.assetBlindingOf(bytesOf('pay key', payKey))) !== String(held).toLowerCase()) {
+  if (toHex(deps.accountPure.assetBlindingOf(bytesOf('pay key', payKey))) !== String(held).toLowerCase()) {
     throw new Error(
       "the company's state on this device holds an asset blinding its first pay key does not make, so a currency's " +
         "key made with it is not the contract's. Nothing was built. Tell the company's other signers."
@@ -191,7 +183,7 @@ export const policyCommitmentMadeHere = (
       "this device was not given the account's function for a policy's commitment, so nothing was built."
     );
   }
-  return hexOf(deps.accountPure.policyCommitmentOf(policyOpeningFromWire(policy)));
+  return toHex(deps.accountPure.policyCommitmentOf(policyOpeningFromWire(policy)));
 };
 
 /** The payload a governance round commits to, made by the contract's own function from the change named. */

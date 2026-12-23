@@ -3,23 +3,16 @@ import { createConstructorContext, ecMulGenerator, type WitnessContext } from '@
 import type * as CompiledContractModule from '@midnightntwrk/compact-js/effect/CompiledContract';
 import type * as ContractsModule from '@midnightntwrk/midnight-js-contracts';
 import { createVerifierKey } from '@midnightntwrk/midnight-js-types';
-import { beforeAll, vi } from 'vitest';
-
 import {
   Contract as Vault,
   type Ledger as VaultState,
   ledger as vaultLedgerOf,
   pureCircuits as vaultCircuits,
   type Witnesses
-} from '../../contracts/managed-vault/contract/index.js';
-import { toHex } from '../core/crypto.js';
-import type { SignerRef } from '../core/ledger.js';
-import { aSponsorRefusing } from '../testing/a-sponsor-refusing.js';
-import { providersAnswering } from '../testing/account-providers-a-test-hands.js';
-import { payeeFor, unshieldedPayeeFor } from '../testing/payees.js';
-import { served } from '../testing/served-state.js';
-import { UNBOUND_VAULT } from '../testing/the-unbound-vault.js';
-import type { MidnightConfig } from './ledger.js';
+} from 'vaults-contracts/vault';
+import { toHex } from 'vaults-core/core/crypto.js';
+import type { SignerRef } from 'vaults-core/core/ledger.js';
+import type { MidnightConfig } from 'vaults-core/midnight/ledger.js';
 import {
   type CreatingTransaction,
   type NoteEvents,
@@ -27,14 +20,26 @@ import {
   NoteIndexUnreadable,
   type ServedEvent,
   vaultNoteCommitment
-} from './note-index.js';
-import { VAULT_CIRCUITS } from './vault-contract.js';
-import type { DepositAttempt, DepositJournal, PaymentAttempt, PaymentJournal } from './vault-journals.js';
-import { VaultLedger } from './vault-ledger.js';
-import type { NotePool } from './vault-note-pool.js';
-import type { VaultNotes } from './vault-notes.js';
-import type { VaultPayment } from './vault-payment.js';
-import { VaultPoolAdvancedSinceRead, VaultPoolVersionAlreadyFiled } from './vault-pool.js';
+} from 'vaults-core/midnight/note-index.js';
+import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
+import type {
+  DepositAttempt,
+  DepositJournal,
+  PaymentAttempt,
+  PaymentJournal
+} from 'vaults-core/midnight/vault-journals.js';
+import { VaultLedger } from 'vaults-core/midnight/vault-ledger.js';
+import type { NotePool } from 'vaults-core/midnight/vault-note-pool.js';
+import type { VaultNotes } from 'vaults-core/midnight/vault-notes.js';
+import type { VaultPayment } from 'vaults-core/midnight/vault-payment.js';
+import { VaultPoolAdvancedSinceRead, VaultPoolVersionAlreadyFiled } from 'vaults-core/midnight/vault-pool.js';
+import { providersAnswering } from 'vaults-core/testing/account-providers-a-test-hands.js';
+import { payeeFor, unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import { served } from 'vaults-core/testing/served-state.js';
+import { beforeAll, vi } from 'vitest';
+
+import { aSponsorRefusing } from '../testing/a-sponsor-refusing.js';
+import { UNBOUND_VAULT } from '../testing/the-unbound-vault.js';
 
 export const itemAt = <T>(xs: readonly T[], i: number): T => {
   const x = xs[i];
@@ -82,7 +87,7 @@ const shapedLike = (slots: readonly string[]) => ({
 });
 
 /* The vault's generated reader returns the state the harness serves, and fails on one with no notes set as a decode does; the pure circuits stay real. */
-vi.doMock('../../contracts/managed-vault/contract/index.js', () => ({
+vi.doMock('vaults-contracts/vault', () => ({
   ledger: (d: object) => {
     if ('account' in d && !('notes' in d)) throw new Error('the state has no notes set to decode');
     return d;

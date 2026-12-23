@@ -10,7 +10,7 @@ import {
   browserInFlightRecords,
   browserPaymentsInFlight
 } from './in-flight-in-this-browser.js';
-import { newWrappingKeypair } from '../../../src/core/crypto.js';
+import { newWrappingKeypair } from 'vaults-core/core/crypto.js';
 import { openInFlight, sealInFlight, slotFor, type SealedInFlight } from './in-flight-on-this-device.js';
 
 const VAULT = 'AB'.repeat(32) as never;

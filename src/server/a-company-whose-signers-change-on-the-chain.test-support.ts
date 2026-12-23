@@ -7,6 +7,57 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import type express from 'express';
 import { identityFromSecret } from 'midnight-identity';
 import { signRecordsKey } from 'midnight-identity/profile/records-key';
+import type { Proposal } from 'vaults-contracts/account';
+import { openAccount, sealAccount } from 'vaults-core/core/account.js';
+import type { SealedAnswer } from 'vaults-core/core/answer-opened.js';
+import { type AssetId, assetIdHex } from 'vaults-core/core/assets.js';
+import { servedAccountOf, servedProposalsOf } from 'vaults-core/core/company-records-served.js';
+import { fromHex, type Hex, newBlinding, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
+import { NothingWasSent } from 'vaults-core/core/jobs.js';
+import type { LedgerStatus } from 'vaults-core/core/ledger.js';
+import { newProposalId } from 'vaults-core/core/proposal-filing.js';
+import { signedFoundingRoster } from 'vaults-core/core/roster-record.js';
+import { openSealedRun } from 'vaults-core/core/run-legs.js';
+import type { Account, SealedRun } from 'vaults-core/core/types.js';
+import { approverRosterFrom, EVERY_RIGHT } from 'vaults-core/core/vault-approvers.js';
+import { signVaultKeys } from 'vaults-core/core/vault-keys.js';
+import { VAULT as VAULT_STANDING } from 'vaults-core/core/vault-standing.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { asThisRuntimeReadsIt } from 'vaults-core/midnight/contract-state-at.js';
+import { GRANTS_RECORD } from 'vaults-core/midnight/grants-record.js';
+import { cellsOf, SEALING_KEY_BYTES, sealPayKeyTo } from 'vaults-core/midnight/on-chain-seal.js';
+import { openOneOff } from 'vaults-core/midnight/one-off-record.js';
+import { payKeyCircuitsHere, payKeyCommitmentOf } from 'vaults-core/midnight/pay-key-commitment.js';
+import { buildOneOffRun } from 'vaults-core/midnight/payout-tree.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import { payRecordNonceOf } from 'vaults-core/midnight/run-keys.js';
+import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { ChainHolders, CommitteeKey } from 'vaults-core/midnight/seat-directory.js';
+import { policyBarKey } from 'vaults-core/midnight/spending-policy.js';
+import {
+  policyOpeningFromWire,
+  policyOpeningToWire,
+  sealSpendingPolicy
+} from 'vaults-core/midnight/spending-policy-record.js';
+import { startingLedgerFrom } from 'vaults-core/midnight/vault-circuits.js';
+import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
+import {
+  type AccountLedgerForAStart,
+  adoptionRoundOf,
+  digestOfHex,
+  firstSecretRunCarriedOf,
+  readersOnTheChain,
+  secretRunOf,
+  startStandingOf
+} from 'vaults-core/midnight/vault-start.js';
+import { aProposalRecord } from 'vaults-core/testing/a-proposal-record.js';
+import { aSeat } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { callsIn, type Unproven } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { keyFileAround, operationHolding } from 'vaults-core/testing/an-operation-holding.js';
+import { aVaultHolding, registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payKeysReadOff } from 'vaults-core/testing/pay-keys-a-wallet-reads-off-the-chain.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 import { directoryChangeFiledHere } from 'vaults-web-shared/anchored-on-the-way-in.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import { HttpCompanyRecordStore } from 'vaults-web-shared/http-sealed-pool-store.js';
@@ -22,6 +73,24 @@ import { type RosterDoors, rosterHere, seatsAdmittedHere } from 'vaults-web-shar
 import { type CompanyRecordsHere, signedStateHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import type { RemovalDoors } from 'vaults-web-shared/signer-removed-on-device.js';
 import { spendingPolicyHere } from 'vaults-web-shared/spending-policy-read-here.js';
+import { recordsHereServing } from 'vaults-web-shared/testing/a-device-reads-only-what-a-test-serves.js';
+import {
+  anAccountLedger,
+  payKeyEpochsOf
+} from 'vaults-web-shared/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+import { type AnchorDoorsBare, throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
+import { leavesOfTheContract } from 'vaults-web-shared/testing/directory-seats.js';
+import {
+  anchorFunctions,
+  anchorSentInATest,
+  roundsOnATestChain
+} from 'vaults-web-shared/testing/record-tree-double.js';
+import {
+  foundingRecordsOver,
+  storeReachOver,
+  viewOpenedEachTime,
+  viewOver
+} from 'vaults-web-shared/testing/writes-over-a-send.js';
 import {
   attestedIn,
   type DirectoryHere,
@@ -31,64 +100,11 @@ import {
   leaversStatementIn
 } from 'vaults-web-shared/vault-page-doors.js';
 import { LEDGER_PARAMETERS_HEADER } from 'vaults-web-shared/vault-private-deposit.js';
-import { VAULT as VAULT_STANDING } from 'vaults-web-shared/vault-standing.js';
 import { secretRunToWire, standingToWire } from 'vaults-web-shared/vault-worker-start.js';
 import { beforeAll, expect } from 'vitest';
 import { z } from 'zod';
 
-import type { Proposal } from '../../contracts/managed/contract/index.js';
-import { openAccount, sealAccount } from '../core/account.js';
-import type { SealedAnswer } from '../core/answer-opened.js';
-import { type AssetId, assetIdHex } from '../core/assets.js';
-import { servedAccountOf, servedProposalsOf } from '../core/company-records-served.js';
-import { fromHex, type Hex, newBlinding, signingPublicKeyOf, toHex } from '../core/crypto.js';
-import { NothingWasSent } from '../core/jobs.js';
-import type { LedgerStatus } from '../core/ledger.js';
-import { newProposalId } from '../core/proposal-filing.js';
-import { signedFoundingRoster } from '../core/roster-record.js';
-import { openSealedRun } from '../core/run-legs.js';
-import type { Account, SealedRun } from '../core/types.js';
-import { approverRosterFrom, EVERY_RIGHT } from '../core/vault-approvers.js';
-import { signVaultKeys } from '../core/vault-keys.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { asThisRuntimeReadsIt } from '../midnight/contract-state-at.js';
-import { GRANTS_RECORD } from '../midnight/grants-record.js';
-import { cellsOf, SEALING_KEY_BYTES, sealPayKeyTo } from '../midnight/on-chain-seal.js';
-import { openOneOff } from '../midnight/one-off-record.js';
-import { payKeyCircuitsHere, payKeyCommitmentOf } from '../midnight/pay-key-commitment.js';
-import { buildOneOffRun } from '../midnight/payout-tree.js';
-import { companyRecordEntry } from '../midnight/record-manifest.js';
-import type { RecordsAsked } from '../midnight/records-held.js';
-import { payRecordNonceOf } from '../midnight/run-keys.js';
-import { type SealedCompanyRecord, signCompanyFiling } from '../midnight/sealed-record-wire.js';
-import type { ChainHolders, CommitteeKey } from '../midnight/seat-directory.js';
-import { policyBarKey } from '../midnight/spending-policy.js';
-import { policyOpeningFromWire, policyOpeningToWire, sealSpendingPolicy } from '../midnight/spending-policy-record.js';
-import { startingLedgerFrom } from '../midnight/vault-circuits.js';
-import { VAULT_CIRCUITS } from '../midnight/vault-contract.js';
-import {
-  type AccountLedgerForAStart,
-  adoptionRoundOf,
-  digestOfHex,
-  firstSecretRunCarriedOf,
-  readersOnTheChain,
-  secretRunOf,
-  startStandingOf
-} from '../midnight/vault-start.js';
-import { recordsHereServing } from '../testing/a-device-reads-only-what-a-test-serves.js';
-import { aProposalRecord } from '../testing/a-proposal-record.js';
-import { aSeat } from '../testing/a-seat-that-opens-its-own-copy.js';
-import { anAccountLedger, payKeyEpochsOf } from '../testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
-import { keyFileAround, operationHolding } from '../testing/an-operation-holding.js';
-import { type AnchorDoorsBare, throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { aVaultHolding, registryWithTestPrivateForms, TEST_TOKEN } from '../testing/assets.js';
-import { leavesOfTheContract } from '../testing/directory-seats.js';
-import { payKeysReadOff } from '../testing/pay-keys-a-wallet-reads-off-the-chain.js';
-import { anchorFunctions, anchorSentInATest, roundsOnATestChain } from '../testing/record-tree-double.js';
-import { vaultDetails } from '../testing/vault-details.js';
-import { foundingRecordsOver, storeReachOver, viewOpenedEachTime, viewOver } from '../testing/writes-over-a-send.js';
-import { callsIn, type Unproven } from '../wiring/a-transaction-the-ledger-built.test-support.js';
 import {
   ACME_STATE,
   acmeChain,
@@ -129,12 +145,12 @@ seatBoAs('admin');
 
 const { refuseARaiseThatIsNotTheRecordedOne, refuseWhatThisDeviceDidNotOpen, identityOfAChange, spendingPolicyKeysOf } =
   await import('vaults-web-shared/governed-call-builder.js');
-const { pureCircuits } = await import('../../contracts/managed/contract/index.js');
+const { pureCircuits } = await import('vaults-contracts/account');
 const {
   pureCircuits: vaultPure,
   Contract: VaultContract,
   ledger: vaultLedgerOf
-} = await import('../../contracts/managed-vault/contract/index.js');
+} = await import('vaults-contracts/vault');
 
 export {
   acmeChain,

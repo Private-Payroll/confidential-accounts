@@ -1,26 +1,23 @@
 /* A retirement is counted against who held the account when its version was first anchored, never who holds it now;
    a signer leaving between a device's read and its anchor landing makes the account refuse it, and the device anchors again. */
-import { anchorTheRecordsHere, treeHeaderHere } from 'vaults-web-shared/records-anchored-here.js';
-import { recordsHeldHere } from 'vaults-web-shared/records-held-here.js';
-import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
-import { directoryHere } from 'vaults-web-shared/vault-page-doors.js';
-import { beforeAll, describe, expect, it } from 'vitest';
-
-import { type Hex } from '../core/crypto.js';
-import { messageOf } from '../core/what-was-thrown.js';
+import { type Hex } from 'vaults-core/core/crypto.js';
+import { isManifestEntry } from 'vaults-core/core/filings-checked.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
   type BatchHolders,
   directoryEntry,
   entryIdOf,
   type ManifestEntry,
   signManifestEntry
-} from '../midnight/record-manifest.js';
-import { treeBatchOf, type TreeHeader } from '../midnight/record-tree.js';
-import { newestAnchored, type RecordsAsked, type RecordsHeld } from '../midnight/records-held.js';
-import { type DirectoryFiling, type RetireChange } from '../midnight/seat-directory.js';
-import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
-import { type AnchorDoorsBare, throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { bodyField } from '../testing/answer-body.js';
+} from 'vaults-core/midnight/record-manifest.js';
+import { treeBatchOf, type TreeHeader } from 'vaults-core/midnight/record-tree.js';
+import { newestAnchored, type RecordsAsked, type RecordsHeld } from 'vaults-core/midnight/records-held.js';
+import { type DirectoryFiling, type RetireChange } from 'vaults-core/midnight/seat-directory.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { anchorTheRecordsHere, treeHeaderHere } from 'vaults-web-shared/records-anchored-here.js';
+import { recordsHeldHere } from 'vaults-web-shared/records-held-here.js';
+import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
+import { type AnchorDoorsBare, throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import {
   anchoredOver,
   anchorFunctions,
@@ -28,8 +25,12 @@ import {
   headAfter as headAfterAs,
   holdersOf,
   tagInATest
-} from '../testing/record-tree-double.js';
-import { foundingRecordsOver } from '../testing/writes-over-a-send.js';
+} from 'vaults-web-shared/testing/record-tree-double.js';
+import { foundingRecordsOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+import { directoryHere } from 'vaults-web-shared/vault-page-doors.js';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
 import {
   acmeChain,
   acmeDirectory,
@@ -54,7 +55,6 @@ import {
   sendAs,
   writeCompany
 } from './a-company-of-two-seats.test-support.js';
-import { isManifestEntry } from './filings-checked.js';
 
 aCompanyOfTwoSeats();
 

@@ -5,8 +5,9 @@
  * says a deposit that cannot land is on its way. A line that cannot be marked is said in the refusal itself, never
  * passed over. Facts come from this device's own records and the vault's journal.
  */
-import type { Hex } from '../../../src/core/crypto.js';
-import { endDepositNeverHandedOver } from '../../../src/midnight/vault-journal.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { endDepositNeverHandedOver } from 'vaults-core/midnight/vault-journal.js';
+
 import type { KeptOnThisDevice } from './in-flight-on-this-device.js';
 import type { PoolDoors } from './vault-doors.js';
 

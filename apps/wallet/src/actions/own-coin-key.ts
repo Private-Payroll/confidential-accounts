@@ -1,8 +1,8 @@
 import { addressFor } from 'midnight-identity';
 import type { Identity } from 'midnight-identity/keys/derivation';
 import { checkShieldedAddress } from 'midnight-identity/wallet/address-shape';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
 
-import type { NetworkName } from '../../../../src/midnight/network.js';
 import { WALLET_ACCOUNTS } from '../accounts/subwallets.js';
 
 // Whether the address typed carries a coin key this wallet's own private addresses carry: the seat goes to whoever

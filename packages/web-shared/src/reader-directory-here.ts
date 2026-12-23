@@ -1,10 +1,10 @@
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountHoldersRead, RecordsKeyStatement } from 'midnight-identity/profile/records-key';
+import { openRoster, ROSTER_ID } from 'vaults-core/core/roster-record.js';
+import type { Signer } from 'vaults-core/core/types.js';
+import { companyRecordOr } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { CommitteeKey } from 'vaults-core/midnight/seat-directory.js';
 
-import { openRoster, ROSTER_ID } from '../../../src/core/roster-record.js';
-import type { Signer } from '../../../src/core/types.js';
-import { companyRecordOr } from '../../../src/midnight/sealed-record-wire.js';
-import type { CommitteeKey } from '../../../src/midnight/seat-directory.js';
 import type { CompanyView } from './company-view.js';
 import { purposeKeysAt, type PurposeWrapsHeld } from './purpose-wraps.js';
 import { rosterFilerJudged } from './roster-filer-here.js';

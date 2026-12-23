@@ -1,8 +1,9 @@
 /** What this browser last sent to a vault, checked against the chain: the deposits and payments it keeps on their way,
  * settled where they can be, and what the check found, said in words. */
-import type { Hex } from '../../../src/core/crypto.js';
-import type { Note } from '../../../src/midnight/vault-notes.js';
-import { isALostPoolRace, openPool, sealedCoin, SealedNotePool } from '../../../src/midnight/vault-pool.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { Note } from 'vaults-core/midnight/vault-notes.js';
+import { isALostPoolRace, openPool, sealedCoin, SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
+
 import { letGo } from './deposit-line-ended.js';
 import { type VaultChainView } from './vault-doors.js';
 import { type PaymentSettled, type PaymentsInFlight, PaymentStillInFlight } from './vault-payment-in-flight.js';

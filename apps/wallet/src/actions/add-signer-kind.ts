@@ -1,25 +1,22 @@
 /** The add-signer kind of the one approval in the wallet: the proposal read from the company's records with its keys and the person
  * waiting from its inbox, never as the page or service describe them; one seating anybody other than the window shows is refused. */
 import type { ActIntent } from 'midnight-identity/profile/request';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { invitationThresholdRefusal } from 'vaults-core/core/invitation.js';
+import { addSignerByAddressIn } from 'vaults-core/core/proposal-filing.js';
+import { isSignerRole, type SignerRole } from 'vaults-core/core/roles.js';
+import { SeatKeyNotFromTheInvitee } from 'vaults-core/core/seat-invite-proof.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { InvitationOutrun } from 'vaults-web-shared/company-change-carried-here.js';
+import { InvitationNotBound } from 'vaults-web-shared/company-change-on-device.js';
+import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
+import { NothingToApprove } from 'vaults-web-shared/proposal-approved-on-device.js';
+import { NotOpenedOnThisDevice } from 'vaults-web-shared/round-opened-here.js';
+import { approveSeatInvitationOnDevice } from 'vaults-web-shared/seat-invited-on-device.js';
+import { WaitingIdTaken } from 'vaults-web-shared/seat-request-here.js';
+import { approveSeatByLeafOnDevice, seatByLeafToConfirmHere } from 'vaults-web-shared/signer-by-link.js';
 
-import { InvitationOutrun } from '../../../../packages/web-shared/src/company-change-carried-here.js';
-import { InvitationNotBound } from '../../../../packages/web-shared/src/company-change-on-device.js';
-import { withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
-import { NothingToApprove } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
-import { NotOpenedOnThisDevice } from '../../../../packages/web-shared/src/round-opened-here.js';
-import { approveSeatInvitationOnDevice } from '../../../../packages/web-shared/src/seat-invited-on-device.js';
-import { WaitingIdTaken } from '../../../../packages/web-shared/src/seat-request-here.js';
-import {
-  approveSeatByLeafOnDevice,
-  seatByLeafToConfirmHere
-} from '../../../../packages/web-shared/src/signer-by-link.js';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { invitationThresholdRefusal } from '../../../../src/core/invitation.js';
-import { addSignerByAddressIn } from '../../../../src/core/proposal-filing.js';
-import { isSignerRole, type SignerRole } from '../../../../src/core/roles.js';
-import { SeatKeyNotFromTheInvitee } from '../../../../src/core/seat-invite-proof.js';
-import type { SealedProposal } from '../../../../src/core/types.js';
 import { chainTimeOf } from './chain-time.js';
 import { type CompanyReach, governanceDoorsFor } from './company-reach.js';
 import { codeOfError, type ShownLine, type StepContext, StepRefused, type Words } from './definition.js';

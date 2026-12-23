@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { provingRunner, type ProvingCapability, type SendProven } from './proving-runner.js';
 import { preimageOver, sendOver } from './proving-worker-entry.js';
-import { NothingWasSent, saysNothingWasSent, type Job } from '../../../src/core/jobs.js';
+import { NothingWasSent, saysNothingWasSent, type Job } from 'vaults-core/core/jobs.js';
 
 const job = (payload: Record<string, unknown> = {}): Job => ({
   id: 'job_1', accountId: 'acc_1', kind: 'approve', state: 'queued', signerId: 'sgn_1',

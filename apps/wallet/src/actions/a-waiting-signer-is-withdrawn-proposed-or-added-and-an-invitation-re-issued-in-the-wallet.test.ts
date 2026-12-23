@@ -3,27 +3,27 @@ import { readFileSync } from 'node:fs';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { ActIntent } from 'midnight-identity/profile/request';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type * as invitationModule from 'vaults-core/core/invitation.js';
+import type { Inviter } from 'vaults-core/core/invitation.js';
+import { inboxPublicKey, sealToInbox } from 'vaults-core/core/sealed-records.js';
+import type { PendingSigner } from 'vaults-core/core/types.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { believeAll } from 'vaults-web-shared/company-view.test-support.js';
+import type * as invitationByCodeModule from 'vaults-web-shared/invitation-by-code.js';
+import type * as invitationOnDeviceModule from 'vaults-web-shared/invitation-on-device.js';
+import type * as invitationTakenOnDeviceModule from 'vaults-web-shared/invitation-taken-on-device.js';
+import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
+import type * as signerByLinkModule from 'vaults-web-shared/signer-by-link.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { sealedProposalFor } from 'vaults-web-shared/testing/sealed-records.js';
+import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
+import type * as waitingSignerWithdrawnModule from 'vaults-web-shared/waiting-signer-withdrawn.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { believeAll } from '../../../../packages/web-shared/src/company-view.test-support.js';
-import type * as invitationByCodeModule from '../../../../packages/web-shared/src/invitation-by-code.js';
-import type * as invitationOnDeviceModule from '../../../../packages/web-shared/src/invitation-on-device.js';
-import type * as invitationTakenOnDeviceModule from '../../../../packages/web-shared/src/invitation-taken-on-device.js';
-import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
-import type * as signerByLinkModule from '../../../../packages/web-shared/src/signer-by-link.js';
-import type { DirectoryHere } from '../../../../packages/web-shared/src/vault-page-doors.js';
-import type * as waitingSignerWithdrawnModule from '../../../../packages/web-shared/src/waiting-signer-withdrawn.js';
-import type { Hex } from '../../../../src/core/crypto.js';
-import type * as invitationModule from '../../../../src/core/invitation.js';
-import type { Inviter } from '../../../../src/core/invitation.js';
-import { inboxPublicKey, sealToInbox } from '../../../../src/core/sealed-records.js';
-import type { PendingSigner } from '../../../../src/core/types.js';
-import { aSealedAccount } from '../../../../src/testing/a-sealed-account-of-members.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
-import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
-import { sealedProposalFor } from '../../../../src/testing/sealed-records.js';
 import type * as nothingSecretCrossesModule from '../keyring/nothing-secret-crosses.js';
 import {
   aChainServing,
@@ -59,7 +59,7 @@ const t = vi.hoisted(() => ({
   watched: [] as string[],
   offer: null as unknown
 }));
-vi.mock('../../../../packages/web-shared/src/waiting-signer-withdrawn.js', async (real) => ({
+vi.mock('vaults-web-shared/waiting-signer-withdrawn.js', async (real) => ({
   ...(await real<typeof waitingSignerWithdrawnModule>()),
   withdrawalReadsHere: (...a: unknown[]) => {
     t.calls.push('withdrawal-reads');
@@ -70,35 +70,35 @@ vi.mock('../../../../packages/web-shared/src/waiting-signer-withdrawn.js', async
     return t.withdraw!(...a);
   }
 }));
-vi.mock('../../../../packages/web-shared/src/invitation-on-device.js', async (real) => ({
+vi.mock('vaults-web-shared/invitation-on-device.js', async (real) => ({
   ...(await real<typeof invitationOnDeviceModule>()),
   reissueInvitationHere: (...a: unknown[]) => {
     t.calls.push('reissue');
     return t.reissue!(...a);
   }
 }));
-vi.mock('../../../../packages/web-shared/src/invitation-taken-on-device.js', async (real) => ({
+vi.mock('vaults-web-shared/invitation-taken-on-device.js', async (real) => ({
   ...(await real<typeof invitationTakenOnDeviceModule>()),
   takeTheReissueHere: (...a: unknown[]) => {
     t.calls.push('take');
     return t.take!(...a);
   }
 }));
-vi.mock('../../../../packages/web-shared/src/invitation-by-code.js', async (real) => ({
+vi.mock('vaults-web-shared/invitation-by-code.js', async (real) => ({
   ...(await real<typeof invitationByCodeModule>()),
   addSignerFromCodeHere: (...a: unknown[]) => {
     t.calls.push('add-by-code');
     return t.addByCode!(...a);
   }
 }));
-vi.mock('../../../../packages/web-shared/src/signer-by-link.js', async (real) => ({
+vi.mock('vaults-web-shared/signer-by-link.js', async (real) => ({
   ...(await real<typeof signerByLinkModule>()),
   seatSignerOnDevice: (...a: unknown[]) => {
     t.calls.push('raise');
     return t.raise!(...a);
   }
 }));
-vi.mock('../../../../src/core/invitation.js', async (real) => ({
+vi.mock('vaults-core/core/invitation.js', async (real) => ({
   ...(await real<typeof invitationModule>()),
   openOffer: () => t.offer
 }));
@@ -152,12 +152,11 @@ const { reissueInvitationAction, REISSUE_STATE } = await import('./reissue-invit
 const { takeReissueAction, TAKE_REISSUE_STATE } = await import('./take-reissue.js');
 const { addSignerByCodeAction, ADD_BY_CODE_STATE } = await import('./add-signer-by-code.js');
 const { raiseWaitingSignerAction } = await import('./raise-waiting-signer.js');
-const { SeatMayNotInvite, InvitationRefused } =
-  await import('../../../../packages/web-shared/src/invitation-on-device.js');
-const { CodeNotTaken } = await import('../../../../packages/web-shared/src/invitation-by-code.js');
-const { InvitationNotBound } = await import('../../../../packages/web-shared/src/company-change-on-device.js');
-const { kindKeyOf } = await import('../../../../src/midnight/records-held.js');
-const { invitationIdOf } = await import('../../../../src/core/invitation.js');
+const { SeatMayNotInvite, InvitationRefused } = await import('vaults-web-shared/invitation-on-device.js');
+const { CodeNotTaken } = await import('vaults-web-shared/invitation-by-code.js');
+const { InvitationNotBound } = await import('vaults-web-shared/company-change-on-device.js');
+const { kindKeyOf } = await import('vaults-core/midnight/records-held.js');
+const { invitationIdOf } = await import('vaults-core/core/invitation.js');
 
 const secret = newSecret();
 const identity = identityFromSecret(secret);

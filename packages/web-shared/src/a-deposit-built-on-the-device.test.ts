@@ -11,28 +11,28 @@ import * as Shielded from '@midnightntwrk/wallet-sdk-shielded/v2';
 import { Either } from 'effect';
 import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
 import { seatBarOf } from 'midnight-identity/profile/records-key';
-import { beforeAll, describe, expect, it } from 'vitest';
-
-import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
-import { keysOnDisk, provingKeysHere } from '../../../contracts/test/keys-on-disk.js';
-import { StaticAssetRegistry } from '../../../src/core/assets.js';
-import { type Hex, toHex } from '../../../src/core/crypto.js';
-import { openNonceSecrets, recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import { accountModuleFor } from '../../../src/midnight/contract-modules.js';
-import { transactionSettingsFor } from '../../../src/midnight/providers.js';
-import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { MemorySealedPoolStore } from '../../../src/midnight/vault-pool.js';
-import { aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
+import { keysOnDisk, provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import * as vaultModule from 'vaults-contracts/vault';
+import { StaticAssetRegistry } from 'vaults-core/core/assets.js';
+import { type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { openNonceSecrets, recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { contractCallsOf } from 'vaults-core/midnight/contract-call-built.js';
+import { accountModuleFor } from 'vaults-core/midnight/contract-modules.js';
+import { transactionSettingsFor } from 'vaults-core/midnight/providers.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
+import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import {
   anAccountCountingNoRemovals,
   aVaultTakingDepositsUnder
-} from '../../../src/testing/a-vault-that-takes-a-deposit.js';
-import { aWorkerOnThePageThread } from '../../../src/testing/a-worker-answering-on-the-page-thread.js';
-import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+} from 'vaults-core/testing/a-vault-that-takes-a-deposit.js';
+import { beforeAll, describe, expect, it } from 'vitest';
+
 import { refusalForDeposit } from '../../../src/wiring/deposit-submission.js';
-import { contractCallsOf } from './contract-call-built.js';
 import { depositFromSource, privateTokenFromTheWallet } from './deposit-source.js';
 import { inFlightInMemory, type InFlightRecords, sealedOnThisDevice } from './in-flight-on-this-device.js';
+import { aWorkerOnThePageThread } from './testing/a-worker-answering-on-the-page-thread.js';
+import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { buildVaultDeploy, readTransaction, type TransactionRead, type VaultBuilderDeps } from './vault-builder.js';
 import { type VaultChainView } from './vault-doors.js';
 import { openCompanyVaultPool } from './vault-pool-opened.js';
@@ -250,9 +250,9 @@ describe.skipIf(!KEYS_ON_DISK)(
           });
           return {
             ...real,
-            buildCall: (zkc: unknown, asked: Parameters<typeof real.buildCall>[1], enc: unknown) => {
-              builtWith.push(asked.read.parameters);
-              return real.buildCall(zkc, asked, enc);
+            buildCall: (...call: Parameters<typeof real.buildCall>) => {
+              builtWith.push(call[1].read.parameters);
+              return real.buildCall(...call);
             }
           };
         })(),

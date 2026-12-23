@@ -1,9 +1,9 @@
 /** Where a deposit's money comes from (its source), kept apart from the vault's private or public deposit step it ends in. */
 import type { AccountAddress, CompanyLabel, VaultAddress } from 'midnight-identity/profile/company-label';
+import { type AssetId, type AssetRegistry, assets, ledgerFormOf, ledgerTokenOf } from 'vaults-core/core/assets.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { DepositMoney } from 'vaults-core/midnight/deposits-on-the-chain.js';
 
-import { type AssetId, type AssetRegistry, assets, ledgerFormOf, ledgerTokenOf } from '../../../src/core/assets.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import type { DepositMoney } from '../../../src/midnight/deposits-on-the-chain.js';
 import { type DepositDoors, depositIntoCompanyVault } from './vault-private-deposit.js';
 import { depositPubliclyIntoCompanyVault, type PublicDepositMoney } from './vault-public-deposit.js';
 

@@ -1,15 +1,14 @@
 /** The company's service in memory: each read of many the view sends is answered from a test's reads of one record. */
-import type { ServiceCall } from 'vaults-web-shared/records-source.js';
-import { z } from 'zod';
-
-import { accountPath, readPaths } from '../../../../src/midnight/account-paths.js';
-import { manifestPaths } from '../../../../src/midnight/record-manifest.js';
+import { accountPath, readPaths } from 'vaults-core/midnight/account-paths.js';
+import { manifestPaths } from 'vaults-core/midnight/record-manifest.js';
 import {
   assertCompanyRecordKind,
   assertWireRecord,
   companyWirePaths,
   wirePaths
-} from '../../../../src/midnight/sealed-record-wire.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import type { ServiceCall } from 'vaults-web-shared/records-source.js';
+import { z } from 'zod';
 
 type Answer = (path: string, init?: RequestInit) => Promise<unknown>;
 

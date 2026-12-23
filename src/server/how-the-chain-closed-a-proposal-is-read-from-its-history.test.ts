@@ -4,12 +4,11 @@
  */
 import { ContractState } from '@midnight-ntwrk/compact-runtime';
 import * as Ledger from '@midnightntwrk/ledger-v9';
+import { ledger as accountLedger, pureCircuits } from 'vaults-contracts/account';
 import { describe, expect, it, vi } from 'vitest';
 
-import { ledger as accountLedger, pureCircuits } from '../../contracts/managed/contract/index.js';
-
 const chain = vi.hoisted(() => ({ shows: undefined as unknown, asked: [] as string[] }));
-vi.mock('../../packages/web-shared/src/account-rounds-read.js', () => ({
+vi.mock('vaults-core/midnight/account-rounds-read.js', () => ({
   roundsOnChainIn: (_d: unknown, _steps: unknown, ids: readonly string[]) => {
     chain.asked.push(...ids);
     return new Map(chain.shows === undefined ? [] : [[ids[0]!.toLowerCase(), chain.shows]]);

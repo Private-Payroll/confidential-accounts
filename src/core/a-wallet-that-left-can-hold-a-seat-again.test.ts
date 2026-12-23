@@ -7,15 +7,15 @@
  * and the directory then holds the new seat's entry. Every entry here is
  * signed by a real wallet.
  */
-import { describe, expect, it } from 'vitest';
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
-import { signDirectoryEntry } from 'midnight-identity/profile/records-key';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { newSigningKeypair, type Hex } from './crypto.js';
-import { believedSigners, retiredSeatStillNamed, rosterEntryRefusal, seatsNotBelieved, seatsStaying, type RosterWitnesses } from './roster-record.js';
-import type { Signer } from './types.js';
-import { seatOpenedFor } from '../testing/directory-seats.js';
+import { signDirectoryEntry } from 'midnight-identity/profile/records-key';
+import { type Hex,newSigningKeypair } from 'vaults-core/core/crypto.js';
+import { believedSigners, retiredSeatStillNamed, rosterEntryRefusal, type RosterWitnesses,seatsNotBelieved, seatsStaying } from 'vaults-core/core/roster-record.js';
+import type { Signer } from 'vaults-core/core/types.js';
+import { seatOpenedFor } from 'vaults-web-shared/testing/directory-seats.js';
+import { describe, expect, it } from 'vitest';
 
 const CO = 'acc_left';
 const LABEL = `co_${'c2'.repeat(32)}` as CompanyLabel;

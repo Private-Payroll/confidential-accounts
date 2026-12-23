@@ -10,11 +10,11 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { buildOneOffRun, payoutLeafOf, rootOfLeaves, rootOfPayments } from './payout-tree.js';
-import { oneOffSecretsOf } from './run-keys.js';
-import { payeeFor } from '../testing/payees.js';
-import { vaultDetails } from '../testing/vault-details.js';
-import { TEST_TOKEN } from '../testing/assets.js';
+import { buildOneOffRun, payoutLeafOf, rootOfLeaves, rootOfPayments } from 'vaults-core/midnight/payout-tree.js';
+import { oneOffSecretsOf } from 'vaults-core/midnight/run-keys.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
 
 const leaf = (n: number): string => n.toString(16).padStart(2, '0').repeat(32);
 const GBP = '474250'.padEnd(64, '0');

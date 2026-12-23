@@ -6,10 +6,10 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type { AccountOpening, Ledger } from 'vaults-core/core/ledger.js';
 import { describe, expect, it } from 'vitest';
 
-import type { AccountOpening, Ledger } from '../core/ledger.js';
-import { theNetwork } from '../midnight/network.js';
+import { theNetwork } from '../network-setting.js';
 import { ContractBook } from './account-contract.js';
 import { type Deployment, deploymentRecordPath, storeDir } from './deployment.js';
 import {

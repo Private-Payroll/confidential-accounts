@@ -7,24 +7,24 @@ vi.mock('midnight-identity/network', async (original) =>
 );
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { addressFingerprint } from 'midnight-identity/profile/fingerprint';
+import { assets, NO_ASSET, privateForm, symbolOf } from 'vaults-core/core/assets.js';
+import { NIGHT } from 'vaults-core/core/assets.js';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { SimulatedCommitments, SimulatedLedger } from 'vaults-core/core/ledger.js';
+import { entryKindOf, payrollPayee, privacyOf, transferFacts, transferOf } from 'vaults-core/core/movement.js';
+import { assembledRun } from 'vaults-core/core/run-drawing.js';
+import { sealedRunOf } from 'vaults-core/core/run-legs.js';
+import { recipientOf } from 'vaults-core/midnight/payee-address.js';
+import type { PaymentFacts } from 'vaults-core/midnight/payout-tree.js';
+import { buildRun } from 'vaults-core/midnight/payout-tree.js';
+import type { RunIdentity } from 'vaults-core/midnight/run-keys.js';
+import { payeeFor, unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import { payFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 
-import { recipientOf } from '../midnight/payee-address.js';
-import type { PaymentFacts } from '../midnight/payout-tree.js';
-import { buildRun } from '../midnight/payout-tree.js';
-import type { RunIdentity } from '../midnight/run-keys.js';
 import { freshStore } from '../testing/fresh-store.js';
-import { payeeFor, unshieldedPayeeFor } from '../testing/payees.js';
-import { payFor } from '../testing/payees.js';
-import { vaultDetails } from '../testing/vault-details.js';
-import { AccountService } from './account.js';
-import { assets, NO_ASSET, privateForm, symbolOf } from './assets.js';
-import { NIGHT } from './assets.js';
-import { fromHex, toHex } from './crypto.js';
-import { SimulatedCommitments, SimulatedLedger } from './ledger.js';
-import { entryKindOf, payrollPayee, privacyOf, transferFacts, transferOf } from './movement.js';
+import { AccountService } from './account-service.js';
 import { PayrollService } from './payroll.js';
-import { assembledRun } from './run-drawing.js';
-import { sealedRunOf } from './run-legs.js';
 
 const NETWORK = 'undeployed' as const;
 

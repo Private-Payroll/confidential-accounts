@@ -1,6 +1,7 @@
 /** The two signers, the clock, the places of a batch and the approved run every batch test of the vault and the account shares. */
-import { fromHex, type Hex, toHex } from '../../src/core/crypto.js';
-import { sumTreeOfLeaves } from '../../src/midnight/payout-tree.js';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { sumTreeOfLeaves } from 'vaults-core/midnight/payout-tree.js';
+
 import { pureCircuits as P } from '../managed/contract/index.js';
 import { pureCircuits as V } from '../managed-vault/contract/index.js';
 import { type AccountSimulator, type Change, change, privateStateFor } from './simulator.js';

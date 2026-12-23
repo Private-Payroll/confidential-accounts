@@ -1,8 +1,8 @@
 /** A company's account served as something that is not an account stops the wallet's read; it is not read as no roster. */
+import { AccountNotServed, RosterNotBelieved } from 'vaults-web-shared/roster-here.js';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { AccountNotServed, RosterNotBelieved } from '../../../../packages/web-shared/src/roster-here.js';
 import { rosterOrNone } from './company-reach.js';
 
 const NOT_AN_ACCOUNT = new AccountNotServed({ cause: new z.ZodError([]) });

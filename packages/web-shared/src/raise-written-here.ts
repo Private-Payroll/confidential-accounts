@@ -1,21 +1,22 @@
 /** What a raise from this device writes down, proves and files: its proposal and run signed by this seat, entered and anchored. */
-import { type AssetId, assetIdBytes, sumChangeAmount } from '../../../src/core/assets.js';
-import { type KeysHeld, sealingWith } from '../../../src/core/company-key.js';
-import { type Hex, randomBytes } from '../../../src/core/crypto.js';
-import { DEVICE_RAISE_VERSION, type PaymentChecked, paymentsOnTheWire } from '../../../src/core/device-raise.js';
+import { type AssetId, assetIdBytes, sumChangeAmount } from 'vaults-core/core/assets.js';
+import { type KeysHeld, sealingWith } from 'vaults-core/core/company-key.js';
+import { type Hex, randomBytes } from 'vaults-core/core/crypto.js';
+import { DEVICE_RAISE_VERSION, type PaymentChecked, paymentsOnTheWire } from 'vaults-core/core/device-raise.js';
 import {
   batchDigestOf,
   paysCommitmentOf,
   raiseByOf,
   sealPayrollProposal,
   signProposalFiling
-} from '../../../src/core/proposal-filing.js';
-import { signRunFiling } from '../../../src/core/run-filing.js';
-import { formOfLeg, sealedRunOf } from '../../../src/core/run-legs.js';
-import type { Employee, PayrollRun, RunLeg, ShieldedEntry } from '../../../src/core/types.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { proposalEntry } from '../../../src/midnight/record-manifest.js';
-import { vouchedFreshOf } from '../../../src/midnight/record-tree.js';
+} from 'vaults-core/core/proposal-filing.js';
+import { signRunFiling } from 'vaults-core/core/run-filing.js';
+import { formOfLeg, sealedRunOf } from 'vaults-core/core/run-legs.js';
+import type { Employee, PayrollRun, RunLeg, ShieldedEntry } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
+import { vouchedFreshOf } from 'vaults-core/midnight/record-tree.js';
+
 import type { OpenedRound, RaiseRunOrder } from './governed-call-builder.js';
 import { builtOnTheChainNow, type RoundOnThePage, theRoundAsked } from './governed-call-on-device.js';
 import { handedOver } from './hand-over.js';

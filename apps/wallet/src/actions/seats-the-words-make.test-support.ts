@@ -7,8 +7,8 @@
  */
 import type { Identity } from 'midnight-identity';
 import type { SeatKeys } from 'midnight-identity/profile/seat-keys';
-import { sealKeyring, withPin, type Keyring, type PinFrom } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { toHex } from '../../../../src/core/crypto.js';
+import { sealKeyring, withPin, type Keyring, type PinFrom } from 'vaults-web-shared/keyring-blob.js';
+import { toHex } from 'vaults-core/core/crypto.js';
 import { keyringSealKeyFor } from '../keyring/seal-key.js';
 
 /** Each seat named, by the wallet's own committee key for the company and the seat's number. */

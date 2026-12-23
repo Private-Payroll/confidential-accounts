@@ -1,5 +1,5 @@
 /** A transaction handed back to be submitted elsewhere: how long it may take to land, and how its fee booking is settled. */
-import type { FeeSponsor } from '../midnight/ledger.js';
+import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
 
 /** How long a handed-back transaction's booking waits, after its deadline, before the chain is asked again. */
 const ASK_THE_CHAIN_AGAIN_MS = 30_000;

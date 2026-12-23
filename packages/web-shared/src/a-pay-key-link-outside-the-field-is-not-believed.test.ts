@@ -1,13 +1,13 @@
 /** A change whose link to the pay key it replaces is not a field element is not believed, and no device throws on it. */
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { newNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import type * as Shape from 'vaults-core/midnight/directory-change-shape.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { Hex } from '../../../src/core/crypto.js';
-import { newNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
-import type * as Shape from '../../../src/midnight/directory-change-shape.js';
 import { ADA, aRotation, aWorld, BO, CY, DEE, deviceOn } from './company-key-here.test-support.js';
 
 /* The shape gate as a directory filed before it checked the field: any 64 hex characters pass as the link. */
-vi.mock('../../../src/midnight/directory-change-shape.js', async (real) => {
+vi.mock('vaults-core/midnight/directory-change-shape.js', async (real) => {
   const actual = await real<typeof Shape>();
   return {
     ...actual,

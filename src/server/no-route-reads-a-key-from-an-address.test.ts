@@ -3,6 +3,8 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { codeOf } from '../testing/network-readers.js';
+
 /*
  * No route reads a viewing key from an address: addresses reach logs, proxies, history and the refusal report. Every place
  * a route reads its address is named below; a new one is red until named, and none may read `viewingKey`.
@@ -28,7 +30,7 @@ const addressReads = (file: string, text: string): string[] => {
 };
 
 describe('no route reads a viewing key from an address', () => {
-  const reads = routeFiles.flatMap((f) => addressReads(f, readFileSync(join(SERVER, f), 'utf8')));
+  const reads = routeFiles.flatMap((f) => addressReads(f, codeOf(readFileSync(join(SERVER, f), 'utf8'))));
 
   /* RED WHEN: any route reads `viewingKey` from its query string, under any spelling this sees - the people or state read put back, or a new one. */
   it('reads no viewingKey from any query string', () => {
@@ -54,8 +56,6 @@ describe('no route reads a viewing key from an address', () => {
       'record-manifest-route.ts: limit',
       /* `GET .../tree/pending?root=…`: a root of the company's records, which every member already reads. */
       'record-manifest-route.ts: root',
-      /* The refusal report saying, in its own words, that it writes the address down redacted. */
-      'refusal-log.ts: req.originalUrl',
       /* What a route threw: the database failure, then the refusal, each written down redacted. */
       'what-a-route-threw.ts: reported req.originalUrl',
       'what-a-route-threw.ts: reported req.originalUrl'
@@ -68,6 +68,8 @@ describe('no route reads a viewing key from an address', () => {
     expect(routeFiles).toContain('people-route.ts');
     expect(addressReads('x.ts', "const k = String(req.query.viewingKey ?? '');")).toEqual(['x.ts: viewingKey']);
     expect(addressReads('x.ts', "const k = req.query['viewingKey'];")).toEqual(['x.ts: viewingKey']);
+    /* RED WHEN: a comment that only names an address is counted as a route reading one. */
+    expect(addressReads('x.ts', codeOf('/* handed req.originalUrl */ // req.query.viewingKey\n'))).toEqual([]);
     expect(addressReads('x.ts', 'const { viewingKey } = req.query;')).toEqual(['x.ts: req.query']);
     expect(addressReads('x.ts', 'new URL(req.url, base).searchParams')).toEqual([
       'x.ts: req.url',

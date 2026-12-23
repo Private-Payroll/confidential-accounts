@@ -7,15 +7,12 @@
  */
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { readVaultAddress } from 'midnight-identity/profile/company-label';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { nothingWasSentBy } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
-import { ApprovalNotOwed } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
-import {
-  browserDepositsInFlight,
-  browserPaymentsInFlight
-} from '../../../../packages/web-shared/src/in-flight-in-this-browser.js';
-import type { InFlightOpener } from '../../../../packages/web-shared/src/in-flight-on-this-device.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { nothingWasSentBy } from 'vaults-web-shared/governed-call-on-device.js';
+import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
+import { ApprovalNotOwed } from 'vaults-web-shared/proposal-approved-on-device.js';
+import { browserDepositsInFlight, browserPaymentsInFlight } from 'vaults-web-shared/in-flight-in-this-browser.js';
+import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
 import {
   approveRetireHere,
   carryRetireHere,
@@ -26,9 +23,9 @@ import {
   type RetireDoors,
   type RetireGivesUp,
   type RetireNamed
-} from '../../../../packages/web-shared/src/vault-retire-round.js';
-import { VaultStartOwed } from '../../../../packages/web-shared/src/vault-start-stops.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
+} from 'vaults-web-shared/vault-retire-round.js';
+import { VaultStartOwed } from 'vaults-web-shared/vault-start-stops.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import { companyReachFor, keptReach, type CompanyReach } from './company-reach.js';
 import { retired } from './holders-moved-here.js';
 import { handOverMarked, type Handed } from './hand-over-in-the-wallet.js';

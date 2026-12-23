@@ -3,9 +3,10 @@
  * reached; each scan is also run over a made-up file that does, so a search that matches nothing cannot pass.
  */
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { productRoots } from 'vaults-core/testing/product-files.js';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -22,23 +23,13 @@ import {
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
 /** The record states where a network is reached. */
-const THE_RECORD = join('src', 'core', 'networks.json');
+const THE_RECORD = join('packages', 'core', 'src', 'core', 'networks.json');
 
 /** This file carries the shapes it hunts in its own controls, so it is not part of what the scans read. */
 const THIS_FILE = join('src', 'core', 'nothing-else-reads-the-network.test.ts');
 
-/** Every directory that ships code; a scan's reach is part of its claim, and the first test measures it. */
-const SHIPPED_DIRS = [
-  '.',
-  'src',
-  'scripts',
-  'contracts/src',
-  'packages/identity/src',
-  'packages/web-shared/src',
-  'apps',
-  'db',
-  '.github'
-];
+/** Every folder that ships code, the applications whole, and the repository's own configuration and workflows. */
+const SHIPPED_DIRS = ['.', ...productRoots(ROOT), 'apps', '.github'];
 
 const THE_REPOSITORY: Sources = new Map([...sourcesIn(ROOT, SHIPPED_DIRS)].filter(([f]) => f !== THIS_FILE));
 
@@ -54,10 +45,10 @@ describe('one reader of the environment, and the scan that notices a second', ()
     // RED WHEN: the walk lands anywhere but this repository's root, or a shipped top-level folder is renamed.
     const rootEntries = readdirSync(ROOT);
     for (const shipped of ['package.json', 'src', 'scripts', 'contracts']) expect(rootEntries).toContain(shipped);
-    // RED WHEN: the walk stops reaching the root configuration, the databases, the apps or the workflow files.
+    // RED WHEN: the walk stops reaching the root configuration, the apps' own or the workflow files.
     const reached = [...THE_REPOSITORY.keys()];
     expect(reached).toContain('vitest.config.ts');
-    expect(reached.some((f) => f.startsWith(`db${sep}`) || f.startsWith(`apps${sep}`))).toBe(true);
+    expect(reached).toContain('apps/web/vite.config.ts');
     expect(reached.some((f) => f.endsWith('.yml') || f.endsWith('.yaml'))).toBe(true);
   });
 
@@ -66,22 +57,25 @@ describe('one reader of the environment, and the scan that notices a second', ()
     expect(readsTheEnvironment(THE_REPOSITORY)).toEqual([]);
   });
 
-  it('finds a read of the environment in each of its four spellings', () => {
+  it('finds a read of the environment, or of the settings parsed from it, in each spelling', () => {
     // RED WHEN: the scan misses a spelling, so a reader written another way walks past it.
     const sample = sourcesOf([
       ['a/door.ts', "const N = process.env.MIDNIGHT_NETWORK_ID ?? 'stagenet';"],
       ['a/page.ts', 'const N = import.meta.env.MIDNIGHT_NETWORK_ID;'],
       ['a/index.ts', "const N = process.env['MIDNIGHT_NETWORK_ID'];"],
       ['a/wiring.ts', 'const N = env.MIDNIGHT_NETWORK_ID;'],
+      ['a/parsed.ts', 'const N = settings.MIDNIGHT_NETWORK_ID;'],
+      ['a/parsing.ts', 'const N = settingsFrom().MIDNIGHT_NETWORK_ID;'],
+      ['a/taken.ts', 'const { MIDNIGHT_NETWORK_ID } = settings;'],
       ['a/innocent.ts', 'const N = theNetwork();']
     ]);
-    expect(readsTheEnvironment(sample)).toEqual(['a/door.ts', 'a/index.ts', 'a/page.ts', 'a/wiring.ts']);
+    expect(readsTheEnvironment(sample)).toEqual([...sample.keys()].filter((f) => f !== 'a/innocent.ts').sort());
   });
 
   it('the resolver really does read it, so the first claim is about something', () => {
     // RED WHEN: the resolver stops reading the variable, and the scan passes because nothing does.
     const resolver = THE_REPOSITORY.get(THE_ONE_READER)!;
-    expect(resolver).toMatch(/process\s*\.\s*env/);
+    expect(resolver).toMatch(/settingsFrom\(\)/);
     expect(resolver).toContain('MIDNIGHT_NETWORK_ID');
   });
 

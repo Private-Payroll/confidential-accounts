@@ -3,22 +3,22 @@ import type { DisclosureResponse } from 'midnight-identity/profile/disclosure';
 import { addressOfVerifyingKey, verify as verifySigned } from 'midnight-identity/profile/disclosure';
 import { usableOrigin } from 'midnight-identity/profile/origin';
 import { nanoid } from 'nanoid';
+import { type Hex, randomBytes, toHex } from 'vaults-core/core/crypto.js';
+import { walletKeyOf } from 'vaults-core/core/stored-keys.js';
+import type { User } from 'vaults-core/core/types.js';
+import { type NetworkName, NETWORKS } from 'vaults-core/midnight/network.js';
 
 import { RowTaken } from '../db/company-store/row-taken.js';
 import type { PostgresStore } from '../db/postgres-store.js';
 import type { PersonOfWalletKey } from '../db/scopes.js';
-import { type NetworkName, NETWORKS } from '../midnight/network.js';
 import type { ChallengeStore } from './challenges.js';
-import { type Hex, randomBytes, toHex } from './crypto.js';
 import { type RequestContext, type SessionToken, TooManyAttempts } from './identity.js';
 import type { RateLimiter } from './rate-limit.js';
 import type { SessionStore } from './sessions.js';
-import { walletKeyOf } from './stored-keys.js';
-import type { User } from './types.js';
 
 /* Re-exported for the server; the browser imports the ask from its own file, which pulls in no signature code. */
-export type { SignInAsk } from './wallet-sign-in-ask.js';
-export { SIGN_IN_KIND, signInAsk } from './wallet-sign-in-ask.js';
+export type { SignInAsk } from 'vaults-core/core/wallet-sign-in-ask.js';
+export { SIGN_IN_KIND, signInAsk } from 'vaults-core/core/wallet-sign-in-ask.js';
 
 /** Every way a sign-in is refused: the wallet's own verdict codes passed through unchanged, then this side's. */
 export type SignInFailure =

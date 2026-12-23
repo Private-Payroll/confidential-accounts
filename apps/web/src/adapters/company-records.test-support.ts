@@ -1,5 +1,14 @@
 import { identityFromSecret } from 'midnight-identity';
 import { signJoinCode } from 'midnight-identity/profile/join-code';
+import { SEED_ASSETS } from 'vaults-core/core/assets.js';
+import { servedAccountOf } from 'vaults-core/core/company-records-served.js';
+import { bigintJsonReplacer, type Hex, newSigningKeypair, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { sealPerson } from 'vaults-core/core/person-record.js';
+import type * as ProposalFiling from 'vaults-core/core/proposal-filing.js';
+import { sealRecord } from 'vaults-core/core/sealed-records.js';
+import type { RosterEmployee } from 'vaults-core/core/types.js';
+import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import type * as TokenAmount from 'vaults-ui/format/token-amount';
 import type * as AnchoredOnTheWayIn from 'vaults-web-shared/anchored-on-the-way-in.js';
 import type * as CompanyCreation from 'vaults-web-shared/company-creation.js';
@@ -15,15 +24,6 @@ import type * as VaultPageDoors from 'vaults-web-shared/vault-page-doors.js';
 import type * as WalletAsks from 'vaults-web-shared/wallet-asks.js';
 import { vi } from 'vitest';
 
-import { SEED_ASSETS } from '../../../../src/core/assets.js';
-import { servedAccountOf } from '../../../../src/core/company-records-served.js';
-import { bigintJsonReplacer, type Hex, newSigningKeypair, signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import { sealPerson } from '../../../../src/core/person-record.js';
-import type * as ProposalFiling from '../../../../src/core/proposal-filing.js';
-import { sealRecord } from '../../../../src/core/sealed-records.js';
-import type { RosterEmployee } from '../../../../src/core/types.js';
-import { signCompanyFiling, toCompanyWire } from '../../../../src/midnight/sealed-record-wire.js';
-import { companyLabelFrom } from '../../../../src/testing/branded-ids.js';
 import type * as FilingJudge from './filing-judge.js';
 
 /* The stand-ins and sealed records the adapter's company tests read through: the keyring and the service are stood in
@@ -208,7 +208,7 @@ export const bya = {
   asked: [] as { id: string; account: string; keys: unknown }[],
   throws: false
 };
-vi.mock('../../../../src/core/proposal-filing.js', async (real) => ({
+vi.mock('vaults-core/core/proposal-filing.js', async (real) => ({
   ...(await real<typeof ProposalFiling>()),
   addSignerByAddressIn: (rec: { id: string }, account: string, keys: unknown) => {
     bya.asked.push({ id: rec.id, account, keys });

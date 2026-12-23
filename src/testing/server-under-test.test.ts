@@ -2,18 +2,19 @@
  * A server test sees only what its own file named, and only its own server answers it: held live with stray origins,
  * and by reading every test file for a bare port or a direct import of the entry point.
  */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { bodyString } from 'vaults-core/testing/answer-body.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
+import { productFiles, productRoots } from 'vaults-core/testing/product-files.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { bodyString } from './answer-body.js';
 import { aDatabaseForTheWholeFile } from './fresh-store.js';
-import { portOf } from './port-of.js';
 import { importTheServer, LOOPBACK, useOnlyTheseSettings } from './server-under-test.js';
 
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
@@ -36,7 +37,7 @@ useOnlyTheseSettings({
 });
 
 /* The ledger is a double, as in every file that drives the routes in process. */
-const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('../core/ledger.js');
+const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 handInWiring({
   name: 'simulated',
@@ -126,31 +127,10 @@ describe('§1 - the server under test sees only the settings its file named', ()
 /* ------------------------------------------------------------ §2 walked */
 
 /* Every test file the suite can collect, and every helper under a testing folder, where the next one would hide. */
-const TREES = [
-  'src',
-  'scripts',
-  join('contracts', 'test'),
-  join('packages', 'identity', 'src'),
-  join('packages', 'web-shared', 'src'),
-  join('apps', 'wallet')
-];
-const SKIP = new Set(['node_modules', 'dist', 'public', 'managed', 'managed-vault']);
-const scanned = (): string[] => {
-  const out: string[] = [];
-  const walk = (dir: string): void => {
-    for (const name of readdirSync(dir)) {
-      if (SKIP.has(name)) continue;
-      const p = join(dir, name);
-      if (statSync(p).isDirectory()) walk(p);
-      else if (/\.test\.tsx?$/u.test(name) || (p.includes(`${sep}testing${sep}`) && /\.tsx?$/u.test(name))) out.push(p);
-    }
-  };
-  for (const t of TREES) {
-    const root = join(REPO, t);
-    if (existsSync(root)) walk(root);
-  }
-  return out;
-};
+const scanned = (): string[] =>
+  productFiles(REPO, [...productRoots(REPO), 'contracts/test', 'apps'])
+    .filter((f) => /\.test\.tsx?$/u.test(f) || (f.includes('/testing/') && /\.tsx?$/u.test(f)))
+    .map((f) => join(REPO, f));
 
 /* A call to listen, spelled as a method or looked up by name, and what follows it up to the callback: it must name loopback. */
 const LISTEN = /(?<!['"`][\w.]*)(?:\.listen|\[['"]listen['"]\])\(/gu;
@@ -182,6 +162,8 @@ describe('§2 - every test file and test helper, read', () => {
     const serving = new Set<string>();
     for (const f of files) {
       const text = readFileSync(f, 'utf8');
+      /* Vite's development server listens on localhost unless its configuration names another host. */
+      if (/\bcreateServer\b[^;]*from 'vite'/u.test(text)) continue;
       for (const m of text.matchAll(LISTEN)) {
         serving.add(f);
         const args = argumentsOf(text, (m.index ?? 0) + m[0].length);

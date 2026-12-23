@@ -7,24 +7,16 @@ import { fileURLToPath } from 'node:url';
 
 import { ChargedState, ContractState, createConstructorContext, StateValue } from '@midnight-ntwrk/compact-runtime';
 import { ZkArtifactIntegrityError } from '@midnightntwrk/midnight-js-utils';
+import { foundedAndSealed, FOUNDING_SEALING_KEY, seatLeaves } from 'vaults-contracts/test/a-founding-seat-that-sealed';
+import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import { privateStateFor } from 'vaults-contracts/test/simulator';
+import { Contract } from 'vaults-contracts/vault';
+import { toHex } from 'vaults-core/core/crypto.js';
+import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
+import { accountVerifierKeysIn, vaultVerifierKeysIn } from 'vaults-core/midnight/verifier-keys.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { Contract } from '../../contracts/managed-vault/contract/index.js';
-import {
-  foundedAndSealed,
-  FOUNDING_SEALING_KEY,
-  seatLeaves
-} from '../../contracts/test/a-founding-seat-that-sealed.js';
-import { provingKeysHere } from '../../contracts/test/keys-on-disk.js';
-import { privateStateFor } from '../../contracts/test/simulator.js';
-import { toHex } from '../core/crypto.js';
-import { VAULT_CIRCUITS } from '../midnight/vault-contract.js';
-import {
-  accountCreationExpectationsIn,
-  accountVerifierKeysIn,
-  vaultChainFromTheIndexer,
-  vaultVerifierKeysIn
-} from './vault-chain.js';
+import { accountCreationExpectationsIn, vaultChainFromTheIndexer } from './vault-chain.js';
 
 const runsNoWitness = (): never => {
   throw new Error('no circuit runs here');
@@ -88,7 +80,7 @@ describe("THE CHAIN READER'S ACCOUNT AT ONE BLOCK, WHICH A RAISE OR AN APPROVAL 
     const asked: string[] = [];
     const bytes = (s: string) => ({ serialize: () => new TextEncoder().encode(s) });
     vi.resetModules();
-    vi.doMock('../midnight/providers.js', async (original) => ({
+    vi.doMock('vaults-core/midnight/providers.js', async (original) => ({
       ...(await original<object>()),
       publicDataProviderAt: async () => ({
         queryBlock: async () => {
@@ -122,7 +114,7 @@ describe("THE CHAIN READER'S ACCOUNT AT ONE BLOCK, WHICH A RAISE OR AN APPROVAL 
       /* RED WHEN: an account the chain does not hold at that block is answered as an account. */
       expect(await read.accountCallState!('ab'.repeat(32))).toBeNull();
     } finally {
-      vi.doUnmock('../midnight/providers.js');
+      vi.doUnmock('vaults-core/midnight/providers.js');
       vi.resetModules();
     }
   });
@@ -135,7 +127,7 @@ describe("THE CHAIN READER'S VAULT AND ACCOUNT AT ONE BLOCK, WHICH A STEP OUT OF
     const asked: string[] = [];
     const bytes = (s: string) => ({ serialize: () => new TextEncoder().encode(s) });
     vi.resetModules();
-    vi.doMock('../midnight/providers.js', async (original) => ({
+    vi.doMock('vaults-core/midnight/providers.js', async (original) => ({
       ...(await original<object>()),
       publicDataProviderAt: async () => ({
         queryBlock: async () => {
@@ -171,7 +163,7 @@ describe("THE CHAIN READER'S VAULT AND ACCOUNT AT ONE BLOCK, WHICH A STEP OUT OF
       /* RED WHEN: a vault or an account the chain does not hold at that block is answered as a state to build on. */
       expect([await read.payoutState!(account, account), await read.payoutState!(vault, vault)]).toEqual([null, null]);
     } finally {
-      vi.doUnmock('../midnight/providers.js');
+      vi.doUnmock('vaults-core/midnight/providers.js');
       vi.resetModules();
     }
   });

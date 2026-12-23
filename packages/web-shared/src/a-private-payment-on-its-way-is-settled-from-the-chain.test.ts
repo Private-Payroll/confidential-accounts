@@ -1,9 +1,9 @@
+import * as vaultModule from 'vaults-contracts/vault';
+import { nonceCircuitsFrom } from 'vaults-core/midnight/vault-coin-nonces.js';
+import { PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
+import { changeAfterSpending, mergedNoteOf } from 'vaults-core/midnight/vault-made-coins.js';
 import { describe, expect, it } from 'vitest';
 
-import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
-import { nonceCircuitsFrom } from '../../../src/midnight/vault-coin-nonces.js';
-import { PaymentJournalInStore } from '../../../src/midnight/vault-journal.js';
-import { changeAfterSpending, mergedNoteOf } from '../../../src/midnight/vault-made-coins.js';
 import { checkWhatThisBrowserSent, sayWhatTheCheckFound } from './check-what-this-browser-sent.js';
 import {
   ACCOUNT,

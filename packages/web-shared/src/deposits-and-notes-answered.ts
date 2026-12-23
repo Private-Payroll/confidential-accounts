@@ -1,9 +1,10 @@
 /** The vault worker's answers for deposits into a vault and the bookkeeping of its notes. */
-import type { Hex } from '../../../src/core/crypto.js';
-import { depositCoinFor, depositReferenceOf } from '../../../src/midnight/deposits-on-the-chain.js';
-import { establishCreatingTransaction, NoteIndexRefused, type ServedEvent } from '../../../src/midnight/note-index.js';
-import { fromBase64, toBase64 } from './base64-bytes.js';
-import { payoutChainFromWire } from './one-block-read.js';
+import { fromBase64, toBase64 } from 'vaults-core/core/base64-bytes.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { depositCoinFor, depositReferenceOf } from 'vaults-core/midnight/deposits-on-the-chain.js';
+import { establishCreatingTransaction, NoteIndexRefused, type ServedEvent } from 'vaults-core/midnight/note-index.js';
+import { payoutChainFromWire } from 'vaults-core/midnight/one-block-read.js';
+
 import {
   buildDeposit,
   buildPublicDeposit,

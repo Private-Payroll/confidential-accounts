@@ -1,12 +1,12 @@
 import { ContractState } from '@midnightntwrk/ledger-v9';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { servedBytes } from 'vaults-core/testing/served-state.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import type { Hex } from '../core/crypto.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
-import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { aDatabaseForThisFile } from '../testing/fresh-store.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
-import { servedBytes } from '../testing/served-state.js';
 import {
   type CompanyVaultReader,
   NotAVaultsState,

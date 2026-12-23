@@ -10,22 +10,22 @@ vi.mock('midnight-identity/network', async (original) =>
 );
 import { identityFromSecret } from 'midnight-identity';
 import { type JoinCode, signJoinCode } from 'midnight-identity/profile/join-code';
+import { pureCircuits } from 'vaults-contracts/account';
+import { type Hex, newWrappingKeypair, parseCanonical, unseal, unwrapKey } from 'vaults-core/core/crypto.js';
+import { signRunFiling } from 'vaults-core/core/run-filing.js';
+import { openSealedRun } from 'vaults-core/core/run-legs.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
 import type { RoundOnChain } from 'vaults-web-shared/governed-call-builder.js';
 import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
 import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import { admitHere, type PeopleDevice, readPeopleHere } from 'vaults-web-shared/people-on-device.js';
 import { drawRunHere, type RunDrawDoors, RunNotDrawnHere } from 'vaults-web-shared/run-drawn-here.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
+import { listsOver, viewOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 
-import { pureCircuits } from '../../contracts/managed/contract/index.js';
-import { type Hex, newWrappingKeypair, parseCanonical, unseal, unwrapKey } from '../core/crypto.js';
-import { signRunFiling } from '../core/run-filing.js';
-import { openSealedRun } from '../core/run-legs.js';
-import { theNetwork } from '../midnight/network.js';
+import { theNetwork } from '../network-setting.js';
 import { aServiceMethodOf } from '../testing/a-service-method.js';
-import { bodyField } from '../testing/answer-body.js';
-import { payeeFor } from '../testing/payees.js';
-import { listsOver, viewOver, writesOver } from '../testing/writes-over-a-send.js';
 import {
   ACME,
   acmeDirectory,

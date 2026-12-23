@@ -1,11 +1,11 @@
 /** A seat's device as a test charges a run on it: its vault worker stood in, and the charge relayed through the service's own route. */
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import { inFlightInMemory, sealedOnThisDevice } from 'vaults-web-shared/in-flight-on-this-device.js';
 import { type ChargeDoors, type ChargeInFlight, type chargeTheRunHere } from 'vaults-web-shared/run-charged-here.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
+import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 
-import { type Hex, signingPublicKeyOf } from '../core/crypto.js';
-import { viewOver } from '../testing/writes-over-a-send.js';
 import {
   ADDRESS,
   api,

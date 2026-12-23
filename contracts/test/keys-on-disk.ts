@@ -5,21 +5,17 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 import { parseZkArtifactManifest, ZK_MANIFEST_DIR, ZK_MANIFEST_FILE_NAME } from '@midnightntwrk/midnight-js-utils';
-
-import { contractFilesServed } from '../../apps/wallet/scripts/vendor-contract-keys.mjs';
-import { KEYS_DIR } from '../../apps/wallet/scripts/vendor-places.mjs';
+import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
 import {
   ACCOUNT_CIRCUITS_THE_WALLET_HOLDS_KEYS_FOR,
   REGISTRY_CIRCUITS_THE_WALLET_PROVES,
   VAULT_CIRCUITS_THE_WALLET_DEPLOYS,
   VAULT_CIRCUITS_THE_WALLET_PROVES
-} from '../../apps/wallet/src/chain/account-circuits.js';
-import {
-  ACCOUNT_KEYS_FOLDER,
-  REGISTRY_KEYS_FOLDER,
-  VAULT_KEYS_FOLDER
-} from '../../apps/wallet/src/chain/key-material.js';
-import { VAULT_CIRCUITS } from '../../src/midnight/vault-contract.js';
+} from 'vaults-wallet/chain/account-circuits';
+import { ACCOUNT_KEYS_FOLDER, REGISTRY_KEYS_FOLDER, VAULT_KEYS_FOLDER } from 'vaults-wallet/chain/key-material';
+import { contractFilesServed } from 'vaults-wallet/scripts/vendor-contract-keys.mjs';
+import { KEYS_DIR } from 'vaults-wallet/scripts/vendor-places.mjs';
+
 import { Contract as AccountContract, expectedVk as accountExpectedVk } from '../managed/contract/index.js';
 import { expectedVk as vaultExpectedVk } from '../managed-vault/contract/index.js';
 import { witnesses as accountWitnesses } from '../src/witnesses.js';

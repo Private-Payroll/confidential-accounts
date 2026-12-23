@@ -7,24 +7,24 @@ vi.mock('midnight-identity/network', async (original) =>
   (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
 );
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { PayrollRun } from 'vaults-core/core/types.js';
 import type { FactsHere } from 'vaults-web-shared/raise-checks-here.js';
 
-import type { Hex } from '../core/crypto.js';
-import type { PayrollRun } from '../core/types.js';
-
-const { SimulatedLedger } = await import('../core/ledger.js');
-const { MidnightCommitments } = await import('../midnight/commitments.js');
+const { SimulatedLedger } = await import('vaults-core/core/ledger.js');
+const { MidnightCommitments } = await import('vaults-core/midnight/commitments.js');
 const { aDatabaseForTheWholeFile } = await import('../testing/fresh-store.js');
-const { AccountService, openAccount } = await import('../core/account.js');
-const { SEED_ASSETS, assets: productAssets } = await import('../core/assets.js');
+const { openAccount } = await import('vaults-core/core/account.js');
+const { AccountService } = await import('../core/account-service.js');
+const { SEED_ASSETS, assets: productAssets } = await import('vaults-core/core/assets.js');
 const { aRunDrawnHere, payeeHere, payingStateOf } = await import('../testing/payslips-of-a-run-drawn-here.js');
 const { aLegWrittenDownHere, aRetryWrittenDownHere } = await import('../testing/a-leg-written-down-here.js');
-const { aCompanysRecordsReadHere } = await import('../testing/a-companys-records-read-here.js');
-const { payeeFor } = await import('../testing/payees.js');
-const { openSealedRun, runLegOf, sealedRunOf } = await import('../core/run-legs.js');
-const { theNetwork } = await import('../midnight/network.js');
+const { aCompanysRecordsReadHere } = await import('vaults-web-shared/testing/a-companys-records-read-here.js');
+const { payeeFor } = await import('vaults-core/testing/payees.js');
+const { openSealedRun, runLegOf, sealedRunOf } = await import('vaults-core/core/run-legs.js');
+const { theNetwork } = await import('../network-setting.js');
 const { PostgresStore, versionOf } = await import('../db/postgres-store.js');
-const { toHex, newWrappingKeypair } = await import('../core/crypto.js');
+const { toHex, newWrappingKeypair } = await import('vaults-core/core/crypto.js');
 const { RAISE_CHECKS } = await import('vaults-web-shared/raise-checks-here.js');
 const { proposalsListedHere } = await import('vaults-web-shared/run-rebuilt-here.js');
 const { payrollRoundsHere } = await import('vaults-web-shared/payroll-rounds-here.js');

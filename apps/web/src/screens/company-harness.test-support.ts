@@ -2,6 +2,7 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import type { Identity } from 'midnight-identity';
+import { ACT_INTENTS } from 'midnight-identity/profile/act-intents';
 import { ACT_ENDED_SCHEMA, readOutcome } from 'midnight-identity/profile/channel';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import {
@@ -11,7 +12,10 @@ import {
   PROGRESS_SCHEMA,
   routeOf
 } from 'midnight-identity/profile/request';
+import type * as Unlock from 'midnight-identity/profile/unlock';
 import { createElement, type ReactElement } from 'react';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { KitProvider, languagesFrom } from 'vaults-ui';
 import type * as KeyringModule from 'vaults-web-shared/keyring.js';
 import { signedInByAnotherScreen, takeTheRead } from 'vaults-web-shared/keyring.js';
@@ -22,9 +26,6 @@ import type { HoldersRead } from 'vaults-web-shared/wallet-records-key.js';
 import type * as WalletSignIn from 'vaults-web-shared/wallet-sign-in.js';
 import { afterEach, vi } from 'vitest';
 
-import { ACT_INTENTS } from '../../../../packages/identity/src/profile/act-intents.js';
-import { bodyField } from '../../../../src/testing/answer-body.js';
-import { companyLabelFrom } from '../../../../src/testing/branded-ids.js';
 import { loggedInSendOrder } from '../../../wallet/src/actions/records-carried.test-support.js';
 import type * as VaultBuilder from '../adapters/vault-builder.js';
 import { ENGLISH } from '../english.test-support.js';
@@ -248,6 +249,12 @@ const publicMoneyAnswered = (own: VaultBuilderClient): VaultBuilderClient => {
   answering.set(own, answers);
   return answers;
 };
+/* Here as well as in the wallet's harness, which loads after the page's own code has taken the real unlock key. */
+vi.mock('midnight-identity/profile/unlock', async (real) => {
+  const { unlockAsSeated } = await import('vaults-wallet/actions/unlock-keys-of-seats.test-support');
+  const { committeeKeyFor: keyFor } = await import('midnight-identity/profile/committee-key');
+  return unlockAsSeated(await real<typeof Unlock>(), keyFor);
+});
 vi.mock('../adapters/vault-builder.js', async (real) => ({
   ...(await real<typeof VaultBuilder>()),
   theVaultBuilder: async () => publicMoneyAnswered(harness().companyDoors().builder)

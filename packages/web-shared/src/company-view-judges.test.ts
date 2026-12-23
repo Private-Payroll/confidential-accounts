@@ -1,18 +1,18 @@
 // The judges of one view read the company once between them; the same judges without a view read it once for every
 // read they make.
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
+import { payKeyCircuitsHere } from 'vaults-core/midnight/pay-key-commitment.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { payKeyCircuitsHere } from '../../../src/midnight/pay-key-commitment.js';
-import type { RecordsAsked } from '../../../src/midnight/records-held.js';
-import { aSealedAccount } from '../../../src/testing/a-sealed-account-of-members.js';
-import { aWorkerAnswering } from '../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
 import type * as companyKeyHereModule from './company-key-here.js';
 import { aDirectoryFiling, aReadHere, aViewDoors, NOTHING_LANDED } from './company-view.test-support.js';
 import type { JudgeView } from './company-view-judges.js';
 import type * as purposeWrapsModule from './purpose-wraps.js';
 import type * as recordsHeldHereModule from './records-held-here.js';
+import { aWorkerAnswering } from './testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { treeKeptInMemory } from './tree-kept-here.js';
 import type { DirectoryBelieved, DirectoryHereDeps } from './vault-page-doors.js';
 import type * as vaultPageDoorsModule from './vault-page-doors.js';
@@ -299,8 +299,8 @@ const aVaultService = () => {
 describe('A STORE READING THROUGH THE VIEW FILES THROUGH IT', () => {
   const VAULT = 'ab'.repeat(32);
   const opened = async () => {
-    const { newSigningKeypair, newWrappingKeypair } = await import('../../../src/core/crypto.js');
-    const { sealPool } = await import('../../../src/midnight/vault-pool.js');
+    const { newSigningKeypair, newWrappingKeypair } = await import('vaults-core/core/crypto.js');
+    const { sealPool } = await import('vaults-core/midnight/vault-pool.js');
     const { HttpSealedPoolStore, readsJoinedIn } = await import('./http-sealed-pool-store.js');
     const service = aVaultService();
     const view = companyViewFor(

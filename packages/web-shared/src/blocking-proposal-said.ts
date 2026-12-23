@@ -4,7 +4,8 @@
  * because what it says cannot be read. The words name the proposal and the seat that raised it, from the company's own
  * records and directory, since only that signer can withdraw it and a proposal of the company never expires.
  */
-import { recordKeyOf } from '../../../src/midnight/record-manifest.js';
+import { recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
+
 import { NotOpenedOnThisDevice } from './round-opened-here.js';
 import type { DirectoryHere } from './vault-page-doors.js';
 

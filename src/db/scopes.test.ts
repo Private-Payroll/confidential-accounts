@@ -2,12 +2,12 @@
 import * as L from '@midnightntwrk/ledger-v9';
 import { readCompanyLabel } from 'midnight-identity/profile/company-label';
 import postgres from 'postgres';
+import { inviteKeyOf } from 'vaults-core/core/stored-keys.js';
+import type { Invite, SealedAccount, SealedRun, User } from 'vaults-core/core/types.js';
+import type { AuthorityRead } from 'vaults-core/midnight/ledger.js';
+import { superAdminRequestBytes } from 'vaults-core/midnight/super-admin-request.js';
 import { describe, expect, it, onTestFinished } from 'vitest';
 
-import { inviteKeyOf } from '../core/stored-keys.js';
-import type { Invite, SealedAccount, SealedRun, User } from '../core/types.js';
-import type { AuthorityRead } from '../midnight/ledger.js';
-import { superAdminRequestBytes } from '../midnight/super-admin-request.js';
 import { freshDatabase } from '../testing/fresh-store.js';
 import { aCompanyMade, aPersonSignedIn } from '../testing/scopes-through-their-checks.js';
 import { CompanyAlreadyKept, CompanyStore } from './company-store.js';

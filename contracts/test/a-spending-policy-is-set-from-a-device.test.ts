@@ -6,6 +6,20 @@ import { CompiledContract } from '@midnightntwrk/compact-js';
 import * as L from '@midnightntwrk/ledger-v9';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
 import { holdersInAccountState } from 'midnight-identity/profile/account-state';
+import { assetIdHex } from 'vaults-core/core/assets.js';
+import { canonical, newWrappingKeypair, seal, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { signedFoundingState } from 'vaults-core/core/founding-state.js';
+import { newProposalId } from 'vaults-core/core/proposal-filing.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { approverRosterFrom, EVERY_RIGHT } from 'vaults-core/core/vault-approvers.js';
+import { sumTreeOfLeaves } from 'vaults-core/midnight/payout-tree.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { policyOpeningFromWire, sealSpendingPolicy } from 'vaults-core/midnight/spending-policy-record.js';
+import { periodOf, type PolicyOpeningOnTheWire } from 'vaults-core/midnight/spending-policy-record.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { refusalForProven } from 'vaults-core/wiring/proven-submission.js';
 import type { GovernedCallOrder, OpenedRound, SignerMaterial } from 'vaults-web-shared/governed-call-builder.js';
 import type { GovernedCallService } from 'vaults-web-shared/governed-call-on-device.js';
 import type { RoundChangeOnTheWire } from 'vaults-web-shared/governed-call-wire.js';
@@ -19,28 +33,14 @@ import {
   setSpendingPolicyOnDevice
 } from 'vaults-web-shared/spending-policy-here.js';
 import { spendingPolicyHere } from 'vaults-web-shared/spending-policy-read-here.js';
+import { workerDepsWith } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { noOneOffsHere } from 'vaults-web-shared/testing/no-one-offs.js';
+import { type FiledBy, heldEntering, roundsOnATestChain } from 'vaults-web-shared/testing/record-tree-double.js';
 import type { DirectoryBelieved } from 'vaults-web-shared/vault-page-doors.js';
 import type { Provable } from 'vaults-web-shared/vault-proof-workers.js';
 import type { AccountCallChainOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { assetIdHex } from '../../src/core/assets.js';
-import { canonical, newWrappingKeypair, seal, signingPublicKeyOf } from '../../src/core/crypto.js';
-import { signedFoundingState } from '../../src/core/founding-state.js';
-import { newProposalId } from '../../src/core/proposal-filing.js';
-import type { SealedProposal } from '../../src/core/types.js';
-import { approverRosterFrom, EVERY_RIGHT } from '../../src/core/vault-approvers.js';
-import { sumTreeOfLeaves } from '../../src/midnight/payout-tree.js';
-import { companyRecordEntry } from '../../src/midnight/record-manifest.js';
-import { type SealedCompanyRecord, signCompanyFiling } from '../../src/midnight/sealed-record-wire.js';
-import { policyOpeningFromWire, sealSpendingPolicy } from '../../src/midnight/spending-policy-record.js';
-import { periodOf, type PolicyOpeningOnTheWire } from '../../src/midnight/spending-policy-record.js';
-import { workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
-import { TEST_TOKEN } from '../../src/testing/assets.js';
-import { accountAddressFrom } from '../../src/testing/branded-ids.js';
-import { noOneOffsHere } from '../../src/testing/no-one-offs.js';
-import { type FiledBy, heldEntering, roundsOnATestChain } from '../../src/testing/record-tree-double.js';
-import { refusalForProven } from '../../src/wiring/proven-submission.js';
 import * as accountModule from '../managed/contract/index.js';
 import { type AccountPrivateState, witnesses } from '../src/witnesses.js';
 import { Chain } from './a-chain-of-one-transaction-a-block.js';
@@ -233,6 +233,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         return round(byId(id));
       },
       file: async (_account, body) => {
+        if (body.tx === undefined) throw new Error('a raise is filed with the transaction that carries it');
         send(body.tx);
         const f = body.proposal;
         const p: SealedProposal = {

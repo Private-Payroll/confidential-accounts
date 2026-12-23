@@ -1,29 +1,7 @@
-/**
- * NOTHING A BROWSER LOADS MAY REACH A NODE-ONLY MODULE.
- *
- * Every other test in this repository runs in Node, where `node:fs` is simply
- * there. So a page or a worker that imports it, however indirectly, passes the
- * whole suite and then stops in a real browser before its first line runs,
- * with *Module "node:fs" has been externalized for browser compatibility*.
- * That is how the vault builder once failed to load: the worker reached the
- * whole server-side ledger adapter to get two pure functions, and the adapter
- * reads compiled artefacts from disk.
- *
- * This walks the graph each browser build actually serves - every page, every
- * worker those pages start, every file in this repository they reach - through
- * the bundler's own TypeScript transform, so a type-only import is excluded
- * exactly when the bundler excludes it, and refuses any static import of a Node
- * built-in.
- *
- * WHAT IT DOES NOT SEE: a Node import inside a third-party package. It stops at
- * a dependency installed from outside this repository, so a dependency whose
- * browser entry still needs a Node built-in passes here and fails only in a
- * browser. A package linked back into this repository is followed.
- *
- * The first block proves the walker can see what it claims to see, on a
- * fixture built outside the repository. The rest run it on the real builds.
- */
+/** Nothing a browser loads may import a Node built-in: a test in Node passes with it, and the page stops as it loads. What an
+ * installed package imports is not seen. The walker is first shown to see what it claims to, on a made-up repository. */
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -36,27 +14,26 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { NETWORK } from 'midnight-identity/network';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { networkRecord } from '../src/core/networks.js';
-import { BROWSER_BUILDS, pagesIn, scriptsOf, walkBuild, type BrowserBuild, type BuildGraph } from './browser-graph.js';
 
-/*
- * TWO BUILD PLUGINS ARE STOOD IN WHEN A BUILD'S CONFIGURATION IS LOADED BELOW. Each loads a native binary that is
- * not present on every machine, and neither has anything to do with what is read here: which root a build serves
- * and what its development server pre-scans. Standing them in lets every build's configuration be read everywhere.
- */
+import { NETWORK } from 'midnight-identity/network';
+import { networkRecord } from 'vaults-core/core/networks.js';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import { BROWSER_BUILDS, type BrowserBuild, type BuildGraph, pagesIn, scriptsOf, walkBuild } from './browser-graph.js';
+import { SOURCE_CONDITION } from './package-exports.js';
+
+/* Two build plugins load a native binary not every machine has, and neither changes what is read of a configuration here. */
 vi.mock('@tailwindcss/vite', () => ({ default: () => ({ name: 'stand-in-for-tailwind' }) }));
 vi.mock('vite-plugin-top-level-await', () => ({ default: () => ({ name: 'stand-in-for-top-level-await' }) }));
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 
-/** The built file the identity package exports at `subpath`, from the repository root, read off its own `exports`. */
-const builtIdentityFile = (subpath: string): string => {
-  const pkg = JSON.parse(readFileSync(join(REPO, 'packages', 'identity', 'package.json'), 'utf8')) as {
-    exports: Record<string, { default: string }>;
-  };
-  return join('packages', 'identity', pkg.exports[subpath]!.default).split('\\').join('/');
+/** The source file the identity package exports at `subpath`, from the repository root, read off its own `exports`. */
+const identitySource = (subpath: string): string => {
+  const pkg: { exports: Record<string, Record<string, string>> } = JSON.parse(
+    readFileSync(join(REPO, 'packages', 'identity', 'package.json'), 'utf8')
+  );
+  return join('packages', 'identity', pkg.exports[subpath]![SOURCE_CONDITION]!).split('\\').join('/');
 };
 
 describe('THE WALKER SEES A NODE IMPORT WHERE A BROWSER WOULD MEET ONE, AND ONLY THERE', () => {
@@ -71,7 +48,7 @@ describe('THE WALKER SEES A NODE IMPORT WHERE A BROWSER WOULD MEET ONE, AND ONLY
 
   beforeAll(async () => {
     root = realpathSync(mkdtempSync(join(tmpdir(), 'browser-graph-')));
-    put('node_modules/buffer/package.json', '{"name":"buffer","version":"0.0.0"}');
+    put('node_modules/buffer/package.json', '{"name":"buffer"}');
     put('site/index.html', '<!doctype html><script type="module" src="./main.ts"></script>');
     put(
       'site/main.ts',
@@ -138,13 +115,8 @@ describe('THE WALKER SEES A NODE IMPORT WHERE A BROWSER WOULD MEET ONE, AND ONLY
   });
 
   it('REPORTS A STATIC NODE IMPORT ONE FILE AWAY AND ONE WORKER AWAY, WITH THE WAY THERE', () => {
-    /* RED WHEN: relative imports stop being followed, or a `.js` specifier stops being read as its `.ts`
-     * source - `leaf.ts` then drops out; or a `?worker&url` import is taken for an asset - `second-worker.ts`
-     * drops out; or a package linked back into the repository is treated as a third-party one, or its
-     * `exports` are not read - `part.js` drops out; or a condition is chosen by a fixed priority rather
-     * than by the map's own key order - `clean.js` is taken instead; or a shorter `*` pattern listed first
-     * wins over the longer one - `lib/wrong/deep/x.js` is taken and `deep/x.js` drops out; or `export ... from` stops being followed -
-     * `passed-on.ts` drops out; or `new Worker(new URL(...))` stops being followed - `worker.ts` drops out. */
+    /* RED WHEN: any of the ways there stops being followed: a relative import, a worker, a re-export, or a linked package read
+     * by its `exports`, its conditions in the map's own order and the longest `*` pattern first. */
     expect(graph.staticNode).toEqual([
       { file: 'site/leaf.ts', specifier: 'node:fs', chain: ['site/main.ts', 'site/leaf.ts'] },
       { file: 'site/second-worker.ts', specifier: 'node:zlib', chain: ['site/main.ts', 'site/second-worker.ts'] },
@@ -166,9 +138,7 @@ describe('THE WALKER SEES A NODE IMPORT WHERE A BROWSER WOULD MEET ONE, AND ONLY
   });
 
   it('DOES NOT COUNT A TYPE, AN INSTALLED PACKAGE OR A DYNAMIC IMPORT AS A STATIC NODE IMPORT', () => {
-    /* RED WHEN: imports are read from the source rather than from the transform's output - the three
-     * type-only imports of `node:fs` in `main.ts` then appear above; or an installed package named like
-     * a built-in (`buffer`) is taken for the built-in. Both would put `site/main.ts` in `staticNode`. */
+    /* RED WHEN: imports are read before the transform drops the type-only ones, or an installed `buffer` is taken for Node's. */
     expect(graph.staticNode.map((n) => n.file)).not.toContain('site/main.ts');
     /* RED WHEN: a dynamic import is filed as static, or is dropped instead of reported. */
     expect(graph.dynamicNode).toEqual([
@@ -203,70 +173,62 @@ describe('EVERY BROWSER BUILD IN THIS REPOSITORY', () => {
   };
 
   it.each(BROWSER_BUILDS.map((b) => b.name))('%s REACHES NO STATIC IMPORT OF A NODE BUILT-IN', (name) => {
-    /* RED WHEN: any file a page or worker of this build reaches imports a Node built-in as a value.
-     * Measured: `src/midnight/vault-committee.ts` importing its two authority functions from
-     * `./ledger.js` again turned the builds of the earlier application red, through `ledger.ts` to `circuit-arity.ts`. */
+    /* RED WHEN: any file a page or worker of this build reaches imports a Node built-in as a value. */
     const found = byName(name).staticNode.map((n) => `${n.specifier} in ${n.chain.join(' -> ')}`);
     expect(found).toEqual([]);
   });
 
   it.each(BROWSER_BUILDS.map((b) => b.name))('%s REACHES NOTHING THE WALK COULD NOT FOLLOW', (name) => {
-    /* RED WHEN: a page names a script that is not there, a relative import names no file, or a bare
-     * import is neither installed nor one of the build's aliases - the walk would stop short there and
-     * the refusal above would be answering for part of the graph only. */
+    /* RED WHEN: a script or an import names nothing the walk can find, so the refusal above answers for part of the graph. */
     expect(byName(name).unresolved).toEqual([]);
   });
 
+  it.each(BROWSER_BUILDS.map((b) => b.name))('%s READS THE SHARED PACKAGE FROM ITS SOURCE', (name) => {
+    /* RED WHEN: the walk takes the package's built files, which the bundler never serves, so what it finds is not the page's. */
+    const shared = byName(name).files.filter((f) => f.startsWith('packages/core/'));
+    expect(shared.length).toBeGreaterThan(0);
+    expect(shared.filter((f) => !f.startsWith('packages/core/src/'))).toEqual([]);
+  });
+
   it('NO BROWSER BUILD REACHES THE SERVER-SIDE LEDGER ADAPTER', () => {
-    /* The Node import is only where this surfaced. The defect is a browser module holding a reference to
-     * the adapter, which is built to run on a server and may reach Node at any time.
-     * RED WHEN: any browser file imports a value from `src/midnight/ledger.ts` - restoring the value import
-     * in `vault-committee.ts` does. */
-    const reaching = BROWSER_BUILDS.filter((b) => byName(b.name).files.includes('src/midnight/ledger.ts')).map(
-      (b) => b.name
-    );
+    const ADAPTER = 'packages/core/src/midnight/ledger.ts';
+    /* RED WHEN: the adapter moves and this goes on looking for it where it was, so it can find nothing. */
+    expect(existsSync(join(REPO, ADAPTER))).toBe(true);
+    /* RED WHEN: a browser file imports a value from the adapter, which is built for a server and may reach Node. */
+    const reaching = BROWSER_BUILDS.filter((b) => byName(b.name).files.includes(ADAPTER)).map((b) => b.name);
     expect(reaching).toEqual([]);
   });
 
   it("THE APPLICATION'S PAGE IS WALKED THROUGH EVERY WORKER IT STARTS AND INTO THE VAULT BUILDER", () => {
-    /* A walk that stopped at the page would pass the refusal above for the wrong reason.
-     * RED WHEN: workers stop being followed - the worker entries vanish from `entries` and the vault
-     * builder and its committee rule vanish from `files`. */
+    /* RED WHEN: workers stop being followed, so the refusals above answer for the page alone. */
     const g = byName('web');
     expect(g.entries).toEqual([
       'apps/web/src/main.ts',
       'packages/web-shared/src/vault-worker-entry.ts',
-      /* The vault worker starts one of its own for each proof of a private deposit (29 Sep). */
+      /* The vault worker starts one of its own for each proof of a private deposit. */
       'packages/web-shared/src/vault-proof-worker-entry.ts'
     ]);
     expect(g.files).toEqual(
       expect.arrayContaining([
         'packages/web-shared/src/vault-builder.ts',
-        'src/midnight/vault-committee.ts',
-        'src/midnight/authority-replacement.ts'
+        'packages/core/src/midnight/vault-committee.ts',
+        'packages/core/src/midnight/authority-replacement.ts'
       ])
     );
     /* RED WHEN: `midnight-identity`, linked into `node_modules` from this repository, stops being followed -
-     * the page is served its built `lib/` files and they would go unexamined. */
+     * or is read from its built files, which no page is served - so its source would go unexamined. */
     expect(g.files).toEqual(
-      expect.arrayContaining([builtIdentityFile('./profile/company-label'), builtIdentityFile('./network')])
+      expect.arrayContaining([identitySource('./profile/company-label'), identitySource('./network')])
     );
   });
 
   it('THE ONLY DYNAMIC NODE IMPORTS ARE THE TWO BEHIND THE DISK-BACKED KEY SOURCE', () => {
-    /* A dynamic import is not refused - it runs only if the line that asks for it runs. These two sit inside
-     * `fileKeyMaterialSource`, which nothing a browser loads calls. Pinned so a new one is looked at.
-     * RED WHEN: a new dynamic import of a Node built-in enters a browser graph, or these two move. */
-    /* The new app joined these two when it started the shared vault worker to create a vault: the same
-     * worker entry, so the same two lines behind the same disk-backed source, which nothing in a browser calls.
-     * The wallet reaches them the same way and no other: it starts the shared vault worker entry only under the
-     * wallet builder's name, which hands the builder the wallet's own pinned key provider, so the disk-backed key
-     * source never runs in the wallet.
-     * RED WHEN: the web app or the wallet reaches any dynamic import of a Node built-in besides these two. */
+    /* RED WHEN: a dynamic import of a Node built-in enters the web app or the wallet besides these two, which sit inside
+     * `fileKeyMaterialSource`, called by nothing a browser loads; or these two move. */
     for (const name of ['web', 'wallet']) {
       expect(byName(name).dynamicNode.map((n) => `${n.file} ${n.specifier}`)).toEqual([
-        'src/midnight/wasm-proving.ts node:fs/promises',
-        'src/midnight/wasm-proving.ts node:path'
+        'packages/core/src/midnight/wasm-proving.ts node:fs/promises',
+        'packages/core/src/midnight/wasm-proving.ts node:path'
       ]);
     }
   });
@@ -310,11 +272,7 @@ describe('EVERY BROWSER BUILD IN THIS REPOSITORY', () => {
       return byName(b.name).entries.some((e) => !pageScripts.includes(e));
     });
 
-  /*
-   * BUILDS WHOSE PAGES START A WORKER AND WHOSE PRE-SCAN DOES NOT NAME IT, EACH WITH WHY IT IS LEFT SO.
-   * An entry here is held to still being true: a build that comes to name its workers, or stops starting any,
-   * turns the test below red until its entry is taken out, so this list cannot outlive what it describes.
-   */
+  /* Builds whose pre-scan does not name a worker their pages start, each with why; an entry no longer true is refused below. */
   const LEFT_UNSCANNED: Record<string, string> = {
     wallet:
       "its configuration is the wallet's own and names no worker; the page reload this guards against is open there"
@@ -331,14 +289,10 @@ describe('EVERY BROWSER BUILD IN THIS REPOSITORY', () => {
   it.each(BROWSER_BUILDS.map((b) => b.name))(
     '%s: THE DEVELOPMENT SERVER PRE-SCANS EVERY PAGE AND EVERY WORKER IT STARTS',
     async (name) => {
-      /* A dependency only a worker imports is otherwise found when the worker first starts, and the
-       * development server then reloads the page and loses what was on it.
-       * RED WHEN: a build whose pages start a worker has no `optimizeDeps.entries`, leaves a worker out of it, or
-       * names a page or worker that is not there; its configuration serves a root other than the one listed; or a
-       * build listed above as left unscanned comes to name its workers, and its entry must be taken out.
-       * A build that starts no worker may leave the pre-scan unset, which is every page; if it sets one, it is
-       * held to naming exactly its pages - so the new application's configuration is read and checked too. */
-      const build = BROWSER_BUILDS.find((b) => b.name === name) as BrowserBuild;
+      /* RED WHEN: a page or worker is left out of the pre-scan, so the development server finds its dependencies late and
+       * reloads the page; or the configuration serves another root than the one listed. */
+      const build = BROWSER_BUILDS.find((b) => b.name === name);
+      if (build === undefined) throw new Error(`no browser build is named ${name}`);
       const { default: made } = await import(/* @vite-ignore */ join(REPO, build.config));
       /* A configuration given as a function is asked for its development settings. A network reached through a project
        * token has that setting read while it is made, so the process is given a stand-in value for the test. */
@@ -351,7 +305,9 @@ describe('EVERY BROWSER BUILD IN THIS REPOSITORY', () => {
           .split('\\')
           .join('/')
       ).toBe(build.root);
-      const entries = config.optimizeDeps?.entries as string[] | undefined;
+      /* RED WHEN: a build answers a name with a module the walk does not follow. */
+      expect(config.resolve?.alias ?? []).toEqual(build.alias);
+      const entries: string[] | undefined = config.optimizeDeps?.entries;
       const scanned = [...(entries ?? [])].sort();
       if (!withWorkers().includes(build)) {
         if (entries !== undefined) expect(scanned).toEqual(build.pages.map((p) => relative(build.root, p)).sort());

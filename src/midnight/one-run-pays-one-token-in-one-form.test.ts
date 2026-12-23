@@ -2,16 +2,22 @@
  * A run's root is the root the vault's account checks for the one token it pays, so a run whose payments name more than
  * one token or form is refused before anything is built.
  */
+import { pureCircuits } from 'vaults-contracts/account';
+import { assetIdBytes, NIGHT, NO_ASSET } from 'vaults-core/core/assets.js';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import {
+  buildRetryRun,
+  buildRun,
+  type PaymentFacts,
+  rootOfPayments,
+  runAssetOf
+} from 'vaults-core/midnight/payout-tree.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payeeFor, payFor, unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { pureCircuits } from '../../contracts/managed/contract/index.js';
-import { assetIdBytes, NIGHT, NO_ASSET } from '../core/assets.js';
-import { fromHex, type Hex, toHex } from '../core/crypto.js';
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
-import { TEST_TOKEN } from '../testing/assets.js';
-import { payeeFor, payFor, unshieldedPayeeFor } from '../testing/payees.js';
-import { vaultDetails } from '../testing/vault-details.js';
-import { buildRetryRun, buildRun, type PaymentFacts, rootOfPayments, runAssetOf } from './payout-tree.js';
 
 const NET = 'undeployed' as const;
 const identity = { accountId: 'acc_1', runId: 'run_1', payKeyEpoch: 0 };

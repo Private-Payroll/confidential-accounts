@@ -2,11 +2,10 @@
  * each change checked against the roster this device reads (`rosterHere`) before the next version is signed and filed. */
 
 import type { DirectoryEntryStatement, RecordsKeyStatement } from 'midnight-identity/profile/records-key';
-
-import { type KeysHeld, sealingWith } from '../../../src/core/company-key.js';
-import { servedOffersOf, servedProposalsOf } from '../../../src/core/company-records-served.js';
-import { fromHex, type Hex, signingPublicKeyOf, wrapKey } from '../../../src/core/crypto.js';
-import type { SignedSeatInvitation } from '../../../src/core/invitation.js';
+import { type KeysHeld, sealingWith } from 'vaults-core/core/company-key.js';
+import { servedOffersOf, servedProposalsOf } from 'vaults-core/core/company-records-served.js';
+import { fromHex, type Hex, signingPublicKeyOf, wrapKey } from 'vaults-core/core/crypto.js';
+import type { SignedSeatInvitation } from 'vaults-core/core/invitation.js';
 import {
   type DirectoryWitness,
   retiredSeatStillNamed,
@@ -15,9 +14,9 @@ import {
   type RosterSecrets,
   sealRoster,
   SEAT_MAY_NOT_FILE_THE_ROSTER
-} from '../../../src/core/roster-record.js';
-import { SeatKeyNotFromTheInvitee } from '../../../src/core/seat-invite-proof.js';
-import type { Account } from '../../../src/core/types.js';
+} from 'vaults-core/core/roster-record.js';
+import { SeatKeyNotFromTheInvitee } from 'vaults-core/core/seat-invite-proof.js';
+import type { Account } from 'vaults-core/core/types.js';
 import {
   rosterWithVaultKeys,
   sealVaultKeysOffer,
@@ -25,12 +24,13 @@ import {
   signVaultKeys,
   type VaultKey,
   vaultKeyIndexOf
-} from '../../../src/core/vault-keys.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import { companyRecordEntry, signedWithItsEntry } from '../../../src/midnight/record-manifest.js';
-import { toCompanyWire } from '../../../src/midnight/sealed-record-wire.js';
-import { seatsWithAnotherRecordsKey } from '../../../src/midnight/seat-records-keys.js';
+} from 'vaults-core/core/vault-keys.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { seatsWithAnotherRecordsKey } from 'vaults-core/midnight/seat-records-keys.js';
+
 import { refusedBeforeSending } from './hand-over.js';
 import {
   filerRefusedHere,

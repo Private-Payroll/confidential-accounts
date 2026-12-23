@@ -1,8 +1,8 @@
 /** A company's account served as something that is not an account stops the roster's read by name, and nothing is filed. */
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it } from 'vitest';
 import { ZodError } from 'zod';
 
-import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
 import { ACCOUNT_NOT_READ, AccountNotServed, rosterHere, RosterNotBelieved } from './roster-here.js';
 import type { RosterView } from './roster-through-the-view.js';
 

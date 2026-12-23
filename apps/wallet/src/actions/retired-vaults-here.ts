@@ -6,11 +6,11 @@
  * each vault's, through this wallet's own indexer; a side that could not be read is never taken as empty, and a read
  * that failed is never taken as a change finished.
  */
-import type { Hex } from '../../../../src/core/crypto.js';
-import type { ChainHereDoors } from '../../../../packages/web-shared/src/vault-doors.js';
-import { ON_CHAIN, moneyOnChainOf } from '../../../../packages/web-shared/src/money-on-chain.js';
-import { readHereOrUnread } from '../../../../packages/web-shared/src/vault-read-here.js';
-import type { VaultOnChainOnTheWire } from '../../../../packages/web-shared/src/vault-worker-client.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { ChainHereDoors } from 'vaults-web-shared/vault-doors.js';
+import { ON_CHAIN, moneyOnChainOf } from 'vaults-web-shared/money-on-chain.js';
+import { readHereOrUnread } from 'vaults-web-shared/vault-read-here.js';
+import type { VaultOnChainOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
 import type { CompanyReach } from './company-reach.js';
 
 const lower = (x: string): Hex => String(x).toLowerCase() as Hex;

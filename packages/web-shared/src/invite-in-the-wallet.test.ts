@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { invitationIdOf, invitationLink } from '../../../src/core/invitation.js';
+import { invitationIdOf, invitationLink } from 'vaults-core/core/invitation.js';
 
 const keyring = vi.hoisted(() => ({
   intents: [] as Record<string, string>[],

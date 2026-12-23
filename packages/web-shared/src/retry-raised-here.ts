@@ -1,14 +1,15 @@
-import type { AssetId, LedgerForm } from '../../../src/core/assets.js';
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { assetOfLeg, legChoiceOf, legEmployees, legName, legOf, payRecordsOf } from '../../../src/core/run-legs.js';
+import type { AssetId, LedgerForm } from 'vaults-core/core/assets.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { assetOfLeg, legChoiceOf, legEmployees, legName, legOf, payRecordsOf } from 'vaults-core/core/run-legs.js';
 import {
   receiptsOf,
   refuseARetryOfALegNeverOnChain,
   refuseARetryOfNobody,
   refuseRetryMaterialThatIsNotItsPeople
-} from '../../../src/core/run-raising.js';
-import type { PayrollRun, RunPayout, SealedProposal } from '../../../src/core/types.js';
+} from 'vaults-core/core/run-raising.js';
+import type { PayrollRun, RunPayout, SealedProposal } from 'vaults-core/core/types.js';
+
 import type { RoundOnThePage } from './governed-call-on-device.js';
 import { LegNotRaisedHere, type LegRaiseDoors } from './leg-raise-doors.js';
 import { writtenProvedAndFiled } from './raise-written-here.js';

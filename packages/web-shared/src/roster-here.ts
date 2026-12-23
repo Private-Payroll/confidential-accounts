@@ -3,12 +3,11 @@
  * Any seat files the roster whole, so each entry is believed only on its own signer's witnesses, never on who filed it.
  */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-
-import { openAccount } from '../../../src/core/account.js';
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { SERVED, servedOr, servedProposalsOf } from '../../../src/core/company-records-served.js';
-import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { FOUNDING_KEY_EPOCH, foundingStateRefusal, stateRecordId } from '../../../src/core/founding-state.js';
+import { openAccount } from 'vaults-core/core/account.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { SERVED, servedOr, servedProposalsOf } from 'vaults-core/core/company-records-served.js';
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { FOUNDING_KEY_EPOCH, foundingStateRefusal, stateRecordId } from 'vaults-core/core/founding-state.js';
 import {
   believedSigners,
   foundingRosterRefusal,
@@ -19,17 +18,18 @@ import {
   type RosterWitnesses,
   seatsNotBelieved,
   seatsStaying as stayingIn
-} from '../../../src/core/roster-record.js';
-import type { Account, SealedAccount, Signer } from '../../../src/core/types.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { companyRecordEntry, type ManifestEntryBody, recordKeyOf } from '../../../src/midnight/record-manifest.js';
-import { heldStandingOf } from '../../../src/midnight/records-held.js';
+} from 'vaults-core/core/roster-record.js';
+import type { Account, SealedAccount, Signer } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { companyRecordEntry, type ManifestEntryBody, recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
+import { heldStandingOf } from 'vaults-core/midnight/records-held.js';
 import {
   fromCompanyWire,
   type SealedCompanyRecord,
   verifiedCompanyFiler
-} from '../../../src/midnight/sealed-record-wire.js';
-import { companyRecordKey, filingRefusalOf } from '../../../src/midnight/seat-directory.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordKey, filingRefusalOf } from 'vaults-core/midnight/seat-directory.js';
+
 import { carriedEntriesEntered } from './carried-entries-entered.js';
 import { keysByPurpose } from './keys-by-purpose.js';
 import type { RecordsEntered } from './record-entered-here.js';

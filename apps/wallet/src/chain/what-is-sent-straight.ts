@@ -1,5 +1,4 @@
 /** What a call this wallet sends straight to the chain must be: the one call, the registry put or the vault call asked for. */
-import { type ChainCall } from '../../../../packages/web-shared/src/hand-over.js';
 import {
   bare,
   movesNoPrivateCoin,
@@ -7,10 +6,11 @@ import {
   nameOf,
   paysNoFeeOfItsOwn,
   type SubmittedTransaction
-} from '../../../../src/midnight/account-deploy.js';
-import { registryPutRefusal } from '../../../../src/wiring/registry-call-checks.js';
-import { isVaultCallKind, movesNothing, vaultCallRefusal } from '../../../../src/wiring/vault-call-checks.js';
-import { balancedIn, privateOffersOf, segmentsOf } from '../../../../src/wiring/what-a-transaction-carries.js';
+} from 'vaults-core/midnight/account-deploy.js';
+import { registryPutRefusal } from 'vaults-core/wiring/registry-call-checks.js';
+import { isVaultCallKind, movesNothing, vaultCallRefusal } from 'vaults-core/wiring/vault-call-checks.js';
+import { balancedIn, privateOffersOf, segmentsOf } from 'vaults-core/wiring/what-a-transaction-carries.js';
+import { type ChainCall } from 'vaults-web-shared/hand-over.js';
 
 /** Why the call owes or leaves over a token that is not its DUST fee, or null when it does not. */
 const owesMoreThanItsFee = (tx: SubmittedTransaction): string | null =>

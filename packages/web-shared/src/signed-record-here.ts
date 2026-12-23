@@ -3,9 +3,10 @@
  * whether the service gave every version the company's records name, and who counted toward the bar as the records
  * anchored each version. The read grants and the recovery window both read through these.
  */
-import { companyRecordEntry, recordKeyOf } from '../../../src/midnight/record-manifest.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import type { SignedCount } from '../../../src/midnight/signed-change-fold.js';
+import { companyRecordEntry, recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { SignedCount } from 'vaults-core/midnight/signed-change-fold.js';
+
 import type { DirectoryHere } from './vault-page-doors.js';
 
 /** One company record, by kind and id. */

@@ -4,10 +4,7 @@ import { identityFromWords } from 'midnight-identity';
 import { READY_PING } from 'midnight-identity/profile/channel';
 import { parseAsk } from 'midnight-identity/profile/request';
 import type { KeyringRequest } from 'midnight-identity/profile/request';
-import {
-  foundedAsTheWalletAnswers,
-  keyringAsTheWalletAnswers
-} from '../../../src/testing/a-wallet-founds-a-company.js';
+import { foundedAsTheWalletAnswers, keyringAsTheWalletAnswers } from 'vaults-wallet/testing/a-wallet-founds-a-company';
 import {
   PAYMENT_FAILED_SAYS,
   WALLET_DIALOG_NAME,

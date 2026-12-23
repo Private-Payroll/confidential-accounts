@@ -5,15 +5,15 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import * as accountModule from 'vaults-contracts/account';
+import accountManifest from 'vaults-contracts/account/contract-manifest.json';
+import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import * as vaultModule from 'vaults-contracts/vault';
+import vaultManifest from 'vaults-contracts/vault/contract-manifest.json';
+import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
+import networkKeys from 'vaults-wallet/keys/manifest.json';
 import { describe, expect, it } from 'vitest';
 
-import networkKeys from '../../../apps/wallet/public/keys/manifest.json';
-import accountManifest from '../../../contracts/managed/compiler/contract-manifest.json';
-import * as accountModule from '../../../contracts/managed/contract/index.js';
-import vaultManifest from '../../../contracts/managed-vault/compiler/contract-manifest.json';
-import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
-import { provingKeysHere } from '../../../contracts/test/keys-on-disk.js';
-import { VAULT_CIRCUITS } from '../../../src/midnight/vault-contract.js';
 import { MemoryArtefactCache, ProvingMaterialRefused } from './key-material.js';
 import { loadDeps, type ThisBuild, thisBuildsSources } from './vault-worker-entry.js';
 import { byCircuitName, runtimeVersionOf, zkConfigOver } from './zk-config.js';

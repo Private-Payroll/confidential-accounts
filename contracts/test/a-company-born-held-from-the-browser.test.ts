@@ -5,22 +5,18 @@ import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { creationShown } from 'midnight-identity/profile/creation-sign';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-
-import { labelReader } from '../../apps/wallet/src/chain/company-label-on-chain.js';
-import {
-  buildAccountDeploy,
-  creationCarriedAgain,
-  finishedCreation
-} from '../../packages/web-shared/src/vault-builder.js';
-import { toHex } from '../../src/core/crypto.js';
+import { toHex } from 'vaults-core/core/crypto.js';
 import {
   CREATION_STEPS,
   DEPLOYED_CIRCUITS,
   LATER_STEP_CIRCUITS,
   PER_TRANSACTION_CEILING
-} from '../../src/midnight/deferral.js';
-import { companyLabelFrom } from '../../src/testing/branded-ids.js';
+} from 'vaults-core/midnight/deferral.js';
+import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { labelReader } from 'vaults-wallet/chain/company-label-on-chain';
+import { buildAccountDeploy, creationCarriedAgain, finishedCreation } from 'vaults-web-shared/vault-builder.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
 import {
   accountBuilderDeps,
   accountKeyFile as keyFile,

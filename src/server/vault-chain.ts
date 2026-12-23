@@ -3,38 +3,38 @@ import { join } from 'node:path';
 import type { ContractState } from '@midnight-ntwrk/compact-runtime';
 import { vaultsInAccountState } from 'midnight-identity/profile/account-state';
 import { buildCreationInsert } from 'midnight-identity/profile/contract-keys';
-import { newestManifestOf, type ReleasedContract } from 'midnight-identity/wallet/released-versions';
-
-import { contractCallsOf } from '../../packages/web-shared/src/contract-call-built.js';
-import {
-  accountAtOneBlockOver,
-  accountCallChainOf,
-  atOneBlockOver,
-  payoutChainOf
-} from '../../packages/web-shared/src/one-block-read.js';
-import { fromHex, type Hex } from '../core/crypto.js';
-import type { AccountOpeningRecord } from '../core/types.js';
-import { buildCommitteeChange, type PlaceSignature } from '../midnight/company-authority.js';
-import { asThisRuntimeReadsIt, contractStateAt } from '../midnight/contract-state-at.js';
-import { CREATION_STEPS, DEPLOYED_CIRCUITS, FIRST_STEP_CIRCUITS } from '../midnight/deferral.js';
-import { foundingSealIn } from '../midnight/founding-seal.js';
-import { heldStateFromTheStart } from '../midnight/held-from-the-start.js';
-import type { AuthorityRead } from '../midnight/ledger.js';
-import { PAIR_NETWORK } from '../midnight/network.js';
+import { newestManifestOf } from 'midnight-identity/wallet/released-versions';
+import { fromHex, type Hex } from 'vaults-core/core/crypto.js';
+import type { AccountOpeningRecord } from 'vaults-core/core/types.js';
+import { buildCommitteeChange, type PlaceSignature } from 'vaults-core/midnight/company-authority.js';
+import { contractCallsOf } from 'vaults-core/midnight/contract-call-built.js';
+import { asThisRuntimeReadsIt, contractStateAt } from 'vaults-core/midnight/contract-state-at.js';
+import { CREATION_STEPS, FIRST_STEP_CIRCUITS } from 'vaults-core/midnight/deferral.js';
+import { foundingSealIn } from 'vaults-core/midnight/founding-seal.js';
+import { heldStateFromTheStart } from 'vaults-core/midnight/held-from-the-start.js';
+import type { AuthorityRead } from 'vaults-core/midnight/ledger.js';
+import { PAIR_NETWORK } from 'vaults-core/midnight/network.js';
 import {
   eventOnTheWire,
   indexerNoteEvents,
   indexerVaultTransactions,
   transactionThatCreatedOutput
-} from '../midnight/note-index.js';
-import type { MaintenanceAuthorityChoice } from '../midnight/partial-contract.js';
-import { publicDataProviderAt } from '../midnight/providers.js';
-import { isSignatureKind } from '../midnight/signature-kind.js';
-import { startingLedgerFrom } from '../midnight/vault-circuits.js';
-import type { Committee } from '../midnight/vault-committee.js';
-import { VAULT_CIRCUITS } from '../midnight/vault-contract.js';
-import { assertVaultLedgerIsThisBuilds } from '../midnight/vault-ledger-shape.js';
-import { vaultOutputHistoryFrom } from '../midnight/vault-output-history.js';
+} from 'vaults-core/midnight/note-index.js';
+import {
+  accountAtOneBlockOver,
+  accountCallChainOf,
+  atOneBlockOver,
+  payoutChainOf
+} from 'vaults-core/midnight/one-block-read.js';
+import type { MaintenanceAuthorityChoice } from 'vaults-core/midnight/partial-contract.js';
+import { publicDataProviderAt } from 'vaults-core/midnight/providers.js';
+import { isSignatureKind } from 'vaults-core/midnight/signature-kind.js';
+import { startingLedgerFrom } from 'vaults-core/midnight/vault-circuits.js';
+import type { Committee } from 'vaults-core/midnight/vault-committee.js';
+import { assertVaultLedgerIsThisBuilds } from 'vaults-core/midnight/vault-ledger-shape.js';
+import { vaultOutputHistoryFrom } from 'vaults-core/midnight/vault-output-history.js';
+import { accountVerifierKeysIn } from 'vaults-core/midnight/verifier-keys.js';
+
 import type { VaultChain } from './company-vaults.js';
 
 /** A state the chain served, as bytes: it is outside input, so it is checked before anything reads it. */
@@ -65,8 +65,8 @@ const hex = (bytes: Uint8Array): Hex => Array.from(bytes, (b) => b.toString(16).
 export async function vaultChainFromTheIndexer(indexer: { url: string; wsUrl: string }): Promise<VaultChain> {
   const [provider, vault, accountContract] = await Promise.all([
     publicDataProviderAt({ indexerUrl: indexer.url, indexerWsUrl: indexer.wsUrl }),
-    import('../../contracts/managed-vault/contract/index.js'),
-    import('../../contracts/managed/contract/index.js')
+    import('vaults-contracts/vault'),
+    import('vaults-contracts/account')
   ]);
   const events = indexerNoteEvents(indexer.url);
   const readLedger = (state: unknown) => vault.ledger(asRuntime(state).data);
@@ -118,40 +118,6 @@ export async function vaultChainFromTheIndexer(indexer: { url: string; wsUrl: st
   };
 }
 
-/** Reads a compiled contract's verifier keys through its manifest, pinned to the newest release's when that names one. */
-function verifierKeyReader(dir: string, contract: ReleasedContract): (circuit: string) => Promise<Uint8Array> {
-  const zk = import('@midnightntwrk/midnight-js-node-zk-config-provider').then(
-    ({ NodeZkConfigProvider }) =>
-      new NodeZkConfigProvider<string>(dir, { expectedManifestHash: newestManifestOf(contract) })
-  );
-  return async (circuit) => new Uint8Array(await (await zk).getVerifierKey(circuit));
-}
-
-/** Every vault circuit's verifying key, read once from this build's own artefacts. */
-export function vaultVerifierKeysIn(root: string): () => Promise<ReadonlyMap<string, Uint8Array>> {
-  const key = verifierKeyReader(join(root, 'contracts', 'managed-vault'), 'vault');
-  let read: Map<string, Uint8Array> | null = null;
-  return async () => {
-    read ??= new Map(
-      await Promise.all(VAULT_CIRCUITS.map(async (c): Promise<[string, Uint8Array]> => [c, await key(c)]))
-    );
-    return read;
-  };
-}
-
-/** The company account's verifying keys for `circuits` (its creation's unless named), each read once from this build's
- * own artefacts, so a plug-in's key is read only for a company that holds the plug-ins. */
-export function accountVerifierKeysIn(
-  root: string
-): (circuits?: readonly string[]) => Promise<ReadonlyMap<string, Uint8Array>> {
-  const key = verifierKeyReader(join(root, 'contracts', 'managed'), 'account');
-  const read = new Map<string, Uint8Array>();
-  return async (circuits = DEPLOYED_CIRCUITS) => {
-    for (const c of circuits) if (!read.has(c)) read.set(c, await key(c));
-    return new Map(circuits.map((c): [string, Uint8Array] => [c, read.get(c)!]));
-  };
-}
-
 /**
  * What this service reads a company's creation against, from this build's artefacts under `root`: the account's state at
  * deploy as the founding device assembles it, the first step's verifying keys, and the second step its wallet signs.
@@ -159,21 +125,19 @@ export function accountVerifierKeysIn(
 export function accountCreationExpectationsIn(root: string) {
   const keysOf = accountVerifierKeysIn(root);
   const loaded = (async () => {
-    const [L, runtime, contracts, compactJs, account, witnessesModule, zk, start, types, providers, modules] =
+    const [L, runtime, contracts, account, { compiledAccount }, zk, start, types, providers, modules] =
       await Promise.all([
         import('@midnightntwrk/ledger-v9'),
         import('@midnight-ntwrk/compact-runtime'),
         import('@midnightntwrk/midnight-js-contracts'),
-        import('@midnightntwrk/compact-js'),
-        import('../../contracts/managed/contract/index.js'),
-        import('../../contracts/src/witnesses.js'),
+        import('vaults-contracts/account'),
+        import('vaults-contracts/account/compiled'),
         import('@midnightntwrk/midnight-js-node-zk-config-provider'),
-        import('../../packages/web-shared/src/account-start.js'),
+        import('vaults-core/midnight/account-start.js'),
         import('@midnightntwrk/midnight-js-types'),
-        import('../midnight/providers.js'),
-        import('../midnight/contract-modules.js')
+        import('vaults-core/midnight/providers.js'),
+        import('vaults-core/midnight/contract-modules.js')
       ]);
-    const { CompiledContract } = compactJs;
     return {
       L,
       runtime,
@@ -187,9 +151,7 @@ export function accountCreationExpectationsIn(root: string) {
         settingsFor: providers.transactionSettingsFor,
         accountModuleFor: modules.accountModuleFor
       }),
-      compiled: CompiledContract.make('ConfidentialAccount', account.Contract).pipe(
-        CompiledContract.withWitnesses(witnessesModule.witnesses)
-      ),
+      compiled: compiledAccount,
       zkConfig: new zk.NodeZkConfigProvider(join(root, 'contracts', 'managed'), {
         expectedManifestHash: newestManifestOf('account')
       })

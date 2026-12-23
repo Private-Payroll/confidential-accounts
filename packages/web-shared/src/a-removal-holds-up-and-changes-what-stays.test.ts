@@ -1,13 +1,12 @@
 /** What a removal holds up while it is raised and approved, and what the devices that stay change once it is done. */
 
+import { type Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { PrivatePaymentOrderOnTheWire } from 'vaults-core/midnight/private-payment-wire.js';
+import { type ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { type Hex } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import type { PrivatePaymentOrderOnTheWire } from '../../../src/midnight/private-payment-wire.js';
-import { type ManifestEntry } from '../../../src/midnight/record-manifest.js';
-import { aWorkerAnswering } from '../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
 import {
   ACC,
   aCompany,
@@ -30,6 +29,7 @@ import { chargeTheRunHere } from './run-charged-here.js';
 import type { CompanyRecordsHere } from './run-rebuilt-here.js';
 import { leavingBoundariesHere, LeavingNotRead, seatsLeavingHere } from './seats-leaving-here.js';
 import { removeSignerOnDevice } from './signer-removed-on-device.js';
+import { aWorkerAnswering } from './testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { judgeIn } from './vault-page-doors.js';
 
 vi.mock('./spending-policy-read-here.js', async (importOriginal) => ({

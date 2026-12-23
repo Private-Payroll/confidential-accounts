@@ -2,12 +2,14 @@
  * A private deposit journals its coin before the call, the product's store keeps what the
  * client wrote, and the circuits take the run, the path and the secret as they stand.
  */
+import { pureCircuits as vaultCircuits } from 'vaults-contracts/vault';
+import { toHex } from 'vaults-core/core/crypto.js';
+import { NoDepositKey } from 'vaults-core/midnight/deposits-on-the-chain.js';
+import { sealedOf } from 'vaults-core/midnight/vault-pool.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
 import { describe, expect, it } from 'vitest';
 
-import { pureCircuits as vaultCircuits } from '../../contracts/managed-vault/contract/index.js';
-import { toHex } from '../core/crypto.js';
 import { PostgresStore } from '../db/postgres-store.js';
-import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { freshDatabase } from '../testing/fresh-store.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import {
@@ -26,8 +28,6 @@ import {
   SECRET,
   VAULT
 } from './a-vault-ledger-on-a-fake-chain.test-support.js';
-import { NoDepositKey } from './deposits-on-the-chain.js';
-import { sealedOf } from './vault-pool.js';
 
 /** A circuit's argument that must be bytes; any other fails the test here. */
 const bytesOf = (arg: unknown): Uint8Array => {
@@ -136,12 +136,12 @@ describe("the product's store, from where a person stands", () => {
   it('CREATES, DEPOSITS AND PAYS through the ledger with every record in the database, and a second connection rebuilds the vault from them', async () => {
     const { default: postgres } = await import('postgres');
     const { openVaultRecords, NOTHING_IS_KEPT_ELSEWHERE } = await import('../db/vault-records.js');
-    const { SealedNotePool, openPool } = await import('./vault-pool.js');
+    const { SealedNotePool, openPool } = await import('vaults-core/midnight/vault-pool.js');
     const { PaymentJournalInStore, DepositJournalInStore, attemptsFromJournalVersions } =
-      await import('./vault-journal.js');
-    const { reconcileVaultPool } = await import('./vault-pool-reconciled.js');
-    const { commitmentForNote } = await import('./vault-recovery.js');
-    const { newWrappingKeypair } = await import('../core/crypto.js');
+      await import('vaults-core/midnight/vault-journal.js');
+    const { reconcileVaultPool } = await import('vaults-core/midnight/vault-pool-reconciled.js');
+    const { commitmentForNote } = await import('vaults-core/midnight/vault-recovery.js');
+    const { newWrappingKeypair } = await import('vaults-core/core/crypto.js');
 
     const k = newWrappingKeypair();
     const signers = async () => [{ id: 'kc', wrappingPublicKey: k.publicKey }];

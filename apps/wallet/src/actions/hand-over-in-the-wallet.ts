@@ -5,9 +5,9 @@
  */
 import { intentShapeOf } from 'midnight-identity/profile/act-shape';
 import { FEE_SPONSORED, FEE_SPONSORED_DONE, listsRoute } from 'midnight-identity/profile/act-intents';
-import type { RecordWrite } from '../../../../packages/web-shared/src/records-source.js';
-import { THROUGH_THE_SERVICE, type ChainCall, type HandOver } from '../../../../packages/web-shared/src/hand-over.js';
-import { OUR_SERVICE, serviceAddressRefusal } from '../../../../src/midnight/company-service-record.js';
+import type { RecordWrite } from 'vaults-web-shared/records-source.js';
+import { THROUGH_THE_SERVICE, type ChainCall, type HandOver } from 'vaults-web-shared/hand-over.js';
+import { OUR_SERVICE, serviceAddressRefusal } from 'vaults-core/midnight/company-service-record.js';
 import {
   provenOnTheChainAlready,
   straightFromTheOwnWallet,

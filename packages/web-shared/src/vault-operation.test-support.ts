@@ -6,33 +6,33 @@ import { schnorr } from '@noble/curves/secp256k1.js';
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { seatBarOf } from 'midnight-identity/profile/records-key';
-
-import { ledgerTokenOf } from '../../../src/core/assets.js';
-import { type Hex, toHex } from '../../../src/core/crypto.js';
-import { approverRosterFrom, EVERY_RIGHT } from '../../../src/core/vault-approvers.js';
+import { ledgerTokenOf } from 'vaults-core/core/assets.js';
+import { type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { approverRosterFrom, EVERY_RIGHT } from 'vaults-core/core/vault-approvers.js';
 import {
   openNonceSecrets,
   recordsKeypairFrom,
   startNonceSecret,
   startNonceSecretAgain
-} from '../../../src/midnight/company-nonce-secret.js';
-import { vaultNoteCommitment } from '../../../src/midnight/note-index.js';
+} from 'vaults-core/midnight/company-nonce-secret.js';
+import { vaultNoteCommitment } from 'vaults-core/midnight/note-index.js';
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire
-} from '../../../src/midnight/private-payment-wire.js';
-import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { PaymentJournalInStore } from '../../../src/midnight/vault-journal.js';
-import type { Note } from '../../../src/midnight/vault-notes.js';
-import { MemorySealedPoolStore, SealedNotePool, type SealedPool } from '../../../src/midnight/vault-pool.js';
-import { type ASeat, aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
-import { aWorkerAnswering } from '../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../src/testing/assets.js';
-import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
-import { seatOpenedFor } from '../../../src/testing/directory-seats.js';
+} from 'vaults-core/midnight/private-payment-wire.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
+import type { Note } from 'vaults-core/midnight/vault-notes.js';
+import { MemorySealedPoolStore, SealedNotePool, type SealedPool } from 'vaults-core/midnight/vault-pool.js';
+import { type ASeat, aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+
 import { proposalsKeptInATest } from './a-vaults-start-proposals.test-support.js';
 import type { Kept, KeptOnThisDevice } from './in-flight-on-this-device.js';
 import type { LegDoors } from './leg-paid-here.js';
+import { aWorkerAnswering } from './testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { seatOpenedFor } from './testing/directory-seats.js';
 import { confirmPayment, type EventOnTheWire, notesForPayment, poolAfterPayment } from './vault-builder.js';
 import type { SecretReaderSources, VaultChainView } from './vault-doors.js';
 import type { PaymentInFlight, PaymentsInFlight } from './vault-payment-in-flight.js';

@@ -3,8 +3,8 @@
  * the grants: it signs with the seat's filing key, so only the wallet runs it, never the page. Reading and judging the
  * grants is `purpose-wraps.ts`'s.
  */
-import { canonical, sign, signingPublicKeyOf, type Hex } from '../../../src/core/crypto.js';
-import { purposeKey } from '../../../src/core/sealed-records.js';
+import { canonical, sign, signingPublicKeyOf, type Hex } from 'vaults-core/core/crypto.js';
+import { purposeKey } from 'vaults-core/core/sealed-records.js';
 import {
   carriedFrom,
   entriesInOrder,
@@ -15,10 +15,10 @@ import {
   takesAway,
   type GrantEntry,
   type ReadersHandedIn
-} from '../../../src/midnight/grants-record.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { barReadable, quorumOf } from '../../../src/midnight/seat-quorum.js';
-import type { PoolSigner } from '../../../src/midnight/vault-pool.js';
+} from 'vaults-core/midnight/grants-record.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { barReadable, quorumOf } from 'vaults-core/midnight/seat-quorum.js';
+import type { PoolSigner } from 'vaults-core/midnight/vault-pool.js';
 import type { CompanyKeyHere } from './company-key-here.js';
 import { grantsHere, type GrantsDoors } from './purpose-wraps.js';
 

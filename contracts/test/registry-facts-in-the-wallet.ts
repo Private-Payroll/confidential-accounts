@@ -3,9 +3,9 @@
  * wallet that derived the keys, tags or sealed layout another way would miss entries already written. A sealed entry's nonce is random.
  */
 import { gcm } from '@noble/ciphers/aes.js';
-
-import { identityFromSecret } from '../../packages/identity/src/keys/derivation.js';
-import { companyLabelOf } from '../../packages/identity/src/profile/company-label.js';
+import { identityFromSecret } from 'midnight-identity/keys/derivation';
+import { type NetworkName, NETWORKS } from 'midnight-identity/network';
+import { companyLabelOf } from 'midnight-identity/profile/company-label';
 import {
   entrySealingKey,
   openEntry,
@@ -13,8 +13,8 @@ import {
   registryKey,
   sealEntry,
   tagAt
-} from '../../packages/identity/src/profile/private-registry.js';
-import { type NetworkName, NETWORKS } from '../../packages/identity/src/wallet/network.js';
+} from 'midnight-identity/profile/private-registry';
+
 import type { RegistryWalletFacts } from './frozen-facts.js';
 
 const SECRET = new Uint8Array(32).fill(7);

@@ -11,7 +11,7 @@ import {
   type ServiceReach
 } from 'vaults-web-shared/company-service-here.js';
 import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
-import { canonical } from '../../../../src/core/crypto.js';
+import { canonical } from 'vaults-core/core/crypto.js';
 import {
   companyServiceOf,
   serviceAddressRefusal,
@@ -19,7 +19,7 @@ import {
   serviceInForce,
   type CompanyService,
   type ServiceVersion
-} from '../../../../src/midnight/company-service-record.js';
+} from 'vaults-core/midnight/company-service-record.js';
 import { namedBefore } from './named-before.js';
 import type { PageView } from './filing-judge.js';
 import { refusalOf, SEAT_REFUSALS, type ActRefusal } from './refusals.js';

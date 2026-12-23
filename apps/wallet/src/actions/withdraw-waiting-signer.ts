@@ -1,13 +1,13 @@
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { InvitationRefused, SeatMayNotInvite } from '../../../../packages/web-shared/src/invitation-on-device.js';
+import { InvitationRefused, SeatMayNotInvite } from 'vaults-web-shared/invitation-on-device.js';
 import {
   withdrawalReadsHere,
   withdrawWaitingSignerHere,
   type WaitingReads,
   type WithdrawalReads
-} from '../../../../packages/web-shared/src/waiting-signer-withdrawn.js';
-import { RecordWithheld } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
+} from 'vaults-web-shared/waiting-signer-withdrawn.js';
+import { RecordWithheld } from 'vaults-web-shared/http-sealed-pool-store.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import { chainTimeOf } from './chain-time.js';
 import {
   companyReachFor,

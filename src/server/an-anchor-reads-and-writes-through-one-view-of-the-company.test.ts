@@ -1,6 +1,12 @@
 /* An anchor reads and writes through the step's one view of the company: every read through it, every write through its
    one write after the check that nobody else changed the company; a refused write ends the view. */
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
+import { type Hex } from 'vaults-core/core/crypto.js';
+import { isTreeHeader } from 'vaults-core/core/filings-checked.js';
+import { manifestPaths } from 'vaults-core/midnight/record-manifest.js';
+import { treeBatchOf, type TreeHeader } from 'vaults-core/midnight/record-tree.js';
+import { type RetireChange } from 'vaults-core/midnight/seat-directory.js';
+import { bodyList, bodyString } from 'vaults-core/testing/answer-body.js';
 import { directoryChangeFiledHere } from 'vaults-web-shared/anchored-on-the-way-in.js';
 import { heldHere } from 'vaults-web-shared/anchored-through-the-view.js';
 import { anchorServiceThrough } from 'vaults-web-shared/anchored-through-the-view.js';
@@ -16,20 +22,15 @@ import { ViewEnded } from 'vaults-web-shared/company-view-probe.js';
 import { FiledNotEntered, recordsEnteredFor } from 'vaults-web-shared/record-entered-here.js';
 import { type AnchorDoors, anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
+import { anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { foundingRecordsOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { type TreeKept, treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import { directoryWithItsRecordsHere } from 'vaults-web-shared/vault-page-doors.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { type Hex } from '../core/crypto.js';
-import { manifestPaths } from '../midnight/record-manifest.js';
-import { treeBatchOf, type TreeHeader } from '../midnight/record-tree.js';
-import { type RetireChange } from '../midnight/seat-directory.js';
-import { aWorkerAnswering } from '../testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { bodyList, bodyString } from '../testing/answer-body.js';
-import { anchorFunctions, anchorSentInATest } from '../testing/record-tree-double.js';
-import { foundingRecordsOver } from '../testing/writes-over-a-send.js';
 import {
   acmeChain,
   acmeDirectoryDeps,
@@ -46,7 +47,6 @@ import {
   readCompany,
   type Seat
 } from './a-company-of-two-seats.test-support.js';
-import { isTreeHeader } from './filings-checked.js';
 
 aCompanyOfTwoSeats();
 

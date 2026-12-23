@@ -4,7 +4,7 @@
  * the transaction that created a note. Never read by the page or the company's service.
  */
 import { newestTimeToLive, type VaultBuilderDeps } from './vault-builder.js';
-import { fromBase64 } from './base64-bytes.js';
+import { fromBase64 } from 'vaults-core/core/base64-bytes.js';
 import { vaultAsDeployed } from './vault-as-deployed.js';
 import type { VaultAnswer, VaultAsk } from './vault-worker-client.js';
 import type { WorkerDeps } from './vault-worker-deps.js';

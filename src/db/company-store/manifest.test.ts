@@ -1,7 +1,5 @@
-import { describe, expect, it } from 'vitest';
-
-import { type Hex, newSigningKeypair } from '../../core/crypto.js';
-import { type ManifestEntry, signManifestEntry } from '../../midnight/record-manifest.js';
+import { type Hex, newSigningKeypair } from 'vaults-core/core/crypto.js';
+import { type ManifestEntry, signManifestEntry } from 'vaults-core/midnight/record-manifest.js';
 import {
   checkedAfter,
   type CheckedHead,
@@ -9,11 +7,13 @@ import {
   GENESIS,
   headStepOf,
   type TreeHeader
-} from '../../midnight/record-tree.js';
-import { FOUNDING_RECORDS } from '../../midnight/records-held.js';
-import { aSealedAccount } from '../../testing/a-sealed-account-of-members.js';
+} from 'vaults-core/midnight/record-tree.js';
+import { FOUNDING_RECORDS } from 'vaults-core/midnight/records-held.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { headsByTheAccount, nextHeaderOver } from 'vaults-web-shared/testing/record-tree-double.js';
+import { describe, expect, it } from 'vitest';
+
 import { freshDatabase } from '../../testing/fresh-store.js';
-import { headsByTheAccount, nextHeaderOver } from '../../testing/record-tree-double.js';
 import { aCompanyMade } from '../../testing/scopes-through-their-checks.js';
 import { CompanyStore } from '../company-store.js';
 import { PostgresStore } from '../postgres-store.js';

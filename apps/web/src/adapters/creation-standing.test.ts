@@ -253,7 +253,7 @@ describe('what each standing means', () => {
    * key, or the saved keys are not needed where the next step is built from what this browser keeps. */
   it('has an entry for every standing, names what a finished company waits on, and needs the keys where a kept creation is read', async () => {
     const { CREATION_STANDINGS, STAGE } = await load();
-    const { COMPANY_CREATION_STATES } = await import('../../../../src/core/company-founding.js');
+    const { COMPANY_CREATION_STATES } = await import('vaults-core/core/company-founding.js');
     expect(Object.keys(CREATION_STANDINGS).sort()).toEqual([...COMPANY_CREATION_STATES].sort());
     expect(CREATION_STANDINGS.finished.stage).toBe(STAGE.shown);
     expect(CREATION_STANDINGS['pay-key-owed'].stage).toBe(STAGE.key);

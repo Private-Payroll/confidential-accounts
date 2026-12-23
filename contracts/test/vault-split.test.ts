@@ -1,12 +1,12 @@
 /** A vault divides one of its own notes and keeps both halves; the test to read first spends a half, since a derivation that is only compared is unproven. */
 import type { ChargedState } from '@midnight-ntwrk/compact-runtime';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { type PayoutLeafInput } from 'vaults-core/midnight/payout-tree.js';
+import { coinsKeptBy } from 'vaults-core/midnight/vault-coins.js';
+import { noFurtherNote } from 'vaults-core/midnight/vault-step-notes.js';
+import { answeredTo, workerDepsWith } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import { type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
-import { coinsKeptBy } from '../../src/midnight/vault-coins.js';
-import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
-import { answeredTo, workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import {
   type Contract as Vault,
@@ -190,7 +190,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
     it("A SPLIT NOBODY JOURNALLED, MADE UNDER AN APPROVED RUN BY A HOLDER OF THE SECRET: A DEVICE'S REBUILD NAMES BOTH PIECES FROM THE CHAIN'S SPLIT JOURNAL, AND ONE IS SPENT", async () => {
       /* The record holds only the 1,000 the split took; the vault worker's rebuild is handed that, the secret and the chain, and names what the chain holds. */
       await split(TOKEN_BYTES, 300n, 0xb3);
-      const { answerVaultAsk } = await import('../../packages/web-shared/src/vault-worker-entry.js');
+      const { answerVaultAsk } = await import('vaults-web-shared/vault-worker-entry.js');
       const ledger = vaultLedger(vaultState);
       const answer = await answerVaultAsk(
         async () => workerDepsWith({ vault: await import('../managed-vault/contract/index.js') }),

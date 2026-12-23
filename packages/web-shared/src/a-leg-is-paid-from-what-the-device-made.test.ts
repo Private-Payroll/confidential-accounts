@@ -3,10 +3,7 @@
  * service wrote them, kept beside this file, one's leg raised again here. Stand-ins are named where used.
  */
 
-import { describe, expect, it } from 'vitest';
-import { z } from 'zod';
-
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
+import { pureCircuits } from 'vaults-contracts/account';
 import {
   canonical,
   type Hex,
@@ -15,27 +12,26 @@ import {
   seal,
   type Sealed,
   unseal
-} from '../../../src/core/crypto.js';
-import { signedFoundingState } from '../../../src/core/founding-state.js';
-import { openSealedRun, sealedRunOf } from '../../../src/core/run-legs.js';
-import { openRecord, sealRecord } from '../../../src/core/sealed-records.js';
-import { payKeyCommitmentOf } from '../../../src/midnight/pay-key-commitment.js';
-import { aCompanyAsWritten, aFixtureRead } from '../../../src/testing/a-company-as-written.js';
-import { aOneSeatDirectory, ONE_SEAT, ONE_SEATS_COMMITTEE } from '../../../src/testing/a-companys-records-read-here.js';
+} from 'vaults-core/core/crypto.js';
+import { signedFoundingState } from 'vaults-core/core/founding-state.js';
+import { openSealedRun, sealedRunOf } from 'vaults-core/core/run-legs.js';
+import { openRecord, sealRecord } from 'vaults-core/core/sealed-records.js';
+import { payKeyCommitmentOf } from 'vaults-core/midnight/pay-key-commitment.js';
+import { aCompanyAsWritten, aFixtureRead } from 'vaults-core/testing/a-company-as-written.js';
+import { registryWithTestPrivateForms } from 'vaults-core/testing/assets.js';
+import { runsFiledBy } from 'vaults-core/testing/runs-a-seat-filed.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
 import { aRunRaisedAgainHere } from '../../../src/testing/a-run-raised-again-here.js';
-import { registryWithTestPrivateForms } from '../../../src/testing/assets.js';
-import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
 import { payingStateOf } from '../../../src/testing/payslips-of-a-run-drawn-here.js';
-import {
-  everyRunAndProposalEntered,
-  heldServing,
-  roundsOnATestChain
-} from '../../../src/testing/record-tree-double.js';
-import { runsFiledBy } from '../../../src/testing/runs-a-seat-filed.js';
-import { vaultDetails } from '../../../src/testing/vault-details.js';
 import { NotMadeHere } from './material-made-here.js';
 import { type PaymentsHereDeps, paymentViewHere, privatePaymentsHere } from './payments-made-here.js';
 import type { CompanyRecordsHere } from './run-rebuilt-here.js';
+import { aOneSeatDirectory, ONE_SEAT, ONE_SEATS_COMMITTEE } from './testing/a-companys-records-read-here.js';
+import { noOneOffsHere } from './testing/no-one-offs.js';
+import { everyRunAndProposalEntered, heldServing, roundsOnATestChain } from './testing/record-tree-double.js';
 
 /** Two companies as the service wrote them: one whose proposal was sent, with what the ledger read of who is paid among its
  * leaves, its first leaf and the leg once that leaf reads paid; one never sent. */

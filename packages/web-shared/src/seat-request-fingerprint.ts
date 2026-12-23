@@ -3,7 +3,7 @@
  * device about to seat somebody works it out from the request itself, so keys swapped on their way are refused before
  * anybody is seated.
  */
-import type { PendingSignerPayload } from '../../../src/core/types.js';
+import type { PendingSignerPayload } from 'vaults-core/core/types.js';
 import { seatKeyFingerprint, tidyFingerprint } from 'midnight-identity/profile/fingerprint';
 /** Thrown when the fingerprint a joiner reads out is not the one of the keys about to be seated. */
 export class FingerprintsDiffer extends Error {

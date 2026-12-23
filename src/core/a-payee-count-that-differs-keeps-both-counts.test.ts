@@ -1,9 +1,12 @@
 /** A proposal whose payee count is not its payments' is refused with both counts kept, in words that fit where it was checked. */
+import { ledgerFormOf } from 'vaults-core/core/assets.js';
+import {
+  PAYEES_NOT_AS_APPROVED,
+  refuseWhatTheVaultCannotPay,
+  VaultCannotPayThisProposal
+} from 'vaults-core/core/vault-holdings.js';
+import { TEST_TOKEN_ROW } from 'vaults-core/testing/assets.js';
 import { describe, expect, it } from 'vitest';
-
-import { TEST_TOKEN_ROW } from '../testing/assets.js';
-import { ledgerFormOf } from './assets.js';
-import { PAYEES_NOT_AS_APPROVED, refuseWhatTheVaultCannotPay, VaultCannotPayThisProposal } from './vault-holdings.js';
 
 const shielded = ledgerFormOf(TEST_TOKEN_ROW, 'shielded');
 const neverRead = {

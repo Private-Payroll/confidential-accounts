@@ -1,11 +1,11 @@
 /* The same invitation signed again and served under another id is one invitation: the proposal is approved and its seat
    admitted. */
+import { type Hex } from 'vaults-core/core/crypto.js';
+import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
 import { admitSignerHere } from 'vaults-web-shared/roster-filed-here.js';
 import { approveSeatInvitationOnDevice } from 'vaults-web-shared/seat-invited-on-device.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex } from '../core/crypto.js';
-import { proposalEntry } from '../midnight/record-manifest.js';
 import { keptNow, served } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

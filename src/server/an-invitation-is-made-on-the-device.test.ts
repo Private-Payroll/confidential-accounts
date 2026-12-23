@@ -1,42 +1,24 @@
 /** An invitation is made on the inviting signer's device, and the service keeps only what opens nothing. */
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
+import { seatBlinding, walletKeyProvedBy } from 'vaults-core/core/seat-opening.js';
+import { storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
+import { aJoinersWallet, aWalletSecret } from 'vaults-core/testing/a-joiners-wallet.js';
+import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import type { PendingSeat } from 'vaults-web-shared/keyring.js';
+import { enteredHere } from 'vaults-web-shared/testing/records-entered.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { type Hex, HEX64 } from '../core/crypto.js';
-import { seatBlinding, walletKeyProvedBy } from '../core/seat-opening.js';
-import { storedSignerLeaf } from '../core/signer-leaf.js';
-import { aJoinersWallet, aWalletSecret } from '../testing/a-joiners-wallet.js';
 import { aPayeesCode } from '../testing/a-payee-code-as-its-fingerprint-reads-it.js';
 import { signerOfferOf } from '../testing/a-signer-offer-as-a-link-opens-it.js';
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
-import { companyLabelFrom } from '../testing/branded-ids.js';
-import { enteredHere } from '../testing/records-entered.js';
 vi.mock('midnight-identity/network', async (original) =>
   (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
 );
 import { identityFromSecret } from 'midnight-identity';
 import { payeeCodeFingerprint } from 'midnight-identity/profile/fingerprint';
 import { type JoinCode, type SignerParts, signJoinCode } from 'midnight-identity/profile/join-code';
-import { newSeatKeys } from 'vaults-web-shared/accept-seat.js';
-import { addSignerFromCodeHere } from 'vaults-web-shared/invitation-by-code.js';
-import {
-  InvitationNotMade,
-  InvitationRefused,
-  type InvitationSend,
-  inviteHere,
-  type InviteSpecs,
-  SeatMayNotInvite
-} from 'vaults-web-shared/invitation-on-device.js';
-import {
-  acceptAsPayeeHere,
-  acceptAsSignerHere,
-  makeSignerCodeHere,
-  openInvitationHere,
-  payeeHandoverOf
-} from 'vaults-web-shared/invitation-taken-on-device.js';
-
-import { newSigningKeypair } from '../core/crypto.js';
+import { newSigningKeypair } from 'vaults-core/core/crypto.js';
 import {
   acceptanceHashOf,
   acceptanceProofOf,
@@ -56,14 +38,34 @@ import {
   thresholdTheInvitationSets,
   tokenOfLink,
   whyThisOfferCannotBeMade
-} from '../core/invitation.js';
-import { SimulatedCommitments } from '../core/ledger.js';
-import { openPerson } from '../core/person-record.js';
-import { openFromInbox, sealToInbox } from '../core/sealed-records.js';
-import { refuseASeatKeyNotFromTheInvitee } from '../core/seat-invite-proof.js';
-import { scopeOfRole } from '../core/seat-rights.js';
-import type { PendingSignerPayload } from '../core/types.js';
-import { theNetwork } from '../midnight/network.js';
+} from 'vaults-core/core/invitation.js';
+import { SimulatedCommitments } from 'vaults-core/core/ledger.js';
+import { openPerson } from 'vaults-core/core/person-record.js';
+import { openFromInbox, sealToInbox } from 'vaults-core/core/sealed-records.js';
+import { refuseASeatKeyNotFromTheInvitee } from 'vaults-core/core/seat-invite-proof.js';
+import { scopeOfRole } from 'vaults-core/core/seat-rights.js';
+import type { PendingSignerPayload } from 'vaults-core/core/types.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
+import { newSeatKeys } from 'vaults-web-shared/accept-seat.js';
+import { addSignerFromCodeHere } from 'vaults-web-shared/invitation-by-code.js';
+import {
+  InvitationNotMade,
+  InvitationRefused,
+  type InvitationSend,
+  inviteHere,
+  type InviteSpecs,
+  SeatMayNotInvite
+} from 'vaults-web-shared/invitation-on-device.js';
+import {
+  acceptAsPayeeHere,
+  acceptAsSignerHere,
+  makeSignerCodeHere,
+  openInvitationHere,
+  payeeHandoverOf
+} from 'vaults-web-shared/invitation-taken-on-device.js';
+import { codeAsksOver, NOTHING_FILED, onlyReads, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+
+import { theNetwork } from '../network-setting.js';
 import {
   CLEOS,
   CLEOS_KEY,
@@ -71,8 +73,6 @@ import {
   LEAVES,
   SIGNS
 } from '../testing/an-invitation-is-made-on-the-device.test-support.js';
-import { payeeFor } from '../testing/payees.js';
-import { codeAsksOver, NOTHING_FILED, onlyReads, writesOver } from '../testing/writes-over-a-send.js';
 import {
   ACME,
   ACME_INBOX,

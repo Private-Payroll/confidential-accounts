@@ -7,14 +7,14 @@
  * a page approves from the company's proposals.
  */
 import { describe, expect, it } from 'vitest';
-import type { Hex } from '../../../src/core/crypto.js';
-import { NO_ASSET } from '../../../src/core/assets.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { NO_ASSET } from 'vaults-core/core/assets.js';
 import {
   sealGovernanceProposal,
   sealVaultSecretProposal,
   signProposalFiling
-} from '../../../src/core/proposal-filing.js';
-import type { SealedProposal } from '../../../src/core/types.js';
+} from 'vaults-core/core/proposal-filing.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
 import { NotOpenedOnThisDevice, openTheRoundHere } from './round-opened-here.js';
 import type { GovernedCallService } from './governed-call-on-device.js';
 

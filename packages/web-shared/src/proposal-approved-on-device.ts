@@ -1,6 +1,7 @@
 /** An approval of a proposal, built and sent from this device once the page, the records and the chain agree on it. */
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { causesOf } from '../../../src/midnight/wallet-sdk-failure.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { causesOf } from 'vaults-core/midnight/wallet-sdk-failure.js';
+
 import type { RoundChangeOnTheWire } from './governed-call-builder.js';
 import {
   filerHere,

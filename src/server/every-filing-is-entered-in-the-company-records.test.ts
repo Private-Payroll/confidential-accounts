@@ -2,15 +2,26 @@
  * Every filing a device makes is entered in the company's records by the seat that filed it, as the digest of what it signed, once the service has kept it.
  * A filing whose entry is missing is never anchored, so no other device believes it until a seat's device enters the entry its filer signed.
  */
+import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
-import { bodyField } from '../testing/answer-body.js';
 vi.mock('midnight-identity/network', async (original) =>
   (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
 );
 import { identityFromSecret } from 'midnight-identity';
 import { signJoinCode } from 'midnight-identity/profile/join-code';
+import { pureCircuits } from 'vaults-contracts/account';
+import { newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { carriedEntryRefusal } from 'vaults-core/midnight/carried-entry.js';
+import {
+  companyRecordEntry,
+  runEntry,
+  signedWithItsEntry,
+  signManifestEntry
+} from 'vaults-core/midnight/record-manifest.js';
+import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
 import { recordEnteredHere } from 'vaults-web-shared/carried-entries-entered.js';
 import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
 import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
@@ -19,16 +30,10 @@ import { FiledNotEntered } from 'vaults-web-shared/record-entered-here.js';
 import { manifestServiceOf, serviceSource } from 'vaults-web-shared/records-source.js';
 import { drawRunHere } from 'vaults-web-shared/run-drawn-here.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
+import { enteredHere } from 'vaults-web-shared/testing/records-entered.js';
+import { listsOver, viewOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 
-import { pureCircuits } from '../../contracts/managed/contract/index.js';
-import { newWrappingKeypair } from '../core/crypto.js';
-import { carriedEntryRefusal } from '../midnight/carried-entry.js';
-import { theNetwork } from '../midnight/network.js';
-import { companyRecordEntry, runEntry, signedWithItsEntry, signManifestEntry } from '../midnight/record-manifest.js';
-import { toCompanyWire } from '../midnight/sealed-record-wire.js';
-import { payeeFor } from '../testing/payees.js';
-import { enteredHere } from '../testing/records-entered.js';
-import { listsOver, viewOver, writesOver } from '../testing/writes-over-a-send.js';
+import { theNetwork } from '../network-setting.js';
 import {
   ACME,
   acmeDirectory,

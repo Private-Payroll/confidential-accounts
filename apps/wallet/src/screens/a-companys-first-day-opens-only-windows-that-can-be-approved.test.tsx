@@ -49,13 +49,13 @@ import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { READY_PING } from 'midnight-identity/profile/channel';
 import { App } from '../app.js';
 import { SessionProvider } from '../session.js';
-import { askWalletForAddressesAndBalances } from '../../../../packages/web-shared/src/wallet-records-key.js';
+import { askWalletForAddressesAndBalances } from 'vaults-web-shared/wallet-records-key.js';
 import { forgetApprovalBeforeThePasskey } from '../framing.js';
 import { forgetOpenWallet } from '../accounts/wallets-held.js';
 import { savePasskey, saveSecret, saveWalletName } from '../accounts/storage.js';
-import * as keyring from '../../../../packages/web-shared/src/keyring.js';
-import * as creation from '../../../../packages/web-shared/src/company-creation.js';
-import type { Openable } from '../../../../packages/web-shared/src/wallet-sign-in.js';
+import * as keyring from 'vaults-web-shared/keyring.js';
+import * as creation from 'vaults-web-shared/company-creation.js';
+import type { Openable } from 'vaults-web-shared/wallet-sign-in.js';
 
 const PAGE = 'https://app.payroll.example';
 const WALLET = 'https://identity.payroll.example';

@@ -4,16 +4,16 @@
  */
 import { identityFromSecret } from 'midnight-identity';
 import { signRecordsKey } from 'midnight-identity/profile/records-key';
+import { sealAccount } from 'vaults-core/core/account.js';
+import { type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { openRoster } from 'vaults-core/core/roster-record.js';
+import type { Signer } from 'vaults-core/core/types.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
 import { offerVaultKeysHere } from 'vaults-web-shared/roster-filed-here.js';
+import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { rosterFollowed } from 'vaults-web-shared/vault-keys-given.js';
 import { describe, expect, it } from 'vitest';
 
-import { sealAccount } from '../core/account.js';
-import { type Hex, toHex } from '../core/crypto.js';
-import { openRoster } from '../core/roster-record.js';
-import type { Signer } from '../core/types.js';
-import { acmeAccountOf } from '../testing/acme-account-of-signers.js';
-import { viewOver } from '../testing/writes-over-a-send.js';
 import {
   acmeReads,
   aCompanyOfTwoSeats,

@@ -15,8 +15,8 @@
  * does not, and the difference has to survive contact with the words on screen.
  */
 import { describe, it, expect } from 'vitest';
-import { directPorts, serveJobs, changeReporter } from '../../../src/core/jobs-worker.js';
-import { JobQueue, MemoryJobStore, type JobRunner } from '../../../src/core/jobs.js';
+import { directPorts, serveJobs, changeReporter } from 'vaults-core/core/jobs-worker.js';
+import { JobQueue, MemoryJobStore, type JobRunner } from 'vaults-core/core/jobs.js';
 import {
   ProvingSession, configFromWorkerName, workerNameFor, elapsed, megabytes,
 } from './proving-session.js';

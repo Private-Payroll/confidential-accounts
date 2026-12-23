@@ -1,8 +1,8 @@
 /** How the chain closed a company's proposal, read by this service from the account's own history with the account's
  * own functions (`roundsOnChainIn`, the reader a signer's device uses), so its record follows the chain. */
-import { roundsOnChainIn } from '../../packages/web-shared/src/account-rounds-read.js';
-import type { RoundOnChain } from '../../packages/web-shared/src/governed-call-builder.js';
-import type { ContractHistoryEntry } from '../midnight/contract-history.js';
+import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
+import { roundsOnChainIn } from 'vaults-core/midnight/account-rounds-read.js';
+import type { ContractHistoryEntry } from 'vaults-core/midnight/contract-history.js';
 
 /** How a proposal stands on the chain, as far as closing its record goes. */
 export type ClosedOnChain = 'carried' | 'withdrawn' | 'open' | 'never' | 'unknown';

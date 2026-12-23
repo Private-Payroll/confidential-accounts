@@ -13,16 +13,16 @@ import {
   RELEASED_VERSIONS,
   type SlotDigests
 } from 'midnight-identity/wallet/released-versions';
-import { describe, expect, it } from 'vitest';
-
-import { provingKeysHere, walletKeysProblems } from '../../contracts/test/keys-on-disk.js';
+import { CONTRACT_TABLE } from 'vaults-contracts/contract-sources';
+import { provingKeysHere, walletKeysProblems } from 'vaults-contracts/test/keys-on-disk';
 import {
   UNRELEASED_DIGESTS_FILE,
   unreleasedDigestsOf,
   unreleasedDigestsText
-} from '../../contracts/test/the-unreleased-digests.js';
-import { CONTRACT_TABLE } from '../../scripts/contract-sources.mjs';
-import { PLUGIN_CIRCUITS } from '../../src/midnight/deferral.js';
+} from 'vaults-contracts/test/the-unreleased-digests';
+import { PLUGIN_CIRCUITS } from 'vaults-core/midnight/deferral.js';
+import { describe, expect, it } from 'vitest';
+
 import { everyCompiledCircuit, parametersNeeded } from '../../src/server/proving-parameters-needed.js';
 import { everyOtherCircuit, sizesToVendor } from './scripts/vendor-network-keys.mjs';
 import { KEYS_DIR } from './scripts/vendor-places.mjs';

@@ -3,10 +3,10 @@
  * signer who stays. The upkeep then wraps the read grants to it, so readers keep their access.
  */
 import type { ActIntent } from 'midnight-identity/profile/request';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 
-import { rotateTheCompanyKeyHere } from '../../../../packages/web-shared/src/company-key-sealed.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
 import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import {
   type ActionDefinition,

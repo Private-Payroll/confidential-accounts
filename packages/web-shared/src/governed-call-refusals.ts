@@ -2,14 +2,14 @@
  * Why a call to the company account is refused before it is built, each refusal naming what was refused, with nothing
  * built or sent.
  */
-import { raiseMayStillLandAt } from '../../../src/core/proposal-filing.js';
+import { bytesOf, toHex } from 'vaults-core/core/crypto.js';
+import { raiseMayStillLandAt } from 'vaults-core/core/proposal-filing.js';
+
 import { sameGovernance } from './governance-compared.js';
 import {
   adoptionPayloadOf,
   assetKeyMadeHere,
-  bytesOf,
   governancePayloadOf,
-  hexOf,
   payKeyPayloadOf,
   policyBarOf,
   policyBarPayloadOf,
@@ -216,7 +216,7 @@ export function refuseARaiseThatIsNotTheRecordedOne(
 ): void {
   if ((order.circuit === 'approve' && order.of === undefined) || order.circuit === 'cancel') return;
   const made = identityOrdered(deps, order);
-  if (hexOf(made) !== String(order.proposal).toLowerCase()) {
+  if (toHex(made) !== String(order.proposal).toLowerCase()) {
     throw new Error(
       order.circuit === 'propose'
         ? 'the proposal this device was asked to raise is not the one the company wrote down: its parts and its salt ' +
@@ -325,7 +325,7 @@ const carryingOutRefused = (
       g?.kind !== 'pay-key' ||
       !same(order.commitment, g.commitment) ||
       made === undefined ||
-      !same(hexOf(made), g.commitment)
+      !same(toHex(made), g.commitment)
     ) {
       refuse('pay-record key');
     }
@@ -354,7 +354,7 @@ export function refuseWhatThisDeviceDidNotOpen(
   const refuse = (value: string): never => {
     throw new NotWhatThisDeviceOpened(value, c);
   };
-  const made = hexOf(
+  const made = toHex(
     P.proposalIdOf(
       bytesOf("proposal's payload", opened.digest),
       bytesOf('vault', opened.vault),
@@ -374,8 +374,8 @@ export function refuseWhatThisDeviceDidNotOpen(
   if (saltHanded !== undefined && !same(saltHanded, opened.salt)) refuse('salt');
   const g = opened.governance;
   if (g !== undefined) {
-    if (!same(opened.vault, hexOf(P.noVault()))) refuse('vault');
-    if (!same(hexOf(governancePayloadOf(deps, g)), opened.digest)) refuse(changeNamed(g));
+    if (!same(opened.vault, toHex(P.noVault()))) refuse('vault');
+    if (!same(toHex(governancePayloadOf(deps, g)), opened.digest)) refuse(changeNamed(g));
   }
   if (order.circuit === 'approve') {
     if (order.of !== undefined && (g === undefined || !sameGovernance(order.of.governance, g))) {
@@ -389,8 +389,8 @@ export function refuseWhatThisDeviceDidNotOpen(
   if (raisesARun(order)) {
     if (g !== undefined) refuse('change');
     const [, root, payees, opensAt, closesAt, required, , vault] = runPartsOf(order);
-    if (!same(hexOf(P.runPayload(root, payees, opensAt, closesAt, required)), opened.digest)) refuse('run');
-    if (!same(hexOf(vault), opened.vault)) refuse('run vault');
+    if (!same(toHex(P.runPayload(root, payees, opensAt, closesAt, required)), opened.digest)) refuse('run');
+    if (!same(toHex(vault), opened.vault)) refuse('run vault');
   } else if (g === undefined || !sameGovernance(raisedChange(order), g)) {
     refuse(changeNamed(raisedChange(order)));
   }

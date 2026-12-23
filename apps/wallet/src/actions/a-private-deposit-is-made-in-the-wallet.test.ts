@@ -4,25 +4,21 @@ import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { of } from 'rxjs';
+import type { DepositMoney } from 'vaults-core/midnight/deposits-on-the-chain.js';
+import { aCoinPaid, callsIn, type Unproven } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { accountAddressFrom, vaultAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { createTranslator } from 'vaults-ui/i18n/provider';
+import type { OpenedAccount } from 'vaults-web-shared/company-judges.js';
+import { DepositLineNotEnded } from 'vaults-web-shared/deposit-line-ended.js';
+import { VaultSecretBeingChanged } from 'vaults-web-shared/deposit-on-device.js';
+import type { CoinsKeptHere } from 'vaults-web-shared/vault-coins-kept-here.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
+import type * as VaultPrivateDeposit from 'vaults-web-shared/vault-private-deposit.js';
+import type { DepositDoors, DepositsInFlight } from 'vaults-web-shared/vault-private-deposit.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createTranslator } from '../../../../packages/ui/src/i18n/provider.js';
-import type { OpenedAccount } from '../../../../packages/web-shared/src/company-judges.js';
-import { DepositLineNotEnded } from '../../../../packages/web-shared/src/deposit-line-ended.js';
-import { VaultSecretBeingChanged } from '../../../../packages/web-shared/src/deposit-on-device.js';
-import type { CoinsKeptHere } from '../../../../packages/web-shared/src/vault-coins-kept-here.js';
-import { standIn } from '../../../../packages/web-shared/src/vault-operation.test-support.js';
-import type { DirectoryHere } from '../../../../packages/web-shared/src/vault-page-doors.js';
-import type * as VaultPrivateDeposit from '../../../../packages/web-shared/src/vault-private-deposit.js';
-import type { DepositDoors, DepositsInFlight } from '../../../../packages/web-shared/src/vault-private-deposit.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import type { DepositMoney } from '../../../../src/midnight/deposits-on-the-chain.js';
-import { accountAddressFrom, vaultAddressFrom } from '../../../../src/testing/branded-ids.js';
-import {
-  aCoinPaid,
-  callsIn,
-  type Unproven
-} from '../../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
 import { facadeOf } from '../chain/a-facade-for-balancing.test-support.js';
 import type { BalanceDoors } from '../chain/balance-for-page.js';
 import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
@@ -45,7 +41,7 @@ const t = vi.hoisted(() => ({
   run: null as null | ((doors: DepositDoors, vault: string, money: DepositMoney) => Promise<unknown>),
   doors: null as null | DepositDoors
 }));
-vi.mock('../../../../packages/web-shared/src/vault-private-deposit.js', async (real) => ({
+vi.mock('vaults-web-shared/vault-private-deposit.js', async (real) => ({
   ...(await real<typeof VaultPrivateDeposit>()),
   depositIntoCompanyVault: (doors: DepositDoors, vault: string, money: DepositMoney) => {
     t.doors = doors;
@@ -54,7 +50,7 @@ vi.mock('../../../../packages/web-shared/src/vault-private-deposit.js', async (r
 }));
 
 const { privateDepositAction, depositDoorsFor } = await import('./private-deposit.js');
-const op = await import('../../../../packages/web-shared/src/vault-private-deposit.js');
+const op = await import('vaults-web-shared/vault-private-deposit.js');
 
 const secret = newSecret();
 const identity = identityFromSecret(secret);

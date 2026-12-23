@@ -1,12 +1,12 @@
 import * as Ledger from '@midnightntwrk/ledger-v9';
+import * as accountModule from 'vaults-contracts/account';
+import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import type { NoteEvents } from 'vaults-core/midnight/note-index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import * as accountModule from '../../../contracts/managed/contract/index.js';
-import { provingKeysHere } from '../../../contracts/test/keys-on-disk.js';
-import type { NoteEvents } from '../../../src/midnight/note-index.js';
-import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { type ArtefactSource, ProvingMaterialRefused } from './key-material.js';
 import { SERVICE_READ_BOUND_MS } from './read-bound.js';
+import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import type { VaultChainSource } from './vault-on-chain-here.js';
 import { PROOF_CEILING_MS } from './vault-proof-workers.js';
 import { type VaultAsk, VaultAskFailed, vaultBuilderOnWorkers, vaultBuilderOver } from './vault-worker-client.js';

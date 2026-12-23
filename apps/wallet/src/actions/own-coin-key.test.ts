@@ -1,9 +1,9 @@
 import { addressFor, identityFromSecret, newSecret } from 'midnight-identity';
 import type { Identity } from 'midnight-identity/keys/derivation';
 import { NETWORK } from 'midnight-identity/network';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
 import { describe, expect, it } from 'vitest';
 
-import type { NetworkName } from '../../../../src/midnight/network.js';
 import { holdsTheCoinKeyOf } from './own-coin-key.js';
 
 const network = NETWORK as NetworkName;

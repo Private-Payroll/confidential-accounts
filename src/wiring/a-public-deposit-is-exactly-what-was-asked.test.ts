@@ -3,8 +3,6 @@
  * depositor's own money. Each refusal is driven over a transaction the ledger built, one part changed at a time.
  */
 import * as L from '@midnightntwrk/ledger-v9';
-import { describe, expect, it } from 'vitest';
-
 import {
   aCoinPaid,
   aPublicSpend,
@@ -14,7 +12,9 @@ import {
   callsIn,
   publicMoney,
   type Unproven
-} from './a-transaction-the-ledger-built.test-support.js';
+} from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { describe, expect, it } from 'vitest';
+
 import { type PublicDepositExpectations, refusalForDeposit, refusalForPublicDeposit } from './deposit-submission.js';
 
 const VAULT = 'ab'.repeat(32);

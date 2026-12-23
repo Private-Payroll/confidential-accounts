@@ -1,14 +1,14 @@
 /** Every rule both the contract and the client compute is registered here against the compiled contract: a `mirrored`
  * entry pins the client's adapter (arguments, order, encoding) to the circuit, and an unregistered pure circuit fails. */
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { SimulatedCommitments } from 'vaults-core/core/ledger.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { sealingKeyPairOf } from 'vaults-core/midnight/on-chain-seal.js';
+import { payoutLeafOf, sumTreeOfLeaves } from 'vaults-core/midnight/payout-tree.js';
+import { adoptionRoundOf, digestOfHex, secretRunOf, secretRunProposalOf } from 'vaults-core/midnight/vault-start.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import { describe, expect, it } from 'vitest';
 
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import { SimulatedCommitments } from '../../src/core/ledger.js';
-import { MidnightCommitments } from '../../src/midnight/commitments.js';
-import { sealingKeyPairOf } from '../../src/midnight/on-chain-seal.js';
-import { payoutLeafOf, sumTreeOfLeaves } from '../../src/midnight/payout-tree.js';
-import { adoptionRoundOf, digestOfHex, secretRunOf, secretRunProposalOf } from '../../src/midnight/vault-start.js';
-import { TEST_TOKEN } from '../../src/testing/assets.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import { pureCircuits as vaultCircuits } from '../managed-vault/contract/index.js';
 
@@ -90,7 +90,7 @@ const SCHEMES: Entry[] = [
       'in TypeScript is a shared value written twice.'
   },
   {
-    /* One adapter, `src/midnight/commitments.ts`, makes a signer's leaf for every writer; mirrored, so its arguments
+    /* One adapter, `packages/core/src/midnight/commitments.ts`, makes a signer's leaf for every writer; mirrored, so its arguments
      * and encoding are held. */
     circuit: 'signerPublicKey',
     mirrored: () => ({
@@ -125,7 +125,7 @@ const SCHEMES: Entry[] = [
     })
   },
   {
-    /* `contractOnly`: `src/midnight/commitments.ts` reads both off `pureCircuits`. The simulated scheme holds its own
+    /* `contractOnly`: `packages/core/src/midnight/commitments.ts` reads both off `pureCircuits`. The simulated scheme holds its own
      * values, which must stay apart from these, not agree. */
     circuit: 'allVaults',
     contractOnly:
@@ -150,7 +150,7 @@ const SCHEMES: Entry[] = [
     })
   },
   {
-    /* `contractOnly`: `src/midnight/run-status.ts` takes this circuit as an argument and never reimplements it;
+    /* `contractOnly`: `packages/core/src/midnight/run-status.ts` takes this circuit as an argument and never reimplements it;
      * `run-status.test.ts` pins its answers against a real run. */
     circuit: 'paidMovementOf',
     contractOnly:

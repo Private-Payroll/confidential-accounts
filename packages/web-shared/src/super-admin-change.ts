@@ -10,8 +10,8 @@ import {
 } from 'midnight-identity/profile/company-label';
 import type { ContractAuthority } from 'midnight-identity/profile/contract-authority';
 import { type SuperAdminChangeOnTheWire, whyNotInstallable } from 'midnight-identity/profile/request';
+import { sameCommittee } from 'vaults-core/midnight/vault-committee.js';
 
-import { sameCommittee } from '../../../src/midnight/vault-committee.js';
 import {
   authorityHere,
   committeeWarning,

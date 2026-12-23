@@ -1,8 +1,8 @@
 /** A change to the company raised through `proposeCompanyChange` opens the same proposal `propose` opens for it, with
  * no run window, its raiser's approval counted and the same hold written. */
+import { toHex } from 'vaults-core/core/crypto.js';
 import { describe, expect, it } from 'vitest';
 
-import { toHex } from '../../src/core/crypto.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import { AccountSimulator, change, privateStateFor, removalPayloadFor } from './simulator.js';
 

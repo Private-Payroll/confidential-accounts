@@ -5,18 +5,33 @@
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
-  "peerDependencies": {
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
     "@hugeicons/core-free-icons": "4.3.0",
     "@hugeicons/react": "1.1.9",
     "midnight-identity": "0.1.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
+    "vaults-core": "0.0.0",
     "vaults-ui": "0.0.0",
     "vaults-web-shared": "0.0.0"
   },
   "devDependencies": {
+    "@scure/base": "2.3.0",
     "@tailwindcss/vite": "4.3.3",
-    "vite": "8.2.1",
-    "vite-plugin-wasm": "3.6.0"
+    "@testing-library/react": "16.3.2",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4",
+    "fake-indexeddb": "6.2.5",
+    "jsdom": "30.0.1",
+    "playwright": "1.62.1",
+    "typescript": "7.0.2",
+    "vaults-wallet": "0.0.0",
+    "vite": "8.2.6",
+    "vite-plugin-wasm": "3.6.0",
+    "vitest": "4.1.12",
+    "zod": "4.6.7"
   }
 }

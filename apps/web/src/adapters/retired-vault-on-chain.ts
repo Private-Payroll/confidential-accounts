@@ -1,4 +1,4 @@
-import type { Hex } from '../../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import { MONEY_UNREAD, ON_CHAIN, type MoneyOnChain } from 'vaults-web-shared/money-on-chain.js';
 import { moneyHeldHere } from 'vaults-web-shared/vault-read-here.js';
 import type { ChainHereDoors } from 'vaults-web-shared/vault-doors.js';

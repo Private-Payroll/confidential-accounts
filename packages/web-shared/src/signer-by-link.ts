@@ -1,9 +1,9 @@
 /* A signer who joined by a link or a code, seated from a signer's device: their invitation signed again naming their
  * leaf and wallet's address, raised and approved like any change, taken by their own wallet, then admitted here. */
-import { type AddSignerByLeaf, addSignerByLeafIn } from '../../../src/core/add-signer-filing.js';
-import { answerOpenedWith } from '../../../src/core/answer-opened.js';
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { canonical, type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
+import { type AddSignerByLeaf, addSignerByLeafIn } from 'vaults-core/core/add-signer-filing.js';
+import { answerOpenedWith } from 'vaults-core/core/answer-opened.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { canonical, type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import {
   invitationProposalSalt,
   type Inviter,
@@ -12,9 +12,10 @@ import {
   type SeatInvitationTerms,
   type SignedSeatInvitation,
   signSeatInvitation
-} from '../../../src/core/invitation.js';
-import { type InviteAddressOf, type SeatAddress, seatAddressSignedFor } from '../../../src/core/seat-address.js';
-import type { PendingSignerPayload, SealedProposal } from '../../../src/core/types.js';
+} from 'vaults-core/core/invitation.js';
+import { type InviteAddressOf, type SeatAddress, seatAddressSignedFor } from 'vaults-core/core/seat-address.js';
+import type { PendingSignerPayload, SealedProposal } from 'vaults-core/core/types.js';
+
 import { addressReadsOf, addressSeatedOrInvitedRefusal } from './address-seated-or-invited.js';
 import {
   type GovernanceDoors,

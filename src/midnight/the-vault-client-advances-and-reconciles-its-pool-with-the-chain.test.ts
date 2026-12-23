@@ -4,11 +4,19 @@ import { readFileSync } from 'node:fs';
 
 import { ecMul } from '@midnight-ntwrk/compact-runtime';
 import { NETWORK } from 'midnight-identity/network';
+import { pureCircuits } from 'vaults-contracts/vault';
+import { toHex } from 'vaults-core/core/crypto.js';
+import { indexForSpend, NoteIndexUnreadable } from 'vaults-core/midnight/note-index.js';
+import type * as VaultNotesModule from 'vaults-core/midnight/vault-notes.js';
+import { balanceOf, notesToSpend } from 'vaults-core/midnight/vault-notes.js';
+import {
+  VaultAlreadyHoldsNotes,
+  VaultChainUnreadable,
+  VaultPoolDisagreesWithChain
+} from 'vaults-core/midnight/vault-refusals.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { pureCircuits } from '../../contracts/managed-vault/contract/index.js';
-import { toHex } from '../core/crypto.js';
-import { payeeFor } from '../testing/payees.js';
 import {
   bigintAt,
   BY,
@@ -36,12 +44,8 @@ import {
   useEvents,
   VAULT
 } from './a-vault-ledger-on-a-fake-chain.test-support.js';
-import { indexForSpend, NoteIndexUnreadable } from './note-index.js';
-import type * as VaultNotesModule from './vault-notes.js';
-import { balanceOf, notesToSpend } from './vault-notes.js';
-import { VaultAlreadyHoldsNotes, VaultChainUnreadable, VaultPoolDisagreesWithChain } from './vault-refusals.js';
 
-vi.mock('./vault-notes.js', async (importOriginal) => {
+vi.mock('vaults-core/midnight/vault-notes.js', async (importOriginal) => {
   const actual = await importOriginal<typeof VaultNotesModule>();
   return { ...actual, notesToSpend: vi.fn(actual.notesToSpend) };
 });
@@ -588,7 +592,7 @@ describe('balance reconciles against the chain, or refuses to answer', () => {
 /** The pool is written after the transaction, which `replayVault` makes safe: this reads both write sites and fails by
  * name if either stops naming it, so the recovery is never tidied away as unused. */
 describe('both pool-write sites name the recovery they depend on', () => {
-  const source = readFileSync(new URL('./vault-ledger.ts', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../packages/core/src/midnight/vault-ledger.ts', import.meta.url), 'utf8');
 
   it('names replayVault at the deposit site and at the payout site', () => {
     /* Counted, not found: one mention would pass while the other site went bare. */
@@ -644,7 +648,7 @@ describe('both pool-write sites name the recovery they depend on', () => {
      * Matched against flattened source, so rewrapping a sentence breaks nothing. */
     const flat = source.replace(/^\s*\*/gm, ' ').replace(/\s+/g, ' ');
     expect(
-      flat.match(/replayVault \(src\/midnight\/vault-recovery\.ts\) rebuilds it/g) ?? [],
+      flat.match(/replayVault \(packages\/core\/src\/midnight\/vault-recovery\.ts\) rebuilds it/g) ?? [],
       'RED WHEN: either pool-write site stops saying that replayVault rebuilds the pool'
     ).toHaveLength(2);
   });

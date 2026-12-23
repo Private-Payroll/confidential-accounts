@@ -1,7 +1,8 @@
 /* A proposal withdrawn from this device: where it stands on the chain is read first, and every withdrawal the chain
  * would not take is refused before anything is sent, saying why. */
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { raiseMayStillLandAt } from '../../../src/core/proposal-filing.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { raiseMayStillLandAt } from 'vaults-core/core/proposal-filing.js';
+
 import type { OpenedRound, RoundOnChain } from './governed-call-builder.js';
 import {
   closedOnRecord,

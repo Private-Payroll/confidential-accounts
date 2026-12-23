@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { CompiledContract } from '@midnightntwrk/compact-js';
 import * as L from '@midnightntwrk/ledger-v9';
+import type { ZKConfigProvider } from '@midnightntwrk/midnight-js-types';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { NETWORK } from 'midnight-identity/network';
 import { toBase64Url } from 'midnight-identity/passkey/bytes';
@@ -13,12 +14,26 @@ import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { type CompanyLabel, drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { firstPayKeyFor, seatKeysFor } from 'midnight-identity/profile/seat-keys';
-import { beforeAll, describe, expect, it } from 'vitest';
-
-import * as accountModule from '../../../../contracts/managed/contract/index.js';
-import { witnesses } from '../../../../contracts/src/witnesses.js';
-import { provingKeysHere } from '../../../../contracts/test/keys-on-disk.js';
-import type { ContractCalls } from '../../../../packages/web-shared/src/contract-call-built.js';
+import * as accountModule from 'vaults-contracts/account';
+import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import { witnesses } from 'vaults-contracts/witnesses';
+import { foundTheCompanyHere } from 'vaults-core/core/company-founding.js';
+import { fromHex, toHex, unwrapKey } from 'vaults-core/core/crypto.js';
+import { MADE_ON_THE_DEVICE } from 'vaults-core/core/founding-request.js';
+import { openStateRecord } from 'vaults-core/core/founding-state.js';
+import { accountStartOf, assetBlindingOf } from 'vaults-core/midnight/commitments.js';
+import type { ContractCalls } from 'vaults-core/midnight/contract-calls.js';
+import {
+  DEPLOYED_CIRCUITS,
+  FIRST_STEP_CIRCUITS,
+  LATER_STEP_CIRCUITS,
+  PLUGIN_CIRCUITS
+} from 'vaults-core/midnight/deferral.js';
+import { contextOf, sealingKeyPairOf } from 'vaults-core/midnight/on-chain-seal.js';
+import { openSealed } from 'vaults-core/midnight/on-chain-seal-opened.js';
+import { payKeyCommitmentOf } from 'vaults-core/midnight/pay-key-commitment.js';
+import { bodyField, bodyList, bodyString } from 'vaults-core/testing/answer-body.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import {
   type Keyring,
   metadataOf,
@@ -26,26 +41,12 @@ import {
   type SavedCreation,
   withCreation,
   withNewSeat
-} from '../../../../packages/web-shared/src/keyring-blob.js';
-import { type AnsweredCall, invitationSource } from '../../../../packages/web-shared/src/records-source.js';
-import type * as VaultBuilder from '../../../../packages/web-shared/src/vault-builder.js';
-import type { Provable } from '../../../../packages/web-shared/src/vault-proof-workers.js';
-import { foundTheCompanyHere } from '../../../../src/core/company-founding.js';
-import { fromHex, toHex, unwrapKey } from '../../../../src/core/crypto.js';
-import { MADE_ON_THE_DEVICE } from '../../../../src/core/founding-request.js';
-import { openStateRecord } from '../../../../src/core/founding-state.js';
-import { accountStartOf, assetBlindingOf } from '../../../../src/midnight/commitments.js';
-import {
-  DEPLOYED_CIRCUITS,
-  FIRST_STEP_CIRCUITS,
-  LATER_STEP_CIRCUITS,
-  PLUGIN_CIRCUITS
-} from '../../../../src/midnight/deferral.js';
-import { contextOf, sealingKeyPairOf } from '../../../../src/midnight/on-chain-seal.js';
-import { openSealed } from '../../../../src/midnight/on-chain-seal-opened.js';
-import { payKeyCommitmentOf } from '../../../../src/midnight/pay-key-commitment.js';
-import { bodyField, bodyList, bodyString } from '../../../../src/testing/answer-body.js';
-import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
+} from 'vaults-web-shared/keyring-blob.js';
+import { type AnsweredCall, invitationSource } from 'vaults-web-shared/records-source.js';
+import type * as VaultBuilder from 'vaults-web-shared/vault-builder.js';
+import type { Provable } from 'vaults-web-shared/vault-proof-workers.js';
+import { beforeAll, describe, expect, it } from 'vitest';
+
 import { liveConstruction } from '../chain/account-as-constructed.js';
 import type { FoundingSealStanding } from '../chain/account-builder.js';
 import { accountBuilderDeps, startAccountBuilder } from '../chain/account-builder.js';
@@ -692,15 +693,17 @@ describe.skipIf(!ON_DISK)(
   () => {
     let builder: typeof VaultBuilder;
     let calls: ContractCalls;
-    let runtimeVersion: () => unknown;
+    let accountKeys: ZKConfigProvider<string>;
     beforeAll(async () => {
       /* The device's own builder and the call builders the product hands it, loaded only where the keys are on disk. */
-      builder = await import('../../../../packages/web-shared/src/vault-builder.js');
-      calls = (await import('../../../../contracts/test/the-calls-the-product-builds.js')).callsTheProductBuilds();
-      /* Which compiler built the keys, read from the build itself, so the deploy is built for this ledger. */
+      builder = await import('vaults-web-shared/vault-builder.js');
+      calls = (await import('vaults-contracts/test/the-calls-the-product-builds')).callsTheProductBuilds();
       const { NodeZkConfigProvider } = await import('@midnightntwrk/midnight-js-node-zk-config-provider');
-      const built = new NodeZkConfigProvider(join(KEYS, '..'));
-      runtimeVersion = () => built.getArtifactRuntimeVersion();
+      const { createVerifierKey } = await import('@midnightntwrk/midnight-js-types');
+      /* This screen environment does not take the Node Buffer the provider hashes for bytes, so verifiers are read here. */
+      accountKeys = Object.assign(new NodeZkConfigProvider<string>(join(KEYS, '..')), {
+        getVerifierKey: async (circuit: string) => createVerifierKey(keyFile(circuit))
+      });
     }, 120_000);
 
     /* Creation runs no circuit, so its transactions are proved by a prover that refuses to check or prove anything. */
@@ -739,12 +742,7 @@ describe.skipIf(!ON_DISK)(
               accountCompiled: CompiledContract.make('ConfidentialAccount', accountModule.Contract).pipe(
                 CompiledContract.withWitnesses(witnesses)
               ),
-              accountKeys: {
-                getVerifierKey: async (c: string) => keyFile(c),
-                getVerifierKeys: async (cs: readonly string[]) =>
-                  cs.map((c) => [c, keyFile(c)] as [string, Uint8Array]),
-                getArtifactRuntimeVersion: runtimeVersion
-              }
+              accountKeys
             },
             {
               foundingLeaf: bodyString(ask, 'foundingLeaf'),

@@ -1,8 +1,8 @@
 /** The company's governed calls through a view of the company, so each write runs the view's check and each read is the view's. */
+import { SERVED, servedOr } from 'vaults-core/core/company-records-served.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
 import { z } from 'zod';
 
-import { SERVED, servedOr } from '../../../src/core/company-records-served.js';
-import type { SealedProposal } from '../../../src/core/types.js';
 import type { CompanyView } from './company-view.js';
 import { type GovernedCallService, markedNothingSent, type RoundOnThePage } from './governed-call-on-device.js';
 import type { ProposalAct, RecordWrite } from './records-source.js';

@@ -1,7 +1,7 @@
 /** A worker's message that carries an ask's number but not whether it answered is not taken as the answer. */
+import { TEST_SETTINGS } from 'vaults-core/testing/served-state.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { TEST_SETTINGS } from '../../../src/testing/served-state.js';
 import { PROOF_CEILING_MS } from './proof-ceiling.js';
 import { VaultAskFailed, vaultBuilderOnWorkers } from './vault-worker-client.js';
 

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
+import { canonical, type Hex, newSigningKeypair, seal, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { newProposalId, signProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import { inboxPublicKey, sealRecord, sealToInbox } from 'vaults-core/core/sealed-records.js';
+import { newOneOffId } from 'vaults-core/midnight/one-off-record.js';
+import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { publicAmount } from 'vaults-ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { canonical, type Hex, newSigningKeypair, seal, signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import { newProposalId, signProposalFiling } from '../../../../src/core/proposal-filing.js';
-import { inboxPublicKey, sealRecord, sealToInbox } from '../../../../src/core/sealed-records.js';
-import { newOneOffId } from '../../../../src/midnight/one-off-record.js';
-import { signCompanyFiling, toCompanyWire } from '../../../../src/midnight/sealed-record-wire.js';
 import type { VendorRow } from './company-records.js';
 import {
   bya,

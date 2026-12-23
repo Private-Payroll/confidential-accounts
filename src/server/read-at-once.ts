@@ -5,7 +5,7 @@
  * what is read together can be proven together. Anything else is refused whole, and nothing is read.
  */
 import { z } from 'zod';
-import { PROVEN_AT_ONCE } from '../midnight/record-tree.js';
+import { PROVEN_AT_ONCE } from 'vaults-core/midnight/record-tree.js';
 
 /** The most entries one list read names. */
 export const READ_AT_ONCE = PROVEN_AT_ONCE;

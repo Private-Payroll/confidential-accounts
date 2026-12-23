@@ -4,13 +4,13 @@
  */
 import { ensureBuffer } from 'midnight-identity/browser';
 import { networkName } from 'midnight-identity/network';
+import { fromBase64 } from 'vaults-core/core/base64-bytes.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { roundsOnChainIn } from 'vaults-core/midnight/account-rounds-read.js';
 
-import type { Hex } from '../../../src/core/crypto.js';
 import { accountCallsAnswered } from './account-calls-answered.js';
 import { accountHistoryAnswered, historyHere, seatBarReaderHere } from './account-history-here.js';
 import { accountReadsAnswered } from './account-reads-answered.js';
-import { roundsOnChainIn } from './account-rounds-read.js';
-import { fromBase64 } from './base64-bytes.js';
 import { chainReadsAnswered } from './chain-reads-answered.js';
 import { creationAnswered } from './creation-answered.js';
 import { depositsAndNotesAnswered } from './deposits-and-notes-answered.js';
@@ -39,8 +39,7 @@ export {
   checkedAccountKeys,
   provingWarmed,
   type ThisBuild,
-  thisBuildsSources,
-  VAULT_ARTEFACT_BASE
+  thisBuildsSources
 } from './this-builds-proving-material.js';
 export { loadDeps, type WorkerDeps } from './vault-worker-deps.js';
 
@@ -125,9 +124,9 @@ const oneOffOpenedAnswered = async (
   ask: Extract<VaultAsk, { ask: 'one-off-opened' }>
 ): Promise<VaultAnswer> => {
   const [{ openOneOff }, { oneOffBuiltHere }, { buildOneOffRun }] = await Promise.all([
-    import('../../../src/midnight/one-off-record.js'),
+    import('vaults-core/midnight/one-off-record.js'),
     import('./one-off-here.js'),
-    import('../../../src/midnight/payout-tree.js')
+    import('vaults-core/midnight/payout-tree.js')
   ]);
   const o = openOneOff(ask.rec, ask.key as Hex);
   const leaf =
@@ -158,8 +157,8 @@ const oneOffOpenedAnswered = async (
 const ownSeatAnswered = async (ask: Extract<VaultAsk, { ask: 'own-seat' }>): Promise<VaultAnswer> => {
   /* The one definition of a signer's leaf, the one every writer of a seat calls, over this signer's own material. */
   const [{ storedSignerLeaf }, { MidnightCommitments }] = await Promise.all([
-    import('../../../src/core/signer-leaf.js'),
-    import('../../../src/midnight/commitments.js')
+    import('vaults-core/core/signer-leaf.js'),
+    import('vaults-core/midnight/commitments.js')
   ]);
   const m = ask.material;
   if (!/^[0-9a-f]{64}$/iu.test(m?.signingSecret ?? '') || !/^[0-9a-f]{64}$/iu.test(m?.blinding ?? '')) {

@@ -2,10 +2,11 @@
 // so a file that is not the published one is refused by name and a deposit after the warm-up reads no network.
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
+import { VAULT_ARTEFACT_PATH } from 'vaults-core/core/service-address.js';
+import { ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE, VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { describe, expect, it } from 'vitest';
 
-import { ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE, VAULT_CIRCUITS } from '../../../src/midnight/vault-contract.js';
-import { bodyField } from '../../../src/testing/answer-body.js';
 import { accountCircuitsBeside, networkCircuitsBeside } from './circuits-served-beside.js';
 import {
   type ArtefactSource,
@@ -17,7 +18,7 @@ import {
 } from './key-material.js';
 import { type ProofWorkerLike, provingOnWorkers } from './vault-proof-workers.js';
 import { vaultBuilderOver } from './vault-worker-client.js';
-import { answerVaultAsk, provingWarmed, VAULT_ARTEFACT_BASE } from './vault-worker-entry.js';
+import { answerVaultAsk, provingWarmed } from './vault-worker-entry.js';
 
 const NETWORK = ['output', 'spend', 'sign'].map((c) => `midnight/zswap/${c}`);
 const EVERY_CIRCUIT = [...VAULT_CIRCUITS, ...ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE, ...NETWORK];
@@ -178,7 +179,7 @@ describe('warming the keys a deposit proves with', () => {
   });
 
   /** The files a service of this build serves, each pinned by its sha256, as the vault worker's sources pin them. */
-  const B = VAULT_ARTEFACT_BASE;
+  const B = VAULT_ARTEFACT_PATH;
   const NET = `${B}/builtin/zswap/9`;
   const servedAt = (url: string): Uint8Array => new TextEncoder().encode(`the file at ${url}`);
   const pinOf = (url: string): string => bytesToHex(sha256(servedAt(url)));

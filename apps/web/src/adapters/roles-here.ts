@@ -12,9 +12,9 @@ import {
   type ReaderRole,
   type Role,
   type SignerRole
-} from '../../../../src/core/roles.js';
-import type { Purpose } from '../../../../src/core/sealed-records.js';
-import { changeHoldersOf, whatAChangeCosts, type ChangeHolders } from '../../../../src/core/change-costs.js';
+} from 'vaults-core/core/roles.js';
+import type { Purpose } from 'vaults-core/core/sealed-records.js';
+import { changeHoldersOf, whatAChangeCosts, type ChangeHolders } from 'vaults-core/core/change-costs.js';
 import type { PageView } from './filing-judge.js';
 import { onStepOf } from './grants-here.js';
 import { namedBefore } from './named-before.js';

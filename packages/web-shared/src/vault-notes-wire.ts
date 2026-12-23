@@ -2,16 +2,16 @@
  * **THE VAULT'S NOTES AS THEY CROSS FROM THE PAGE, AND WHAT A PAYMENT DOES TO THEM**: which notes a payment
  * spends, the pool after it landed, and whether a payment's own events say it landed as built.
  */
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import {
   establishCreatingTransaction,
   type EventOnTheWire,
   type ServedEvent,
   theTransactionTheseEventsAreFrom,
   vaultNoteCommitment
-} from '../../../src/midnight/note-index.js';
-import { afterStep, type Note, notesToSpend } from '../../../src/midnight/vault-notes.js';
-import type { VaultCoin } from '../../../src/midnight/vault-coins.js';
+} from 'vaults-core/midnight/note-index.js';
+import { afterStep, type Note, notesToSpend } from 'vaults-core/midnight/vault-notes.js';
+import type { VaultCoin } from 'vaults-core/midnight/vault-coins.js';
 import { HEX64 } from './vault-builder.js';
 
 /** A note the pool holds, as it crosses from the page. */

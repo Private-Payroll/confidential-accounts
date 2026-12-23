@@ -2,20 +2,19 @@
  * A run belongs to the account, not to the laptop that raised it: if its raiser's laptop dies, any other signer must be able to rebuild
  * and pay it; the test to read first is "THE ONE THAT MATTERS".
  */
-import { describe, expect, it } from 'vitest';
-
-import { payoutSeedOfPayKey } from '../../src/core/company-key.js';
-import { toHex } from '../../src/core/crypto.js';
-import { buildRetryRun, buildRun, type PaymentFacts } from '../../src/midnight/payout-tree.js';
+import { payoutSeedOfPayKey } from 'vaults-core/core/company-key.js';
+import { toHex } from 'vaults-core/core/crypto.js';
+import { buildRetryRun, buildRun, type PaymentFacts } from 'vaults-core/midnight/payout-tree.js';
 import {
   payeeBlindingOf,
   payRecordNonceOf,
   type RunIdentity,
   runKeyOf,
   runSecrets
-} from '../../src/midnight/run-keys.js';
-import { payeeFor, payFor, TEST_PAY_KEY } from '../../src/testing/payees.js';
-import { vaultDetails } from '../../src/testing/vault-details.js';
+} from 'vaults-core/midnight/run-keys.js';
+import { payeeFor, payFor, TEST_PAY_KEY } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+import { describe, expect, it } from 'vitest';
 
 const ID: RunIdentity = { accountId: 'acct-1', runId: 'payroll-2026-09', payKeyEpoch: 0 };
 

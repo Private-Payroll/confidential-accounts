@@ -2,17 +2,17 @@ import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity';
 import { READY_PING } from 'midnight-identity/profile/channel';
 import { parseAsk } from 'midnight-identity/profile/request';
-import { afterEach, describe, expect, it } from 'vitest';
-
-import { payoutSeedOfPayKey } from '../../../src/core/company-key.js';
-import { parseCanonical, type Sealed, toHex, unseal, unwrapKey } from '../../../src/core/crypto.js';
-import { purposeKey, PURPOSES } from '../../../src/core/sealed-records.js';
+import { payoutSeedOfPayKey } from 'vaults-core/core/company-key.js';
+import { parseCanonical, type Sealed, toHex, unseal, unwrapKey } from 'vaults-core/core/crypto.js';
+import { purposeKey, PURPOSES } from 'vaults-core/core/sealed-records.js';
+import { bodyField, bodyList, bodyString } from 'vaults-core/testing/answer-body.js';
 import {
   foundedAsTheWalletAnswers,
   keyringAsTheWalletAnswers,
   savedKeysSealKey
-} from '../../../src/testing/a-wallet-founds-a-company.js';
-import { bodyField, bodyList, bodyString } from '../../../src/testing/answer-body.js';
+} from 'vaults-wallet/testing/a-wallet-founds-a-company';
+import { afterEach, describe, expect, it } from 'vitest';
+
 import * as creation from './company-creation.js';
 import * as keyring from './keyring.js';
 import { openKeyring } from './keyring-blob.js';

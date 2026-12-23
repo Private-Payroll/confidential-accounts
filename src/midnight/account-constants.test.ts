@@ -1,14 +1,10 @@
 import { readFileSync } from 'node:fs';
 
 import { assert as runtimeAssert, MAX_FIELD as RUNTIME_MAX_FIELD } from '@midnight-ntwrk/compact-runtime';
+import { ProposalKind } from 'vaults-contracts/account';
+import { MAX_FIELD, PROPOSAL_KIND } from 'vaults-core/midnight/account-constants.js';
+import { NOT_ENOUGH_APPROVALS, notEnoughApprovalsYet } from 'vaults-web-shared/proposal-approved-on-device.js';
 import { describe, expect, it } from 'vitest';
-
-import { ProposalKind } from '../../contracts/managed/contract/index.js';
-import {
-  NOT_ENOUGH_APPROVALS,
-  notEnoughApprovalsYet
-} from '../../packages/web-shared/src/proposal-approved-on-device.js';
-import { MAX_FIELD, PROPOSAL_KIND } from './account-constants.js';
 
 describe('the account values held without the runtime', () => {
   /* RED WHEN: the field bound held here is not the runtime's own. */

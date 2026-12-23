@@ -1,7 +1,8 @@
 /* The rule each read that names its records is held to as the company grows, over what it asked by kind: what the company holds when a run ends, and the reads meant to ask more. */
-import { keyOf } from '../../../../src/core/company-key.js';
-import { openRecord } from '../../../../src/core/sealed-records.js';
-import type { SealedProposal } from '../../../../src/core/types.js';
+import { keyOf } from 'vaults-core/core/company-key.js';
+import { openRecord } from 'vaults-core/core/sealed-records.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+
 import { entriesHeld, recordsUnder } from '../../../../src/server/a-company-of-two-seats.test-support.js';
 import {
   CO,

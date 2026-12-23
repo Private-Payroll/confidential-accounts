@@ -1,7 +1,7 @@
 import type { Identity } from 'midnight-identity/keys/derivation';
 import type { ActIntentName } from 'midnight-identity/profile/request';
+import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
 
-import { treeKeptHere } from '../../../../packages/web-shared/src/tree-kept-in-the-browser.js';
 import { liveConstruction } from '../chain/account-as-constructed.js';
 import { type AccountBuilding, accountBuilding } from '../chain/account-builder-client.js';
 import { liveBalanceDoors } from '../chain/balance-doors.js';
@@ -146,7 +146,7 @@ const INVITING = Object.freeze({
   now: VAULTS.now,
   pause,
   network: NETWORK,
-  commitments: async () => (await import('../../../../src/midnight/commitments.js')).MidnightCommitments
+  commitments: async () => (await import('vaults-core/midnight/commitments.js')).MidnightCommitments
 });
 
 /**
@@ -196,7 +196,7 @@ export const ACTIONS: Readonly<Record<ActIntentName, ActionDefinition>> = Object
       now: () => Date.now(),
       timeToLive: async (tx) => {
         const [{ newestTimeToLive }, ledger, { base64 }] = await Promise.all([
-          import('../../../../packages/web-shared/src/vault-builder.js'),
+          import('vaults-web-shared/vault-builder.js'),
           import('@midnightntwrk/ledger-v9'),
           import('@scure/base')
         ]);
@@ -216,9 +216,8 @@ export const ACTIONS: Readonly<Record<ActIntentName, ActionDefinition>> = Object
       builder: VAULTS.builder,
       network: NETWORK,
       accountBuilder: entryBuilding,
-      commitments: async () => (await import('../../../../src/midnight/commitments.js')).MidnightCommitments,
-      retiredSeatKeyOf: async () =>
-        (await import('../../../../contracts/managed/contract/index.js')).pureCircuits.retiredSeatKeyOf
+      commitments: async () => (await import('vaults-core/midnight/commitments.js')).MidnightCommitments,
+      retiredSeatKeyOf: async () => (await import('vaults-contracts/account')).pureCircuits.retiredSeatKeyOf
     })
   ),
   invite: inviteAction(given('invite', INVITING)),
@@ -226,7 +225,7 @@ export const ACTIONS: Readonly<Record<ActIntentName, ActionDefinition>> = Object
     given('approve-proposal', {
       ...VAULTS,
       ...afterARemoval(VAULTS),
-      commitments: async () => (await import('../../../../src/midnight/commitments.js')).MidnightCommitments,
+      commitments: async () => (await import('vaults-core/midnight/commitments.js')).MidnightCommitments,
       recovery: RECOVERY
     })
   ),
@@ -255,7 +254,7 @@ export const ACTIONS: Readonly<Record<ActIntentName, ActionDefinition>> = Object
       chain: VAULTS.chain,
       builder: VAULTS.builder,
       pause,
-      commitments: async () => (await import('../../../../src/midnight/commitments.js')).MidnightCommitments
+      commitments: async () => (await import('vaults-core/midnight/commitments.js')).MidnightCommitments
     })
   ),
   'admit-person': admitPersonAction(
@@ -267,7 +266,7 @@ export const ACTIONS: Readonly<Record<ActIntentName, ActionDefinition>> = Object
       builder: VAULTS.builder,
       now: VAULTS.now,
       network: NETWORK,
-      roundIdentity: async () => (await import('../../../../contracts/managed/contract/index.js')).pureCircuits
+      roundIdentity: async () => (await import('vaults-contracts/account')).pureCircuits
     })
   ),
   'choose-company-service': chooseCompanyServiceAction(

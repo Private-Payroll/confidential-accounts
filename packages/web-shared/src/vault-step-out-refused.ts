@@ -1,6 +1,7 @@
 /* Why a step out of a vault did not end as sent: a merge not yet seen, landed unrecorded or not as built, or notes
  * that moved under a step before or after it was sent. */
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+
 import type { VaultStage } from './vault-doors.js';
 import { PaymentLandedUnrecorded, PaymentNotAsBuilt, PaymentNotYetSeen } from './vault-payment-in-flight.js';
 

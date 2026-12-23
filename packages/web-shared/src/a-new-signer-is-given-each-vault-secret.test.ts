@@ -1,8 +1,8 @@
+import { openNonceSecrets, startNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { MemorySealedPoolStore, type SealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
+import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { describe, expect, it } from 'vitest';
 
-import { openNonceSecrets, startNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
-import { MemorySealedPoolStore, type SealedPoolStore } from '../../../src/midnight/vault-pool.js';
-import { aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
 import { type DeviceSigner } from './deposit-on-device.js';
 import { giveEachVaultSecretHere } from './vault-secret-given.js';
 

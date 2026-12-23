@@ -1,25 +1,32 @@
-/**
- * The fee payer's DUST view against the network: how the network's newest
- * block is read from the indexer, how a view is waited for strictly, and
- * how the wallet is built with our DUST wallet in it from the start. The indexer and the wallet
- * library are stand-ins here; nothing connects to a network.
- */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mkdtempSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+/** The fee payer's DUST view against the network, and the wallet built with our DUST wallet in it from the start. The indexer
+ * and the wallet library are stand-ins: nothing connects to a network. */
+import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type { EnvironmentConfiguration, MidnightWalletProvider } from '@midnightntwrk/testkit-js';
+import { NETWORK } from 'midnight-identity/network';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 /** What our DUST wallet was configured with, and what the testkit was asked to build. */
-let configured: any = null;
+interface Configured {
+  readonly txHistoryStorage?: unknown;
+  readonly costParameters?: { readonly additionalFeeOverhead: bigint };
+  readonly chainVersionProbe?: unknown;
+  readonly skipLedgerV8DustHistory?: unknown;
+  readonly batchUpdates?: unknown;
+}
+let configured: Configured | null = null;
 let built: {
-  shieldedConfig?: any;
-  facadeDust?: any;
-  facadeShielded?: any;
-  facadeUnshielded?: any;
-  withWallet?: any[];
+  shieldedConfig?: Configured;
+  facadeDust?: unknown;
+  facadeShielded?: unknown;
+  facadeUnshielded?: unknown;
+  withWallet?: unknown[];
 } = {};
 let historyStore: unknown = "THE WALLET'S OWN STORE";
 let restoreThrows: string | null = null;
+let shieldedRestoreThrows: string | null = null;
 
 vi.mock('@midnightntwrk/testkit-js', () => ({
   FluentWalletBuilder: {
@@ -37,7 +44,7 @@ vi.mock('@midnightntwrk/testkit-js', () => ({
     fromMasterSeed: () => ({ dust: 'dust-seed', shielded: 'shielded-seed', unshielded: 'unshielded-seed' })
   },
   WalletFactory: {
-    createShieldedWallet: async (config: unknown) => {
+    createShieldedWallet: async (config: Configured) => {
       built.shieldedConfig = config;
       return { shielded: true };
     },
@@ -50,14 +57,18 @@ vi.mock('@midnightntwrk/testkit-js', () => ({
     }
   },
   MidnightWalletProvider: {
-    withWallet: async (...args: any[]) => {
+    withWallet: async (...args: unknown[]) => {
       built.withWallet = args;
       return { wallet: args[2] };
     }
   }
 }));
 /** The two variants the projections wallet was composed from, and every snapshot a wallet was asked to restore. */
-let forking: { v1: any; v2: any } | null = null;
+interface Variant {
+  readonly builder: { readonly steps: readonly string[] };
+  readonly configuration: { readonly side: string };
+}
+let forking: { v1: Variant; v2: Variant } | null = null;
 let restoredFrom: string[] = [];
 const walletClass = () => ({
   startWithSeed: async () => ({ installed: true, serializeState: async () => 'FRESH STATE' }),
@@ -68,16 +79,16 @@ const walletClass = () => ({
   }
 });
 vi.mock('@midnightntwrk/wallet-sdk', () => ({
-  DustWallet: (config: unknown) => {
+  DustWallet: (config: Configured) => {
     configured = config;
     return walletClass();
   },
-  CustomForkingDustWallet: (config: unknown, v1: unknown, v2: unknown) => {
+  CustomForkingDustWallet: (config: Configured, v1: Variant, v2: Variant) => {
     configured = config;
     forking = { v1, v2 };
     return walletClass();
   },
-  dustVariantConfigurations: (c: any) => ({
+  dustVariantConfigurations: (c: object) => ({
     v1: { ...c, side: 'v1' },
     v2: { ...c, side: 'v2' },
     migration: 'CROSS-LEDGER'
@@ -102,7 +113,6 @@ vi.mock('@midnightntwrk/wallet-sdk', () => ({
   WalletEntrySchema: 'schema',
   mergeWalletEntries: 'merge'
 }));
-let shieldedRestoreThrows: string | null = null;
 /** A builder that records each step it is given, so the composition can be read back. */
 class Recorder {
   constructor(readonly steps: string[] = []) {}
@@ -131,8 +141,6 @@ vi.mock('@midnightntwrk/midnight-js-protocol/v9', () => ({
 }));
 vi.mock('@midnightntwrk/wallet-sdk/dust/v1', () => ({ V1Builder: Recorder }));
 
-import { NETWORK } from 'midnight-identity/network';
-
 const {
   networkHeightAt,
   waitForDustAtTip,
@@ -149,8 +157,15 @@ const {
   registrationSidesSynced
 } = await import('./dust-wallet.js');
 
-const build = (root = '/nowhere-that-exists', options: any = {}, seed = 'ab'.repeat(32)) =>
-  buildWalletWithDust('LOGGER', { env: true }, seed, NETWORK, root, { note: () => {}, ...options });
+/** Stand-ins the stand-in library hands on without reading. */
+const LOGGER: MidnightWalletProvider['logger'] = Object.create(null);
+const ENVIRONMENT: EnvironmentConfiguration = Object.create(null);
+const silent = () => undefined;
+const build = (
+  root = '/nowhere-that-exists',
+  options: { note?: (line: string) => void } = {},
+  seed = 'ab'.repeat(32)
+) => buildWalletWithDust(LOGGER, ENVIRONMENT, seed, NETWORK, root, { note: silent, ...options });
 
 beforeEach(() => {
   configured = null;
@@ -168,25 +183,25 @@ describe("the network's newest block, read from the indexer", () => {
    * address it is given; or an answer without a block is taken as reached.
    */
   it("asks the indexer for its newest block's height", async () => {
-    const asked: any[] = [];
-    const post = async (url: string, init: any) => {
-      asked.push({ url, body: JSON.parse(init.body) });
+    const asked: { url: string; body: { query: string } }[] = [];
+    const post = async (url: string, init: RequestInit) => {
+      asked.push({ url, body: JSON.parse(String(init.body)) });
       return { json: async () => ({ data: { block: { height: 3428717 } } }) };
     };
-    await expect(networkHeightAt('https://i/api?k=1', post as any)).resolves.toBe(3428717n);
-    expect(asked[0].url).toBe('https://i/api?k=1');
-    expect(asked[0].body.query).toMatch(/block\s*\{\s*height\s*\}/);
+    await expect(networkHeightAt('https://i/api?k=1', post)).resolves.toBe(3428717n);
+    expect(asked[0]!.url).toBe('https://i/api?k=1');
+    expect(asked[0]!.body.query).toMatch(/block\s*\{\s*height\s*\}/);
   });
 
   it('refuses an answer without a block', async () => {
-    await expect(
-      networkHeightAt('u', (async () => ({ json: async () => ({ data: { block: null } }) })) as any)
-    ).rejects.toThrow(/no newest block/);
+    await expect(networkHeightAt('u', async () => ({ json: async () => ({ data: { block: null } }) }))).rejects.toThrow(
+      /no newest block/
+    );
   });
 });
 
 /** A wallet whose DUST view covers `live.applied` (null: part-way through a pass), and a clock the wait runs by. */
-function rig(applied: bigint | null, onSleep: (t: number, live: { applied: bigint | null }) => void = () => {}) {
+function rig(applied: bigint | null, onSleep: (t: number, live: { applied: bigint | null }) => void = silent) {
   const live = { applied };
   let t = 0;
   const notes: string[] = [];
@@ -308,15 +323,15 @@ describe('the wallet, built with our DUST wallet in it from the start', () => {
     const { wallet } = await build();
     expect(built.facadeDust).toMatchObject({ installed: true });
     expect(wallet.wallet.dust).toBe(built.facadeDust);
-    expect(built.withWallet!.slice(0, 2)).toEqual(['LOGGER', { env: true }]);
+    expect(built.withWallet!.slice(0, 2)).toEqual([LOGGER, ENVIRONMENT]);
     expect(built.withWallet![4]).toEqual({ keystore: true });
   });
 
   /* RED WHEN: the shielded wallet applies the network's events in the library's groups of ten. */
   it('builds the shielded wallet applying events a hundred at a time', async () => {
     await build();
-    expect(built.shieldedConfig.batchUpdates).toEqual({ size: 100 });
-    expect(built.shieldedConfig.txHistoryStorage).toBe("THE WALLET'S OWN STORE");
+    expect(built.shieldedConfig?.batchUpdates).toEqual({ size: 100 });
+    expect(built.shieldedConfig?.txHistoryStorage).toBe("THE WALLET'S OWN STORE");
   });
 
   /*
@@ -325,7 +340,7 @@ describe('the wallet, built with our DUST wallet in it from the start', () => {
    */
   it('writes its history to the store the wallet was built with', async () => {
     await build();
-    expect(configured.txHistoryStorage).toBe("THE WALLET'S OWN STORE");
+    expect(configured?.txHistoryStorage).toBe("THE WALLET'S OWN STORE");
   });
 
   /* RED WHEN: any wallet is built with the library's event-replay DUST wallet, which replays every DUST event since
@@ -333,8 +348,8 @@ describe('the wallet, built with our DUST wallet in it from the start', () => {
   it('builds every DUST wallet to sync by projections', async () => {
     await build();
     expect(forking).not.toBeNull();
-    expect(configured.skipLedgerV8DustHistory).toBeUndefined();
-    expect(configured.batchUpdates).toBeUndefined();
+    expect(configured?.skipLedgerV8DustHistory).toBeUndefined();
+    expect(configured?.batchUpdates).toBeUndefined();
   });
 
   /* RED WHEN: a wallet whose history store cannot be found is built anyway, with a fresh, empty one. */
@@ -373,9 +388,9 @@ describe('the DUST wallet, syncing by projections', () => {
     ]);
     expect(forking!.v2.configuration.side).toBe('v2');
     expect(forking!.v1.builder.steps).toEqual(['defaults']);
-    expect(configured.txHistoryStorage).toBe("THE WALLET'S OWN STORE");
-    expect(configured.costParameters.additionalFeeOverhead).toBeGreaterThan(0n);
-    expect(typeof configured.chainVersionProbe).toBe('function');
+    expect(configured?.txHistoryStorage).toBe("THE WALLET'S OWN STORE");
+    expect(configured?.costParameters?.additionalFeeOverhead).toBeGreaterThan(0n);
+    expect(typeof configured?.chainVersionProbe).toBe('function');
     expect(wallet.wallet.dust).toMatchObject({ installed: true });
   });
 
@@ -427,12 +442,12 @@ describe('the DUST sync, made visible', () => {
   it('prints how far it has got every ten seconds, then once that it is synced, then nothing', () => {
     vi.useFakeTimers();
     try {
-      let push: (s: unknown) => void = () => {};
+      let push: (s: unknown) => void = silent;
       const dust = {
         state: {
-          subscribe: (o: any) => {
+          subscribe: (o: { next: (s: unknown) => void }) => {
             push = o.next;
-            return { unsubscribe: () => {} };
+            return { unsubscribe: silent };
           }
         }
       };
@@ -483,20 +498,14 @@ describe("a projections DUST wallet counted caught up only after a pass's state 
 
   /* RED WHEN: the wait returns on the reading it started with. */
   it('waits for the next pass, not the reading it began with', async () => {
-    let state: any = { dust: { state: { progress: reading(9n, 9n, 100n) } } };
+    let state: unknown = { dust: { state: { progress: reading(9n, 9n, 100n) } } };
     let t = 0;
     const sleep = async (ms: number) => {
       t += ms;
       if (t >= 3_000) state = { dust: { state: { progress: reading(9n, 9n, 101n) } } };
     };
     await expect(
-      waitForDustCatchUp(
-        { state: () => state },
-        () => {},
-        () => '',
-        60_000,
-        { sleep, now: () => t }
-      )
+      waitForDustCatchUp({ state: () => state }, silent, () => '', 60_000, { sleep, now: () => t })
     ).resolves.toBe(true);
     expect(t).toBe(3_000);
   });
@@ -566,7 +575,7 @@ describe('the shielded and unshielded wallets, cached beside the DUST wallet', (
     const { wallet } = await build(root, {}, seed);
     expect(restoredFrom).toEqual(['shielded SHIELDED SNAPSHOT', 'unshielded UNSHIELDED SNAPSHOT']);
     expect(built.facadeShielded).toMatchObject({ shielded: 'restored' });
-    expect(built.facadeShielded.config.batchUpdates).toEqual({ size: 100 });
+    expect(built.facadeShielded).toMatchObject({ config: { batchUpdates: { size: 100 } } });
     expect(built.facadeUnshielded).toEqual({ unshielded: 'restored' });
     expect(wallet.wallet.shielded).toBe(built.facadeShielded);
   });
@@ -617,19 +626,19 @@ describe('the shielded and unshielded wallets, cached beside the DUST wallet', (
     try {
       const root = fresh();
       const seed = '78'.repeat(32);
-      let push: (s: unknown) => void = () => {};
+      let push: (s: unknown) => void = silent;
       const shielded = {
         state: {
-          subscribe: (o: any) => {
+          subscribe: (o: { next: (s: unknown) => void }) => {
             push = o.next;
-            return { unsubscribe: () => {} };
+            return { unsubscribe: silent };
           }
         },
         serializeState: async () => 'SHIELDED AT THE TIP'
       };
-      const { WalletFactory } = (await import('@midnightntwrk/testkit-js')) as any;
+      const { WalletFactory } = await import('@midnightntwrk/testkit-js');
       const original = WalletFactory.createShieldedWallet;
-      WalletFactory.createShieldedWallet = async () => shielded;
+      Reflect.set(WalletFactory, 'createShieldedWallet', async () => shielded);
       try {
         await build(root, {}, seed);
       } finally {

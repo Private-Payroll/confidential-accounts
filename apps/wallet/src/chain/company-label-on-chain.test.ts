@@ -5,15 +5,8 @@ import { governanceInAccountState } from 'midnight-identity/profile/account-stat
 import type { AccountAddress, VaultAddress } from 'midnight-identity/profile/company-label';
 import { COMPANY_LABEL_ENTRY, companyLabelOf } from 'midnight-identity/profile/company-label';
 import type * as ContractAuthority from 'midnight-identity/profile/contract-authority';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-
-import { Contract, ledger, pureCircuits } from '../../../../contracts/managed/contract/index.js';
-import {
-  Contract as VaultContract,
-  ledger as vaultLedger
-} from '../../../../contracts/managed-vault/contract/index.js';
-import { type AccountPrivateState, witnesses } from '../../../../contracts/src/witnesses.js';
-import { foundedAndSealed, seatLeaves } from '../../../../contracts/test/a-founding-seat-that-sealed.js';
+import { Contract, ledger, pureCircuits } from 'vaults-contracts/account';
+import { foundedAndSealed, seatLeaves } from 'vaults-contracts/test/a-founding-seat-that-sealed';
 import {
   AccountSimulator,
   change,
@@ -23,11 +16,14 @@ import {
   PAY_RECORD_KEY,
   privateStateFor,
   removalPayloadFor
-} from '../../../../contracts/test/simulator.js';
-import { toHex } from '../../../../src/core/crypto.js';
-import { sealingKeyPairOf, sealPayKeyTo } from '../../../../src/midnight/on-chain-seal.js';
-import { anAccountLedger } from '../../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
-import { accountAddressFrom, vaultAddressFrom } from '../../../../src/testing/branded-ids.js';
+} from 'vaults-contracts/test/simulator';
+import { Contract as VaultContract, ledger as vaultLedger } from 'vaults-contracts/vault';
+import { type AccountPrivateState, witnesses } from 'vaults-contracts/witnesses';
+import { toHex } from 'vaults-core/core/crypto.js';
+import { sealingKeyPairOf, sealPayKeyTo } from 'vaults-core/midnight/on-chain-seal.js';
+import { accountAddressFrom, vaultAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { anAccountLedger } from 'vaults-web-shared/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('midnight-identity/profile/contract-authority', async (original) => {
   const real = await original<typeof ContractAuthority>();

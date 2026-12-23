@@ -1,14 +1,14 @@
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
+import { aServedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { bodyList } from 'vaults-core/testing/answer-body.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import type * as companyJudgesModule from 'vaults-web-shared/company-judges.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type * as companyJudgesModule from '../../../../packages/web-shared/src/company-judges.js';
-import { aServedAccount } from '../../../../src/testing/a-sealed-account-of-members.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { bodyList } from '../../../../src/testing/answer-body.js';
-import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
 import { aChainServing, aStepContext, intent } from './a-company-reach.test-support.js';
 import type { CompanyReach } from './company-reach.js';
 import type { StepContext } from './definition.js';
@@ -17,7 +17,7 @@ import { pinnedIn } from './seats-the-words-make.test-support.js';
 // A company is read once for each step, through that step's own view, and never kept into the next; every call
 // reaches the page with the step's own number. The judges are stood in to make one read through the view.
 
-vi.mock('../../../../packages/web-shared/src/company-judges.js', async (real) => ({
+vi.mock('vaults-web-shared/company-judges.js', async (real) => ({
   ...(await real<typeof companyJudgesModule>()),
   companyJudges: (d: { view: (id: string) => { list: (kind: 'proposals') => Promise<unknown> } }) => ({
     companyKeysFor: async () => ({}),

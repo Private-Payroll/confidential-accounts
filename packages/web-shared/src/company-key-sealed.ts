@@ -1,13 +1,13 @@
 /** The change of the company's key from this device: a new pay key sealed to every seat that stays, and the filing. */
-import { answerDigestOf } from '../../../src/core/answer-opened.js';
-import { companyKeyOfPayKey, keyCheckOf, sealedPrevious } from '../../../src/core/company-key.js';
-import { type Hex, sign, signingPublicKeyOf, toHex } from '../../../src/core/crypto.js';
-import { openFromInbox } from '../../../src/core/sealed-records.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { newNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
-import { publishedSealingKeyFrom, sealPayKeyTo } from '../../../src/midnight/on-chain-seal.js';
-import { accountPayKeyLinks, payKeyCommitmentOf, payKeyLinkOf } from '../../../src/midnight/pay-key-commitment.js';
-import { ownPayKeyIn, ownWrapsIn, type PayKeyWrapsRead } from '../../../src/midnight/pay-key-wraps.js';
+import { answerDigestOf } from 'vaults-core/core/answer-opened.js';
+import { companyKeyOfPayKey, keyCheckOf, sealedPrevious } from 'vaults-core/core/company-key.js';
+import { type Hex, sign, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
+import { openFromInbox } from 'vaults-core/core/sealed-records.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { newNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { publishedSealingKeyFrom, sealPayKeyTo } from 'vaults-core/midnight/on-chain-seal.js';
+import { accountPayKeyLinks, payKeyCommitmentOf, payKeyLinkOf } from 'vaults-core/midnight/pay-key-commitment.js';
+import { ownPayKeyIn, ownWrapsIn, type PayKeyWrapsRead } from 'vaults-core/midnight/pay-key-wraps.js';
 import {
   directoryChangeMessage,
   type DirectorySeat,
@@ -15,7 +15,8 @@ import {
   type PayKeyCopy,
   type RotateChange,
   seatsGivenTheKey
-} from '../../../src/midnight/seat-directory.js';
+} from 'vaults-core/midnight/seat-directory.js';
+
 import {
   anchoredRotationsIn,
   type CompanyKeyHere,

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { createCircuitContext } from '@midnight-ntwrk/compact-runtime';
 
-import { CONTRACT_TABLE } from '../../scripts/contract-sources.mjs';
+import { CONTRACT_TABLE } from '../contract-sources.mjs';
 import type { AccountPrivateState } from '../src/witnesses.js';
 import { callSitesOf } from './call-sites-in-the-compiled-code.js';
 import type { AddressFacts, CallSiteFact, DerivationFact } from './frozen-facts.js';

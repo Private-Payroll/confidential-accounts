@@ -4,9 +4,8 @@
  */
 import express from 'express';
 import { nanoid } from 'nanoid';
-import { z } from 'zod';
-
-import { type Hex, HEX64, HEX64 as HEX64_LOW } from '../core/crypto.js';
+import { type Hex, HEX64, HEX64 as HEX64_LOW } from 'vaults-core/core/crypto.js';
+import { isInvitationFiling, isWithdrawalFiling } from 'vaults-core/core/filings-checked.js';
 import {
   acceptsTheInvitation,
   INVITATION_LIFETIME_MS,
@@ -19,16 +18,17 @@ import {
   whyThisInvitationIsClosed,
   whyThisIsNotAnInvitation,
   withdrawalRefusal
-} from '../core/invitation.js';
-import type { Invite } from '../core/types.js';
+} from 'vaults-core/core/invitation.js';
+import type { Invite } from 'vaults-core/core/types.js';
+import { filerSeatOf, FILING_REFUSAL } from 'vaults-core/midnight/seat-directory.js';
+import { z } from 'zod';
+
 import type { InvitationAt } from '../db/invitation-at.js';
 import { type PostgresStore, VersionMoved } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import type { PostgresCompanyRecords } from '../db/vault-records.js';
-import { filerSeatOf, FILING_REFUSAL } from '../midnight/seat-directory.js';
 import { personSignedInOf } from './authed.js';
 import { fileCompanyRecord } from './company-records-route.js';
-import { isInvitationFiling, isWithdrawalFiling } from './filings-checked.js';
 import { companyScopeOf } from './request-scope.js';
 import {
   CHAIN_UNREAD,

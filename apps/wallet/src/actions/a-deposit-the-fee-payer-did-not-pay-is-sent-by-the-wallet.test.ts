@@ -1,14 +1,16 @@
-import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { of } from 'rxjs';
+
 import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { createTranslator } from '../../../../packages/ui/src/i18n/provider.js';
-import { StepRefused, type StepContext } from './definition.js';
-import { callOf, viewOverItsApi, stepOverItsCall } from './step-views.test-support.js';
+import { of } from 'rxjs';
+import { createTranslator } from 'vaults-ui/i18n/provider';
+import { describe, expect, it, vi } from 'vitest';
+
+import { type StepContext, StepRefused } from './definition.js';
 import { pinnedIn } from './seats-the-words-make.test-support.js';
+import { callOf, stepOverItsCall, viewOverItsApi } from './step-views.test-support.js';
 
 /*
  * **A DEPOSIT THE COMPANY'S FEE PAYER COULD NOT PAY FOR IS SENT BY THE WALLET, WITH THE FEE FROM THE PERSON'S OWN
@@ -18,16 +20,16 @@ import { pinnedIn } from './seats-the-words-make.test-support.js';
  */
 
 const t = vi.hoisted(() => ({ run: null as null | ((doors: Record<string, any>, vault: string) => Promise<unknown>) }));
-vi.mock('../../../../packages/web-shared/src/vault-private-deposit.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/vault-private-deposit.js')>()),
+vi.mock('vaults-web-shared/vault-private-deposit.js', async (real) => ({
+  ...(await real<typeof import('vaults-web-shared/vault-private-deposit.js')>()),
   depositIntoCompanyVault: (doors: Record<string, any>, vault: string) => t.run!(doors, vault)
 }));
 
 const { privateDepositAction, depositDoorsFor } = await import('./private-deposit.js');
 const { depositWalletFor } = await import('./deposit-sent-by-the-wallet.js');
 const { serviceCallOver } = await import('./step-views.js');
-const op = await import('../../../../packages/web-shared/src/vault-private-deposit.js');
-const { timeShown } = await import('../../../../packages/web-shared/src/vault-step-reads.js');
+const op = await import('vaults-web-shared/vault-private-deposit.js');
+const { timeShown } = await import('vaults-web-shared/vault-step-reads.js');
 
 const secret = newSecret();
 const identity = identityFromSecret(secret);

@@ -1,17 +1,17 @@
 /** A vault's start, paid for step by step, each step held while it could still land. */
 import type express from 'express';
-import { z } from 'zod';
-
-import { vaultStandingIsFunded } from '../../packages/web-shared/src/vault-standing.js';
-import type { CompanyVault, SealedAccount } from '../core/types.js';
-import { messageOf } from '../core/what-was-thrown.js';
-import type { SubmittedTransaction } from '../midnight/account-deploy.js';
-import type { VaultStartingLedger } from '../midnight/vault-circuits.js';
+import type { CompanyVault, SealedAccount } from 'vaults-core/core/types.js';
+import { vaultStandingIsFunded } from 'vaults-core/core/vault-standing.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { SubmittedTransaction } from 'vaults-core/midnight/account-deploy.js';
+import type { VaultStartingLedger } from 'vaults-core/midnight/vault-circuits.js';
 import {
   refusalForSecretCopy,
   refusalForSetNonceSecret,
   refusalForStartAccountCall
-} from '../wiring/calls-moving-nothing.js';
+} from 'vaults-core/wiring/calls-moving-nothing.js';
+import { z } from 'zod';
+
 import { vaultIsTheCompanys } from '../wiring/vault-funding-gate.js';
 import { personSignedInOf } from './authed.js';
 import { type CompanyVaultReads, VAULT_TX_LIMIT, vaultState } from './company-vault-reads-and-sends.js';

@@ -2,13 +2,13 @@
  * born, then started on the chain one step at a time, each step passed over once the chain shows it. */
 import type { AccountHolders } from 'midnight-identity/profile/records-key';
 import { whyNotInstallable } from 'midnight-identity/profile/request';
+import { NO_ASSET } from 'vaults-core/core/assets.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { refuseLeavingAVaultShort } from 'vaults-core/core/vault-approvers.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { Committee } from 'vaults-core/midnight/vault-committee.js';
+import { vaultInfoTidied } from 'vaults-core/midnight/vault-info-record.js';
 
-import { NO_ASSET } from '../../../src/core/assets.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { refuseLeavingAVaultShort } from '../../../src/core/vault-approvers.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import type { Committee } from '../../../src/midnight/vault-committee.js';
-import { vaultInfoTidied } from '../../../src/midnight/vault-info-record.js';
 import type { OpenedRound } from './governed-call-builder.js';
 import { refusedBeforeSending } from './hand-over.js';
 import { ReadRanOutOfTime } from './read-bound.js';

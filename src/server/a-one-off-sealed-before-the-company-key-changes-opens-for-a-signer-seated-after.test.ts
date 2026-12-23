@@ -1,5 +1,20 @@
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor, committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { type Hex, unwrapKey } from 'vaults-core/core/crypto.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import {
+  newOneOffId,
+  newOneOffSeed,
+  ONE_OFF_KIND,
+  type OneOffGiven,
+  openOneOff
+} from 'vaults-core/midnight/one-off-record.js';
+import { payKeyCircuitsHere } from 'vaults-core/midnight/pay-key-commitment.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import { aJoinersWallet } from 'vaults-core/testing/a-joiners-wallet.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
 import { type NewSeatKeys, newSeatKeys } from 'vaults-web-shared/accept-seat.js';
 import { companyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
@@ -12,21 +27,12 @@ import { fileOneOffHere, type OneOffFilingDoors } from 'vaults-web-shared/one-of
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { admitSignerHere } from 'vaults-web-shared/roster-filed-here.js';
 import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
+import { leafOfTheContract } from 'vaults-web-shared/testing/directory-seats.js';
+import { storeReachOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { type DirectoryHere, directoryHere, judgeIn } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
-import type { KeysHeld } from '../core/company-key.js';
-import { type Hex, unwrapKey } from '../core/crypto.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { newOneOffId, newOneOffSeed, ONE_OFF_KIND, type OneOffGiven, openOneOff } from '../midnight/one-off-record.js';
-import { payKeyCircuitsHere } from '../midnight/pay-key-commitment.js';
-import type { RecordsAsked } from '../midnight/records-held.js';
-import { aJoinersWallet } from '../testing/a-joiners-wallet.js';
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../testing/assets.js';
-import { leafOfTheContract } from '../testing/directory-seats.js';
-import { payeeFor } from '../testing/payees.js';
-import { storeReachOver, writesOver } from '../testing/writes-over-a-send.js';
 import {
   ACME,
   acmeDirectoryDeps,

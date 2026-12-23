@@ -1,20 +1,15 @@
+/** Builds and proves one write to a private registry on this device, and reads what it holds; no seed is read here. */
 import type * as Runtime from '@midnight-ntwrk/compact-runtime';
-import type * as Registry from '../../../../contracts/managed-registry/contract/index.js';
-import { SPENDS_NO_COIN, type ContractCalls } from '../../../../packages/web-shared/src/contract-call-built.js';
-import { throwawayKeys, type VaultBuilderDeps } from '../../../../packages/web-shared/src/vault-builder.js';
-import { REGISTRY_PUT } from '../../../../src/wiring/registry-call-checks.js';
-
-/**
- * **ONE WRITE TO A PRIVATE REGISTRY, BUILT AND PROVED ON THIS DEVICE, AND WHAT THE REGISTRY HOLDS AT A PERSON'S TAGS.**
- * The write is the registry's one circuit, `put`, of one tag and one sealed value, built against the registry's state
- * and the chain's parameters at one block, as the wallet read them. It moves no coin; the keys the call builder asks
- * for are made from randomness nobody keeps. Nothing here reads a seed: the tag and the value arrive made.
- */
+import type { ZKConfigProvider } from '@midnightntwrk/midnight-js-types';
+import type * as Registry from 'vaults-contracts/registry';
+import { type ContractCalls, SPENDS_NO_COIN } from 'vaults-core/midnight/contract-calls.js';
+import { REGISTRY_PUT } from 'vaults-core/wiring/registry-call-checks.js';
+import { throwawayKeys, type VaultBuilderDeps } from 'vaults-web-shared/vault-builder.js';
 
 /** The registry as this build compiled it, for its write and its reads. */
 export interface RegistryParts {
   readonly compiled: unknown;
-  readonly zkConfig: unknown;
+  readonly zkConfig: ZKConfigProvider<string>;
   readonly ledger: typeof Registry.ledger;
   readonly contractState: typeof Runtime.ContractState;
 }

@@ -6,23 +6,27 @@ import type { Server } from 'node:http';
 
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { runsFiledBy } from 'vaults-core/testing/runs-a-seat-filed.js';
 import type { RoundOnThePage } from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import type { RaiseDoors } from 'vaults-web-shared/payroll-run-on-device.js';
 import { type CompanyRecordsHere, standingOnChainHere } from 'vaults-web-shared/run-rebuilt-here.js';
+import { noOneOffsHere } from 'vaults-web-shared/testing/no-one-offs.js';
+import {
+  everyRunAndProposalEntered,
+  heldEntering,
+  roundsOnATestChain
+} from 'vaults-web-shared/testing/record-tree-double.js';
+import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import type { Hex } from '../core/crypto.js';
 import { aGate } from '../testing/a-gate.js';
-import { bodyField, bodyString } from '../testing/answer-body.js';
-import { TEST_TOKEN } from '../testing/assets.js';
-import { accountAddressFrom } from '../testing/branded-ids.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
-import { noOneOffsHere } from '../testing/no-one-offs.js';
-import { everyRunAndProposalEntered, heldEntering, roundsOnATestChain } from '../testing/record-tree-double.js';
-import { runsFiledBy } from '../testing/runs-a-seat-filed.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
-import { viewOver } from '../testing/writes-over-a-send.js';
 const database = await aDatabaseForTheWholeFile();
 useOnlyTheseSettings({
   ALLOW_SIMULATED_COMPANY_ADDRESS: '1',
@@ -33,24 +37,26 @@ useOnlyTheseSettings({
 
 const ORIGIN = 'https://payroll.example';
 
-const { SimulatedLedger, SimulatedProofSystem } = await import('../core/ledger.js');
-const { MidnightCommitments } = await import('../midnight/commitments.js');
+const { SimulatedLedger, SimulatedProofSystem } = await import('vaults-core/core/ledger.js');
+const { MidnightCommitments } = await import('vaults-core/midnight/commitments.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 const { versionOf } = await import('../db/postgres-store.js');
-const { walletKeyOf } = await import('../core/stored-keys.js');
-const { AccountService, openAccount } = await import('../core/account.js');
+const { walletKeyOf } = await import('vaults-core/core/stored-keys.js');
+const { openAccount } = await import('vaults-core/core/account.js');
+const { AccountService } = await import('../core/account-service.js');
 const { aRunDrawnHere, payeeHere, payingStateOf } = await import('../testing/payslips-of-a-run-drawn-here.js');
 const { aLegWrittenDownHere } = await import('../testing/a-leg-written-down-here.js');
-const { payeeFor } = await import('../testing/payees.js');
+const { payeeFor } = await import('vaults-core/testing/payees.js');
 const { raiseOrderHere } = await import('vaults-web-shared/material-made-here.js');
-const { DEVICE_RAISE_VERSION } = await import('../core/device-raise.js');
-const { registryWithTestPrivateForms, aVaultHolding } = await import('../testing/assets.js');
+const { DEVICE_RAISE_VERSION } = await import('vaults-core/core/device-raise.js');
+const { registryWithTestPrivateForms, aVaultHolding } = await import('vaults-core/testing/assets.js');
 const { addressOfSlot, signInWithAWallet } = await import('../testing/wallet-session.js');
-const { theNetwork } = await import('../midnight/network.js');
-const { toHex, fromHex, newSigningKeypair, newWrappingKeypair, signingPublicKeyOf } = await import('../core/crypto.js');
-const { pureCircuits } = await import('../../contracts/managed/contract/index.js');
-const { directorySeats } = await import('../testing/directory-seats.js');
-const { signedFoundingState } = await import('../core/founding-state.js');
+const { theNetwork } = await import('../network-setting.js');
+const { toHex, fromHex, newSigningKeypair, newWrappingKeypair, signingPublicKeyOf } =
+  await import('vaults-core/core/crypto.js');
+const { pureCircuits } = await import('vaults-contracts/account');
+const { directorySeats } = await import('vaults-web-shared/testing/directory-seats.js');
+const { signedFoundingState } = await import('vaults-core/core/founding-state.js');
 const device = {
   ...(await import('vaults-web-shared/governed-call-on-device.js')),
   ...(await import('vaults-web-shared/payroll-run-on-device.js')),

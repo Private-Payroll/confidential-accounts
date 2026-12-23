@@ -1,9 +1,9 @@
 /** A deposit journal filed again from the chain carries a passed-over line only when the chain holds its coin. */
+import { newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { openPool, sealPool } from 'vaults-core/midnight/vault-pool.js';
 import { describe, expect, it } from 'vitest';
 
-import { newWrappingKeypair } from '../../../src/core/crypto.js';
-import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { openPool, sealPool } from '../../../src/midnight/vault-pool.js';
 import { PassedOverStore } from './a-store-that-passed-over-versions.test-support.js';
 import { fileThePoolTheChainHolds } from './deposit-on-device.js';
 

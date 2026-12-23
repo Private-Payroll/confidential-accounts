@@ -1,11 +1,18 @@
 // The lint rules for every TypeScript and JavaScript file, loaded from lint/, the linter's own install with the
 // TypeScript release its type-aware rules support.
 
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
+import { WALLET_SOURCE } from './apps/wallet/bundler-aliases.ts';
+import boundaries from './lint/boundary-rules.mjs';
 import code from './lint/code-rules.mjs';
 import comments from './lint/comment-rules.mjs';
+import { TYPED_BY_WALLET_CONFIG } from './lint/run.mjs';
+import { NOT_SHIPPED, TESTS } from './lint/shipped.mjs';
+import { SOURCE_CONDITION } from './scripts/package-exports.ts';
 
+const harness = JSON.parse(readFileSync(new URL('./lint/harness-reaches.json', import.meta.url), 'utf8'));
 const lintPackages = createRequire(new URL('./lint/package.json', import.meta.url));
 const { defineConfig } = lintPackages('eslint/config');
 const js = lintPackages('@eslint/js');
@@ -14,23 +21,28 @@ const prettierConfig = lintPackages('eslint-config-prettier');
 const simpleImportSort = lintPackages('eslint-plugin-simple-import-sort');
 const unusedImports = lintPackages('eslint-plugin-unused-imports');
 const reactHooks = lintPackages('eslint-plugin-react-hooks');
+const importX = lintPackages('eslint-plugin-import-x');
 const globals = lintPackages('globals');
 
 const root = import.meta.dirname;
 
-// No tsconfig.json of their own: tsconfig.scripts.json is the configuration that types them.
-const TYPED_BY_SCRIPTS_CONFIG = ['scripts/**/*.ts', 'contracts/**/*.ts', 'vitest.config.ts'];
-// Tests that reach into the wallet: the wallet's configuration types them.
-const TYPED_BY_WALLET_CONFIG = [
-  'packages/identity/src/profile/registry-open.test.tsx',
-  'packages/identity/src/profile/unlock.test.ts',
-  'contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts',
-  'contracts/test/a-run-on-the-signers-devices.test-support.ts',
-  'contracts/test/the-ledger-the-signers-devices-run-on.test-support.ts',
-  'contracts/test/the-wallets-own-actions-land-on-the-signers-devices.test.ts'
-];
+// Typed by tsconfig.scripts.json: the scripts, the contracts and their tests, and the two Vitest files.
+const TYPED_BY_SCRIPTS_CONFIG = ['scripts/**/*.ts', 'contracts/**/*.ts', 'vitest.config.ts', 'vitest.projects.ts'];
 // In no TypeScript configuration: linted without type information, so the promise rules do not reach them.
-const UNTYPED = ['**/*.mjs', 'packages/identity/vitest.config.ts'];
+const UNTYPED = ['**/*.mjs'];
+
+// The root project's files and every member's.
+const WORKSPACE = ['{src,scripts,contracts,packages,apps}/**/*.{ts,tsx,mts,mjs}', '*.config.ts'];
+
+// `process.env` under its own name or as a property such as `globalThis.process`, through any cast, and taken apart or imported.
+const NO_ENVIRONMENT_READ = [
+  'MemberExpression:matches([property.name="env"], [property.value="env"]):matches([object.name="process"], [object.property.name="process"], [object.expression.name="process"], [object.expression.property.name="process"])',
+  'VariableDeclarator[init.name="process"] > ObjectPattern > Property[key.name="env"]',
+  'ImportDeclaration[source.value=/^(node:)?process$/] > ImportSpecifier[imported.name="env"]'
+].map((selector) => ({
+  selector,
+  message: "A read of the process's environment; take the setting from src/settings.ts, and add it there."
+}));
 
 export default defineConfig(
   {
@@ -44,6 +56,7 @@ export default defineConfig(
       '**/*.d.ts',
       // Built output, generated code and compiler output that the tests read as it was written.
       'packages/identity/lib/**',
+      'packages/core/lib/**',
       'contracts/managed*/**',
       'contracts/fixtures/**'
     ]
@@ -110,6 +123,58 @@ export default defineConfig(
       '@typescript-eslint/consistent-type-imports': ['error', { fixStyle: 'inline-type-imports' }],
       '@typescript-eslint/no-namespace': ['error', { allowDeclarations: true }]
     }
+  },
+  {
+    // The root project and every member import what their own package.json declares, and another package by name.
+    files: WORKSPACE,
+    plugins: { boundaries },
+    settings: {
+      'import-x/resolver-next': [
+        importX.createNodeResolver({
+          extensions: ['.ts', '.tsx', '.mts', '.mjs', '.js', '.json'],
+          extensionAlias: { '.js': ['.ts', '.tsx', '.js'], '.mjs': ['.mts', '.mjs'] },
+          conditionNames: [SOURCE_CONDITION, 'types', 'import', 'node', 'default'],
+          alias: { [WALLET_SOURCE.find]: [WALLET_SOURCE.replacement] }
+        })
+      ]
+    },
+    rules: {
+      'boundaries/names-declared-packages': [
+        'error',
+        { devDependencies: NOT_SHIPPED, optionalDependencies: false, includeInternal: true, includeTypes: true }
+      ],
+      'boundaries/names-resolve': ['error', { includeTypes: true }]
+    }
+  },
+  {
+    // Nothing reaches another package by path, but the tests listed as starting the service by its folder.
+    files: WORKSPACE,
+    ignores: Object.keys(harness.tests),
+    rules: { 'boundaries/names-no-other-package-by-path': 'error' }
+  },
+  {
+    // A test reads another package's artifacts from disk; what ships, builds or starts the product finds them by name.
+    files: WORKSPACE,
+    ignores: TESTS,
+    rules: { 'boundaries/names-no-other-package-by-path': ['error', { files: true }] }
+  },
+  {
+    // Nothing that is not itself a test takes a file only tests use, by name, by path, or by an import made as it runs.
+    files: WORKSPACE,
+    ignores: TESTS,
+    rules: { 'boundaries/names-no-test-file': 'error' }
+  },
+  {
+    // The service, what it runs and the scripts that start it take what they share with the browser from packages/core.
+    files: ['{src,scripts,contracts,packages/core,packages/identity}/**/*.{ts,mts,mjs}'],
+    ignores: TESTS,
+    rules: { 'boundaries/names-no-browser-code': 'error' }
+  },
+  {
+    // The service's settings are parsed in one file, which every other shipped file takes them from.
+    files: ['{src,packages/*/src,apps/*/src}/**/*.{ts,tsx,mts,mjs}'],
+    ignores: [...TESTS, 'src/settings.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...NO_ENVIRONMENT_READ] }
   },
   {
     // The toolchain's versions are pinned in this one file, and read from it everywhere else.

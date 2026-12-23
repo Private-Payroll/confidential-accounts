@@ -1,22 +1,18 @@
 /** While nothing is anchored, a roster filed from the founding seat's device is entered after the company's first state
  * and first roster, so the first anchor holds them; from any other seat, or with nothing to read, it goes in alone. */
+import { newStateBlinding, sealState } from 'vaults-core/core/account.js';
+import { type Hex, newSigningKeypair, newSymmetricKey } from 'vaults-core/core/crypto.js';
+import { signedFoundingState } from 'vaults-core/core/founding-state.js';
+import { sealRoster } from 'vaults-core/core/roster-record.js';
+import { assetBlindingOf } from 'vaults-core/midnight/commitments.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { type SealedCompanyRecord, signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
 import { describe, expect, it } from 'vitest';
 
-import { newStateBlinding, sealState } from '../../../src/core/account.js';
-import { type Hex, newSigningKeypair, newSymmetricKey } from '../../../src/core/crypto.js';
-import { signedFoundingState } from '../../../src/core/founding-state.js';
-import { sealRoster } from '../../../src/core/roster-record.js';
-import { assetBlindingOf } from '../../../src/midnight/commitments.js';
-import { companyRecordEntry } from '../../../src/midnight/record-manifest.js';
-import {
-  type SealedCompanyRecord,
-  signCompanyFiling,
-  toCompanyWire
-} from '../../../src/midnight/sealed-record-wire.js';
-import { bodyField, bodyString } from '../../../src/testing/answer-body.js';
-import { readRoutesOver } from '../../../src/testing/service-routes-in-memory.js';
-import { viewOver } from '../../../src/testing/writes-over-a-send.js';
 import { withTheFoundingFirst } from './roster-here.js';
+import { readRoutesOver } from './testing/service-routes-in-memory.js';
+import { viewOver } from './testing/writes-over-a-send.js';
 
 const CO = 'acc_founded_here';
 const KEY = newSymmetricKey();

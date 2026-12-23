@@ -1,17 +1,15 @@
 /** A payroll run of three as an approving device makes it again, under a pay key the test's account ledger commits to. */
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { ledgerTokenOf } from '../../../src/core/assets.js';
-import { fromHex, type Hex, toHex } from '../../../src/core/crypto.js';
-import { buildRun, type PaymentFacts } from '../../../src/midnight/payout-tree.js';
-import { vouchedFreshOf } from '../../../src/midnight/record-tree.js';
-import {
-  anAccountLedger,
-  payKeyEpochsOf
-} from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../src/testing/assets.js';
-import { payeeFor, payFor } from '../../../src/testing/payees.js';
-import { vaultDetails } from '../../../src/testing/vault-details.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import { ledgerTokenOf } from 'vaults-core/core/assets.js';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { buildRun, type PaymentFacts } from 'vaults-core/midnight/payout-tree.js';
+import { vouchedFreshOf } from 'vaults-core/midnight/record-tree.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payeeFor, payFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+
 import { paymentEntriesOf } from './payment-entries.js';
+import { anAccountLedger, payKeyEpochsOf } from './testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import type { AccountLedgerView, RunMadeHere } from './what-this-device-made.js';
 
 /** What the run's proposal's filing seals beside its salt: the head its raiser checked and a random value. */

@@ -1,12 +1,12 @@
 // A company's signers on the product's server: its roster filed by its seats' devices, its vault keys offered, and nothing here opens it.
 import express from 'express';
+import { HEX64 } from 'vaults-core/core/crypto.js';
+import type { Ledger } from 'vaults-core/core/ledger.js';
+import { ROSTER_ID } from 'vaults-core/core/roster-record.js';
+import { type CompanyVaultKeyIndex, offerAsKept, type VaultKeysOffer } from 'vaults-core/core/vault-keys.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { z } from 'zod';
 
-import { HEX64 } from '../core/crypto.js';
-import type { Ledger } from '../core/ledger.js';
-import { ROSTER_ID } from '../core/roster-record.js';
-import { type CompanyVaultKeyIndex, offerAsKept, type VaultKeysOffer } from '../core/vault-keys.js';
-import { messageOf } from '../core/what-was-thrown.js';
 import type { CompanyAtStore } from '../db/company-at.js';
 import { type CompanyOps, partVersionsOf, profileOf, versionOf } from '../db/postgres-store.js';
 import type { PostgresCompanyRecords } from '../db/vault-records.js';

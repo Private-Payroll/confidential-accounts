@@ -4,7 +4,7 @@ import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { intentShapeOf, routeOf, type ActIntent } from 'midnight-identity/profile/request';
 import { StepRefused, type StepContext, type Words } from './definition.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../../src/testing/assets.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import { NO_VIEW_OPENED, stepOverItsCall } from './step-views.test-support.js';
 
 /*
@@ -35,23 +35,23 @@ const t = vi.hoisted(() => ({
   named: { state: 'none' } as Record<string, unknown>,
   namedFor: [] as string[]
 }));
-vi.mock('../../../../packages/web-shared/src/vault-info-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/vault-info-here.js')>()),
+vi.mock('vaults-web-shared/vault-info-here.js', async (real) => ({
+  ...(await real<typeof import('vaults-web-shared/vault-info-here.js')>()),
   vaultInfoHere: async (_doors: unknown, vault: string) => {
     t.namedFor.push(vault);
     return t.named;
   }
 }));
-vi.mock('../../../../packages/web-shared/src/seats-leaving-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/seats-leaving-here.js')>()),
+vi.mock('vaults-web-shared/seats-leaving-here.js', async (real) => ({
+  ...(await real<typeof import('vaults-web-shared/seats-leaving-here.js')>()),
   seatsUnderARaisedRemovalHere: async (_doors: unknown, _key: unknown, strict?: unknown) => {
     t.leavingAsked.push(strict);
     return new Set<string>();
   }
 }));
 const CHAIN_ID = 'dd'.repeat(32);
-vi.mock('../../../../packages/web-shared/src/spending-policy-here.js', async (real) => {
-  const actual = await real<typeof import('../../../../packages/web-shared/src/spending-policy-here.js')>();
+vi.mock('vaults-web-shared/spending-policy-here.js', async (real) => {
+  const actual = await real<typeof import('vaults-web-shared/spending-policy-here.js')>();
   /* The shared code: an approval adds one on the chain; a carrying out closes the proposal. */
   const governed = (kind: string, doors: unknown, input: any) => {
     t.onDevice.push({ kind, doors, input });
@@ -73,8 +73,8 @@ vi.mock('../../../../packages/web-shared/src/spending-policy-here.js', async (re
     setPolicyBarOnDevice: async (doors: unknown, input: any) => governed('policy-bar', doors, input)
   };
 });
-vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/round-opened-here.js')>()),
+vi.mock('vaults-web-shared/round-opened-here.js', async (real) => ({
+  ...(await real<typeof import('vaults-web-shared/round-opened-here.js')>()),
   openTheRoundHere: async () => {
     if (t.opened instanceof Error) throw t.opened;
     return t.opened;
@@ -104,7 +104,7 @@ vi.mock('./upkeep.js', async (real) => {
 });
 
 const { approveProposalAction } = await import('./approve-proposal.js');
-const { PolicyNotOpenedHere } = await import('../../../../packages/web-shared/src/spending-policy-here.js');
+const { PolicyNotOpenedHere } = await import('vaults-web-shared/spending-policy-here.js');
 const { ActionStopped } = await import('./run.js');
 
 const identity = identityFromSecret(newSecret());

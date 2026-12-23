@@ -1,10 +1,10 @@
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
-import { invitationIdOf, offerExpiredRefusal, openOffer } from '../../../../src/core/invitation.js';
-import type { Hex, Sealed } from '../../../../src/core/crypto.js';
-import { takeTheReissueHere } from '../../../../packages/web-shared/src/invitation-taken-on-device.js';
-import { withReissuedInvitationKept } from '../../../../packages/web-shared/src/keyring-blob.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
+import { invitationIdOf, offerExpiredRefusal, openOffer } from 'vaults-core/core/invitation.js';
+import type { Hex, Sealed } from 'vaults-core/core/crypto.js';
+import { takeTheReissueHere } from 'vaults-web-shared/invitation-taken-on-device.js';
+import { withReissuedInvitationKept } from 'vaults-web-shared/keyring-blob.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import { companyReachFor, keptReach, type CompanyChain, type CompanyReach } from './company-reach.js';
 import { proposalsAndSeatsOf } from './proposals-and-seats-read.js';
 import {

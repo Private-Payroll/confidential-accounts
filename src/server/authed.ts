@@ -1,7 +1,7 @@
 import type express from 'express';
+import type { User } from 'vaults-core/core/types.js';
 
 import { CouldNotCheck, NoSuchUser, NotSignedIn } from '../core/identity.js';
-import type { User } from '../core/types.js';
 import type { PersonScopeOf, SignedIn } from '../db/scopes.js';
 import { appendRefusal } from './refusal-log.js';
 import {

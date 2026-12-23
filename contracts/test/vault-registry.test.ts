@@ -1,11 +1,11 @@
 /** Which vaults are a company's, and when one stops being: `adopt` is the account's alone, `retire` is raised at the vault, and a retired vault can still pay. */
 import { ContractState, createConstructorContext, sampleContractAddress } from '@midnight-ntwrk/compact-runtime';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { type PayoutLeafInput } from 'vaults-core/midnight/payout-tree.js';
+import { type AccountStartPure, adoptionRoundOf } from 'vaults-core/midnight/vault-start.js';
+import { noFurtherNote } from 'vaults-core/midnight/vault-step-notes.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import { type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
-import { type AccountStartPure, adoptionRoundOf } from '../../src/midnight/vault-start.js';
-import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
 import { ledger as accountLedger, pureCircuits } from '../managed/contract/index.js';
 import {
   type Contract as Vault,

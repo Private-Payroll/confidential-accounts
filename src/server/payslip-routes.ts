@@ -1,8 +1,8 @@
 import type express from 'express';
+import { isCurrentPayslipPage, PAGE_OUT_OF_DATE, PAYSLIP_PAGE_HEADER } from 'vaults-core/core/payslip-page.js';
 import { z } from 'zod';
 
 import type { PayrollService } from '../core/payroll.js';
-import { isCurrentPayslipPage, PAGE_OUT_OF_DATE, PAYSLIP_PAGE_HEADER } from '../core/payslip-page.js';
 import type { RateLimiter } from '../core/rate-limit.js';
 
 /** What the payslip routes are built from: the attempt limiter, the payroll, and the server's sign-in gate and error wrapper. */

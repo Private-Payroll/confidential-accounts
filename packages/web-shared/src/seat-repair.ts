@@ -11,9 +11,9 @@
  * `S34`'s money-safety pass found the first of them; its test-coverage pass
  * found that the whole of the new keyring code had no test at all.
  */
-import { signingPublicKeyOf, unwrapKey, type Hex, type Sealed } from '../../../src/core/crypto.js';
-import { openAccount as openSealedAccount } from '../../../src/core/account.js';
-import type { SealedAccount } from '../../../src/core/types.js';
+import { signingPublicKeyOf, unwrapKey, type Hex, type Sealed } from 'vaults-core/core/crypto.js';
+import { openAccount as openSealedAccount } from 'vaults-core/core/account.js';
+import type { SealedAccount } from 'vaults-core/core/types.js';
 
 /** Only what these two decisions read. */
 export interface HeldKeys {

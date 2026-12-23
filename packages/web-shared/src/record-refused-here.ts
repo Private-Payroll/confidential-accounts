@@ -1,22 +1,23 @@
 /** Why this device does not believe a record it read: the anchor's, the filer's, the boundary's and the key's reasons. */
-import type { Hex } from '../../../src/core/crypto.js';
-import type { ProposalFiling } from '../../../src/core/proposal-filing.js';
-import type { RunToFile } from '../../../src/core/run-filing.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { ProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import type { RunToFile } from 'vaults-core/core/run-filing.js';
 import {
   type ManifestEntryBody,
   proposalEntry,
   recordKeyOf,
   type RecordRead,
   runEntry
-} from '../../../src/midnight/record-manifest.js';
-import { type TransitionStop, transitionStopSaid } from '../../../src/midnight/record-tree.js';
-import { heldStandingOf } from '../../../src/midnight/records-held.js';
+} from 'vaults-core/midnight/record-manifest.js';
+import { type TransitionStop, transitionStopSaid } from 'vaults-core/midnight/record-tree.js';
+import { heldStandingOf } from 'vaults-core/midnight/records-held.js';
 import {
   type FiledKind,
   FILING_REFUSAL,
   filingRefusalOf,
   notOnTheChainNow
-} from '../../../src/midnight/seat-directory.js';
+} from 'vaults-core/midnight/seat-directory.js';
+
 import type { DirectoryBelieved, DirectoryHere, LeavingBoundaries } from './vault-page-doors.js';
 
 /** A record that carries no signature a filer could have made. */

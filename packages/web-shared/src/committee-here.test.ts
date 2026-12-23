@@ -1,7 +1,7 @@
 import { schnorr } from '@noble/curves/secp256k1.js';
+import { policyBarKey } from 'vaults-core/midnight/spending-policy.js';
 import { describe, expect, it } from 'vitest';
 
-import { policyBarKey } from '../../../src/midnight/spending-policy.js';
 import {
   type SuperAdminChangeInProgress,
   type SuperAdminsHere,

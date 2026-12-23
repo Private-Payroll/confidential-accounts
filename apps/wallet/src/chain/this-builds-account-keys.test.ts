@@ -1,8 +1,8 @@
+import * as account from 'vaults-contracts/account';
+import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import { FIRST_STEP_CIRCUITS, LATER_STEP_CIRCUITS } from 'vaults-core/midnight/deferral.js';
 import { describe, expect, it } from 'vitest';
 
-import * as account from '../../../../contracts/managed/contract/index.js';
-import { provingKeysHere } from '../../../../contracts/test/keys-on-disk.js';
-import { FIRST_STEP_CIRCUITS, LATER_STEP_CIRCUITS } from '../../../../src/midnight/deferral.js';
 import { builtAccountKeys } from './this-builds-account-keys.js';
 
 /* The digests are taken from this build's key files, which only a full compile of the account produces. */

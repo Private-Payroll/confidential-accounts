@@ -1,5 +1,5 @@
 /** The compiled vault's own check of a call's arguments, run before any circuit work, for tests that record a call. */
-import { Contract, type ImpureCircuits } from '../../../contracts/managed-vault/contract/index.js';
+import { Contract, type ImpureCircuits } from 'vaults-contracts/vault';
 
 const noWitness = (): never => {
   throw new Error('no witness is read before the arguments are checked');

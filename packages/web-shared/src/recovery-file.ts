@@ -1,6 +1,7 @@
 /** A recovery's file: the one shape a wallet saves, hands on and is handed, made again from its parts. */
-import { HEX64 } from '../../../src/core/crypto.js';
-import type { ResumesFrom } from '../../../src/midnight/record-tree.js';
+import { HEX64 } from 'vaults-core/core/crypto.js';
+import type { ResumesFrom } from 'vaults-core/midnight/record-tree.js';
+
 import { PROPOSAL_FILE_FORMAT, type ProposalFile } from './proposal-file.js';
 
 const DIGITS = /^(?:0|[1-9][0-9]{0,15})$/u;

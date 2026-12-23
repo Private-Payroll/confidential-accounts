@@ -2,13 +2,13 @@
  * What a governed call is called with: the circuit's arguments from its order, a proposal's identity and the keys a
  * spending policy is kept under, each made by the account's own functions.
  */
-import { policyOpeningFromWire, type PolicyOpeningOnTheWire } from '../../../src/midnight/spending-policy-record.js';
+import { bytesOf, toHex } from 'vaults-core/core/crypto.js';
+import { policyOpeningFromWire, type PolicyOpeningOnTheWire } from 'vaults-core/midnight/spending-policy-record.js';
+
 import {
   assetKeyMadeHere,
-  bytesOf,
   digitsOf,
   governancePayloadOf,
-  hexOf,
   policyBarOf,
   policyCommitmentMadeHere,
   removalThresholdOf,
@@ -156,9 +156,9 @@ export function identityOfAChange(
   const digest = governancePayloadOf(deps, change);
   const noVault = P.noVault();
   return {
-    digest: hexOf(digest),
-    chainId: hexOf(P.proposalIdOf(digest, noVault, bytesOf("proposal's salt", salt))),
-    noVault: hexOf(noVault)
+    digest: toHex(digest),
+    chainId: toHex(P.proposalIdOf(digest, noVault, bytesOf("proposal's salt", salt))),
+    noVault: toHex(noVault)
   };
 }
 
@@ -217,9 +217,9 @@ export function spendingPolicyKeysOf(
   const assetKey = assetKeyMadeHere(deps, input.asset, input.assetBlinding);
   return {
     assetKey,
-    policyKey: hexOf(P.policyKeyOf(bytesOf('vault', input.vault), bytesOf("currency's key", assetKey))),
-    onKey: hexOf(P.policyOnKeyOf(bytesOf('vault', input.vault))),
-    barKey: hexOf(P.policyBarKey()),
+    policyKey: toHex(P.policyKeyOf(bytesOf('vault', input.vault), bytesOf("currency's key", assetKey))),
+    onKey: toHex(P.policyOnKeyOf(bytesOf('vault', input.vault))),
+    barKey: toHex(P.policyBarKey()),
     commitment: input.policy === undefined ? null : policyCommitmentMadeHere(deps, input.policy),
     ...(input.policy === undefined || input.total === undefined
       ? {}
