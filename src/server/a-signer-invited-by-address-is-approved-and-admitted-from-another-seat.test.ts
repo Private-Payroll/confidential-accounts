@@ -2,16 +2,7 @@
  * A signer invited by address, approved and admitted from another seat's device as those seats' wallets do it: Bo's device approves only what it invites exactly as shown.
  * Eve's own wallet takes the seat, and her roster entry records the coin key of the address she was invited at.
  */
-import { addressSeatedOrInvitedRefusal } from 'vaults-web-shared/address-seated-or-invited.js';
-import { InvitationOutrun } from 'vaults-web-shared/company-change-carried-here.js';
-import { governOnDevice, InvitationNotBound } from 'vaults-web-shared/company-change-on-device.js';
-import { NothingToApprove } from 'vaults-web-shared/proposal-approved-on-device.js';
-import { admitSignerHere } from 'vaults-web-shared/roster-filed-here.js';
-import { rosterHere } from 'vaults-web-shared/roster-here.js';
-import { approveSeatInvitationOnDevice } from 'vaults-web-shared/seat-invited-on-device.js';
-import { beforeAll, describe, expect, it } from 'vitest';
-
-import { keyOf } from '../core/company-key.js';
+import { keyOf } from 'vaults-core/core/company-key.js';
 import {
   canonical,
   type Hex,
@@ -21,17 +12,26 @@ import {
   sign,
   signingPublicKeyOf,
   unseal
-} from '../core/crypto.js';
+} from 'vaults-core/core/crypto.js';
 import {
   invitationProposalSalt,
   seatByAddressChangeOf,
   seatInvitationMessage,
   type SignedSeatInvitation
-} from '../core/invitation.js';
-import { addSignerByAddressIn, signProposalFiling } from '../core/proposal-filing.js';
-import { openRecord, sealRecord } from '../core/sealed-records.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { proposalEntry } from '../midnight/record-manifest.js';
+} from 'vaults-core/core/invitation.js';
+import { addSignerByAddressIn, signProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import { openRecord, sealRecord } from 'vaults-core/core/sealed-records.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
+import { addressSeatedOrInvitedRefusal } from 'vaults-web-shared/address-seated-or-invited.js';
+import { InvitationOutrun } from 'vaults-web-shared/company-change-carried-here.js';
+import { governOnDevice, InvitationNotBound } from 'vaults-web-shared/company-change-on-device.js';
+import { NothingToApprove } from 'vaults-web-shared/proposal-approved-on-device.js';
+import { admitSignerHere } from 'vaults-web-shared/roster-filed-here.js';
+import { rosterHere } from 'vaults-web-shared/roster-here.js';
+import { approveSeatInvitationOnDevice } from 'vaults-web-shared/seat-invited-on-device.js';
+import { beforeAll, describe, expect, it } from 'vitest';
+
 import { keptNow } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

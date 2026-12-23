@@ -8,9 +8,9 @@ import {
   createConstructorContext,
   sampleContractAddress
 } from '@midnight-ntwrk/compact-runtime';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { depositCoinFor, depositReferenceOf } from 'vaults-core/midnight/deposits-on-the-chain.js';
 
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import { depositCoinFor, depositReferenceOf } from '../../src/midnight/deposits-on-the-chain.js';
 import {
   Contract,
   type ImpureCircuits,

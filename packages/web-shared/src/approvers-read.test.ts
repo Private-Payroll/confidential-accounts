@@ -1,14 +1,14 @@
-import { describe, expect, it } from 'vitest';
-
-import type { Hex } from '../../../src/core/crypto.js';
-import { invitedSeatRightsOf, scopeOfRole } from '../../../src/core/seat-rights.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { invitedSeatRightsOf, scopeOfRole } from 'vaults-core/core/seat-rights.js';
 import {
   approversOf,
   EVERY_RIGHT,
   removalRefusal,
   seatThresholdRefusal,
   vaultsLeftShort
-} from '../../../src/core/vault-approvers.js';
+} from 'vaults-core/core/vault-approvers.js';
+import { describe, expect, it } from 'vitest';
+
 import { activeSeatsOnTheChain, approversFrom, rightsBelievedIn, seatAndThreshold } from './approvers-read.js';
 
 const PAYROLL = 'aa'.repeat(32) as Hex;

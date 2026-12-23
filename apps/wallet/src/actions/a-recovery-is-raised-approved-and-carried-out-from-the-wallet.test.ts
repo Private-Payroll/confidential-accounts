@@ -7,42 +7,10 @@ import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { seatBarOf } from 'midnight-identity/profile/records-key';
 import { type ActIntent, routeOf } from 'midnight-identity/profile/request';
 import type * as SeatKeys from 'midnight-identity/profile/seat-keys';
-import { describe, expect, it, vi } from 'vitest';
-
-import { pureCircuits } from '../../../../contracts/managed/contract/index.js';
-import {
-  type GovernanceOnTheWire,
-  identityOfAChange,
-  lastRecoveryIn
-} from '../../../../packages/web-shared/src/governed-call-builder.js';
-import { fullCheckHere } from '../../../../packages/web-shared/src/records-anchored-here.js';
-import { approveRecoveryHere, type RecoveryDoors } from '../../../../packages/web-shared/src/records-recovered-here.js';
-import { recoveryFileOf } from '../../../../packages/web-shared/src/recovery-file.js';
-import { type TreeKept, treeKeptInMemory } from '../../../../packages/web-shared/src/tree-kept-here.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { type Hex, HEX64, newSigningKeypair } from '../../../../src/core/crypto.js';
-import {
-  type BatchHolders,
-  type ManifestEntryBody,
-  signManifestEntry
-} from '../../../../src/midnight/record-manifest.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import {
-  accountStateReader,
-  accountStateServed,
-  aGovernedCallInItsOwnWords
-} from '../../../../src/testing/an-account-on-a-test-chain.js';
-import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
-import {
-  ACCOUNT_IN_A_TEST,
-  anchorFunctions,
-  aTreeCompany,
-  headAfterStep,
-  headsByTheAccount,
-  tagInATest
-} from '../../../../src/testing/record-tree-double.js';
-import { theFeeFor } from '../../../../src/wiring/a-call-with-only-its-fee-added.test-support.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import { type Hex, HEX64, newSigningKeypair } from 'vaults-core/core/crypto.js';
+import { type BatchHolders, type ManifestEntryBody, signManifestEntry } from 'vaults-core/midnight/record-manifest.js';
+import { theFeeFor } from 'vaults-core/testing/a-call-with-only-its-fee-added.test-support.js';
 import {
   aCoinPaid,
   aPersonsCoinSpent,
@@ -52,7 +20,35 @@ import {
   type Call,
   callsIn,
   sending
-} from '../../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
+} from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import {
+  type GovernanceOnTheWire,
+  identityOfAChange,
+  lastRecoveryIn
+} from 'vaults-web-shared/governed-call-builder.js';
+import { fullCheckHere } from 'vaults-web-shared/records-anchored-here.js';
+import { approveRecoveryHere, type RecoveryDoors } from 'vaults-web-shared/records-recovered-here.js';
+import { recoveryFileOf } from 'vaults-web-shared/recovery-file.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import {
+  accountStateReader,
+  accountStateServed,
+  aGovernedCallInItsOwnWords
+} from 'vaults-web-shared/testing/an-account-on-a-test-chain.js';
+import {
+  ACCOUNT_IN_A_TEST,
+  anchorFunctions,
+  aTreeCompany,
+  headAfterStep,
+  headsByTheAccount,
+  tagInATest
+} from 'vaults-web-shared/testing/record-tree-double.js';
+import { type TreeKept, treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+import { describe, expect, it, vi } from 'vitest';
+
 import { notOneCallRefusal } from '../chain/what-is-sent-straight.js';
 import {
   aChainServing,

@@ -2,25 +2,20 @@ import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { CompiledContract } from '@midnightntwrk/compact-js';
 import * as L from '@midnightntwrk/ledger-v9';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
-import { buildDeposit, buildVaultBornHeld, type VaultBuilderDeps } from 'vaults-web-shared/vault-builder.js';
-import { beforeAll, describe, expect, it } from 'vitest';
-
-import * as vaultModule from '../../contracts/managed-vault/contract/index.js';
-import { ACCOUNT_KEYS, keysOnDisk, provingKeysHere, VAULT_KEYS } from '../../contracts/test/keys-on-disk.js';
-import { callsTheProductBuilds } from '../../contracts/test/the-calls-the-product-builds.js';
-import type { Hex } from '../core/crypto.js';
-import { depositCoinFor, depositReferenceOf } from '../midnight/deposits-on-the-chain.js';
-import type { OnChainAuthority } from '../midnight/ledger.js';
+import { ACCOUNT_KEYS, keysOnDisk, provingKeysHere, VAULT_KEYS } from 'vaults-contracts/test/keys-on-disk';
+import { callsTheProductBuilds } from 'vaults-contracts/test/the-calls-the-product-builds';
+import * as vaultModule from 'vaults-contracts/vault';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { depositCoinFor, depositReferenceOf } from 'vaults-core/midnight/deposits-on-the-chain.js';
+import type { OnChainAuthority } from 'vaults-core/midnight/ledger.js';
 import {
   circuitsRefusal,
   startingLedgerFrom,
   vaultBornHeldRefusal,
   type VaultStartingLedger
-} from '../midnight/vault-circuits.js';
-import { type Committee, committeeReplacement } from '../midnight/vault-committee.js';
-import { VAULT_CIRCUITS } from '../midnight/vault-contract.js';
-import { anAccountCountingNoRemovals, aVaultTakingDepositsUnder } from '../testing/a-vault-that-takes-a-deposit.js';
-import { keyFileAround } from '../testing/an-operation-holding.js';
+} from 'vaults-core/midnight/vault-circuits.js';
+import { type Committee, committeeReplacement } from 'vaults-core/midnight/vault-committee.js';
+import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
 import {
   type AClaim,
   aCoinMadeAndSpent,
@@ -36,11 +31,23 @@ import {
   noIntent,
   publicMoney,
   sending
-} from './a-transaction-the-ledger-built.test-support.js';
-import { refusalForSecretCopy, refusalForSetNonceSecret, refusalForStartAccountCall } from './calls-moving-nothing.js';
+} from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import {
+  anAccountCountingNoRemovals,
+  aVaultTakingDepositsUnder
+} from 'vaults-core/testing/a-vault-that-takes-a-deposit.js';
+import { keyFileAround } from 'vaults-core/testing/an-operation-holding.js';
+import {
+  refusalForSecretCopy,
+  refusalForSetNonceSecret,
+  refusalForStartAccountCall
+} from 'vaults-core/wiring/calls-moving-nothing.js';
+import { refusalForMerge, refusalForPayout, refusalForPublicPayout } from 'vaults-core/wiring/payout-submission.js';
+import { buildDeposit, buildVaultBornHeld, type VaultBuilderDeps } from 'vaults-web-shared/vault-builder.js';
+import { beforeAll, describe, expect, it } from 'vitest';
+
 import { readVaultDeploy, refusalForHandover } from './deploy-and-handover-submission.js';
 import { refusalForDeposit } from './deposit-submission.js';
-import { refusalForMerge, refusalForPayout, refusalForPublicPayout } from './payout-submission.js';
 import { type ContractAnswer, refusalToPutMoneyIn, vaultIsTheCompanys } from './vault-funding-gate.js';
 
 /** What the fee payer pays for on a vault, read off the transactions the device's builder makes, unproven. */
@@ -97,7 +104,7 @@ if (!KEYS_ON_DISK) {
 /* Reads plain objects only, so it runs on a checkout with no verifying keys. */
 describe("A VAULT'S AUTHORITY, READ OFF ITS STATE", () => {
   it("READS A VAULT'S AUTHORITY WITH EVERY KEY IN LOWER CASE, AND REFUSES A KEY WRITTEN WITH A 0x PREFIX", async () => {
-    const { authorityOfState } = await import('../midnight/vault-circuits.js');
+    const { authorityOfState } = await import('vaults-core/midnight/vault-circuits.js');
     const ck = keys;
     const held = (value: (v: string) => string, counter: unknown = 0n) => ({
       maintenanceAuthority: { committee: ck.map((k) => ({ tag: k.tag, value: value(k.value) })), threshold: 2, counter }

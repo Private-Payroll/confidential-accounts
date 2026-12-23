@@ -3,13 +3,9 @@
  * own check of every version it reads against the chain its wallet read: this server is not taken at its word.
  */
 import express from 'express';
-import { z } from 'zod';
-
-import type { SealedAccount } from '../core/types.js';
-import { messageOf } from '../core/what-was-thrown.js';
-import type { CompanyOps, PostgresStore } from '../db/postgres-store.js';
-import type { CompanyRecordsFiledUnder, PostgresCompanyRecords } from '../db/vault-records.js';
-import { carriedEntryRefusal } from '../midnight/carried-entry.js';
+import type { SealedAccount } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { carriedEntryRefusal } from 'vaults-core/midnight/carried-entry.js';
 import {
   assertCompanyRecordId,
   assertCompanyRecordKind,
@@ -20,8 +16,12 @@ import {
   type SealedCompanyRecord,
   toCompanyWire,
   verifiedCompanyFiler
-} from '../midnight/sealed-record-wire.js';
-import { FILING_REFUSAL } from '../midnight/seat-directory.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import { FILING_REFUSAL } from 'vaults-core/midnight/seat-directory.js';
+import { z } from 'zod';
+
+import type { CompanyOps, PostgresStore } from '../db/postgres-store.js';
+import type { CompanyRecordsFiledUnder, PostgresCompanyRecords } from '../db/vault-records.js';
 import { personSignedInOf } from './authed.js';
 import { listAsked, READ_AT_ONCE, READ_BODY_LIMIT } from './read-at-once.js';
 import { readerAskedBeyondItsKinds } from './readers-route.js';

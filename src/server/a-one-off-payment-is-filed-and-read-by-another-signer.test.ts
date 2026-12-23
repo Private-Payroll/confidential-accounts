@@ -1,20 +1,26 @@
+import type { CompanyKeys } from 'vaults-core/core/company-key.js';
+import { type Hex, newSigningKeypair, newSymmetricKey } from 'vaults-core/core/crypto.js';
+import {
+  newOneOffId,
+  newOneOffSeed,
+  ONE_OFF_KIND,
+  type OneOffGiven,
+  openOneOff
+} from 'vaults-core/midnight/one-off-record.js';
+import { recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
+import { signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
 import { HttpCompanyRecordStore } from 'vaults-web-shared/http-sealed-pool-store.js';
 import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-on-device.js';
 import { oneOffHere } from 'vaults-web-shared/one-off-here.js';
 import { fileOneOffHere, type OneOffFilingDoors, OneOffNotFiled } from 'vaults-web-shared/one-off-raised-here.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
+import { storeReachOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { judgeIn } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
-import type { CompanyKeys } from '../core/company-key.js';
-import { type Hex, newSigningKeypair, newSymmetricKey } from '../core/crypto.js';
-import { newOneOffId, newOneOffSeed, ONE_OFF_KIND, type OneOffGiven, openOneOff } from '../midnight/one-off-record.js';
-import { recordKeyOf } from '../midnight/record-manifest.js';
-import { signCompanyFiling } from '../midnight/sealed-record-wire.js';
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../testing/assets.js';
-import { payeeFor } from '../testing/payees.js';
-import { storeReachOver } from '../testing/writes-over-a-send.js';
 import { recordsUnder } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

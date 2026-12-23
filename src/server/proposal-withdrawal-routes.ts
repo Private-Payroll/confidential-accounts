@@ -1,11 +1,16 @@
 import type express from 'express';
+import { NothingWasSent } from 'vaults-core/core/jobs.js';
+import { raiseByOf, type RaiseKind, raiseMayStillLandAt } from 'vaults-core/core/proposal-filing.js';
+import {
+  CANNOT_ASK_THE_CHAIN,
+  chainHoldsIt,
+  RAISE_ON_ITS_WAY,
+  standingOf
+} from 'vaults-core/core/proposal-standing.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { z } from 'zod';
 
-import { NothingWasSent } from '../core/jobs.js';
-import { raiseByOf, type RaiseKind, raiseMayStillLandAt } from '../core/proposal-filing.js';
-import { CANNOT_ASK_THE_CHAIN, chainHoldsIt, RAISE_ON_ITS_WAY, standingOf } from '../core/proposal-standing.js';
-import type { SealedProposal } from '../core/types.js';
-import { messageOf } from '../core/what-was-thrown.js';
 import { versionOf } from '../db/postgres-store.js';
 import type { ClosedOnChain } from './proposal-closed-on-chain.js';
 import {

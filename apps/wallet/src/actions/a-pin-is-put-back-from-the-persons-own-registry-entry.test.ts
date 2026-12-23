@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel, type AccountAddress } from 'midnight-identity/profile/company-label';
 import type { ActIntent } from 'midnight-identity/profile/request';
-import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
+import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
 import { registryEntriesFound, type RegistryFinder, type RegistryReads } from '../chain/private-registry-on-chain.js';
 import {
   ACCOUNT_STATE,

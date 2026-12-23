@@ -1,8 +1,7 @@
 /** **EACH KIND OF VAULT CALL THE COMPANY'S FEE PAYER ADDS A FEE TO, AND THE CHECK ITS TRANSACTION MUST PASS.** */
+import { callsIn } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { isVaultCallKind, movesNothing, vaultCallRefusal } from 'vaults-core/wiring/vault-call-checks.js';
 import { describe, expect, it } from 'vitest';
-
-import { callsIn } from './a-transaction-the-ledger-built.test-support.js';
-import { isVaultCallKind, movesNothing, vaultCallRefusal } from './vault-call-checks.js';
 
 const ACCOUNT = 'c0'.repeat(32);
 const VAULT = 'ab'.repeat(32);

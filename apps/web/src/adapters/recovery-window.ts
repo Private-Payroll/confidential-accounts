@@ -152,4 +152,4 @@ export async function setRecoveryWindow(
   }
 }
 
-export { durationSaid, windowWhenNoneInForce } from '../../../../src/midnight/recovery-window-record.js';
+export { durationSaid, windowWhenNoneInForce } from 'vaults-core/midnight/recovery-window-record.js';

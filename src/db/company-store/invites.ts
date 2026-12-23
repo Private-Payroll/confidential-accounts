@@ -1,8 +1,8 @@
 /** A company's invitations, and the token lookup an invitee reaches them by. */
+import type { InvitationKind } from 'vaults-core/core/invitation.js';
+import type { Invite } from 'vaults-core/core/types.js';
 import { z } from 'zod';
 
-import type { InvitationKind } from '../../core/invitation.js';
-import type { Invite } from '../../core/types.js';
 import type { CompanyScope, CompanyWrite } from '../company-store.js';
 import { bodyOf, claimFor, readAll, readHeld, readVersioned, writeVersioned } from './versioned.js';
 

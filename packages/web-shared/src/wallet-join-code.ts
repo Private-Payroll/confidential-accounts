@@ -8,7 +8,7 @@
 import { REQUEST_SCHEMA } from 'midnight-identity/profile/request';
 import { joinCodeSignedBy, readJoinParts, type AskedParts, type JoinCode } from 'midnight-identity/profile/join-code';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { toHex, randomBytes } from '../../../src/core/crypto.js';
+import { toHex, randomBytes } from 'vaults-core/core/crypto.js';
 import { askWallet, type Openable, type WalletDialog } from './wallet-sign-in.js';
 
 /** How long the wallet has to answer: long enough to read the screen and press. */

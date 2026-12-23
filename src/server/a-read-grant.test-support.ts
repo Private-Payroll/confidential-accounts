@@ -1,18 +1,18 @@
 /**
  * Two readers' devices and the signers' wallets that grant them, in the company whose signers change on the chain.
  */
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import { companyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import type { GrantsFilingDoors } from 'vaults-web-shared/grants-filed-here.js';
 import { HttpCompanyRecordStore } from 'vaults-web-shared/http-sealed-pool-store.js';
 import { type PurposeWrapsHeld, readerKeysHere } from 'vaults-web-shared/purpose-wraps.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
+import { storeReachOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { directoryHere, judgeIn, readersIn } from 'vaults-web-shared/vault-page-doors.js';
 
-import type { Hex } from '../core/crypto.js';
-import { recordsKeypairFrom } from '../midnight/company-nonce-secret.js';
-import { companyRecordEntry } from '../midnight/record-manifest.js';
-import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
-import { storeReachOver } from '../testing/writes-over-a-send.js';
 import { acmeDirectoryDeps } from './a-company-of-two-seats.test-support.js';
 import {
   ADA,

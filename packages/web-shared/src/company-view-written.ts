@@ -1,5 +1,6 @@
 /** A write through a view: the check before it, the send, and every kept answer the write makes stale. */
-import { recordKeyOf } from '../../../src/midnight/record-manifest.js';
+import { recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
+
 import {
   adopts,
   CompanyChangedMeanwhile,

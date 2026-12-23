@@ -28,7 +28,7 @@ import {
   signerBytes,
   PREVIEW_SIGNER_IDS
 } from './preview-signers.js';
-import { toHex } from '../src/core/crypto.js';
+import { toHex } from 'vaults-core/core/crypto.js';
 import { NETWORK } from 'midnight-identity/network';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'preview-signers-'));

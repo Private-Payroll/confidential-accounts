@@ -8,9 +8,9 @@ import {
   offerExpiredRefusal,
   openOffer,
   type SignedOffer
-} from '../../../../src/core/invitation.js';
-import type { Sealed } from '../../../../src/core/crypto.js';
-import type { Role } from '../../../../src/core/types.js';
+} from 'vaults-core/core/invitation.js';
+import type { Sealed } from 'vaults-core/core/crypto.js';
+import type { Role } from 'vaults-core/core/types.js';
 import type { StepAt } from 'midnight-identity/profile/channel';
 import { invitationOnPage } from 'vaults-web-shared/asks-on-page.js';
 import { InvitationRefused } from 'vaults-web-shared/invitation-on-device.js';

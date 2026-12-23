@@ -1,10 +1,10 @@
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { GovernanceChange } from 'vaults-core/core/vault-approvers.js';
+import { approverRosterFrom, EVERY_RIGHT, vaultsLeftShort } from 'vaults-core/core/vault-approvers.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import type { GovernanceChange } from '../../../src/core/vault-approvers.js';
-import { approverRosterFrom, EVERY_RIGHT, vaultsLeftShort } from '../../../src/core/vault-approvers.js';
-import { bodyField } from '../../../src/testing/answer-body.js';
 import { POLICIES_NEVER_READ, recordsServing } from './a-company-after-a-key-change.test-support.js';
 import type { CompanyRecordsHere } from './run-rebuilt-here.js';
 import type * as spendingPolicyReadHereModule from './spending-policy-read-here.js';

@@ -1,7 +1,7 @@
-import { invitationThresholdRefusal } from '../../../../src/core/invitation.js';
-import type { AddSignerByAddress } from '../../../../src/core/proposal-filing.js';
-import type { Proposal, ProposalStatus, Role, SealedProposal } from '../../../../src/core/types.js';
-import { ALL_VAULTS } from '../../../../src/core/seat-rights.js';
+import { invitationThresholdRefusal } from 'vaults-core/core/invitation.js';
+import type { AddSignerByAddress } from 'vaults-core/core/proposal-filing.js';
+import type { Proposal, ProposalStatus, Role, SealedProposal } from 'vaults-core/core/types.js';
+import { ALL_VAULTS } from 'vaults-core/core/seat-rights.js';
 import { READ, type Read } from './reads.js';
 
 /**

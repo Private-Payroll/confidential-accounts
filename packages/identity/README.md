@@ -6,7 +6,7 @@ sharded recovery, and keys derived from one secret they hold.**
 It is built to be two things at once — a standalone wallet, and the identity layer inside a larger
 product — which is why the core performs no input or output. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Apache-2.0 licensed. Requires Node 22 or later.
+Apache-2.0 licensed. Requires Node `>=24.22 <25`. Working in the repository also needs the Node version in `.nvmrc` and the npm version in the `devEngines` field of the root `package.json`.
 
 ## The short version
 
@@ -21,35 +21,39 @@ Apache-2.0 licensed. Requires Node 22 or later.
 
 ## Getting it running
 
-```sh
-npm install          # or `npm ci`, to install exactly what the lockfile pins
-npm run typecheck    # tsc --noEmit
-npm test             # the typecheck, then the whole vitest suite
-npm run build        # emits the library to lib/
-npm run wallet       # serves the standalone wallet at http://localhost:5180
-```
-
-Two more, both about the published package rather than the source:
+This package is one workspace of the repository, which has one install and one lockfile, both at
+the repository root. Run these from the repository root:
 
 ```sh
-npm run check:consumer   # builds a consumer OUTSIDE this folder and imports
-                         # every entry point in the `exports` map by specifier
-npm run wallet:build     # production build of the wallet application
+npm install                                  # or `npm ci`, to install exactly what the lockfile pins
+npm run typecheck -w midnight-identity       # tsc --noEmit
+npm run build -w midnight-identity           # emits the library to lib/
 ```
 
-`npm run build` also runs automatically on `npm install` as the `prepare` script, so a consumer that
-depends on this repository directly gets `lib/` without being told to build it.
+The tests run from the repository root too; what they need first is in [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
-The wallet's port is fixed at 5180 and `strictPort` is set (`vite.config.ts:89`); it is not a
+One more, about the published package rather than the source:
+
+```sh
+npm run check:consumer -w midnight-identity  # builds a consumer outside the repository and imports
+                                             # every entry point in the `exports` map by specifier
+```
+
+`npm install` at the repository root also builds the library, through the `prepare` script.
+
+The standalone wallet application lives in `apps/wallet` and is started from the repository root
+with `npm run wallet`. It serves on port 5180 with `strictPort` set; it is not a
 preference. **A passkey is bound to an origin and an origin includes the port**, so an account
 created on one port cannot sign in on another.
 
-**What `npm run wallet` gives you, and what it does not.** The wallet runs against a public
-stagenet indexer for balances and needs nothing else to start: a real passkey, a real address, real
-recovery, real device pairing. **It cannot produce a proof.** Proving needs about 117 MB of key
-material that is not in this repository — the SHA-256 pins for it are, at
-`apps/wallet/public/keys/manifest.json`, but the program that downloads and verifies against them is
-not, so anything requiring a proof will tell you the key material is missing. Balances, addresses,
+**What the standalone wallet gives you, and what it does not.** It reads balances on Midnight
+preprod through Blockfrost, so set `BLOCKFROST_PREPROD_PROJECT_ID` in the environment or in the
+repository's `.env` before you start it. With that you get a real passkey, a real address, real
+recovery and real device pairing. **It cannot produce a proof until the key material is fetched.** Proving needs about 117 MB of key
+material that is not in this repository. `npm run vendor-keys`, run from the repository root
+(`apps/wallet/scripts/vendor-keys.mjs`), downloads it and verifies it against the SHA-256 pins in
+`apps/wallet/public/keys/manifest.json`. Until then anything requiring a proof will tell you the key
+material is missing. Balances, addresses,
 recovery and pairing do not need it.
 
 ## What you can actually do in the wallet
@@ -81,12 +85,13 @@ src/
   devices/     adding a device by scanning a code. Pure.
   profile/     disclosing facts about a person, signed by the wallet that owns the address.
   browser/     the passkey ceremony and the Buffer polyfill. Where the platform lives.
-  app/         the standalone wallet — the web app, and the only place with a screen.
   ports.ts     the interfaces a host supplies
   index.ts     the library's main entry point
 ```
 
-The `exports` map in `package.json` is the full list of entry points a consumer may import. Nothing
+The `exports` map in `package.json` is the full list of entry points. A consumer may import those with a
+`default` file; an entry with `midnight-accounts-source` alone is an internal module that only this
+repository's own packages load, and an installed copy refuses it. Nothing
 under `apps/wallet/` is importable from the package: the library half has no edge into the application
 half, which is what makes the library build possible.
 

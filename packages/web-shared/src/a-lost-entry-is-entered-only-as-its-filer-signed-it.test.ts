@@ -7,8 +7,8 @@
  * first anchor. A refusal by the service is handed back, never thrown, so the read that follows refuses as before.
  */
 import { describe, expect, it } from 'vitest';
-import type { Hex } from '../../../src/core/crypto.js';
-import { carriedEntryRefusal } from '../../../src/midnight/carried-entry.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { carriedEntryRefusal } from 'vaults-core/midnight/carried-entry.js';
 import {
   companyRecordEntry,
   EMPTY_HEAD,
@@ -16,13 +16,9 @@ import {
   signedWithItsEntry,
   signManifestEntry,
   type ManifestEntry
-} from '../../../src/midnight/record-manifest.js';
-import { FOUNDING_RECORDS, type RecordsHeld } from '../../../src/midnight/records-held.js';
-import {
-  signCompanyFiling,
-  toCompanyWire,
-  type SealedCompanyRecord
-} from '../../../src/midnight/sealed-record-wire.js';
+} from 'vaults-core/midnight/record-manifest.js';
+import { FOUNDING_RECORDS, type RecordsHeld } from 'vaults-core/midnight/records-held.js';
+import { signCompanyFiling, toCompanyWire, type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import { carriedEntriesEntered, readAfterEntering, recordEnteredHere } from './carried-entries-entered.js';
 
 const CO = 'acc_lost';

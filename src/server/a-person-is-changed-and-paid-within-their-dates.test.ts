@@ -10,6 +10,18 @@ vi.mock('midnight-identity/network', async (original) =>
 );
 import { identityFromSecret } from 'midnight-identity';
 import { type JoinCode, signJoinCode } from 'midnight-identity/profile/join-code';
+import { pureCircuits } from 'vaults-contracts/account';
+import { type Hex, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { isUtcMoment } from 'vaults-core/core/invitation.js';
+import { openPerson, payLinesOf, sealPerson } from 'vaults-core/core/person-record.js';
+import { batchDigestOf, newProposalId, sealPayrollProposal } from 'vaults-core/core/proposal-filing.js';
+import { amountOnTheRun } from 'vaults-core/core/run-drawing.js';
+import { signRunFiling } from 'vaults-core/core/run-filing.js';
+import { openSealedRun } from 'vaults-core/core/run-legs.js';
+import type { RosterEmployee, SealedProposal } from 'vaults-core/core/types.js';
+import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
 import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
 import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import { legPaymentsHere } from 'vaults-web-shared/material-made-here.js';
@@ -27,27 +39,15 @@ import {
 import { drawRunHere, type RunDrawDoors } from 'vaults-web-shared/run-drawn-here.js';
 import { raiseLegHere } from 'vaults-web-shared/run-raised-here.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
-
-import { pureCircuits } from '../../contracts/managed/contract/index.js';
-import { type Hex, newWrappingKeypair } from '../core/crypto.js';
-import { isUtcMoment } from '../core/invitation.js';
-import { openPerson, payLinesOf, sealPerson } from '../core/person-record.js';
-import { batchDigestOf, newProposalId, sealPayrollProposal } from '../core/proposal-filing.js';
-import { amountOnTheRun } from '../core/run-drawing.js';
-import { signRunFiling } from '../core/run-filing.js';
-import { openSealedRun } from '../core/run-legs.js';
-import type { RosterEmployee, SealedProposal } from '../core/types.js';
-import { theNetwork } from '../midnight/network.js';
-import { signCompanyFiling, toCompanyWire } from '../midnight/sealed-record-wire.js';
 import {
   legRaiseDoorsServing,
   recordsHereServing,
   serviceServing
-} from '../testing/a-device-reads-only-what-a-test-serves.js';
+} from 'vaults-web-shared/testing/a-device-reads-only-what-a-test-serves.js';
+import { listsOver, viewOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+
+import { theNetwork } from '../network-setting.js';
 import { aServiceMethodOf } from '../testing/a-service-method.js';
-import { bodyField } from '../testing/answer-body.js';
-import { payeeFor } from '../testing/payees.js';
-import { listsOver, viewOver, writesOver } from '../testing/writes-over-a-send.js';
 import {
   ACME,
   acmeDirectory,

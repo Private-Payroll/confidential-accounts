@@ -6,8 +6,13 @@ import { readCompanyLabel } from 'midnight-identity/profile/company-label';
 import { readerCodeFingerprint } from 'midnight-identity/profile/fingerprint';
 import { type JoinCode, type ReaderParts, readJoinCode } from 'midnight-identity/profile/join-code';
 import type { ActIntent } from 'midnight-identity/profile/request';
-
-import { rotateTheCompanyKeyHere } from '../../../../packages/web-shared/src/company-key-sealed.js';
+import { canonical, type Hex, HEX64 } from 'vaults-core/core/crypto.js';
+import { isReaderRole } from 'vaults-core/core/roles.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { type GrantEntry, grantEntryOf } from 'vaults-core/midnight/grants-record.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { VaultPoolVersionAlreadyFiled } from 'vaults-core/midnight/vault-pool.js';
+import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
 import {
   type GrantsAsked,
   type GrantsChangeFiled,
@@ -15,17 +20,12 @@ import {
   type GrantsFilingDoors,
   GrantsNotFiled,
   grantsWrappedAgainHere
-} from '../../../../packages/web-shared/src/grants-filed-here.js';
-import { HttpCompanyRecordStore, readsJoinedIn } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
-import { grantsHere, grantsReadWith } from '../../../../packages/web-shared/src/purpose-wraps.js';
-import { deviceSignerFrom, readersIn } from '../../../../packages/web-shared/src/vault-page-doors.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { canonical, type Hex, HEX64 } from '../../../../src/core/crypto.js';
-import { isReaderRole } from '../../../../src/core/roles.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
-import { type GrantEntry, grantEntryOf } from '../../../../src/midnight/grants-record.js';
-import { companyRecordEntry } from '../../../../src/midnight/record-manifest.js';
-import { VaultPoolVersionAlreadyFiled } from '../../../../src/midnight/vault-pool.js';
+} from 'vaults-web-shared/grants-filed-here.js';
+import { HttpCompanyRecordStore, readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { grantsHere, grantsReadWith } from 'vaults-web-shared/purpose-wraps.js';
+import { deviceSignerFrom, readersIn } from 'vaults-web-shared/vault-page-doors.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+
 import { type CompanyChain, type CompanyReach, companyReachFor, enteredFor, keptReach } from './company-reach.js';
 import {
   type ActionDefinition,

@@ -21,9 +21,9 @@ import {
   toHex,
   fromHex,
   type Hex
-} from '../../../src/core/crypto.js';
-import { sealAccount, defaultPolicy } from '../../../src/core/account.js';
-import type { Account, Signer } from '../../../src/core/types.js';
+} from 'vaults-core/core/crypto.js';
+import { sealAccount, defaultPolicy } from 'vaults-core/core/account.js';
+import type { Account, Signer } from 'vaults-core/core/types.js';
 import { clobberRefusal, seatToPromote, type SealedSeat } from './seat-repair.js';
 
 const wrappingPublicOf = (secret: Hex) => toHex(x25519.getPublicKey(fromHex(secret)));

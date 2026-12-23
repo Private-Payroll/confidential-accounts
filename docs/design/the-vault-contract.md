@@ -71,7 +71,7 @@ call here is forced by that rather than chosen.
 
 AND THE RULE IS PER CIRCUIT, NOT PER CONTRACT. The runtime's refusal fires when a callee circuit INVOKES a witness, not when its contract declares one; the check is in the Compact runtime's cross-contract call code (`@midnight-ntwrk/compact-runtime` 0.19.0). `noteToSpend` is this contract's only witness, and only `payout` and `splitNote` invoke it; every other exported circuit here invokes none and could be a callee today. The direction of the calls is still right, because it is forced for the two circuits that matter, but it is forced for those two and not for every circuit here.
 
-The same rule is why `recordPayment` on the account takes so many arguments:
+The same rule is why `recordPaymentFromVault` on the account takes so many arguments:
 everything it checks has to be passed in, and passing it in makes it public.
 Which of those values may safely become public is the subject of most of
 this document.
@@ -104,31 +104,11 @@ signer passes it.
 
 The account this vault belongs to. Set once, at creation, never again.
 
-`recordPayment` and `retireVault` are declared, and nothing else. A contract
+`recordPaymentFromVault`, `recordBatchFromVault`, `approveVaultChange`,
+`vaultGovernance` and `removalCount` are declared, and nothing else. A contract
 type is satisfied structurally, so declaring less is not a loophole: it is the
 whole interface this vault is allowed to use, written down where a reader can
-see its size. The section below on `retireVault` says why it is two and not
-one.
-
-### `retireVault`, as the vault sees it
-
-RETIREMENT, AND WHY THE VAULT IS THE ONE THAT ASKS FOR IT.
-
-The rule — "a retire round is refused while the vault still holds notes" —
-is the account's, because the account is the rulebook. The FACT it turns
-on lives here: `notes` is this contract's own ledger field, and a contract
-cannot read another contract's state, which was probed rather than
-assumed.
-
-So the check cannot be written where the rule lives, and the design refuses
-to let it be written in the client — "a client-side refusal is a
-client-side refusal". The only remaining place it can be the CONTRACT's is
-here, in the contract that can see the pool, calling the account that owns
-the rule. The direction is forced exactly as `recordPayment`'s is.
-
-This grows the interface a vault is allowed to use from one circuit to
-two, which is the cost, and it is stated rather than hidden: whoever reads
-`contract Acct` is reading the whole of what a vault may do to an account.
+see its size. The section below on `retire` says why retirement goes through the vault.
 
 ## State
 
@@ -163,52 +143,11 @@ is not the money. If a commitment and the note it describes ever disagree,
 that note is unspendable. What changed with the pool is the BLAST RADIUS —
 one bad record now costs one note rather than the treasury.
 
-### `unshieldedTokens`
+### Public money
 
-WHAT THIS VAULT ALSO HOLDS: PUBLIC MONEY, AND THE CHAIN IS THE RECORD OF IT.
-
-NIGHT is an UNSHIELDED token by definition — `nativeToken()` returns
-`UnshieldedTokenType` in the ledger's own type declarations — and there is no conversion; a
-token's type is fixed at creation. So a vault that only spoke Zswap could not
-hold the asset this product launches with, and the pool above is half of what
-the design specifies: _"Each vault holds both public and private money, side by
-side. There is no such thing as a 'private vault' or a 'public vault'."_
-
-THIS SET IS NOT A BALANCE, AND THAT IS THE WHOLE POINT.
-
-An unshielded balance is the LEDGER's own number, kept per contract per
-colour in `ContractState.balance` and moved only by the declared effects of a
-contract call: `unshielded_inputs` are added and `unshielded_outputs` are
-subtracted with `checked_sub`, and an underflow is
-`TransactionInvalid::BalanceCheckOutOfBounds`, measured in the ledger's own
-source, `ledger/src/semantics.rs` in midnightntwrk/midnight-ledger 8.2.0-rc.1. **The chain therefore refuses,
-by itself, to let this vault send public money it does not have.**
-
-So there is NO NOTE, NO NONCE, NO COMMITMENT, NO MERKLE INDEX and NO POOL on
-this side, and this contract keeps NO SECOND COPY OF THE AMOUNT. The design's
-own warning — _"its own record of what it holds, versus what it actually
-holds, is two records of one fact"_ — says that copy is unavoidable for
-private coins because the chain will not tell us. Here the chain will tell
-us, so keeping one would be manufacturing the hazard rather than accepting it.
-
-WHAT IT IS: the set of colours this vault has been credited with, so that
-`retire` can refuse to strand public money exactly as it already refuses to
-strand notes. `notes.isEmpty()` says nothing about a NIGHT balance, and
-without this a vault holding the company's whole fee float would retire
-clean. A colour leaves the set only through `forgetUnshielded`, which the
-chain will not let lie.
-
-IT IS COMPLETE, AND THAT IS MEASURED RATHER THAN HOPED. A UTXO's owner is a
-`UserAddress` and cannot be a contract —
-`ledger/src/structure.rs` in midnightntwrk/midnight-ledger 8.2.0-rc.1, and the definition of `Utxo` says the same,
-so **nobody can credit this vault's unshielded balance without calling
-`depositUnshielded`.** There is no unshielded equivalent of the shielded
-side's _"funded by anybody who learns its address"_: for public money the
-door is the only way in.
-
-WHAT IT PUBLISHES: which token types this vault has held. Public already —
-the balance itself is on chain for anybody to read — so this discloses
-nothing the ledger does not.
+The vault keeps no record of its public balance: the chain holds it, per contract
+and per token. `payoutUnshielded` asks the chain whether the balance covers the
+amount before it sends.
 
 ### `payments`
 
@@ -253,9 +192,8 @@ hold, seated a role or named a successor would have nothing to check its
 caller against, and a value the caller simply asserts is a claim this
 contract would be TRUSTING rather than a guard — the objection `retire` below
 already makes about handing the account a fact only this contract can see.
-There is no inbound governed write path into this contract, and no later
-circuit creates one. Those three fields would have been storage that nothing
-could ever fill.
+The governed writes here (`setNonceSecret`, `setConverter` and `retire`)
+each ask the account, and none places a hold, seats a role or names a successor.
 
 AND THE FOURTH IS A DIFFERENT REASON: THE ACCOUNT ALREADY RECORDS RETIREMENTS.
 A contract cannot read another contract's state, so the same fact written in
@@ -390,7 +328,7 @@ WHY THIS EXISTS AT ALL, because reusing `payoutDetails` would have been one
 circuit fewer and it loses money.
 
 A run's leaf is `payoutLeaf(details, nonce)` and the account authorises the
-LEAF. `recordPayment` never sees the recipient, the token or the amount — it
+LEAF. `recordPaymentFromVault` never sees the recipient, the token or the amount — it
 takes `details` as 32 opaque bytes, which is why it works identically for
 both kinds (see `payoutUnshielded`). **But that also means the leaf does not
 say WHICH KIND OF MONEY it authorises**, and the 32 bytes of a recipient do
@@ -497,7 +435,7 @@ THE ANSWER IS NOT TO DERIVE IT AT ALL. The change coin is an OUTPUT of the
 transaction, and it is in the call's own Zswap local state — nonce, colour,
 value — addressed to the vault. The owner's device reads it there, which is
 how any wallet learns about a coin it has just received. `changeCoinOf` in
-`src/midnight/vault-coins.ts` is that read, and `vault-payout.test.ts` pays
+`packages/core/src/midnight/vault-coins.ts` is that read, and `vault-payout.test.ts` pays
 twice from one deposit to prove the coin it hands back really spends.
 
 A derivation that is nearly right is worse than none: it would have been
@@ -573,17 +511,11 @@ SOLVED. A note being unspendable until somebody reads its merkle index
 cannot arise, because there is no commitment tree and no index to read, on
 either side of the boundary. The questions about a change coin and about a
 split's two outputs do not arise either, because an unshielded send produces
-neither. And the crash window between the transaction and the pool write is
-not here: the only thing written is the colour, and it is written by this
-circuit inside the same transaction that moves the money.
+neither. And the crash window
+between the transaction and the pool write is not here: this circuit writes
+nothing to the vault's ledger.
 
-WHAT IS WRITTEN, and it is not a balance: the colour, so `retire` can see
-that this vault has public money to strand. See `unshieldedTokens`.
-
-A ZERO DEPOSIT IS REFUSED. It moves nothing and would seat a colour in the
-set that `retire` then blocks on and `forgetUnshielded` has to clear — a way
-to jam a vault's retirement for free, by anybody, since a deposit needs no
-approval.
+A ZERO DEPOSIT IS REFUSED. It moves nothing.
 
 #### `depositUnshielded`, at `receiveUnshielded(disclose(token), disclose(amount));`
 
@@ -601,11 +533,11 @@ The whole product in one circuit: prove somebody authorised this exact
 payment, then make it, in one transaction, so nothing paid here was
 unauthorised.
 
-THE CONVERSE IS NOT GUARANTEED AND IT IS A RULED RISK. The account's
-`recordPayment` can be reached without this circuit, so a payee can be marked
-paid with no coin moving. That is a known and accepted limit of a contract
-that cannot see who called it. This vault's `payments` counter is what makes
-the divergence readable.
+AND THE ACCOUNT RECORDS ONLY ON A VAULT'S CALL. `recordPaymentFromVault` and
+`recordBatchFromVault` refuse any caller but the paying vault, so a signer cannot
+mark a payee paid by calling the account directly. The check names the calling
+contract, not its code; which vaults are adopted is what the company's signers
+approve.
 
 WHAT BECOMES PUBLIC, stated exactly, because the answer is not "nothing" and
 a reader deserves the list rather than reassurance:
@@ -616,7 +548,7 @@ the vault's own address  already public
 the run's root           a hash over the payout leaves
 the number of payees     the run's size, not its contents
 the run's window         the two times it may be paid between
-the proposal's salt      spent; see `recordPayment` in the account
+the proposal's salt      spent; see `recordPaymentFromVault` in the account
 this payee's details     a blinded commitment
 this payee's nonce       spent with this payment, and useless for any other
 the merkle path          hashes
@@ -761,7 +693,7 @@ vault for some address; the payroll it belongs to stays sealed.
    that is the point of keying the record on the leaf alone rather than a
    coincidence.
 
-`recordPayment` takes `details` as 32 opaque bytes and records
+`recordPaymentFromVault` takes `details` as 32 opaque bytes and records
 `paidMovementOf(payoutLeaf(details, nonce))`. It never sees a token, a
 recipient or an amount, so _"this leaf has been paid, once, ever"_ is the
 same fact about the same payee whichever kind of money settles it. The
@@ -814,13 +746,6 @@ their wallet can find a shielded coin — has no counterpart here. A UTXO
 addressed to their `UserAddress` is public; their wallet finds it by
 looking.
 
-#### `payoutUnshielded`, at `payments.increment(1);`
-
-The colour stays in the set. This payment may have emptied the vault of it
-and may not, and asking would mean reading the exact balance — the read
-that pins a transaction to a number that is about to move. `retire` clears
-it deliberately, through `forgetUnshielded`.
-
 ## Housekeeping
 
 ### `splitNote`
@@ -853,14 +778,10 @@ count in threes, which cannot land on sixteen from twelve at all. The
 property being bought is a FIXED size, not a large one, so a shape that
 cannot hit the number exactly does not buy it.
 
-WHY IT IS NOT GOVERNED, and the answer is in the recipient rather than in a
-check. The only address this circuit can pay is `kernel.self()`, written
-here and not reachable from any argument, so no approval is being skipped:
-there is no version of this call that moves money out of the vault. The
-account is not asked because there is nothing for it to authorise. The design
-requires it to run unattended after every run — a privacy property
-maintained by a person is not maintained — and a governed round per top-up
-would guarantee it never happens.
+IT IS APPROVED LIKE ANY OTHER CHANGE. `splitNote` calls `approveVaultChange` on
+the account, which needs that change in an approved run and records it as no
+payment. The only address this circuit can pay is `kernel.self()`, which no
+argument reaches, so no version of this call moves money out of the vault.
 
 WHAT IT PUBLISHES: that a split happened, and the count going up by one.
 Not the amounts, not the token, not which note. Deliberately NOT part of
@@ -925,35 +846,6 @@ alternative to asserting is an `if` whose false branch silently drops the
 larger half of the note. A "cannot happen" that would lose money if it did
 is worth a constraint.
 
-### `forgetUnshielded`
-
-SAYING THIS VAULT IS DONE WITH A TOKEN.
-
-`unshieldedTokens` is what stops `retire` stranding public money, so
-something has to be able to take a colour out of it — otherwise a vault that
-once held a pound of NIGHT and has since paid all of it out could never be
-retired, and a governance decision would be blocked by a balance of zero.
-
-IT CANNOT LIE, AND THAT IS WHY THE SET IS SAFE TO SHRINK. The removal is
-guarded by the ledger's own balance, not by anything this contract or its
-client believes: `unshieldedBalanceLte(token, 0)` is _"the chain says I hold
-none of this"_, and the chain re-checks it when the transaction applies. So
-the set can only ever lose a colour the vault genuinely has none of.
-
-`unshieldedBalanceLte(…, 0)` RATHER THAN `unshieldedBalance(…) == 0`, for
-`payoutUnshielded`'s reason: the exact-value read pins the transaction to a
-balance that a payment landing in the same block would move, and this call is
-the one most likely to be built right after a run.
-
-NOT GOVERNED, and the argument is `splitNote`'s. There is no version of this
-call that moves money: it writes one entry out of a set and cannot send, mint
-or receive anything. What it can do is unblock a retirement, and retirement
-is itself a governed round the account decides.
-
-A COLOUR THE VAULT NEVER HELD IS A NO-OP, not an error. `Set.remove` of an
-absent member leaves the set as it was, and refusing would mean a second
-lookup to say nothing useful.
-
 ### `retire`
 
 RETIREMENT. Read `contract Acct` above before this.
@@ -964,84 +856,20 @@ the account's `vaults` set, the product stops offering it as a destination,
 and the vault and everything in it stay exactly as reachable as they were.
 Nothing here touches `notes`, `payments` or `account`.
 
-WHY THE REFUSAL IS HERE AND THE RULE IS THERE. Retiring a vault that still
-holds money is the same shape as stranding an account: the money stays on
-chain and the company's rulebook stops naming the thing that holds it. The
-only contract that can see this pool is this one, so the refusal can only be
-written here.
+WHAT THE VAULT DOES AND WHAT THE ACCOUNT CHECKS. `retire` sets the vault's
+`retired` field and calls `vaultGovernance` on the account, which accepts a
+retirement only when the calling contract is the vault being retired
+(`requireCalledBy`), so a direct call to the account fails. Retirement does not
+need the vault to be empty.
 
-AND THAT REFUSAL IS _"the CONTRACT's rather than the client's"_ FOR ONE CONTRACT AND NOT FOR THE PAIR, and the difference is the
-whole of it: the refusal is THIS contract's and the operation is the
-ACCOUNT's. `ConfidentialAccount.retireVault` is an `export circuit` with
-neither of the two asserts below — it requires an approved retire proposal
-for that vault and current membership of `vaults`, and that is all — so
-whoever holds the salt for a retire round the signers have already approved
-can call the account DIRECTLY and skip this circuit entirely. The funded
-vault leaves the registry with the money still inside it. THE TWO ASSERTS
-BELOW ARE THE REFUSAL ON THE PATH THAT GOES THROUGH THIS CONTRACT, AND THEY
-ARE ADVISORY ON THE PATH THAT DOES NOT.
+WHAT RETIREMENT DOES NOT DO, and it is deliberate: it does not make this vault
+unspendable. The account still accepts a payment from a retired vault for a run
+its signers approved, so what it holds stays payable. It takes no further
+deposit.
 
-WHAT THAT COSTS IS NOT FROZEN MONEY — `recordPayment` does not consult
-`vaults`, so a retired vault still pays out an approved run, and the
-paragraph below says so from the other side. What is destroyed is what the
-registry IS: the answer to _which vaults are this company's_, for precisely
-the vault that still holds the money. It is recoverable through `adopt` by a
-further governed round, if anyone still knows the address, which is why what
-is lost is the registry's answer rather than the money.
-
-IT IS ACCEPTED AND NOT FIXED, AND THE DECISION IS WRITTEN DOWN RATHER THAN
-REMEMBERED: it is an accepted risk — _leave it_. THERE IS NO
-CALLER CHECK TO WRITE. Moving the guard would mean handing the account a
-fact only this contract can assert — a new argument on `retireVault` — and
-THE ACCOUNT CANNOT VERIFY WHAT THIS CONTRACT TELLS IT, so the argument would
-be a claim the account TRUSTS rather than a guard. It would look like a fix
-and would not be one. It is also not available after the next deploy:
-`contract Acct` above pins both cross-contract signatures by exact shape, so
-`retireVault`'s arity is frozen the moment any vault is deployed.
-
-WHAT RETIREMENT DOES NOT DO, and it is deliberate: it does not make this
-vault unspendable. `recordPayment` does not ask whether a vault is adopted,
-so a retired vault can still pay out an approved run exactly as before. The
-`vaults` set is a REGISTRY — the answer to "which vaults are this company's",
-readable off the chain by somebody who has lost everything else — and not an
-access check. Making it one would turn a governance mistake into frozen
-money, which is the failure this whole document exists to prevent.
-
-THE SALT IS AN ARGUMENT AND BECOMES PUBLIC, exactly as it does in
-`recordPayment`, and for the same reason: a cross-contract callee may not
-read a witness, so the account cannot reach its own `proposalSalt()` when it
-is called from here. What that gives away is possession at the moment of
-claiming. Whoever holds the salt can complete a retire round the signers
-already approved, and can do nothing else with it — no money moves either
-way, and a signer could already `cancel`.
-
-THAT LAST CLAUSE IS TRUE HERE AND IS FALSE IN `recordPayment`, WHICH IS WHY
-IT IS PINNED RATHER THAN LEFT TO READ AS THE SAME SENTENCE. A retire round
-is a GOVERNANCE proposal: it has no row in the account's `runWindow`, so
-`cancel` is unconditional for it right up to the moment it is consumed. A
-PAYROLL RUN has one, and `cancel` is refused from the moment its window
-opens — which is exactly when `recordPayment` becomes possible — so the same
-words would be false there. The account document's `recordPayment` section says what is true there.
-
-#### `retire`, at `assert(notes.isEmpty(),`
-
-`isEmpty` and not `size() == 0`. The set's own emptiness answer, so no
-arithmetic sits between the question and the fact.
-
-#### `retire`, at `assert(unshieldedTokens.isEmpty(),`
-
-AND THE OTHER HALF OF WHAT IT HOLDS.
-
-`notes` is the private side only. A vault holding the company's NIGHT float
-has an empty note pool and a balance anybody can read off the chain, and
-before this line it retired clean — the money staying exactly as reachable
-as the retirement passage above promises, and the company's rulebook no longer naming
-the thing that holds it, which is the stranding this circuit exists to
-refuse.
-
-A DIFFERENT MESSAGE FROM THE ONE ABOVE, and not for variety: a check that
-substitutes fixed strings cannot aim at an ambiguous target, and the two
-refusals are about different money.
+THE SALT IS AN ARGUMENT AND BECOMES PUBLIC, because a cross-contract callee may
+not read a witness. Whoever holds it can complete, through this vault, a retire
+round the signers have already approved, and can do nothing else with it.
 
 #### `retire`, at `disclose(kernel.self().bytes),`
 

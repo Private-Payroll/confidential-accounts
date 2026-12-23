@@ -4,53 +4,76 @@ This is software that moves other people's salaries. The checks here are unusual
 refuse rather than warn. That is deliberate, and the point of this page is that you meet each refusal
 here rather than ten minutes into a run on somebody else's machine.
 
-**Everything below was true of this repository when it was written, and every claim names the file
-that decides it.** If a command here does not do what it says, that is a defect worth reporting.
+**Each claim below names the file that decides it.** If a command here does not do what it says, that is a defect worth reporting.
 
 ## A clone, from nothing to a green suite
 
-```bash
-npm install
-node .github/checks/fetch-compiler.mjs   # the compiler is a release asset, not a dependency
-npm run compact:fast                     # the account contract
-npm run compact:vault                    # the vault, second: its generated caller reaches the account's
-npm run identity:build                   # the key library, consumed at its built output
-npm test
-```
+The quick start in `README.md` is the whole of it: `npm ci`, `npm run setup`, `npm test`. The automated
+checks run the same npm scripts (`.github/workflows/ci.yml` and `.github/actions/build/action.yml`), on
+a machine that has never built this before.
 
-**The middle four are the ones people miss, and each produces something this repository does not
-carry.** `contracts/managed/`, `contracts/managed-vault/` and `packages/identity/lib/` are all build
-output and none is committed. `npm test` re-runs the first of them through `pretest` and none of the
-others, so a clone that skips them fails in a typecheck with a message about a missing module — and
-the paragraph below has already taught you to read a missing module as a missing compiler.
+To run one test file after setup: `npm run test:run -- <path to the file>`. It skips the compile and
+typecheck steps that `npm test` runs first.
 
-`.github/actions/build/action.yml` is the same list in the same order, and it is what runs on a
-machine that has never built this before.
+The linter and the formatter have an install of their own. Run `npm run lint:install` once before
+`npm run lint`, `npm run format:check` or `npm run test:checks`.
 
-**The compiler version is decided in one place: `.github/checks/toolchain.mjs`.** The fetch script
-installs that version, `scripts/compile-contract.sh` reads the expected version out of that file
-rather than repeating it, and the automated checks fetch it on every push. Nothing else may decide
-it; anything else that states a version is a copy, and a copy is a thing that goes stale. The compiler's own version number and the
-language version it accepts are different numbers, and a mismatch reports the second, which is why
-nothing here is allowed to write the version down twice.
+**The compiler version is decided in one place: `.github/checks/toolchain.mjs`.** `npm run fetch:compiler`
+installs that version, the compile scripts read the expected version out of that file rather than
+repeating it, and the automated checks fetch it on every push. Nothing else may decide it; anything else
+that states a version is a copy, and a copy is a thing that goes stale. The compiler's own version number
+and the language version it accepts are different numbers, and a mismatch reports the second, which is
+why nothing here is allowed to write the version down twice.
 
-`npm test` is `vitest run`, and `pretest` runs ahead of it: `npm run compact:fast`, then all four
-typechecks. So the single command compiles, typechecks four projects and runs the suite.
+`npm test` is `vitest run`, and `pretest` runs ahead of it: `npm run compact:fast`, the package builds,
+then every typecheck.
 
-## Why there are four typechecks
+## The commands the checks run
 
-There are four TypeScript projects, and a change that satisfies one can break another:
+| job         | commands                                                                                                                                                                         |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| every build | `npm run fetch:compiler`, `npm ci`, `npm run build:clone`                                                                                                                        |
+| `compile`   | `npm run check:consumer`                                                                                                                                                         |
+| `typecheck` | `npm run typecheck:scripts`, `npm run typecheck`, `npm run typecheck:members`                                                                                                    |
+| `test`      | `npm run setup:browser`, `npm run test:run -- --project=<name>`                                                                                                                  |
+| `keys`      | `npm run setup:keys`, `npm run test:run -- <files>`                                                                                                                              |
+| `rules`     | `npm ci`, `npm run lint:install`, `npm run test:checks`                                                                                                                          |
+| `lint`      | `npm run lint:install`, `npm run lint`, `npm run format:check`, `npm run check:config-comments`, `npm run check:vendored`, `npm run check:suppressions`, `npm run check:harness` |
+| `message`   | `npm run check:message`                                                                                                                                                          |
 
-| command                      | project                                                  |
-| ---------------------------- | -------------------------------------------------------- |
-| `npm run typecheck`          | `tsconfig.json` — the product: `src/`, `contracts/test/` |
-| `npm run typecheck:scripts`  | `tsconfig.scripts.json` — `scripts/`                     |
-| `npm run typecheck:identity` | `packages/identity/tsconfig.json` — the key library      |
-| `npm run typecheck:wallet`   | `apps/wallet/tsconfig.json` — the wallet application     |
+The names of the test projects are in `vitest.projects.ts`, which the `test` job reads them from.
 
-Run all four before you open a pull request. The automated checks run them as a four-way matrix, so
-the page shows four marks and a failure names the project rather than a file in a list of four
-thousand.
+## Which typechecks there are
+
+The service, the scripts and every workspace member are TypeScript projects of their own, and a change that satisfies one
+can break another:
+
+| command                     | project                                                                  |
+| --------------------------- | ------------------------------------------------------------------------ |
+| `npm run typecheck`         | `tsconfig.json`: `src/`                                                  |
+| `npm run typecheck:scripts` | `tsconfig.scripts.json`: `scripts/`, `contracts/test/` and their imports |
+| `npm run typecheck:members` | every workspace member's own `tsconfig.json`                             |
+
+Run all three before you open a pull request. The automated checks run them as a matrix, so
+the page shows one mark for each and a failure names the project rather than one file in a long list.
+
+## What a file may import
+
+The service at the root and every workspace member have a `package.json` of their own, and each is held to it:
+
+- **A package is declared where it is used.** Add it to the `package.json` of the member the file is in (the root's for
+  `src/` and `scripts/`, `contracts/`'s for `contracts/test/`), at the exact version the other manifests hold, then run `npm install` at
+  the root. What ships takes it from `dependencies`; a test, a script or
+  a build file may take it from `devDependencies`. A tool that a member's own scripts run is declared there too.
+- **Another package is imported by its name**, such as `vaults-core/core/crypto.js`, never by a path that leaves the
+  folder. If the package exports no such name, add one to its `exports`.
+- **What ships takes nothing from a test**: no fixture, no `testing/` folder and no `*.test-support` file, its own
+  package's included, by any form of import.
+
+`npm run lint` refuses all three (`lint/boundary-rules.mjs`) and says what to write. `npm run test:checks` refuses the
+other half: a declaration or an export nothing uses (`.github/checks/unused-declarations.mjs`), and an export that leads
+into the root project. The tests that start the service by its folder path are listed in `lint/harness-reaches.json`; the
+list only shrinks, and a listed file that is renamed or split is written under its new path.
 
 ## Where a test goes
 
@@ -60,24 +83,45 @@ and its assertions move together, and a reader who opens one finds the other wit
 circuits in process rather than a TypeScript module, so they have no module to sit beside.
 
 **Two naming shapes, and both are used on purpose.** A file that exercises one module takes that
-module's name: `src/core/crypto.ts` and `src/core/crypto.test.ts`. A file that pins a property across
+module's name: `packages/core/src/core/crypto.ts` and `packages/core/src/core/crypto.test.ts`. A file that pins a property across
 several modules is named after the property instead, as a sentence that reads like the thing that
 must stay true — `src/core/nobody-is-paid-twice-by-a-retyped-month.test.ts`. **Prefer the second when
 the assertion is the point.** A name that says what breaks is worth more in a list of failures than a
 name that says which file somebody had open.
 
-The suite collects from `src/`, `scripts/`, `contracts/test/`, `packages/identity/src/` and
-`apps/wallet/`. `vitest.config.ts` is the one file that decides that.
+`vitest.config.ts` is the one file that decides which folders the suite collects from.
 
-## What the suite cannot do in a clone, and what is done instead
+## What the suite cannot do without keys
 
-Some assertions read the proving and verifier keys, which an ordinary compile does not produce —
-building them takes minutes and the artefacts are measured in megabytes, so they are not committed.
-A separate job on every push builds those keys and runs exactly the eight files that need them.
-`SECURITY.md` says which key material is checked against a digest and which is not.
+Some tests read the proving and verifier keys, which a quick compile does not produce: building them takes
+minutes and they are gigabytes, so they are not committed. `npm run setup` builds them. Without them those
+tests fail, except in the checks' `test` job, whose `keys` job builds the keys and runs them.
+`SECURITY.md` says what key material is checked against a digest.
 
-`README.md` says which assertions do not run in a clone, and why the counts that do run are not
-written down anywhere.
+## Install scripts
+
+`allowScripts` in `package.json` says which packages may run a script when they are installed. A package
+that is allowed is named with its version, so a new version is asked about again; a refused one is named
+alone, so it stays refused.
+
+| package                                           | runs its script | why                                                             |
+| ------------------------------------------------- | --------------- | --------------------------------------------------------------- |
+| `@embedded-postgres/darwin-arm64@17.12.0-beta.19` | yes             | sets up the PostgreSQL the tests run, on macOS arm64            |
+| `@embedded-postgres/darwin-x64@17.12.0-beta.19`   | yes             | sets up the PostgreSQL the tests run, on macOS x64              |
+| `@embedded-postgres/linux-arm@17.12.0-beta.19`    | yes             | sets up the PostgreSQL the tests run, on Linux arm              |
+| `@embedded-postgres/linux-arm64@17.12.0-beta.19`  | yes             | sets up the PostgreSQL the tests run, on Linux arm64            |
+| `@embedded-postgres/linux-ia32@17.12.0-beta.19`   | yes             | sets up the PostgreSQL the tests run, on Linux ia32             |
+| `@embedded-postgres/linux-ppc64@17.12.0-beta.19`  | yes             | sets up the PostgreSQL the tests run, on Linux ppc64            |
+| `@embedded-postgres/linux-x64@17.12.0-beta.19`    | yes             | sets up the PostgreSQL the tests run, on Linux x64              |
+| `@embedded-postgres/windows-x64@17.12.0-beta.19`  | yes             | sets up the PostgreSQL the tests run, on Windows x64            |
+| `@swc/core`                                       | no              | its native build arrives as a platform package                  |
+| `classic-level`                                   | no              | it ships prebuilt binaries                                      |
+| `cpu-features`                                    | no              | an optional speed-up for ssh2, which works without it           |
+| `esbuild`                                         | no              | its binary arrives as a platform package                        |
+| `fsevents`                                        | no              | it ships its binary                                             |
+| `msgpackr-extract`                                | no              | an optional speed-up whose binaries arrive as platform packages |
+| `protobufjs`                                      | no              | the script only checks how the package was asked for            |
+| `ssh2`                                            | no              | the script builds an optional native speed-up                   |
 
 ## Proposing a change
 
@@ -92,7 +136,7 @@ subject may use are three wider than a branch's: `build`, `chore`, `ci`, `docs`,
 when the pull request is merged, so a title that fits exactly will not.
 
 **Both of those are decided by `.github/checks/commit.mjs` and nowhere else**, including the two
-limits above. `npm run test:checks` runs two things: the rules' own tests, and
+limits above. `npm run test:checks` runs, with the other checks, the rules' own tests and
 `.github/checks/watch-rules-refuse.mjs`, which takes each clause out one at a time on a copy and
 requires the run to go red. **A clause whose removal changes nothing is a clause nothing is holding**
 — and a run that collected no cases at all is named as such rather than counted as a success.
@@ -118,9 +162,9 @@ can check.
 ## What runs, and when
 
 On a pull request, and on a push to `main`, as separate jobs so a failure names itself: **compile**
-the contracts, **typecheck** each of the four projects, **test** the suite, **keys** (build the
-proving and verifier keys and run the eight files that need them), and **rules** (the checks' own
-tests).
+the contracts and check that the key library installs elsewhere, **typecheck**, **test** the suite,
+**keys** (build the proving and verifier keys and run the tests that need them), **rules** (the checks'
+own tests) and **lint** (the linter and the formatter).
 
 **On a pull request only: message**, which reads the title and body as the commit a squashed merge
 will write, and the branch name with them. It is gated on the pull request event because there is no

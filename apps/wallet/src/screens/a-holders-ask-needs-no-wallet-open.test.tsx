@@ -18,8 +18,8 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 
 import type { ChannelWindow } from 'midnight-identity/profile/channel';
 import { HOLDERS_ANSWER_SCHEMA } from 'midnight-identity/profile/records-key';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 
-import { accountAddressFrom, companyLabelFrom } from '../../../../src/testing/branded-ids.js';
 import type { Phase } from '../session.js';
 import { SessionProvider } from '../session.js';
 import type { HoldersReader } from './answer-holders.js';

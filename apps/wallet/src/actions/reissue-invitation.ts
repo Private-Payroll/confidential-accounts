@@ -1,15 +1,15 @@
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { newInvitationToken } from '../../../../src/core/invitation.js';
-import type { Hex } from '../../../../src/core/crypto.js';
+import { newInvitationToken } from 'vaults-core/core/invitation.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import {
   InvitationNotMade,
   InvitationRefused,
   reissueInvitationHere,
   SeatMayNotInvite,
   type InvitingCompany
-} from '../../../../packages/web-shared/src/invitation-on-device.js';
-import { withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
+} from 'vaults-web-shared/invitation-on-device.js';
+import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import { companyReachFor, keptReach, writesOfTheStep, type CompanyChain, type CompanyReach } from './company-reach.js';
 import { proposalsAndSeatsOf } from './proposals-and-seats-read.js';
 import {

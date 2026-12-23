@@ -7,10 +7,10 @@ import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { INVITATION_REFUSAL } from 'vaults-core/core/invitation.js';
+import { bodyString } from 'vaults-core/testing/answer-body.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { INVITATION_REFUSAL } from '../core/invitation.js';
-import { bodyString } from '../testing/answer-body.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 import { appendRefusal, refusalLogPath, renderRefusal } from './refusal-log.js';
@@ -27,7 +27,7 @@ useOnlyTheseSettings({
 });
 
 /** The routes run over a simulated ledger handed in before the entry point is imported: these cases are no evidence about a chain. */
-const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('../core/ledger.js');
+const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 handInWiring({
   name: 'simulated',

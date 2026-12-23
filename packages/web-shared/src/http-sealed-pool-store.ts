@@ -2,9 +2,9 @@
  * The page's sealed stores for a vault's records and the company's own, read and filed through the company's view;
  * every filing is signed here, and a version read is believed only when a seat the directory names signed it.
  */
-import type { Hex } from '../../../src/core/crypto.js';
-import { companyRecordEntry, signedWithItsEntry, vaultRecordEntry } from '../../../src/midnight/record-manifest.js';
-import type { RecordsAsked } from '../../../src/midnight/records-held.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { companyRecordEntry, signedWithItsEntry, vaultRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
 import {
   assertWireVault,
   fromWire,
@@ -12,7 +12,7 @@ import {
   toWire,
   verifiedFiler,
   type WireRecord
-} from '../../../src/midnight/sealed-record-wire.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
 import {
   type CompanyRecordKind,
   fromCompanyWire,
@@ -20,8 +20,8 @@ import {
   type SealedCompanyRecord,
   toCompanyWire,
   verifiedCompanyFiler
-} from '../../../src/midnight/sealed-record-wire.js';
-import { companyRecordKey, vaultRecordKey } from '../../../src/midnight/seat-directory.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordKey, vaultRecordKey } from 'vaults-core/midnight/seat-directory.js';
 import {
   type FiledPoolVersion,
   type PassedOverVersion,
@@ -30,7 +30,8 @@ import {
   VaultPoolVersionAlreadyFiled,
   VaultRecordRefused,
   whyThisIsNotASealedPool
-} from '../../../src/midnight/vault-pool.js';
+} from 'vaults-core/midnight/vault-pool.js';
+
 import { CompanyChangedMeanwhile, ViewEnded } from './company-view-probe.js';
 import { type RecordsEntered, recordsEnteredFor } from './record-entered-here.js';
 import type { CompanyRecordAsked, RecordRouteKind, RecordWrite } from './records-source.js';

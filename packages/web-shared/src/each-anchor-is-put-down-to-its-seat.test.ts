@@ -7,12 +7,12 @@
  * "A SEAT'S TAG".
  */
 import { describe, expect, it } from 'vitest';
-import type { Hex } from '../../../src/core/crypto.js';
-import { newSigningKeypair } from '../../../src/core/crypto.js';
-import { seatBlinding, type SeatOpening } from '../../../src/core/seat-opening.js';
-import { COMPANY_RECORD_KINDS } from '../../../src/midnight/sealed-record-wire.js';
-import { MAY_FILE } from '../../../src/midnight/seat-directory.js';
-import { anchorFunctions } from '../../../src/testing/record-tree-double.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { newSigningKeypair } from 'vaults-core/core/crypto.js';
+import { seatBlinding, type SeatOpening } from 'vaults-core/core/seat-opening.js';
+import { COMPANY_RECORD_KINDS } from 'vaults-core/midnight/sealed-record-wire.js';
+import { MAY_FILE } from 'vaults-core/midnight/seat-directory.js';
+import { anchorFunctions } from './testing/record-tree-double.js';
 import { tagSeatsHere } from './seat-openings-here.js';
 
 const ACCOUNT = 'ac'.repeat(32);

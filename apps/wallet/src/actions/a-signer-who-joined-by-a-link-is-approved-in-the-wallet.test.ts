@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import { StepRefused, type Held, type StepContext, type Words } from './definition.js';
 import { NO_VIEW_OPENED, stepOverItsCall } from './step-views.test-support.js';
 
@@ -22,8 +22,8 @@ const t = vi.hoisted(() => ({
   read: null as null | ((...a: unknown[]) => Promise<unknown>),
   asked: [] as unknown[]
 }));
-vi.mock('../../../../packages/web-shared/src/signer-by-link.js', async (real) => ({
-  ...(await real<typeof import('../../../../packages/web-shared/src/signer-by-link.js')>()),
+vi.mock('vaults-web-shared/signer-by-link.js', async (real) => ({
+  ...(await real<typeof import('vaults-web-shared/signer-by-link.js')>()),
   seatByLeafToConfirmHere: async (...a: unknown[]) => {
     t.calls.push('read');
     return t.read!(...a);
@@ -59,7 +59,7 @@ vi.mock('./upkeep.js', async (real) => {
 });
 
 const { approveProposalAction } = await import('./approve-proposal.js');
-const { InvitationNotBound } = await import('../../../../packages/web-shared/src/company-change-on-device.js');
+const { InvitationNotBound } = await import('vaults-web-shared/company-change-on-device.js');
 
 const secret = newSecret();
 const identity = identityFromSecret(secret);

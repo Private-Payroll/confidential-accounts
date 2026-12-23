@@ -1,18 +1,15 @@
 /* A change to the company raised, approved and carried out from a device stands where the chain says, never where the service answers. */
 import { seatBarOf } from 'midnight-identity/profile/records-key';
+import { pureCircuits } from 'vaults-contracts/account';
+import { canonical, newSigningKeypair, newSymmetricKey, seal } from 'vaults-core/core/crypto.js';
+import { signedFoundingState } from 'vaults-core/core/founding-state.js';
+import { sealRoster } from 'vaults-core/core/roster-record.js';
+import { approverRosterFrom, EVERY_RIGHT } from 'vaults-core/core/vault-approvers.js';
+import { signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { canonical, newSigningKeypair, newSymmetricKey, seal } from '../../../src/core/crypto.js';
-import { signedFoundingState } from '../../../src/core/founding-state.js';
-import { sealRoster } from '../../../src/core/roster-record.js';
-import { approverRosterFrom, EVERY_RIGHT } from '../../../src/core/vault-approvers.js';
-import { signCompanyFiling } from '../../../src/midnight/sealed-record-wire.js';
-import { recordsHereServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
-import { holdersAdopting } from '../../../src/testing/account-holders-adopting.js';
-import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
-import { heldEntering } from '../../../src/testing/record-tree-double.js';
-import { viewOver } from '../../../src/testing/writes-over-a-send.js';
 import {
   changeThresholdOnDevice,
   changeVaultThresholdOnDevice,
@@ -26,6 +23,9 @@ import { governedCallServiceThrough } from './governed-call-through-the-view.js'
 import { seams } from './made-here-stood-in.test-support.js';
 import { ApprovalNotOwed } from './proposal-approved-on-device.js';
 import type * as RoundOpenedHere from './round-opened-here.js';
+import { recordsHereServing } from './testing/a-device-reads-only-what-a-test-serves.js';
+import { heldEntering } from './testing/record-tree-double.js';
+import { viewOver } from './testing/writes-over-a-send.js';
 import type { DirectoryBelieved } from './vault-page-doors.js';
 
 /* Who raised each proposal, as the opener believes it, where a test does not say: a seat of the company's under no removal. */

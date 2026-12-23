@@ -1,21 +1,22 @@
 /** Builds and proves, in the proving worker, the calls that set a vault's nonce secret and write each signer's sealed copy. */
-import type { ImpureCircuits } from '../../../contracts/managed-vault/contract/index.js';
-import { bytesOfCells, SEALED_KEY_BYTES } from '../../../src/midnight/on-chain-seal.js';
+import type { ImpureCircuits } from 'vaults-contracts/vault';
+import { SPENDS_NO_COIN } from 'vaults-core/midnight/contract-calls.js';
+import { bytesOfCells, SEALED_KEY_BYTES } from 'vaults-core/midnight/on-chain-seal.js';
+import type { PayoutChain } from 'vaults-core/midnight/one-block-read.js';
 import {
   COPIES_TREE_DEPTH,
   type CopiesTreeCircuits,
   copyPathOf,
   type CopyStep,
   pathEntriesOf
-} from '../../../src/midnight/sealed-copies-tree.js';
-import { digestOfHex } from '../../../src/midnight/vault-start.js';
-import { SPENDS_NO_COIN } from './contract-call-built.js';
+} from 'vaults-core/midnight/sealed-copies-tree.js';
+import { digestOfHex } from 'vaults-core/midnight/vault-start.js';
+
 import {
   type ArgumentsOf,
   DIGITS,
   fromHex,
   HEX64,
-  type PayoutChain,
   throwawayKeys,
   type VaultBuilderDeps,
   vaultCallWithTheAccount

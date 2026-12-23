@@ -1,8 +1,9 @@
 /** The record tree this device keeps of a company, in the browser's own database, never the service's. */
-import { type Hex, HEX64 as HEAD_HEX } from '../../../src/core/crypto.js';
-import type { ManifestEntry } from '../../../src/midnight/record-manifest.js';
-import { type CheckedHead, isTreeLeaf, treeHeaderReadable } from '../../../src/midnight/record-tree.js';
-import { isManifestEntry } from '../../../src/server/filings-checked.js';
+import { type Hex, HEX64 as HEAD_HEX } from 'vaults-core/core/crypto.js';
+import { isManifestEntry } from 'vaults-core/core/filings-checked.js';
+import type { ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
+import { type CheckedHead, isTreeLeaf, treeHeaderReadable } from 'vaults-core/midnight/record-tree.js';
+
 import {
   BEFORE_KEPT,
   type CheckedHeads,

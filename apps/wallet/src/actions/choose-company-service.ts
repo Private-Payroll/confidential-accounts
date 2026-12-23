@@ -20,7 +20,7 @@
  * many it needs. Nothing here moves money.
  */
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { canonical, signingPublicKeyOf, type Hex } from '../../../../src/core/crypto.js';
+import { canonical, signingPublicKeyOf, type Hex } from 'vaults-core/core/crypto.js';
 import {
   COMPANY_SERVICE_RECORD,
   companyServiceOf,
@@ -31,13 +31,13 @@ import {
   type CompanyService,
   type ServiceAsked,
   type ServiceOpener
-} from '../../../../src/midnight/company-service-record.js';
-import { companyRecordEntry } from '../../../../src/midnight/record-manifest.js';
-import { verifiedCompanyFiler, type SealedCompanyRecord } from '../../../../src/midnight/sealed-record-wire.js';
-import { mayFileHere } from '../../../../packages/web-shared/src/may-file-here.js';
-import { readersIn, type DirectoryHere } from '../../../../packages/web-shared/src/vault-page-doors.js';
-import { CompanyKeyBeingChanged } from '../../../../packages/web-shared/src/company-key-here.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
+} from 'vaults-core/midnight/company-service-record.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { verifiedCompanyFiler, type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { mayFileHere } from 'vaults-web-shared/may-file-here.js';
+import { readersIn, type DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
+import { CompanyKeyBeingChanged } from 'vaults-web-shared/company-key-here.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import { companyReachFor, enteredFor, keptReach, type CompanyChain, type CompanyReach } from './company-reach.js';
 import { companyServiceFiledHere, type ServiceFiled, type ServiceUnread } from './company-service-read.js';
 import {

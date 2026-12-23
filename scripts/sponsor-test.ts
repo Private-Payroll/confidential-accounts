@@ -5,19 +5,21 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { StaticProofServerContainer } from '@midnightntwrk/testkit-js';
+import { ledger as readLedger, pureCircuits } from 'vaults-contracts/account';
+import type { AccountPrivateState } from 'vaults-contracts/witnesses';
+import { assetIdBytes } from 'vaults-core/core/assets.js';
+import { shownAddress } from 'vaults-core/core/networks.js';
+import { compiledAccountContract } from 'vaults-core/midnight/compiled-account.js';
+import { contractStateAt } from 'vaults-core/midnight/contract-state-at.js';
+import { isDeployedCircuit } from 'vaults-core/midnight/deferral.js';
+import { FEE_CEILING_SETTING, feeCeilingFrom } from 'vaults-core/midnight/fee-ceiling.js';
+import { privateStateKey } from 'vaults-core/midnight/ledger.js';
+import { isNetworkName } from 'vaults-core/midnight/network.js';
+import { type AccountProviders, midnightProviders } from 'vaults-core/midnight/providers.js';
+import { CUSTOMER_BALANCES, SPONSOR_BALANCES, WalletFeeSponsor } from 'vaults-core/midnight/sponsor.js';
 
-import { ledger as readLedger, pureCircuits } from '../contracts/managed/contract/index.js';
-import type { AccountPrivateState } from '../contracts/src/witnesses.js';
-import { assetIdBytes } from '../src/core/assets.js';
-import { shownAddress } from '../src/core/networks.js';
-import { compiledAccountContract } from '../src/midnight/compiled-account.js';
-import { contractStateAt } from '../src/midnight/contract-state-at.js';
-import { isDeployedCircuit } from '../src/midnight/deferral.js';
-import { feeCeilingFrom } from '../src/midnight/fee-ceiling.js';
-import { privateStateKey } from '../src/midnight/ledger.js';
-import { ENDPOINTS, isNetworkName, theNetwork } from '../src/midnight/network.js';
-import { type AccountProviders, midnightProviders } from '../src/midnight/providers.js';
-import { CUSTOMER_BALANCES, SPONSOR_BALANCES, WalletFeeSponsor } from '../src/midnight/sponsor.js';
+import { ENDPOINTS, theNetwork } from '../src/network-setting.js';
+import { settingsFrom } from '../src/settings.js';
 import { deploymentRecordPath, storeDir } from '../src/wiring/deployment.js';
 import { standDownWhenMissing, thisRun, whatIsMissing } from './end-to-end-waits.js';
 import { customerWalletOver, sponsorWalletOver } from './funded-wallets.js';
@@ -105,7 +107,7 @@ function customerSeed(): string {
 
 async function main() {
   /* Read before any wallet syncs: this rig spends a real fee, and nothing pays one uncapped. */
-  const ceiling = feeCeilingFrom(process.env);
+  const ceiling = feeCeilingFrom(settingsFrom()[FEE_CEILING_SETTING]);
   console.log('────────────────────────────────────────────────────────────');
   console.log(`  ${BOLD}Fee sponsorship on ${NETWORK}${OFF}`);
   console.log('  A wallet with nothing in it calls a circuit. Someone else pays.');
@@ -117,7 +119,7 @@ async function main() {
     console.log();
     console.log(`  ${RED}${BOLD}REFUSED before anything ran or was spent.${OFF}`);
     console.log(`  This script's sponsored call is ${BOLD}${SPONSORED_CIRCUIT}${OFF}, and the current`);
-    console.log('  deployment does not carry that circuit (src/midnight/deferral.ts). The');
+    console.log('  deployment does not carry that circuit (packages/core/src/midnight/deferral.ts). The');
     console.log('  contract no longer has it, so the call would prove and pay, then be refused');
     console.log('  by the chain as VerifierKeyNotPresent. This check waits for a circuit to be');
     console.log('  chosen for it, deliberately: every circuit the contract carries writes state.');
@@ -132,7 +134,7 @@ async function main() {
   const contractAddress = record.contractAddress;
 
   const E = ENDPOINTS[NETWORK]!;
-  const PROVER_PORT = Number(process.env.MIDNIGHT_PROVER_PORT ?? 6301);
+  const PROVER_PORT = settingsFrom().MIDNIGHT_PROVER_PORT;
   const proofServer = `http://localhost:${PROVER_PORT}`;
 
   const logger: QuietLogger = {
@@ -318,7 +320,7 @@ async function main() {
 
   // The partial find: the deployment carries a subset of the compiled circuits, which the SDK's own find refuses; this
   // one checks the deployed verifier keys byte for byte and that the deferred circuits are absent.
-  const { findDeployedPartialContract } = await import('../src/midnight/partial-contract.js');
+  const { findDeployedPartialContract } = await import('vaults-core/midnight/partial-contract.js');
   const found = await findDeployedPartialContract(providers, {
     compiledContract: compiled,
     contractAddress,

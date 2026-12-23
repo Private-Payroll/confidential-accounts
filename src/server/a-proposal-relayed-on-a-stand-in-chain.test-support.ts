@@ -3,18 +3,18 @@
  * `chain` is what the stand-in answers, reset with one open proposal `P` before each test.
  */
 import type express from 'express';
+import { pureCircuits } from 'vaults-contracts/account';
+import { pureCircuits as vaultPure } from 'vaults-contracts/vault';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { NothingWasSent } from 'vaults-core/core/jobs.js';
+import type { LedgerStatus } from 'vaults-core/core/ledger.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { FeeNotPaid } from 'vaults-core/midnight/sponsor.js';
+import { adoptionRoundOf, firstSecretRunCarriedOf } from 'vaults-core/midnight/vault-start.js';
+import { bodyString } from 'vaults-core/testing/answer-body.js';
 import { beforeAll, beforeEach } from 'vitest';
 
-import { pureCircuits } from '../../contracts/managed/contract/index.js';
-import { pureCircuits as vaultPure } from '../../contracts/managed-vault/contract/index.js';
-import type { Hex } from '../core/crypto.js';
-import { NothingWasSent } from '../core/jobs.js';
-import type { LedgerStatus } from '../core/ledger.js';
-import type { SealedProposal } from '../core/types.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { FeeNotPaid } from '../midnight/sponsor.js';
-import { adoptionRoundOf, firstSecretRunCarriedOf } from '../midnight/vault-start.js';
-import { bodyString } from '../testing/answer-body.js';
 import { aCompanyOfTwoSeats, ADA, BO, CO, EVE, keptNow, sendAs, store } from './a-company-of-two-seats.test-support.js';
 import type { ClosedOnChain } from './proposal-closed-on-chain.js';
 import { proposalRelayRoutes } from './proposal-relays.js';

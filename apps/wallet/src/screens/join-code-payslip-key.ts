@@ -1,7 +1,7 @@
 import type { Identity } from 'midnight-identity/keys/derivation';
 import type { JoinCodeRequest, UnlockRequest } from 'midnight-identity/profile/request';
 import { unlockKeyFor } from 'midnight-identity/profile/unlock';
-import { payslipKeypairFrom } from '../../../../src/core/payslip-key-derive.js';
+import { payslipKeypairFrom } from 'vaults-core/core/payslip-key-derive.js';
 
 /**
  * **THE PAYSLIP PUBLIC KEY THIS WALLET GIVES FOR THE COMPANY A JOIN CODE

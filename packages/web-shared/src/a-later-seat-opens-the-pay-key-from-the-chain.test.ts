@@ -1,9 +1,7 @@
 /** A seat seated after the founding seal gets the newest pay key from the chain alone, sealed to it by a seat that holds it. */
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js';
-import { describe, expect, it, vi } from 'vitest';
-
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { foundedAndSealed } from '../../../contracts/test/a-founding-seat-that-sealed.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import { foundedAndSealed } from 'vaults-contracts/test/a-founding-seat-that-sealed';
 import {
   type AccountSimulator,
   change,
@@ -11,11 +9,11 @@ import {
   invitePayloadFor,
   PAY_RECORD_KEY,
   privateStateFor
-} from '../../../contracts/test/simulator.js';
-import { fromHex, type Hex, toHex } from '../../../src/core/crypto.js';
-import type * as OnChainSeal from '../../../src/midnight/on-chain-seal.js';
-import { sealingKeyPairOf, sealPayKeyTo } from '../../../src/midnight/on-chain-seal.js';
-import { payKeyOpenerOf } from '../../../src/midnight/on-chain-seal-opened.js';
+} from 'vaults-contracts/test/simulator';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import type * as OnChainSeal from 'vaults-core/midnight/on-chain-seal.js';
+import { sealingKeyPairOf, sealPayKeyTo } from 'vaults-core/midnight/on-chain-seal.js';
+import { payKeyOpenerOf } from 'vaults-core/midnight/on-chain-seal-opened.js';
 import {
   ownPayKeyIn,
   type OwnPayKeyOpener,
@@ -23,11 +21,13 @@ import {
   payKeyWrapsIn,
   type PayKeyWrapsRead,
   seatsOwedThePayKey
-} from '../../../src/midnight/pay-key-wraps.js';
+} from 'vaults-core/midnight/pay-key-wraps.js';
+import { describe, expect, it, vi } from 'vitest';
+
 import { type PayKeyWrap, type PayKeyWrapDoors, payKeyWrappedHere } from './pay-key-wrapped-here.js';
 
 const sealsMade = vi.hoisted(() => ({ count: 0 }));
-vi.mock('../../../src/midnight/on-chain-seal.js', async (original) => {
+vi.mock('vaults-core/midnight/on-chain-seal.js', async (original) => {
   const real = await original<typeof OnChainSeal>();
   return {
     ...real,

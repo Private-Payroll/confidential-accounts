@@ -1,31 +1,27 @@
 import { NETWORK } from 'midnight-identity/network';
 import type { ActIntent } from 'midnight-identity/profile/request';
-
-import { InvitationRefused } from '../../../../packages/web-shared/src/invitation-on-device.js';
-import { periodsPastDraftHere } from '../../../../packages/web-shared/src/payees-here.js';
-import { type RoundIdentity } from '../../../../packages/web-shared/src/payroll-rounds-here.js';
+import { type AssetId, type AssetRegistry, assets as theAssets, formatAmount } from 'vaults-core/core/assets.js';
+import { SERVED, servedOr } from 'vaults-core/core/company-records-served.js';
+import { HEX64 } from 'vaults-core/core/crypto.js';
+import { EMPLOYEE_CLASSIFICATIONS } from 'vaults-core/core/invitation.js';
+import { firstDayNotRaised, type PersonChange } from 'vaults-core/core/person-record.js';
+import type { SealedRun } from 'vaults-core/core/types.js';
+import type { VendorTerms } from 'vaults-core/core/vendor-record.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
+import { InvitationRefused } from 'vaults-web-shared/invitation-on-device.js';
+import { periodsPastDraftHere } from 'vaults-web-shared/payees-here.js';
+import { type RoundIdentity } from 'vaults-web-shared/payroll-rounds-here.js';
 import {
   changePersonHere,
   type PeopleDevice,
   PersonNotChanged,
   setStatusHere
-} from '../../../../packages/web-shared/src/people-on-device.js';
-import { FiledNotEntered } from '../../../../packages/web-shared/src/record-entered-here.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import {
-  changeVendorHere,
-  type VendorChange,
-  VendorNotChanged
-} from '../../../../packages/web-shared/src/vendors-on-device.js';
-import { type AssetId, type AssetRegistry, assets as theAssets, formatAmount } from '../../../../src/core/assets.js';
-import { SERVED, servedOr } from '../../../../src/core/company-records-served.js';
-import { HEX64 } from '../../../../src/core/crypto.js';
-import { EMPLOYEE_CLASSIFICATIONS } from '../../../../src/core/invitation.js';
-import { firstDayNotRaised, type PersonChange } from '../../../../src/core/person-record.js';
-import type { SealedRun } from '../../../../src/core/types.js';
-import type { VendorTerms } from '../../../../src/core/vendor-record.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
-import type { NetworkName } from '../../../../src/midnight/network.js';
+} from 'vaults-web-shared/people-on-device.js';
+import { FiledNotEntered } from 'vaults-web-shared/record-entered-here.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+import { changeVendorHere, type VendorChange, VendorNotChanged } from 'vaults-web-shared/vendors-on-device.js';
+
 import {
   enteredUntilTaken,
   type HeldUntilEntered,

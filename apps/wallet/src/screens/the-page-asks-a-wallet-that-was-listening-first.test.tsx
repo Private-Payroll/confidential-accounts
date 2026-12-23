@@ -32,9 +32,9 @@ import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { ChannelWindow } from 'midnight-identity/profile/channel';
 import { ApproveEntry } from './approve-entry.js';
 import { SessionProvider } from '../session.js';
-import * as keyring from '../../../../packages/web-shared/src/keyring.js';
-import * as walletAsks from '../../../../packages/web-shared/src/wallet-asks.js';
-import type { Openable, WalletDialog } from '../../../../packages/web-shared/src/wallet-sign-in.js';
+import * as keyring from 'vaults-web-shared/keyring.js';
+import * as walletAsks from 'vaults-web-shared/wallet-asks.js';
+import type { Openable, WalletDialog } from 'vaults-web-shared/wallet-sign-in.js';
 
 const PAGE = 'https://app.payroll.example';
 const WALLET = 'https://identity.payroll.example';

@@ -7,13 +7,13 @@
  * anchored. Every call is logged in order, so a test reads what was written
  * down, sent and entered.
  */
-import type { Hex } from '../../../src/core/crypto.js';
-import { signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { proposalFilingRefusal } from '../../../src/core/proposal-filing.js';
-import type { Role, SealedProposal } from '../../../src/core/types.js';
-import { NothingWasSent } from '../../../src/core/jobs.js';
-import type { ManifestEntryBody } from '../../../src/midnight/record-manifest.js';
-import { kindKeyOf } from '../../../src/midnight/records-held.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { proposalFilingRefusal } from 'vaults-core/core/proposal-filing.js';
+import type { Role, SealedProposal } from 'vaults-core/core/types.js';
+import { NothingWasSent } from 'vaults-core/core/jobs.js';
+import type { ManifestEntryBody } from 'vaults-core/midnight/record-manifest.js';
+import { kindKeyOf } from 'vaults-core/midnight/records-held.js';
 import { FiledNotEntered, type Filed } from './record-entered-here.js';
 import type { RoundOnThePage } from './governed-call-on-device.js';
 import type { DirectoryHere } from './vault-page-doors.js';

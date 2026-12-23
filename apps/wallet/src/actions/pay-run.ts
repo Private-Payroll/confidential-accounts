@@ -3,31 +3,31 @@
  * (`payAnApprovedLeg`); paying again pays only the people the chain does not yet show paid.
  */
 import type { ActIntent } from 'midnight-identity/profile/request';
-
-import { nothingWasSentBy, withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
+import { assets as theAssets } from 'vaults-core/core/assets.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { legChoiceOf, legOf } from 'vaults-core/core/run-legs.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { nothingWasSentBy, withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
 import {
   type LegDoors,
   LegNotPayable,
   type LegPaid,
   LegStopped,
   payAnApprovedLeg
-} from '../../../../packages/web-shared/src/leg-paid-here.js';
-import { legToPayHere, type PaymentsHereDeps } from '../../../../packages/web-shared/src/payments-made-here.js';
-import { payrollRoundsHere } from '../../../../packages/web-shared/src/payroll-rounds-here.js';
-import { notEnoughApprovalsYet } from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
-import { ChargeNotYetSeen, RunNotChargedHere } from '../../../../packages/web-shared/src/run-charged-here.js';
-import { keptRunHere, proposalsListedHere } from '../../../../packages/web-shared/src/run-rebuilt-here.js';
+} from 'vaults-web-shared/leg-paid-here.js';
+import { legToPayHere, type PaymentsHereDeps } from 'vaults-web-shared/payments-made-here.js';
+import { payrollRoundsHere } from 'vaults-web-shared/payroll-rounds-here.js';
+import { notEnoughApprovalsYet } from 'vaults-web-shared/proposal-approved-on-device.js';
+import { ChargeNotYetSeen, RunNotChargedHere } from 'vaults-web-shared/run-charged-here.js';
+import { keptRunHere, proposalsListedHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import {
   PaymentLandedUnrecorded,
   PaymentNotAsBuilt,
   PaymentNotYetSeen,
   PaymentStillInFlight
-} from '../../../../packages/web-shared/src/vault-payment-in-flight.js';
-import { PublicPaymentNotYetSeen } from '../../../../packages/web-shared/src/vault-public-payout.js';
-import { assets as theAssets } from '../../../../src/core/assets.js';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { legChoiceOf, legOf } from '../../../../src/core/run-legs.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
+} from 'vaults-web-shared/vault-payment-in-flight.js';
+import { PublicPaymentNotYetSeen } from 'vaults-web-shared/vault-public-payout.js';
+
 import { walletHoldsTheMergeKey } from '../chain/key-material.js';
 import { type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import { companyRecordsFor, paidAmongFor, pureCircuits } from './company-records-in-the-wallet.js';

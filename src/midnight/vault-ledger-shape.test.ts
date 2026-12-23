@@ -1,10 +1,8 @@
 import { ChargedState, createConstructorContext, StateValue } from '@midnight-ntwrk/compact-runtime';
-import { describe, expect, it, vi } from 'vitest';
-
-import type * as CompiledVault from '../../contracts/managed-vault/contract/index.js';
-import { Contract, ledger } from '../../contracts/managed-vault/contract/index.js';
-import { newestFacts, versionsInForce } from '../../contracts/test/frozen-facts.js';
-import type * as ShapeModule from './vault-ledger-shape.js';
+import { newestFacts, versionsInForce } from 'vaults-contracts/test/frozen-facts';
+import type * as CompiledVault from 'vaults-contracts/vault';
+import { Contract, ledger } from 'vaults-contracts/vault';
+import type * as ShapeModule from 'vaults-core/midnight/vault-ledger-shape.js';
 import {
   assertLedgerShapesAgree,
   assertVaultLedgerIsThisBuilds,
@@ -13,7 +11,8 @@ import {
   type LedgerShape,
   shapeOfDeployedState,
   VaultLedgerShapeMismatch
-} from './vault-ledger-shape.js';
+} from 'vaults-core/midnight/vault-ledger-shape.js';
+import { describe, expect, it, vi } from 'vitest';
 
 /* Three vaults of older builds, read off the chain through this build's reader; each state here is built from
    the fields this build's own constructor makes, so a control that fails has noticed the contract change. */
@@ -238,7 +237,7 @@ describe('the compiled shape is worked out once, and a failure is not kept', () 
       return { ...real, Contract: wrap(real.Contract) };
     });
     try {
-      await body(await import('./vault-ledger-shape.js'));
+      await body(await import('vaults-core/midnight/vault-ledger-shape.js'));
     } finally {
       vi.doUnmock(THE_CONTRACT);
       vi.resetModules();

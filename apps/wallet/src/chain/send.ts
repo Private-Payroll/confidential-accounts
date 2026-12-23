@@ -5,8 +5,8 @@ import type { SignSegment } from '@midnightntwrk/wallet-sdk-facade';
 import type { PayeeAddress } from 'midnight-identity';
 import { payeeAddress } from 'midnight-identity';
 import type { NetworkName } from 'midnight-identity/network';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
 import { describeFailure } from '../lib/failure-text.js';
 import { STARS_PER_NIGHT } from './amount.js';
 import type { ChainAnswer, PendingOutcome } from './pending.js';

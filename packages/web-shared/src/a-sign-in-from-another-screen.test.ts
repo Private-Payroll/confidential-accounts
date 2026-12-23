@@ -5,15 +5,15 @@ import type { Identity } from 'midnight-identity';
 import { READY_PING } from 'midnight-identity/profile/channel';
 import { parseAsk } from 'midnight-identity/profile/request';
 import type { KeyringRequest } from 'midnight-identity/profile/request';
-import { unseal } from '../../../src/core/crypto.js';
-import { keyringAsk, KEYRING_PURPOSE } from '../../../src/core/wallet-unlock.js';
+import { unseal } from 'vaults-core/core/crypto.js';
+import { keyringAsk, KEYRING_PURPOSE } from 'vaults-core/core/wallet-unlock.js';
 import * as keyring from './keyring.js';
 import * as creation from './company-creation.js';
 import {
   foundedAsTheWalletAnswers,
   keyringAsTheWalletAnswers,
   savedKeysSealKey
-} from '../../../src/testing/a-wallet-founds-a-company.js';
+} from 'vaults-wallet/testing/a-wallet-founds-a-company';
 import type { Openable } from './wallet-sign-in.js';
 
 /**

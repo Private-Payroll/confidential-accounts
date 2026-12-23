@@ -1,11 +1,10 @@
 /** Test builders for a run drawn and a leg of it raised as a signer's device makes them, for tests of what a payslip says. */
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
-
-import type { AssetRegistry } from '../core/assets.js';
-import { type Hex, randomBytes, type Sealed, toHex } from '../core/crypto.js';
-import { openStateRecord } from '../core/founding-state.js';
-import { newProposalId } from '../core/proposal-filing.js';
-import { amountOnTheRun, assembledRun, peopleOnTheRun } from '../core/run-drawing.js';
+import type { AssetRegistry } from 'vaults-core/core/assets.js';
+import { type Hex, randomBytes, type Sealed, toHex } from 'vaults-core/core/crypto.js';
+import { openStateRecord } from 'vaults-core/core/founding-state.js';
+import { newProposalId } from 'vaults-core/core/proposal-filing.js';
+import { amountOnTheRun, assembledRun, peopleOnTheRun } from 'vaults-core/core/run-drawing.js';
 import {
   assetOfLeg,
   factsOfThePaid,
@@ -16,14 +15,15 @@ import {
   payRecordsOf,
   runIdForLeg,
   sealedRunOf
-} from '../core/run-legs.js';
-import { receiptsOf } from '../core/run-raising.js';
-import type { PayrollRun, RosterEmployee } from '../core/types.js';
+} from 'vaults-core/core/run-legs.js';
+import { receiptsOf } from 'vaults-core/core/run-raising.js';
+import type { PayrollRun, RosterEmployee } from 'vaults-core/core/types.js';
+import type { Payee } from 'vaults-core/midnight/payee-address.js';
+import { buildRun, type PayoutTree } from 'vaults-core/midnight/payout-tree.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+
 import type { CompanyWritesAt } from '../db/company-at.js';
 import { versionOf } from '../db/postgres-store.js';
-import type { Payee } from '../midnight/payee-address.js';
-import { buildRun, type PayoutTree } from '../midnight/payout-tree.js';
-import { vaultDetails } from './vault-details.js';
 
 /** A company as a signer's device holds it to draw and raise: its key, its label, its account now, and its paying state. */
 export interface CompanyHere {

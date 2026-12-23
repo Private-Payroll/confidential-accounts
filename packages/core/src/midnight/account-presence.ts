@@ -1,0 +1,41 @@
+/** Whether an indexer holds the company's account, read with the newest block it names. */
+import { askIndexer, READ_BOUND_MS } from './indexer-asked.js';
+
+const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
+
+/** What one read of the indexer says of an address: held or not, and the newest block's height and time (ms) as it names them. */
+export interface AccountPresence {
+  readonly held: boolean;
+  readonly blockHeight: number;
+  readonly blockTime: number;
+}
+
+/**
+ * Whether the indexer holds a contract at an address, with the chain's own time: `held: false` is only a clean answer
+ * with a block and a null contract; a refusal, an error, a missing block or another shape throws.
+ */
+export async function accountPresenceAt(
+  indexerUri: string,
+  account: string,
+  signal: AbortSignal = AbortSignal.timeout(READ_BOUND_MS),
+  fetcher?: typeof fetch
+): Promise<AccountPresence> {
+  const data = await askIndexer<{
+    block?: { height?: unknown; timestamp?: unknown } | null;
+    contractAction?: unknown;
+  }>(
+    indexerUri,
+    'query ($a: HexEncoded!) { block { height timestamp } contractAction(address: $a) { __typename } }',
+    { a: account },
+    signal,
+    fetcher
+  );
+  const block = data?.block;
+  const height = block?.height;
+  const time = block?.timestamp;
+  if (!isSafeInteger(height) || !isSafeInteger(time) || time <= 0)
+    throw new Error('the indexer named no newest block.');
+  if (data === null || data === undefined || !('contractAction' in data))
+    throw new Error('the indexer did not answer for the address.');
+  return { held: data.contractAction !== null, blockHeight: height, blockTime: time };
+}

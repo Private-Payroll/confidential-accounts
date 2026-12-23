@@ -3,11 +3,11 @@ import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { readCompanyLabel } from 'midnight-identity/profile/company-label';
+import * as vaultModule from 'vaults-contracts/vault';
+import { compiledVaultLedgerShape } from 'vaults-core/midnight/vault-ledger-shape.js';
 
-import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
-import { compiledVaultLedgerShape } from '../../../src/midnight/vault-ledger-shape.js';
-import { aWorkerOnThePageThread } from '../../../src/testing/a-worker-answering-on-the-page-thread.js';
-import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { aWorkerOnThePageThread } from './testing/a-worker-answering-on-the-page-thread.js';
+import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import type { VaultChainSource } from './vault-on-chain-here.js';
 import { vaultBuilderOver, type VaultOnChainOnTheWire } from './vault-worker-client.js';
 

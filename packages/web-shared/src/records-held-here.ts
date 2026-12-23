@@ -2,7 +2,8 @@
  * The company's records as the anchor on chain holds them, read on this device: every header checked from the last head
  * this device checked to the chain's, and the leaves a read asks proven against that root, never the service's word.
  */
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { isManifestEntry } from 'vaults-core/core/filings-checked.js';
 import {
   boundaryKeyOfEntry,
   type DirectoryAsAnchored,
@@ -12,7 +13,7 @@ import {
   type ManifestEntry,
   type ManifestEntryBody,
   recordKeyOf
-} from '../../../src/midnight/record-manifest.js';
+} from 'vaults-core/midnight/record-manifest.js';
 import {
   checkedAfter,
   type CheckedHead,
@@ -27,7 +28,7 @@ import {
   type TreeHeader,
   treeHeaderReadable,
   type TreeLeaf
-} from '../../../src/midnight/record-tree.js';
+} from 'vaults-core/midnight/record-tree.js';
 import {
   DIRECTORY,
   type DirectoryVersionHeld,
@@ -37,9 +38,9 @@ import {
   type RecordsAsked,
   recordsProvenFor,
   versionsOf
-} from '../../../src/midnight/records-held.js';
-import { filingRefusalOf } from '../../../src/midnight/seat-directory.js';
-import { isManifestEntry } from '../../../src/server/filings-checked.js';
+} from 'vaults-core/midnight/records-held.js';
+import { filingRefusalOf } from 'vaults-core/midnight/seat-directory.js';
+
 import { raiseHeadsOf, retiredBoundariesIn } from './boundary-at-the-raise.js';
 import type { AnchorsOnChain } from './governed-call-builder.js';
 import { checkedForwardHere, seatOfAsAnchored } from './held-checked-forward.js';

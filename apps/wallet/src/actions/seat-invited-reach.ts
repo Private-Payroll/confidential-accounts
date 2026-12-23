@@ -1,7 +1,8 @@
 /** What the invited seat's action reaches beyond the wallet, and the words it refuses in. */
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import type { Sealed } from '../../../../src/core/crypto.js';
-import type { LeafScheme } from '../../../../src/core/signer-leaf.js';
+import type { Sealed } from 'vaults-core/core/crypto.js';
+import type { LeafScheme } from 'vaults-core/core/signer-leaf.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+
 import type { AccountBuilding } from '../chain/account-builder-client.js';
 import type { CompanyChain } from './company-reach.js';
 import { StepRefused, type Words } from './definition.js';

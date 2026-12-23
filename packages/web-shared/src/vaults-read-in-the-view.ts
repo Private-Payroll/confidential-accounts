@@ -3,8 +3,8 @@
  * `chainReadLayer` says; a read that must see the chain as it is now reads it with `readHere`.
  */
 import type { AccountAddress } from 'midnight-identity/profile/company-label';
+import type { Hex } from 'vaults-core/core/crypto.js';
 
-import type { Hex } from '../../../src/core/crypto.js';
 import type { CompanyView } from './company-view.js';
 import { JoinedAsks } from './company-view-batch.js';
 import type { VaultBuilderClient, VaultOnChainOnTheWire } from './vault-worker-client.js';

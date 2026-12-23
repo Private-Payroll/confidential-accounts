@@ -1,21 +1,21 @@
 /** A change to the company raised, approved and carried out from this device: who is seated, the approvals needed,
  * a vault's approvals, a spending policy or its bar; a proposal already written down is found first, never raised twice. */
 import type { AccountGovernance } from 'midnight-identity/profile/records-key';
-
-import { assetIdBytes, NO_ASSET } from '../../../src/core/assets.js';
-import { type KeysHeld, sealingWith } from '../../../src/core/company-key.js';
-import { commit, type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { DEVICE_RAISE_VERSION } from '../../../src/core/device-raise.js';
+import { assetIdBytes, NO_ASSET } from 'vaults-core/core/assets.js';
+import { type KeysHeld, sealingWith } from 'vaults-core/core/company-key.js';
+import { commit, type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { DEVICE_RAISE_VERSION } from 'vaults-core/core/device-raise.js';
 import {
   type GovernancePayloadBody,
   proposalFilingRefusal,
   raiseByOf,
   sealGovernanceProposal,
   signProposalFiling
-} from '../../../src/core/proposal-filing.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import type { ApproverRoster, BandInForce, SeatRights } from '../../../src/core/vault-approvers.js';
-import { type ManifestEntryBody, proposalEntry } from '../../../src/midnight/record-manifest.js';
+} from 'vaults-core/core/proposal-filing.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import type { ApproverRoster, BandInForce, SeatRights } from 'vaults-core/core/vault-approvers.js';
+import { type ManifestEntryBody, proposalEntry } from 'vaults-core/midnight/record-manifest.js';
+
 import { approvedByThisSeatHere, carriedOutHere } from './company-change-carried-here.js';
 import { changeCheckedHere, riseWaitsForTheDirectory } from './company-change-refused-here.js';
 import { sameGovernance } from './governance-compared.js';

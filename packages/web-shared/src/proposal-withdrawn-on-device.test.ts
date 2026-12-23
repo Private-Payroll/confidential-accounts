@@ -1,9 +1,9 @@
 /* Withdrawing a proposal from a device: sent only while the chain holds it, and its record closed only from the chain. */
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import type { DirectorySeat } from '../../../src/midnight/seat-directory.js';
 import {
   aDevice,
   AT_THE_DEADLINE,

@@ -1,7 +1,7 @@
 /** What is kept of a company this person is creating on a chain until its creation is finished, and its reads and writes. */
+import { FOUNDING_REQUEST_KEPT } from 'vaults-core/core/founding-request.js';
 import { z } from 'zod';
 
-import { FOUNDING_REQUEST_KEPT } from '../../../src/core/founding-request.js';
 import type { Keyring } from './keyring-blob.js';
 import { accountAddress, companyLabel, taggedKey } from './keyring-entry-readers.js';
 

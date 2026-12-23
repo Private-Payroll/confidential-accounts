@@ -22,8 +22,8 @@ vi.mock('./seal-key.js', async (original) => {
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { keyringKeyFor } from 'midnight-identity/profile/unlock';
 import { keyringSealKeyFor } from './seal-key.js';
-import { toHex } from '../../../../src/core/crypto.js';
-import { sealKeyring } from '../../../../packages/web-shared/src/keyring-blob.js';
+import { toHex } from 'vaults-core/core/crypto.js';
+import { sealKeyring } from 'vaults-web-shared/keyring-blob.js';
 import { openHeldKeyring, type KeyringMarks } from './held-keyring.js';
 
 /*

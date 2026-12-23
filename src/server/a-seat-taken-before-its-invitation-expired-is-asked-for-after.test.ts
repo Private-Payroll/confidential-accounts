@@ -2,13 +2,13 @@
  * A seat the chain holds is asked for after its invitation expires, and a wallet learns which of its seats the directory already names.
  * Both are invitation routes gated by the proof the link gives, over real HTTP beside the directory and the record routes.
  */
+import { acceptanceProofOf, signWithdrawal, tokenOfLink } from 'vaults-core/core/invitation.js';
+import { sealToInbox } from 'vaults-core/core/sealed-records.js';
+import { bodyString } from 'vaults-core/testing/answer-body.js';
 import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { acceptanceProofOf, signWithdrawal, tokenOfLink } from '../core/invitation.js';
-import { sealToInbox } from '../core/sealed-records.js';
-import { bodyString } from '../testing/answer-body.js';
-import { writesOver } from '../testing/writes-over-a-send.js';
 import {
   ACME,
   ACME_INBOX,

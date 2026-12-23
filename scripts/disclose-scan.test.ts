@@ -6,9 +6,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { contractSources } from 'vaults-contracts/contract-sources';
 import { describe, expect, it } from 'vitest';
 
-import { contractSources } from './contract-sources.mjs';
 import { blankNonCode, scanSource, scanSourceFile } from './disclose-scan.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));

@@ -8,21 +8,18 @@ import {
   assets as theAssets,
   type LedgerForm,
   symbolOf
-} from '../../../src/core/assets.js';
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { HEX64 } from '../../../src/core/crypto.js';
+} from 'vaults-core/core/assets.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { HEX64 } from 'vaults-core/core/crypto.js';
 import {
   DEVICE_RAISE_VERSION,
   type PaymentChecked,
   paymentsCheckedDigest,
   WRITTEN_DOWN_IS_NOT_WHAT_IS_CHECKED
-} from '../../../src/core/device-raise.js';
-import { paysCommitmentOf } from '../../../src/core/proposal-filing.js';
-import {
-  type PaymentAsked,
-  refuseWhatTheVaultCannotPay,
-  type VaultHoldings
-} from '../../../src/core/vault-holdings.js';
+} from 'vaults-core/core/device-raise.js';
+import { paysCommitmentOf } from 'vaults-core/core/proposal-filing.js';
+import { type PaymentAsked, refuseWhatTheVaultCannotPay, type VaultHoldings } from 'vaults-core/core/vault-holdings.js';
+
 import type { RaiseRunOrder } from './governed-call-builder.js';
 import {
   builtOnTheChainNow,

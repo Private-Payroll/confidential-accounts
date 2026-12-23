@@ -1,10 +1,10 @@
 /** A vault paying, splitting a note, paying in public money and retiring, with its account in the same call: every
  * refusal. */
 
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { noFurtherNote } from 'vaults-core/midnight/vault-step-notes.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
 import { pureCircuits as P } from '../managed/contract/index.js';
 import vaultInfo from '../managed-vault/compiler/contract-info.json';
 import { pureCircuits as V } from '../managed-vault/contract/index.js';

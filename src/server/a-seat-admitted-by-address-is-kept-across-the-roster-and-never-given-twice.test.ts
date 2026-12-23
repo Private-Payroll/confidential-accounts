@@ -2,6 +2,11 @@
  * A seat taken by address and admitted: a wallet the roster records as seated gets no second seat, a fold and a follow
  * keep each seat's coin key, and a lost entry is entered again.
  */
+import { type Hex } from 'vaults-core/core/crypto.js';
+import { sealRoster } from 'vaults-core/core/roster-record.js';
+import { vaultKeyIndexOf } from 'vaults-core/core/vault-keys.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { InvitationNotBound } from 'vaults-web-shared/company-change-on-device.js';
 import { FiledNotEntered } from 'vaults-web-shared/record-entered-here.js';
 import {
@@ -15,14 +20,9 @@ import {
   approveSeatInvitationOnDevice,
   raiseSeatInvitationOnDevice
 } from 'vaults-web-shared/seat-invited-on-device.js';
+import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { type Hex } from '../core/crypto.js';
-import { sealRoster } from '../core/roster-record.js';
-import { vaultKeyIndexOf } from '../core/vault-keys.js';
-import { companyRecordEntry } from '../midnight/record-manifest.js';
-import { signCompanyFiling, toCompanyWire } from '../midnight/sealed-record-wire.js';
-import { viewOver } from '../testing/writes-over-a-send.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,

@@ -4,8 +4,8 @@
  */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { StepAt } from 'midnight-identity/profile/channel';
-import { invitationIdOf, invitationLink, newInvitationToken } from '../../../src/core/invitation.js';
-import type { Hex } from '../../../src/core/crypto.js';
+import { invitationIdOf, invitationLink, newInvitationToken } from 'vaults-core/core/invitation.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import { actOnACompanyInTheWallet } from './keyring.js';
 import { walletInThisPage } from './wallet-frame.js';
 import type { Openable } from './wallet-sign-in.js';

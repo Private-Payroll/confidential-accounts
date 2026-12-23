@@ -1,8 +1,8 @@
 /** The service's store on PostgreSQL: each operation run in the company, person or shared scope it belongs to. */
 import type { Sql } from 'postgres';
+import type { SealedRun, User } from 'vaults-core/core/types.js';
+import type { SuperAdminAsks } from 'vaults-core/midnight/super-admin-request.js';
 
-import type { SealedRun, User } from '../core/types.js';
-import type { SuperAdminAsks } from '../midnight/super-admin-request.js';
 import { CompanyReadsAt, CompanyWritesAt, ReaderReadsAt } from './company-at.js';
 import { CompanyStore, type CompanyStoreOptions } from './company-store.js';
 import { type CompanyOps, opsIn } from './company-store/operations.js';

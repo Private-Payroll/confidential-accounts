@@ -6,8 +6,8 @@ import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { READY_PING } from 'midnight-identity/profile/channel';
 import { parseAsk } from 'midnight-identity/profile/request';
 import type { KeyringRequest } from 'midnight-identity/profile/request';
-import { seal, unseal } from '../../../src/core/crypto.js';
-import { keyringAsk, KEYRING_PURPOSE } from '../../../src/core/wallet-unlock.js';
+import { seal, unseal } from 'vaults-core/core/crypto.js';
+import { keyringAsk, KEYRING_PURPOSE } from 'vaults-core/core/wallet-unlock.js';
 import { sealKeyring, withNewSeat } from './keyring-blob.js';
 import * as keyring from './keyring.js';
 import * as creation from './company-creation.js';
@@ -15,7 +15,7 @@ import {
   foundedAsTheWalletAnswers,
   keyringAsTheWalletAnswers,
   savedKeysSealKey
-} from '../../../src/testing/a-wallet-founds-a-company.js';
+} from 'vaults-wallet/testing/a-wallet-founds-a-company';
 import type { Openable } from './wallet-sign-in.js';
 
 /*

@@ -1,10 +1,10 @@
 import type express from 'express';
+import { WRITE_OVERDUE_AFTER_MS } from 'vaults-core/core/chain-write-bound.js';
+import { acceptsTheInvitation } from 'vaults-core/core/invitation.js';
+import { NothingWasSent } from 'vaults-core/core/jobs.js';
+import { chainHoldsIt, notSentBecauseItIs, standingOf } from 'vaults-core/core/proposal-standing.js';
 import { z } from 'zod';
 
-import { WRITE_OVERDUE_AFTER_MS } from '../core/chain-write-bound.js';
-import { acceptsTheInvitation } from '../core/invitation.js';
-import { NothingWasSent } from '../core/jobs.js';
-import { chainHoldsIt, notSentBecauseItIs, standingOf } from '../core/proposal-standing.js';
 import type { CompanyWriteScopeOf, PersonScopeOf } from '../db/scopes.js';
 import {
   answerASend,

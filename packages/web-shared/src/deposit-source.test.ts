@@ -3,16 +3,16 @@
  * the signer's own wallet, and a second source that exists only here both plug into it, the service and worker stood in.
  */
 import { seatBarOf } from 'midnight-identity/profile/records-key';
+import { type Asset, StaticAssetRegistry } from 'vaults-core/core/assets.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
+import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { accountAddressFrom, companyLabelFrom, vaultAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Asset, StaticAssetRegistry } from '../../../src/core/assets.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { MemorySealedPoolStore } from '../../../src/midnight/vault-pool.js';
-import { aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
-import { accountAddressFrom, companyLabelFrom, vaultAddressFrom } from '../../../src/testing/branded-ids.js';
 import {
   type DepositAsk,
   depositFromSource,

@@ -1,24 +1,16 @@
 /** A proposal raised or approved, built and proved on the signer's own device in the proving worker: each call is
  * handed a record composed for it alone, checked unchanged after it, and wiped. */
-import {
-  canonicalContractAddress,
-  type CompactTypeBytes,
-  type CompactTypeMerkleTreeDigest,
-  type ContractState,
-  encodeContractAddress,
-  type StateBoundedMerkleTree
-} from '@midnight-ntwrk/compact-runtime';
+import { canonicalContractAddress, encodeContractAddress } from '@midnight-ntwrk/compact-runtime';
 import type { Contract as CompiledCircuits } from '@midnightntwrk/compact-js';
-import type * as Ledger from '@midnightntwrk/ledger-v9';
-
-import type {
-  Contract as AccountContract,
-  ledger as accountLedgerOf,
-  pureCircuits
-} from '../../../contracts/managed/contract/index.js';
-import type { AccountPrivateState, PolicyOpening } from '../../../contracts/src/witnesses.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { CIRCUITS_THAT_READ_NO_WITNESS } from '../../../src/midnight/governed-call.js';
+import type { ZKConfigProvider } from '@midnightntwrk/midnight-js-types';
+import type { Contract as AccountContract } from 'vaults-contracts/account';
+import type { AccountPrivateState } from 'vaults-contracts/witnesses';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { bytesOf, toHex } from 'vaults-core/core/crypto.js';
+import { anchorHeadIn, AnchorNotBuilt, anchorPure } from 'vaults-core/midnight/account-anchors-read.js';
+import type { AccountFunctions } from 'vaults-core/midnight/account-functions.js';
+import { type ContractCalls, SPENDS_NO_COIN } from 'vaults-core/midnight/contract-calls.js';
+import { CIRCUITS_THAT_READ_NO_WITNESS } from 'vaults-core/midnight/governed-call.js';
 import {
   cellsOf,
   maybeCellsOf,
@@ -26,21 +18,17 @@ import {
   sealedPayKeyFrom,
   SEALING_KEY_BYTES,
   sealingKeyFrom
-} from '../../../src/midnight/on-chain-seal.js';
-import { newestPayKeyEpochIn } from '../../../src/midnight/pay-key-commitment.js';
-import type { DetailsOfKind } from '../../../src/midnight/payout-tree.js';
-import { policyOpeningFromWire } from '../../../src/midnight/spending-policy-record.js';
-import { ACCOUNT_CIRCUITS_A_DEVICE_GOVERNS } from '../../../src/midnight/vault-contract.js';
-import type { AccountStartPure, VaultStartPure } from '../../../src/midnight/vault-start.js';
-import { AnchorNotBuilt, anchorPure } from './account-anchors-read.js';
-import { anchorHeadIn } from './account-anchors-read.js';
+} from 'vaults-core/midnight/on-chain-seal.js';
+import { newestPayKeyEpochIn } from 'vaults-core/midnight/pay-key-commitment.js';
+import type { DetailsOfKind } from 'vaults-core/midnight/payout-tree.js';
+import { policyOpeningFromWire } from 'vaults-core/midnight/spending-policy-record.js';
+import { ACCOUNT_CIRCUITS_A_DEVICE_GOVERNS } from 'vaults-core/midnight/vault-contract.js';
+import type { AccountStartPure, VaultStartPure } from 'vaults-core/midnight/vault-start.js';
+
 import { ABSENT_FROM_A_SIGNERS_CALL, payKeysAtFounding, recordAnswering, signersRecord } from './account-record.js';
-import { type ContractCalls, SPENDS_NO_COIN } from './contract-call-built.js';
 import {
-  bytesOf,
   digitsOf,
   governancePayloadOf,
-  hexOf,
   invitationThresholdOf,
   refuseAnAssetBlindingNotOfThePayKey
 } from './governance-payload.js';
@@ -61,32 +49,6 @@ import { refuseARunWindowPastTheCap } from './run-window-refused.js';
 import { throwawayKeys } from './vault-builder.js';
 import type { Provable } from './vault-proof-workers.js';
 import { refuseWhatThisDeviceDidNotMake } from './what-this-device-made.js';
-export {
-  type AccountDeployed,
-  accountDeployedIn,
-  anchorHeadsAfter,
-  type AnchorLanded,
-  AnchorNotBuilt,
-  anchorsLandedIn,
-  type AnchorsOnChain,
-  batchHoldersIn,
-  type HeadStepAsked,
-  lastRecoveryIn,
-  seatsNamedBy,
-  signerRootOf,
-  signersMakeTheirRoot
-} from './account-anchors-read.js';
-export {
-  type CallOnTheAccount,
-  callsOnTheAccountIn,
-  PROPOSAL_CLOSING_CIRCUITS,
-  type RoundOnChain,
-  runsOutrunIn,
-  vouchedRunIdentityOf,
-  type VouchedRunOnTheWire,
-  type VouchingRun,
-  vouchingRunsIn
-} from './account-calls-read.js';
 export {
   argumentsFor,
   identityOfAChange,
@@ -116,6 +78,32 @@ export {
   type RoundChangeOnTheWire,
   type RunOnTheWire
 } from './governed-call-wire.js';
+export {
+  type AccountDeployed,
+  accountDeployedIn,
+  anchorHeadsAfter,
+  type AnchorLanded,
+  AnchorNotBuilt,
+  anchorsLandedIn,
+  type AnchorsOnChain,
+  batchHoldersIn,
+  type HeadStepAsked,
+  lastRecoveryIn,
+  seatsNamedBy,
+  signerRootOf,
+  signersMakeTheirRoot
+} from 'vaults-core/midnight/account-anchors-read.js';
+export {
+  type CallOnTheAccount,
+  callsOnTheAccountIn,
+  PROPOSAL_CLOSING_CIRCUITS,
+  type RoundOnChain,
+  runsOutrunIn,
+  vouchedRunIdentityOf,
+  type VouchedRunOnTheWire,
+  type VouchingRun,
+  vouchingRunsIn
+} from 'vaults-core/midnight/account-calls-read.js';
 
 export { governancePayloadOf };
 
@@ -123,9 +111,7 @@ export type { SignerMaterial } from './private-state.js';
 
 export const ZERO_32 = new Uint8Array(32);
 
-export interface GovernedCallDeps {
-  readonly ledger: typeof Ledger;
-  readonly runtimeState: Pick<typeof ContractState, 'deserialize'>;
+export interface GovernedCallDeps extends AccountFunctions {
   /** The one call builder, the one that takes the record as a value: no entry point that reads or writes a store. */
   readonly contracts: Pick<ContractCalls, 'buildCall'>;
   /** The network the ask names, whose settings every call is built with. */
@@ -133,117 +119,14 @@ export interface GovernedCallDeps {
   /** The company account's compiled contract, with the account's own witnesses. */
   readonly accountCompiled: unknown;
   /** Hands out the account circuits' verifying keys. */
-  readonly accountZkConfig: unknown;
+  readonly accountZkConfig: ZKConfigProvider<string>;
   /** Proves an unproven transaction for the circuit it names. */
   readonly prove: (unproven: Provable, circuit?: string) => Promise<{ serialize(): Uint8Array }>;
-  /** The company account's own pure circuits, which make a proposal's identity from its parts. */
-  readonly accountPure: {
-    runPayload(root: Uint8Array, payees: bigint, opensAt: bigint, closesAt: bigint, required: bigint): Uint8Array;
-    proposalIdOf(payload: Uint8Array, vault: Uint8Array, salt: Uint8Array): Uint8Array;
-    /** A run's salt, `retrySaltOf(leg, fresh)`: asked for where a payroll run is raised, approved or charged. */
-    retrySaltOf?(legRoot: Uint8Array, fresh: Uint8Array): Uint8Array;
-    signerInvitePayload(address: Uint8Array, scope: Uint8Array, threshold: bigint): Uint8Array;
-    /** Present where a signer's removal is built; asked for only then. */
-    removeAndSetThresholdPayload?(leaf: Uint8Array, threshold: bigint, retirement: Uint8Array): Uint8Array;
-    setThresholdPayload(threshold: bigint): Uint8Array;
-    /** Present where a vault's own approvals needed are changed; asked for only then. */
-    setVaultThresholdPayload?(vault: Uint8Array, threshold: bigint): Uint8Array;
-    /** Present where a vault's adoption is built; asked for only then. */
-    adoptVaultPayload?(vault: Uint8Array): Uint8Array;
-    /** Present where a vault's retire is built; asked for only then. */
-    vaultChangePayload?: (typeof pureCircuits)['vaultChangePayload'];
-    /** Present where the pay-record key's round is built; asked for only then. */
-    payKeyPayload?(commitment: Uint8Array): Uint8Array;
-    /** The commitment to a pay-record key; asked for only when a payroll run is approved. */
-    payKeyCommitmentOf?(key: Uint8Array): Uint8Array;
-    /** Where the account marks a vault that pays only runs cleared against its spending policy. */
-    policyOnKeyOf?(vault: Uint8Array): Uint8Array;
-    /** Present where a spending policy or the approvals a policy change needs are set; asked for only then. */
-    setPolicyPayload?(vault: Uint8Array, assetKey: Uint8Array, commitment: Uint8Array): Uint8Array;
-    setPolicyBarPayload?(bar: bigint): Uint8Array;
-    assetKeyOf?(asset: Uint8Array, blinding: Uint8Array): Uint8Array;
-    assetBlindingOf?: (typeof pureCircuits)['assetBlindingOf'];
-    policyCommitmentOf?(policy: PolicyOpening): Uint8Array;
-    /** Where the chain keeps a vault's policy for one currency, and the approvals a policy change needs. */
-    policyKeyOf?(vault: Uint8Array, assetKey: Uint8Array): Uint8Array;
-    policyBarKey?(): Uint8Array;
-    /** Where the account records the retirement of a seat it removed; asked for only where a directory is believed. */
-    retiredSeatKeyOf?(leaf: Uint8Array): Uint8Array;
-    /** The approvals a run of a total needs under a policy's bands: the first band its total fits. */
-    bandApprovals?(bands: PolicyOpening['terms']['bands'], total: bigint): bigint;
-    /** Whether a total fits a band of a policy's bands; one above every band is never charged. */
-    fitsABand: (typeof pureCircuits)['fitsABand'];
-    noVault(): Uint8Array;
-    /** Where the account keeps its record anchor, and the head after one batch; asked for only where records are anchored. */
-    anchorKey?(): Uint8Array;
-    anchorHeadOf?(previous: Uint8Array, batch: Uint8Array): Uint8Array;
-    /** What one anchor call folds into the head: the batch, who held the account as it was judged, and the anchoring seat's tag. */
-    anchorHeldOf?(batch: Uint8Array, approvals: bigint, signerRoot: { field: bigint }, tag: Uint8Array): Uint8Array;
-    /** What one recovery folds into the head: as `anchorHeldOf`, and the head it resumes from. */
-    anchorRecoveredOf?(
-      batch: Uint8Array,
-      approvals: bigint,
-      signerRoot: { field: bigint },
-      tag: Uint8Array,
-      resumesFrom: Uint8Array
-    ): Uint8Array;
-    /** The tag a seat anchors under in an account, and the key the account keeps the last one under. */
-    anchorTagOf?(account: Uint8Array, pk: Uint8Array, blinding: Uint8Array): Uint8Array;
-    anchorSeatKey?(): Uint8Array;
-    /**
-     * What a quorum approves to recover the record anchor from a head its devices checked to `batch`, before a latest
-     * time, while the head the latest recovery carried out wrote is `lastRecovery`.
-     */
-    recoverAnchorPayload?(
-      resumesFrom: Uint8Array,
-      latest: bigint,
-      lastRecovery: Uint8Array,
-      batch: Uint8Array
-    ): Uint8Array;
-    /** Where the account keeps the head the latest recovery carried out wrote. */
-    lastRecoveryKey?(): Uint8Array;
-    /** A seat's public key on the account, from its secret, and the leaf its key, blinding and scope make. */
-    signerPublicKey?(sk: Uint8Array): Uint8Array;
-    signerLeaf?(pk: Uint8Array, blinding: Uint8Array, scope: Uint8Array): Uint8Array;
-    /** The leaf a removed signer's slot holds, and the slot a signer's path leads to. */
-    vacantSlot?(): Uint8Array;
-    slotOf?(path: unknown): bigint;
-    /** The entry the account records among its `movements` once the payment of one leaf has landed. */
-    paidMovementOf?(leaf: Uint8Array): Uint8Array;
-    /** One seat's approval marker for one proposal in one account, as the account writes it into `approvals`. */
-    approvalNullifierOf?(sk: Uint8Array, account: Uint8Array, proposal: Uint8Array): Uint8Array;
-    /**
-     * One seat's withdraw secret for one proposal in one account, and the key made from it that a proposal's hold
-     * carries from its raise: the account lets only the seat whose secret makes that key withdraw a change to the company.
-     */
-    withdrawSecretOf?(sk: Uint8Array, account: Uint8Array, proposal: Uint8Array): Uint8Array;
-    withdrawKeyOf?(secret: Uint8Array): Uint8Array;
-    /** The approvals a run needs before a vault pays or charges it, by the account's own count; never recomputed here. */
-    runApprovalsNeeded?(
-      neededWhenRaised: bigint,
-      vaultBar: bigint,
-      removalsNow: bigint,
-      removalsWhenRaised: bigint
-    ): bigint;
-  };
-  /**
-   * `@midnight-ntwrk/compact-runtime`'s signer-tree pieces: a blank tree, a leaf's encoding and a root's reading.
-   * Asked for only where who held the account is named in, or read off, a batch's header.
-   */
-  readonly accountTree?: {
-    readonly StateBoundedMerkleTree: typeof StateBoundedMerkleTree;
-    readonly CompactTypeBytes: typeof CompactTypeBytes;
-    readonly CompactTypeMerkleTreeDigest: typeof CompactTypeMerkleTreeDigest;
-  };
-  /** Reads the account's ledger out of its contract state's data; what an approval is checked against on the chain. */
-  readonly accountLedger?: typeof accountLedgerOf;
   /** The vault's two details circuits, which a payee's leaf is made with when a run is rebuilt here. */
   readonly vaultDetails?: DetailsOfKind;
   /** The vault's and the account's pure circuits, which a vault's first secret run is made again with. */
   readonly startPure?: { readonly vault: VaultStartPure; readonly account: AccountStartPure };
   readonly random?: (n: number) => Uint8Array;
-  /** This device's clock, in milliseconds; a raise past its `raiseBy` by it is refused before it is built. */
-  readonly now?: () => number;
 }
 
 /**
@@ -566,8 +449,8 @@ export function seatOpeningsIn(
       const pk = bytesOf('public key', String(o.publicKey).toLowerCase());
       const blinding = bytesOf('blinding', String(o.blinding).toLowerCase());
       return {
-        leaf: hexOf(leafOf(pk, blinding, bytesOf('scope', String(o.scope).toLowerCase()))),
-        tag: hexOf(P.anchorTagOf(a, pk, blinding))
+        leaf: toHex(leafOf(pk, blinding, bytesOf('scope', String(o.scope).toLowerCase()))),
+        tag: toHex(P.anchorTagOf(a, pk, blinding))
       };
     } catch {
       return { leaf: null, tag: null };
@@ -581,9 +464,9 @@ export function seatOpeningsIn(
   return {
     openings,
     own: {
-      publicKey: hexOf(pk),
-      leaf: hexOf(leafOf(pk, blinding, bytesOf('scope', String(input.own.scope).toLowerCase()))),
-      tag: hexOf(P.anchorTagOf(a, pk, blinding))
+      publicKey: toHex(pk),
+      leaf: toHex(leafOf(pk, blinding, bytesOf('scope', String(input.own.scope).toLowerCase()))),
+      tag: toHex(P.anchorTagOf(a, pk, blinding))
     }
   };
 }
@@ -595,7 +478,7 @@ export function anchorTagIn(
   material: Pick<SignerMaterial, 'signingSecret' | 'blinding'>
 ): string {
   const P = anchorPure(deps);
-  return hexOf(
+  return toHex(
     P.anchorTagOf(
       encodeContractAddress(canonicalContractAddress(account)),
       P.signerPublicKey(bytesOf('signing secret', String(material.signingSecret).toLowerCase())),

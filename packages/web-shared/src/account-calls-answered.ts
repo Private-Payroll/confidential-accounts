@@ -2,8 +2,9 @@
  * **A CALL TO THE COMPANY ACCOUNT, BUILT AND PROVED IN THE VAULT WORKER**: a governed call, a run cleared, a seat
  * an invitation took, and an anchor of the company's records, each built on the account's state at one block.
  */
+import { fromBase64, toBase64 } from 'vaults-core/core/base64-bytes.js';
+
 import { buildAnchorCall, buildRecoverAnchorCall } from './anchor-call-builder.js';
-import { fromBase64, toBase64 } from './base64-bytes.js';
 import { buildExpiredClose } from './expired-proposal-closed.js';
 import {
   buildGovernedCall,

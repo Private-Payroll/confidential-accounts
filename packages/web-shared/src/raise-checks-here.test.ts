@@ -1,19 +1,16 @@
+import { pureCircuits } from 'vaults-contracts/account';
+import { recordSkips } from 'vaults-core/core/run-drawing.js';
+import { factsOfThePaid, runLegOf } from 'vaults-core/core/run-legs.js';
+import { refuseARetryOfALegNeverOnChain, refuseARetryWhileItsLegCanPay } from 'vaults-core/core/run-raising.js';
+import type { Employee, PayrollRun, Role, RosterEmployee } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { paidMovementOfLeaf, paidOnceOfNonce } from 'vaults-core/midnight/payout-tree.js';
+import { type PayRecord, payRecordNonceOf } from 'vaults-core/midnight/run-keys.js';
+import { aPerson } from 'vaults-core/testing/a-person.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
 import { describe, expect, it } from 'vitest';
 
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { recordSkips } from '../../../src/core/run-drawing.js';
-import { factsOfThePaid, runLegOf } from '../../../src/core/run-legs.js';
-import { refuseARetryOfALegNeverOnChain, refuseARetryWhileItsLegCanPay } from '../../../src/core/run-raising.js';
-import type { Employee, PayrollRun, Role, RosterEmployee } from '../../../src/core/types.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { paidMovementOfLeaf, paidOnceOfNonce } from '../../../src/midnight/payout-tree.js';
-import { type PayRecord, payRecordNonceOf } from '../../../src/midnight/run-keys.js';
-import { aOneSeatDirectory, ONE_SEATS_COMMITTEE } from '../../../src/testing/a-companys-records-read-here.js';
-import { aPerson } from '../../../src/testing/a-person.js';
-import { anEmptyRun } from '../../../src/testing/a-round-as-a-one-off-test-reads-it.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../src/testing/assets.js';
-import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
-import { payeeFor } from '../../../src/testing/payees.js';
 import {
   type FactsHere,
   RAISE_CHECKS,
@@ -21,6 +18,9 @@ import {
   type RoundToCheck
 } from './raise-checks-here.js';
 import type { CompanyRecordsHere } from './run-rebuilt-here.js';
+import { aOneSeatDirectory, ONE_SEATS_COMMITTEE } from './testing/a-companys-records-read-here.js';
+import { anEmptyRun } from './testing/a-round-as-a-one-off-test-reads-it.js';
+import { noOneOffsHere } from './testing/no-one-offs.js';
 import type { DirectoryHere } from './vault-page-doors.js';
 
 /*

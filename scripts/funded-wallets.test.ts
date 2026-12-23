@@ -3,11 +3,11 @@ import { createServer } from 'node:http';
 
 import { Intent, Transaction } from '@midnightntwrk/ledger-v9';
 import { of } from 'rxjs';
+import { endpointsOf, NETWORK_IDS, networkRecord } from 'vaults-core/core/networks.js';
+import { dustCannotDate } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
+import type { SponsoredFee } from 'vaults-core/midnight/sponsored-fees.js';
 import { describe, expect, it } from 'vitest';
 
-import { endpointsOf, NETWORK_IDS, networkRecord } from '../src/core/networks.js';
-import { dustCannotDate } from '../src/midnight/fee-payer-stand-ins.test-support.js';
-import type { SponsoredFee } from '../src/midnight/sponsored-fees.js';
 import type { FeePayerHolder } from './fee-payer-held.js';
 import {
   feePayerHeldOver,

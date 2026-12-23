@@ -1,18 +1,16 @@
 /** A company's directory double and its signers' devices, for the tests of the company's key on this device. */
 
-import { vi } from 'vitest';
-
-import { companyKeyOfPayKey, keyCheckOf, sealedPrevious } from '../../../src/core/company-key.js';
-import { fromHex, type Hex, newSigningKeypair, newSymmetricKey, sign, toHex } from '../../../src/core/crypto.js';
-import type { Role } from '../../../src/core/types.js';
-import { newNonceSecret, recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import { applyFiling } from '../../../src/midnight/directory-filing-applied.js';
-import type * as OnChainSeal from '../../../src/midnight/on-chain-seal.js';
-import { sealingKeyPairOf } from '../../../src/midnight/on-chain-seal.js';
-import { payKeyOpenerOf } from '../../../src/midnight/on-chain-seal-opened.js';
-import { payKeyCircuitsHere, payKeyCommitmentOf, payKeyLinkOf } from '../../../src/midnight/pay-key-commitment.js';
-import type { PayKeyWrapsRead } from '../../../src/midnight/pay-key-wraps.js';
-import { type BatchHolders, directoryEntry } from '../../../src/midnight/record-manifest.js';
+import { companyKeyOfPayKey, keyCheckOf, sealedPrevious } from 'vaults-core/core/company-key.js';
+import { fromHex, type Hex, newSigningKeypair, newSymmetricKey, sign, toHex } from 'vaults-core/core/crypto.js';
+import type { Role } from 'vaults-core/core/types.js';
+import { newNonceSecret, recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { applyFiling } from 'vaults-core/midnight/directory-filing-applied.js';
+import type * as OnChainSeal from 'vaults-core/midnight/on-chain-seal.js';
+import { sealingKeyPairOf } from 'vaults-core/midnight/on-chain-seal.js';
+import { payKeyOpenerOf } from 'vaults-core/midnight/on-chain-seal-opened.js';
+import { payKeyCircuitsHere, payKeyCommitmentOf, payKeyLinkOf } from 'vaults-core/midnight/pay-key-commitment.js';
+import type { PayKeyWrapsRead } from 'vaults-core/midnight/pay-key-wraps.js';
+import { type BatchHolders, directoryEntry } from 'vaults-core/midnight/record-manifest.js';
 import {
   asAMember,
   type Directory,
@@ -22,8 +20,10 @@ import {
   type DirectorySeat,
   emptyDirectory,
   type RotateChange
-} from '../../../src/midnight/seat-directory.js';
-import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
+} from 'vaults-core/midnight/seat-directory.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { vi } from 'vitest';
+
 import { companyKeyHere, CompanyKeyNotOpened, type RotationDoors, type SealedAnswer } from './company-key-here.js';
 import { rotateTheCompanyKeyHere } from './company-key-sealed.js';
 import type { DirectoryHere } from './vault-page-doors.js';
@@ -76,7 +76,7 @@ export const person = (name: string, n: number, role: Role = 'admin'): Person =>
 /** `p`'s copy of a pay key opened as `p`'s wallet opens it, with the sealing secret only it derives. */
 export const openedBy = (p: Person, copy: { readonly sealed: Hex }): Hex | null =>
   payKeyOpenerOf(p.sealing.secretKey, { account: ACCOUNT as Hex, leaf: p.seat as Hex })(copy.sealed);
-export const { sealPayKeyTo } = await vi.importActual<typeof OnChainSeal>('../../../src/midnight/on-chain-seal.js');
+export const { sealPayKeyTo } = await vi.importActual<typeof OnChainSeal>('vaults-core/midnight/on-chain-seal.js');
 /** `key` sealed to `p`'s seat as the chain or a change of the key keeps it, never through the stand-in. */
 export const sealedTo = (p: Person, key: Hex): Hex =>
   toHex(sealPayKeyTo({ account: ACCOUNT as Hex, seat: p.seat as Hex, key, sealingKey: p.sealing.publicKey }));

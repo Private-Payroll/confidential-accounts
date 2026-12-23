@@ -1,8 +1,6 @@
 /** A company's seat directory filings, its record tree headers, and the reads of its manifest the routes ask. */
-import { z } from 'zod';
-
-import { canonical, type Hex } from '../../core/crypto.js';
-import { entryIdOf, type ManifestEntry } from '../../midnight/record-manifest.js';
+import { canonical, type Hex } from 'vaults-core/core/crypto.js';
+import { entryIdOf, type ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
 import {
   EMPTY_ROOT,
   grownRoot,
@@ -23,8 +21,10 @@ import {
   walkedInto,
   walkedTo,
   ZERO
-} from '../../midnight/record-tree.js';
-import type { DirectoryFiling } from '../../midnight/seat-directory.js';
+} from 'vaults-core/midnight/record-tree.js';
+import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
+import { z } from 'zod';
+
 import type { CompanyScope, CompanyWrite } from '../company-store.js';
 import { enterInManifest, type ManifestRefusal } from './manifest.js';
 import { asJson, bodyOf, insertRows } from './versioned.js';

@@ -3,26 +3,18 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "customConditions": ["midnight-accounts-source"],
     "lib": ["ES2022", "DOM"],
     "strict": true,
+    "isolatedModules": true,
     "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noEmit": true,
-    "tsBuildInfoFile": "../../dist/declarations/apps/web/tsconfig.tsbuildinfo",
     "skipLibCheck": true,
     "types": ["vite/client"],
-    "jsx": "react-jsx",
-    // The kit's package exports files without extensions, which the bundler resolves
-    // and the typechecker does not, so it is reached by name to its source.
-    "paths": {
-      "vaults-ui": ["../../packages/ui/src/index.ts"],
-      "vaults-ui/*": ["../../packages/ui/src/*"]
-    }
+    "jsx": "react-jsx"
   },
-  // The shared browser code is read through declarations built by the config named here
-  // (`tsc -b --force` builds it first), never re-checked under this application's stricter settings.
-  "references": [{ "path": "./tsconfig.web-shared.json" }],
   "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts"],
   "exclude": ["dist", "node_modules"]
 }

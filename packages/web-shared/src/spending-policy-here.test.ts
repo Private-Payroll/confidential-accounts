@@ -9,11 +9,11 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { canonical, newSigningKeypair, newWrappingKeypair, seal, type Hex } from '../../../src/core/crypto.js';
-import { signedFoundingState } from '../../../src/core/founding-state.js';
-import { TEST_TOKEN } from '../../../src/testing/assets.js';
-import { signCompanyFiling, type SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { openSpendingPolicy, sealSpendingPolicy } from '../../../src/midnight/spending-policy-record.js';
+import { canonical, newSigningKeypair, newWrappingKeypair, seal, type Hex } from 'vaults-core/core/crypto.js';
+import { signedFoundingState } from 'vaults-core/core/founding-state.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { signCompanyFiling, type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { openSpendingPolicy, sealSpendingPolicy } from 'vaults-core/midnight/spending-policy-record.js';
 import { MOST_ROLES_ASKED } from 'midnight-identity/profile/request';
 import type { CompanyRecordsHere } from './run-rebuilt-here.js';
 import {
@@ -28,11 +28,11 @@ import {
 import { spendingPoliciesHere, spendingPolicyHere, type PolicyPair } from './spending-policy-read-here.js';
 import { accountReadsAnswered } from './account-reads-answered.js';
 import { spendingPolicyKeysOf } from './governed-call-builder.js';
-import { assetIdHex } from '../../../src/core/assets.js';
-import { heldFiledBy } from '../../../src/testing/record-tree-double.js';
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
+import { assetIdHex } from 'vaults-core/core/assets.js';
+import { heldFiledBy } from './testing/record-tree-double.js';
+import { pureCircuits } from 'vaults-contracts/account';
 import { withCompanyKeys } from './governed-call-on-device.js';
-import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
+import { noOneOffsHere } from './testing/no-one-offs.js';
 
 /*
  * The proposal a device opens from the company's records, stood in for: what its sealed body says the change is, as

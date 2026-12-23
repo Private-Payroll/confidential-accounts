@@ -4,7 +4,7 @@
  * after its newest, and the entries go in parts as they always did.
  */
 import { describe, expect, it } from 'vitest';
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import { AskTooLong, READ_AT_ONCE } from './records-source.js';
 import { recordsEnteredFor, type Filed, type ManifestService } from './record-entered-here.js';
 

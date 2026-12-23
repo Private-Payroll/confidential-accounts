@@ -1,8 +1,8 @@
 /** What this wallet keeps of each role change it started: kept when the seat's removal is raised, and taken out once the
  * invitation that follows it is raised. */
+import type { SignerRole } from 'vaults-core/core/roles.js';
 import { z } from 'zod';
 
-import type { SignerRole } from '../../../src/core/roles.js';
 import type { Keyring } from './keyring-blob.js';
 import { signerRole } from './keyring-entry-readers.js';
 

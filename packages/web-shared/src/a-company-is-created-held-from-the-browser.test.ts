@@ -14,7 +14,7 @@ vi.mock('./wallet-unlock.js', async (original) => {
     }
   };
 });
-vi.mock('../../../src/core/crypto.js', async (original) => {
+vi.mock('vaults-core/core/crypto.js', async (original) => {
   const real = await original<typeof CryptoModule>();
   return {
     ...real,
@@ -35,26 +35,24 @@ import { type AccountHoldersRead, holdersAnswerFor, seatBarOf } from 'midnight-i
 import { type Ask, parseAsk } from 'midnight-identity/profile/request';
 import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
 import { readSealedKeyring, type SealedKeyring } from 'midnight-identity/profile/unlock';
-
-import { openAccount, sealAccount } from '../../../src/core/account.js';
-import type * as CryptoModule from '../../../src/core/crypto.js';
-import { parseCanonical, signingPublicKeyOf, toHex, unseal, unwrapKey } from '../../../src/core/crypto.js';
-import { newSigningKeypair } from '../../../src/core/crypto.js';
-import { foundingStateRefusal } from '../../../src/core/founding-state.js';
-import { seatBlinding } from '../../../src/core/seat-opening.js';
-import { storedSignerLeaf } from '../../../src/core/signer-leaf.js';
-import { MidnightCommitments } from '../../../src/midnight/commitments.js';
-import { signCompanyFiling, verifiedCompanyFiler } from '../../../src/midnight/sealed-record-wire.js';
-import { madeOnTheDevice, secretCarried } from '../../../src/server/company-made-on-the-device.js';
+import { openAccount, sealAccount } from 'vaults-core/core/account.js';
+import type * as CryptoModule from 'vaults-core/core/crypto.js';
+import { parseCanonical, signingPublicKeyOf, toHex, unseal, unwrapKey } from 'vaults-core/core/crypto.js';
+import { newSigningKeypair } from 'vaults-core/core/crypto.js';
+import { foundingStateRefusal } from 'vaults-core/core/founding-state.js';
+import { seatBlinding } from 'vaults-core/core/seat-opening.js';
+import { storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { signCompanyFiling, verifiedCompanyFiler } from 'vaults-core/midnight/sealed-record-wire.js';
+import { bodyField, bodyList, bodyString } from 'vaults-core/testing/answer-body.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import {
   foundedAsTheWalletAnswers,
   keyringAsTheWalletAnswers,
   savedKeysSealKey
-} from '../../../src/testing/a-wallet-founds-a-company.js';
-import { bodyField, bodyList, bodyString } from '../../../src/testing/answer-body.js';
-import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
-import { leavesOfTheContract } from '../../../src/testing/directory-seats.js';
-import { anchoredEntering } from '../../../src/testing/record-tree-double.js';
+} from 'vaults-wallet/testing/a-wallet-founds-a-company';
+
+import { madeOnTheDevice, secretCarried } from '../../../src/server/company-made-on-the-device.js';
 import * as creation from './company-creation.js';
 import { openAccountWith } from './company-judges.js';
 import { companyViewFor } from './company-view.js';
@@ -63,6 +61,8 @@ import { openKeyring, sealKeyring, withCreation } from './keyring-blob.js';
 import { serviceSource } from './records-source.js';
 import { NO_ROSTER_RECORD } from './roster-here.js';
 import * as transport from './service-transport.js';
+import { leavesOfTheContract } from './testing/directory-seats.js';
+import { anchoredEntering } from './testing/record-tree-double.js';
 import * as walletAsks from './wallet-asks.js';
 import type { Openable, WalletWindow } from './wallet-sign-in.js';
 import type * as WalletUnlock from './wallet-unlock.js';

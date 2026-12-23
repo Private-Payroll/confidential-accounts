@@ -1,9 +1,9 @@
 /** Before a secret run is raised or approved: this signer's own copy opens, and every reader checks out against the wallet. */
 import { type FirstSecretShown, MOST_READER_NAME, MOST_SECRET_READERS } from 'midnight-identity/profile/request';
+import { type Hex } from 'vaults-core/core/crypto.js';
+import type { RosterVaultKeys } from 'vaults-core/core/vault-keys.js';
+import { readerRefusalOf, type SeatsAsTheWalletRead } from 'vaults-core/midnight/secret-readers.js';
 
-import { type Hex } from '../../../src/core/crypto.js';
-import type { RosterVaultKeys } from '../../../src/core/vault-keys.js';
-import { readerRefusalOf, type SeatsAsTheWalletRead } from '../../../src/midnight/secret-readers.js';
 import { ownCopyAmong } from './own-copy-opened.js';
 import { sealingKeysHere } from './sealing-keys-here.js';
 import type { CreateVaultDoors } from './vault-doors.js';

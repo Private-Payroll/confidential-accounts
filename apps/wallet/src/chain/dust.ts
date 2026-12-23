@@ -8,7 +8,7 @@ import { INDEXER_HTTP_URL, INDEXER_WS_URL, NETWORK } from '../config.js';
 import { withOwnClock } from './balance.js';
 import type { BalanceEngine, BalanceState } from './balance.js';
 import { isWalletAccount } from '../accounts/subwallets.js';
-import { projectionsDustWallet } from '../../../../src/midnight/projections-dust-wallet.js';
+import { projectionsDustWallet } from 'vaults-core/midnight/projections-dust-wallet.js';
 import { describeFailure } from '../lib/failure-text.js';
 
 /**

@@ -3,7 +3,8 @@
  * since no directory change gives a seat another role; refuses a role or an address the change cannot be made to.
  */
 
-import { isReaderRole, isSignerRole, mayFile, type Role, type SignerRole } from '../../../src/core/roles.js';
+import { isReaderRole, isSignerRole, mayFile, type Role, type SignerRole } from 'vaults-core/core/roles.js';
+
 import { type Keyring, roleChangeKeyOf } from './keyring-blob.js';
 
 /**

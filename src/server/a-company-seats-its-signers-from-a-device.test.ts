@@ -1,26 +1,24 @@
-/**
- * A company founded one of one invites a second signer, changes its and a vault's threshold, invites a third and
- * withdraws a proposal through the page's own module over this server's routes, every governed call made on a device.
- */
+// A company founded one of one invites a second signer, changes its and a vault's threshold, invites a third and
+// withdraws a proposal through the page's own module over this server's routes, every governed call made on a device.
 import { type AccountHoldersRead, seatBarOf } from 'midnight-identity/profile/records-key';
+import { servedAccountOf, servedProposalsOf } from 'vaults-core/core/company-records-served.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { openStateRecord } from 'vaults-core/core/founding-state.js';
+import type { SeatByAddressChange } from 'vaults-core/core/invitation.js';
+import { newSeatBlinding, type SeatOpening } from 'vaults-core/core/seat-opening.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
+import { policyBarKey } from 'vaults-core/midnight/spending-policy.js';
+import { anAddress, theInviteeTakesTheSeat } from 'vaults-core/testing/an-invitee.js';
+import { bodyField, bodyList } from 'vaults-core/testing/answer-body.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { recordsHereServing } from 'vaults-web-shared/testing/a-device-reads-only-what-a-test-serves.js';
+import { leavesOfTheContract, noRetirementOnChain } from 'vaults-web-shared/testing/directory-seats.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { servedAccountOf, servedProposalsOf } from '../core/company-records-served.js';
-import type { Hex } from '../core/crypto.js';
-import { openStateRecord } from '../core/founding-state.js';
-import type { SeatByAddressChange } from '../core/invitation.js';
-import { newSeatBlinding, type SeatOpening } from '../core/seat-opening.js';
-import type { SealedProposal } from '../core/types.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
-import type { RecordsAsked } from '../midnight/records-held.js';
-import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
-import type { DirectoryFiling } from '../midnight/seat-directory.js';
-import { policyBarKey } from '../midnight/spending-policy.js';
-import { recordsHereServing } from '../testing/a-device-reads-only-what-a-test-serves.js';
-import { anAddress, theInviteeTakesTheSeat } from '../testing/an-invitee.js';
-import { bodyField, bodyList } from '../testing/answer-body.js';
-import { accountAddressFrom } from '../testing/branded-ids.js';
-import { leavesOfTheContract } from '../testing/directory-seats.js';
 vi.mock('midnight-identity/network', async (original) =>
   (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
 );
@@ -35,13 +33,13 @@ import type { OwedDirectoryEntry } from 'vaults-web-shared/keyring-blob.js';
 import type { RosterDoors } from 'vaults-web-shared/roster-here.js';
 import { standingOnChainHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
+import { anchoredOver, roundsOnATestChain } from 'vaults-web-shared/testing/record-tree-double.js';
+import { codeAsksOver, listsOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+import { viewOpenedEachTime, viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 
-import { noRetirementOnChain } from '../testing/directory-seats.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
-import { anchoredOver, roundsOnATestChain } from '../testing/record-tree-double.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
-import { codeAsksOver, listsOver, viewOpenedEachTime, viewOver, writesOver } from '../testing/writes-over-a-send.js';
 
 const database = await aDatabaseForTheWholeFile();
 useOnlyTheseSettings({
@@ -53,13 +51,12 @@ useOnlyTheseSettings({
 
 const ORIGIN = 'https://payroll.example';
 
-const { SimulatedProofSystem } = await import('../core/ledger.js');
-const { MidnightCommitments } = await import('../midnight/commitments.js');
+const { SimulatedProofSystem } = await import('vaults-core/core/ledger.js');
+const { MidnightCommitments } = await import('vaults-core/midnight/commitments.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 const { versionOf } = await import('../db/postgres-store.js');
-const { walletKeyOf } = await import('../core/stored-keys.js');
+const { walletKeyOf } = await import('vaults-core/core/stored-keys.js');
 const {
-  AccountService,
   openAccount,
   seatAtFounding,
   companyAtItsFounding,
@@ -69,10 +66,11 @@ const {
   newAccountId,
   newSignerId,
   GENESIS_KEY_EPOCH
-} = await import('../core/account.js');
-const { NO_ASSET } = await import('../core/assets.js');
+} = await import('vaults-core/core/account.js');
+const { AccountService } = await import('../core/account-service.js');
+const { NO_ASSET } = await import('vaults-core/core/assets.js');
 const { addressOfSlot, signInWithAWallet } = await import('../testing/wallet-session.js');
-const { theNetwork } = await import('../midnight/network.js');
+const { theNetwork } = await import('../network-setting.js');
 const {
   newSigningKeypair,
   newWrappingKeypair,
@@ -82,17 +80,17 @@ const {
   signingPublicKeyOf,
   toHex,
   unwrapKey
-} = await import('../core/crypto.js');
-const { storedSignerLeaf } = await import('../core/signer-leaf.js');
-const { directoryEntryMade } = await import('../midnight/seat-directory.js');
-const { invitationIdOf, newInvitationToken } = await import('../core/invitation.js');
-const { invitedAsRaised, invitedLeafOfTheTestChain } = await import('../testing/invitation-approved.js');
-const { newProposalId } = await import('../core/proposal-filing.js');
-const { approverRosterFrom, EVERY_RIGHT } = await import('../core/vault-approvers.js');
-const { signedFoundingState } = await import('../core/founding-state.js');
-const { scopeOfRole } = await import('../core/seat-rights.js');
-const { signedFoundingRoster } = await import('../core/roster-record.js');
-const { signVaultKeys } = await import('../core/vault-keys.js');
+} = await import('vaults-core/core/crypto.js');
+const { storedSignerLeaf } = await import('vaults-core/core/signer-leaf.js');
+const { directoryEntryMade } = await import('vaults-core/midnight/seat-directory.js');
+const { invitationIdOf, newInvitationToken } = await import('vaults-core/core/invitation.js');
+const { invitedAsRaised, invitedLeafOfTheTestChain } = await import('vaults-web-shared/testing/invitation-approved.js');
+const { newProposalId } = await import('vaults-core/core/proposal-filing.js');
+const { approverRosterFrom, EVERY_RIGHT } = await import('vaults-core/core/vault-approvers.js');
+const { signedFoundingState } = await import('vaults-core/core/founding-state.js');
+const { scopeOfRole } = await import('vaults-core/core/seat-rights.js');
+const { signedFoundingRoster } = await import('vaults-core/core/roster-record.js');
+const { signVaultKeys } = await import('vaults-core/core/vault-keys.js');
 const { inviteHere } = await import('vaults-web-shared/invitation-on-device.js');
 const { openInvitationHere, acceptAsSignerHere, makeSignerCodeHere } =
   await import('vaults-web-shared/invitation-taken-on-device.js');
@@ -103,7 +101,7 @@ const { admitSignerHere, foldOffersHere, offerVaultKeysHere } = await import('va
 const { directoryHere } = await import('vaults-web-shared/vault-page-doors.js');
 const { identityFromSecret } = await import('midnight-identity');
 const { committeeKeyFor, committeeSigningKeyFor } = await import('midnight-identity/profile/committee-key');
-const { aJoinersWallet } = await import('../testing/a-joiners-wallet.js');
+const { aJoinersWallet } = await import('vaults-core/testing/a-joiners-wallet.js');
 const { signRecordsKey } = await import('midnight-identity/profile/records-key');
 const device = {
   ...(await import('vaults-web-shared/governed-call-on-device.js')),
@@ -113,8 +111,8 @@ const device = {
 const byLink = await import('vaults-web-shared/signer-by-link.js');
 const { manifestServiceOf, serviceSource, treeServiceOf } = await import('vaults-web-shared/records-source.js');
 const { recordsEnteredFor } = await import('vaults-web-shared/record-entered-here.js');
-const { EMPTY_ROOT } = await import('../midnight/record-tree.js');
-const { companyRecordEntry } = await import('../midnight/record-manifest.js');
+const { EMPTY_ROOT } = await import('vaults-core/midnight/record-tree.js');
+const { companyRecordEntry } = await import('vaults-core/midnight/record-manifest.js');
 const {
   refuseARaiseThatIsNotTheRecordedOne,
   refuseWhatThisDeviceDidNotOpen,
@@ -122,7 +120,7 @@ const {
   identityOfAChange,
   CallNotBuilt
 } = await import('vaults-web-shared/governed-call-builder.js');
-const { pureCircuits } = await import('../../contracts/managed/contract/index.js');
+const { pureCircuits } = await import('vaults-contracts/account');
 type Doors = GovernanceDoors & { roster: RosterDoors };
 
 const NETWORK = theNetwork();
@@ -427,7 +425,7 @@ const adaInJoined = await (async () => {
 /* A vault's adoption raised for the second company, and another proposal of it, written down before the server reads the store. */
 const WIRED_VAULT = 'ab'.repeat(32);
 {
-  const { adoptionRoundOf } = await import('../midnight/vault-start.js');
+  const { adoptionRoundOf } = await import('vaults-core/midnight/vault-start.js');
   const round = adoptionRoundOf(pureCircuits, WIRED_VAULT as Hex);
   const proposal = (id: string, chainId: string, digest: string): SealedProposal => ({
     id,
@@ -990,7 +988,7 @@ describe("A COMPANY SEATS ITS SIGNERS FROM THEIR OWN DEVICES, ON THE PRODUCT'S R
     expect(bodyField(rec.body, 'sealedRoster')).toBeUndefined();
     expect(held.roster?.kind).toBe('roster');
     /* RED WHEN: the proposal that seated Blake, who came by link, carries no invitation naming his leaf for his own entry to carry. */
-    const { seatInvitationIn } = await import('../core/proposal-filing.js');
+    const { seatInvitationIn } = await import('vaults-core/core/proposal-filing.js');
     const listed = servedProposalsOf(
       (await call('GET', `/api/accounts/${company}/proposals`, { token: tokens.ada })).body
     );
@@ -1016,7 +1014,7 @@ describe("A COMPANY SEATS ITS SIGNERS FROM THEIR OWN DEVICES, ON THE PRODUCT'S R
      * Ada's device first wrote down another vault's first secret run, still open: a proposal no page approves from the
      * company's proposals, which her device must pass over when it looks for a change of its own.
      */
-    const { sealVaultSecretProposal, signProposalFiling } = await import('../core/proposal-filing.js');
+    const { sealVaultSecretProposal, signProposalFiling } = await import('vaults-core/core/proposal-filing.js');
     const starting = 'a5'.repeat(32) as Hex;
     const [digest, salt] = ['a6'.repeat(32) as Hex, 'a7'.repeat(32) as Hex];
     const firstSecret = signProposalFiling(
@@ -1300,7 +1298,7 @@ describe("A COMPANY SEATS ITS SIGNERS FROM THEIR OWN DEVICES, ON THE PRODUCT'S R
     const { acceptAsPayeeHere } = await import('vaults-web-shared/invitation-taken-on-device.js');
     const { admitHere, readPeopleHere } = await import('vaults-web-shared/people-on-device.js');
     const { signJoinCode } = await import('midnight-identity/profile/join-code');
-    const { payeeFor } = await import('../testing/payees.js');
+    const { payeeFor } = await import('vaults-core/testing/payees.js');
     const { TEST_NETWORK_COLOUR } = await import('../testing/a-test-network.js');
     const at = joined.account.id;
     const opened = await call('GET', `/api/accounts/${at}`, { token: tokens.ada });
@@ -1502,7 +1500,7 @@ describe("A COMPANY SEATS ITS SIGNERS FROM THEIR OWN DEVICES, ON THE PRODUCT'S R
         ).state
       ).toBe('waiting-for-approvals');
       {
-        const { seatInviterIn } = await import('../core/proposal-filing.js');
+        const { seatInviterIn } = await import('vaults-core/core/proposal-filing.js');
         const { inviterForTheWallet } = await import('vaults-web-shared/invitation-taken-on-device.js');
         const listed = servedProposalsOf(
           (await call('GET', `/api/accounts/${company}/proposals`, { token: tokens.ada })).body
@@ -1591,7 +1589,7 @@ describe("A COMPANY SEATS ITS SIGNERS FROM THEIR OWN DEVICES, ON THE PRODUCT'S R
       /* RED WHEN: an entry not filed is let go, so it is never tried again. */
       expect(owed).not.toBeNull();
       /* An entry for Gil's seat already filed without its invitation, as an older page filed it: believed by nobody. */
-      const { directoryEntryMade: madeHere } = await import('../midnight/seat-directory.js');
+      const { directoryEntryMade: madeHere } = await import('vaults-core/midnight/seat-directory.js');
       const filingsNow = (await filingsServed()).length;
       await viewOver(apiAs('gil'), company)
         .current()
@@ -1635,7 +1633,7 @@ describe("A COMPANY SEATS ITS SIGNERS FROM THEIR OWN DEVICES, ON THE PRODUCT'S R
 
   it('A RECORD A SEAT FILED THAT ITS OWN DEVICE CANNOT OPEN STOPS THAT DEVICE RAISING A CHANGE, AND IS NEVER PASSED OVER', async () => {
     sent.length = 0;
-    const { sealGovernanceProposal, signProposalFiling } = await import('../core/proposal-filing.js');
+    const { sealGovernanceProposal, signProposalFiling } = await import('vaults-core/core/proposal-filing.js');
     /* Sealed under a key no device of this company holds: it opens as no kind at all, so nothing can say it is not this change. */
     const [digest, salt] = ['b6'.repeat(32) as Hex, 'b7'.repeat(32) as Hex];
     const unread = signProposalFiling(

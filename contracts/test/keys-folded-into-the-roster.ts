@@ -3,10 +3,10 @@
  * for the tests that drive a vault rather than the fold (`vault-keys-are-offered-and-folded.test.ts` drives that).
  */
 import { type CompanyLabel, readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
+import { openAccount, sealAccount } from 'vaults-core/core/account.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { rosterWithVaultKeys, type SignedVaultKeys, vaultKeyIndexOf } from 'vaults-core/core/vault-keys.js';
 
-import { openAccount, sealAccount } from '../../src/core/account.js';
-import type { Hex } from '../../src/core/crypto.js';
-import { rosterWithVaultKeys, type SignedVaultKeys, vaultKeyIndexOf } from '../../src/core/vault-keys.js';
 import { partVersionsOf, type PostgresStore, versionOf } from '../../src/db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../../src/db/scopes.js';
 

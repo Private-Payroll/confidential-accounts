@@ -1,7 +1,7 @@
 /** The run window cap devices refuse a raise by is the one the account enforces. */
+import { RUN_WINDOW_CAP_SECONDS } from 'vaults-core/core/proposal-filing.js';
 import { describe, expect, it } from 'vitest';
 
-import { RUN_WINDOW_CAP_SECONDS } from '../../src/core/proposal-filing.js';
 import { pureCircuits } from '../managed/contract/index.js';
 
 describe("the devices' run window cap", () => {

@@ -1,9 +1,9 @@
 /** The vault's find and its circuit list, and that the find touches no private state. */
 import { readFileSync } from 'node:fs';
 
+import vaultInfo from 'vaults-contracts/vault/contract-info.json';
 import { describe, expect, it } from 'vitest';
 
-import vaultInfo from '../../contracts/managed-vault/compiler/contract-info.json';
 import { ACCOUNT, VAULT_A, VAULT_B, VAULT_COMPILED, world } from './a-vault-world-on-a-fake-sdk.test-support.js';
 
 const {
@@ -13,8 +13,8 @@ const {
   ACCOUNT_CIRCUITS_A_VAULT_CALLS,
   ACCOUNT_CIRCUITS_EVERY_VAULT_CIRCUIT_CALLS,
   findDeployedVaultContract
-} = await import('./vault-contract.js');
-const { DEPLOYED_CIRCUITS } = await import('./deferral.js');
+} = await import('vaults-core/midnight/vault-contract.js');
+const { DEPLOYED_CIRCUITS } = await import('vaults-core/midnight/deferral.js');
 
 /** Each circuit the compiled vault exports, with the account circuits it calls through every helper it reaches, sorted. */
 const callsIntoTheAccount = (compiled: string): Map<string, string[]> => {

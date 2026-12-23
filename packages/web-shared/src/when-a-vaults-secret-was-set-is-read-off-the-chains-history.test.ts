@@ -1,13 +1,13 @@
 /** When a vault's secret was set, read off the chain's history: the vault step that first holds the commitment and the
  * account's removal count in an earlier block; states stand in as plain objects keyed by their first byte. */
+import type { Proposal } from 'vaults-contracts/account';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { ContractHistoryEntry } from 'vaults-core/midnight/contract-history.js';
+import { aProposalRecord } from 'vaults-core/testing/a-proposal-record.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Proposal } from '../../../contracts/managed/contract/index.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import type { ContractHistoryEntry } from '../../../src/midnight/contract-history.js';
-import { aProposalRecord } from '../../../src/testing/a-proposal-record.js';
-import { anAccountLedger } from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { removalsWhenTheSecretWasSet } from './secret-set-on-the-chain.js';
+import { anAccountLedger } from './testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import {
   removedSinceSet,
   seatsWithNoCopyOnTheChain,

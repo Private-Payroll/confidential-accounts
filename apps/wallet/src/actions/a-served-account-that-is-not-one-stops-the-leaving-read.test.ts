@@ -1,9 +1,9 @@
 /** The leaving read's roster stops on an account served as something else, where a roster not believed reads as none. */
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { AccountNotServed, RosterNotBelieved } from 'vaults-web-shared/roster-here.js';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { AccountNotServed, RosterNotBelieved } from '../../../../packages/web-shared/src/roster-here.js';
 import { ACCOUNT, aCompanyKeyHere, aCompanyReachServing, judgesServing } from './a-company-reach.test-support.js';
 import { leavingReadsOf } from './leaving-read-in-the-wallet.js';
 

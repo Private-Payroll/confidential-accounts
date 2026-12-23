@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, 
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { COMPACTC_VERSION, installDir, releaseAsset, releaseUrl, versionProblem } from './toolchain.mjs';
+import { COMPACTC_VERSION, digestProblem, installDir, releaseAsset, releaseUrl, versionProblem } from './toolchain.mjs';
 
 const say = (line) => process.stderr.write(`${line}\n`);
 
@@ -79,9 +79,12 @@ if (!response.ok) {
 }
 const bytes = Buffer.from(await response.arrayBuffer());
 
-// Printed, not compared: no digest of this asset is written down yet, so the download is not tamper-evident.
 const digest = createHash('sha256').update(bytes).digest('hex');
 say(`    ${bytes.length} bytes, sha256 ${digest}`);
+const differs = digestProblem(digest, process.platform, process.arch);
+if (differs !== null) {
+  refuse(differs);
+}
 
 const scratch = join(tmpdir(), `compactc-${process.pid}`);
 mkdirSync(scratch, { recursive: true });

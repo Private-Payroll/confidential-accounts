@@ -1,4 +1,4 @@
-import * as React from 'react';
+import type * as React from 'react';
 import { cn } from 'vaults-ui/lib/utils';
 import { Select as SelectPrimitive } from 'radix-ui';
 import { HugeiconsIcon } from '@hugeicons/react';

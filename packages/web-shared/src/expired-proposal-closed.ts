@@ -1,9 +1,10 @@
 /** A proposal nothing can carry closed on the company's account, which anyone may do and which reads no private state. */
-import type { Proposal } from '../../../contracts/managed/contract/index.js';
-import { CLOCK_AHEAD_SECONDS } from '../../../src/core/proposal-filing.js';
-import { surelyPastItsTime, timeEndsOf, voidedByARemoval } from '../../../src/midnight/proposal-past-its-time.js';
-import { SPENDS_NO_COIN } from './contract-call-built.js';
-import { bytesOf } from './governance-payload.js';
+import type { Proposal } from 'vaults-contracts/account';
+import { bytesOf } from 'vaults-core/core/crypto.js';
+import { CLOCK_AHEAD_SECONDS } from 'vaults-core/core/proposal-filing.js';
+import { SPENDS_NO_COIN } from 'vaults-core/midnight/contract-calls.js';
+import { surelyPastItsTime, timeEndsOf, voidedByARemoval } from 'vaults-core/midnight/proposal-past-its-time.js';
+
 import type { GovernedCallDeps } from './governed-call-builder.js';
 import type { AccountCallChain } from './governed-call-wire.js';
 import { throwawayKeys } from './vault-builder.js';

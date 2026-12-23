@@ -1,8 +1,8 @@
 /** Every refusal the account adds so a signer being removed can do nothing against the company, run through the
  * compiled circuits: bars that never fall for what waits, withdrawals, removals voiding what came before, and more. */
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
 import { describe, expect, it } from 'vitest';
 
-import { fromHex, toHex } from '../../src/core/crypto.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import {
   A_RETIREMENT,

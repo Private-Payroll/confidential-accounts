@@ -8,13 +8,8 @@ import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { companyFingerprint } from 'midnight-identity/profile/fingerprint';
 import { type AccountHoldersRead, signDirectoryEntry } from 'midnight-identity/profile/records-key';
 import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
-import { describe, expect, it } from 'vitest';
-
-import { pureCircuits } from '../../../../contracts/managed/contract/index.js';
-import { ServiceNotReached } from '../../../../packages/web-shared/src/hand-over.js';
-import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
-import type { InvitedSeatOnTheWire } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { fromHex, type Hex, type Sealed, signingPublicKeyOf, toHex } from '../../../../src/core/crypto.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import { fromHex, type Hex, type Sealed, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
 import {
   acceptanceProofOf,
   invitationIdOf,
@@ -25,19 +20,24 @@ import {
   signOffer,
   signSeatInvitation,
   utcMomentOf
-} from '../../../../src/core/invitation.js';
-import { inboxPublicKey, openFromInbox } from '../../../../src/core/sealed-records.js';
-import { proveSeatKeys } from '../../../../src/core/seat-invite-proof.js';
-import { seatBlinding } from '../../../../src/core/seat-opening.js';
-import { rightsOfRole, scopeOfRole } from '../../../../src/core/seat-rights.js';
-import { storedSignerLeaf } from '../../../../src/core/signer-leaf.js';
-import type { PendingSignerPayload } from '../../../../src/core/types.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
-import { sealingKeyPairOf } from '../../../../src/midnight/on-chain-seal.js';
-import { retirementDigestOf } from '../../../../src/midnight/retirement-digest.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { accountAddressFrom, companyLabelFrom } from '../../../../src/testing/branded-ids.js';
+} from 'vaults-core/core/invitation.js';
+import { inboxPublicKey, openFromInbox } from 'vaults-core/core/sealed-records.js';
+import { proveSeatKeys } from 'vaults-core/core/seat-invite-proof.js';
+import { seatBlinding } from 'vaults-core/core/seat-opening.js';
+import { rightsOfRole, scopeOfRole } from 'vaults-core/core/seat-rights.js';
+import { storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
+import type { PendingSignerPayload } from 'vaults-core/core/types.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { sealingKeyPairOf } from 'vaults-core/midnight/on-chain-seal.js';
+import { retirementDigestOf } from 'vaults-core/midnight/retirement-digest.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { ServiceNotReached } from 'vaults-web-shared/hand-over.js';
+import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import type { InvitedSeatOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
+import { describe, expect, it } from 'vitest';
+
 import { carriesASecret, forgetWatched } from '../keyring/nothing-secret-crosses.js';
 import { aChainServing, intent, nothingElse, WORDS } from './a-company-reach.test-support.js';
 import { type StepContext, StepRefused } from './definition.js';

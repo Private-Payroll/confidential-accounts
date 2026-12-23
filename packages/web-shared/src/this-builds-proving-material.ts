@@ -1,11 +1,13 @@
 /** This build's proving material for the vault worker: one checked source, its warm-up, and the verifying-key check. */
-import { publishedByMidnight } from '../../../src/midnight/proving-parameter-digests.js';
+import { VAULT_ARTEFACT_PATH } from 'vaults-core/core/service-address.js';
+import { publishedByMidnight } from 'vaults-core/midnight/proving-parameter-digests.js';
 import {
   ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE,
   VAULT_CIRCUIT_TABLE,
   VAULT_CIRCUITS,
   vaultCircuitsProvedBy
-} from '../../../src/midnight/vault-contract.js';
+} from 'vaults-core/midnight/vault-contract.js';
+
 import { accountCircuitsBeside, networkCircuitsBeside } from './circuits-served-beside.js';
 import {
   type ArtefactSource,
@@ -18,9 +20,6 @@ import {
 } from './key-material.js';
 import { readsGoFirst } from './reads-go-first.js';
 import type { CheckedVerifierKeys } from './vault-worker-deps.js';
-
-/** Where this application serves the vault's public proving material. */
-export const VAULT_ARTEFACT_BASE = '/artefacts/vault';
 
 /** The folder the network's own shielded circuits are served from and pinned under, the same name in both. */
 const NETWORK_KEYS_FOLDER = 'zswap/9';
@@ -40,15 +39,15 @@ export interface ThisBuild {
  * pins; `vault` and `account` are the same checked sources, for the verifying keys a creation reads on its own.
  */
 export const thisBuildsSources = (options: Omit<HttpKeyMaterialOptions, 'pins'>, build: ThisBuild) => {
-  const vault = httpKeyMaterialSource(VAULT_ARTEFACT_BASE, {
+  const vault = httpKeyMaterialSource(VAULT_ARTEFACT_PATH, {
     ...options,
     pins: contractPins('the vault', build.vault.expectedVk, build.vault.manifest, publishedByMidnight)
   });
-  const account = httpKeyMaterialSource(`${VAULT_ARTEFACT_BASE}/account`, {
+  const account = httpKeyMaterialSource(`${VAULT_ARTEFACT_PATH}/account`, {
     ...options,
     pins: contractPins('the company account', build.account.expectedVk, build.account.manifest)
   });
-  const network = httpKeyMaterialSource(`${VAULT_ARTEFACT_BASE}/builtin/${NETWORK_KEYS_FOLDER}`, {
+  const network = httpKeyMaterialSource(`${VAULT_ARTEFACT_PATH}/builtin/${NETWORK_KEYS_FOLDER}`, {
     ...options,
     pins: networkPins("the network's shielded transfers", build.network, NETWORK_KEYS_FOLDER)
   });

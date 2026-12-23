@@ -5,32 +5,9 @@
 import { readFileSync } from 'node:fs';
 
 import { directoryEntrySignedBy } from 'midnight-identity/profile/records-key';
-import { newSeatKeys } from 'vaults-web-shared/accept-seat.js';
-import type { RoundOnChain } from 'vaults-web-shared/account-calls-read.js';
-import { fileTheOwedDirectoryEntry } from 'vaults-web-shared/directory-filed-here.js';
-import {
-  type InvitationSend,
-  inviteHere,
-  reissueInvitationHere,
-  SeatMayNotInvite,
-  withdrawWaitingSignerHere
-} from 'vaults-web-shared/invitation-on-device.js';
-import {
-  acceptAsSignerHere,
-  openInvitationHere,
-  takeTheReissueHere
-} from 'vaults-web-shared/invitation-taken-on-device.js';
-import { type OwedDirectoryEntry } from 'vaults-web-shared/keyring-blob.js';
-import {
-  WITHDRAWAL_ROUND_NOT_READ,
-  WITHDRAWAL_TIME_NOT_READ,
-  withdrawalReadsHere
-} from 'vaults-web-shared/waiting-signer-withdrawn.js';
-import { describe, expect, it } from 'vitest';
-
-import { NO_ASSET } from '../core/assets.js';
-import { type Hex, newSigningKeypair, newSymmetricKey } from '../core/crypto.js';
-import { signingPublicKeyOf } from '../core/crypto.js';
+import { NO_ASSET } from 'vaults-core/core/assets.js';
+import { type Hex, newSigningKeypair, newSymmetricKey } from 'vaults-core/core/crypto.js';
+import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import {
   alreadyOnTheCompany,
   invitationIdOf,
@@ -45,25 +22,48 @@ import {
   signOffer,
   signSeatInvitation,
   signWithdrawal
-} from '../core/invitation.js';
-import { SimulatedCommitments } from '../core/ledger.js';
+} from 'vaults-core/core/invitation.js';
+import { SimulatedCommitments } from 'vaults-core/core/ledger.js';
 import {
   CLOCK_AHEAD_SECONDS,
   GOVERNANCE_LIFE_SECONDS,
   sealGovernanceProposal,
   signProposalFiling
-} from '../core/proposal-filing.js';
-import { openFromInbox } from '../core/sealed-records.js';
-import { openSeatProof, seatOpeningRefusal } from '../core/seat-opening.js';
-import { scopeOfRole } from '../core/seat-rights.js';
-import type { PendingSignerPayload, SealedProposal } from '../core/types.js';
-import type { DirectoryFiling } from '../midnight/seat-directory.js';
-import { aOneSeatDirectory } from '../testing/a-companys-records-read-here.js';
-import { aJoinersWallet, aWalletSecret } from '../testing/a-joiners-wallet.js';
-import { bodyField, bodyString } from '../testing/answer-body.js';
-import { invitedAsRaised, proposalMadeByHere } from '../testing/invitation-approved.js';
-import { readRoutesOver } from '../testing/service-routes-in-memory.js';
-import { viewOver, writesOver } from '../testing/writes-over-a-send.js';
+} from 'vaults-core/core/proposal-filing.js';
+import { openFromInbox } from 'vaults-core/core/sealed-records.js';
+import { openSeatProof, seatOpeningRefusal } from 'vaults-core/core/seat-opening.js';
+import { scopeOfRole } from 'vaults-core/core/seat-rights.js';
+import type { PendingSignerPayload, SealedProposal } from 'vaults-core/core/types.js';
+import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
+import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
+import { aJoinersWallet, aWalletSecret } from 'vaults-core/testing/a-joiners-wallet.js';
+import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
+import { newSeatKeys } from 'vaults-web-shared/accept-seat.js';
+import { fileTheOwedDirectoryEntry } from 'vaults-web-shared/directory-filed-here.js';
+import {
+  type InvitationSend,
+  inviteHere,
+  reissueInvitationHere,
+  SeatMayNotInvite,
+  withdrawWaitingSignerHere
+} from 'vaults-web-shared/invitation-on-device.js';
+import {
+  acceptAsSignerHere,
+  openInvitationHere,
+  takeTheReissueHere
+} from 'vaults-web-shared/invitation-taken-on-device.js';
+import { type OwedDirectoryEntry } from 'vaults-web-shared/keyring-blob.js';
+import { aOneSeatDirectory } from 'vaults-web-shared/testing/a-companys-records-read-here.js';
+import { invitedAsRaised, proposalMadeByHere } from 'vaults-web-shared/testing/invitation-approved.js';
+import { readRoutesOver } from 'vaults-web-shared/testing/service-routes-in-memory.js';
+import { viewOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+import {
+  WITHDRAWAL_ROUND_NOT_READ,
+  WITHDRAWAL_TIME_NOT_READ,
+  withdrawalReadsHere
+} from 'vaults-web-shared/waiting-signer-withdrawn.js';
+import { describe, expect, it } from 'vitest';
+
 import {
   ACME,
   ACME_INBOX,

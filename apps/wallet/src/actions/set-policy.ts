@@ -9,22 +9,19 @@
  * set it, and the bar is no more than the seats the chain holds.
  */
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { assets as theAssets, type Asset, type AssetId, type AssetRegistry } from '../../../../src/core/assets.js';
-import { signingPublicKeyOf, type Hex } from '../../../../src/core/crypto.js';
+import { assets as theAssets, type Asset, type AssetId, type AssetRegistry } from 'vaults-core/core/assets.js';
+import { signingPublicKeyOf, type Hex } from 'vaults-core/core/crypto.js';
 import {
   POLICY_BANDS,
   policyTermsFromWire,
   policyTermsToWire,
   SPENDING_POLICY_KIND,
   type PolicyOpeningOnTheWire
-} from '../../../../src/midnight/spending-policy-record.js';
-import { nothingWasSentBy, withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import type { GovernedOutcome } from '../../../../packages/web-shared/src/company-change-on-device.js';
-import { mayFileHere } from '../../../../packages/web-shared/src/may-file-here.js';
-import {
-  PolicyNotOpenedHere,
-  setSpendingPolicyOnDevice
-} from '../../../../packages/web-shared/src/spending-policy-here.js';
+} from 'vaults-core/midnight/spending-policy-record.js';
+import { nothingWasSentBy, withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+import type { GovernedOutcome } from 'vaults-web-shared/company-change-on-device.js';
+import { mayFileHere } from 'vaults-web-shared/may-file-here.js';
+import { PolicyNotOpenedHere, setSpendingPolicyOnDevice } from 'vaults-web-shared/spending-policy-here.js';
 import { companyReachFor, keptReach, type CompanyChain, type CompanyReach } from './company-reach.js';
 import { type Handed } from './hand-over-in-the-wallet.js';
 import {
@@ -47,7 +44,7 @@ import {
 import { approving, onTheChain, type ProposalKind } from './proposal-kinds.js';
 import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 
 /** What the two acts need of the wallet beyond the company: the chain, the worker, a pause between reads, the currencies it knows. */
 export interface SetPolicyReach extends PolicyKindsReach {

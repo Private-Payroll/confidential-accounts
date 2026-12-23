@@ -2,9 +2,28 @@ import { NETWORK } from 'midnight-identity/network';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { signDirectoryEntry } from 'midnight-identity/profile/records-key';
 import type { ActIntent } from 'midnight-identity/profile/request';
-
-import { InvitationNotBound } from '../../../../packages/web-shared/src/company-change-on-device.js';
-import { nothingWasSentBy, withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
+import { type AssetId, type AssetRegistry, assets as theAssets } from 'vaults-core/core/assets.js';
+import { fromHex, type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import {
+  EMPLOYEE_CLASSIFICATIONS,
+  invitationIdOf,
+  invitationLink,
+  invitationThresholdRefusal,
+  newInvitationToken
+} from 'vaults-core/core/invitation.js';
+import { isSignerRole, type SignerRole } from 'vaults-core/core/roles.js';
+import {
+  invitedSeatRightsOf,
+  NO_VAULT_COUNTED,
+  RIGHTS_VAULT_PLACES,
+  scopeOfRole,
+  vaultsOfferedRefusal
+} from 'vaults-core/core/seat-rights.js';
+import { refusalSaid, type SeatRights, seatThresholdRefusal } from 'vaults-core/core/vault-approvers.js';
+import type { VendorTerms } from 'vaults-core/core/vendor-record.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
+import { InvitationNotBound } from 'vaults-web-shared/company-change-on-device.js';
+import { nothingWasSentBy, withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
 import {
   filedRecordEnteredHere,
   firstAskRefusal,
@@ -20,39 +39,20 @@ import {
   type KeptSeatInvitation,
   openTheFiledOffer,
   SeatMayNotInvite
-} from '../../../../packages/web-shared/src/invitation-on-device.js';
+} from 'vaults-web-shared/invitation-on-device.js';
 import {
   keptSeatInvitationForAddress,
   withoutSeatInvitationsKept,
   withSeatInvitationKept
-} from '../../../../packages/web-shared/src/kept-seat-invitations.js';
-import { FiledNotEntered } from '../../../../packages/web-shared/src/record-entered-here.js';
-import type { Answered, CompanyWrites } from '../../../../packages/web-shared/src/records-source.js';
-import { signerByAddressDoorsOf } from '../../../../packages/web-shared/src/seat-invited-on-device.js';
-import { signedClaimRefusal } from '../../../../packages/web-shared/src/signed-claim-refusal.js';
-import { seatHereIn } from '../../../../packages/web-shared/src/vault-notes-here.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { readVendorsWithKeys } from '../../../../packages/web-shared/src/vendors-on-device.js';
-import { type AssetId, type AssetRegistry, assets as theAssets } from '../../../../src/core/assets.js';
-import { fromHex, type Hex, signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import {
-  EMPLOYEE_CLASSIFICATIONS,
-  invitationIdOf,
-  invitationLink,
-  invitationThresholdRefusal,
-  newInvitationToken
-} from '../../../../src/core/invitation.js';
-import { isSignerRole, type SignerRole } from '../../../../src/core/roles.js';
-import {
-  invitedSeatRightsOf,
-  NO_VAULT_COUNTED,
-  RIGHTS_VAULT_PLACES,
-  scopeOfRole,
-  vaultsOfferedRefusal
-} from '../../../../src/core/seat-rights.js';
-import { refusalSaid, type SeatRights, seatThresholdRefusal } from '../../../../src/core/vault-approvers.js';
-import type { VendorTerms } from '../../../../src/core/vendor-record.js';
-import type { NetworkName } from '../../../../src/midnight/network.js';
+} from 'vaults-web-shared/kept-seat-invitations.js';
+import { FiledNotEntered } from 'vaults-web-shared/record-entered-here.js';
+import type { Answered, CompanyWrites } from 'vaults-web-shared/records-source.js';
+import { signerByAddressDoorsOf } from 'vaults-web-shared/seat-invited-on-device.js';
+import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
+import { seatHereIn } from 'vaults-web-shared/vault-notes-here.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+import { readVendorsWithKeys } from 'vaults-web-shared/vendors-on-device.js';
+
 import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
 import { watchFor } from '../keyring/nothing-secret-crosses.js';
 import { approversHere, runsOutrunHere } from './approvers-here.js';

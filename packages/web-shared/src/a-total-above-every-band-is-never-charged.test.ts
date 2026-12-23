@@ -1,9 +1,9 @@
 /** The approvals a run's total needs under a spending policy, worked out on a device by the contract's own functions. */
+import { pureCircuits } from 'vaults-contracts/account';
+import { assetIdHex } from 'vaults-core/core/assets.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import { describe, expect, it } from 'vitest';
 
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { assetIdHex } from '../../../src/core/assets.js';
-import { TEST_TOKEN } from '../../../src/testing/assets.js';
 import { type GovernedCallDeps, spendingPolicyKeysOf } from './governed-call-builder.js';
 
 const deps: Pick<GovernedCallDeps, 'accountPure'> = { accountPure: pureCircuits };

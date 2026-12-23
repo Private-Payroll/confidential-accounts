@@ -1,6 +1,6 @@
 'use client';
 
-import * as React from 'react';
+import type * as React from 'react';
 import { cn } from 'vaults-ui/lib/utils';
 import { Dialog as DialogPrimitive } from 'radix-ui';
 

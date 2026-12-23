@@ -3,13 +3,14 @@
 /* First, so the page's byte types are in place before any other module loads. */
 import './company-harness.test-support.js';
 
+import type { Hex } from 'vaults-core/core/crypto.js';
 import type { RecordsEntered } from 'vaults-web-shared/record-entered-here.js';
+import { storeReachOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { fileVaultInfoHere } from 'vaults-web-shared/vault-info-filed-here.js';
 import { vaultInfoRecordsFor } from 'vaults-web-shared/vault-info-here.js';
 import { judgeIn } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Hex } from '../../../../src/core/crypto.js';
 import {
   ADA,
   CO,
@@ -19,7 +20,6 @@ import {
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 /* The service's test supports type a request by the signed-in person; this file's typecheck does not reach them otherwise. */
 import type {} from '../../../../src/server/signed-in-request.js';
-import { storeReachOver } from '../../../../src/testing/writes-over-a-send.js';
 import { aCompanyOf, beforeTheCall, openScreen } from './company-harness.test-support.js';
 import { readsOf } from './screen-counts.test-support.js';
 

@@ -8,15 +8,16 @@ import {
   PasswordValidationError,
   validatePassword
 } from '@midnightntwrk/midnight-js-utils';
+import { coinlessCustomer } from 'vaults-core/midnight/coinless-customer.js';
+import { compiledAccountContract } from 'vaults-core/midnight/compiled-account.js';
+import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
+import type { CustomerWallet } from 'vaults-core/midnight/providers.js';
 
 import { refuseInACompanyTransaction } from '../db/postgres-store.js';
 import { feePayerFrom } from '../fee-payer/client.js';
 import { loadMaintenanceAuthority } from '../midnight/authority-file.js';
-import { coinlessCustomer } from '../midnight/coinless-customer.js';
-import { compiledAccountContract } from '../midnight/compiled-account.js';
-import type { FeeSponsor } from '../midnight/ledger.js';
-import { theNetwork } from '../midnight/network.js';
-import type { CustomerWallet } from '../midnight/providers.js';
+import { theNetwork } from '../network-setting.js';
+import { privateStatePassword, type Settings } from '../settings.js';
 import { storeDir } from './deployment.js';
 import type { WriteCapability } from './write-capability.js';
 
@@ -52,12 +53,13 @@ const refuseAKeyTheStoreWouldRefuse = (key: string): void => {
 /**
  * The private state key, fetched when it is used and never defaulted: a default is a store every deployment can open.
  * A set key the store would refuse is refused here, at start, not at the store's first write.
+ * @param setting reads the key as the settings hold it when it is asked for, so it is never kept
  */
-export function storagePasswordFrom(env: NodeJS.ProcessEnv): () => Promise<string> {
-  const set = env.MIDNIGHT_PRIVATE_STATE_PASSWORD;
+export function storagePasswordFrom(setting: () => string | undefined): () => Promise<string> {
+  const set = setting();
   if (set) refuseAKeyTheStoreWouldRefuse(set);
   return async () => {
-    const key = env.MIDNIGHT_PRIVATE_STATE_PASSWORD;
+    const key = setting();
     if (!key) {
       throw new Error(
         'this deployment has no key for its private state store, and a write is the only ' +
@@ -131,13 +133,16 @@ export const guardedFeeSponsor = (payer: FeeSponsor): FeeSponsor => {
   };
 };
 
+/** The settings a deployment writes by. */
+type DeploymentSettings = Parameters<typeof feePayerFrom>[0] & Pick<Settings, 'MIDNIGHT_NETWORK_ID'>;
+
 export async function deploymentWriteCapability(
   root: string,
-  env: NodeJS.ProcessEnv,
+  settings: DeploymentSettings,
   wallets: HandedParties | null,
-  configuredFeePayer: (env: NodeJS.ProcessEnv) => FeeSponsor | null = (e) => feePayerFrom(e)
+  configuredFeePayer: (settings: DeploymentSettings) => FeeSponsor | null = (s) => feePayerFrom(s)
 ): Promise<WriteCapability | undefined> {
-  const configured = configuredFeePayer(env);
+  const configured = configuredFeePayer(settings);
   if (wallets?.sponsor && configured) {
     throw new Error(
       'a fee payer was handed to this process and its settings name another, so it did not ' +
@@ -152,10 +157,10 @@ export async function deploymentWriteCapability(
   const customer = wallets?.customer ?? (await coinlessCustomer());
   return {
     /* Read, never chosen: whoever holds it can change which proofs the contract accepts, outside the company's threshold. */
-    maintenanceAuthority: loadMaintenanceAuthority(storeDir(root, theNetwork(env))),
+    maintenanceAuthority: loadMaintenanceAuthority(storeDir(root, theNetwork(settings))),
     compiled: await compiledAccountContract(artifactsIn(root)),
     customer,
     sponsor,
-    storagePassword: storagePasswordFrom(env)
+    storagePassword: storagePasswordFrom(privateStatePassword)
   };
 }

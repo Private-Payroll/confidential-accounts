@@ -1,5 +1,6 @@
 /* What a device makes from the company's records and the proposal it opens, stood in for by what each case sets. */
-import type { LedgerForm } from '../../../src/core/assets.js';
+import type { LedgerForm } from 'vaults-core/core/assets.js';
+
 import type { OpenedRound } from './governed-call-builder.js';
 import type { RoundOnThePage } from './governed-call-on-device.js';
 import type * as MaterialMadeHere from './material-made-here.js';

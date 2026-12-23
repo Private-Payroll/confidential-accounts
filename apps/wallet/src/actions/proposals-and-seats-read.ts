@@ -1,6 +1,6 @@
-import type { SealedProposal } from '../../../../src/core/types.js';
-import { kindAsked, listedHere } from '../../../../packages/web-shared/src/vault-page-doors.js';
-import { RecordWithheld } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { kindAsked, listedHere } from 'vaults-web-shared/vault-page-doors.js';
+import { RecordWithheld } from 'vaults-web-shared/http-sealed-pool-store.js';
 import { governanceRecordsFor, type CompanyReach } from './company-reach.js';
 import { codeOfError, StepRefused, type Words } from './definition.js';
 import { ActionStopped } from './run.js';

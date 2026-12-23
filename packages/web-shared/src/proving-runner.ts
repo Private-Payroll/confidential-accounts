@@ -36,8 +36,8 @@
  * this device holds - a deposit's coin and its nonce included - and only the
  * proven transaction leaves the device.
  */
-import { NothingWasSent, type Job, type JobRunner } from '../../../src/core/jobs.js';
-import type { KeyMaterialSource } from '../../../src/midnight/wasm-proving.js';
+import { NothingWasSent, type Job, type JobRunner } from 'vaults-core/core/jobs.js';
+import type { KeyMaterialSource } from 'vaults-core/midnight/wasm-proving.js';
 
 /**
  * Where one job's unproven transaction comes from, and what circuit it is for.

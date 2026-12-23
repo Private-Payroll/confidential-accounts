@@ -2,11 +2,11 @@
  * **THE PAGE JUDGES NO COMMITTEE BY THE ROSTER.** The committee is the super admins' keys, so a key no signer holds is as
  * good as any. Its vault routes, `vaultServiceOver`, run over a stand-in for the service's answers.
  */
+import { type Hex } from 'vaults-core/core/crypto.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex } from '../../../src/core/crypto.js';
-import { readRoutesOver } from '../../../src/testing/service-routes-in-memory.js';
-import { vaultServiceOver } from '../../../src/testing/writes-over-a-send.js';
+import { readRoutesOver } from './testing/service-routes-in-memory.js';
+import { vaultServiceOver } from './testing/writes-over-a-send.js';
 
 const k = (n: number) => ({ tag: 'schnorr', value: n.toString(16).padStart(2, '0').repeat(32) });
 const VAULT = 'ab'.repeat(32) as Hex;

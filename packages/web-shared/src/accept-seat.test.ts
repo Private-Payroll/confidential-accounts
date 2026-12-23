@@ -13,8 +13,8 @@
  * nothing about what it published.
  */
 import { describe, it, expect } from 'vitest';
-import { SimulatedCommitments } from '../../../src/core/ledger.js';
-import { ownLeafReading, storedSignerLeaf } from '../../../src/core/signer-leaf.js';
+import { SimulatedCommitments } from 'vaults-core/core/ledger.js';
+import { ownLeafReading, storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
 import {
   newSigningKeypair,
   newWrappingKeypair,
@@ -23,9 +23,9 @@ import {
   unwrapKey,
   wrapKey,
   type Hex
-} from '../../../src/core/crypto.js';
+} from 'vaults-core/core/crypto.js';
 import { acceptSeatOnThisDevice, newSeatKeys, seatKeysFrom, type NewSeatKeys, type SeatDoors } from './accept-seat.js';
-import { seatBlinding, walletKeyProvedBy } from '../../../src/core/seat-opening.js';
+import { seatBlinding, walletKeyProvedBy } from 'vaults-core/core/seat-opening.js';
 import type { PendingSeat } from './keyring.js';
 
 /** The item at a place in a list; an item that is not there fails the test here rather than being read through. */
@@ -291,7 +291,7 @@ describe("THE FOUNDING SEAT'S KEYS ARE THE ONES THE WALLET GAVE", () => {
 
 describe('a seat taken on an invitation is made with the rights its role gives', () => {
   it("an approver's leaf commits to an approver's rights, kept with the seat; a code's seat, made before any role, to every vault", async () => {
-    const { rightsOfRole, rightsScopeOf } = await import('../../../src/core/seat-rights.js');
+    const { rightsOfRole, rightsScopeOf } = await import('vaults-core/core/seat-rights.js');
     const d = doorsThat();
     await acceptSeatOnThisDevice(ACCOUNT, SimulatedCommitments, d.doors, WALLET, undefined, { role: 'approver' });
     /* RED WHEN: a seat invited as an approver is made with every right on every vault, which the company's directory refuses. */

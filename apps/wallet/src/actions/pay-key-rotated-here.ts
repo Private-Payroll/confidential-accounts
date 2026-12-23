@@ -1,21 +1,22 @@
 /** The account's pay key moved to the one the company's newest key change carries, by the seats that stay. */
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { accountPayKeyLinks, payKeyCommitmentOf } from 'vaults-core/midnight/pay-key-commitment.js';
+import { ownPayKeyIn, ownWrapsIn, type PayKeyWrapsRead } from 'vaults-core/midnight/pay-key-wraps.js';
 import {
   type GovernedChangeAskedWithoutKeys,
   type GovernedOutcome,
   governOnDevice
-} from '../../../../packages/web-shared/src/company-change-on-device.js';
+} from 'vaults-web-shared/company-change-on-device.js';
 import {
   type CompanyKeyHere,
   companyKeyHere,
   ownSeatIn,
   type RotationDoors
-} from '../../../../packages/web-shared/src/company-key-here.js';
-import { withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
-import { NotHandedOver } from '../../../../packages/web-shared/src/hand-over.js';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { accountPayKeyLinks, payKeyCommitmentOf } from '../../../../src/midnight/pay-key-commitment.js';
-import { ownPayKeyIn, ownWrapsIn, type PayKeyWrapsRead } from '../../../../src/midnight/pay-key-wraps.js';
+} from 'vaults-web-shared/company-key-here.js';
+import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
+import { NotHandedOver } from 'vaults-web-shared/hand-over.js';
+
 import { type CompanyReach, governanceDoorsFor } from './company-reach.js';
 import type { StepContext } from './definition.js';
 import { sentFromTheOwnWallet } from './pay-key-sealed-here.js';

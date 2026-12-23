@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Hex } from '../../../src/core/crypto.js';
-import { MemorySealedPoolStore } from '../../../src/midnight/vault-pool.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
 
 /*
  * **A SEAT THAT MAY NOT FILE A VAULT'S RECORDS FILES NOTHING AGAIN OF WHAT A SIGNER WHO LEFT FILED.** When a vault's notes

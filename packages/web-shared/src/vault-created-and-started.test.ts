@@ -1,16 +1,16 @@
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { signRecordsKey } from 'midnight-identity/profile/records-key';
+import { type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { openNonceSecrets, startNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { sealSecretCopy } from 'vaults-core/midnight/on-chain-seal.js';
+import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { openVaultInfo, sealVaultInfo } from 'vaults-core/midnight/vault-info-record.js';
+import { type SealedPool } from 'vaults-core/midnight/vault-pool.js';
+import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex, toHex } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { openNonceSecrets, startNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
-import { sealSecretCopy } from '../../../src/midnight/on-chain-seal.js';
-import { type SealedCompanyRecord, signCompanyFiling } from '../../../src/midnight/sealed-record-wire.js';
-import { openVaultInfo, sealVaultInfo } from '../../../src/midnight/vault-info-record.js';
-import { type SealedPool } from '../../../src/midnight/vault-pool.js';
-import { aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
 import { proposalsKeptInATest } from './a-vaults-start-proposals.test-support.js';
 import { ReadRanOutOfTime, SERVICE_READ_BOUND_MS } from './read-bound.js';
 import { createCompanyVault } from './vault-created-and-started.js';

@@ -6,8 +6,8 @@
  * own ask, and the step's view's ask again before each write it makes.
  */
 import { describe, expect, it } from 'vitest';
-import { anchorTheRecordsHere, type AnchorDoors } from '../../../../packages/web-shared/src/records-anchored-here.js';
-import { throughAView, type AnchorDoorsBare } from '../../../../src/testing/anchor-doors-through-a-view.js';
+import { anchorTheRecordsHere, type AnchorDoors } from 'vaults-web-shared/records-anchored-here.js';
+import { throughAView, type AnchorDoorsBare } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { aCompanyOf } from './company-harness.test-support.js';
 
 const company = aCompanyOf({ people: 6 });

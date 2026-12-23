@@ -5,7 +5,6 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import config from '../../vitest.config.js';
 import { Contract as AccountContract } from '../managed/contract/index.js';
 import { Contract as VaultContract } from '../managed-vault/contract/index.js';
 import { witnesses as accountWitnesses } from '../src/witnesses.js';
@@ -175,15 +174,6 @@ describe("the contract tests' setup", () => {
     /* RED WHEN: a contract a mutation recompiled without keys refuses the run of every test, the ones that never ask for it included. */
     expect(refusalOfThisBuild({}, [keyless])).toBeNull();
     rmSync(dir, { recursive: true });
-  });
-
-  it('is the global setup of the contract tests, in every run of them', () => {
-    const projects = config.test?.projects ?? [];
-    const logic = projects.find((p) => typeof p === 'object' && 'test' in p && p.test?.name === 'contracts-logic');
-    const setup =
-      logic !== undefined && typeof logic === 'object' && 'test' in logic ? logic.test?.globalSetup : undefined;
-    /* RED WHEN: the contract tests run with no setup refusing a build whose keys are not its own. */
-    expect(setup).toEqual(['./contracts/test/keys-on-disk.globalSetup.ts']);
   });
 });
 

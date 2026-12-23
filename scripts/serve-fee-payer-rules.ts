@@ -1,31 +1,14 @@
-/**
- * THE RULES THE FEE PAYER'S OWN PROCESS STARTS BY, IN A FILE THAT BRINGS
- * NOTHING UP.
- *
- * Starting the fee payer means bringing a funded wallet up, which takes a seed,
- * a proof server, a sync and minutes. Every refusal it can make before that is
- * here, so it can be read and pinned without a wallet.
- */
-import { feeCeilingFrom, type FeeCeiling } from '../src/midnight/fee-ceiling.js';
+/** What the fee payer's own process starts by, decided before a wallet is brought up; it brings nothing up itself. */
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { FEE_CEILING_SETTING, type FeeCeiling, feeCeilingFrom } from 'vaults-core/midnight/fee-ceiling.js';
+
 import { SHORTEST_SECRET } from '../src/fee-payer/service.js';
-import { FEE_PAYER_SECRET_SETTING } from '../src/fee-payer/client.js';
-
-/** The loopback port the fee payer answers on. The web process names the same one. */
-export const FEE_PAYER_PORT_SETTING = 'MIDNIGHT_FEE_PAYER_PORT';
-
-/**
- * The seed of the wallet that pays.
- *
- * **SWAPPING THE WALLET THAT PAYS IS CHANGING THIS AND RESTARTING.** It has no
- * default. The obvious default is the seed the other doors on this machine pay
- * from, and two processes paying from one wallet book the same coins: the
- * fee payer's wallet is this process's alone.
- */
-export const FEE_PAYER_SEED_SETTING = 'MIDNIGHT_FEE_PAYER_SEED_FILE';
+import { FEE_PAYER_PORT_SETTING, FEE_PAYER_SECRET_SETTING, FEE_PAYER_SEED_SETTING } from '../src/settings.js';
 
 /** The fee payer is only ever served on this machine's own loopback. */
 export const FEE_PAYER_HOST = '127.0.0.1';
 
+/** What the fee payer starts with. */
 export interface FeePayerSetup {
   readonly port: number;
   readonly seedFile: string;
@@ -76,9 +59,9 @@ export function feePayerSetupFrom(
 
   let ceiling: FeeCeiling | null = null;
   try {
-    ceiling = feeCeilingFrom(env);
+    ceiling = feeCeilingFrom(env[FEE_CEILING_SETTING]);
   } catch (e) {
-    refusals.push(String((e as Error).message).replace(/\.$/, ''));
+    refusals.push(messageOf(e).replace(/\.$/, ''));
   }
 
   if (refusals.length > 0 || ceiling === null) return { refusals };

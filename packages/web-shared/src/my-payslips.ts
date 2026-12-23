@@ -2,11 +2,11 @@
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
+import { type AssetRegistry, assets, ledgerTokenOf } from 'vaults-core/core/assets.js';
+import type { Hex, WrappingKeypair } from 'vaults-core/core/crypto.js';
+import { NotYourPayslip, type OpenedPayslip, openPayslip, type SealedPayslip } from 'vaults-core/core/payslip-open.js';
+import { PAGE_OUT_OF_DATE, PAYSLIP_PAGE_HEADER, PAYSLIP_PAGE_VERSION } from 'vaults-core/core/payslip-page.js';
 
-import { type AssetRegistry, assets, ledgerTokenOf } from '../../../src/core/assets.js';
-import type { Hex, WrappingKeypair } from '../../../src/core/crypto.js';
-import { NotYourPayslip, type OpenedPayslip, openPayslip, type SealedPayslip } from '../../../src/core/payslip-open.js';
-import { PAGE_OUT_OF_DATE, PAYSLIP_PAGE_HEADER, PAYSLIP_PAGE_VERSION } from '../../../src/core/payslip-page.js';
 import type { ChainReader, PayslipPayment } from './payslip-worker-client.js';
 import { paidPublicly } from './public-payment.js';
 

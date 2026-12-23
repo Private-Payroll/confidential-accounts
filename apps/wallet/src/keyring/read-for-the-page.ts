@@ -3,7 +3,7 @@
 import type { Identity } from 'midnight-identity/keys/derivation';
 import type { KeyringRequest } from 'midnight-identity/profile/request';
 import { keyringHolderFor, type KeysRead, MOST_UNREAD_NAMED, unreadNameFor } from 'midnight-identity/profile/unlock';
-
+import type { Hex } from 'vaults-core/core/crypto.js';
 import {
   type Keyring,
   metadataOf,
@@ -12,8 +12,8 @@ import {
   type ServedKeys,
   servedKeysOpenedFrom,
   tidiedWith
-} from '../../../../packages/web-shared/src/keyring-blob.js';
-import type { Hex } from '../../../../src/core/crypto.js';
+} from 'vaults-web-shared/keyring-blob.js';
+
 import { type HeldHere, type KeyringMarks, openHeldKeyring } from './held-keyring.js';
 import { ownCopiesOpenedFrom, ownPayKeysOpenedFrom } from './own-copy-opener.js';
 

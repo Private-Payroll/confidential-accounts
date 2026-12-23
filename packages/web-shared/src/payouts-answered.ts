@@ -2,8 +2,9 @@
  * **A PAYMENT OUT OF A VAULT, BUILT AND PROVED IN THE VAULT WORKER**: a private payment, a merge of the vault's
  * notes, and a public payment, each built on the chain's state at one block as the page read it.
  */
-import { toBase64 } from './base64-bytes.js';
-import { payoutChainFromWire } from './one-block-read.js';
+import { toBase64 } from 'vaults-core/core/base64-bytes.js';
+import { payoutChainFromWire } from 'vaults-core/midnight/one-block-read.js';
+
 import type { VaultBuilderDeps } from './vault-builder.js';
 import { buildMerge, buildPayout, buildPublicPayout } from './vault-payout-builder.js';
 import type { VaultAnswer, VaultAsk } from './vault-worker-client.js';

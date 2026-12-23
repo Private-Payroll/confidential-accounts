@@ -3,27 +3,23 @@
  * It refuses a vault's set-up, the pay-record key until outrun, and a held one-off; a recovery is not withdrawn here.
  */
 import type { ActIntent } from 'midnight-identity/profile/request';
-
-import type { OpenedRound, RoundOnChain } from '../../../../packages/web-shared/src/governed-call-builder.js';
-import {
-  nothingWasSentBy,
-  SentAndNotYetSeen,
-  withCompanyKeys
-} from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { OpenedRound, RoundOnChain } from 'vaults-web-shared/governed-call-builder.js';
+import { nothingWasSentBy, SentAndNotYetSeen, withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import {
   type KindInTheWallet,
   kindInTheWallet,
   KINDS_IN_THE_WALLET,
   neverWithdrawn
-} from '../../../../packages/web-shared/src/proposal-kinds-in-the-wallet.js';
+} from 'vaults-web-shared/proposal-kinds-in-the-wallet.js';
 import {
   type WithdrawalOutcome,
   WithdrawalRefused,
   withdrawOnDevice
-} from '../../../../packages/web-shared/src/proposal-withdrawn-on-device.js';
-import { NotOpenedOnThisDevice } from '../../../../packages/web-shared/src/round-opened-here.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
+} from 'vaults-web-shared/proposal-withdrawn-on-device.js';
+import { NotOpenedOnThisDevice } from 'vaults-web-shared/round-opened-here.js';
+
 import { chainTimeOf } from './chain-time.js';
 import { companyReachFor, keptReach } from './company-reach.js';
 import { companyRecordsFor, pureCircuits } from './company-records-in-the-wallet.js';

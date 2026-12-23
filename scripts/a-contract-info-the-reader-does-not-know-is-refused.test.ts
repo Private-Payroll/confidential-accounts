@@ -4,9 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { ARTIFACTS, readContract } from 'vaults-contracts/scripts/artifact-scan';
 import { describe, expect, it } from 'vitest';
-
-import { ARTIFACTS, readContract } from './artifact-scan.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 

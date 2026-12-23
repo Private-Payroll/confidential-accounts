@@ -5,22 +5,22 @@ vi.mock('midnight-identity/network', async (original) =>
 );
 import { newWords } from 'midnight-identity';
 import { type CompanyLabel, drawCompanyLabel, readCompanyLabel } from 'midnight-identity/profile/company-label';
+import type { AssetRegistry } from 'vaults-core/core/assets.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { SimulatedCommitments, SimulatedLedger } from 'vaults-core/core/ledger.js';
+import { payslipKeypairForWallet } from 'vaults-core/core/payslip-key.js';
+import { NotYourPayslip, openPayslip, type SealedPayslip } from 'vaults-core/core/payslip-open.js';
+import type { RosterEmployee } from 'vaults-core/core/types.js';
+import { registryWithTestPrivateForms } from 'vaults-core/testing/assets.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
 
 import { deployedAt, present } from '../testing/an-account-harness.js';
-import { registryWithTestPrivateForms } from '../testing/assets.js';
-import { TEST_TOKEN } from '../testing/assets.js';
 import { freshStore } from '../testing/fresh-store.js';
-import { payeeFor } from '../testing/payees.js';
 import { aRunDrawnHere, type CompanyHere, payeeHere, payingStateOf } from '../testing/payslips-of-a-run-drawn-here.js';
-import { AccountService } from './account.js';
-import type { AssetRegistry } from './assets.js';
+import { AccountService } from './account-service.js';
 import { companyUnderLabel } from './company-address.js';
-import type { Hex } from './crypto.js';
-import { SimulatedCommitments, SimulatedLedger } from './ledger.js';
 import { PayrollService } from './payroll.js';
-import { payslipKeypairForWallet } from './payslip-key.js';
-import { NotYourPayslip, openPayslip, type SealedPayslip } from './payslip-open.js';
-import type { RosterEmployee } from './types.js';
 
 const ORIGIN = 'https://payroll.example';
 

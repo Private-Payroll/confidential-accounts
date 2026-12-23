@@ -1,15 +1,15 @@
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
+import type { CompanyKeys, KeysHeld } from 'vaults-core/core/company-key.js';
+import { SERVED, servedOr, servedProposalsOf } from 'vaults-core/core/company-records-served.js';
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import type { ProposalIdentityOf } from 'vaults-core/core/invitation.js';
+import type { RefusedEntry } from 'vaults-core/core/roster-record.js';
+import type { Account, SealedAccount } from 'vaults-core/core/types.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { PayKeyCopy } from 'vaults-core/midnight/seat-directory.js';
 
-import type { CompanyKeys, KeysHeld } from '../../../src/core/company-key.js';
-import { SERVED, servedOr, servedProposalsOf } from '../../../src/core/company-records-served.js';
-import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import type { ProposalIdentityOf } from '../../../src/core/invitation.js';
-import type { RefusedEntry } from '../../../src/core/roster-record.js';
-import type { Account, SealedAccount } from '../../../src/core/types.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import type { PayKeyCopy } from '../../../src/midnight/seat-directory.js';
 import { builderAnswersOf, type OpeningAsked } from './builder-answers-kept.js';
 import {
   type CompanyKeyHere,

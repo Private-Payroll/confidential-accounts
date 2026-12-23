@@ -2,16 +2,17 @@
  * A vault's own threshold decides its rounds and the account's threshold decides every governance round, on `SimulatedLedger` in this process (not a chain).
  */
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { openAccount } from 'vaults-core/core/account.js';
+import { NO_ASSET } from 'vaults-core/core/assets.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { commit, newBlinding } from 'vaults-core/core/crypto.js';
+import { SimulatedCommitments, SimulatedLedger } from 'vaults-core/core/ledger.js';
+import { NO_RETIREMENT } from 'vaults-core/midnight/retirement-digest.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import { describe, expect, it } from 'vitest';
 
-import { NO_RETIREMENT } from '../midnight/retirement-digest.js';
-import { TEST_TOKEN } from '../testing/assets.js';
 import { freshStore } from '../testing/fresh-store.js';
-import { AccountService, type CreatedAccount, openAccount } from './account.js';
-import { NO_ASSET } from './assets.js';
-import type { Hex } from './crypto.js';
-import { commit, newBlinding } from './crypto.js';
-import { SimulatedCommitments, SimulatedLedger } from './ledger.js';
+import { AccountService, type CreatedAccount } from './account-service.js';
 /** The `i`th of `xs`, refusing an index the list does not have. */
 const at = <T>(xs: readonly T[], i: number): T => {
   const x = xs[i];

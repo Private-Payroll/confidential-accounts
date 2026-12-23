@@ -1,7 +1,7 @@
 /** The recovery window as this device reads it from the company's records, read whole or said as unread, never as no window. */
-import type { Hex } from '../../../src/core/crypto.js';
-import type { ServiceOpener } from '../../../src/midnight/company-service-record.js';
-import { companyRecordEntry, recordKeyOf } from '../../../src/midnight/record-manifest.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { ServiceOpener } from 'vaults-core/midnight/company-service-record.js';
+import { companyRecordEntry, recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
 import {
   openRecoveryWindow,
   RECOVERY_WINDOW_RECORD,
@@ -10,14 +10,15 @@ import {
   windowMessage,
   windowOpenedWithTheCompanyKey,
   type WindowVersion
-} from '../../../src/midnight/recovery-window-record.js';
+} from 'vaults-core/midnight/recovery-window-record.js';
 import {
   fromCompanyWire,
   type SealedCompanyRecord,
   verifiedCompanyFiler
-} from '../../../src/midnight/sealed-record-wire.js';
-import { companyRecordKey, type DirectorySeat } from '../../../src/midnight/seat-directory.js';
-import { barReadable, quorumOf } from '../../../src/midnight/seat-quorum.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordKey, type DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
+import { barReadable, quorumOf } from 'vaults-core/midnight/seat-quorum.js';
+
 import type { CompanyKeyHere } from './company-key-here.js';
 import type { ServiceReach } from './company-service-here.js';
 import { countAsAnchoredFor, versionsWithheldIn } from './signed-record-here.js';

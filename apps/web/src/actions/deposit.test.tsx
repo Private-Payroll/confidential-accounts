@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom, privateAmount, publicAmount } from 'vaults-ui';
 import type { AddressesAndBalancesShown } from 'midnight-identity/profile/addresses-and-balances';
-import { NIGHT, StaticAssetRegistry, type Asset } from '../../../../src/core/assets.js';
+import { NIGHT, StaticAssetRegistry, type Asset } from 'vaults-core/core/assets.js';
 import { CHAIN_SAID, DEPOSIT_STEP, type DepositNow, type LastDepositChecked } from '../adapters/deposit.js';
 import type { VaultStanding } from '../adapters/company-rows.js';
 import { ACT_REFUSAL } from '../adapters/refusals.js';

@@ -1,12 +1,12 @@
 /* A deposit whose coin is filed and which fails before it is handed over ends its journal line, or says why not; the
  * built transaction ends inside the deposit's window with the whole margin for clocks kept. */
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { DepositJournalInStore } from 'vaults-core/midnight/vault-journal.js';
+import { MemorySealedPoolStore, type SealedPool } from 'vaults-core/midnight/vault-pool.js';
+import { readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { assert, describe, expect, it } from 'vitest';
 
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { DepositJournalInStore } from '../../../src/midnight/vault-journal.js';
-import { MemorySealedPoolStore, type SealedPool } from '../../../src/midnight/vault-pool.js';
-import { readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
 import { checkWhatThisBrowserDeposited } from './check-what-this-browser-sent.js';
 import { DepositLineNotEnded } from './deposit-line-ended.js';
 import {

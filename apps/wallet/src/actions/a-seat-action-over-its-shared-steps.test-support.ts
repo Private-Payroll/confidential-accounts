@@ -2,33 +2,33 @@
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
+import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import type { RotateChange } from 'vaults-core/midnight/seat-directory.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import type * as AnchoredOnTheWayInModule from 'vaults-web-shared/anchored-on-the-way-in.js';
+import type * as CompanyKeySealedModule from 'vaults-web-shared/company-key-sealed.js';
+import { type ViewHeld } from 'vaults-web-shared/company-view.js';
+import { believeAll, NOTHING_LANDED } from 'vaults-web-shared/company-view.test-support.js';
+import type { Keyring, OwedDirectoryEntry } from 'vaults-web-shared/keyring-blob.js';
+import type * as PayKeyWrappedHereModule from 'vaults-web-shared/pay-key-wrapped-here.js';
+import type { PayKeyWrapDoors } from 'vaults-web-shared/pay-key-wrapped-here.js';
+import type * as PoliciesResealedHereModule from 'vaults-web-shared/policies-resealed-here.js';
+import type * as RecordsAnchoredHereModule from 'vaults-web-shared/records-anchored-here.js';
+import type { AnsweredCall } from 'vaults-web-shared/records-source.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import type { CoinsKeptHere } from 'vaults-web-shared/vault-coins-kept-here.js';
+import type * as VaultKeysGivenModule from 'vaults-web-shared/vault-keys-given.js';
+import type * as VaultNotesHereModule from 'vaults-web-shared/vault-notes-here.js';
 import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
+import type * as VaultPageDoorsModule from 'vaults-web-shared/vault-page-doors.js';
+import type * as VaultPrivateDepositModule from 'vaults-web-shared/vault-private-deposit.js';
+import type * as VaultSecretGivenModule from 'vaults-web-shared/vault-secret-given.js';
+import type { VaultOnChainOnTheWire } from 'vaults-web-shared/vault-worker-wire.js';
+import { vaultsReadInTheView } from 'vaults-web-shared/vaults-read-in-the-view.js';
 import { vi } from 'vitest';
 
-import type * as AnchoredOnTheWayInModule from '../../../../packages/web-shared/src/anchored-on-the-way-in.js';
-import type * as CompanyKeySealedModule from '../../../../packages/web-shared/src/company-key-sealed.js';
-import { type ViewHeld } from '../../../../packages/web-shared/src/company-view.js';
-import { believeAll, NOTHING_LANDED } from '../../../../packages/web-shared/src/company-view.test-support.js';
-import type { Keyring, OwedDirectoryEntry } from '../../../../packages/web-shared/src/keyring-blob.js';
-import type * as PayKeyWrappedHereModule from '../../../../packages/web-shared/src/pay-key-wrapped-here.js';
-import type { PayKeyWrapDoors } from '../../../../packages/web-shared/src/pay-key-wrapped-here.js';
-import type * as PoliciesResealedHereModule from '../../../../packages/web-shared/src/policies-resealed-here.js';
-import type * as RecordsAnchoredHereModule from '../../../../packages/web-shared/src/records-anchored-here.js';
-import type { AnsweredCall } from '../../../../packages/web-shared/src/records-source.js';
-import type { CoinsKeptHere } from '../../../../packages/web-shared/src/vault-coins-kept-here.js';
-import type * as VaultKeysGivenModule from '../../../../packages/web-shared/src/vault-keys-given.js';
-import type * as VaultNotesHereModule from '../../../../packages/web-shared/src/vault-notes-here.js';
-import type * as VaultPageDoorsModule from '../../../../packages/web-shared/src/vault-page-doors.js';
-import type * as VaultPrivateDepositModule from '../../../../packages/web-shared/src/vault-private-deposit.js';
-import type * as VaultSecretGivenModule from '../../../../packages/web-shared/src/vault-secret-given.js';
-import type { VaultOnChainOnTheWire } from '../../../../packages/web-shared/src/vault-worker-wire.js';
-import { vaultsReadInTheView } from '../../../../packages/web-shared/src/vaults-read-in-the-view.js';
-import { signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import type { RotateChange } from '../../../../src/midnight/seat-directory.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
-import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
 import {
   aChainServing,
   aCompanyKeyHere,
@@ -100,7 +100,7 @@ vi.mock('./leaving-read-in-the-wallet.js', async (real) => ({
     return { boundaries: new Map([['ee'.repeat(32), {}]]), unchecked: new Set<string>() };
   }
 }));
-vi.mock('../../../../packages/web-shared/src/policies-resealed-here.js', async (real) => ({
+vi.mock('vaults-web-shared/policies-resealed-here.js', async (real) => ({
   ...(await real<typeof PoliciesResealedHereModule>()),
   sealPoliciesToNewSignersHere: async (doors: ResealDoors) => {
     t.order.push('reseal');
@@ -109,7 +109,7 @@ vi.mock('../../../../packages/web-shared/src/policies-resealed-here.js', async (
     return t.resealed ?? { sealed: [], refused: [], skipped: [], owed: [], notThisSeat: true };
   }
 }));
-vi.mock('../../../../packages/web-shared/src/pay-key-wrapped-here.js', async (real) => {
+vi.mock('vaults-web-shared/pay-key-wrapped-here.js', async (real) => {
   const actual = await real<typeof PayKeyWrappedHereModule>();
   return {
     ...actual,
@@ -131,7 +131,7 @@ vi.mock('./vault-secrets-changed-here.js', async (real) => ({
     return t.change;
   }
 }));
-vi.mock('../../../../packages/web-shared/src/company-key-sealed.js', async (real) => ({
+vi.mock('vaults-web-shared/company-key-sealed.js', async (real) => ({
   ...(await real<typeof CompanyKeySealedModule>()),
   rotateTheCompanyKeyHere: async (doors: RotationDoors) => {
     t.order.push('rotate');
@@ -141,14 +141,14 @@ vi.mock('../../../../packages/web-shared/src/company-key-sealed.js', async (real
     return next ?? { state: 'not-needed' };
   }
 }));
-vi.mock('../../../../packages/web-shared/src/vault-private-deposit.js', async (real) => ({
+vi.mock('vaults-web-shared/vault-private-deposit.js', async (real) => ({
   ...(await real<typeof VaultPrivateDepositModule>()),
   depositIntoCompanyVault: async () => {
     t.order.push('deposit');
     return { note: { nonce: '01'.repeat(32), token: '9b'.repeat(32), value: 1n } };
   }
 }));
-vi.mock('../../../../packages/web-shared/src/vault-notes-here.js', async (real) => ({
+vi.mock('vaults-web-shared/vault-notes-here.js', async (real) => ({
   ...(await real<typeof VaultNotesHereModule>()),
   vaultNotesHere: async (doors: NotesDoors, vault: string) => {
     t.order.push(`refile ${vault.slice(0, 4)}`);
@@ -156,7 +156,7 @@ vi.mock('../../../../packages/web-shared/src/vault-notes-here.js', async (real) 
     return t.notes;
   }
 }));
-vi.mock('../../../../packages/web-shared/src/anchored-on-the-way-in.js', async (real) => ({
+vi.mock('vaults-web-shared/anchored-on-the-way-in.js', async (real) => ({
   ...(await real<typeof AnchoredOnTheWayInModule>()),
   anchoredOnTheWayIn: async (doors: AnchorOnTheWayInDoors) => {
     t.order.push('anchor');
@@ -169,14 +169,14 @@ vi.mock('../../../../packages/web-shared/src/anchored-on-the-way-in.js', async (
     return { version: signedFor, anchor: {} };
   }
 }));
-vi.mock('../../../../packages/web-shared/src/records-anchored-here.js', async (real) => ({
+vi.mock('vaults-web-shared/records-anchored-here.js', async (real) => ({
   ...(await real<typeof RecordsAnchoredHereModule>()),
   anchorTheRecordsHere: async () => {
     t.order.push('anchor now');
     return t.anchorNow;
   }
 }));
-vi.mock('../../../../packages/web-shared/src/vault-page-doors.js', async (real) => {
+vi.mock('vaults-web-shared/vault-page-doors.js', async (real) => {
   const doors = await real<typeof VaultPageDoorsModule>();
   return {
     ...doors,
@@ -184,7 +184,7 @@ vi.mock('../../../../packages/web-shared/src/vault-page-doors.js', async (real) 
       t.store === null ? doors.deviceRecordsFor(...a) : t.store
   };
 });
-vi.mock('../../../../packages/web-shared/src/vault-secret-given.js', async (real) => {
+vi.mock('vaults-web-shared/vault-secret-given.js', async (real) => {
   const given = await real<typeof VaultSecretGivenModule>();
   return {
     ...given,
@@ -201,7 +201,7 @@ vi.mock('../../../../packages/web-shared/src/vault-secret-given.js', async (real
     }
   };
 });
-vi.mock('../../../../packages/web-shared/src/vault-keys-given.js', async (real) => ({
+vi.mock('vaults-web-shared/vault-keys-given.js', async (real) => ({
   ...(await real<typeof VaultKeysGivenModule>()),
   ownEntryFiled: async (_id: string, owed: { read(): unknown; settle(): Promise<void> }) => {
     t.owedFiled.push(owed.read());

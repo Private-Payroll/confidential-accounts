@@ -1,12 +1,13 @@
 /** The service's last payroll doors: withdrawing an invitation and handing out sealed payslips. */
+import type { SealedPayslip } from 'vaults-core/core/payslip-open.js';
+import type { Invite } from 'vaults-core/core/types.js';
+
 import type { CompanyAtStore } from '../db/company-at.js';
 import { VersionMoved, versionOf } from '../db/company-store/versioned.js';
 import type { PostgresStore } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { companyUnderLabel } from './company-address.js';
-import type { SealedPayslip } from './payslip-open.js';
-import type { Invite } from './types.js';
-export { canonicalPeriod, runLegOf } from './run-legs.js';
+export { canonicalPeriod, runLegOf } from 'vaults-core/core/run-legs.js';
 
 export class PayrollService {
   constructor(private store: CompanyAtStore & Pick<PostgresStore, 'runsUnderLabel' | 'accountUnderLabel'>) {}

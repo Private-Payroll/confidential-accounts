@@ -1,11 +1,11 @@
 import * as L from '@midnightntwrk/ledger-v9';
+import { CommitteeChain } from 'vaults-contracts/test/a-chain-holding-contracts-under-a-committee';
+import { committeeDifference, contractsOwingAChange, seatsOf } from 'vaults-core/midnight/committee-change.js';
+import { buildCommitteeChange } from 'vaults-core/midnight/company-authority.js';
+import { type AuthorityRead, authorityShapeOf, type OnChainAuthority } from 'vaults-core/midnight/ledger.js';
 import { describe, expect, it } from 'vitest';
 
-import { CommitteeChain } from '../../contracts/test/a-chain-holding-contracts-under-a-committee.js';
 import { refusalForCommitteeChange, refusalForHandover } from '../wiring/deploy-and-handover-submission.js';
-import { committeeDifference, contractsOwingAChange, seatsOf } from './committee-change.js';
-import { buildCommitteeChange } from './company-authority.js';
-import { type AuthorityRead, authorityShapeOf, type OnChainAuthority } from './ledger.js';
 
 /* A company's committee changes after its contracts were created held by it: which contracts owe the change, how it is
  * put together from signatures made one at a time, and what the fee payer pays for, applied by the ledger's own state machine. */

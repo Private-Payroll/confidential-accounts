@@ -5,18 +5,19 @@
 export {};
 
 import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { ContractState } from '@midnight-ntwrk/compact-runtime';
+import type { LedgerStatus } from 'vaults-core/core/ledger.js';
+import { contractStateAt } from 'vaults-core/midnight/contract-state-at.js';
+import { type NetworkName } from 'vaults-core/midnight/network.js';
+import { publicDataProviderAt } from 'vaults-core/midnight/providers.js';
+import { parseVaultRegistry, theVault, vaultRegistryFile } from 'vaults-core/midnight/vault-record.js';
 
-import type { LedgerStatus } from '../src/core/ledger.js';
 import { loadEnvFile } from '../src/db/connect.js';
 import { contractsKept, type RecordedContract } from '../src/db/system-views.js';
-import { contractStateAt } from '../src/midnight/contract-state-at.js';
-import { type NetworkName, theNetwork } from '../src/midnight/network.js';
-import { publicDataProviderAt } from '../src/midnight/providers.js';
-import { parseVaultRegistry, theVault, vaultRegistryFile } from '../src/midnight/vault-record.js';
+import { theNetwork } from '../src/network-setting.js';
 import { ContractBook } from '../src/wiring/account-contract.js';
 import {
   type Deployment,
@@ -216,7 +217,7 @@ function resolveTheDeployment(): { network: NetworkName; d: Deployment | undefin
 
   let d: Deployment | undefined;
   try {
-    d = deployment(ROOT, process.env);
+    d = deployment(ROOT);
     if (d.contractAddress === null) {
       throw new Error(
         `no account was deployed from this machine on ${network}, so there is no address to read; ` +
@@ -333,7 +334,7 @@ async function runOne(
   resolvable: (id: string) => boolean
 ): Promise<{ reading: Reading; ms: number }> {
   /* The product's own rule runs here: an address no chain assigned, or another ledger wrote, is refused. */
-  const startup = startProduct(new ContractBook(async (id) => recordedFor(id), 'chain'), ROOT, process.env);
+  const startup = startProduct(new ContractBook(async (id) => recordedFor(id), 'chain'), ROOT);
   if ('refusal' in startup) {
     say(`  ${R}✗${O} the running set did not assemble`);
     for (const line of startup.refusal.split('\n')) if (line.trim()) say(`    ${line.trim()}`);
@@ -490,7 +491,7 @@ async function theVaultsCounters(d: Deployment, address: string): Promise<void> 
 
   const forced: { payments?: string; notes?: string } = {};
   try {
-    const { ledger: readVaultState } = await import('../contracts/managed-vault/contract/index.js');
+    const { ledger: readVaultState } = await import('vaults-contracts/vault');
     const parsed = readVaultState(state.data);
     const notes = String(parsed.notes.size());
     const payments = String(parsed.payments);
@@ -519,7 +520,7 @@ async function theVaultsCounters(d: Deployment, address: string): Promise<void> 
  * Guarded, so the rules next door and everything importable from here can be
  * exercised by a test without this file reaching a network or exiting.
  */
-const RUN_DIRECTLY = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
+const RUN_DIRECTLY = import.meta.main;
 
 if (RUN_DIRECTLY) {
   /* Without the network named, nothing is read. */

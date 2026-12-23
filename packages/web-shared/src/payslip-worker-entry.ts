@@ -4,10 +4,10 @@
  */
 import { asContractAddress } from '@midnightntwrk/midnight-js-types';
 import { ensureBuffer } from 'midnight-identity/browser';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { decodedState } from 'vaults-core/midnight/decoded-state.js';
 import { z } from 'zod';
 
-import type { Hex } from '../../../src/core/crypto.js';
-import { decodedState } from '../../../src/midnight/decoded-state.js';
 import type { PayslipAnswer, PayslipAsk, PayslipPayment } from './payslip-worker-client.js';
 import { type IndexerEndpoints, publicDataProviderFor } from './public-data.js';
 import { type ContractStateSource, type ReadLedger, recordedAt } from './recorded-payments.js';
@@ -42,7 +42,7 @@ const realDeps: PayslipReaderDeps = {
     }
     return reader;
   },
-  readLedger: async () => (await import('../../../contracts/managed/contract/index.js')).ledger,
+  readLedger: async () => (await import('vaults-contracts/account')).ledger,
   movementOf: async (payment) => {
     const { contractCircuits, movementOfPayslip } = await import('./payslip-movement.js');
     return movementOfPayslip(await contractCircuits(), payment);

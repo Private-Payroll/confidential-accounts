@@ -12,6 +12,16 @@ vi.mock('midnight-identity/network', async (original) =>
 import { identityFromSecret } from 'midnight-identity';
 import { type JoinCode, signJoinCode } from 'midnight-identity/profile/join-code';
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
+import { pureCircuits } from 'vaults-contracts/account';
+import { canonical, type Hex, newWrappingKeypair, parseCanonical, unseal, unwrapKey } from 'vaults-core/core/crypto.js';
+import { sealPerson } from 'vaults-core/core/person-record.js';
+import { batchDigestOf, newProposalId, sealPayrollProposal } from 'vaults-core/core/proposal-filing.js';
+import { signRunFiling } from 'vaults-core/core/run-filing.js';
+import { openSealedRun, sealedRunOf } from 'vaults-core/core/run-legs.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { bodyField, bodyList } from 'vaults-core/testing/answer-body.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
 import { companyViewFor, viewHeldOver } from 'vaults-web-shared/company-view.js';
 import { CompanyChangedMeanwhile } from 'vaults-web-shared/company-view-probe.js';
 import type { RoundOnChain } from 'vaults-web-shared/governed-call-builder.js';
@@ -29,23 +39,13 @@ import {
   samePeopleAsDrawn
 } from 'vaults-web-shared/run-drawn-here.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
+import { enteredHere } from 'vaults-web-shared/testing/records-entered.js';
+import { readRoutesOver } from 'vaults-web-shared/testing/service-routes-in-memory.js';
+import { listsOver, viewOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
 
-import { pureCircuits } from '../../contracts/managed/contract/index.js';
-import { canonical, type Hex, newWrappingKeypair, parseCanonical, unseal, unwrapKey } from '../core/crypto.js';
-import { sealPerson } from '../core/person-record.js';
-import { batchDigestOf, newProposalId, sealPayrollProposal } from '../core/proposal-filing.js';
-import { signRunFiling } from '../core/run-filing.js';
-import { openSealedRun, sealedRunOf } from '../core/run-legs.js';
-import type { SealedProposal } from '../core/types.js';
-import { theNetwork } from '../midnight/network.js';
-import { signCompanyFiling, toCompanyWire } from '../midnight/sealed-record-wire.js';
+import { theNetwork } from '../network-setting.js';
 import { aServiceMethodOf } from '../testing/a-service-method.js';
-import { bodyField, bodyList } from '../testing/answer-body.js';
-import { payeeFor } from '../testing/payees.js';
-import { enteredHere } from '../testing/records-entered.js';
-import { readRoutesOver } from '../testing/service-routes-in-memory.js';
-import { listsOver, viewOver, writesOver } from '../testing/writes-over-a-send.js';
 import {
   ACME,
   acmeChain,
@@ -294,7 +294,10 @@ describe("A RUN IS DRAWN ON A SIGNER'S DEVICE", () => {
     } finally {
       const here = (await readPeopleHere({ ...peopleOn(ADA) })).notBelieved.includes(six.id);
       expect(here).toBe(true);
-      const opened = (await import('../core/person-record.js')).openPerson((await personVersions(six.id)).at(-2)!, KEY);
+      const opened = (await import('vaults-core/core/person-record.js')).openPerson(
+        (await personVersions(six.id)).at(-2)!,
+        KEY
+      );
       const refiled = signCompanyFiling(
         sealPerson(opened, (await newestPerson(six.id))!.version + 1, 0, KEY),
         ADA.signingSecret

@@ -4,26 +4,26 @@
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { signDirectoryEntry, signRecordsKey } from 'midnight-identity/profile/records-key';
+import { fromHex, type Hex, newSigningKeypair, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { sealVaultKeysOffer, signVaultKeys } from 'vaults-core/core/vault-keys.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { EMPTY_ROOT } from 'vaults-core/midnight/record-tree.js';
+import { directoryEntryMade } from 'vaults-core/midnight/seat-directory.js';
+import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import type * as CompanyJudges from 'vaults-web-shared/company-judges.js';
 import { ViewEnded } from 'vaults-web-shared/company-view-probe.js';
 import type * as DirectoryFiledHere from 'vaults-web-shared/directory-filed-here.js';
 import type * as Keyring from 'vaults-web-shared/keyring.js';
 import type * as RosterFiledHere from 'vaults-web-shared/roster-filed-here.js';
 import type * as ServiceTransport from 'vaults-web-shared/service-transport.js';
+import { seatOpenedFor } from 'vaults-web-shared/testing/directory-seats.js';
 import type * as VaultInfoHere from 'vaults-web-shared/vault-info-here.js';
 import type * as VaultPageDoors from 'vaults-web-shared/vault-page-doors.js';
 import type * as WalletAsks from 'vaults-web-shared/wallet-asks.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { fromHex, type Hex, newSigningKeypair, signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import { sealVaultKeysOffer, signVaultKeys } from '../../../../src/core/vault-keys.js';
-import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
-import { EMPTY_ROOT } from '../../../../src/midnight/record-tree.js';
-import { directoryEntryMade } from '../../../../src/midnight/seat-directory.js';
-import { MemorySealedPoolStore } from '../../../../src/midnight/vault-pool.js';
-import { accountAddressFrom, companyLabelFrom } from '../../../../src/testing/branded-ids.js';
-import { seatOpenedFor } from '../../../../src/testing/directory-seats.js';
 import type * as FilingJudge from './filing-judge.js';
 import { openViewOf, type PageView } from './filing-judge.js';
 
@@ -343,7 +343,7 @@ vi.mock('vaults-web-shared/vault-worker-client.js', () => ({
     },
     /* The leaf each directory entry's opening makes, as the worker works it out with the account's own compiled `signerLeaf`. */
     seatOpenings: async (input: { openings: readonly { publicKey: string; scope: string; blinding: string }[] }) => {
-      const { leafOfTheContract } = await import('../../../../src/testing/directory-seats.js');
+      const { leafOfTheContract } = await import('vaults-web-shared/testing/directory-seats.js');
       return { openings: input.openings.map((o) => ({ leaf: leafOfTheContract(o), tag: null })) };
     },
     /* The account's own heads, and its history at the wallet's indexer: the stand-in chain holds no anchor. */
@@ -411,9 +411,9 @@ vi.mock('vaults-web-shared/vault-worker-client.js', () => ({
     startStanding: async (input: { secret?: string; window?: unknown }) => {
       const st = kr.start;
       /* One seat's copy, sealed to the key it published as the vault worker seals it. */
-      const { sealSecretCopy } = await import('../../../../src/midnight/on-chain-seal.js');
-      const { aSeat } = await import('../../../../src/testing/a-seat-that-opens-its-own-copy.js');
-      const { toHex: hexOf } = await import('../../../../src/core/crypto.js');
+      const { sealSecretCopy } = await import('vaults-core/midnight/on-chain-seal.js');
+      const { aSeat } = await import('vaults-core/testing/a-seat-that-opens-its-own-copy.js');
+      const { toHex: hexOf } = await import('vaults-core/core/crypto.js');
       const { seat: reader, sealingKey } = aSeat(0x11);
       const parts =
         input.secret === undefined

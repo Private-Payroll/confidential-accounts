@@ -1,7 +1,8 @@
 /** The vault's secret a step out of it is built with, from the company's records and this signer's own copy on the chain. */
-import { fromHex, type Hex } from '../../../src/core/crypto.js';
-import { NonceSecretUnreadable, openNonceSecrets } from '../../../src/midnight/company-nonce-secret.js';
-import type { FiledPoolVersion, PassedOverVersion } from '../../../src/midnight/vault-pool.js';
+import { fromHex, type Hex } from 'vaults-core/core/crypto.js';
+import { NonceSecretUnreadable, openNonceSecrets } from 'vaults-core/midnight/company-nonce-secret.js';
+import type { FiledPoolVersion, PassedOverVersion } from 'vaults-core/midnight/vault-pool.js';
+
 import { refusedBeforeSending } from './hand-over.js';
 import { versionsAsFiledOf } from './http-sealed-pool-store.js';
 import { nonceSecretOpenerOf } from './own-copy-opened.js';

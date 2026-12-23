@@ -1,27 +1,27 @@
 // A proposal's raise, approval, withdrawal and carrying out are relayed with no key, only for a seat that may act,
 // over real HTTP and a stand-in chain: Ada holds a seat, Bo an approver's, Eve another company's, Cy no seat.
-import { beforeAll, describe, expect, it, vi } from 'vitest';
-
-import { pureCircuits } from '../../contracts/managed/contract/index.js';
-import { pureCircuits as vaultPure } from '../../contracts/managed-vault/contract/index.js';
-import { ANOTHER_REQUEST_HOLDS_IT } from '../core/another-request-holds-it.js';
-import type { Hex } from '../core/crypto.js';
-import { signingPublicKeyOf } from '../core/crypto.js';
-import { DEVICE_RAISE_VERSION } from '../core/device-raise.js';
-import { acceptanceHashOf } from '../core/invitation.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import { pureCircuits as vaultPure } from 'vaults-contracts/vault';
+import { ANOTHER_REQUEST_HOLDS_IT } from 'vaults-core/core/another-request-holds-it.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { DEVICE_RAISE_VERSION } from 'vaults-core/core/device-raise.js';
+import { acceptanceHashOf } from 'vaults-core/core/invitation.js';
 import {
   batchDigestOf,
   type ProposalFiling,
   raiseByOf,
   sealTransferProposal,
   signProposalFiling
-} from '../core/proposal-filing.js';
-import type { Invite, SealedProposal } from '../core/types.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { secretRunWindowFrom } from '../midnight/secret-run-window.js';
-import { adoptionRoundOf, firstSecretRunCarriedOf, secretRunOf } from '../midnight/vault-start.js';
-import { aSeat } from '../testing/a-seat-that-opens-its-own-copy.js';
-import { bodyField } from '../testing/answer-body.js';
+} from 'vaults-core/core/proposal-filing.js';
+import type { Invite, SealedProposal } from 'vaults-core/core/types.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { secretRunWindowFrom } from 'vaults-core/midnight/secret-run-window.js';
+import { adoptionRoundOf, firstSecretRunCarriedOf, secretRunOf } from 'vaults-core/midnight/vault-start.js';
+import { aSeat } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+
 import { ADA, BO, chains, CO, keptNow, OTHER, seatOf, sendAs, store } from './a-company-of-two-seats.test-support.js';
 import {
   adopted,

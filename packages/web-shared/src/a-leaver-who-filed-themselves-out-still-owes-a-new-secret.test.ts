@@ -2,9 +2,7 @@
  * A signer who files the vault's secret wrapped to everyone but themselves, then leaves, still owes a new secret: the
  * rotation reads only the chain, and the deposit gate compares the chain's two counts, as the vault does.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-import { type Hex, toHex } from '../../../src/core/crypto.js';
+import { type Hex, toHex } from 'vaults-core/core/crypto.js';
 import {
   admitToNonceSecret,
   newNonceSecret,
@@ -13,11 +11,13 @@ import {
   refileNonceSecret,
   rotateNonceSecret,
   startNonceSecret
-} from '../../../src/midnight/company-nonce-secret.js';
-import { sealSecretCopy, type SecretReader } from '../../../src/midnight/on-chain-seal.js';
-import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { MemorySealedPoolStore, type SealedPool } from '../../../src/midnight/vault-pool.js';
-import { type ASeat, aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
+} from 'vaults-core/midnight/company-nonce-secret.js';
+import { sealSecretCopy, type SecretReader } from 'vaults-core/midnight/on-chain-seal.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { MemorySealedPoolStore, type SealedPool } from 'vaults-core/midnight/vault-pool.js';
+import { type ASeat, aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { depositCoinOnThisDevice, VaultSecretBeingChanged } from './deposit-on-device.js';
 import type { RunKept } from './vault-doors.js';
 import { standIn } from './vault-operation.test-support.js';

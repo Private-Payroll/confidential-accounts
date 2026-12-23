@@ -1,7 +1,8 @@
 /** A test's own writes of what a store holds, each over the version kept now, or as a new row: a test setting a case up writes as the case needs, not as a route would after a read. */
-import type { CollectedCommitteeSignatures } from '../core/committee-kept.js';
-import type { CompanyVault, Invite, SealedAccount, SealedProposal, SealedRun } from '../core/types.js';
-import type { CompanyVaultKeyIndex, VaultKeysOffer } from '../core/vault-keys.js';
+import type { CollectedCommitteeSignatures } from 'vaults-core/core/committee-kept.js';
+import type { CompanyVault, Invite, SealedAccount, SealedProposal, SealedRun } from 'vaults-core/core/types.js';
+import type { CompanyVaultKeyIndex, VaultKeysOffer } from 'vaults-core/core/vault-keys.js';
+
 import { partVersionsOf, type PostgresStore, versionOf } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { aCompanyMade } from './scopes-through-their-checks.js';

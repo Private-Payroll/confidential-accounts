@@ -1,8 +1,5 @@
 /** What the fee payer reads in a private or a public deposit into a vault before it pays the fee. */
 import { type ContractCall, entryPointHash, type Proofish, type SignatureVerifyingKey } from '@midnightntwrk/ledger-v9';
-
-import { callAndItsClaims, isADepositIntoThisVault } from '../../packages/web-shared/src/calls-a-vault-claims.js';
-import { readPublicDepositCall } from '../../packages/web-shared/src/public-deposit-call.js';
 import {
   bare,
   movesNoPrivateCoin,
@@ -10,14 +7,16 @@ import {
   paysNoFeeOfItsOwn,
   type SubmittedIntent,
   type SubmittedTransaction
-} from '../midnight/account-deploy.js';
+} from 'vaults-core/midnight/account-deploy.js';
+import { callAndItsClaims, isADepositIntoThisVault } from 'vaults-core/midnight/calls-a-vault-claims.js';
+import { readPublicDepositCall } from 'vaults-core/midnight/public-deposit-call.js';
 import {
   balancedIn,
   privateOffersOf,
   publicOffersOf,
   segmentsOf,
   theOneIntentOf
-} from './what-a-transaction-carries.js';
+} from 'vaults-core/wiring/what-a-transaction-carries.js';
 
 /** The vault a private deposit goes into, and the company account its `deposit` calls. */
 interface DepositInto {

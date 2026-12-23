@@ -2,27 +2,27 @@
  * and what it reads are stood in for, and what is pinned is what the wallet decides before anything is sent. */
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import type { PayrollRound } from 'vaults-core/core/account.js';
+import type { LedgerForm } from 'vaults-core/core/assets.js';
+import { PUBLIC_PAYMENT_SAYS } from 'vaults-core/core/movement.js';
+import type { Employee, PayrollRun, RunLeg } from 'vaults-core/core/types.js';
+import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
+import type { PrivatePaymentOrderOnTheWire } from 'vaults-core/midnight/private-payment-wire.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import type * as LegPaid from 'vaults-web-shared/leg-paid-here.js';
+import type * as PaymentsMade from 'vaults-web-shared/payments-made-here.js';
+import type * as Rounds from 'vaults-web-shared/payroll-rounds-here.js';
+import type * as RoundOpened from 'vaults-web-shared/round-opened-here.js';
+import type { ChargeInFlight } from 'vaults-web-shared/run-charged-here.js';
+import type * as RunRebuilt from 'vaults-web-shared/run-rebuilt-here.js';
+import { aOneSeatDirectory } from 'vaults-web-shared/testing/a-companys-records-read-here.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { inFlightInMemory } from 'vaults-web-shared/vault-operation.test-support.js';
+import type { PaymentInFlight } from 'vaults-web-shared/vault-payment-in-flight.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
-import type * as LegPaid from '../../../../packages/web-shared/src/leg-paid-here.js';
-import type * as PaymentsMade from '../../../../packages/web-shared/src/payments-made-here.js';
-import type * as Rounds from '../../../../packages/web-shared/src/payroll-rounds-here.js';
-import type * as RoundOpened from '../../../../packages/web-shared/src/round-opened-here.js';
-import type { ChargeInFlight } from '../../../../packages/web-shared/src/run-charged-here.js';
-import type * as RunRebuilt from '../../../../packages/web-shared/src/run-rebuilt-here.js';
-import { inFlightInMemory } from '../../../../packages/web-shared/src/vault-operation.test-support.js';
-import type { PaymentInFlight } from '../../../../packages/web-shared/src/vault-payment-in-flight.js';
-import type { PayrollRound } from '../../../../src/core/account.js';
-import type { LedgerForm } from '../../../../src/core/assets.js';
-import { PUBLIC_PAYMENT_SAYS } from '../../../../src/core/movement.js';
-import type { Employee, PayrollRun, RunLeg } from '../../../../src/core/types.js';
-import type { PrivatePaymentOrderOnTheWire } from '../../../../src/midnight/private-payment-wire.js';
-import { aOneSeatDirectory } from '../../../../src/testing/a-companys-records-read-here.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../../src/testing/assets.js';
 import {
   ACCOUNT,
   aChainServing,
@@ -55,7 +55,7 @@ const t = vi.hoisted(() => ({
   standing: { held: 'open', approvals: 2, needed: 2, raisedAt: 1, approvedHere: true } as RoundOnChain,
   held: [] as string[]
 }));
-vi.mock('../../../../packages/web-shared/src/leg-paid-here.js', async (real) => ({
+vi.mock('vaults-web-shared/leg-paid-here.js', async (real) => ({
   ...(await real<typeof LegPaid>()),
   payAnApprovedLeg: async (...[doors, leg]: PaidWith): Promise<LegPaid.LegPaid> => {
     t.calls.push('pay');
@@ -73,7 +73,7 @@ vi.mock('../../../../packages/web-shared/src/leg-paid-here.js', async (real) => 
     };
   }
 }));
-vi.mock('../../../../packages/web-shared/src/payments-made-here.js', async (real) => ({
+vi.mock('vaults-web-shared/payments-made-here.js', async (real) => ({
   ...(await real<typeof PaymentsMade>()),
   legToPayHere: async (...a: Parameters<typeof PaymentsMade.legToPayHere>) => {
     const [, , runId, , , which, retry] = a;
@@ -81,7 +81,7 @@ vi.mock('../../../../packages/web-shared/src/payments-made-here.js', async (real
     return { order: setFirst(t.order, 'the order'), proposalId: retry ?? 'prp_leg' };
   }
 }));
-vi.mock('../../../../packages/web-shared/src/run-rebuilt-here.js', async (real) => ({
+vi.mock('vaults-web-shared/run-rebuilt-here.js', async (real) => ({
   ...(await real<typeof RunRebuilt>()),
   keptRunHere: async (...a: Parameters<typeof RunRebuilt.keptRunHere>) => {
     const [, accountId, runId] = a;
@@ -94,11 +94,11 @@ vi.mock('../../../../packages/web-shared/src/run-rebuilt-here.js', async (real) 
     };
   }
 }));
-vi.mock('../../../../packages/web-shared/src/payroll-rounds-here.js', async (real) => ({
+vi.mock('vaults-web-shared/payroll-rounds-here.js', async (real) => ({
   ...(await real<typeof Rounds>()),
   payrollRoundsHere: () => t.rounds
 }));
-vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real) => ({
+vi.mock('vaults-web-shared/round-opened-here.js', async (real) => ({
   ...(await real<typeof RoundOpened>()),
   openTheRoundHere: async () => {
     t.calls.push('opened');
@@ -130,11 +130,11 @@ vi.mock('./upkeep.js', async (real) => {
 
 const { payRunAction } = await import('./pay-run.js');
 const { walletHoldsTheMergeKey } = await import('../chain/key-material.js');
-const { LegStopped } = await import('../../../../packages/web-shared/src/leg-paid-here.js');
+const { LegStopped } = await import('vaults-web-shared/leg-paid-here.js');
 const { PaymentLandedUnrecorded, PaymentNotYetSeen, PaymentStillInFlight } =
-  await import('../../../../packages/web-shared/src/vault-payment-in-flight.js');
-const { PublicPaymentNotYetSeen } = await import('../../../../packages/web-shared/src/vault-public-payout.js');
-const { pureCircuits: P } = await import('../../../../contracts/managed/contract/index.js');
+  await import('vaults-web-shared/vault-payment-in-flight.js');
+const { PublicPaymentNotYetSeen } = await import('vaults-web-shared/vault-public-payout.js');
+const { pureCircuits: P } = await import('vaults-contracts/account');
 
 const LABEL = drawCompanyLabel();
 const VAULT = 'de'.repeat(32);

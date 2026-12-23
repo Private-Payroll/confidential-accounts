@@ -9,7 +9,7 @@ import { unshieldedClaimRefusal } from 'midnight-identity/profile/address-claim-
 import { readJoinCode, writeJoinCode, type JoinCode } from 'midnight-identity/profile/join-code';
 import { signDirectoryEntry } from 'midnight-identity/profile/records-key';
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { signingPublicKeyOf, toHex, type Hex } from '../../../../src/core/crypto.js';
+import { signingPublicKeyOf, toHex, type Hex } from 'vaults-core/core/crypto.js';
 import {
   acceptanceProofOf,
   invitationIdOf,
@@ -18,14 +18,14 @@ import {
   signOffer,
   utcMomentOf,
   type InvitationOffer
-} from '../../../../src/core/invitation.js';
-import { inboxPublicKey, openFromInbox } from '../../../../src/core/sealed-records.js';
+} from 'vaults-core/core/invitation.js';
+import { inboxPublicKey, openFromInbox } from 'vaults-core/core/sealed-records.js';
 import { addressFor } from 'midnight-identity';
 import { signatureVerifyingKey } from '@midnightntwrk/ledger-v9';
 import { addressOfVerifyingKey } from 'midnight-identity/profile/disclosure';
 import { claimByAddressAction, heldAt } from './claim-by-address.js';
 import type { StepContext } from './definition.js';
-import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
+import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
 import { stepOverItsCall } from './step-views.test-support.js';
 
 /* A person added by an unshielded address claims their place from their own wallet: the wallet opens the offer the

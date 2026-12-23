@@ -2,22 +2,23 @@
  * An approved run charged to its vault's period, built and proved on a signer's device against the period's running
  * total worked out again here from the chain's marks and the company's records, taken only where it opens the chain's.
  */
-import type { Ledger, pureCircuits, RunTerms } from '../../../contracts/managed/contract/index.js';
-import type { AccountPrivateState, PolicyOpening } from '../../../contracts/src/witnesses.js';
-import { fromHex, toHex } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { HEX64 } from '../../../src/midnight/directory-change-shape.js';
-import { payKeyCheckedAt } from '../../../src/midnight/pay-key-epochs.js';
-import { sumTreeOfLeaves } from '../../../src/midnight/payout-tree.js';
+import type { Ledger, pureCircuits, RunTerms } from 'vaults-contracts/account';
+import type { AccountPrivateState, PolicyOpening } from 'vaults-contracts/witnesses';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { SPENDS_NO_COIN } from 'vaults-core/midnight/contract-calls.js';
+import { HEX64 } from 'vaults-core/midnight/directory-change-shape.js';
+import { payKeyCheckedAt } from 'vaults-core/midnight/pay-key-epochs.js';
+import { sumTreeOfLeaves } from 'vaults-core/midnight/payout-tree.js';
 import {
   NO_LEG,
   periodOf,
   policyOpeningFromWire,
   type PolicyOpeningOnTheWire,
   retryArgsOf
-} from '../../../src/midnight/spending-policy-record.js';
+} from 'vaults-core/midnight/spending-policy-record.js';
+
 import { recordAnswering } from './account-record.js';
-import { SPENDS_NO_COIN } from './contract-call-built.js';
 import { refuseAnAssetBlindingNotOfThePayKey } from './governance-payload.js';
 import { type AccountCallChain, type GovernedCallDeps } from './governed-call-builder.js';
 import { throwawayKeys } from './vault-builder.js';

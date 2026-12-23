@@ -2,16 +2,17 @@
  * What crosses between the page and the vault worker: every ask, every answer and the shapes they carry, each state and
  * key as base64 of its bytes. Types only.
  */
-import type { VaultCallOnChain } from '../../../src/midnight/note-index.js';
-import type { PayKeyWrapsRead } from '../../../src/midnight/pay-key-wraps.js';
+import type { VaultCallOnChain } from 'vaults-core/midnight/note-index.js';
+import type { PayKeyWrapsRead } from 'vaults-core/midnight/pay-key-wraps.js';
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire
-} from '../../../src/midnight/private-payment-wire.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import type { OwnChainCopy } from '../../../src/midnight/secret-copies-on-the-chain.js';
-import type { Committee } from '../../../src/midnight/vault-committee.js';
-import type { PaymentsFitAnswer } from '../../../src/midnight/vault-notes.js';
+} from 'vaults-core/midnight/private-payment-wire.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { OwnChainCopy } from 'vaults-core/midnight/secret-copies-on-the-chain.js';
+import type { Committee } from 'vaults-core/midnight/vault-committee.js';
+import type { PaymentsFitAnswer } from 'vaults-core/midnight/vault-notes.js';
+
 import type { SuperAdminAnswer, SuperAdminAsk } from './super-admin-asks.js';
 import type { EventOnTheWire, NoteOnTheWire, PaymentConfirmation, TransactionRead } from './vault-builder.js';
 import type { StepOnTheWire, VaultRebuildAsked, VaultRebuilt } from './vault-rebuild-wire.js';
@@ -24,9 +25,9 @@ export type { StartStandingOnTheWire };
 export type { VaultRebuildAsked, VaultRebuilt } from './vault-rebuild-wire.js';
 
 import type { AddressClaimFor, UnshieldedAddressClaim } from 'midnight-identity/profile/address-claim';
+import type { BatchHolders } from 'vaults-core/midnight/record-manifest.js';
+import type { PolicyOpeningOnTheWire } from 'vaults-core/midnight/spending-policy-record.js';
 
-import type { BatchHolders } from '../../../src/midnight/record-manifest.js';
-import type { PolicyOpeningOnTheWire } from '../../../src/midnight/spending-policy-record.js';
 import type { AnchorPlacement } from './anchor-call-builder.js';
 import type {
   AnchorsOnChain,
@@ -76,8 +77,8 @@ export type SealToSeatOnTheWire = Omit<SealToSeatInput, 'chain' | 'sealingKey'> 
   readonly chain: AccountCallChainOnTheWire;
 };
 
-export type { AccountCallChainOnTheWire, PayoutChainOnTheWire } from './one-block-read.js';
-import type { AccountCallChainOnTheWire, PayoutChainOnTheWire } from './one-block-read.js';
+export type { AccountCallChainOnTheWire, PayoutChainOnTheWire } from 'vaults-core/midnight/one-block-read.js';
+import type { AccountCallChainOnTheWire, PayoutChainOnTheWire } from 'vaults-core/midnight/one-block-read.js';
 export interface SigningKeyOnTheWire {
   readonly tag: string;
   readonly value: string;

@@ -2,6 +2,14 @@
  * A one-off payment to a vendor entry passes the raise, the checks before an approval and the payment only at that vendor's own
  * address, and a device reads only the one-offs it needs. Over real HTTP; the chain is the test's.
  */
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { payeeAt } from 'vaults-core/core/payee-keys.js';
+import { sealVendor } from 'vaults-core/core/vendor-record.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
 import {
   type OneOffsHere,
@@ -16,22 +24,18 @@ import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js
 import { openTheRoundHere } from 'vaults-web-shared/round-opened-here.js';
 import { checkedAgainstTheRecordsAndTheWallet, type CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
+import {
+  anEmptyRun,
+  nothingPaidOf,
+  oneOffMadeOf
+} from 'vaults-web-shared/testing/a-round-as-a-one-off-test-reads-it.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
+import { listsOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { changeVendorHere, readVendorsHere, type VendorsHere } from 'vaults-web-shared/vendors-on-device.js';
 import { refuseWhatThisDeviceDidNotMake } from 'vaults-web-shared/what-this-device-made.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import type { Hex } from '../core/crypto.js';
-import { payeeAt } from '../core/payee-keys.js';
-import { sealVendor } from '../core/vendor-record.js';
-import { theNetwork } from '../midnight/network.js';
-import { companyRecordEntry } from '../midnight/record-manifest.js';
-import { signCompanyFiling, toCompanyWire } from '../midnight/sealed-record-wire.js';
-import { anEmptyRun, nothingPaidOf, oneOffMadeOf } from '../testing/a-round-as-a-one-off-test-reads-it.js';
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { TEST_TOKEN } from '../testing/assets.js';
-import { payeeFor } from '../testing/payees.js';
-import { vaultDetails } from '../testing/vault-details.js';
-import { listsOver, writesOver } from '../testing/writes-over-a-send.js';
+import { theNetwork } from '../network-setting.js';
 import { ACME, acmeDirectory, fromAda, ORIGIN } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
@@ -50,7 +54,7 @@ import {
   VAULT
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 
-const { pureCircuits } = await import('../../contracts/managed/contract/index.js');
+const { pureCircuits } = await import('vaults-contracts/account');
 
 aCompanyWhoseSignersChange();
 

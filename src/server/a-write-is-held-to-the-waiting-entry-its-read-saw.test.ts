@@ -2,14 +2,14 @@
  * A write through a view is held to the waiting entry its read saw: an entry the read set aside does not stop the next write, and one entered after the read does.
  * Run through the view over the real held read, with a waiting entry the directory does not place.
  */
+import { type Hex } from 'vaults-core/core/crypto.js';
+import { signManifestEntry } from 'vaults-core/midnight/record-manifest.js';
 import { CompanyChangedMeanwhile } from 'vaults-web-shared/company-view-probe.js';
 import { type TreeService } from 'vaults-web-shared/record-entered-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex } from '../core/crypto.js';
-import { signManifestEntry } from '../midnight/record-manifest.js';
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
 import { apiAs, aRecordFiledBy, CO } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

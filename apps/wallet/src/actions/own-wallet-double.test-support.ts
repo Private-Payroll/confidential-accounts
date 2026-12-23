@@ -7,15 +7,15 @@ import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/
 import { joinCodeAnswerFor, writeJoinCode } from 'midnight-identity/profile/join-code';
 import { type JoinCodeRequest, REQUEST_SCHEMA } from 'midnight-identity/profile/request';
 import { of } from 'rxjs';
-import { vi } from 'vitest';
-
-import { ACCOUNT_IN_A_TEST } from '../../../../src/testing/record-tree-double.js';
-import { dustSpentOn, theFeeFor } from '../../../../src/wiring/a-call-with-only-its-fee-added.test-support.js';
+import { dustSpentOn, theFeeFor } from 'vaults-core/testing/a-call-with-only-its-fee-added.test-support.js';
 import {
   type Beside,
   callsIn,
   type Unproven
-} from '../../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
+} from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { ACCOUNT_IN_A_TEST } from 'vaults-web-shared/testing/record-tree-double.js';
+import { vi } from 'vitest';
+
 import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
 import { ownJoinKeysOf } from '../screens/join-code-reader-key.js';
 import type { OwnWalletDoors, OwnWalletFacade } from './recovery.js';

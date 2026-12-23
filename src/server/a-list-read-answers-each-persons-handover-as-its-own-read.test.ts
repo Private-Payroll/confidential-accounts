@@ -6,16 +6,16 @@
 import { createHash } from 'node:crypto';
 
 import express from 'express';
+import type { Invite } from 'vaults-core/core/types.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { bodyField, bodyList } from 'vaults-core/testing/answer-body.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import type { Invite } from '../core/types.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import type { PostgresCompanyRecords } from '../db/vault-records.js';
-import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
-import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
-import { bodyField, bodyList } from '../testing/answer-body.js';
 import { aDatabaseForThisFile } from '../testing/fresh-store.js';
-import { portOf } from '../testing/port-of.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { peopleRoutes, type PeopleRouteStore } from './people-route.js';

@@ -1,10 +1,11 @@
 /** A test harness of the account and identity services over a fresh database store and the simulated ledger. */
 import type { Sql } from 'postgres';
+import { openAccount, sealAccount } from 'vaults-core/core/account.js';
+import { SimulatedCommitments, SimulatedLedger } from 'vaults-core/core/ledger.js';
+import type { Account, SealedAccount } from 'vaults-core/core/types.js';
 
-import { AccountService, openAccount, sealAccount } from '../core/account.js';
+import { AccountService } from '../core/account-service.js';
 import { IdentityService } from '../core/identity.js';
-import { SimulatedCommitments, SimulatedLedger } from '../core/ledger.js';
-import type { Account, SealedAccount } from '../core/types.js';
 import { PostgresSessionStore } from '../db/postgres-sessions.js';
 import { partVersionsOf, PostgresStore } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';

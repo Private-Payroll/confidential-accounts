@@ -3,24 +3,24 @@ import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { companyLabelOf, readAccountAddress } from 'midnight-identity/profile/company-label';
 import { signDirectoryEntry, signRecordsKey } from 'midnight-identity/profile/records-key';
+import type { Asset, AssetRegistry } from 'vaults-core/core/assets.js';
+import { type Hex, newSigningKeypair, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { fromWire, type WireVersion } from 'vaults-core/midnight/sealed-record-wire.js';
+import { directoryEntryMade } from 'vaults-core/midnight/seat-directory.js';
+import { SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
 import type * as CompanyJudges from 'vaults-web-shared/company-judges.js';
 import { HttpSealedPoolStore } from 'vaults-web-shared/http-sealed-pool-store.js';
 import type * as Keyring from 'vaults-web-shared/keyring.js';
 import type * as ServiceTransport from 'vaults-web-shared/service-transport.js';
 import { serviceAnswered } from 'vaults-web-shared/service-transport.js';
+import { seatOpenedFor } from 'vaults-web-shared/testing/directory-seats.js';
+import { readRoutesOverSend } from 'vaults-web-shared/testing/service-routes-in-memory.js';
+import { manifestKept, storeReachOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import type * as WalletAsks from 'vaults-web-shared/wallet-asks.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import type { Asset, AssetRegistry } from '../../../../src/core/assets.js';
-import { type Hex, newSigningKeypair, newWrappingKeypair } from '../../../../src/core/crypto.js';
-import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
-import { fromWire, type WireVersion } from '../../../../src/midnight/sealed-record-wire.js';
-import { directoryEntryMade } from '../../../../src/midnight/seat-directory.js';
-import { SealedNotePool } from '../../../../src/midnight/vault-pool.js';
-import { seatOpenedFor } from '../../../../src/testing/directory-seats.js';
-import { readRoutesOverSend } from '../../../../src/testing/service-routes-in-memory.js';
-import { manifestKept, storeReachOver } from '../../../../src/testing/writes-over-a-send.js';
 import type * as FilingJudge from './filing-judge.js';
 import { openViewOf } from './filing-judge.js';
 import type { readVaultPrivateMoney as ReadVaultPrivateMoney } from './vault-private-money.js';
@@ -103,7 +103,7 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
   /* The public half of the seat this tab holds keys for: all a read is given of the seat. */
   seatShownHere: async () => {
     kr.shown += 1;
-    const { signingPublicKeyOf } = await import('../../../../src/core/crypto.js');
+    const { signingPublicKeyOf } = await import('vaults-core/core/crypto.js');
     return kr.keys === null ? null : { signingPublicKey: signingPublicKeyOf(kr.keys.signingSecret).toLowerCase() };
   },
   companyKeyReleasedFor: () => kr.companyKey,
@@ -191,7 +191,7 @@ vi.mock('vaults-web-shared/service-transport.js', async (real) => {
     /* The company's records: the pool filed, entered by the seat that filed it, and the chain holding no anchor yet. */
     if (path.startsWith('/api/accounts/c1/manifest/tree/pending?root=')) {
       if (kr.filed === null || kr.filedBy === null) return { entries: [] };
-      const { signManifestEntry, vaultRecordEntry } = await import('../../../../src/midnight/record-manifest.js');
+      const { signManifestEntry, vaultRecordEntry } = await import('vaults-core/midnight/record-manifest.js');
       const pool = fromWire(kr.filed, { vault: VAULT, record: 'pool' }).sealed;
       return { entries: [signManifestEntry('c1', vaultRecordEntry('pool', pool), kr.filedBy)] };
     }
@@ -229,7 +229,7 @@ vi.mock('./vault-builder.js', () => ({
     },
     /* The leaf each directory entry's opening makes, as the worker works it out with the account's own compiled `signerLeaf`. */
     seatOpenings: async (input: { openings: readonly { publicKey: string; scope: string; blinding: string }[] }) => {
-      const { leafOfTheContract } = await import('../../../../src/testing/directory-seats.js');
+      const { leafOfTheContract } = await import('vaults-web-shared/testing/directory-seats.js');
       return { openings: input.openings.map((o) => ({ leaf: leafOfTheContract(o), tag: null })) };
     },
     /* The account's own heads, and its history at the wallet's indexer: the stand-in chain holds no anchor. */

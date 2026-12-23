@@ -3,22 +3,22 @@
  * key. The deploy and its signed later steps are recorded before anything is sent and never written over.
  */
 import express from 'express';
+import type { CompanyCreationState } from 'vaults-core/core/company-founding.js';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
+import { saysNothingWasSent } from 'vaults-core/core/jobs.js';
+import type { Ledger } from 'vaults-core/core/ledger.js';
+import { accountDeployDigest } from 'vaults-core/core/stored-keys.js';
+import type { AccountDeploy, AccountOpeningRecord, SealedAccount } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { SubmittedTransaction } from 'vaults-core/midnight/account-deploy.js';
+import { CREATION_STEPS } from 'vaults-core/midnight/deferral.js';
+import { readContractAuthority } from 'vaults-core/midnight/ledger.js';
+import { feeAnswerCodeOf } from 'vaults-core/midnight/sponsor.js';
+import type { CommitteeKey } from 'vaults-core/midnight/vault-committee.js';
 import { z } from 'zod';
 
-import type { CompanyCreationState } from '../core/company-founding.js';
-import { type Hex, HEX64 } from '../core/crypto.js';
-import { saysNothingWasSent } from '../core/jobs.js';
-import type { Ledger } from '../core/ledger.js';
-import { accountDeployDigest } from '../core/stored-keys.js';
-import type { AccountDeploy, AccountOpeningRecord, SealedAccount } from '../core/types.js';
-import { messageOf } from '../core/what-was-thrown.js';
 import type { CompanyWritesAt } from '../db/company-at.js';
 import { partVersionsOf, type PostgresStore, VersionMoved, versionOf } from '../db/postgres-store.js';
-import type { SubmittedTransaction } from '../midnight/account-deploy.js';
-import { CREATION_STEPS } from '../midnight/deferral.js';
-import { readContractAuthority } from '../midnight/ledger.js';
-import { feeAnswerCodeOf } from '../midnight/sponsor.js';
-import type { CommitteeKey } from '../midnight/vault-committee.js';
 import { creationChecks, fold } from './account-creation-checks.js';
 import { creationLife } from './account-creation-life.js';
 import { foundingSealRoute } from './founding-seal-route.js';

@@ -2,14 +2,16 @@
  * No shipping source writes a service's address: the page reaches its service where it was served from, and the
  * wallet reaches it only through the page. Every address the source does write is listed below with what it is.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { productFiles, productRoots } from 'vaults-core/testing/product-files.js';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
-const SHIPPING = ['apps/wallet/src', 'apps/web/src', 'packages/web-shared/src', 'packages/identity/src', 'src'];
+/* What reaches a page or the service: the scripts and the contracts' tools dial this machine by its address. */
+const SHIPPING = productRoots(ROOT).filter((at) => !/^(?:scripts|contracts\/)/u.test(at));
 const NOT_SHIPPED = /(\.test\.tsx?|\.test-support\.tsx?|\.fixtures\.ts|\.d\.ts)$|\/testing\//u;
 
 /** Every address the shipping source may write, by file, with what it is. */
@@ -20,9 +22,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   'src/server/proving-parameters.ts': [
     'https://midnight-s3-fileshare-dev-eu-west-1.s3.eu-west-1.amazonaws.com',
     'https://srs.midnight.network'
-  ],
-  /* Where a development build's errors go; a build for anyone else carries none. */
-  'packages/web-shared/src/error-sink.ts': ['http://localhost:8787']
+  ]
 };
 
 /** Every address written as a string in `source`, comments left out. */
@@ -31,23 +31,13 @@ export const addressesIn = (source: string): string[] => {
   return [...code.matchAll(/['"`]((?:https?|wss?):\/\/[^'"`\s]*)/gu)].map((m) => m[1]!.replace(/\$\{.*$/u, ''));
 };
 
-const filesUnder = (dir: string): string[] =>
-  readdirSync(dir).flatMap((name) => {
-    const at = join(dir, name);
-    if (statSync(at).isDirectory()) return name === 'node_modules' ? [] : filesUnder(at);
-    return /\.tsx?$/u.test(name) ? [at] : [];
-  });
-
 describe('NO SHIPPING SOURCE NAMES THE ADDRESS OF A SERVICE', () => {
   it('every address written in shipping source is one listed here, and none is a service', () => {
     const found: Record<string, string[]> = {};
-    for (const dir of SHIPPING) {
-      for (const file of filesUnder(join(ROOT, dir))) {
-        const name = relative(ROOT, file).split('\\').join('/');
-        if (NOT_SHIPPED.test(name)) continue;
-        const written = addressesIn(readFileSync(file, 'utf8'));
-        if (written.length > 0) found[name] = [...new Set(written)].sort();
-      }
+    for (const name of productFiles(ROOT, SHIPPING)) {
+      if (NOT_SHIPPED.test(name)) continue;
+      const written = addressesIn(readFileSync(join(ROOT, name), 'utf8'));
+      if (written.length > 0) found[name] = [...new Set(written)].sort();
     }
     /* RED WHEN: shipping source writes an address this list does not name - a service's among them. */
     expect(found).toEqual(Object.fromEntries(Object.entries(ALLOWED).map(([f, a]) => [f, [...a].sort()])));

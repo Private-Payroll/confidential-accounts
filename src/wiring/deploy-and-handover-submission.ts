@@ -2,11 +2,15 @@
 import type { ContractAction, MaintenanceUpdate, Proofish, SingleUpdate } from '@midnightntwrk/ledger-v9';
 import type { ContractAuthority } from 'midnight-identity/profile/contract-authority';
 import { whyNotInstallable } from 'midnight-identity/profile/request';
-
-import { bare, type DeployVerdict, type SubmittedTransaction, theOnlyIntent } from '../midnight/account-deploy.js';
-import type { OnChainAuthority } from '../midnight/ledger.js';
-import { type VaultBornHeldExpectations, vaultBornHeldRefusal } from '../midnight/vault-circuits.js';
-import { type Committee, type CommitteeKey, sameCommittee } from '../midnight/vault-committee.js';
+import {
+  bare,
+  type DeployVerdict,
+  type SubmittedTransaction,
+  theOnlyIntent
+} from 'vaults-core/midnight/account-deploy.js';
+import type { OnChainAuthority } from 'vaults-core/midnight/ledger.js';
+import { type VaultBornHeldExpectations, vaultBornHeldRefusal } from 'vaults-core/midnight/vault-circuits.js';
+import { type Committee, type CommitteeKey, sameCommittee } from 'vaults-core/midnight/vault-committee.js';
 
 /** What the deploy of a vault born held must be: the company's account, the committee holding its rules, this build's circuits. */
 export type VaultDeployExpectations = VaultBornHeldExpectations;

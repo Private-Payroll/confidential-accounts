@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { CoinlessCustomer } from 'vaults-core/midnight/coinless-customer.js';
+import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { CoinlessCustomer } from '../midnight/coinless-customer.js';
-import type { FeeSponsor } from '../midnight/ledger.js';
-import { theNetwork } from '../midnight/network.js';
+import { theNetwork } from '../network-setting.js';
 import { aFundedPair } from '../testing/a-funded-pair.js';
 import { freshStore } from '../testing/fresh-store.js';
 import { storeDir } from './deployment.js';
@@ -125,26 +125,24 @@ describe('a deployment that was handed one', () => {
 describe('the private state key', () => {
   it('is fetched when it is used and is not held in the object', async () => {
     // RED WHEN: the value is read at the moment the thunk is built, so it sits in the object for the life of the process.
-    const env: NodeJS.ProcessEnv = {};
-    const key = storagePasswordFrom(env);
-    env.MIDNIGHT_PRIVATE_STATE_PASSWORD = 'not-a-secret: a test literal';
+    const held: { key?: string } = {};
+    const key = storagePasswordFrom(() => held.key);
+    held.key = 'not-a-secret: a test literal';
     await expect(key()).resolves.toBe('not-a-secret: a test literal');
   });
 
   it('refuses, when the deployment starts, a private-state key the store would refuse at its first write', () => {
     // RED WHEN: a set key is not checked until the store is first opened, so a deployment starts that cannot write.
-    expect(() => storagePasswordFrom({ MIDNIGHT_PRIVATE_STATE_PASSWORD: 'short1A!' })).toThrow(
+    expect(() => storagePasswordFrom(() => 'short1A!')).toThrow(
       /would refuse it \(too_short\).*at least 16 characters/
     );
-    expect(() => storagePasswordFrom({ MIDNIGHT_PRIVATE_STATE_PASSWORD: 'onlylowercaseletters' })).toThrow(
-      /insufficient_classes/
-    );
-    expect(() => storagePasswordFrom({ MIDNIGHT_PRIVATE_STATE_PASSWORD: 'Usable-Store-Key-2026' })).not.toThrow();
+    expect(() => storagePasswordFrom(() => 'onlylowercaseletters')).toThrow(/insufficient_classes/);
+    expect(() => storagePasswordFrom(() => 'Usable-Store-Key-2026')).not.toThrow();
   });
 
   it('refuses rather than defaulting, because a default is a store anybody can open', async () => {
     // RED WHEN: a fallback value is introduced; the store holds the signing material a device proves with.
-    await expect(storagePasswordFrom({})()).rejects.toThrow(/no key/i);
+    await expect(storagePasswordFrom(() => undefined)()).rejects.toThrow(/no key/i);
   });
 
   it('and a deployment that will never write is not stopped from reading by its absence', async () => {

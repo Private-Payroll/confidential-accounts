@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '../testing/render.js';
-import { networkRecord } from '../../../../src/core/networks.js';
+import { networkRecord } from 'vaults-core/core/networks.js';
 import { NETWORK } from '../config.js';
 
 /*

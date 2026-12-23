@@ -7,18 +7,18 @@ import { join } from 'node:path';
 
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import * as L from '@midnightntwrk/ledger-v9';
-import { callsOnTheAccountIn, vouchingRunsIn } from 'vaults-web-shared/governed-call-builder.js';
-import { beforeEach, describe, expect, it } from 'vitest';
-
-import { fromHex, toHex } from '../../src/core/crypto.js';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
 import {
   type PayoutLeafInput,
   type PayoutTree,
   rootOfLeaves,
   type SumStep,
   sumTreeOfLeaves
-} from '../../src/midnight/payout-tree.js';
-import { NO_LEG, type RetryOfALeg } from '../../src/midnight/spending-policy-record.js';
+} from 'vaults-core/midnight/payout-tree.js';
+import { NO_LEG, type RetryOfALeg } from 'vaults-core/midnight/spending-policy-record.js';
+import { callsOnTheAccountIn, vouchingRunsIn } from 'vaults-web-shared/governed-call-builder.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
 import { pureCircuits } from '../managed/contract/index.js';
 import * as accountModule from '../managed/contract/index.js';
 import { pureCircuits as vaultCircuits } from '../managed-vault/contract/index.js';

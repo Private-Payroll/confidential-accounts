@@ -1,5 +1,6 @@
 /** The pay key a run was made with, and the refusal of an approval this device could not make again; no contract loaded. */
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+
 import type { RunMadeHere } from './what-this-device-made.js';
 
 /** Why an approval was not built: this device could not make again what the proposal pays. */

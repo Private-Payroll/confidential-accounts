@@ -5,6 +5,34 @@
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { signDirectoryEntry, signRecordsKey } from 'midnight-identity/profile/records-key';
+import { openAccount, sealAccount } from 'vaults-core/core/account.js';
+import { servedAccountOf } from 'vaults-core/core/company-records-served.js';
+import {
+  type Hex,
+  newSigningKeypair,
+  newWrappingKeypair,
+  sign,
+  signingPublicKeyOf,
+  toHex
+} from 'vaults-core/core/crypto.js';
+import {
+  invitationIdOf,
+  invitationProposalSalt,
+  newInvitationToken,
+  seatByAddressChangeOf,
+  seatInvitationMessage,
+  signSeatInvitation
+} from 'vaults-core/core/invitation.js';
+import { type RosterSecrets, sealRoster, signedFoundingRoster } from 'vaults-core/core/roster-record.js';
+import { sealToInbox } from 'vaults-core/core/sealed-records.js';
+import { newSeatInvitation, proveSeatKeys } from 'vaults-core/core/seat-invite-proof.js';
+import { scopeOfRole } from 'vaults-core/core/seat-rights.js';
+import type { PendingSignerPayload, Signer } from 'vaults-core/core/types.js';
+import { signVaultKeys, vaultKeyIndexOf } from 'vaults-core/core/vault-keys.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { directoryEntryMade, type RetireChange } from 'vaults-core/midnight/seat-directory.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
 import { admitSignerHere, foldOffersHere, offerVaultKeysHere } from 'vaults-web-shared/roster-filed-here.js';
@@ -23,34 +51,13 @@ import {
   TWO_SEATINGS
 } from 'vaults-web-shared/seat-not-read-on-the-chain.js';
 import { seatRequestFingerprint } from 'vaults-web-shared/seat-request-fingerprint.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
+import { anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { foundingRecordsOver, viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { directoryWithItsRecordsHere } from 'vaults-web-shared/vault-page-doors.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { openAccount, sealAccount } from '../core/account.js';
-import { servedAccountOf } from '../core/company-records-served.js';
-import { type Hex, newSigningKeypair, newWrappingKeypair, sign, signingPublicKeyOf, toHex } from '../core/crypto.js';
-import {
-  invitationIdOf,
-  invitationProposalSalt,
-  newInvitationToken,
-  seatByAddressChangeOf,
-  seatInvitationMessage,
-  signSeatInvitation
-} from '../core/invitation.js';
-import { type RosterSecrets, sealRoster, signedFoundingRoster } from '../core/roster-record.js';
-import { sealToInbox } from '../core/sealed-records.js';
-import { newSeatInvitation, proveSeatKeys } from '../core/seat-invite-proof.js';
-import { scopeOfRole } from '../core/seat-rights.js';
-import type { PendingSignerPayload, Signer } from '../core/types.js';
-import { signVaultKeys, vaultKeyIndexOf } from '../core/vault-keys.js';
-import { companyRecordEntry } from '../midnight/record-manifest.js';
-import { signCompanyFiling, toCompanyWire } from '../midnight/sealed-record-wire.js';
-import { directoryEntryMade, type RetireChange } from '../midnight/seat-directory.js';
-import { acmeAccountOf } from '../testing/acme-account-of-signers.js';
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { anchorFunctions, anchorSentInATest } from '../testing/record-tree-double.js';
-import { foundingRecordsOver, viewOver } from '../testing/writes-over-a-send.js';
 import {
   acmeChain,
   acmeDirectoryDeps,

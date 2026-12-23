@@ -10,9 +10,9 @@ import {
   createConstructorContext,
   sampleContractAddress
 } from '@midnight-ntwrk/compact-runtime';
+import { bodyField, bodyList } from 'vaults-core/testing/answer-body.js';
 import { describe, expect, it } from 'vitest';
 
-import { bodyField, bodyList } from '../../src/testing/answer-body.js';
 import { Contract, ledger } from '../managed-registry/contract/index.js';
 
 const BLOCK = '0'.repeat(64);

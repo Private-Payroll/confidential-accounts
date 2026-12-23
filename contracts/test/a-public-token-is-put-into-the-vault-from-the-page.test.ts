@@ -3,20 +3,20 @@
 
 import * as L from '@midnightntwrk/ledger-v9';
 import { readAccountAddress } from 'midnight-identity/profile/company-label';
+import { type Asset, StaticAssetRegistry } from 'vaults-core/core/assets.js';
+import { type Hex } from 'vaults-core/core/crypto.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import {
+  base64FromBytes,
+  readWhatThePageAsks,
+  whyThePublicBalancingIsNotWhatWasApproved
+} from 'vaults-wallet/chain/balance-for-page';
 import { depositFromSource, publicTokenFromTheWallet } from 'vaults-web-shared/deposit-source.js';
 import { payPubliclyFromCompanyVault } from 'vaults-web-shared/vault-public-payout.js';
 import { type VaultService } from 'vaults-web-shared/vault-service.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import {
-  base64FromBytes,
-  readWhatThePageAsks,
-  whyThePublicBalancingIsNotWhatWasApproved
-} from '../../apps/wallet/src/chain/balance-for-page.js';
-import { type Asset, StaticAssetRegistry } from '../../src/core/assets.js';
-import { type Hex } from '../../src/core/crypto.js';
-import { recordsKeypairFrom } from '../../src/midnight/company-nonce-secret.js';
-import { unshieldedPayeeFor } from '../../src/testing/payees.js';
 import { refusalForDeposit, refusalForPublicDeposit } from '../../src/wiring/deposit-submission.js';
 import {
   aVaultPayingThroughThePage,
@@ -159,7 +159,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       expect(tx.guaranteedOffer).toBeUndefined();
       expect([...vaultLedgerOf(chain.held(vault)).notes].map((c: Uint8Array) => hex(c))).toEqual(notesBefore);
       /* RED WHEN: the service's reader stops matching what the page and the wallet build, or takes it for another vault. */
-      const addressOf = L.addressFromKey as (o: unknown) => string;
+      const addressOf = L.addressFromKey;
       const read = readByTheService.at(-1)!;
       expect(refusalForPublicDeposit(read, { vault, addressOf })).toBeNull();
       expect(refusalForPublicDeposit(read, { vault: 'ee'.repeat(32), addressOf })).toMatch(

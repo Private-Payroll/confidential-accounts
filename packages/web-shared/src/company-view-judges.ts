@@ -4,11 +4,11 @@
  */
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
+import type { Account } from 'vaults-core/core/types.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
 
-import type { Account } from '../../../src/core/types.js';
-import type { RecordsAsked } from '../../../src/midnight/records-held.js';
-import type { SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
-import type { DirectoryFiling } from '../../../src/midnight/seat-directory.js';
 import type { CompanyKeyHere } from './company-key-here.js';
 import type { CompanyView, HeldReader } from './company-view.js';
 import type { AnchorsOnChain } from './governed-call-builder.js';

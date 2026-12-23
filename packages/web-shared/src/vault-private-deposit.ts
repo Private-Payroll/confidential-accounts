@@ -4,12 +4,12 @@
  */
 import type { AccountAddress, CompanyLabel, VaultAddress } from 'midnight-identity/profile/company-label';
 import { readVaultAddress } from 'midnight-identity/profile/company-label';
+import { bare, type Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { DepositMoney } from 'vaults-core/midnight/deposits-on-the-chain.js';
+import { afterDeposit } from 'vaults-core/midnight/vault-note-deposit.js';
+import { isALostPoolRace, openPool, SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
 
-import { bare, type Hex } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import type { DepositMoney } from '../../../src/midnight/deposits-on-the-chain.js';
-import { afterDeposit } from '../../../src/midnight/vault-note-deposit.js';
-import { isALostPoolRace, openPool, SealedNotePool } from '../../../src/midnight/vault-pool.js';
 import { whyNotTheDepositBuilt } from './deposit-as-built.js';
 import { endedIfItThrows, letGo, neverHandedOver } from './deposit-line-ended.js';
 import { VaultSecretBeingChanged } from './deposit-on-device.js';

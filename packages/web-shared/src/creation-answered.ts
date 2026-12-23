@@ -1,5 +1,6 @@
 /** Builds and proves, in the vault worker, the transactions that create a vault, hold it, and hand it over. */
-import { toBase64 } from './base64-bytes.js';
+import { toBase64 } from 'vaults-core/core/base64-bytes.js';
+
 import {
   buildCommitteeHandover,
   buildVaultBornHeld,

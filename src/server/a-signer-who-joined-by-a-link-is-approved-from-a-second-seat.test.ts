@@ -2,6 +2,12 @@
  * leaf or address is refused before anything is built, and the account seats only the wallet holding the address. */
 import { identityFromSecret } from 'midnight-identity';
 import { committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
+import { addSignerByAddressIn, addSignerByLeafIn } from 'vaults-core/core/add-signer-filing.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { SimulatedCommitments } from 'vaults-core/core/ledger.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { aJoinersWallet } from 'vaults-core/testing/a-joiners-wallet.js';
+import { anAddress } from 'vaults-core/testing/an-invitee.js';
 import { newSeatKeys } from 'vaults-web-shared/accept-seat.js';
 import { InvitationNotBound } from 'vaults-web-shared/company-change-on-device.js';
 import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
@@ -14,17 +20,11 @@ import {
   seatByLeafToConfirmHere,
   seatSignerOnDevice
 } from 'vaults-web-shared/signer-by-link.js';
+import { leafOfTheContract } from 'vaults-web-shared/testing/directory-seats.js';
+import { seatRoundBound } from 'vaults-web-shared/testing/seat-round-bound.js';
+import { writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { describe, expect, it } from 'vitest';
 
-import { addSignerByAddressIn, addSignerByLeafIn } from '../core/add-signer-filing.js';
-import type { Hex } from '../core/crypto.js';
-import { SimulatedCommitments } from '../core/ledger.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { aJoinersWallet } from '../testing/a-joiners-wallet.js';
-import { anAddress } from '../testing/an-invitee.js';
-import { leafOfTheContract } from '../testing/directory-seats.js';
-import { seatRoundBound } from '../testing/seat-round-bound.js';
-import { writesOver } from '../testing/writes-over-a-send.js';
 import { ACME, fromAda, ORIGIN } from './a-company-of-two-seats.test-support.js';
 import { readCompany } from './a-company-of-two-seats.test-support.js';
 import {

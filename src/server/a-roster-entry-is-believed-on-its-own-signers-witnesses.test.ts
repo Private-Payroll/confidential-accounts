@@ -5,36 +5,36 @@
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { signDirectoryEntry, signRecordsKey } from 'midnight-identity/profile/records-key';
+import { sealAccount } from 'vaults-core/core/account.js';
+import { servedAccountOf } from 'vaults-core/core/company-records-served.js';
+import { type Hex, newSigningKeypair, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { invitationIdOf, newInvitationToken } from 'vaults-core/core/invitation.js';
+import { type RosterSecrets, sealRoster, signedFoundingRoster } from 'vaults-core/core/roster-record.js';
+import type { Account, Signer } from 'vaults-core/core/types.js';
+import { signVaultKeys, vaultKeyIndexOf } from 'vaults-core/core/vault-keys.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { type SealedCompanyRecord, signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { directoryEntryMade, type DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { whyNotWhole } from 'vaults-web-shared/handover-check.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
 import { rosterBelievedHere, type RosterDoors, rosterHere, type RosterReads } from 'vaults-web-shared/roster-here.js';
-import { beforeAll, describe, expect, it } from 'vitest';
-
-import { sealAccount } from '../core/account.js';
-import { servedAccountOf } from '../core/company-records-served.js';
-import { type Hex, newSigningKeypair, signingPublicKeyOf } from '../core/crypto.js';
-import { invitationIdOf, newInvitationToken } from '../core/invitation.js';
-import { type RosterSecrets, sealRoster, signedFoundingRoster } from '../core/roster-record.js';
-import type { Account, Signer } from '../core/types.js';
-import { signVaultKeys, vaultKeyIndexOf } from '../core/vault-keys.js';
-import { companyRecordEntry } from '../midnight/record-manifest.js';
-import { type SealedCompanyRecord, signCompanyFiling, toCompanyWire } from '../midnight/sealed-record-wire.js';
-import { directoryEntryMade, type DirectoryFiling } from '../midnight/seat-directory.js';
-import { aServiceMethodOf } from '../testing/a-service-method.js';
-import { holdersAdopting } from '../testing/account-holders-adopting.js';
-import { acmeAccountOf } from '../testing/acme-account-of-signers.js';
-import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { bodyField } from '../testing/answer-body.js';
-import { leavesOfTheContract, noRetirementOnChain, seatOpenedFor } from '../testing/directory-seats.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
+import { leavesOfTheContract, noRetirementOnChain, seatOpenedFor } from 'vaults-web-shared/testing/directory-seats.js';
 import {
   invitedAsRaised,
   invitedSeatsOfTheTestChain,
   proposalIdentityOfTheContract
-} from '../testing/invitation-approved.js';
-import { anchoredOver, anchorFunctions, anchorSentInATest } from '../testing/record-tree-double.js';
-import { foundingRecordsOver, viewOver } from '../testing/writes-over-a-send.js';
+} from 'vaults-web-shared/testing/invitation-approved.js';
+import { anchoredOver, anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { foundingRecordsOver, viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+import { aServiceMethodOf } from '../testing/a-service-method.js';
+import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
 import {
   acmeChain,
   acmeDirectoryWithItsFold,

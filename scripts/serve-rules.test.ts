@@ -1,26 +1,21 @@
-/**
- * **ONE COMMAND STARTS THE PRODUCT, AND EVERY ORIGIN A SCRIPT NAMES IS ONE IT
- * STARTS.**
- *
- * The defect this file exists for: the development script named the wallet's
- * origin and started only the application and its service. The rules are pure,
- * so they are pinned here; the two commands that start the product are pinned by
- * reading their source, because starting either from a test would start servers.
- */
-import { describe, it, expect } from 'vitest';
+/** One command starts the product, and every origin a script names is one it starts. The two commands are read as text,
+ * because starting either would start servers. */
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+
+import { SERVICE_PORT, VAULT_ARTEFACT_PATH } from 'vaults-core/core/service-address.js';
+import { describe, expect, it } from 'vitest';
+
 import {
   APPLICATION_PAGES,
-  LAUNCHER_COMMAND,
-  PAGE_SETTING,
   applicationPageFrom,
   commandOf,
+  LAUNCHER_COMMAND,
   leadingAssignments,
   originsNotStarted,
+  PAGE_SETTING,
   pageStartsFor,
   refuseWhatTheServerSaid,
-  SERVICE_PROXY,
   theWalletsBuiltPageOrigin
 } from './serve-rules.js';
 
@@ -34,20 +29,12 @@ const code = (file: string) =>
     .replace(/^\s*\/\/.*$/gm, '');
 
 describe('every origin a script names is an origin the development script starts', () => {
-  /*
-   * RED WHEN: the development script stops running the launcher, a page's
-   * origin is edited in one script and not the other, or the wallet agrees to
-   * sit inside a page nothing starts.
-   */
+  /* RED WHEN: the development script stops running the launcher, or a script names an origin nothing starts. */
   it('holds for the scripts as they are', () => {
     expect(originsNotStarted(SCRIPTS)).toEqual([]);
   });
 
-  /*
-   * RED WHEN: a script that runs something other than the launcher is taken to
-   * start the origins it names. This is the development script as it was: it
-   * named the wallet and started only the application and its service.
-   */
+  /* RED WHEN: a script that runs something other than the launcher is taken to start the origins it names. */
   it('refuses the development script that named a wallet it never started', () => {
     const before = {
       ...SCRIPTS,
@@ -86,16 +73,12 @@ describe('every origin a script names is an origin the development script starts
   /* RED WHEN: the development script runs anything but the read-only launcher, or it is not there. */
   it('the development script runs the launcher, and the launcher exists', () => {
     expect(commandOf(DEV)).toBe(LAUNCHER_COMMAND);
-    expect(existsSync(join(ROOT, LAUNCHER_COMMAND.replace(/^tsx /, '')))).toBe(true);
+    expect(existsSync(join(ROOT, LAUNCHER_COMMAND.split(' ').at(-1)!))).toBe(true);
   });
 });
 
 describe('where each page is started', () => {
-  /*
-   * RED WHEN: a page is started on any port but the one its origin names, is
-   * allowed to take another, listens beyond this machine, or the wallet is
-   * started by anything but its own script.
-   */
+  /* RED WHEN: a page is started on another port than its origin's, may take another, listens beyond this machine, or the wallet is not started by its own script. */
   it('starts the application and the wallet on their own origins, pinned, on loopback', () => {
     const plan = pageStartsFor(devSettings());
     if (!('starts' in plan)) throw new Error(plan.refusals.join('; '));
@@ -126,11 +109,7 @@ describe('where each page is started', () => {
     ]);
   });
 
-  /*
-   * RED WHEN: the wallet can be planned onto the application's origin. Its keys
-   * are made for the origin it is served from, so that would bind every wallet
-   * to wherever the application is hosted.
-   */
+  /* RED WHEN: the wallet can be planned onto the application's origin, which would bind every wallet to wherever that is hosted. */
   it("refuses to serve the wallet from the application's origin", () => {
     const one = {
       APP_ORIGIN: 'http://localhost:5173',
@@ -201,10 +180,7 @@ describe('the application is started only where the wallet answers it', () => {
 });
 
 describe("which application is served on the application's origin", () => {
-  /*
-   * RED WHEN: an unset or empty setting serves anything but the application in
-   * `apps/web`.
-   */
+  /* RED WHEN: an unset or empty setting serves anything but the application in `apps/web`. */
   it('serves the application in apps/web when nothing chooses', () => {
     expect(applicationPageFrom({})).toEqual({ page: 'web' });
     expect(applicationPageFrom({ [PAGE_SETTING]: '' })).toEqual({ page: 'web' });
@@ -223,11 +199,7 @@ describe("which application is served on the application's origin", () => {
     }
   });
 
-  /*
-   * RED WHEN: the application is started on any origin but the application's,
-   * with any configuration but its own, or unpinned; or the default start is
-   * not the same start as choosing it.
-   */
+  /* RED WHEN: the application is started on another origin, with another configuration, unpinned, or not as the default start does. */
   it("starts the application on the application's origin, with its own configuration, and the wallet beside it", () => {
     const byDefault = pageStartsFor(devSettings());
     const web = pageStartsFor(devSettings(), 'web');
@@ -253,10 +225,7 @@ describe("which application is served on the application's origin", () => {
     expect(Object.keys(APPLICATION_PAGES)).toEqual(['web']);
   });
 
-  /*
-   * RED WHEN: the launcher that can spend stops reading the choice through this
-   * rule, reads it from its arguments, or starts pages from a plan that ignored it.
-   */
+  /* RED WHEN: the launcher that can spend reads the choice in any way but through this rule, or starts pages from a plan that ignored it. */
   it('the launcher that can spend reads the choice from the setting, never from an argument', () => {
     const text = code('scripts/serve-with-wallets.ts');
     expect(text).toMatch(/const chosen = applicationPageFrom\(process\.env\);/);
@@ -310,17 +279,14 @@ describe('the read-only command cannot come to hold a wallet', () => {
     return [...seen].sort();
   };
 
-  /*
-   * RED WHEN: anything the read-only command loads names the one call that
-   * hands the server a wallet, the construction of one, a wallet being brought
-   * up, or a seed file.
-   */
+  /* RED WHEN: anything the read-only command loads names a wallet, a seed file, or the call that hands the server a wallet. */
   it('reaches nothing that hands over, builds or brings up a wallet', () => {
     const files = reach('scripts/serve.ts');
     expect(files, 'the walk read nothing, so its absence means nothing').toEqual([
       'scripts/serve-product.ts',
       'scripts/serve-rules.ts',
-      'scripts/serve.ts'
+      'scripts/serve.ts',
+      'src/settings.ts'
     ]);
     for (const f of files) {
       const text = code(f);
@@ -342,11 +308,7 @@ describe('the read-only command cannot come to hold a wallet', () => {
 });
 
 describe('both commands start the product the same way', () => {
-  /*
-   * RED WHEN: either command starts the server or a page by a route of its own
-   * rather than through the shared machinery - which is how the two came to
-   * start different products.
-   */
+  /* RED WHEN: either command starts the server or a page by a route of its own, not through the shared machinery. */
   it.each(['scripts/serve.ts', 'scripts/serve-with-wallets.ts'])(
     '%s uses the shared start and nothing else',
     (file) => {
@@ -360,15 +322,16 @@ describe('both commands start the product the same way', () => {
   );
 });
 
-describe('the application passes the one list of paths on to the service', () => {
-  /*
-   * RED WHEN: the application's page configuration passes on a list that
-   * differs from the one list - a path added, dropped or sent elsewhere. A copy
-   * identical to the list stays green; it is a difference that this refuses.
-   */
-  it.each(['apps/web/vite.config.ts'])('%s passes on exactly the one list', async (config) => {
-    const { default: loaded } = await import(/* @vite-ignore */ join(ROOT, config));
-    expect(loaded.server?.proxy).toEqual(SERVICE_PROXY);
-    expect(Object.keys(SERVICE_PROXY).sort()).toEqual(['/api', '/artefacts/vault']);
-  });
+describe('the application passes on to the service what the service answers', () => {
+  /* RED WHEN: the page's calls, or a vault's proving files, stop reaching the service in development. */
+  it.each(['apps/web/vite.config.ts'])(
+    '%s passes on exactly that, to the port the service listens on when none is named',
+    async (config) => {
+      const { default: loaded } = await import(/* @vite-ignore */ join(ROOT, config));
+      expect(loaded.server?.proxy).toEqual({
+        '/api': `http://localhost:${SERVICE_PORT}`,
+        [VAULT_ARTEFACT_PATH]: `http://localhost:${SERVICE_PORT}`
+      });
+    }
+  );
 });

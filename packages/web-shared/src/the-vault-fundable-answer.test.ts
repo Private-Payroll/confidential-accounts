@@ -1,11 +1,11 @@
-import { describe, expect, it } from 'vitest';
-
-import type { Hex } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire
-} from '../../../src/midnight/private-payment-wire.js';
+} from 'vaults-core/midnight/private-payment-wire.js';
+import { describe, expect, it } from 'vitest';
+
 import { checkWhatThisBrowserSent } from './check-what-this-browser-sent.js';
 import { vaultFundableHere } from './vault-fundable-here.js';
 import { vaultNotesHere } from './vault-notes-here.js';

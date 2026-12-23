@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { sealRecord, type Purpose } from '../../../../src/core/sealed-records.js';
+import { sealRecord, type Purpose } from 'vaults-core/core/sealed-records.js';
 
 /*
  * A READER READS A COMPANY'S RUNS AND PROPOSALS with the purpose keys its wallet released and nothing else. The service and

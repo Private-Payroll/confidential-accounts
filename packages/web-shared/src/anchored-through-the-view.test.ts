@@ -1,14 +1,14 @@
 // What an anchor reads held through, and how a step holds one view at a time: the directory's held read and the
 // anchor's are one, and a replaced view is ended.
+import { FOUNDING_KEY_EPOCH, stateRecordId } from 'vaults-core/core/founding-state.js';
+import { ROSTER_ID } from 'vaults-core/core/roster-record.js';
 import { describe, expect, it } from 'vitest';
 
-import { FOUNDING_KEY_EPOCH, stateRecordId } from '../../../src/core/founding-state.js';
-import { ROSTER_ID } from '../../../src/core/roster-record.js';
-import { aOneSeatDirectory } from '../../../src/testing/a-companys-records-read-here.js';
-import { aServedProposal } from '../../../src/testing/sealed-records.js';
 import { anchorServiceThrough, heldHere, throughTheView } from './anchored-through-the-view.js';
 import { viewHeldOver } from './company-view.js';
 import { anchorDoorsServing, aReadHere, aViewServing, NOTHING_LANDED } from './company-view.test-support.js';
+import { aOneSeatDirectory } from './testing/a-companys-records-read-here.js';
+import { aServedProposal } from './testing/sealed-records.js';
 
 const OWN = { store: 'company' as const, kind: 'policy', id: 'pol_1' };
 

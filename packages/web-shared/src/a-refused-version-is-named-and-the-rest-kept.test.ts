@@ -5,12 +5,12 @@
  * it does not believe.
  */
 import { describe, expect, it } from 'vitest';
-import { newSigningKeypair, newWrappingKeypair } from '../../../src/core/crypto.js';
-import { sealPool } from '../../../src/midnight/vault-pool.js';
+import { newSigningKeypair, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { sealPool } from 'vaults-core/midnight/vault-pool.js';
 import { FilingNotBelieved, HttpSealedPoolStore, type FreshJudge } from './http-sealed-pool-store.js';
 import type { InvitationSend as WireSend } from './invitation-on-device.js';
-import { storeReachOver } from '../../../src/testing/writes-over-a-send.js';
-import { readRoutesOverSend } from '../../../src/testing/service-routes-in-memory.js';
+import { storeReachOver } from './testing/writes-over-a-send.js';
+import { readRoutesOverSend } from './testing/service-routes-in-memory.js';
 
 const VAULT = 'ab'.repeat(32);
 const SIGNING = newSigningKeypair();

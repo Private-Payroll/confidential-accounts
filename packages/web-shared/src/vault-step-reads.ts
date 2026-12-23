@@ -6,7 +6,7 @@
  * into a sentence. Creating a vault, the deposits, the payments, the rebuild of
  * the notes and the browser's check each call these, so each has one copy.
  */
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import type { EventOnTheWire, NoteOnTheWire } from './vault-builder.js';
 import type { CreatingTransactionAnswer, VaultBuilderClient } from './vault-worker-client.js';
 import { type ChainHereDoors, type VaultChainView } from './vault-doors.js';

@@ -1,24 +1,24 @@
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { seatBarOf, signDirectoryEntry, signRecordsKey } from 'midnight-identity/profile/records-key';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { newSigningKeypair, newWrappingKeypair, toHex } from 'vaults-core/core/crypto.js';
+import { invitationIdOf, newInvitationToken } from 'vaults-core/core/invitation.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { directoryEntryMade, type DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
+import type { Note } from 'vaults-core/midnight/vault-notes.js';
+import { MemorySealedPoolStore, SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Hex } from '../../../src/core/crypto.js';
-import { newSigningKeypair, newWrappingKeypair, toHex } from '../../../src/core/crypto.js';
-import { invitationIdOf, newInvitationToken } from '../../../src/core/invitation.js';
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import { directoryEntryMade, type DirectoryFiling } from '../../../src/midnight/seat-directory.js';
-import type { Note } from '../../../src/midnight/vault-notes.js';
-import { MemorySealedPoolStore, SealedNotePool } from '../../../src/midnight/vault-pool.js';
-import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
-import { leavesOfTheContract, seatOpenedFor } from '../../../src/testing/directory-seats.js';
-import { noRetirementOnChain } from '../../../src/testing/directory-seats.js';
+import { leavesOfTheContract, seatOpenedFor } from './testing/directory-seats.js';
+import { noRetirementOnChain } from './testing/directory-seats.js';
 import {
   invitedAsRaised,
   invitedSeatsOfTheTestChain,
   proposalIdentityOfTheContract
-} from '../../../src/testing/invitation-approved.js';
-import { anchoredEntering } from '../../../src/testing/record-tree-double.js';
+} from './testing/invitation-approved.js';
+import { anchoredEntering } from './testing/record-tree-double.js';
 import { deviceSignerFrom, directoryHere, readersIn } from './vault-page-doors.js';
 
 // A vault's pool and journals are wrapped to the records key in each signer's own directory entry; the directory and

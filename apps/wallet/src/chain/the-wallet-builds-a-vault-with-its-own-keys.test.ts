@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import * as L from '@midnightntwrk/ledger-v9';
 import { identityFromWords, newWords } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
+import { keysOnDisk, provingKeysHere, walletKeysProblems } from 'vaults-contracts/test/keys-on-disk';
+import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
+import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { answeredTo } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { answerVaultAsk } from 'vaults-web-shared/vault-worker-entry.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { keysOnDisk, provingKeysHere, walletKeysProblems } from '../../../../contracts/test/keys-on-disk.js';
-import { answerVaultAsk } from '../../../../packages/web-shared/src/vault-worker-entry.js';
-import { VAULT_CIRCUITS } from '../../../../src/midnight/vault-contract.js';
-import { answeredTo } from '../../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
-import { companyLabelFrom } from '../../../../src/testing/branded-ids.js';
 import { ProverThread } from './a-proving-thread-for-the-wallets-tests.test-support.js';
 import { VAULT_CIRCUITS_THE_WALLET_PROVES } from './account-circuits.js';
 import { makePinnedKeyMaterialProvider, VAULT_KEYS_FOLDER } from './key-material.js';
@@ -95,7 +95,7 @@ describe.skipIf(!KEYS_HERE)(
         fetchFn: fetchFrom(),
         cache: store(),
         vaultCircuits: VAULT_CIRCUITS_THE_WALLET_PROVES,
-        compiledVaultVerifierKeys: (await import('../../../../contracts/managed-vault/contract/index.js')).expectedVk
+        compiledVaultVerifierKeys: (await import('vaults-contracts/vault')).expectedVk
       });
       const served = await keys.lookupKey(`contract:${answer.vault}/setNonceSecret?vk=${sha(vk)}`);
       expect(sha(served!.proverKey)).toBe(sha(new Uint8Array(readFileSync(join(VAULT_KEYS, 'setNonceSecret.prover')))));
@@ -103,7 +103,7 @@ describe.skipIf(!KEYS_HERE)(
 
     it("the proving key the wallet serves for the account's approval that setting a vault's secret asks for is the account's own", async () => {
       // RED WHEN: the wallet holds no pinned key for the account call setting a vault's first secret makes, so creating a vault stops there
-      const accountVk = (await import('../../../../contracts/managed/contract/index.js')).expectedVk;
+      const accountVk = (await import('vaults-contracts/account')).expectedVk;
       const keys = makePinnedKeyMaterialProvider({
         fetchFn: fetchFrom(),
         cache: store(),
@@ -120,7 +120,7 @@ describe.skipIf(!KEYS_HERE)(
     it("the proving key the wallet serves for a private deposit into the vault is the vault's own, and a swapped one is refused", async () => {
       // RED WHEN: the wallet proves a private deposit with no pinned key of its own, so the deposit is built anywhere but the wallet
       expect(VAULT_CIRCUITS_THE_WALLET_PROVES).toContain('deposit');
-      const compiled = (await import('../../../../contracts/managed-vault/contract/index.js')).expectedVk;
+      const compiled = (await import('vaults-contracts/vault')).expectedVk;
       const vk = new Uint8Array(readFileSync(join(VAULT_KEYS, 'deposit.verifier')));
       const VAULT = 'cd'.repeat(32);
       const keys = makePinnedKeyMaterialProvider({

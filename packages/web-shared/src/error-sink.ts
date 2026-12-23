@@ -1,80 +1,20 @@
 /**
- * WHAT THE BROWSER SAID, ON DISK, WITHOUT ANYBODY HAVING BEEN LOOKING.
- *
- * ── WHY THIS IS THE FIRST IMPORT IN `main.tsx` ───────────────────────────
- *
- * The app opened to a completely white page in a real browser and nothing in
- * this project could see why. Four rounds running, every defect was found by
- * starting the thing rather than by a test, and each time the evidence was a
- * memory of what a screen looked like. **Every future flow — creating a
- * company, hiring somebody, paying them, opening a payslip — will be walked the
- * same way.** This module is what survives that walk.
- *
- * It observes four things and posts them to the service, which appends them to
- * its web-console report on disk:
- *
- *   · uncaught errors            · unhandled promise rejections
- *   · `console.error` / `.warn`  · fetches that failed, by status and path
- *
- * **IT IS THE FIRST IMPORT OF EACH APPLICATION'S ENTRY (THE WEB APPLICATION'S AND THE WALLET'S) AND THAT IS LOAD-BEARING.** ES module
- * imports are evaluated in source order, so importing this one first means it
- * is installed before React, before `App`, before the stylesheet — and
- * therefore before anything that could throw while a module is still being
- * evaluated. Calling an `install()` from the body of an entry would not do
- * it: every import is hoisted above every statement, so the app would already
- * have been evaluated by the time the call ran.
- *
- * ── THE THREE RULES, AND WHERE EACH ONE IS ENFORCED ──────────────────────
- *
- * **1. DEVELOPMENT ONLY, THROUGH THE PATTERN THAT ALREADY EXISTS.** `ARMED`
- * below is a build-time constant. `import.meta.env.DEV` is replaced by `false`
- * in a production build, so the whole of `install` becomes unreachable and the
- * bundler removes it — **a production build does not contain this code at
- * all**, which is a stronger claim than "it does not run". The second half of the
- * guard is that the relaxation is declared in the `dev` script in
- * `package.json` and nowhere a person types.
- *
- * **2. IT NEVER WRITES A SECRET.** Every message goes through
- * `redactSecrets` HERE, before it crosses the wire, and again in the service
- * before it reaches the disk. An error message can carry anything — a key, a
- * seed, a sign-in token, a password typed into the wrong field.
- *
- * **3. IT NEVER CHANGES WHAT THE APP DOES.** It observes and re-throws. A sink
- * that swallows an error is worse than no sink, because the screen then fails
- * silently and the report says everything is fine. Concretely:
- *
- *   · errors and rejections are watched with `addEventListener`, never by
- *     assigning `window.onerror` — assigning it would clobber whatever else set
- *     it, and returning `true` from it would suppress the browser's own report.
- *   · nothing calls `preventDefault()`.
- *   · the console wrappers always call the original, even if recording throws.
- *   · the `fetch` wrapper returns the very same response object, and re-throws
- *     the very same rejection.
- *
- * ── AND IT DOES NOT WATCH ITSELF ─────────────────────────────────────────
- *
- * The reference to `fetch` is taken before the wrapper is installed, and the
- * sink posts through that one. Otherwise a service that is down would produce a
- * failed fetch, which would be recorded, which would be posted, which would
- * fail — a loop that fills a disk with its own noise.
+ * Sends what a development page reports (uncaught errors, rejections, console errors and warnings, failed fetches) to the
+ * service, redacted, changing nothing the page does. Import it first: only what is evaluated after it is watched.
  */
-import { redactSecrets } from '../../../src/core/redact-secrets.js';
+import { redactSecrets } from 'vaults-core/core/redact-secrets.js';
+import { SERVICE_PORT, WALLET_PORT } from 'vaults-core/core/service-address.js';
 
-/** Where the service takes them. The web application's dev server proxies it to :8787. */
+/** Where the service takes them; the web application's development server passes it on. */
 export const SINK_PATH = '/api/dev/web-console';
 
-/**
- * The wallet's dev server proxies nothing, so a page on its port posts to the
- * service itself; the service answers any origin (`cors()`), and the route
- * still exists only when the service was started with the sink allowed.
- */
-const SERVICE_ORIGIN = 'http://localhost:8787';
-const WALLET_PAGE_PORT = '5180';
-
-/** The address a page posts to: the path alone, or the service's own address from the wallet. */
+/** The address a page posts to: the path alone, or the service's own from the wallet, whose server passes nothing on. */
 export const sinkUrlFor = (pageHref: string): string => {
   try {
-    return new URL(pageHref).port === WALLET_PAGE_PORT ? `${SERVICE_ORIGIN}${SINK_PATH}` : SINK_PATH;
+    const at = new URL(pageHref);
+    if (at.port !== String(WALLET_PORT)) return SINK_PATH;
+    at.host = `localhost:${SERVICE_PORT}`;
+    return new URL(SINK_PATH, at).href;
   } catch {
     return SINK_PATH;
   }
@@ -93,29 +33,20 @@ export type SinkEntry = {
 /** What a post carries: the page's address, and what it said. */
 export type SinkPost = { readonly page: string; readonly entries: readonly SinkEntry[] };
 
-/**
- * Only what this module touches, so it can be driven by a fake in a test
- * without a DOM. Everything here exists in a browser.
- */
-export type SinkWindow = {
-  addEventListener(type: string, handler: (event: any) => void, capture?: boolean): void;
-  fetch: (...args: any[]) => Promise<any>;
-  console: { error: (...a: any[]) => void; warn: (...a: any[]) => void };
-  location: { href: string };
-  setTimeout: (fn: () => void, ms: number) => any;
-};
+/** What this module touches of a window: all of it is in a browser, and a test hands in its own. */
+export interface SinkWindow {
+  addEventListener(type: string, handler: (event: unknown) => void, capture?: boolean): void;
+  fetch(...args: unknown[]): Promise<unknown>;
+  readonly console: { error(...args: unknown[]): void; warn(...args: unknown[]): void };
+  readonly location: { readonly href: string };
+  setTimeout(fn: () => void, ms: number): unknown;
+}
 
-/**
- * **HOW MUCH OF A REFUSAL'S BODY IS KEPT BESIDE ITS STATUS.**
- *
- * The sink recorded `400 POST /api/accounts` and stopped there, so a policy
- * refusal and a viewing key that could not open a record were the same line.
- * The reason was in the body all along and nothing read it.
- *
- * Three hundred characters is longer than every sentence this service throws
- * and far short of an HTML error page, which is the other thing that arrives
- * with `ok === false`.
- */
+/** A field of a value of any shape, or undefined when it holds none by that name. */
+const fieldOf = (value: unknown, name: string): unknown =>
+  (typeof value === 'object' && value !== null) || typeof value === 'function' ? Reflect.get(value, name) : undefined;
+
+/** How much of a refusal's body is kept beside its status: longer than the service's sentences, short of an error page. */
 const BODY_CHARS = 300;
 
 /** How many entries are held before a post is forced, and how many are kept. */
@@ -125,32 +56,15 @@ const QUEUE_CAP = 200;
 const FLUSH_AFTER_MS = 250;
 
 /**
- * **THE REASON OUT OF A REFUSAL'S BODY — REDACTED FIRST, CUT SECOND.**
- *
- * ── THAT ORDER IS THE WHOLE OF THIS FUNCTION ─────────────────────────────
- *
- * `redactSecrets` replaces a secret it can SEE. A sixty-four character key cut
- * in half by a length cap is twenty hex characters, which is under every
- * threshold the redactor has — **so cutting first and redacting second posts a
- * fragment of a real key and nothing anywhere notices.** Redacting first turns
- * the key into `<redacted:hex>` before any cut can reach it, and the cut then
- * lands on text that has nothing left in it.
- *
- * **This is why this call exists at all when `record` redacts as well.** The
- * one below cannot save this: by the time it runs, the cut has happened.
- * The deliberate defect this answers swaps the order back.
- *
- * The body is JSON with an `error` in it for everything `wrap` answers (and a `code`
- * beside it when the service names the cause, kept in square brackets in front of the
- * text), and something else entirely for an error page a proxy wrote. Both are kept —
- * *what the service said* is the useful thing either way.
+ * The reason out of a refusal's body, with the service's code for it in front.
+ * Warning: redacted before it is cut, never after: a key cut in half is too short for the redactor to see.
  */
 const reasonOf = (body: string): string => {
   let text = body;
   try {
-    const parsed = JSON.parse(body);
-    if (parsed && typeof parsed.error === 'string')
-      text = typeof parsed.code === 'string' ? `[${parsed.code}] ${parsed.error}` : parsed.error;
+    const parsed: unknown = JSON.parse(body);
+    const [error, code] = [fieldOf(parsed, 'error'), fieldOf(parsed, 'code')];
+    if (typeof error === 'string') text = typeof code === 'string' ? `[${code}] ${error}` : error;
   } catch {
     /* not JSON, so whatever arrived is what the service said */
   }
@@ -168,14 +82,21 @@ const asText = (value: unknown): string => {
   }
 };
 
+/** The body of a response's copy, or null for an answer that cannot be copied. */
+const bodyOfACopy = (response: unknown): Promise<unknown> | null => {
+  const clone = fieldOf(response, 'clone');
+  if (typeof clone !== 'function') return null;
+  const copy: unknown = Reflect.apply(clone, response, []);
+  const text = fieldOf(copy, 'text');
+  return typeof text === 'function' ? Promise.resolve(Reflect.apply(text, copy, [])) : null;
+};
+
 /**
- * Installs the sink on a window and returns nothing anybody needs.
- *
- * `post` is injectable so the tests can read exactly what would have crossed
- * the wire. In a browser it defaults to the `fetch` captured before wrapping.
+ * Installs the sink on a window.
+ * @param post where each post goes; the service by default, through the `fetch` of before the wrapper goes on
  */
 export const installErrorSink = (w: SinkWindow, post?: (body: SinkPost) => void): void => {
-  /* TAKEN BEFORE THE WRAPPER GOES ON. See the note at the top. */
+  /* Taken before the wrapper goes on, so a post that fails is not itself recorded, posted and failed again. */
   const originalFetch = w.fetch.bind(w);
   const originalError = w.console.error.bind(w.console);
   const originalWarn = w.console.warn.bind(w.console);
@@ -183,17 +104,13 @@ export const installErrorSink = (w: SinkWindow, post?: (body: SinkPost) => void)
   const send =
     post ??
     ((body: SinkPost) => {
-      /*
-       * ITS OWN FAILURES ARE ITS OWN. A service that is not up must not turn into
-       * an error in the page, and must not be recorded — see the loop above.
-       */
       try {
         void originalFetch(sinkUrlFor(w.location.href), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(body),
           keepalive: true
-        }).catch(() => {});
+        }).catch(() => undefined);
       } catch {
         /* nothing the page can do about it, and nothing it should see */
       }
@@ -242,117 +159,75 @@ export const installErrorSink = (w: SinkWindow, post?: (body: SinkPost) => void)
     }
   };
 
-  /*
-   * ---- uncaught errors, and nothing suppressed ----
-   *
-   * **CAPTURING, AND THAT IS THE HALF THAT MATTERS FOR A WHITE PAGE.** A script
-   * or stylesheet that fails to load fires `error` at the ELEMENT, and that
-   * event does not bubble — it only reaches `window` on the way down. So a
-   * listener registered without `capture` sees uncaught exceptions and misses
-   * exactly the failure that leaves a page blank with nothing else to say.
-   */
+  /* Capturing: a script that fails to load fires at its element and does not bubble, and leaves the page blank. */
   w.addEventListener(
     'error',
-    (event: any) => {
-      const target = event?.target;
-      if (target && target !== w && (target.src || target.href)) {
-        record('resource', `failed to load — ${asText(target.src ?? target.href)}`);
+    (event) => {
+      const target = fieldOf(event, 'target');
+      const loaded = target === w ? undefined : fieldOf(target, 'src') || fieldOf(target, 'href');
+      if (loaded) {
+        record('resource', `failed to load — ${asText(loaded)}`);
         return;
       }
-      const error = event?.error;
-      const where = event?.filename ? ` (${event.filename}:${event.lineno ?? '?'}:${event.colno ?? '?'})` : '';
-      record('error', `${asText(error ?? event?.message ?? 'unknown error')}${where}`, error?.stack);
+      const error = fieldOf(event, 'error');
+      const file = fieldOf(event, 'filename');
+      const [line, column] = [fieldOf(event, 'lineno') ?? '?', fieldOf(event, 'colno') ?? '?'];
+      const where = file ? ` (${asText(file)}:${asText(line)}:${asText(column)})` : '';
+      const said = asText(error ?? fieldOf(event, 'message') ?? 'unknown error');
+      record('error', `${said}${where}`, fieldOf(error, 'stack'));
     },
     true
   );
 
-  w.addEventListener('unhandledrejection', (event: any) => {
-    const reason = event?.reason;
-    record('rejection', asText(reason ?? 'unknown rejection'), reason?.stack);
+  w.addEventListener('unhandledrejection', (event) => {
+    const reason = fieldOf(event, 'reason');
+    record('rejection', asText(reason ?? 'unknown rejection'), fieldOf(reason, 'stack'));
   });
 
   /* ---- the console, original always called ---- */
-  w.console.error = (...args: any[]) => {
+  w.console.error = (...args: unknown[]) => {
     record('console.error', args.map(asText).join(' '));
     originalError(...args);
   };
-  w.console.warn = (...args: any[]) => {
+  w.console.warn = (...args: unknown[]) => {
     record('console.warn', args.map(asText).join(' '));
     originalWarn(...args);
   };
 
-  /**
-   * **THE STATUS, THE PATH, AND THE REASON — WITHOUT TOUCHING THE RESPONSE.**
-   *
-   *
-   * ── `clone()`, AND IT IS NOT AN OPTIMISATION ─────────────────────────────
-   *
-   * A body can be read once. Calling `response.text()` here would drain the
-   * stream the CALLER is about to read, so every screen that shows a refusal
-   * would show an empty one — **the sink changing what the app does, which is
-   * the reason this file exists in the shape it does.** The clone
-   * carries its own copy of the stream; the response handed back is untouched.
-   *
-   * ── AND NOTHING IS AWAITED BEFORE THE RESPONSE GOES BACK ─────────────────
-   *
-   * The read is started and left to finish on its own. Awaiting it would put
-   * the sink's latency in front of every failed request in the app, and a sink
-   * that slows the thing it watches gets switched off.
-   *
-   * A response with no `clone` — a fake in a test, an older runtime — records
-   * the line it always recorded. Losing the reason is a worse report; throwing
-   * here would be a worse app.
-   */
-  const keepTheReason = (response: any, line: string) => {
-    let body: Promise<string> | null = null;
+  /* The body is read from a clone and never awaited here: the caller's own stream is untouched and its answer not held up. */
+  const keepTheReason = (response: unknown, line: string) => {
     try {
-      if (typeof response.clone === 'function') body = response.clone().text();
+      const body = bodyOfACopy(response);
+      if (body === null) {
+        record('fetch', line);
+        return;
+      }
+      void body.then(
+        (text) => record('fetch', typeof text === 'string' && text !== '' ? `${line} — ${reasonOf(text)}` : line),
+        () => record('fetch', line)
+      );
     } catch {
-      body = null;
-    }
-    if (!body) {
       record('fetch', line);
-      return;
     }
-    void body.then(
-      (text: string) => record('fetch', text ? `${line} — ${reasonOf(text)}` : line),
-      () => record('fetch', line)
-    );
   };
 
   /* ---- failed fetches: the status, the path, the reason, response untouched ---- */
-  w.fetch = async (...args: any[]) => {
-    const url = asText(args[0]?.url ?? args[0]);
-    let response: any;
+  w.fetch = async (...args: unknown[]) => {
+    const url = asText(fieldOf(args[0], 'url') ?? args[0]);
+    let response: unknown;
     try {
       response = await originalFetch(...args);
     } catch (failure) {
       record('fetch', `${asText(failure)} — ${url}`);
-      /*
-       * RE-THROWN, NOT RETURNED. Whatever the caller would have caught, it
-       * still catches. The mutation that takes this line out is in
-       * the mutation set.
-       */
+      /* Thrown again, so the caller still catches what it would have caught. */
       throw failure;
     }
-    if (response && response.ok === false) keepTheReason(response, `${response.status} ${url}`);
-    /*
-     * RETURNED IMMEDIATELY, WITH ITS BODY UNREAD. `keepTheReason` never
-     * awaits anything on this path — see the third rule at the top of the file.
-     */
+    if (fieldOf(response, 'ok') === false) keepTheReason(response, `${asText(fieldOf(response, 'status'))} ${url}`);
     return response;
   };
 };
 
-/**
- * **THE GUARD, AND IT IS A BUILD-TIME CONSTANT ON BOTH SIDES.**
- *
- * `import.meta.env.DEV` is `false` in a production build whatever else is set,
- * so no production build can be talked into shipping this — not by a stale
- * `.env`, not by a name on a command line. `VITE_DEV_ERROR_SINK` is the other
- * half: declared by the `dev` script in `package.json`, so a development build
- * that did not ask for the sink does not get one either.
- */
+/* Both are fixed when the page is built, and `DEV` is false in every production build, so none carries the sink. */
 const ARMED = import.meta.env.DEV && import.meta.env.VITE_DEV_ERROR_SINK === '1';
 
-if (ARMED) installErrorSink(window as unknown as SinkWindow);
+if (ARMED) installErrorSink(window);

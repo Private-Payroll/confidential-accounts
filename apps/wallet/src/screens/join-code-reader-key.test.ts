@@ -5,9 +5,9 @@
 import { describe, expect, it } from 'vitest';
 import { identityFromSecret } from 'midnight-identity/keys/derivation';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { fromHex } from '../../../../src/core/crypto.js';
-import { payslipKeypairFrom } from '../../../../src/core/payslip-key-derive.js';
-import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
+import { fromHex } from 'vaults-core/core/crypto.js';
+import { payslipKeypairFrom } from 'vaults-core/core/payslip-key-derive.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
 import { companyKeyOf } from '../actions/company-reach.js';
 import { carriesASecret, forgetWatched } from '../keyring/nothing-secret-crosses.js';
 import { readerKeypairOfThisWallet } from './join-code-reader-key.js';

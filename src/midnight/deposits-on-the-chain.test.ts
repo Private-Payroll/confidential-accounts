@@ -9,20 +9,14 @@ import {
   StateMap,
   StateValue
 } from '@midnight-ntwrk/compact-runtime';
+import { Contract, type DepositRecord, ledger, pureCircuits as P } from 'vaults-contracts/vault';
+import { toHex } from 'vaults-core/core/crypto.js';
+import { depositCoinFor, depositReferenceOf, depositsOpened } from 'vaults-core/midnight/deposits-on-the-chain.js';
+import { secretsWalkedBack } from 'vaults-core/midnight/secret-copies-on-the-chain.js';
+import type { VaultCoin } from 'vaults-core/midnight/vault-coins.js';
+import { aVaultStateWith } from 'vaults-core/testing/a-vault-started-here.js';
+import { aDepositRecordedUnder, depositRecordValue } from 'vaults-core/testing/a-vault-that-takes-a-deposit.js';
 import { describe, expect, it } from 'vitest';
-
-import {
-  Contract,
-  type DepositRecord,
-  ledger,
-  pureCircuits as P
-} from '../../contracts/managed-vault/contract/index.js';
-import { toHex } from '../core/crypto.js';
-import { aVaultStateWith } from '../testing/a-vault-started-here.js';
-import { aDepositRecordedUnder, depositRecordValue } from '../testing/a-vault-that-takes-a-deposit.js';
-import { depositCoinFor, depositReferenceOf, depositsOpened } from './deposits-on-the-chain.js';
-import { secretsWalkedBack } from './secret-copies-on-the-chain.js';
-import type { VaultCoin } from './vault-coins.js';
 
 const bytes = (n: number) => new Uint8Array(32).fill(n);
 const secretOf = (n: number) => Uint8Array.from(bytes(n), (b, i) => (i === 31 ? 0 : b));

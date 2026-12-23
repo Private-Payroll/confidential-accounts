@@ -1,9 +1,9 @@
 /** A payroll run, paid one payee at a time: signers approve one proposal for the whole run, and the vault pays each
  * person by proving they belong to it. Read "reading one payment off the chain" first. */
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { type buildPayoutTree, type PayoutLeafInput, payoutLeafOf } from 'vaults-core/midnight/payout-tree.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import { type buildPayoutTree, type PayoutLeafInput, payoutLeafOf } from '../../src/midnight/payout-tree.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import {
   AccountSimulator,

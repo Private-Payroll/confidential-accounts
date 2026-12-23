@@ -2,16 +2,17 @@
  * One proposal, read on this device from the company's own records: the only source of what a raise, approval or
  * carrying-out is checked against and proved with, so nothing wired to them can hand a device a proposal it did not open.
  */
-import { assetIdBytes, NO_ASSET } from '../../../src/core/assets.js';
-import { keyOf, type KeysHeld } from '../../../src/core/company-key.js';
-import { type Hex, HEX64, parseCanonical, type Sealed, unseal } from '../../../src/core/crypto.js';
-import { paymentChecked } from '../../../src/core/device-raise.js';
-import type { StateChange } from '../../../src/core/ledger.js';
-import { paysCommitmentOf, raiseByOf, raiseKindOf, VAULT_START_KINDS } from '../../../src/core/proposal-filing.js';
-import { openRecord } from '../../../src/core/sealed-records.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import { vouchedRefusal } from '../../../src/midnight/record-tree.js';
-import { FILING_REFUSAL, notOnTheChainNow } from '../../../src/midnight/seat-directory.js';
+import { assetIdBytes, NO_ASSET } from 'vaults-core/core/assets.js';
+import { keyOf, type KeysHeld } from 'vaults-core/core/company-key.js';
+import { type Hex, HEX64, parseCanonical, type Sealed, unseal } from 'vaults-core/core/crypto.js';
+import { paymentChecked } from 'vaults-core/core/device-raise.js';
+import type { StateChange } from 'vaults-core/core/ledger.js';
+import { paysCommitmentOf, raiseByOf, raiseKindOf, VAULT_START_KINDS } from 'vaults-core/core/proposal-filing.js';
+import { openRecord } from 'vaults-core/core/sealed-records.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { vouchedRefusal } from 'vaults-core/midnight/record-tree.js';
+import { FILING_REFUSAL, notOnTheChainNow } from 'vaults-core/midnight/seat-directory.js';
+
 import { governanceOpenedHere, type ProposalsServed } from './governance-opened-here.js';
 import type { OpenedRound } from './governed-call-builder.js';
 import { NotOpenedOnThisDevice } from './not-opened-on-this-device.js';

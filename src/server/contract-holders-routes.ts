@@ -2,18 +2,18 @@
 import express from 'express';
 import { joinedBy, superAdminChangeBytes } from 'midnight-identity/profile/committee-sign';
 import { whyNotInstallable } from 'midnight-identity/profile/request';
+import { ANOTHER_REQUEST_HOLDS_IT } from 'vaults-core/core/another-request-holds-it.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { saysNothingWasSent } from 'vaults-core/core/jobs.js';
+import type { SealedAccount } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { type ContractOwingAChange, contractsOwingAChange } from 'vaults-core/midnight/committee-change.js';
+import { authorityView, type ContractAuthorityView } from 'vaults-core/midnight/company-authority.js';
+import type { AuthorityRead } from 'vaults-core/midnight/ledger.js';
+import { type Committee, sameCommittee } from 'vaults-core/midnight/vault-committee.js';
 import { z } from 'zod';
 
-import { ANOTHER_REQUEST_HOLDS_IT } from '../core/another-request-holds-it.js';
-import type { Hex } from '../core/crypto.js';
-import { saysNothingWasSent } from '../core/jobs.js';
-import type { SealedAccount } from '../core/types.js';
-import { messageOf } from '../core/what-was-thrown.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
-import { type ContractOwingAChange, contractsOwingAChange } from '../midnight/committee-change.js';
-import { authorityView, type ContractAuthorityView } from '../midnight/company-authority.js';
-import type { AuthorityRead } from '../midnight/ledger.js';
-import { type Committee, sameCommittee } from '../midnight/vault-committee.js';
 import { refusalForCommitteeChange } from '../wiring/deploy-and-handover-submission.js';
 import { aGivenSignatureCounts, committeeSignaturesKept, NONE_COUNTS } from './committee-signatures-kept.js';
 import { type CompanyVaultReads, fold, HEX64 } from './company-vault-reads-and-sends.js';

@@ -1,5 +1,28 @@
 /* The company's records are anchored from a signer's device: every entry not yet anchored, in the next header, whose
    digest the chain's head binds; the chain moves only on a call naming the head it holds, as the account's own does. */
+import { newStateBlinding, sealState } from 'vaults-core/core/account.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { newSigningKeypair, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { isManifestEntry } from 'vaults-core/core/filings-checked.js';
+import { signedFoundingState } from 'vaults-core/core/founding-state.js';
+import { signProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import { sealRoster } from 'vaults-core/core/roster-record.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { assetBlindingOf } from 'vaults-core/midnight/commitments.js';
+import {
+  boundaryKeyOfEntry,
+  EMPTY_HEAD,
+  entryIdOf,
+  type ManifestEntry,
+  type ManifestEntryBody,
+  proposalEntry,
+  signManifestEntry
+} from 'vaults-core/midnight/record-manifest.js';
+import { treeBatchOf, type TreeHeader } from 'vaults-core/midnight/record-tree.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import { signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { ANCHORED_AT_LEAST_EVERY_MS, anchoredOnTheWayIn } from 'vaults-web-shared/anchored-on-the-way-in.js';
 import { foundedOnChainHere } from 'vaults-web-shared/founding-seat-here.js';
 import type { AccountDeployed } from 'vaults-web-shared/governed-call-builder.js';
@@ -11,35 +34,9 @@ import {
   treeHeaderHere
 } from 'vaults-web-shared/records-anchored-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
-import { directoryWithItsRecordsHere } from 'vaults-web-shared/vault-page-doors.js';
-import { beforeEach, describe, expect, it } from 'vitest';
-
-import { newStateBlinding, sealState } from '../core/account.js';
-import type { Hex } from '../core/crypto.js';
-import { newSigningKeypair, signingPublicKeyOf } from '../core/crypto.js';
-import { signedFoundingState } from '../core/founding-state.js';
-import { signProposalFiling } from '../core/proposal-filing.js';
-import { sealRoster } from '../core/roster-record.js';
-import type { SealedProposal } from '../core/types.js';
-import { messageOf } from '../core/what-was-thrown.js';
-import { assetBlindingOf } from '../midnight/commitments.js';
-import {
-  boundaryKeyOfEntry,
-  EMPTY_HEAD,
-  entryIdOf,
-  type ManifestEntry,
-  type ManifestEntryBody,
-  proposalEntry,
-  signManifestEntry
-} from '../midnight/record-manifest.js';
-import { treeBatchOf, type TreeHeader } from '../midnight/record-tree.js';
-import type { RecordsAsked } from '../midnight/records-held.js';
-import { signCompanyFiling } from '../midnight/sealed-record-wire.js';
-import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
-import { type AnchorDoorsBare, throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { bodyField } from '../testing/answer-body.js';
-import { leavesOfTheContract } from '../testing/directory-seats.js';
-import { noRetirementOnChain } from '../testing/directory-seats.js';
+import { type AnchorDoorsBare, throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
+import { leavesOfTheContract } from 'vaults-web-shared/testing/directory-seats.js';
+import { noRetirementOnChain } from 'vaults-web-shared/testing/directory-seats.js';
 import {
   aChainAnchor,
   anchoredOver,
@@ -48,8 +45,12 @@ import {
   holdersOf,
   onChainOf,
   tagInATest
-} from '../testing/record-tree-double.js';
-import { foundingRecordsOver } from '../testing/writes-over-a-send.js';
+} from 'vaults-web-shared/testing/record-tree-double.js';
+import { foundingRecordsOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+import { directoryWithItsRecordsHere } from 'vaults-web-shared/vault-page-doors.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
 import {
   acmeChain,
   acmeClock,
@@ -78,7 +79,6 @@ import {
   type Seat,
   seatOf
 } from './a-company-of-two-seats.test-support.js';
-import { isManifestEntry } from './filings-checked.js';
 import {
   builder,
   doorsOf,

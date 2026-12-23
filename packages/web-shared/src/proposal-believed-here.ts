@@ -1,9 +1,10 @@
 /** Whether this device believes a proposal the service served: the one check every reader of a proposal makes. */
 
-import { proposalFilingRefusal } from '../../../src/core/proposal-filing.js';
-import { proposalEntry } from '../../../src/midnight/record-manifest.js';
-import { companyRecordKey } from '../../../src/midnight/seat-directory.js';
-import { isProposalFiling } from '../../../src/server/filings-checked.js';
+import { isProposalFiling } from 'vaults-core/core/filings-checked.js';
+import { proposalFilingRefusal } from 'vaults-core/core/proposal-filing.js';
+import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
+import { companyRecordKey } from 'vaults-core/midnight/seat-directory.js';
+
 import type { FilingJudge } from './http-sealed-pool-store.js';
 
 /**

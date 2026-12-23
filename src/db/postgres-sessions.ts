@@ -1,7 +1,7 @@
 /** Sign-ins kept in the database, where each outlives a restart of the service. */
 import type { Sql } from 'postgres';
+import { toHex } from 'vaults-core/core/crypto.js';
 
-import { toHex } from '../core/crypto.js';
 import {
   DEFAULT_TTL_HOURS,
   HANDLE_CHARS,

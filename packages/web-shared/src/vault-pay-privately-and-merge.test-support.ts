@@ -1,5 +1,6 @@
-import { vaultNoteCommitment } from '../../../src/midnight/note-index.js';
-import type { PrivatePaymentOnTheWire } from '../../../src/midnight/private-payment-wire.js';
+import { vaultNoteCommitment } from 'vaults-core/midnight/note-index.js';
+import type { PrivatePaymentOnTheWire } from 'vaults-core/midnight/private-payment-wire.js';
+
 import { aPrivatePaymentOut, paymentEvents, type TestView, VAULT } from './vault-operation.test-support.js';
 import { type VaultService } from './vault-service.js';
 import { type VaultBuilderClient } from './vault-worker-client.js';

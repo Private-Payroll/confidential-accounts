@@ -627,7 +627,7 @@ describe('every route an action may ask for is answered by the service and its r
     expect(answers.size, 'no route of the service could be read').toBeGreaterThan(50);
     expect(listed.size, 'no listed route could be read').toBeGreaterThan(0);
     const kinds = [
-      ...readFileSync(path.join(REPO, 'src/midnight/sealed-record-wire.ts'), 'utf8')
+      ...readFileSync(path.join(REPO, 'packages/core/src/midnight/sealed-record-wire.ts'), 'utf8')
         .match(/COMPANY_RECORD_KINDS\s*=\s*\[([^\]]*)\]/u)![1]!
         .matchAll(/'([a-z-]+)'/gu)
     ].map((m) => m[1]!);

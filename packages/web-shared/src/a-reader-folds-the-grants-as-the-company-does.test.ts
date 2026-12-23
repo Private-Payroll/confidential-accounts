@@ -1,10 +1,8 @@
 // A reader's wallet decides the read grants in force as the company's devices do: `inForceForAReader` over the
 // versions sealed to the reader answers what `grantsInForceOf` answers over every version.
-import { describe, expect, it } from 'vitest';
-
-import { type Hex, newSymmetricKey, sign, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { purposeKey } from '../../../src/core/sealed-records.js';
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
+import { type Hex, newSymmetricKey, sign, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { purposeKey } from 'vaults-core/core/sealed-records.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
 import {
   entriesInOrder,
   type GrantEntry,
@@ -13,8 +11,10 @@ import {
   grantsInForceOf,
   grantsMessage,
   purposeWrapsFor
-} from '../../../src/midnight/grants-record.js';
-import type { DirectorySeat } from '../../../src/midnight/seat-directory.js';
+} from 'vaults-core/midnight/grants-record.js';
+import type { DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
+import { describe, expect, it } from 'vitest';
+
 import { inForceForAReader } from './purpose-wraps.js';
 
 const CO = 'acc_reader_fold';

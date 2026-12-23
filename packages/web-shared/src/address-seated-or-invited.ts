@@ -1,10 +1,11 @@
 /** Whether a wallet typed by its address may be invited to a seat on a company, judged from the company's proposals,
  * its anchored records and the chain; a fact this device cannot read refuses rather than lets the address through. */
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { addressesInvitedIn, type AddressInvited, raiseHoldsWhatItNamesAt } from '../../../src/core/proposal-filing.js';
-import type { InviteAddressOf } from '../../../src/core/seat-address.js';
-import type { SealedProposal } from '../../../src/core/types.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { addressesInvitedIn, type AddressInvited, raiseHoldsWhatItNamesAt } from 'vaults-core/core/proposal-filing.js';
+import type { InviteAddressOf } from 'vaults-core/core/seat-address.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+
 import type { GovernanceDoors } from './company-change-on-device.js';
 import { raisesStillHolding, sittingSigningKeysIn } from './filed-raise-still-holds.js';
 import { type RosterDoors, rosterHere, type RosterReads } from './roster-here.js';
@@ -12,7 +13,7 @@ import type { CompanyRecordsHere } from './run-rebuilt-here.js';
 import { seatsTakenAsked } from './seat-not-read-on-the-chain.js';
 import { kindAsked, listedHere } from './vault-page-doors.js';
 
-export type { InviteAddressOf } from '../../../src/core/seat-address.js';
+export type { InviteAddressOf } from 'vaults-core/core/seat-address.js';
 
 /** Why nobody is invited when the chain could not be read for the seat an earlier invitation of the address took. */
 const NOT_READ =

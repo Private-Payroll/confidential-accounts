@@ -1,20 +1,20 @@
 import type { AccountHolders } from 'midnight-identity/profile/records-key';
-
-import { NO_ASSET } from '../../../src/core/assets.js';
-import { type Hex, type Sealed, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { DEVICE_RAISE_VERSION } from '../../../src/core/device-raise.js';
+import { NO_ASSET } from 'vaults-core/core/assets.js';
+import { type Hex, type Sealed, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { DEVICE_RAISE_VERSION } from 'vaults-core/core/device-raise.js';
 import {
   ADOPT_VAULT,
   proposalFilingRefusal,
   raiseByOf,
   type RaiseKind,
   sealGovernanceProposal
-} from '../../../src/core/proposal-filing.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { proposalEntry } from '../../../src/midnight/record-manifest.js';
-import { READER_REFUSAL } from '../../../src/midnight/secret-readers.js';
-import type { FirstSecretRunParts } from '../../../src/midnight/vault-start.js';
+} from 'vaults-core/core/proposal-filing.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
+import { READER_REFUSAL } from 'vaults-core/midnight/secret-readers.js';
+import type { FirstSecretRunParts } from 'vaults-core/midnight/vault-start.js';
+
 import type { GovernedCallOrder, OpenedRound } from './governed-call-builder.js';
 import { handedOver, refusedBeforeSending } from './hand-over.js';
 import { mayNotFileSaid, seatMayFileIn } from './may-file-here.js';

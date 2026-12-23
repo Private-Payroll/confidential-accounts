@@ -2,10 +2,12 @@
  * An end-to-end check runs only when the network it runs against is named and, when it spends a fee, the funded
  * wallet's seed is on this machine. Without either it stands down with exit 0 and names what it waits for.
  */
-import { describe, expect, it } from 'vitest';
 import { join } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { aNetworkIsNamed } from '../src/network-setting.js';
 import { standDownLine, standDownWhenMissing, whatIsMissing } from './end-to-end-waits.js';
-import { aNetworkIsNamed } from '../src/midnight/network.js';
 
 const ROOT = '/repo';
 const seedFor = (network: string): string => join(ROOT, '.data', network, 'wallet.seed');

@@ -1,72 +1,41 @@
 /**
- * SERVE THE FEE PAYER: OUR ONE CONFIGURED WALLET, PAYING THE PRODUCT'S FEES,
- * IN A PROCESS OF ITS OWN.
- *
- * -- WHAT IT DOES -----------------------------------------------------------
- *
- * It brings up the wallet that pays, and serves the three calls the web
- * process's fee payer client makes - add a capped fee, submit what was built,
- * let it go - on this machine's loopback, behind a shared secret. The web
- * process is pointed at it by its own two settings and holds no key.
- *
- * -- WHAT IT IS NOT --------------------------------------------------------
- *
- * **IT IS NOT A WALLET FOR COMPANIES.** It balances DUST and nothing else, and
- * it never holds, builds or signs a company's own part of a transaction.
- *
- * **IT IS NOT UNCAPPED.** It does not start without a ceiling on what one
- * transaction may spend, and every payment goes through a fee payer carrying it.
- *
- * -- SWAPPING THE WALLET THAT PAYS -----------------------------------------
- *
- * Stop this, point the seed setting at another wallet's seed, start this. The
- * web process needs no change: it names this service, not a wallet.
- *
- * -- WHAT IT SPENDS ----------------------------------------------------------
- *
- * Nothing by starting. One capped network fee each time the product writes.
+ * Serves the fee payer: one configured wallet paying the product's network fees, in a process of its own, on this
+ * machine's loopback and behind a shared secret. Every payment is capped; it never holds a company's money.
  */
-import { existsSync, readFileSync, mkdirSync, appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { StaticProofServerContainer } from '@midnightntwrk/testkit-js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { type NetworkName } from 'vaults-core/midnight/network.js';
+import { publicDataProviderAt } from 'vaults-core/midnight/providers.js';
+import { fileFeeSink } from 'vaults-core/midnight/sponsored-fees.js';
 
-import { fileFeeSink } from '../src/midnight/sponsored-fees.js';
-import { theNetwork, ENDPOINTS, type NetworkName } from '../src/midnight/network.js';
+import { finalisedTransactionCodec } from '../src/fee-payer/client.js';
 import { feePayerApp } from '../src/fee-payer/service.js';
-import { finalisedTransactionCodec, FEE_PAYER_URL_SETTING } from '../src/fee-payer/client.js';
-import { bringUpWallet } from './wallet-bringup.js';
-import { feePayerOver, paidFeeFrom, type LiveWalletParts } from './funded-wallets.js';
-import { testEnvironmentFor, startEnvironment } from './test-environment.js';
-import { feePayerSetupFrom, FEE_PAYER_HOST } from './serve-fee-payer-rules.js';
+import { ENDPOINTS, theNetwork } from '../src/network-setting.js';
+import { FEE_PAYER_URL_SETTING, settingsFrom } from '../src/settings.js';
 import { storeDir } from '../src/wiring/deployment.js';
-import { publicDataProviderAt } from '../src/midnight/providers.js';
+import { feePayerOver, type LiveWalletParts, paidFeeFrom } from './funded-wallets.js';
+import { FEE_PAYER_HOST, feePayerSetupFrom } from './serve-fee-payer-rules.js';
+import { proofServerAnswers, QUIET_LOGGER, startEnvironment, testEnvironmentFor } from './test-environment.js';
+import { bringUpWallet } from './wallet-bringup.js';
 
 const ROOT = join(import.meta.dirname, '..');
 const NETWORK: NetworkName = theNetwork();
 const STATE_DIR = storeDir(ROOT, NETWORK);
-const PROVER_PORT = Number(process.env.MIDNIGHT_PROVER_PORT ?? 6301);
+const PROVER_PORT = settingsFrom().MIDNIGHT_PROVER_PORT;
 const FEE_RECORD = join(STATE_DIR, 'sponsored-fees.jsonl');
 
 const line = (s = '') => console.log(s);
 const step = (n: number, of: number, what: string) => line(`\n  [${n}/${of}] ${what}`);
 const good = (s: string) => line(`      ${s}`);
 
-async function proofServerAnswers(port: number): Promise<boolean> {
-  try {
-    const r = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(4000) });
-    return r.ok;
-  } catch {
-    return false;
-  }
-}
-
 async function main() {
   line('  ------------------------------------------------------------');
   line(`  Serving the fee payer on ${NETWORK}`);
   line('  ------------------------------------------------------------');
 
-  /* ---------------------------------------------------------------- 1 */
   step(1, 3, 'Checking the settings, before any wallet is brought up');
 
   const setup = feePayerSetupFrom(process.env, ROOT, existsSync);
@@ -85,33 +54,18 @@ async function main() {
   }
   good(`no transaction may spend more than ${setup.ceiling.perTransaction} SPECKs of DUST`);
 
-  /* ---------------------------------------------------------------- 2 */
   step(2, 3, 'Bringing up the wallet that pays (a sync, then DUST)');
 
-  const logger: any = {
-    info: () => {},
-    warn: () => {},
-    error: () => {},
-    debug: () => {},
-    trace: () => {},
-    fatal: () => {},
-    silent: () => {},
-    level: 'silent',
-    child() {
-      return this;
-    }
-  };
-  const { env, how } = testEnvironmentFor(NETWORK, logger);
+  const { env, how } = testEnvironmentFor(NETWORK, QUIET_LOGGER);
   good(how);
   const cfg = await startEnvironment(env, new StaticProofServerContainer(PROVER_PORT), (s) => good(s));
-  const payerLive = await bringUpWallet(logger, cfg, readFileSync(setup.seedFile, 'utf8').trim(), NETWORK, ROOT, {
+  const payerLive = await bringUpWallet(QUIET_LOGGER, cfg, readFileSync(setup.seedFile, 'utf8').trim(), NETWORK, ROOT, {
     withDust: true,
     requireDust: true,
     onNote: (m) => good(m)
   });
   good(`the wallet that pays holds ${payerLive.night()} NIGHT and ${payerLive.dust()} DUST`);
 
-  /* ---------------------------------------------------------------- 3 */
   step(3, 3, 'Serving');
 
   const E = ENDPOINTS[NETWORK]!;
@@ -154,11 +108,11 @@ async function main() {
   line();
 }
 
-main().catch((e: any) => {
+main().catch((e: unknown) => {
   line();
   line('  THE FEE PAYER WAS NOT SERVED.');
   line();
-  line(`  ${String(e?.message ?? e)}`);
+  line(`  ${messageOf(e)}`);
   line();
   process.exit(1);
 });

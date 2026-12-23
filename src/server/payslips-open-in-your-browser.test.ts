@@ -8,8 +8,8 @@ import type { Server } from 'node:http';
 
 import { newWords } from 'midnight-identity';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import type { Hex } from 'vaults-core/core/crypto.js';
 
-import type { Hex } from '../core/crypto.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 
@@ -27,16 +27,17 @@ useOnlyTheseSettings({
 const ORIGIN = 'https://payroll.example';
 
 const { partVersionsOf } = await import('../db/postgres-store.js');
-const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('../core/ledger.js');
-const { AccountService } = await import('../core/account.js');
-const { payslipKeypairForWallet } = await import('../core/payslip-key.js');
-const { assets } = await import('../core/assets.js');
+const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
+const { AccountService } = await import('../core/account-service.js');
+const { payslipKeypairForWallet } = await import('vaults-core/core/payslip-key.js');
+const { assets } = await import('vaults-core/core/assets.js');
 const { aRunDrawnHere, payeeHere, payingStateOf } = await import('../testing/payslips-of-a-run-drawn-here.js');
-const { openPayslip, NotYourPayslip } = await import('../core/payslip-open.js');
-const { payeeFor } = await import('../testing/payees.js');
+const { openPayslip, NotYourPayslip } = await import('vaults-core/core/payslip-open.js');
+const { payeeFor } = await import('vaults-core/testing/payees.js');
 const { signInWithAWallet } = await import('../testing/wallet-session.js');
-const { theNetwork } = await import('../midnight/network.js');
-const { PAGE_OUT_OF_DATE, PAYSLIP_PAGE_HEADER, PAYSLIP_PAGE_VERSION } = await import('../core/payslip-page.js');
+const { theNetwork } = await import('../network-setting.js');
+const { PAGE_OUT_OF_DATE, PAYSLIP_PAGE_HEADER, PAYSLIP_PAGE_VERSION } =
+  await import('vaults-core/core/payslip-page.js');
 
 /* ── the company, written before the server starts ──────────────────── */
 const { store } = database;

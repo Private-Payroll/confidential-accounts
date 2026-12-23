@@ -8,22 +8,22 @@ import * as L from '@midnightntwrk/ledger-v9';
 import * as contracts from '@midnightntwrk/midnight-js-contracts';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
 import * as midnightTypes from '@midnightntwrk/midnight-js-types';
-import { beforeAll, describe, expect, it } from 'vitest';
-
-import onStagenet from '../../../contracts/fixtures/a-vault-on-stagenet/state.json';
-import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
-import { provingKeysHere } from '../../../contracts/test/keys-on-disk.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { accountModuleFor } from '../../../src/midnight/contract-modules.js';
-import { depositCoinFor } from '../../../src/midnight/deposits-on-the-chain.js';
-import { transactionSettingsFor } from '../../../src/midnight/providers.js';
-import { aVaultStateWith } from '../../../src/testing/a-vault-started-here.js';
+import onStagenet from 'vaults-contracts/fixtures/a-vault-on-stagenet/state.json';
+import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import * as vaultModule from 'vaults-contracts/vault';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { contractCallsOf } from 'vaults-core/midnight/contract-call-built.js';
+import { accountModuleFor } from 'vaults-core/midnight/contract-modules.js';
+import { depositCoinFor } from 'vaults-core/midnight/deposits-on-the-chain.js';
+import { transactionSettingsFor } from 'vaults-core/midnight/providers.js';
+import { aVaultStateWith } from 'vaults-core/testing/a-vault-started-here.js';
 import {
   anAccountCountingNoRemovals,
   aVaultTakingDepositsUnder
-} from '../../../src/testing/a-vault-that-takes-a-deposit.js';
-import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
-import { contractCallsOf } from './contract-call-built.js';
+} from 'vaults-core/testing/a-vault-that-takes-a-deposit.js';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { answerVaultAsk, type WorkerDeps } from './vault-worker-entry.js';
 
 const NET = onStagenet.network;

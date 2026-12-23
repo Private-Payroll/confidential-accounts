@@ -1,11 +1,11 @@
 /** What a run of finishing a company stands on, read from the saved keys and checked against this wallet's words. */
 import { type CompanyLabel, readCompanyLabel } from 'midnight-identity/profile/company-label';
+import type { AccountStartCommitments } from 'vaults-core/core/company-founding.js';
+import { type Hex, HEX64, unwrapKey } from 'vaults-core/core/crypto.js';
+import { foundingStateRefusal, openStateRecord } from 'vaults-core/core/founding-state.js';
+import type { StateBlinding } from 'vaults-core/core/types.js';
+import { type SavedCreation, withCreation } from 'vaults-web-shared/keyring-blob.js';
 
-import { type SavedCreation, withCreation } from '../../../../packages/web-shared/src/keyring-blob.js';
-import type { AccountStartCommitments } from '../../../../src/core/company-founding.js';
-import { type Hex, HEX64, unwrapKey } from '../../../../src/core/crypto.js';
-import { foundingStateRefusal, openStateRecord } from '../../../../src/core/founding-state.js';
-import type { StateBlinding } from '../../../../src/core/types.js';
 import { type FoundingSeat, foundingSeatOf } from '../keyring/founding-seat.js';
 import { pinnedFor } from './company-pin.js';
 import { type StepContext, StepRefused, type Words } from './definition.js';
@@ -80,7 +80,7 @@ export async function foundingRead(ctx: StepContext, asked: string): Promise<Fou
   }
   if (!HEX64.test(payRecordKey)) refuse('no-pay-record-key');
   if (!HEX64.test(String(blinding.assetBlinding))) refuse('no-asset-blinding');
-  const { accountStartOf } = await import('../../../../src/midnight/commitments.js');
+  const { accountStartOf } = await import('vaults-core/midnight/commitments.js');
   const start = accountStartOf(blinding);
   if (aside !== undefined) {
     const takenUp = creation;

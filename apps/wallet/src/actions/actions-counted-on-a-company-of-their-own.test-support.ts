@@ -1,4 +1,8 @@
 /* The wallet actions that each need a company of their own to be counted on (a recovery, a new vault's creation, a vault's retirement, a one-off payment), counted at the first size and at twice it. */
+// First: it registers the mocks, and what is loaded before them keeps the real modules.
+import './company-harness.test-support.js';
+
+import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
 import { beforeAll } from 'vitest';
 
 import { acmeChain, ORIGIN } from '../../../../src/server/a-company-of-two-seats.test-support.js';
@@ -8,7 +12,6 @@ import {
   keptNow,
   vaultStateOnTheChain
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
-import { bodyField, bodyString } from '../../../../src/testing/answer-body.js';
 import { ON_THEIR_OWN_ACTION_PINS, ON_THEIR_OWN_CARRIED_PINS } from './action-count-set-up-pins.test-support.js';
 import { countedAtBothSizes } from './action-counts.test-support.js';
 import { runsOfThisCountFile } from './actions-each-count-file-runs.test-support.js';

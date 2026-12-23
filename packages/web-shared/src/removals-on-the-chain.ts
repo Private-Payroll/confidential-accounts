@@ -1,4 +1,5 @@
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+
 import type { BuiltOnHereDoors } from './vault-doors.js';
 import { chainAtOneBlockHere } from './vault-read-here.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';

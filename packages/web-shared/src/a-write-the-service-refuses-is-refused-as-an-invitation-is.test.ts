@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import type { RoutesKept } from '../../../src/testing/service-routes-in-memory.js';
-import { NOTHING_FILED, writesOver } from '../../../src/testing/writes-over-a-send.js';
 import { messageOf } from './company-view.test-support.js';
 import { InvitationRefused, writtenOrRefused } from './invitation-on-device.js';
 import { takenOrThrown } from './records-source.js';
+import type { RoutesKept } from './testing/service-routes-in-memory.js';
+import { NOTHING_FILED, writesOver } from './testing/writes-over-a-send.js';
 
 /** The company's writes over a service that answers every call with `answer`, keeping the paths it was sent. */
 const over = (answer: { status: number; body: unknown }, kept: RoutesKept = NOTHING_FILED) => {

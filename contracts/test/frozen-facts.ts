@@ -6,8 +6,9 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { RELEASED_VERSIONS, type ReleasedVersion } from '../../packages/identity/src/wallet/released-versions.js';
-import { fieldPathsOf } from '../../packages/web-shared/src/ledger-field-paths.js';
+import { RELEASED_VERSIONS, type ReleasedVersion } from 'midnight-identity/wallet/released-versions';
+import { fieldPathsOf } from 'vaults-core/midnight/ledger-field-paths.js';
+
 import type { JsonValue } from './values-in-json.js';
 
 /** A compiled description as `contract-info.json` gives it, its largest numbers kept as digits. */

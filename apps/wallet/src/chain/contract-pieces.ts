@@ -1,43 +1,32 @@
 import type * as Runtime from '@midnight-ntwrk/compact-runtime';
-import { contractCallsOf } from '../../../../packages/web-shared/src/contract-call-built.js';
+import { contractCallsOf } from 'vaults-core/midnight/contract-call-built.js';
 
-/**
- * The signer-tree pieces of the contract runtime: a holder is read off the
- * account's signer tree, and checked against the root it names, with these.
- */
+/** The signer-tree pieces of the contract runtime a holder is read off the account's signer tree with. */
 export const accountTreeOf = (runtime: typeof Runtime) => ({
   StateBoundedMerkleTree: runtime.StateBoundedMerkleTree,
   CompactTypeBytes: runtime.CompactTypeBytes,
   CompactTypeMerkleTreeDigest: runtime.CompactTypeMerkleTreeDigest
 });
 
-/**
- * What every contract builder in this wallet loads, each when it is first
- * needed: the ledger, the contract runtime, the contract compiler's runtime,
- * the company account as this build compiled it with its witnesses, and the
- * contract calls built over them. A call names the network it is built for
- * each time it is made, so nothing here is fixed to one network.
- */
+/** What every contract builder in this wallet loads when it is first needed. A call names its network each time it is made,
+ * so nothing here is fixed to one. */
 export const contractPieces = async () => {
-  const [ledger, runtime, contracts, compactJs, account, accountWitnesses, types, providers, modules] =
-    await Promise.all([
-      import('@midnightntwrk/ledger-v9'),
-      import('@midnight-ntwrk/compact-runtime'),
-      import('@midnightntwrk/midnight-js-contracts'),
-      import('@midnightntwrk/compact-js'),
-      import('../../../../contracts/managed/contract/index.js'),
-      import('../../../../contracts/src/witnesses.js'),
-      import('@midnightntwrk/midnight-js-types'),
-      import('../../../../src/midnight/providers.js'),
-      import('../../../../src/midnight/contract-modules.js')
-    ]);
-  const registry = await import('../../../../contracts/managed-registry/contract/index.js');
+  const [ledger, runtime, contracts, account, { compiledAccount }, types, providers, modules] = await Promise.all([
+    import('@midnightntwrk/ledger-v9'),
+    import('@midnight-ntwrk/compact-runtime'),
+    import('@midnightntwrk/midnight-js-contracts'),
+    import('vaults-contracts/account'),
+    import('vaults-contracts/account/compiled'),
+    import('@midnightntwrk/midnight-js-types'),
+    import('vaults-core/midnight/providers.js'),
+    import('vaults-core/midnight/contract-modules.js')
+  ]);
+  const registry = await import('vaults-contracts/registry');
   return {
     ledger,
     runtime,
-    compactJs,
     account,
-    accountWitnesses,
+    compiledAccount,
     registry,
     contracts: contractCallsOf({
       contracts,

@@ -1,3 +1,4 @@
+import type { ChangeCost, changeHoldersOf } from 'vaults-core/core/change-costs.js';
 import { WHO_IS_SIGNED_IN } from 'vaults-web-shared/person-asks.js';
 import { personAnsweredOnPage } from 'vaults-web-shared/person-on-page.js';
 import { readsAnswered, serviceRead, SIGN_OUT_WAITS_MS } from 'vaults-web-shared/read-bound.js';
@@ -17,7 +18,6 @@ import {
   type WalletDialog
 } from 'vaults-web-shared/wallet-sign-in.js';
 
-import type { ChangeCost, changeHoldersOf } from '../../../../src/core/change-costs.js';
 import { CHANGE_ASKED, SEAT_CHANGE } from './change-asked.js';
 import { keepSignIn } from './kept-sign-in.js';
 import { tabStorage } from './kept-skips.js';
@@ -378,7 +378,7 @@ export function approvalsNeededFor(personId: string): Promise<ReadonlyMap<string
     try {
       const [{ keyringFor }, { changeHoldersOf, whatAChangeCosts }] = await Promise.all([
         import('./keyring-person.js'),
-        import('../../../../src/core/change-costs.js')
+        import('vaults-core/core/change-costs.js')
       ]);
       if (!(await keyringFor(personId))) return out;
       /* One company at a time: each read opens a wallet frame of its own, so a long list never has more than one open. */

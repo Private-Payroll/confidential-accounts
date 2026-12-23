@@ -65,10 +65,10 @@ import { SessionProvider } from '../session.js';
 import { forgetApprovalBeforeThePasskey } from '../framing.js';
 import { forgetOpenWallet } from '../accounts/wallets-held.js';
 import { savePasskey, saveSecret, saveWalletName } from '../accounts/storage.js';
-import * as keyring from '../../../../packages/web-shared/src/keyring.js';
-import { sealKeyring } from '../../../../packages/web-shared/src/keyring-blob.js';
-import type { Openable } from '../../../../packages/web-shared/src/wallet-sign-in.js';
-import { savedKeysSealKey } from '../../../../src/testing/a-wallet-founds-a-company.js';
+import * as keyring from 'vaults-web-shared/keyring.js';
+import { sealKeyring } from 'vaults-web-shared/keyring-blob.js';
+import type { Openable } from 'vaults-web-shared/wallet-sign-in.js';
+import { savedKeysSealKey } from '../testing/a-wallet-founds-a-company.js';
 
 const PAGE = 'https://app.payroll.example';
 const WALLET = 'https://identity.payroll.example';

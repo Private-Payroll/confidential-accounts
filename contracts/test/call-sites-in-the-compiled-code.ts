@@ -2,7 +2,7 @@
  * Each place a compiled circuit calls a derivation, with the arguments it passes in order, `self` for the contract's
  * own address: a derivation keyed on that address is frozen by its arguments' order, which no pure circuit shows.
  */
-import { classifyQuery, indexDescriptor } from '../../scripts/artifact-scan.js';
+import { classifyQuery, indexDescriptor } from '../scripts/artifact-scan.js';
 import { listAt, methodsOf } from './writes-in-the-compiled-code.js';
 
 const KERNEL_READ =

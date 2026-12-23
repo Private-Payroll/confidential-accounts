@@ -2,11 +2,11 @@
  * Raising a proposal counts as its raiser's approval, once, when the raiser may approve it; the
  * words a raiser is shown say which.
  */
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { describeApprovals, isApproved, proposerReminder, stillNeeded } from 'vaults-core/midnight/approvals.js';
+import { notEnoughApprovalsYet } from 'vaults-web-shared/proposal-approved-on-device.js';
 import { describe, expect, it } from 'vitest';
 
-import { notEnoughApprovalsYet } from '../../packages/web-shared/src/proposal-approved-on-device.js';
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import { describeApprovals, isApproved, proposerReminder, stillNeeded } from '../../src/midnight/approvals.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import { AccountSimulator, type Change, change, payoutTreeOf, privateStateFor } from './simulator.js';
 

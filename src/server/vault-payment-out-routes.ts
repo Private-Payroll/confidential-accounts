@@ -1,7 +1,7 @@
 /** A payment out of a vault, and a merge of its notes, each paid for only out of a vault this service can vouch for. */
 import type express from 'express';
+import { refusalForMerge, refusalForPayout, refusalForPublicPayout } from 'vaults-core/wiring/payout-submission.js';
 
-import { refusalForMerge, refusalForPayout, refusalForPublicPayout } from '../wiring/payout-submission.js';
 import type { CompanyVaultReads } from './company-vault-reads-and-sends.js';
 
 /** The routes that send a payment out of a vault or a merge of its notes. */

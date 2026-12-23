@@ -1,11 +1,8 @@
 // The readers a company's signers put in force, as the service keeps them, and the member gate that lets them read.
 import express from 'express';
-
-import { READER_PURPOSES } from '../core/roles.js';
-import type { SealedAccount } from '../core/types.js';
-import { partVersionsOf, type PostgresStore, VersionMoved } from '../db/postgres-store.js';
-import { aReaderMay, companyAccessIn, type ReaderAsks, readerScopeOf } from '../db/scopes.js';
-import { HEX64 } from '../midnight/directory-change-shape.js';
+import { READER_PURPOSES } from 'vaults-core/core/roles.js';
+import type { SealedAccount } from 'vaults-core/core/types.js';
+import { HEX64 } from 'vaults-core/midnight/directory-change-shape.js';
 import {
   entriesDigestOf,
   type GrantEntry,
@@ -15,11 +12,14 @@ import {
   narrowsOnly,
   readersMessage,
   readersNamedIn
-} from '../midnight/grants-record.js';
-import type { ManifestEntryBody } from '../midnight/record-manifest.js';
-import type { CompanyRecordKind } from '../midnight/sealed-record-wire.js';
-import type { SeatSignature } from '../midnight/seat-directory.js';
-import { barReadable } from '../midnight/seat-quorum.js';
+} from 'vaults-core/midnight/grants-record.js';
+import type { ManifestEntryBody } from 'vaults-core/midnight/record-manifest.js';
+import type { CompanyRecordKind } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { SeatSignature } from 'vaults-core/midnight/seat-directory.js';
+import { barReadable } from 'vaults-core/midnight/seat-quorum.js';
+
+import { partVersionsOf, type PostgresStore, VersionMoved } from '../db/postgres-store.js';
+import { aReaderMay, companyAccessIn, type ReaderAsks, readerScopeOf } from '../db/scopes.js';
 import { signedInOf } from './authed.js';
 import { companyScopeOf } from './request-scope.js';
 import { CHAIN_UNREAD, DirectoryChainUnread, type DirectoryNow, type DirectoryOf } from './seat-directory-route.js';

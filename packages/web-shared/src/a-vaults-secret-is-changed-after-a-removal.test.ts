@@ -2,19 +2,19 @@
  * A vault's secret changed after a signer is removed, from a signer who stays: the rotation's own order run for real over a stand-in chain.
  * Each chain step is proved against the real contracts in `contracts/test/a-vaults-secret-is-replaced-by-a-signer-who-did-not-raise-it.test.ts`.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-import { fromHex, type Hex, toHex } from '../../../src/core/crypto.js';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
 import {
   newNonceSecret,
   openNonceSecrets,
   recordsKeypairFrom,
   startNonceSecret
-} from '../../../src/midnight/company-nonce-secret.js';
-import { sealSecretCopy, type SecretReader } from '../../../src/midnight/on-chain-seal.js';
-import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { MemorySealedPoolStore, type SealedPool } from '../../../src/midnight/vault-pool.js';
-import { type ASeat, aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
+} from 'vaults-core/midnight/company-nonce-secret.js';
+import { sealSecretCopy, type SecretReader } from 'vaults-core/midnight/on-chain-seal.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { MemorySealedPoolStore, type SealedPool } from 'vaults-core/midnight/vault-pool.js';
+import { type ASeat, aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { depositCoinOnThisDevice, VaultSecretBeingChanged } from './deposit-on-device.js';
 import type * as SealingKeysHereModule from './sealing-keys-here.js';
 import type { RunKept } from './vault-doors.js';

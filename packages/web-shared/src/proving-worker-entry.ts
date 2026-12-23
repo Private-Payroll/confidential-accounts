@@ -29,7 +29,7 @@ import { provingRunner, type ProvingCapability, type SendProven } from './provin
 import { provenHandedOver } from './records-source.js';
 import { httpKeyMaterialSource, IndexedDbArtefactCache } from './key-material.js';
 import { configFromWorkerName } from './proving-session.js';
-import { NothingWasSent, type Job, type JobRunner } from '../../../src/core/jobs.js';
+import { NothingWasSent, type Job, type JobRunner } from 'vaults-core/core/jobs.js';
 import { ensureBuffer } from 'midnight-identity/browser';
 
 /**
@@ -230,7 +230,7 @@ export const startProvingWorker = async (scope: any): Promise<void> => {
 
   const capability = provingCapability(scope, config.artefactBase, () => working, {
     proofProvider: async (source) => {
-      const { wasmProofProvider } = await import('../../../src/midnight/wasm-proving.js');
+      const { wasmProofProvider } = await import('vaults-core/midnight/wasm-proving.js');
       return (await wasmProofProvider(source)) as any;
     },
     transactionCodec: async () => {

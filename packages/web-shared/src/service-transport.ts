@@ -1,6 +1,7 @@
 /* How this page talks to the service: one fetch to this page's own origin, with the person's sign-in, whose non-success
  * answers come back as errors a screen can tell apart; the sign-in itself is handed in by the module that holds it. */
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+
 import { ServiceNotReached } from './hand-over.js';
 import { isReadMethod, serviceRead } from './read-bound.js';
 

@@ -1,23 +1,20 @@
 /** Every payment records a value from its leaf and one from its nonce (person, month, kind, occurrence), and either
  * repeated is refused: nobody is paid twice for one month. Read "the same person and month, at another amount" first. */
+import { ledgerTokenOf } from 'vaults-core/core/assets.js';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { alreadyPaidOf, alreadyPaidSentence } from 'vaults-core/midnight/ledger.js';
+import { type PayoutLeafInput, payoutLeafOf, sumTreeOfLeaves } from 'vaults-core/midnight/payout-tree.js';
+import { buildRun, type PaymentFacts } from 'vaults-core/midnight/payout-tree.js';
+import { vouchedFreshOf } from 'vaults-core/midnight/record-tree.js';
+import { type PayRecord, payRecordNonceOf } from 'vaults-core/midnight/run-keys.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payeeFor, payFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+import { paymentsInAccountState } from 'vaults-wallet/chain/company-label-on-chain';
+import { paymentEntriesOf } from 'vaults-web-shared/payment-entries.js';
+import { refuseWhatThisDeviceDidNotMake, type RunMadeHere } from 'vaults-web-shared/what-this-device-made.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { paymentsInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
-import { paymentEntriesOf } from '../../packages/web-shared/src/payment-entries.js';
-import {
-  refuseWhatThisDeviceDidNotMake,
-  type RunMadeHere
-} from '../../packages/web-shared/src/what-this-device-made.js';
-import { ledgerTokenOf } from '../../src/core/assets.js';
-import { fromHex, type Hex, toHex } from '../../src/core/crypto.js';
-import { alreadyPaidOf, alreadyPaidSentence } from '../../src/midnight/ledger.js';
-import { type PayoutLeafInput, payoutLeafOf, sumTreeOfLeaves } from '../../src/midnight/payout-tree.js';
-import { buildRun, type PaymentFacts } from '../../src/midnight/payout-tree.js';
-import { vouchedFreshOf } from '../../src/midnight/record-tree.js';
-import { type PayRecord, payRecordNonceOf } from '../../src/midnight/run-keys.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../../src/testing/assets.js';
-import { payeeFor, payFor } from '../../src/testing/payees.js';
-import { vaultDetails } from '../../src/testing/vault-details.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import {
   AccountSimulator,

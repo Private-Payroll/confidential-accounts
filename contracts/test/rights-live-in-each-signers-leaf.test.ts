@@ -2,9 +2,9 @@
  * What a signer may do lives in their own leaf: an all-vaults leaf does everything, any other leaf's scope hashes a
  * rights record that limits raising, approving and holding runs, through the compiled circuits.
  */
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
 import { describe, expect, it } from 'vitest';
 
-import { fromHex, toHex } from '../../src/core/crypto.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import {
   type AccountPrivateState,

@@ -1,11 +1,8 @@
 /** Where the server keeps a vault's sealed records, and nothing here can open one: each filing's signature is checked first, and who
  * may read or file is a required argument with no default, asked behind the sign-in; the reading device checks the key is the filer's. */
 import express from 'express';
-import { z } from 'zod';
-
-import type { Hex } from '../core/crypto.js';
-import { messageOf, nameOf } from '../core/what-was-thrown.js';
-import type { CompanyWriteScopeOf } from '../db/scopes.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { messageOf, nameOf } from 'vaults-core/core/what-was-thrown.js';
 import {
   assertWireRecord,
   assertWireVault,
@@ -19,8 +16,11 @@ import {
   type WireFiled,
   type WireRecord,
   type WireRefusal
-} from '../midnight/sealed-record-wire.js';
-import { sealedOf, type SealedPool } from '../midnight/vault-pool.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import { sealedOf, type SealedPool } from 'vaults-core/midnight/vault-pool.js';
+import { z } from 'zod';
+
+import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { personSignedInOf } from './authed.js';
 import { listAsked, READ_AT_ONCE, READ_BODY_LIMIT } from './read-at-once.js';
 import { companyScopeOf } from './request-scope.js';

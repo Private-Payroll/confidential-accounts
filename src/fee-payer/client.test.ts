@@ -2,20 +2,16 @@
  * The web process's fee payer is a client, wired from two settings or not at all: what it decides before a request
  * leaves, and how it reads a failure.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
+import { saysNothingWasSent } from 'vaults-core/core/jobs.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { productFiles, productRoots } from 'vaults-core/testing/product-files.js';
 import { describe, expect, it } from 'vitest';
 
-import { saysNothingWasSent } from '../core/jobs.js';
-import { bodyField } from '../testing/answer-body.js';
-import {
-  FEE_PAYER_SECRET_SETTING,
-  FEE_PAYER_URL_SETTING,
-  feePayerAddress,
-  feePayerFrom,
-  RemoteFeeSponsor
-} from './client.js';
+import { FEE_PAYER_SECRET_SETTING, FEE_PAYER_URL_SETTING } from '../settings.js';
+import { feePayerAddress, feePayerFrom, RemoteFeeSponsor } from './client.js';
 import type { TransactionCodec } from './service.js';
 
 const SECRET = 'not-a-secret: a test literal of enough length';
@@ -211,21 +207,17 @@ describe('the web process can reach a fee payer only through this client', () =>
       .split('\n')
       .filter((l) => !l.trim().startsWith('//'))
       .join('\n');
-  const walk = (dir: string): string[] =>
-    readdirSync(dir).flatMap((name) => {
-      const p = join(dir, name);
-      if (statSync(p).isDirectory()) return name === 'node_modules' ? [] : walk(p);
-      return /\.(ts|tsx)$/.test(name) && !/\.test(-support)?\.(ts|tsx)$/.test(name) ? [p] : [];
-    });
-
-  /* RED WHEN: a shipped module under src/ other than the class's own file builds a fee payer over a wallet. */
+  /* RED WHEN: a shipped module other than the class's own file builds a fee payer over a wallet. */
   it('no shipped module builds a fee payer over a wallet', () => {
-    /* The browser code both web applications share is a package of its own, and ships like `src/`. */
-    const building = [...walk(join(ROOT, 'src')), ...walk(join(ROOT, 'packages', 'web-shared', 'src'))]
-      .filter((p) =>
-        /new\s+WalletFeeSponsor\b|sponsorWalletOver|feePayerOver|bringUpWallet/.test(code(readFileSync(p, 'utf8')))
-      )
-      .map((p) => relative(ROOT, p));
+    /* The scripts hold the wallets a launcher funds: they are what builds one and hands it in. */
+    const shipped = productRoots(ROOT).filter((at) => at !== 'scripts');
+    const building = productFiles(ROOT, shipped)
+      .filter((f) => !/\.test(-support)?\.tsx?$/.test(f))
+      .filter((f) =>
+        /new\s+WalletFeeSponsor\b|sponsorWalletOver|feePayerOver|bringUpWallet/.test(
+          code(readFileSync(join(ROOT, f), 'utf8'))
+        )
+      );
     expect(building).toEqual([]);
   });
 });

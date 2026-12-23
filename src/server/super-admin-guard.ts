@@ -4,13 +4,13 @@
  */
 import type express from 'express';
 import type { SignatureCheck } from 'midnight-identity/profile/committee-sign';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { AuthorityRead } from 'vaults-core/midnight/ledger.js';
+import { SUPER_ADMIN_HEADER, superAdminAsksOf } from 'vaults-core/midnight/super-admin-request.js';
 
-import type { Hex } from '../core/crypto.js';
-import { messageOf } from '../core/what-was-thrown.js';
 import type { PostgresStore } from '../db/postgres-store.js';
 import type { SuperAdminRefused } from '../db/scopes.js';
-import type { AuthorityRead } from '../midnight/ledger.js';
-import { SUPER_ADMIN_HEADER, superAdminAsksOf } from '../midnight/super-admin-request.js';
 import { signedInOf } from './authed.js';
 
 /** What the guard reads: the member gate it falls back to, the check that lets a super admin in, and the chain it asks. */

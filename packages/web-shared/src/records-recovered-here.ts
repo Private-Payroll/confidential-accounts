@@ -2,9 +2,9 @@
  * Raises, approves and carries out a recovery of the company's record anchor on the signers' own devices, reading
  * nothing through the company's service; the service only makes each step faster.
  */
-import { type Hex, HEX64 } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { EMPTY_HEAD } from '../../../src/midnight/record-manifest.js';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { EMPTY_HEAD } from 'vaults-core/midnight/record-manifest.js';
 import {
   type CheckedHead,
   headStepOf,
@@ -13,13 +13,14 @@ import {
   type TransitionStop,
   treeBatchOf,
   type TreeHeader
-} from '../../../src/midnight/record-tree.js';
-import { sameHeld } from '../../../src/midnight/record-tree-leaves.js';
+} from 'vaults-core/midnight/record-tree.js';
+import { sameHeld } from 'vaults-core/midnight/record-tree-leaves.js';
 import {
   durationSaid,
   RECOVERY_WINDOW_RANGE,
   windowWhenNoneInForce
-} from '../../../src/midnight/recovery-window-record.js';
+} from 'vaults-core/midnight/recovery-window-record.js';
+
 import {
   approveFromAFile,
   callStateHere,

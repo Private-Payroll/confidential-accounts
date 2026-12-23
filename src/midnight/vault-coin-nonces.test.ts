@@ -1,8 +1,5 @@
 /** The coins a vault makes are named again only with the secret they were made under, against the compiled vault run in
  * process with its account; each named note is then spent, because a note that cannot be spent is not recovered. */
-import { beforeEach, describe, expect, it } from 'vitest';
-
-import { pureCircuits as V } from '../../contracts/managed-vault/contract/index.js';
 import {
   ACCOUNT_KEYS_ON_DISK,
   ALICE,
@@ -13,14 +10,16 @@ import {
   secretOf,
   TOKEN_BYTES,
   World
-} from '../../contracts/test/a-vault-with-its-account.js';
-import { fromHex, type Hex, toHex } from '../core/crypto.js';
-import { NonceSecretNotTheVaults } from './vault-coin-nonces.js';
-import { changeCoinOf, paidCoinsTo, type VaultCoin } from './vault-coins.js';
-import { type Note, smallestNoteCovering } from './vault-notes.js';
-import { reconcileVaultPool } from './vault-pool-reconciled.js';
-import { replayVault } from './vault-recovery.js';
-import { noFurtherNote } from './vault-step-notes.js';
+} from 'vaults-contracts/test/a-vault-with-its-account';
+import { pureCircuits as V } from 'vaults-contracts/vault';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { NonceSecretNotTheVaults } from 'vaults-core/midnight/vault-coin-nonces.js';
+import { changeCoinOf, paidCoinsTo, type VaultCoin } from 'vaults-core/midnight/vault-coins.js';
+import { type Note, smallestNoteCovering } from 'vaults-core/midnight/vault-notes.js';
+import { reconcileVaultPool } from 'vaults-core/midnight/vault-pool-reconciled.js';
+import { replayVault } from 'vaults-core/midnight/vault-recovery.js';
+import { noFurtherNote } from 'vaults-core/midnight/vault-step-notes.js';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 const BOB = bytes(0x0b);
 const OLD = toHex(SECRET);

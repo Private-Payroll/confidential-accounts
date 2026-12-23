@@ -1,11 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+
+import { SEED_ASSETS } from 'vaults-core/core/assets.js';
 import { describe, expect, it } from 'vitest';
-import { SEED_ASSETS } from '../../../../src/core/assets.js';
+
 import {
   amountsMadeOutsideTheAdapters,
   amountsOutsideTheComponent,
   arbitraryValues,
+  bracketedStatesOf,
   CODES,
   codesUnder,
   colourValues,
@@ -14,37 +17,33 @@ import {
   hasPhrase,
   inlineStyles,
   isShippingCode,
-  bracketedStatesOf,
-  KIT_ENTRIES,
   keysAskedFor,
+  KIT_ENTRIES,
   namedOutside,
   OWN_STATES,
   paletteClasses,
-  RADIX_STATES,
-  statesNothingSets,
   physicalClasses,
+  RADIX_STATES,
   secondCn,
   SIDE_NAMES,
+  type Source,
   spansOf,
+  statesNothingSets,
   stateVariantsOf,
   stringWordsOf,
   undeclaredImports,
   waysIntoSharedCode,
   wordingCensus,
-  wordingInCode,
-  type Source
+  wordingInCode
 } from './source-rules.test-support.js';
 
-/*
- * THE KIT'S OWN FILES, HELD TO EVERY RULE. Each rule's function is shown
- * finding what it is for in `source-rules.test.ts`; here it is run over the
- * kit as it is, and every list must be empty.
- */
+/** The kit's own files, held to every rule, each of whose lists must be empty. `source-rules.test.ts` shows each rule finding
+ * what it is for. */
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 const read = (p: string): Source => ({ path: p, text: readFileSync(ROOT + p, 'utf8') });
 const CODE = filesUnder(ROOT, 'packages/ui/src', isShippingCode).map(read);
 const STYLES = read('packages/ui/src/styles.css');
-const ENGLISH = JSON.parse(readFileSync(ROOT + 'apps/web/src/locales/en.json', 'utf8')) as Record<string, string>;
+const ENGLISH: Record<string, string> = JSON.parse(readFileSync(ROOT + 'apps/web/src/locales/en.json', 'utf8'));
 const ASSET_CODES = new Set(SEED_ASSETS.map((a) => a.symbol));
 
 describe('the kit is read', () => {
@@ -110,23 +109,23 @@ describe('every rule, over the kit', () => {
 
   /* RED WHEN: the kit's package names an entry beside its index that the rule letting the application import it does not, or the other way round, or an entry points at no file. */
   it('names the same entries beside its index as the rule that lets them be imported', () => {
-    const exported = (
-      JSON.parse(readFileSync(ROOT + 'packages/ui/package.json', 'utf8')) as { exports: Record<string, string> }
-    ).exports;
-    const entries = Object.entries(exported).filter(([k]) => k !== '.' && !k.includes('*'));
-    expect(entries.map(([k]) => `vaults-ui/${k.slice(2)}`).sort()).toEqual(Object.keys(KIT_ENTRIES).sort());
-    for (const [, file] of entries) expect(existsSync(ROOT + 'packages/ui/' + file.slice(2)), file).toBe(true);
+    const { exports: exported }: { exports: Record<string, string> } = JSON.parse(
+      readFileSync(ROOT + 'packages/ui/package.json', 'utf8')
+    );
+    // An entry in a folder is a module of the kit's own, which the rule keeps the application out of.
+    const beside = Object.keys(exported).filter((k) => /^\.\/[\w-]+$/u.test(k));
+    expect(beside.map((k) => `vaults-ui/${k.slice(2)}`).sort()).toEqual(Object.keys(KIT_ENTRIES).sort());
+    for (const file of Object.values(exported).filter((f) => !f.includes('*')))
+      expect(existsSync(ROOT + 'packages/ui/' + file.slice(2)), file).toBe(true);
   });
 
   /* RED WHEN: a second cn is declared, or the cn package or what cn is made of is imported anywhere but the kit's cn. */
   it('has one cn', async () => {
     expect(await secondCn(CODE, 'packages/ui/src/lib/utils.ts')).toEqual([]);
-    const components = JSON.parse(readFileSync(ROOT + 'packages/ui/components.json', 'utf8')) as {
-      aliases: { utils: string };
-    };
-    expect(components.aliases.utils.replace(/^vaults-ui\//, 'packages/ui/src/') + '.ts').toBe(
-      'packages/ui/src/lib/utils.ts'
+    const { aliases }: { aliases: { utils: string } } = JSON.parse(
+      readFileSync(ROOT + 'packages/ui/components.json', 'utf8')
     );
+    expect(aliases.utils.replace(/^vaults-ui\//, 'packages/ui/src/') + '.ts').toBe('packages/ui/src/lib/utils.ts');
   });
 
   /* RED WHEN: a colour value, a palette colour or an arbitrary value that is not a token is written in any string of a component or in the stylesheet, or a colour is set inline. */
@@ -156,11 +155,8 @@ describe('every rule, over the kit', () => {
     }
   });
 
-  /*
-   * RED WHEN: the amount's figure without its pill is used anywhere in the kit
-   * but the amount component and the balance, where a public amount shown
-   * through it would have no pill.
-   */
+  /* RED WHEN: a figure without its pill is used anywhere but in the amount and the balance, so a public amount can be shown with
+   * no pill. */
   it('uses the figure without the pill only in the amount and the balance', () => {
     const homes = ['packages/ui/src/components/amount.tsx', 'packages/ui/src/components/balance.tsx'];
     expect(namedOutside(CODE, 'AmountFigure', homes)).toEqual([]);
@@ -182,11 +178,8 @@ describe('every rule, over the kit', () => {
     expect(asked.filter((k) => k.key === null || !k.key.startsWith('kit.') || !hasPhrase(ENGLISH, k.key))).toEqual([]);
   });
 
-  /*
-   * RED WHEN: a component uses a `data-...:` state variant the stylesheet does
-   * not define. Radix marks state as `data-state`, so an undefined one matches
-   * nothing and its classes silently never apply.
-   */
+  /* RED WHEN: a component uses a `data-...:` variant the stylesheet does not define: it matches nothing, and its classes silently
+   * never apply. */
   it('defines every state variant its components use', () => {
     const defined = new Set([...STYLES.text.matchAll(/@custom-variant\s+([a-z-]+)/g)].map((m) => m[1]!));
     const used = new Set(CODE.flatMap(stateVariantsOf));
@@ -194,11 +187,8 @@ describe('every rule, over the kit', () => {
     expect([...used].filter((v) => !defined.has(v))).toEqual([]);
   });
 
-  /*
-   * RED WHEN: a component uses a bracketed state (`data-[state=on]:`) that
-   * neither the primitive it is built on nor the component itself sets, so
-   * the class matches nothing and silently never applies.
-   */
+  /* RED WHEN: a component uses a bracketed state that neither its primitive nor the component itself sets, so its class silently
+   * never applies. */
   it('uses only bracketed states something it draws sets', () => {
     expect(CODE.flatMap(bracketedStatesOf).length).toBeGreaterThan(3);
     expect(CODE.map((f) => ({ path: f.path, unset: statesNothingSets(f) })).filter((x) => x.unset.length > 0)).toEqual(
@@ -206,11 +196,8 @@ describe('every rule, over the kit', () => {
     );
   });
 
-  /*
-   * RED WHEN: the list of states a primitive sets names a value its built
-   * code does not set, or names a package that is not installed; or a kit
-   * file said to set a state itself does not write it.
-   */
+  /* RED WHEN: the list names a value the primitive's built code does not set, a package that is not installed, or a state a kit
+   * file does not write. */
   it('lists only states the primitives and the kit set', () => {
     for (const [name, { states, packages }] of Object.entries(RADIX_STATES)) {
       const built = packages

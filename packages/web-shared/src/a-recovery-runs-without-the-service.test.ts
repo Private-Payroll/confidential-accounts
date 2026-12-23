@@ -1,27 +1,14 @@
 /* A recovery of the record anchor is raised, approved and carried out on the signers' own devices, none of it needing the
  * company's service; the one to read first is "A HEADER NOBODY KEPT". */
 import { seatBarOf } from 'midnight-identity/profile/records-key';
+import { pureCircuits } from 'vaults-contracts/account';
+import { type Hex, newSigningKeypair } from 'vaults-core/core/crypto.js';
+import type { BatchHolders } from 'vaults-core/midnight/record-manifest.js';
+import { type ManifestEntryBody, signManifestEntry } from 'vaults-core/midnight/record-manifest.js';
+import { nextTreeHeader, signTreeHeader, treeBatchOf, type TreeHeader } from 'vaults-core/midnight/record-tree.js';
+import { RECOVERY_WINDOW_RANGE, RECOVERY_WINDOW_WHEN_NONE } from 'vaults-core/midnight/recovery-window-record.js';
 import { describe, expect, it } from 'vitest';
 
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { type Hex, newSigningKeypair } from '../../../src/core/crypto.js';
-import type { BatchHolders } from '../../../src/midnight/record-manifest.js';
-import { type ManifestEntryBody, signManifestEntry } from '../../../src/midnight/record-manifest.js';
-import { nextTreeHeader, signTreeHeader, treeBatchOf, type TreeHeader } from '../../../src/midnight/record-tree.js';
-import { RECOVERY_WINDOW_RANGE, RECOVERY_WINDOW_WHEN_NONE } from '../../../src/midnight/recovery-window-record.js';
-import {
-  accountStateReader,
-  accountStateServed,
-  aGovernedCallInItsOwnWords
-} from '../../../src/testing/an-account-on-a-test-chain.js';
-import {
-  ACCOUNT_IN_A_TEST,
-  anchorFunctions,
-  aTreeCompany,
-  headAfterStep,
-  headsByTheAccount,
-  tagInATest
-} from '../../../src/testing/record-tree-double.js';
 import {
   PROPOSAL_FILE_FORMAT,
   type ProposalFile,
@@ -43,6 +30,19 @@ import {
 } from './records-recovered-here.js';
 import { recoveryFileOf, recoveryPartsOf } from './recovery-file.js';
 import { keepRecoveryWindowHere } from './recovery-window-here.js';
+import {
+  accountStateReader,
+  accountStateServed,
+  aGovernedCallInItsOwnWords
+} from './testing/an-account-on-a-test-chain.js';
+import {
+  ACCOUNT_IN_A_TEST,
+  anchorFunctions,
+  aTreeCompany,
+  headAfterStep,
+  headsByTheAccount,
+  tagInATest
+} from './testing/record-tree-double.js';
 import { type TreeKept, treeKeptInMemory } from './tree-kept-here.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
 

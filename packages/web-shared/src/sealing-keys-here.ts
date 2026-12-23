@@ -1,7 +1,8 @@
 /** Reads, on this device, the sealing key each seat published on the company's account, at the chain's one block. */
-import type { Hex } from '../../../src/core/crypto.js';
-import { publishedSealingKeyFrom, type SecretReader } from '../../../src/midnight/on-chain-seal.js';
-import { READER_REFUSAL } from '../../../src/midnight/secret-readers.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { publishedSealingKeyFrom, type SecretReader } from 'vaults-core/midnight/on-chain-seal.js';
+import { READER_REFUSAL } from 'vaults-core/midnight/secret-readers.js';
+
 import { refusedBeforeSending } from './hand-over.js';
 import type { BuiltOnHereDoors } from './vault-doors.js';
 import { chainAtOneBlockHere } from './vault-read-here.js';

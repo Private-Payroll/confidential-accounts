@@ -5,13 +5,19 @@
 import { ensureProvingParameters, parameterSources } from '../src/server/proving-parameters.js';
 import { everyCompiledCircuit } from '../src/server/proving-parameters-needed.js';
 import { vaultArtefactPlaces } from '../src/server/vault-artefacts.js';
+import { settingsFrom } from '../src/settings.js';
 import { parametersFetched } from './fetch-proving-parameters-rules.js';
 
 try {
-  const places = vaultArtefactPlaces(process.cwd(), process.env);
+  const { MIDNIGHT_PARAMS_DIR, MIDNIGHT_PARAM_SOURCE } = settingsFrom();
+  const places = vaultArtefactPlaces(process.cwd(), MIDNIGHT_PARAMS_DIR);
   const circuits = process.argv.includes('--every-compiled-circuit') ? everyCompiledCircuit(places) : undefined;
   const verdict = parametersFetched(
-    await ensureProvingParameters({ places, sources: parameterSources(process.env), ...(circuits ? { circuits } : {}) })
+    await ensureProvingParameters({
+      places,
+      sources: parameterSources(MIDNIGHT_PARAM_SOURCE),
+      ...(circuits ? { circuits } : {})
+    })
   );
   for (const line of verdict.lines) console.log(line);
   if (!verdict.ok) process.exitCode = 1;

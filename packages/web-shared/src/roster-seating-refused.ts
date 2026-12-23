@@ -5,14 +5,14 @@
  * believes to count its approvals, so the stop keeps them beside it: the signers believed from the roster as filed,
  * the seats the chain holds that they leave out, and the seats it could not tell. Nothing else reads them.
  */
-import type { Account } from '../../../src/core/types.js';
+import type { Account } from 'vaults-core/core/types.js';
 import {
   believedSigners,
   seatsNotBelieved,
   seatsStaying,
   type RefusedEntry,
   type RosterWitnesses
-} from '../../../src/core/roster-record.js';
+} from 'vaults-core/core/roster-record.js';
 import type { BelievedAccount } from './roster-here.js';
 
 /** The signers believed when the read stopped, and the seats on the chain it could not tell as any seat. */

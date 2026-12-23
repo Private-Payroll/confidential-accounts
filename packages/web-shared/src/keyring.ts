@@ -4,9 +4,9 @@ import type { StepAt } from 'midnight-identity/profile/channel';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { CopyHandedIn, FoundingAsked, PayKeyCopyHandedIn } from 'midnight-identity/profile/request';
 import type { KeyringHandedIn, KeysRead, SealedKeyring, UnreadName } from 'midnight-identity/profile/unlock';
+import { type Hex, type Sealed, toHex } from 'vaults-core/core/crypto.js';
 import { z } from 'zod';
 
-import { type Hex, type Sealed, toHex } from '../../../src/core/crypto.js';
 import { walletCallsOnPage } from './asks-on-page.js';
 import { readsAreStale, STALE } from './company-reads-stale.js';
 import { ServiceNotReached } from './hand-over.js';
@@ -32,10 +32,11 @@ import { walletInThisPage } from './wallet-frame.js';
 import { askWalletForKeys, UnlockRefused } from './wallet-unlock.js';
 
 /** A company as this device opened it: the entries it believes, and each entry it refused with why, for a screen to say. */
-export type { CompanyCreationState } from '../../../src/core/company-founding.js';
 export type { OpenedAccount } from './company-judges.js';
+export type { CompanyCreationState } from 'vaults-core/core/company-founding.js';
 
-import type { SealedAccount } from '../../../src/core/types.js';
+import type { SealedAccount } from 'vaults-core/core/types.js';
+
 import { kindOf, NOT_ASKED_AT, OPEN_STEP, type OpenStep } from './keyring-open-steps.js';
 import {
   committeeKeyReleasedFor,

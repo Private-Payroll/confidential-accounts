@@ -2,12 +2,16 @@
  * A run's proposals are listed once, inside its seal; the list outside is made only from what is inside, and a run whose
  * outside list says anything else is not opened, so a filing cannot name one proposal to the service and another to devices.
  */
+import { randomBytes, toHex } from 'vaults-core/core/crypto.js';
+import {
+  openSealedRun,
+  proposalListOf,
+  PROPOSALS_OUTSIDE_ARE_NOT_INSIDE,
+  sealedRunOf
+} from 'vaults-core/core/run-legs.js';
+import type { PayrollRun, RunPayout, SealedRun } from 'vaults-core/core/types.js';
+import { anEmptyRun } from 'vaults-web-shared/testing/a-round-as-a-one-off-test-reads-it.js';
 import { describe, expect, it } from 'vitest';
-
-import { anEmptyRun } from '../testing/a-round-as-a-one-off-test-reads-it.js';
-import { randomBytes, toHex } from './crypto.js';
-import { openSealedRun, proposalListOf, PROPOSALS_OUTSIDE_ARE_NOT_INSIDE, sealedRunOf } from './run-legs.js';
-import type { PayrollRun, RunPayout, SealedRun } from './types.js';
 
 const KEY = toHex(randomBytes(32));
 const LEG = 'aa'.repeat(32) + ':shielded';

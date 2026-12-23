@@ -2,7 +2,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { CONTRACT_TABLE } from '../../../scripts/contract-sources.mjs';
+import { CONTRACT_TABLE } from 'vaults-contracts/contract-sources';
+
 import { WALLET_DIR } from './vendor-places.mjs';
 
 /* The bucket the SDK's prover fetches its ledger keys and parameters from; it serves no browser (CORS is off), so only this

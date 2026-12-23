@@ -1,6 +1,6 @@
 /** The fee-payer and customer seats of a deployment that cannot write, each refusing in words. */
-import type { FeeSponsor } from '../midnight/ledger.js';
-import type { CustomerWallet } from '../midnight/providers.js';
+import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
+import type { CustomerWallet } from 'vaults-core/midnight/providers.js';
 
 // The fee-payer seat filled when this deployment has nobody to pay: never null, and every member refuses, so a
 // future reader of the seat is told why in words rather than dereferencing nothing.

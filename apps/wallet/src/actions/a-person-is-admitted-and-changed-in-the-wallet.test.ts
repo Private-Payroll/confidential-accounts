@@ -6,18 +6,18 @@ import { addressFor } from 'midnight-identity';
 import { identityFromSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import { formatAmount } from 'vaults-core/core/assets.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import type * as Carried from 'vaults-web-shared/carried-entries-entered.js';
+import type * as Payees from 'vaults-web-shared/payees-here.js';
+import type * as People from 'vaults-web-shared/people-on-device.js';
+import type * as Entered from 'vaults-web-shared/record-entered-here.js';
+import { aOneSeatDirectory } from 'vaults-web-shared/testing/a-companys-records-read-here.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import type * as Vendors from 'vaults-web-shared/vendors-on-device.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type * as Carried from '../../../../packages/web-shared/src/carried-entries-entered.js';
-import type * as Payees from '../../../../packages/web-shared/src/payees-here.js';
-import type * as People from '../../../../packages/web-shared/src/people-on-device.js';
-import type * as Entered from '../../../../packages/web-shared/src/record-entered-here.js';
-import type * as Vendors from '../../../../packages/web-shared/src/vendors-on-device.js';
-import { formatAmount } from '../../../../src/core/assets.js';
-import { aOneSeatDirectory } from '../../../../src/testing/a-companys-records-read-here.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../../../../src/testing/assets.js';
 import {
   ACCOUNT,
   aChainServing,
@@ -69,7 +69,7 @@ const t = vi.hoisted(() => ({
   swept: [] as Parameters<typeof Carried.recordEnteredHere>[],
   sweep: null as null | (() => Promise<{ entered: number; refused: string | null }>)
 }));
-vi.mock('../../../../packages/web-shared/src/carried-entries-entered.js', async (real) => ({
+vi.mock('vaults-web-shared/carried-entries-entered.js', async (real) => ({
   ...(await real<typeof Carried>()),
   recordEnteredHere: async (...a: Parameters<typeof Carried.recordEnteredHere>) => {
     t.calls.push('sweep');
@@ -77,7 +77,7 @@ vi.mock('../../../../packages/web-shared/src/carried-entries-entered.js', async 
     return t.sweep === null ? { entered: 0, refused: null } : t.sweep();
   }
 }));
-vi.mock('../../../../packages/web-shared/src/record-entered-here.js', async (real) => {
+vi.mock('vaults-web-shared/record-entered-here.js', async (real) => {
   const actual = await real<typeof Entered>();
   return {
     ...actual,
@@ -93,7 +93,7 @@ vi.mock('../../../../packages/web-shared/src/record-entered-here.js', async (rea
     })
   };
 });
-vi.mock('../../../../packages/web-shared/src/people-on-device.js', async (real) => ({
+vi.mock('vaults-web-shared/people-on-device.js', async (real) => ({
   ...(await real<typeof People>()),
   readPeopleHere: async () => {
     t.calls.push('read-people');
@@ -115,7 +115,7 @@ vi.mock('../../../../packages/web-shared/src/people-on-device.js', async (real) 
     return {};
   }
 }));
-vi.mock('../../../../packages/web-shared/src/vendors-on-device.js', async (real) => ({
+vi.mock('vaults-web-shared/vendors-on-device.js', async (real) => ({
   ...(await real<typeof Vendors>()),
   readVendorsHere: async () => {
     t.calls.push('read-vendors');
@@ -132,7 +132,7 @@ vi.mock('../../../../packages/web-shared/src/vendors-on-device.js', async (real)
     return {};
   }
 }));
-vi.mock('../../../../packages/web-shared/src/payees-here.js', async (real) => ({
+vi.mock('vaults-web-shared/payees-here.js', async (real) => ({
   ...(await real<typeof Payees>()),
   periodsPastDraftHere: async (...a: Parameters<typeof Payees.periodsPastDraftHere>) => {
     t.pastDraft.push(a);
@@ -166,7 +166,7 @@ vi.mock('./upkeep.js', async (real) => {
 
 const { admitPersonAction, ADMIT_PERSON_STATE } = await import('./admit-person.js');
 const { changePersonAction, RUNS_NOT_READ } = await import('./change-person.js');
-const { AdmissionNotRead, PersonNotChanged } = await import('../../../../packages/web-shared/src/people-on-device.js');
+const { AdmissionNotRead, PersonNotChanged } = await import('vaults-web-shared/people-on-device.js');
 
 const NET = 'undeployed' as const;
 const SHIELDED = addressFor(identityFromSecret(new Uint8Array(32).fill(4)).moneyAt(0).zswap, NET).bech32;

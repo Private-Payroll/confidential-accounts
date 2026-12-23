@@ -1,157 +1,40 @@
-/**
- * WHICH IMPLEMENTATION OF THE BOUNDARY RUNS. ONE PLACE, AND ALL THREE TOGETHER.
- *
- * `src/core/ledger.ts` declares three interfaces - `Ledger`, `ProofSystem` and
- * `CommitmentScheme`. This file says which implementation of them the product
- * runs, and it says it once.
- *
- * **THE SELECTION IS THE CHAIN.** There is no second entry to pick and no way
- * to ask for one. That is the whole subject of this file now, and the rest of
- * it is the two consequences that fall out of it.
- *
- * ── THE THREE MAY NEVER BE CHOSEN APART, AND THIS IS NOT TIDINESS ────────
- *
- * `src/core/account.ts` says why, above the default it used to carry: *"A leaf
- * computed under one scheme is meaningless to the Compact contract and vice
- * versa."* A ledger running under a commitment scheme that disagrees with it
- * writes signer leaves, asset keys and balance commitments the contract cannot
- * read. **That mismatch typechecks, boots, serves pages and says nothing**
- * until a proof is attempted on chain, at which point the leaves already
- * written are unprovable and the money behind them is unspendable by the
- * signers they belong to.
- *
- * So this file offers no way to ask for one of the three, no lookup by name,
- * and no individual implementation. A mixed set is not discouraged here; it is
- * unsayable.
- *
- * ── WHAT IS IN THIS FILE AND WHAT IS NEXT DOOR, AND WHY IT IS SPLIT ──────
- *
- * **A PAGE MAY LOAD THIS MODULE.** The earlier application's page imported it to get the
- * commitment scheme, because a device computes its own seat here - a signing
- * secret that must never leave it, and the leaf built from that secret. Under
- * the chain selection that derivation IS the contract's circuit, so the scheme
- * below is the contract's own.
- *
- * **THE PAGE CANNOT LOAD A LEDGER.** A chain ledger needs a sealed-state store
- * on a filesystem and a set of providers pointed at an indexer, a node and a
- * proof server; the module that builds one reaches `node:fs`, and a browser
- * bundle that resolves `node:fs` does not build. So the ledger and the proof
- * system are assembled in `./product.ts`, which only a process with a
- * filesystem imports, and this file never imports it by either route.
- *
- * **A DYNAMIC IMPORT WOULD NOT HELP AND THAT WAS MEASURED**, on this
- * repository's own build, from an entry outside it:
- *
- *     this file, holding no ledger        22 modules,  0 WebAssembly
- *     an entry importing the chain set    -           25 WebAssembly
- *     the same, behind `await import()`   -           25 WebAssembly
- *
- * Identical. A dynamic import changes when the code runs, not whether the
- * bundler reads it, and the guard asks the bundler.
- *
- * ── SO THE FACTORIES BELOW REFUSE, AND THAT IS THE DESIGN ────────────────
- *
- * A caller that reaches this file and asks for a ledger is a caller that has
- * not resolved a deployment - it has no contract address, no indexer, no node
- * and no proof server, and there is deliberately nowhere else for those to come
- * from. **It gets a sentence naming what is missing rather than a ledger that
- * looks ready.** The alternative is the one thing this file exists to prevent:
- * something that boots, serves and answers about a chain it was never pointed
- * at.
- *
- * ── WHY THERE IS NO SIMULATED SET HERE ANY MORE ──────────────────────────
- *
- * The simulated ledger, proof system and commitment scheme still exist and are
- * still defined in `src/core/ledger.ts`. **They are a test double and nothing
- * the product runs reaches them.** `one-wiring-point.test.ts` beside this file
- * walks the tree on every suite run and turns red if any module outside a test
- * names one, which is the boundary rather than this paragraph.
- *
- * ── WHY THE SELECTION IS A CONSTANT AND NOT AN ENVIRONMENT VARIABLE ──────
- *
- * A deployment picks by building; it does not pick by how a process was
- * started. The page's scheme is fixed at bundle time and a server's is fixed at
- * boot, and an environment variable is read after the page has already been
- * built - which is exactly the window in which the two can differ. **Which
- * network, which contract, which indexer, which prover DO vary per deployment**
- * and they are configuration; `./deployment.ts` is their one home. Which
- * implementation of the boundary runs is a property of the build.
- */
-import type { Ledger, ProofSystem, CommitmentScheme } from '../core/ledger.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import type { WiringName } from '../core/provenance.js';
+/** Which implementation of the ledger boundary runs: the chain's. Ledger, proof system and commitment scheme are chosen together, since a leaf made under another scheme cannot be proved. */
+/* Imports no ledger: a page loads this module, and a ledger reaches node:fs and WebAssembly. */
+import type { CommitmentScheme, Ledger, ProofSystem } from 'vaults-core/core/ledger.js';
+import type { WiringName } from 'vaults-core/core/provenance.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 
-/**
- * One implementation of the boundary, whole.
- *
- * The commitment scheme is a value because it is stateless and both a server
- * and a browser need the same one; the other two are factories because they
- * hold state, and each process gets its own.
- */
+/** One implementation of the boundary: the stateless commitment scheme, and a factory for each half that holds state. */
 export interface Wiring {
-  /**
-   * What is running, as a word. Read by every route that hands a company a
-   * list, which asks it in order to say which way round a mixture of ledgers
-   * is. **It is deliberately not wired into `/api/health` or the boot banner**,
-   * both of which already print `ledger.describe()` and `proofs.describe()` -
-   * two statements from the implementations themselves, which is the better
-   * evidence. Naming a third place that says what is running is how the three
-   * drift apart.
-   *
-   * **IT IS A CLOSED SET RATHER THAN A STRING.** A record carries the ledger
-   * that wrote it, and a marker is only worth reading if the words in it are
-   * fixed - a free string invites a fourth spelling of an existing ledger,
-   * which a reader would classify as *not known* for ever after. **The value
-   * written onto a record is taken from the LEDGER and not from here**, because
-   * a record must be marked by the thing that wrote it rather than by whatever
-   * was meant to be running.
-   */
+  /** Which set this is. A record is marked by the ledger that wrote it, never by this name. */
   readonly name: WiringName;
   readonly commitments: CommitmentScheme;
   createLedger(): Ledger;
   createProofSystem(): ProofSystem;
 }
 
-/**
- * **THE SELECTION. This line is the whole of what "changing the wiring" means.**
- *
- * It is the word a record is checked against before anything is served, and the
- * word `./product.ts` is held to when it assembles the set that can actually
- * reach a chain.
- */
 const SELECTED_NAME: WiringName = 'chain';
 
-/**
- * Why a ledger cannot be built from here.
- *
- * **IT NAMES THE STATE AND NOT A FILE TO WRITE**, because the reader of this
- * sentence may be looking at a browser console rather than a terminal, and the
- * four facts below are the same four facts wherever they are missing from.
- */
 const NO_DEPLOYMENT =
-  'a ledger was asked for from a build that has not resolved a deployment. This product '
-  + 'runs against a chain, and reaching one needs four facts with no defaults: the address '
-  + 'of the deployed contract, an indexer, a node, and a proof server. A build with no '
-  + 'filesystem to read them from - the browser-only build is the one that does this - can '
-  + 'render its screens and cannot reach an account, a balance or a round.';
+  'a ledger was asked for from a build that has not resolved a deployment. This product ' +
+  'runs against a chain, and reaching one needs four facts with no defaults: the address ' +
+  'of the deployed contract, an indexer, a node, and a proof server. A build with no ' +
+  'filesystem to read them from - the browser-only build is the one that does this - can ' +
+  'render its screens and cannot reach an account, a balance or a round.';
 
-const refuse = (): never => { throw new Error(NO_DEPLOYMENT); };
+const refuse = (): never => {
+  throw new Error(NO_DEPLOYMENT);
+};
 
-/**
- * The chosen set, as much of it as a module the page loads is allowed to hold.
- *
- * `commitments` is real here because the page genuinely needs it and can carry
- * it. The two factories are the half that needs a deployment, and they refuse
- * rather than pretending.
- */
+/* The factories refuse: a ledger needs a deployment, which only `product.ts` resolves. */
 const SELECTED: Wiring = {
   name: SELECTED_NAME,
   commitments: MidnightCommitments,
   createLedger: refuse,
-  createProofSystem: refuse,
+  createProofSystem: refuse
 };
 
-/** The chosen set, whole. There is deliberately no `wiring(name)`. */
+/** The chosen set. There is no way to ask for another, or for one part of it. */
 export function wiring(): Wiring {
   return SELECTED;
 }

@@ -1,10 +1,11 @@
 /** The upkeep's seal of the newest pay key to every seat owed it, from this seat's own wrap on the chain. */
-import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
-import { type ChainCall, NotHandedOver, ownSendOf } from '../../../../packages/web-shared/src/hand-over.js';
-import { type PayKeyWrap, payKeyWrappedHere } from '../../../../packages/web-shared/src/pay-key-wrapped-here.js';
-import { signerMaterialOf } from '../../../../packages/web-shared/src/private-state.js';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
+import { type ChainCall, NotHandedOver, ownSendOf } from 'vaults-web-shared/hand-over.js';
+import { type PayKeyWrap, payKeyWrappedHere } from 'vaults-web-shared/pay-key-wrapped-here.js';
+import { signerMaterialOf } from 'vaults-web-shared/private-state.js';
+
 import type { CompanyReach } from './company-reach.js';
 import type { StepContext } from './definition.js';
 import { ActionStopped } from './run.js';
@@ -53,7 +54,7 @@ export async function payKeySealedHere(
 ): Promise<boolean> {
   let all = false;
   try {
-    const { pureCircuits } = await import('../../../../contracts/managed/contract/index.js');
+    const { pureCircuits } = await import('vaults-contracts/account');
     const done = await payKeyWrappedHere({
       account: r.account.toLowerCase() as Hex,
       leaf: r.leaf.toLowerCase() as Hex,

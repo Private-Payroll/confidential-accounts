@@ -9,8 +9,7 @@ import type {
   WalletIndexer
 } from 'midnight-identity/profile/unlock';
 import { readKeyringRelease, readRelease } from 'midnight-identity/profile/unlock';
-
-import { randomBytes, toHex } from '../../../src/core/crypto.js';
+import { randomBytes, toHex } from 'vaults-core/core/crypto.js';
 import {
   KEYRING_AND_COMPANY_PURPOSE,
   KEYRING_AND_NEW_COMPANY_PURPOSE,
@@ -20,7 +19,8 @@ import {
   UNLOCK_PURPOSE,
   UNLOCK_WINDOW_MS,
   unlockAsk
-} from '../../../src/core/wallet-unlock.js';
+} from 'vaults-core/core/wallet-unlock.js';
+
 import { askWallet, type Openable, type WalletDialog } from './wallet-sign-in.js';
 
 /* Asking the wallet for a company's key or the saved keys' read: an answer is checked only against what this page chose

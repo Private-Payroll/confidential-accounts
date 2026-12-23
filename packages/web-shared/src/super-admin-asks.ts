@@ -6,7 +6,7 @@
  */
 import type { AccountRead, AuthorityRead, CommitteeReads } from './committee-reads.js';
 import type { SuperAdminLedger } from './super-admin-ledger.js';
-import { fromBase64, toBase64 } from './base64-bytes.js';
+import { fromBase64, toBase64 } from 'vaults-core/core/base64-bytes.js';
 
 type Indexer = { readonly indexerUri: string; readonly indexerWsUri: string };
 type Key = { readonly tag: string; readonly value: string };

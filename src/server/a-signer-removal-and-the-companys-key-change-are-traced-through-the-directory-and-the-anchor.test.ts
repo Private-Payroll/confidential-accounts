@@ -1,3 +1,12 @@
+import { payoutSeedOfPayKey } from 'vaults-core/core/company-key.js';
+import { fromHex, type Hex } from 'vaults-core/core/crypto.js';
+import { purposeKey, PURPOSES } from 'vaults-core/core/sealed-records.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import type { ManifestEntryBody } from 'vaults-core/midnight/record-manifest.js';
+import { headStepOf, treeHeaderReadable } from 'vaults-core/midnight/record-tree.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import { assertCompanyRecordKind, COMPANY_RECORD_KINDS } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordKey, FILING_REFUSAL } from 'vaults-core/midnight/seat-directory.js';
 import { changeThresholdOnDevice } from 'vaults-web-shared/company-change-on-device.js';
 import { CompanyKeyBeingChanged, companyKeyHere, CompanyKeyNotHeld } from 'vaults-web-shared/company-key-here.js';
 import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
@@ -7,19 +16,10 @@ import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js
 import { recordsHeldHere } from 'vaults-web-shared/records-held-here.js';
 import { seatsLeavingHere } from 'vaults-web-shared/seats-leaving-here.js';
 import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { type DirectoryHere, judgeIn } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { payoutSeedOfPayKey } from '../core/company-key.js';
-import { fromHex, type Hex } from '../core/crypto.js';
-import { purposeKey, PURPOSES } from '../core/sealed-records.js';
-import { recordsKeypairFrom } from '../midnight/company-nonce-secret.js';
-import type { ManifestEntryBody } from '../midnight/record-manifest.js';
-import { headStepOf, treeHeaderReadable } from '../midnight/record-tree.js';
-import type { RecordsAsked } from '../midnight/records-held.js';
-import { assertCompanyRecordKind, COMPANY_RECORD_KINDS } from '../midnight/sealed-record-wire.js';
-import { companyRecordKey, FILING_REFUSAL } from '../midnight/seat-directory.js';
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
 import { aRecordFiledBy, headersAsked, keptNow, wire } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

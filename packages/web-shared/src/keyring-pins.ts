@@ -1,9 +1,9 @@
 /** The account each company is pinned to in the person's saved keys, sealed with the seats so a service holding the copy
  * can neither read nor change it: a label alone does not name an account, since anyone can deploy one carrying it. */
 import { isCompanyLabel } from 'midnight-identity/profile/company-label';
+import { HEX64 } from 'vaults-core/core/crypto.js';
 import { z } from 'zod';
 
-import { HEX64 } from '../../../src/core/crypto.js';
 import type { Keyring } from './keyring-blob.js';
 
 /** How the account was learned: off the deploy this wallet signed, confirmed by the joining person, or from the registry. */

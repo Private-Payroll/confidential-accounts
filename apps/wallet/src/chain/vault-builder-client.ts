@@ -2,7 +2,7 @@ import {
   vaultBuilderOnWorkers,
   WALLET_VAULT_BUILDER,
   type VaultBuilderClient
-} from '../../../../packages/web-shared/src/vault-worker-client.js';
+} from 'vaults-web-shared/vault-worker-client.js';
 import { NETWORK } from '../config.js';
 
 /**

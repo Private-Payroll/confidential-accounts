@@ -1,14 +1,10 @@
 /* The company's manifest on the service, over real HTTP: an entry kept only for the seat that signed it, as the next
    version of its record; a header kept only signed by its poster and following one kept: the honest server's own checks. */
-import { treeHeaderHere } from 'vaults-web-shared/records-anchored-here.js';
-import { serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
-import { describe, expect, it } from 'vitest';
-
-import { type Hex, newSigningKeypair } from '../core/crypto.js';
-import { signProposalFiling } from '../core/proposal-filing.js';
-import { type RunToFile, signRunFiling } from '../core/run-filing.js';
-import type { SealedProposal } from '../core/types.js';
-import type { CompanyReadsAt, CompanyWritesAt } from '../db/company-at.js';
+import { type Hex, newSigningKeypair } from 'vaults-core/core/crypto.js';
+import { isManifestEntry } from 'vaults-core/core/filings-checked.js';
+import { signProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import { type RunToFile, signRunFiling } from 'vaults-core/core/run-filing.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
 import {
   type BatchHolders,
   directoryEntry,
@@ -18,7 +14,7 @@ import {
   proposalEntry,
   runEntry,
   signManifestEntry
-} from '../midnight/record-manifest.js';
+} from 'vaults-core/midnight/record-manifest.js';
 import {
   checkedAfter,
   type CheckedHead,
@@ -30,12 +26,17 @@ import {
   provenRefusal,
   signTreeHeader,
   type TreeHeader
-} from '../midnight/record-tree.js';
-import type { ProofsAsk } from '../midnight/record-tree-kept.js';
-import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
-import { bodyList } from '../testing/answer-body.js';
+} from 'vaults-core/midnight/record-tree.js';
+import type { ProofsAsk } from 'vaults-core/midnight/record-tree-kept.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { bodyList } from 'vaults-core/testing/answer-body.js';
+import { treeHeaderHere } from 'vaults-web-shared/records-anchored-here.js';
+import { serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
+import { headsByTheAccount, nextHeaderOver, tagInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { describe, expect, it } from 'vitest';
+
+import type { CompanyReadsAt, CompanyWritesAt } from '../db/company-at.js';
 import { freshStore } from '../testing/fresh-store.js';
-import { headsByTheAccount, nextHeaderOver, tagInATest } from '../testing/record-tree-double.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import {
   acmeChain,
@@ -55,7 +56,6 @@ import {
   sendAs,
   store
 } from './a-company-of-two-seats.test-support.js';
-import { isManifestEntry } from './filings-checked.js';
 
 aCompanyOfTwoSeats();
 

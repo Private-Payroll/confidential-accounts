@@ -2,16 +2,16 @@
  * The company's governed calls through a view: a proposal filed or stepped is a checked write, and the proposals, the
  * account, a proposal's standing and its calls on the chain are read through it once; another company's call is refused.
  */
+import { aServedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { bodyList } from 'vaults-core/testing/answer-body.js';
 import { describe, expect, it } from 'vitest';
 
-import { aServedAccount } from '../../../src/testing/a-sealed-account-of-members.js';
-import { bodyList } from '../../../src/testing/answer-body.js';
-import { aServedProposal } from '../../../src/testing/sealed-records.js';
 import { companyViewFor } from './company-view.js';
 import { aProposalFilingBody, aViewDoors, noHeldRead } from './company-view.test-support.js';
 import type { HoldersStanding } from './company-view-probe.js';
 import { governedCallServiceThrough } from './governed-call-through-the-view.js';
 import { type ServiceCall, serviceSource } from './records-source.js';
+import { aServedProposal } from './testing/sealed-records.js';
 import { treeKeptInMemory } from './tree-kept-here.js';
 
 const HOLDERS: HoldersStanding = {

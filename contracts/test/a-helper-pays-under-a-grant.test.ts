@@ -2,10 +2,10 @@
  * A helper raises and approves a run under the signers' grant, paying only the payees it approved, each paid the way
  * it was approved, charged to the vault's period like any run; one signer ends the grant at once.
  */
+import { fromHex } from 'vaults-core/core/crypto.js';
+import { NO_LEG } from 'vaults-core/midnight/spending-policy-record.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { fromHex } from '../../src/core/crypto.js';
-import { NO_LEG } from '../../src/midnight/spending-policy-record.js';
 import { type GrantTerms, PayeeKind, pureCircuits } from '../managed/contract/index.js';
 import {
   A,

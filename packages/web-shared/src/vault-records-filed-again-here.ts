@@ -1,7 +1,7 @@
 /** A vault's records filed again on this device, for every signer the directory seats, by a seat that may file them. */
-import type { Hex } from '../../../src/core/crypto.js';
-import type { Role } from '../../../src/core/types.js';
-import { mayFile } from '../../../src/midnight/seat-directory.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { Role } from 'vaults-core/core/types.js';
+import { mayFile } from 'vaults-core/midnight/seat-directory.js';
 import {
   assertNoSignerWouldLoseAccess,
   isALostPoolRace,
@@ -9,7 +9,8 @@ import {
   passedOverAbove,
   type SealedNotePool,
   sealPool
-} from '../../../src/midnight/vault-pool.js';
+} from 'vaults-core/midnight/vault-pool.js';
+
 import { fileThePoolTheChainHolds } from './deposit-on-device.js';
 import type { RebuildDoors } from './vault-notes-here.js';
 

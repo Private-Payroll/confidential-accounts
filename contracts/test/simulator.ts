@@ -20,17 +20,15 @@ import {
   sampleContractAddress
 } from '@midnight-ntwrk/compact-runtime';
 import * as LedgerV9 from '@midnightntwrk/ledger-v9';
-
-import { anchorHeadOf } from '../../packages/web-shared/src/account-anchors-read.js';
-import { contractCallsOf } from '../../packages/web-shared/src/contract-call-built.js';
-import { signerHalfOf, signerMaterialOf } from '../../packages/web-shared/src/private-state.js';
-import { assetIdBytes } from '../../src/core/assets.js';
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import type { SignerRole } from '../../src/core/roles.js';
-import { scopeOfRole, seatRightsRecordOf } from '../../src/core/seat-rights.js';
-import { accountModuleFor, crossContractInputsFor } from '../../src/midnight/contract-modules.js';
-import { CREATION_STEPS, creationStepOf, DEPLOYED_CIRCUITS, PLUGIN_CIRCUITS } from '../../src/midnight/deferral.js';
-import { heldStateFromTheStart } from '../../src/midnight/held-from-the-start.js';
+import { assetIdBytes } from 'vaults-core/core/assets.js';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import type { SignerRole } from 'vaults-core/core/roles.js';
+import { scopeOfRole, seatRightsRecordOf } from 'vaults-core/core/seat-rights.js';
+import { anchorHeadOf } from 'vaults-core/midnight/account-reads.js';
+import { contractCallsOf } from 'vaults-core/midnight/contract-call-built.js';
+import { accountModuleFor, crossContractInputsFor } from 'vaults-core/midnight/contract-modules.js';
+import { CREATION_STEPS, creationStepOf, DEPLOYED_CIRCUITS, PLUGIN_CIRCUITS } from 'vaults-core/midnight/deferral.js';
+import { heldStateFromTheStart } from 'vaults-core/midnight/held-from-the-start.js';
 import {
   bytesOfCells,
   cellsOf,
@@ -38,18 +36,20 @@ import {
   SEALED_KEY_BYTES,
   SEALING_KEY_BYTES,
   sealingKeyPairOf
-} from '../../src/midnight/on-chain-seal.js';
+} from 'vaults-core/midnight/on-chain-seal.js';
 import {
   buildPayoutTree,
   type PayoutLeafInput,
   type PayoutTree,
   rootOfLeaves,
   type SumStep
-} from '../../src/midnight/payout-tree.js';
-import { transactionSettingsFor } from '../../src/midnight/providers.js';
-import { retryArgsOf, type RetryOfALeg } from '../../src/midnight/spending-policy-record.js';
-import { accountVerifierKeysIn } from '../../src/server/vault-chain.js';
-import { OTHER_TEST_TOKEN, TEST_TOKEN } from '../../src/testing/assets.js';
+} from 'vaults-core/midnight/payout-tree.js';
+import { transactionSettingsFor } from 'vaults-core/midnight/providers.js';
+import { retryArgsOf, type RetryOfALeg } from 'vaults-core/midnight/spending-policy-record.js';
+import { accountVerifierKeysIn } from 'vaults-core/midnight/verifier-keys.js';
+import { OTHER_TEST_TOKEN, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { signerHalfOf, signerMaterialOf } from 'vaults-web-shared/private-state.js';
+
 import {
   Contract,
   type ImpureCircuits,

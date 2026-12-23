@@ -6,15 +6,13 @@ import {
   sampleContractAddress
 } from '@midnight-ntwrk/compact-runtime';
 import * as ocrt from '@midnightntwrk/onchain-runtime-v4';
-import { beforeEach, describe, expect, it } from 'vitest';
-
-import { NIGHT as NIGHT_TOKEN } from '../../src/core/assets.js';
-import { fromHex, type Hex, toHex } from '../../src/core/crypto.js';
-import type { ChainReadIndex } from '../../src/midnight/note-index.js';
-import { recipientOf } from '../../src/midnight/payee-address.js';
-import { buildRetryRun, buildRun, type PaymentFacts, type PayrollRun } from '../../src/midnight/payout-tree.js';
-import type { RunIdentity } from '../../src/midnight/run-keys.js';
-import { changeCoinOf } from '../../src/midnight/vault-coins.js';
+import { NIGHT as NIGHT_TOKEN } from 'vaults-core/core/assets.js';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import type { ChainReadIndex } from 'vaults-core/midnight/note-index.js';
+import { recipientOf } from 'vaults-core/midnight/payee-address.js';
+import { buildRetryRun, buildRun, type PaymentFacts, type PayrollRun } from 'vaults-core/midnight/payout-tree.js';
+import type { RunIdentity } from 'vaults-core/midnight/run-keys.js';
+import { changeCoinOf } from 'vaults-core/midnight/vault-coins.js';
 import {
   afterDeposit,
   afterStep,
@@ -23,11 +21,13 @@ import {
   type VaultNotes,
   withIndexRead,
   witnessesOver
-} from '../../src/midnight/vault-notes.js';
-import { noFurtherNote, notePlaces } from '../../src/midnight/vault-step-notes.js';
-import { OTHER_TEST_TOKEN, TEST_TOKEN } from '../../src/testing/assets.js';
-import { payeeFor, payFor, unshieldedPayeeFor } from '../../src/testing/payees.js';
-import { vaultDetails } from '../../src/testing/vault-details.js';
+} from 'vaults-core/midnight/vault-notes.js';
+import { noFurtherNote, notePlaces } from 'vaults-core/midnight/vault-step-notes.js';
+import { OTHER_TEST_TOKEN, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payeeFor, payFor, unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
 import { ledger as accountLedger, pureCircuits } from '../managed/contract/index.js';
 import {
   Contract as Vault,

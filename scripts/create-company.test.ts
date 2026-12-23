@@ -9,7 +9,7 @@ const creator = readFileSync(join(import.meta.dirname, 'create-company.ts'), 'ut
 describe('the company creator pays its fee through the one pair', () => {
   /* RED WHEN: the creator brings a wallet up before it has read its ceiling, or builds its pair without passing it on. */
   it('reads the fee ceiling before any wallet, and hands it to the pair', () => {
-    const ceiling = creator.indexOf('feeCeilingFrom(process.env)');
+    const ceiling = creator.indexOf('feeCeilingFrom(settingsFrom()[FEE_CEILING_SETTING])');
     const bringUp = creator.indexOf('bringUpWallet(');
     expect(ceiling, 'the creator does not read the ceiling').toBeGreaterThan(-1);
     expect(ceiling, 'the creator brings a wallet up before reading the ceiling').toBeLessThan(bringUp);

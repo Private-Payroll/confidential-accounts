@@ -6,23 +6,24 @@ import { join } from 'node:path';
 import type { UnprovenTx } from '@midnightntwrk/midnight-js-types';
 import { StaticProofServerContainer } from '@midnightntwrk/testkit-js';
 import { newestManifestOf } from 'midnight-identity/wallet/released-versions';
+import { CONTRACT_TABLE } from 'vaults-contracts/contract-sources';
+import { networkRecord } from 'vaults-core/core/networks.js';
+import { readContractAuthority } from 'vaults-core/midnight/contract-authority-read.js';
+import { contractCallsOf } from 'vaults-core/midnight/contract-call-built.js';
+import { accountModuleFor } from 'vaults-core/midnight/contract-modules.js';
+import { contractStateAt } from 'vaults-core/midnight/contract-state-at.js';
+import { heldStateFromTheStart } from 'vaults-core/midnight/held-from-the-start.js';
+import { INTENT_LIFETIME_MS } from 'vaults-core/midnight/intent-lifetime.js';
+import { publicDataProviderAt, transactionSettingsFor } from 'vaults-core/midnight/providers.js';
 
-import { contractCallsOf } from '../packages/web-shared/src/contract-call-built.js';
-import { networkRecord } from '../src/core/networks.js';
-import { readContractAuthority } from '../src/midnight/contract-authority-read.js';
-import { accountModuleFor } from '../src/midnight/contract-modules.js';
-import { contractStateAt } from '../src/midnight/contract-state-at.js';
-import { heldStateFromTheStart } from '../src/midnight/held-from-the-start.js';
-import { INTENT_LIFETIME_MS } from '../src/midnight/intent-lifetime.js';
-import { theNetwork } from '../src/midnight/network.js';
-import { publicDataProviderAt, transactionSettingsFor } from '../src/midnight/providers.js';
+import { theNetwork } from '../src/network-setting.js';
+import { settingsFrom } from '../src/settings.js';
 import { storeDir } from '../src/wiring/deployment.js';
-import { CONTRACT_TABLE } from './contract-sources.mjs';
 import { current } from './contract-version.mjs';
 import {
   afterSendingRefusal, NO_OWNER, REGISTRY_CIRCUITS, registryAuthorityRefusal, registryDeployMissing,
 } from './deploy-registry-rules.js';
-import { startEnvironment, testEnvironmentFor } from './test-environment.js';
+import { proofServerAnswers, QUIET_LOGGER, startEnvironment, testEnvironmentFor } from './test-environment.js';
 import { bringUpWallet, type LiveWallet } from './wallet-bringup.js';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -30,46 +31,29 @@ const NETWORK = theNetwork();
 const SEED_FILE = join(storeDir(ROOT, NETWORK), 'wallet.seed');
 const COMPILED = join(ROOT, CONTRACT_TABLE.registry.compiled);
 const PINNED = { expectedManifestHash: newestManifestOf('registry') };
-const PROVER_PORT = Number(process.env.MIDNIGHT_PROVER_PORT ?? 6301);
+const PROVER_PORT = settingsFrom().MIDNIGHT_PROVER_PORT;
 /** How long the indexer is given to show the deployed state before the read-back is called unreachable. */
 const READ_BACK_TRIES = 24;
 const READ_BACK_PAUSE_MS = 5_000;
 
 const line = (s = '') => console.log(s);
-const nothing = (): void => undefined;
-const QUIET = {
-  info: nothing, warn: nothing, error: nothing, debug: nothing, trace: nothing, fatal: nothing, silent: nothing, level: 'silent',
-  child() { return this; },
-};
-
-/** True when a proof server answers on this machine's port. */
-async function proofServerAnswers(port: number): Promise<boolean> {
-  try {
-    return (await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(4000) })).ok;
-  } catch {
-    return false; // no answer is what this asks about, and the precondition says so
-  }
-}
 
 /** The unproven deploy of the registry held by no one, sealed as Midnight.js submits it, and its address. */
 async function registryDeploy(): Promise<{ address: string; unprovenTx: UnprovenTx }> {
-  const [L, runtime, contracts, compactJs, registry, zk, types] = await Promise.all([
+  const [L, runtime, contracts, { compiledRegistry }, zk, types] = await Promise.all([
     import('@midnightntwrk/midnight-js-protocol/v9'),
     import('@midnight-ntwrk/compact-runtime'),
     import('@midnightntwrk/midnight-js-contracts'),
-    import('@midnightntwrk/compact-js'),
-    import('../contracts/managed-registry/contract/index.js'),
+    import('vaults-contracts/registry/compiled'),
     import('@midnightntwrk/midnight-js-node-zk-config-provider'),
     import('@midnightntwrk/midnight-js-types'),
   ]);
-  const { CompiledContract } = compactJs;
-  const compiled = CompiledContract.make(CONTRACT_TABLE.registry.name, registry.Contract).pipe(CompiledContract.withVacantWitnesses);
   const calls = contractCallsOf({
     contracts, types, ledger: L, ContractState: runtime.ContractState, settingsFor: transactionSettingsFor, accountModuleFor,
   });
   const state = await heldStateFromTheStart(
     { ledger: L, runtimeState: runtime.ContractState, contracts: calls, network: NETWORK },
-    { compiled, zkConfig: new zk.NodeZkConfigProvider(COMPILED, PINNED), args: [], circuits: REGISTRY_CIRCUITS, holders: NO_OWNER },
+    { compiled: compiledRegistry, zkConfig: new zk.NodeZkConfigProvider(COMPILED, PINNED), args: [], circuits: REGISTRY_CIRCUITS, holders: NO_OWNER },
   );
   const deploy = new L.ContractDeploy(state);
   const ttl = new Date(Date.now() + INTENT_LIFETIME_MS);
@@ -116,10 +100,10 @@ async function main(): Promise<void> {
     proofServer: await proofServerAnswers(PROVER_PORT),
   });
   if (missing !== null) throw new Error(missing);
-  const { env, how } = testEnvironmentFor(NETWORK, QUIET);
+  const { env, how } = testEnvironmentFor(NETWORK, QUIET_LOGGER);
   line(`  ${how}`);
   const cfg = await startEnvironment(env, new StaticProofServerContainer(PROVER_PORT), (s) => line(`  ${s}`));
-  const live = await bringUpWallet(QUIET, cfg, readFileSync(SEED_FILE, 'utf8').trim(), NETWORK, ROOT,
+  const live = await bringUpWallet(QUIET_LOGGER, cfg, readFileSync(SEED_FILE, 'utf8').trim(), NETWORK, ROOT,
     { withDust: true, requireDust: true, onNote: (m) => line(`  ${m}`) });
   try {
     const { address, unprovenTx } = await registryDeploy();

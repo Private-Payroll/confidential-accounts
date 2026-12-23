@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import type { ContractState } from '@midnightntwrk/ledger-v9';
+import { CREATION_STEPS } from 'vaults-core/midnight/deferral.js';
 import { describe, expect, it } from 'vitest';
 
-import { CREATION_STEPS } from '../../../../src/midnight/deferral.js';
 import { owedStepOf } from './creation-chain.js';
 
 /* An account whose keys cannot be read is still read by its circuits' names, so a finished creation is never waited on. */

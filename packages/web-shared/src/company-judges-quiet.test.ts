@@ -1,8 +1,8 @@
+import type { SealedAccount } from 'vaults-core/core/types.js';
+import { payKeyCircuitsHere } from 'vaults-core/midnight/pay-key-commitment.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { SealedAccount } from '../../../src/core/types.js';
-import { payKeyCircuitsHere } from '../../../src/midnight/pay-key-commitment.js';
-import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
 import type * as CompanyKeyHere from './company-key-here.js';
 import type { HoldersOnPage } from './company-view-judges.js';
 import type { viewingKeyFor } from './keyring.js';

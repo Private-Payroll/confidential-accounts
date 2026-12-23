@@ -5,15 +5,15 @@ import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { CompiledContract } from '@midnightntwrk/compact-js';
 import * as L from '@midnightntwrk/ledger-v9';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
+import { EMPTY_HEAD } from 'vaults-core/midnight/record-manifest.js';
+import { refusalForProven } from 'vaults-core/wiring/proven-submission.js';
 import { anchorPlacementOf } from 'vaults-web-shared/anchor-call-builder.js';
 import { type SignerMaterial } from 'vaults-web-shared/governed-call-builder.js';
+import { workerDepsWith } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import type { Provable } from 'vaults-web-shared/vault-proof-workers.js';
 import type { AccountCallChainOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { EMPTY_HEAD } from '../../src/midnight/record-manifest.js';
-import { workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
-import { refusalForProven } from '../../src/wiring/proven-submission.js';
 import * as accountModule from '../managed/contract/index.js';
 import { type AccountPrivateState, witnesses } from '../src/witnesses.js';
 import { aWorkerInThisProcess } from './a-vault-worker-in-this-process.js';

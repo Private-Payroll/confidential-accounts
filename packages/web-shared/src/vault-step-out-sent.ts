@@ -1,7 +1,8 @@
 /** Sends one step out of a company vault and settles what the chain did with it. */
 
-import { bare, type Hex } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { bare, type Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+
 import { refusedBeforeSending } from './hand-over.js';
 import type { EventOnTheWire, NoteOnTheWire } from './vault-builder.js';
 import { type BuiltOnHereDoors, until } from './vault-doors.js';

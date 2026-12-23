@@ -2,14 +2,14 @@
  * Who may approve each vault's runs, from the seats the chain holds and each seat's rights as its directory entry holds
  * them: the one count the wallet's doors and the page's both make.
  */
-import type { Hex } from '../../../src/core/crypto.js';
-import { NO_VAULT_COUNTED } from '../../../src/core/seat-rights.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { NO_VAULT_COUNTED } from 'vaults-core/core/seat-rights.js';
 import {
   type ApproverRoster,
   approverRosterFrom,
   type SeatRights,
   type SeatThresholdChange
-} from '../../../src/core/vault-approvers.js';
+} from 'vaults-core/core/vault-approvers.js';
 
 /** A seat of the directory this device believes, as far as the count reads it. */
 interface DirectorySeatRead {

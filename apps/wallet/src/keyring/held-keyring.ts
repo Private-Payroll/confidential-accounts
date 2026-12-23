@@ -3,7 +3,7 @@
 import type { Identity, Secret } from 'midnight-identity/keys/derivation';
 import type { KeyringRequest } from 'midnight-identity/profile/request';
 import type { KeyringHandedIn, SealedKeyring, UnreadName } from 'midnight-identity/profile/unlock';
-
+import { canonical, type Hex, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
 import {
   counterOf,
   type Keyring,
@@ -16,8 +16,8 @@ import {
   sealedDigestOf,
   sealKeyring,
   unreadNamesOf
-} from '../../../../packages/web-shared/src/keyring-blob.js';
-import { canonical, type Hex, signingPublicKeyOf, toHex } from '../../../../src/core/crypto.js';
+} from 'vaults-web-shared/keyring-blob.js';
+
 import { type KeyringMarkKept, keyringMarkOf, raiseKeyringMark } from '../accounts/storage.js';
 import { watchFor, watchTheSavedKeys } from './nothing-secret-crosses.js';
 import { keyringKeyBeforeTheSeal, keyringParentFor, keyringSealKeyFor } from './seal-key.js';

@@ -39,8 +39,8 @@
  * **A bar that crawls to ninety and sits there is a lie told to somebody waiting
  * on their own money**, and it is worse than no bar at all.
  */
-import { JobClient, type Port } from '../../../src/core/jobs-worker.js';
-import type { Job, JobState } from '../../../src/core/jobs.js';
+import { JobClient, type Port } from 'vaults-core/core/jobs-worker.js';
+import type { Job, JobState } from 'vaults-core/core/jobs.js';
 import type { FetchProgress } from './key-material.js';
 
 /**

@@ -6,23 +6,23 @@
  * only serves sealed records. A page reads people through this alone; filing a change signs with a seat's key and
  * is done in the wallet (`admitHere`, `setStatusHere`, `changePersonHere`).
  */
-import { canonical, type Hex } from '../../../src/core/crypto.js';
+import { canonical, type Hex } from 'vaults-core/core/crypto.js';
 import {
   madeByRefusal,
   openPerson,
   peopleServed,
   personVersionsRefusal,
   whyNotPayable
-} from '../../../src/core/person-record.js';
-import type { RosterEmployee } from '../../../src/core/types.js';
-import type { NetworkName } from '../../../src/midnight/network.js';
+} from 'vaults-core/core/person-record.js';
+import type { RosterEmployee } from 'vaults-core/core/types.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
 import {
   fromCompanyWire,
   verifiedCompanyFiler,
   type SealedCompanyRecord
-} from '../../../src/midnight/sealed-record-wire.js';
-import { companyRecordKey } from '../../../src/midnight/seat-directory.js';
-import { companyRecordEntry } from '../../../src/midnight/record-manifest.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordKey } from 'vaults-core/midnight/seat-directory.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
 import { judgeIn, kindAsked, namedHere, type DirectoryRead } from './vault-page-doors.js';
 import { keysByPurpose } from './keys-by-purpose.js';
 import type { InvitingCompany } from './invitation-on-device.js';

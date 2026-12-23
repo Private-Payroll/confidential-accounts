@@ -1,5 +1,5 @@
 /** A seat holding the company's newest pay key seals it on the chain to every seat owed it. */
-import { fromHex, type Hex, toHex } from '../../../src/core/crypto.js';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
 import {
   type NewestPayKey,
   ownPayKeyIn,
@@ -7,7 +7,7 @@ import {
   ownWrapsIn,
   type PayKeyWrapsRead,
   seatsOwedThePayKey
-} from '../../../src/midnight/pay-key-wraps.js';
+} from 'vaults-core/midnight/pay-key-wraps.js';
 
 /** The wrap one `sealToSeat` call carries, as `buildSealToSeatCall` takes it. */
 export interface PayKeyWrap {

@@ -11,10 +11,10 @@
  * (`createCompanyVault`); an edit screen calls `fileVaultInfoHere` itself.
  * Nothing that moves money reads either.
  */
-import { sealingWith, type KeysHeld } from '../../../src/core/company-key.js';
+import { sealingWith, type KeysHeld } from 'vaults-core/core/company-key.js';
 import { keysByPurpose } from './keys-by-purpose.js';
-import { signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { verifiedCompanyFiler, type SealedCompanyRecord } from '../../../src/midnight/sealed-record-wire.js';
+import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { verifiedCompanyFiler, type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import {
   openVaultInfo,
   sealVaultInfo,
@@ -22,8 +22,8 @@ import {
   vaultInfoTidied,
   VaultInfoRefused,
   type VaultInfo
-} from '../../../src/midnight/vault-info-record.js';
-import { companyRecordEntry } from '../../../src/midnight/record-manifest.js';
+} from 'vaults-core/midnight/vault-info-record.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
 import { FilingNotBelieved } from './http-sealed-pool-store.js';
 import { seatThatMayFileHere } from './may-file-here.js';
 import { said, vaultOf, type VaultInfoDoors } from './vault-info-here.js';

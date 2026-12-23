@@ -6,10 +6,10 @@ import { readFileSync } from 'node:fs';
 
 import { NETWORK } from 'midnight-identity/network';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { SimulatedCommitments, SimulatedLedger } from 'vaults-core/core/ledger.js';
 import { describe, expect, it } from 'vitest';
 
-import { AccountService } from '../core/account.js';
-import { SimulatedCommitments, SimulatedLedger } from '../core/ledger.js';
+import { AccountService } from '../core/account-service.js';
 import { freshDatabase } from '../testing/fresh-store.js';
 import { PostgresStore } from './postgres-store.js';
 import { refuseAStoreOfAnotherNetwork, stampedFor, type StampSql, storeStamp } from './store-network.js';
@@ -59,7 +59,7 @@ describe("a database's store names its network, and a service of another network
     expect(refusal).toContain(`"${OTHER}"`);
     expect(refusal).toContain(`"${NETWORK}"`);
     expect(refusal).toContain(
-      `What resolves it: hand the service ${NETWORK}'s own database (RUN-WEB hands it the network's local database;`
+      `What resolves it: give the service ${NETWORK}'s own database (set DATABASE_URL to it, or move the local`
     );
     expect(refusal).not.toContain('.env');
   });
@@ -94,11 +94,9 @@ describe("a database's store names its network, and a service of another network
     const refusal = refuseAStoreOfAnotherNetwork({ stamped: null, unstampedWithRecords: true }, NETWORK);
     expect(refusal).toMatch(/HOLDS RECORDS AND DOES NOT SAY WHICH NETWORK WROTE THEM/u);
     expect(refusal).toContain(
-      `What resolves it: hand the service an empty database for ${NETWORK} with every migration applied (RUN-WEB`
+      `What resolves it: give the service an empty database for ${NETWORK}. Set MIGRATION_DATABASE_URL to it and run`
     );
-    expect(refusal).toContain(
-      "hands it the network's local database; a service started on its own takes the one DATABASE_URL names)"
-    );
+    expect(refusal).toContain('call provision_logins there, point DATABASE_URL at the service login that makes');
     expect(refusal).not.toContain('.env');
   });
 

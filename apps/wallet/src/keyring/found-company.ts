@@ -3,16 +3,11 @@ import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { KeyringRequest } from 'midnight-identity/profile/request';
 import { firstPayKeyFor } from 'midnight-identity/profile/seat-keys';
 import type { KeysRead, SealedKeyring } from 'midnight-identity/profile/unlock';
+import { type CompanyFounded, foundTheCompanyHere } from 'vaults-core/core/company-founding.js';
+import { toHex } from 'vaults-core/core/crypto.js';
+import { MADE_ON_THE_DEVICE } from 'vaults-core/core/founding-request.js';
+import { type AccountKeys, type SavedCreation, withCreation, withNewSeat } from 'vaults-web-shared/keyring-blob.js';
 
-import {
-  type AccountKeys,
-  type SavedCreation,
-  withCreation,
-  withNewSeat
-} from '../../../../packages/web-shared/src/keyring-blob.js';
-import { type CompanyFounded, foundTheCompanyHere } from '../../../../src/core/company-founding.js';
-import { toHex } from '../../../../src/core/crypto.js';
-import { MADE_ON_THE_DEVICE } from '../../../../src/core/founding-request.js';
 import { foundingSeatOf } from './founding-seat.js';
 import { type KeyringMarks, openHeldKeyring } from './held-keyring.js';
 import { readFor } from './read-for-the-page.js';
@@ -53,7 +48,7 @@ export async function foundTheCompanyInTheWallet(input: {
     );
   }
   const seat = await foundingSeatOf(identity, label);
-  const { accountStartOf, assetBlindingOf } = await import('../../../../src/midnight/commitments.js');
+  const { accountStartOf, assetBlindingOf } = await import('vaults-core/midnight/commitments.js');
   const founded = foundTheCompanyHere({
     name: request.founding.name,
     signer: { name: request.founding.signer.name },

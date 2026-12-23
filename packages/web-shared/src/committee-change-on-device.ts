@@ -22,7 +22,7 @@
  * hands back signatures, each good for that one change only.
  */
 import type { SuperAdminChangeInProgress } from './committee-here.js';
-import { sameCommittee } from '../../../src/midnight/vault-committee.js';
+import { sameCommittee } from 'vaults-core/midnight/vault-committee.js';
 import { whyNotInstallable } from 'midnight-identity/profile/request';
 
 import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';

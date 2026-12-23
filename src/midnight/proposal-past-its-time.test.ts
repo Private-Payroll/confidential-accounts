@@ -1,17 +1,16 @@
 /** A proposal's time read two ways: a close waits until the chain surely agrees, a refusal starts once it may. */
-import { describe, expect, it } from 'vitest';
-
-import { ProposalKind } from '../../contracts/managed/contract/index.js';
-import { CLOCK_AHEAD_SECONDS } from '../core/proposal-filing.js';
-import { aProposalRecord } from '../testing/a-proposal-record.js';
-import { anAccountLedger } from '../testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+import { ProposalKind } from 'vaults-contracts/account';
+import { CLOCK_AHEAD_SECONDS } from 'vaults-core/core/proposal-filing.js';
 import {
   governanceMayBePastDeadline,
   mayBePastItsTime,
   runsPastTheirTime,
   surelyPastItsTime,
   voidedByARemoval
-} from './proposal-past-its-time.js';
+} from 'vaults-core/midnight/proposal-past-its-time.js';
+import { aProposalRecord } from 'vaults-core/testing/a-proposal-record.js';
+import { anAccountLedger } from 'vaults-web-shared/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+import { describe, expect, it } from 'vitest';
 
 const DEADLINE = 1_900_000_000n;
 const MARGIN = BigInt(CLOCK_AHEAD_SECONDS);

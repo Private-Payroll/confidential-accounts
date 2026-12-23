@@ -4,44 +4,44 @@ import { randomBytes } from 'node:crypto';
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import * as L from '@midnightntwrk/ledger-v9';
 import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
-import { roundsOnChainIn } from 'vaults-web-shared/account-rounds-read.js';
-import {
-  inFlightInMemory as inFlightRecordsInMemory,
-  sealedOnThisDevice
-} from 'vaults-web-shared/in-flight-on-this-device.js';
-import { type ChargeInFlight } from 'vaults-web-shared/run-charged-here.js';
-import { setSpendingPolicyOnDevice } from 'vaults-web-shared/spending-policy-here.js';
-import { attestedIn, deviceSignerFrom, directoryJudge, readersIn } from 'vaults-web-shared/vault-page-doors.js';
-import { vaultsReadInTheView } from 'vaults-web-shared/vaults-read-in-the-view.js';
-import { describe, expect, it } from 'vitest';
-
+import { openAccount } from 'vaults-core/core/account.js';
+import { StaticAssetRegistry } from 'vaults-core/core/assets.js';
+import { fromHex, type Hex, newWrappingKeypair, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
+import { countedRightsOf } from 'vaults-core/core/seat-rights.js';
+import { roundsOnChainIn } from 'vaults-core/midnight/account-rounds-read.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { payeeAddressFromKeys } from 'vaults-core/testing/payees.js';
 import {
   aChainServing,
   aCompanyReachServing,
   type CompanyJudges,
   HELD,
   judgesServing
-} from '../../apps/wallet/src/actions/a-company-reach.test-support.js';
-import { changeThresholdAction } from '../../apps/wallet/src/actions/change-threshold.js';
-import { type StepContext, StepRefused } from '../../apps/wallet/src/actions/definition.js';
-import { oneOffPaymentAction } from '../../apps/wallet/src/actions/one-off-payment.js';
-import { stepOverItsCall } from '../../apps/wallet/src/actions/step-views.test-support.js';
-import { base64FromBytes } from '../../apps/wallet/src/chain/balance-for-page.js';
-import { rolesInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
-import type { CompanyKeyHere } from '../../packages/web-shared/src/company-key-here.js';
-import { companyViewFor, viewHeldOver } from '../../packages/web-shared/src/company-view.js';
-import { serviceSource } from '../../packages/web-shared/src/records-source.js';
-import { treeKeptInMemory } from '../../packages/web-shared/src/tree-kept-here.js';
-import { openAccount } from '../../src/core/account.js';
-import { StaticAssetRegistry } from '../../src/core/assets.js';
-import { fromHex, type Hex, newWrappingKeypair, signingPublicKeyOf, toHex } from '../../src/core/crypto.js';
-import { countedRightsOf } from '../../src/core/seat-rights.js';
-import { accountAddressFrom } from '../../src/testing/branded-ids.js';
-import { leavesOfTheContract, noRetirementOnChain } from '../../src/testing/directory-seats.js';
-import { payeeAddressFromKeys } from '../../src/testing/payees.js';
-import { anchoredOver, onChainOf } from '../../src/testing/record-tree-double.js';
+} from 'vaults-wallet/actions/a-company-reach.test-support';
+import { changeThresholdAction } from 'vaults-wallet/actions/change-threshold';
+import { type StepContext, StepRefused } from 'vaults-wallet/actions/definition';
+import { oneOffPaymentAction } from 'vaults-wallet/actions/one-off-payment';
+import { stepOverItsCall } from 'vaults-wallet/actions/step-views.test-support';
+import { base64FromBytes } from 'vaults-wallet/chain/balance-for-page';
+import { rolesInAccountState } from 'vaults-wallet/chain/company-label-on-chain';
+import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
+import { companyViewFor, viewHeldOver } from 'vaults-web-shared/company-view.js';
+import {
+  inFlightInMemory as inFlightRecordsInMemory,
+  sealedOnThisDevice
+} from 'vaults-web-shared/in-flight-on-this-device.js';
+import { serviceSource } from 'vaults-web-shared/records-source.js';
+import { type ChargeInFlight } from 'vaults-web-shared/run-charged-here.js';
+import { setSpendingPolicyOnDevice } from 'vaults-web-shared/spending-policy-here.js';
+import { leavesOfTheContract, noRetirementOnChain } from 'vaults-web-shared/testing/directory-seats.js';
+import { anchoredOver, onChainOf } from 'vaults-web-shared/testing/record-tree-double.js';
+import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
+import { attestedIn, deviceSignerFrom, directoryJudge, readersIn } from 'vaults-web-shared/vault-page-doors.js';
+import { vaultsReadInTheView } from 'vaults-web-shared/vaults-read-in-the-view.js';
+import { describe, expect, it } from 'vitest';
+
 import { theMembersScope } from '../../src/testing/scopes-through-their-checks.js';
-import { viewOver } from '../../src/testing/writes-over-a-send.js';
 import * as accountModule from '../managed/contract/index.js';
 import { aRunOnTheSignersDevices } from './a-run-on-the-signers-devices.test-support.js';
 import { inviteeSeatCall } from './an-invitee-takes-the-seat.js';

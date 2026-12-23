@@ -1,9 +1,10 @@
 /** The retirement of a leaving signer's seat: its terms, why a removal is refused here, and its filing once carried. */
-import type { RetirementTerms } from '../../../src/core/proposal-filing.js';
-import type { RecordsAsked } from '../../../src/midnight/records-held.js';
-import { retirementOf } from '../../../src/midnight/retirement-digest.js';
-import { COMPANY_RECORD_KINDS, WIRE_RECORDS } from '../../../src/midnight/sealed-record-wire.js';
-import type { DirectorySeat } from '../../../src/midnight/seat-directory.js';
+import type { RetirementTerms } from 'vaults-core/core/proposal-filing.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import { retirementOf } from 'vaults-core/midnight/retirement-digest.js';
+import { COMPANY_RECORD_KINDS, WIRE_RECORDS } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
+
 import type { RoundOnChain } from './governed-call-builder.js';
 import { removedWithRetirementOwed } from './key-change-owed.js';
 import type { RemovalDoors } from './signer-removed-on-device.js';

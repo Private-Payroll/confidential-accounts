@@ -8,7 +8,7 @@
  *
  * Nothing here talks to this application's service.
  */
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
 
 /**

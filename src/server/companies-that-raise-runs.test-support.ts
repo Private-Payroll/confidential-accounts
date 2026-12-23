@@ -3,21 +3,21 @@
  * raise that device sends for it: the run as raised and its proposal, signed by the seat, written down by nothing yet.
  */
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { assets as productAssets, SEED_ASSETS } from 'vaults-core/core/assets.js';
+import { type Hex, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import type { SignedProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import { type SignedRunFiling, signRunFiling } from 'vaults-core/core/run-filing.js';
+import { walletKeyOf } from 'vaults-core/core/stored-keys.js';
+import type { RosterEmployee, SealedRun } from 'vaults-core/core/types.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
+import { directorySeats } from 'vaults-web-shared/testing/directory-seats.js';
 
-import { AccountService } from '../core/account.js';
-import { assets as productAssets, SEED_ASSETS } from '../core/assets.js';
-import { type Hex, newWrappingKeypair } from '../core/crypto.js';
-import type { SignedProposalFiling } from '../core/proposal-filing.js';
-import { type SignedRunFiling, signRunFiling } from '../core/run-filing.js';
-import { walletKeyOf } from '../core/stored-keys.js';
-import type { RosterEmployee, SealedRun } from '../core/types.js';
+import { AccountService } from '../core/account-service.js';
 import type { PostgresStore } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import type { NetworkName } from '../midnight/network.js';
 import { aLegWrittenDownHere } from '../testing/a-leg-written-down-here.js';
-import { directorySeats } from '../testing/directory-seats.js';
-import { payeeFor } from '../testing/payees.js';
 import { aRunDrawnHere, type CompanyHere, payeeHere, payingStateOf } from '../testing/payslips-of-a-run-drawn-here.js';
 import { addressOfSlot } from '../testing/wallet-session.js';
 

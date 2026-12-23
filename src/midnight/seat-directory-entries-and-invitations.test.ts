@@ -1,20 +1,18 @@
 import { identityFromSecret } from 'midnight-identity';
 import { recordsPublicKeyOf, signDirectoryEntry } from 'midnight-identity/profile/records-key';
-import { describe, expect, it } from 'vitest';
-
-import { type Hex, newSigningKeypair, seal, sign } from '../core/crypto.js';
+import { type Hex, newSigningKeypair, seal, sign } from 'vaults-core/core/crypto.js';
 import {
   seatInvitationMessage,
   seatInvitationRefusal,
   type SeatInvitationTerms,
   type SignedSeatInvitation,
   signSeatInvitation
-} from '../core/invitation.js';
-import { scopeOfRole } from '../core/seat-rights.js';
-import { accountAddressFrom, companyLabelFrom } from '../testing/branded-ids.js';
-import { leafOfTheContract, seatOpenedFor } from '../testing/directory-seats.js';
-import { invitedLeafOfTheTestChain, proposalMadeByHere } from '../testing/invitation-approved.js';
-import { believedDirectory as believedWith, directoryReplayed as replayedWith } from './directory-replayed.js';
+} from 'vaults-core/core/invitation.js';
+import { scopeOfRole } from 'vaults-core/core/seat-rights.js';
+import {
+  believedDirectory as believedWith,
+  directoryReplayed as replayedWith
+} from 'vaults-core/midnight/directory-replayed.js';
 import {
   asAMember,
   type ChainHolders,
@@ -27,7 +25,12 @@ import {
   filerSeatOf,
   proofsOpenedWith,
   signerSeatOf
-} from './seat-directory.js';
+} from 'vaults-core/midnight/seat-directory.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { leafOfTheContract, seatOpenedFor } from 'vaults-web-shared/testing/directory-seats.js';
+import { invitedLeafOfTheTestChain, proposalMadeByHere } from 'vaults-web-shared/testing/invitation-approved.js';
+import { describe, expect, it } from 'vitest';
+
 import {
   ACCOUNT,
   ADA,

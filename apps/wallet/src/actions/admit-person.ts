@@ -2,9 +2,9 @@ import type { ActIntent } from 'midnight-identity/profile/request';
 import { NETWORK } from 'midnight-identity/network';
 import { typedAddressIsShielded } from 'midnight-identity/profile/address-claim';
 import { tidyFingerprint } from 'midnight-identity/profile/fingerprint';
-import { assets as theAssets, type AssetRegistry } from '../../../../src/core/assets.js';
-import type { NetworkName } from '../../../../src/midnight/network.js';
-import { InvitationRefused } from '../../../../packages/web-shared/src/invitation-on-device.js';
+import { assets as theAssets, type AssetRegistry } from 'vaults-core/core/assets.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
+import { InvitationRefused } from 'vaults-web-shared/invitation-on-device.js';
 import {
   AdmissionNotRead,
   admitHere,
@@ -12,22 +12,18 @@ import {
   readPeopleHere,
   type PeopleDevice,
   type PersonHere
-} from '../../../../packages/web-shared/src/people-on-device.js';
+} from 'vaults-web-shared/people-on-device.js';
 import {
   admitVendorHere,
   readVendorsHere,
   VendorNotChanged,
   type VendorHere
-} from '../../../../packages/web-shared/src/vendors-on-device.js';
-import { signedClaimRefusal } from '../../../../packages/web-shared/src/signed-claim-refusal.js';
-import {
-  FiledNotEntered,
-  type Filed,
-  type RecordsEntered
-} from '../../../../packages/web-shared/src/record-entered-here.js';
-import { readAfterEntering, recordEnteredHere } from '../../../../packages/web-shared/src/carried-entries-entered.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
+} from 'vaults-web-shared/vendors-on-device.js';
+import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
+import { FiledNotEntered, type Filed, type RecordsEntered } from 'vaults-web-shared/record-entered-here.js';
+import { readAfterEntering, recordEnteredHere } from 'vaults-web-shared/carried-entries-entered.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
 import {
   companyReachFor,
   enteredFor,

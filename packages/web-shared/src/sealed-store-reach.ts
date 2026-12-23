@@ -1,8 +1,9 @@
 /** The reach a sealed store reads and files through, and the judge it believes each version it reads by. */
-import type { Hex } from '../../../src/core/crypto.js';
-import type { RecordRead } from '../../../src/midnight/record-manifest.js';
-import type { RecordsAsked } from '../../../src/midnight/records-held.js';
-import type { FiledKind } from '../../../src/midnight/seat-directory.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { RecordRead } from 'vaults-core/midnight/record-manifest.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import type { FiledKind } from 'vaults-core/midnight/seat-directory.js';
+
 import { type CompanyView } from './company-view.js';
 import { manifestFollowing, type ManifestService } from './record-entered-here.js';
 import type { CompanyRecordAsked, RecordWrite, VaultRecordAsked } from './records-source.js';

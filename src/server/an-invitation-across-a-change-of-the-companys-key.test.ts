@@ -1,22 +1,13 @@
 /** An invitation made before the company's key changes is still opened and accepted after it. */
+import type { Hex } from 'vaults-core/core/crypto.js';
 import { describe, expect, it, vi } from 'vitest';
-
-import type { Hex } from '../core/crypto.js';
 vi.mock('midnight-identity/network', async (original) =>
   (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
 );
 
-import { CompanyKeyBeingChanged } from 'vaults-web-shared/company-key-here.js';
-import { type InvitationSend, inviteHere } from 'vaults-web-shared/invitation-on-device.js';
-import {
-  acceptAsPayeeHere,
-  acceptAsSignerHere,
-  openInvitationHere
-} from 'vaults-web-shared/invitation-taken-on-device.js';
-
-import { answerDigestOf, answerOpenedWith, AnswerToAnOldInvitation } from '../core/answer-opened.js';
-import type { CompanyKeys } from '../core/company-key.js';
-import { newSymmetricKey } from '../core/crypto.js';
+import { answerDigestOf, answerOpenedWith, AnswerToAnOldInvitation } from 'vaults-core/core/answer-opened.js';
+import type { CompanyKeys } from 'vaults-core/core/company-key.js';
+import { newSymmetricKey } from 'vaults-core/core/crypto.js';
 import {
   acceptanceProofOf,
   invitationIdOf,
@@ -28,13 +19,21 @@ import {
   signOffer,
   signSeatInvitation,
   tokenOfLink
-} from '../core/invitation.js';
-import { inboxPublicKey, sealToInbox } from '../core/sealed-records.js';
-import { invitationSecret } from '../core/seat-invite-proof.js';
+} from 'vaults-core/core/invitation.js';
+import { inboxPublicKey, sealToInbox } from 'vaults-core/core/sealed-records.js';
+import { invitationSecret } from 'vaults-core/core/seat-invite-proof.js';
+import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
+import { CompanyKeyBeingChanged } from 'vaults-web-shared/company-key-here.js';
+import { type InvitationSend, inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import {
+  acceptAsPayeeHere,
+  acceptAsSignerHere,
+  openInvitationHere
+} from 'vaults-web-shared/invitation-taken-on-device.js';
+import { writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+
 import { CompanyReadsAt } from '../db/company-at.js';
-import type { DirectoryFiling } from '../midnight/seat-directory.js';
 import { signerOfferOf } from '../testing/a-signer-offer-as-a-link-opens-it.js';
-import { writesOver } from '../testing/writes-over-a-send.js';
 import {
   ACME,
   ACME_INBOX,

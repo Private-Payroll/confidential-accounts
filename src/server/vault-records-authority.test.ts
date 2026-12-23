@@ -4,15 +4,15 @@
  */
 import { createConstructorContext, sampleContractAddress } from '@midnight-ntwrk/compact-runtime';
 import { ContractState } from '@midnightntwrk/ledger-v9';
+import { fromHex, type Hex } from 'vaults-core/core/crypto.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { servedBytes } from 'vaults-core/testing/served-state.js';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { fromHex, type Hex } from '../core/crypto.js';
 import { CompanyReadsAt } from '../db/company-at.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
-import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { aDatabaseForThisFile } from '../testing/fresh-store.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
-import { servedBytes } from '../testing/served-state.js';
 import {
   companyVaultAt,
   signersOfTheVaultsCompany,
@@ -162,7 +162,7 @@ describe("who may touch a vault's records", () => {
 
 describe("the vault's pinned account, read from the chain", () => {
   it("IS THE ACCOUNT THE VAULT'S OWN CONSTRUCTOR PINNED, read through its own ledger", async () => {
-    const { Contract } = await import('../../contracts/managed-vault/contract/index.js');
+    const { Contract } = await import('vaults-contracts/vault');
     const vault = new Contract({
       noteToSpend: () => {
         throw new Error('unused');

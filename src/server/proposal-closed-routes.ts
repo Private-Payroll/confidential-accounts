@@ -1,10 +1,10 @@
 import type express from 'express';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { chainHoldsIt, standingOf } from 'vaults-core/core/proposal-standing.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { z } from 'zod';
 
-import type { Hex } from '../core/crypto.js';
-import { chainHoldsIt, standingOf } from '../core/proposal-standing.js';
-import type { SealedProposal } from '../core/types.js';
-import { messageOf } from '../core/what-was-thrown.js';
 import { FILER, HEX64, type ProposalRelayDeps, type RelaySteps } from './proposal-relay-steps.js';
 import { companyScopeOf } from './request-scope.js';
 

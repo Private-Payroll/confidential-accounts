@@ -29,7 +29,7 @@ import type { Identity } from 'midnight-identity';
 import { NETWORK } from '../config.js';
 import { secretKeysFor } from './balance.js';
 import { carriedBy } from './carried.js';
-import { registerNightForDust } from '../../../../src/midnight/dust-registration.js';
+import { registerNightForDust } from 'vaults-core/midnight/dust-registration.js';
 import { unshieldedKeystoreFor } from './unshielded.js';
 import { throwawayPendingGuard } from './pending.js';
 import { dustSecretKeyFor } from './dust.js';

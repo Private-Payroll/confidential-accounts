@@ -1,7 +1,8 @@
 /** No path on which starting the server acquires a funded wallet: the server asks one module, which answers only what a launcher handed it, or null. */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
+import { productFiles, productRoots } from 'vaults-core/testing/product-files.js';
 import { describe, expect, it } from 'vitest';
 
 import { aFundedPair } from '../testing/a-funded-pair.js';
@@ -10,8 +11,6 @@ import { deploymentWriteCapability } from './write-capability-for-deployment.js'
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const SRC = join(ROOT, 'src');
-/* The browser code both web applications share is a package of its own, and ships like `src/`. */
-const SHARED = join(ROOT, 'packages', 'web-shared', 'src');
 const DEFINED_IN = 'src/wiring/handed-in-wallets.ts';
 
 /** Source with comments removed, so prose that names a thing is not a use of it. */
@@ -22,19 +21,16 @@ const code = (text: string): string =>
     .filter((l) => !l.trim().startsWith('//'))
     .join('\n');
 
-const walk = (dir: string): string[] =>
-  readdirSync(dir).flatMap((name) => {
-    const p = join(dir, name);
-    if (statSync(p).isDirectory()) return name === 'node_modules' ? [] : walk(p);
-    return /\.(ts|tsx)$/.test(name) && !/\.test\.(ts|tsx)$/.test(name) ? [p] : [];
-  });
-
 describe('§1 - nothing the product ships can hand the server a wallet', () => {
-  // RED WHEN any non-test module under src/, the server included, calls `handInFundedParties`: a server able to spend because it started.
+  // RED WHEN any non-test module but a launcher, the server included, calls `handInFundedParties`: a server able to spend because it started.
   it('the setter is named only where it is defined', () => {
-    const naming = [...walk(SRC), ...walk(SHARED)]
-      .filter((p) => /handInFundedParties/.test(code(readFileSync(p, 'utf8'))))
-      .map((p) => relative(ROOT, p));
+    /* The launchers under scripts/ are what hands the wallets in. */
+    const naming = productFiles(
+      ROOT,
+      productRoots(ROOT).filter((at) => at !== 'scripts')
+    )
+      .filter((f) => !/\.test\.tsx?$/.test(f))
+      .filter((f) => /handInFundedParties/.test(code(readFileSync(join(ROOT, f), 'utf8'))));
     expect(naming).toEqual([DEFINED_IN]);
   });
 
@@ -55,7 +51,7 @@ describe("§2 - the server's parties are the handed-in read, and nothing it buil
     const calls = server.match(/deploymentWriteCapability\s*\(/g) ?? [];
     expect(calls, 'the server calls the supplier more than once, or not at all').toHaveLength(1);
     expect(server).toMatch(
-      /deploymentWriteCapability\(\s*process\.cwd\(\),\s*process\.env,\s*handedInFundedParties\(\)\s*,?\s*\)/
+      /deploymentWriteCapability\(\s*process\.cwd\(\),\s*settings,\s*handedInFundedParties\(\)\s*,?\s*\)/
     );
   });
 });

@@ -1,17 +1,15 @@
 // A device raises, approves and carries out a governance change only for the change the person asked for:
 // `governOnDevice` over a service a test answers and a builder that writes down every call it is asked for.
+import { pureCircuits } from 'vaults-contracts/account';
+import { canonical, newSigningKeypair, newSymmetricKey, seal } from 'vaults-core/core/crypto.js';
+import { signedFoundingState } from 'vaults-core/core/founding-state.js';
+import { type SignedProposalFiling, signProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import { PROPOSAL_STATUSES, type ProposalStatus, type SealedProposal } from 'vaults-core/core/types.js';
+import { approverRosterFrom, EVERY_RIGHT } from 'vaults-core/core/vault-approvers.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { canonical, newSigningKeypair, newSymmetricKey, seal } from '../../../src/core/crypto.js';
-import { signedFoundingState } from '../../../src/core/founding-state.js';
-import { type SignedProposalFiling, signProposalFiling } from '../../../src/core/proposal-filing.js';
-import { PROPOSAL_STATUSES, type ProposalStatus, type SealedProposal } from '../../../src/core/types.js';
-import { approverRosterFrom, EVERY_RIGHT } from '../../../src/core/vault-approvers.js';
-import { bodyField } from '../../../src/testing/answer-body.js';
-import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
-import { noOneOffsHere } from '../../../src/testing/no-one-offs.js';
-import { heldEntering } from '../../../src/testing/record-tree-double.js';
 import {
   changeThresholdOnDevice,
   changeVaultThresholdOnDevice,
@@ -25,6 +23,8 @@ import type { RoundOnThePage } from './governed-call-on-device.js';
 import { RecordWithheld } from './http-sealed-pool-store.js';
 import { FiledNotEntered } from './record-entered-here.js';
 import type * as roundOpenedHereModule from './round-opened-here.js';
+import { noOneOffsHere } from './testing/no-one-offs.js';
+import { heldEntering } from './testing/record-tree-double.js';
 import { type DirectoryBelieved, directoryNotYetAnchored } from './vault-page-doors.js';
 
 /*

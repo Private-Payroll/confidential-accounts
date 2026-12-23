@@ -5,14 +5,14 @@ import { ACT_ENDED_SCHEMA, READY_PING } from 'midnight-identity/profile/channel'
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { type ActRequest, type Ask, parseAsk } from 'midnight-identity/profile/request';
 import { keyringHolderFor } from 'midnight-identity/profile/unlock';
+import type { CompanyKeys } from 'vaults-core/core/company-key.js';
+import { fromHex, HEX64, randomBytes, toHex, wrapKey } from 'vaults-core/core/crypto.js';
+import { invitationIdOf, invitationLink } from 'vaults-core/core/invitation.js';
+import { inboxPublicKey } from 'vaults-core/core/sealed-records.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { keyringAsTheWalletAnswers, savedKeysSealKey } from 'vaults-wallet/testing/a-wallet-founds-a-company';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { CompanyKeys } from '../../../src/core/company-key.js';
-import { fromHex, HEX64, randomBytes, toHex, wrapKey } from '../../../src/core/crypto.js';
-import { invitationIdOf, invitationLink } from '../../../src/core/invitation.js';
-import { inboxPublicKey } from '../../../src/core/sealed-records.js';
-import { keyringAsTheWalletAnswers, savedKeysSealKey } from '../../../src/testing/a-wallet-founds-a-company.js';
-import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
 import * as creation from './company-creation.js';
 import { type ReadsStale, STALE, watchReadsStale } from './company-reads-stale.js';
 import { withCompanyKeys } from './governed-call-on-device.js';

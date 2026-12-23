@@ -1,9 +1,9 @@
 /** A signer seated through the product's own path, its role's rights, scope and proving record, raises, approves and
  * holds runs on the chain exactly as its role allows, and no more. */
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { COMPANY_WIDE } from 'vaults-core/core/seat-rights.js';
 import { describe, expect, it } from 'vitest';
 
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import { COMPANY_WIDE } from '../../src/core/seat-rights.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import type { AccountPrivateState } from '../src/witnesses.js';
 import { AccountSimulator, change, payoutTreeOf, privateStateFor, seatedAs, sumArgsOf } from './simulator.js';

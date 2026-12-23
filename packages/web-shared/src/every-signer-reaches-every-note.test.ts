@@ -10,19 +10,16 @@ import {
   StateMap,
   StateValue
 } from '@midnight-ntwrk/compact-runtime';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { z } from 'zod';
-
-import { Contract, pureCircuits } from '../../../contracts/managed-vault/contract/index.js';
-import { sealedShape } from '../../../src/core/company-records-served.js';
-import { type Hex, newWrappingKeypair, toHex, unseal } from '../../../src/core/crypto.js';
-import { purposeKey } from '../../../src/core/sealed-records.js';
-import { openNonceSecrets, refileNonceSecret, startNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
-import { sealSecretCopy } from '../../../src/midnight/on-chain-seal.js';
-import { compiledOutputCommitment } from '../../../src/midnight/rebuild-from-records.js';
-import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { nonceCircuitsFrom } from '../../../src/midnight/vault-coin-nonces.js';
-import { changeAfterSpending } from '../../../src/midnight/vault-made-coins.js';
+import { Contract, pureCircuits } from 'vaults-contracts/vault';
+import { sealedShape } from 'vaults-core/core/company-records-served.js';
+import { type Hex, newWrappingKeypair, toHex, unseal } from 'vaults-core/core/crypto.js';
+import { purposeKey } from 'vaults-core/core/sealed-records.js';
+import { openNonceSecrets, refileNonceSecret, startNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { sealSecretCopy } from 'vaults-core/midnight/on-chain-seal.js';
+import { compiledOutputCommitment } from 'vaults-core/midnight/rebuild-from-records.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { nonceCircuitsFrom } from 'vaults-core/midnight/vault-coin-nonces.js';
+import { changeAfterSpending } from 'vaults-core/midnight/vault-made-coins.js';
 import {
   MemorySealedPoolStore,
   openPool,
@@ -30,15 +27,18 @@ import {
   SealedNotePool,
   type SealedPoolStore,
   sealPool
-} from '../../../src/midnight/vault-pool.js';
-import { commitmentForNote } from '../../../src/midnight/vault-recovery.js';
-import { aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
-import { aVaultStateWith } from '../../../src/testing/a-vault-started-here.js';
-import { aDepositRecordedUnder, depositRecordValue } from '../../../src/testing/a-vault-that-takes-a-deposit.js';
-import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../src/testing/account-holders-adopting.js';
-import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
+} from 'vaults-core/midnight/vault-pool.js';
+import { commitmentForNote } from 'vaults-core/midnight/vault-recovery.js';
+import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { aVaultStateWith } from 'vaults-core/testing/a-vault-started-here.js';
+import { aDepositRecordedUnder, depositRecordValue } from 'vaults-core/testing/a-vault-that-takes-a-deposit.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
 import { inFlightInMemory, openInFlight } from './in-flight-on-this-device.js';
+import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { treeKeptInMemory } from './tree-kept-here.js';
 import { coinsHandedOverHere, coinsToHandOverHere } from './vault-coins-handed-over-here.js';
 import { coinsFileText, coinsKeptOnThisDevice } from './vault-coins-kept-here.js';

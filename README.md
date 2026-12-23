@@ -11,6 +11,46 @@ stablecoin payroll.
 The account is the primitive. Payroll proves the primitive is useful. Everything after payroll is a
 plug-in.
 
+## Quick start
+
+This runs the tests on your own machine. It touches no chain and spends nothing.
+
+What you need:
+
+- **The Node.js and npm that `package.json` names under `devEngines`**, which refuses any other.
+  `.nvmrc` names the Node one for version managers.
+- **macOS or Linux**, x64 or arm64, with `bash` and `unzip`. No Compact compiler is published for
+  Windows.
+- **An internet connection.** Setup downloads the packages, the Compact compiler, a Chromium for the
+  browser tests, Midnight's public proving parameters and the network's shielded circuits.
+- **Disk.** The contracts' proving keys are about 2.6 GB, the copies the wallet's tests prove with
+  another 1.5 GB, the installed packages about 0.9 GB and the browser about 0.65 GB (the last two
+  measured on Linux). The downloaded parameters are not measured. Have 7 GB or more free.
+- **Memory.** Some test files grow to about 2 GB each. On a 32 GB Mac the suite, six files at a time,
+  peaked near 13 GB. With less memory, run fewer at once: `npm test -- --maxWorkers=2`.
+- **Time.** On that Mac the suite took about 23 minutes. Building the proving keys is the long part of
+  setup and has not been timed on a fresh machine.
+
+Clone it and go into the folder:
+`git clone https://github.com/Private-Payroll/confidential-accounts.git && cd confidential-accounts`.
+Then:
+
+```bash
+npm ci           # the packages, exactly as locked
+npm run setup    # the compiler, Chromium, the contracts with their keys, the built packages
+npm test         # compile, build, typecheck, then the whole suite
+```
+
+The tests start their own PostgreSQL on port 54329; set `TEST_POSTGRES_PORT` if something else uses
+it. PostgreSQL refuses to run as root, so run the tests as an ordinary user. No `.env` file is needed
+for them.
+
+On Linux, if Chromium does not start, `npx playwright install-deps chromium` installs the system
+libraries it needs. Setup records the keys it put in place in `apps/wallet/public/keys/manifest.json`;
+leave that change out of your commits.
+
+Running the product against a chain is not covered by this page yet.
+
 ## Why this exists
 
 Midnight has no account abstraction. The Foundation's wallet documentation classifies every wallet by
@@ -25,15 +65,17 @@ and every balance. On Midnight we can do what Safe cannot.
 
 |           | Safe on a transparent chain | Here                                                                  |
 | --------- | --------------------------- | --------------------------------------------------------------------- |
-| Owners    | Every address public        | Blinded commitments as Merkle leaves; only the root on chain          |
-| Approvals | Name the signer             | Nullifiers: a distinct authorised signer approved, not which one      |
-| Payload   | Public                      | Commitment only                                                       |
-| Balance   | Public                      | Not on chain at all. The account contract holds no balance field      |
+| Owners    | Every address public        | A blinded commitment for each signer. How many there are is public    |
+| Approvals | Name the signer             | A nullifier: a distinct authorised signer approved, not which one     |
+| Proposals | Public                      | A commitment to the content; the kind and number of payees show       |
+| Balance   | Public                      | The account holds none. A vault's public-token balance is public      |
+| Payments  | Public                      | Private: a shielded transfer. Public: recipient and amount both show  |
 | Threshold | Public                      | Public here too, deliberately: it is what makes the account auditable |
 
 ## How it works
 
-- **Customers never touch a token.** A sponsor service pays all fees.
+- **Signers never need the network's fee token.** A fee payer that the operator runs pays network
+  fees. Without one the service only reads.
 - **Signers share confidential state** through a viewing key wrapped to each of them, with a
   commitment on chain. Midnight has no primitive for this, so the account layer supplies it.
 - **The chain learns that a threshold was met, not who met it.**
@@ -47,162 +89,93 @@ are held to, and it is the shortest route to what each one actually means.
 
 ## Current state
 
-| Layer                        | State                                                                   |
-| ---------------------------- | ----------------------------------------------------------------------- |
-| Cryptography                 | Real. ed25519, x25519, AES-256-GCM, all `@noble`. Passkeys via WebAuthn |
-| Account, policy, payroll     | Real                                                                    |
-| Identity and multi-tenancy   | Real. A wallet signs in. There is no password, anywhere                 |
-| Key custody                  | Real. `packages/identity` derives and holds them; see its `SECURITY.md` |
-| Wallet application           | Real. `apps/wallet`                                                     |
-| Contracts                    | Two. The account and the vault. Both compile; their circuits are tested |
-| On chain                     | The account contract has been deployed to Stagenet and settled          |
-| Ledger and proofs at runtime | **Simulated.** `MidnightLedger` is written, not wired to a node         |
-| Plug-in isolation            | **Not built.** The catalogue is manifest data, not a sandbox            |
+| Layer                      | State                                                                     |
+| -------------------------- | ------------------------------------------------------------------------- |
+| Cryptography               | ed25519, x25519, AES-256-GCM, all `@noble`. Passkeys via WebAuthn         |
+| Account, policy, payroll   | Built                                                                     |
+| Identity and multi-tenancy | Built. A wallet signs in. There is no sign-in password                    |
+| Key custody                | Built. `packages/identity` derives and holds keys; see its `SECURITY.md`  |
+| Web and wallet application | Built. `apps/web` and `apps/wallet`                                       |
+| Contracts                  | The account, the vault and the registry. Their circuits are tested        |
+| Ledger and proofs          | The product runs against a chain. The simulation is for tests             |
+| Network                    | Built for Midnight preprod, a test network. Do not use it with real money |
+| Plug-ins                   | Not built                                                                 |
+| Release                    | None yet                                                                  |
 
-### On chain
+A company's account contract is installed in steps from the founding signer's browser. The circuits
+for helper grants are not installed (`packages/core/src/midnight/deferral.ts`).
 
-The account contract was deployed to Midnight Stagenet on 28 August 2026 and the chain accepted it
-as `SucceedEntirely`, at block 215,346.
-
-|                             |                                                                    |
-| --------------------------- | ------------------------------------------------------------------ |
-| Circuits live               | 11 of 15                                                           |
-| Transaction size            | 31,201 of a 50,000 limit - 62.4%, against a real ceiling of 37,500 |
-| Predicted before submitting | 31,450, so the size model was 0.8% low                             |
-| Fee                         | estimated to the unit                                              |
-| Deploy time                 | 28.3s, or 67.4s including wallet sync                              |
-| Proof server                | `midnightntwrk/proof-server:9.0.0-rc.3`                            |
-| Protocol version            | 2000000                                                            |
-
-Of the transaction, 25,035 bytes are the contract's initial state and 22,541 are the eleven verifier
-keys. **The four remaining circuits were deferred deliberately, not omitted**: `adopt`,
-`recordPayment`, `retireVault` and `setVaultThreshold` arrive in a second deployment with a
-migration carrying the signer tree, balances and movement log across. The client refuses to call one
-by name, and refuses any deployment whose operation set is not the one it was built for, in both
-directions.
-
-**Stagenet resets, so a contract address from August is a historical fact rather than a live pointer.
-The measurements above are not.**
-
-### And what is not on chain
-
-The **application** is not wired to a node. The server and the web client run against
-`MidnightLedger`, an implementation of the boundary that does not talk to one. So the contract is
-proven on a real chain and the product is not yet plugged into it. **That wiring is in progress**, and
-it is a wiring rather than a rewrite: the boundary was built for exactly this and nothing above it
-knows which implementation is running.
-
-`src/core/ledger.ts` is that boundary, and its header states exactly what is honest and what is
-simulated.
+An earlier version of the account contract was deployed to Midnight Stagenet on 28 August 2026. The
+contracts have changed since, so its figures are not repeated here.
 
 ## Tests
 
-A clone of this repository runs the whole suite with `npm test`, and every push runs it. The file
-and assertion counts are on the run rather than written down here, because a number typed into a
-README is a number nothing keeps true.
+`npm test` compiles the contracts, builds the shared packages, runs every typecheck and then the whole
+suite. The checks run it on every pull request and every push to `main`. The file and assertion counts are on the run rather than written
+down here, because a number typed into a README is a number nothing keeps true.
 
-Some assertions do not run in a clone, and they divide in two. The ones on the money path read
-verifier keys, which an ordinary compile does not produce, so a separate job builds those keys and
-runs the eight files that need them on every push. The rest read files that are not published, and
-they stand down rather than fail. Both kinds say so when they stand down, so a quiet run and a
-short run are not the same thing.
+The tests on the money path read proving and verifier keys. Without them they fail rather than skip,
+and `npm run setup` builds them. The one run allowed without keys is the `test` job of the checks,
+whose keyed tests the `keys` job runs, on a pull request that can break them and every night. A few tests wait for something a clone cannot
+make, such as a funded identity on a test network, and skip themselves naming it.
 
 ## Layout
 
 ```
-contracts/     Compact source. The account and the vault
-src/core/      isomorphic. runs identically on a server and in a browser
-  crypto.ts    the part that does not change when we move to Midnight
-  ledger.ts    THE BOUNDARY. Ledger and ProofSystem interfaces
-  identity.ts  sessions and the sealed bundle the server cannot open
-  account.ts   signers, policy, proposals, approvals, membership
-  payroll.ts   roster, runs, per-employee sealed payslips
-  plugins.ts   capability tokens. propose-never-execute
-src/server/    Express. auth and membership gates on every route
-apps/web/      the web application. React, its source under src/
+contracts/          Compact source: the account, the vault and the registry
+packages/core/      the rules and chain code the service and both web applications share
+packages/identity/  the key library. its own manifest, its own SECURITY.md
 packages/web-shared/ browser code both web applications share. holds the keys the page keeps from the server
-src/midnight/  Midnight adapters, behind the boundary
-packages/identity/ the key library. its own manifest, its own SECURITY.md
-apps/wallet/   the wallet application. React, its source under src/
-scripts/       the build, the checks, and the tools that measure them
-.github/       the checks that run on every push
+packages/ui/        the web applications' components
+src/                the service. Express, with auth and membership gates on every route
+apps/web/           the web application. React, its source under src/
+apps/wallet/        the wallet application. React, its source under src/
+scripts/            the build, the checks, and the tools that measure them
+lint/               the linter and formatter, with an install of their own
+.github/            the checks that run on every push
 ```
-
-## Running it
-
-```bash
-npm install
-npm run dev          # the app on :5173, its server on :8787, the wallet on :5180
-```
-
-`npm run dev` is the one command that starts the product. The server it starts is read-only: it holds
-no wallet and cannot write to a chain. The wallet is started on an address of its own, never on the app's,
-because a wallet's keys are made for the address it is served from.
-
-`npm test` compiles the contracts first, so it needs the Compact compiler.
 
 ## The contracts
 
 The compiler version and the language version it accepts are different numbers, and a mismatch fails
 with an unhelpful `language version X mismatch`. **`.github/checks/toolchain.mjs` declares which
-compiler this repository is built with, and it is the only place that does.**
-`.github/checks/fetch-compiler.mjs` installs exactly that one, the build script reads its version
-from it rather than repeating it, and the automated checks fetch it on every push - so the path you
-are being sent down is the path proven on a machine that has never built this before.
+compiler this repository is built with, and it is the only place that does.** `npm run fetch:compiler`
+installs exactly that one, and `npm run setup` starts with it.
 
 ```bash
-node .github/checks/fetch-compiler.mjs
+npm run compact:fast               # every contract, without keys, seconds
+npm run compact                    # the account and the registry, with keys
+npm run compact:vault -- --full    # the vault, with keys
 ```
 
-`contracts/src/ConfidentialAccount.compact` declares `language_version >= 0.22` and
-`contracts/src/Vault.compact` declares `0.25`.
-
-```bash
-npm run compact:fast   # ABI and circuits, seconds
-npm run compact        # plus proving keys, minutes
-npm run compact:vault  # the vault
-```
-
-The proof server needs Docker:
-
-```bash
-docker run -p 6301:6300 midnightntwrk/proof-server:9.0.0-rc.3 midnight-proof-server -v
-```
+A quick compile leaves a build with keys as it is while the contract's code is unchanged.
 
 ## Rules
 
 Not style preferences. Breaking one turns this into a normal SaaS app that mentions a blockchain.
 
-- **The server never holds anything that decrypts.** No viewing keys, no signer secrets, and no
-  password to hold: a wallet signs in, and the key that unseals a person's keyring is made on their
-  own device.
-- **`core/` stays isomorphic.** No `node:*`, no `Buffer`. `scripts/browser-graph.ts` checks the files
+- **The server holds no key that opens a company's records.** No viewing keys, no signer secrets and
+  no sign-in password: a wallet signs in, and the key that unseals a person's keyring is made on their
+  own device. A service that writes to the chain has one password of its own, for the private state a
+  write opens (`MIDNIGHT_PRIVATE_STATE_PASSWORD`).
+- **`packages/core/src/core/` stays isomorphic.** No `node:*`, no `Buffer`. `scripts/browser-graph.ts` checks the files
   of it the web app reaches.
 - **Midnight stays behind `Ledger` and `ProofSystem`.** Nothing above the boundary knows which
   implementation is running.
-- **A plug-in can propose. A plug-in can never execute.** And it never receives the viewing key.
+- **A future plug-in may propose and may never execute.** It never receives the viewing key. No
+  plug-in system is built.
 - **Errors do not leak existence.** A foreign account and a missing account return the same 404, so
   the product cannot be used to find out who its customers are.
 
 ## Next
 
-1. **Wiring the application to a node**, so the product runs against the chain the contract is
-   already deployed on. In progress.
-2. The second deployment, bringing the four deferred circuits live with a migration that carries the
-   signer tree, balances and movement log across.
-3. Out-of-process plug-in isolation.
-4. Postgres, migrations, jobs, a deployed environment.
+1. A first release.
+2. Plug-ins, run outside the service's process.
+3. A deployed environment.
 
 ## Proving
 
-**Proving runs where the private data already is.** For a web product that means the customer's
-browser, and the SDK supports it: the prover ships as WASM with a browser entry point declared
-separately from the Node one.
-
-**Nothing has proved a real transaction in a browser yet.** What has been measured is what the SDK
-contains and what these circuits cost, by reading the installed packages and running the compiled
-artefacts. The two numbers that decide whether a browser is enough - the bytes and the seconds for a
-first payroll run - are taken once the application is wired to a node, because until then there is
-nothing honest to time.
-
-Proving keys and the proof server need Docker and open egress, so neither runs in a sandbox.
+Proving runs where the private data already is. The web application and the wallet prove in the
+browser, with Midnight's WebAssembly prover, in a background worker
+(`packages/core/src/midnight/wasm-proving.ts`). The service and the scripts that hold a wallet use a
+proof server: set `MIDNIGHT_PROVER_URL`, and run the image named in `.github/checks/toolchain.mjs`.

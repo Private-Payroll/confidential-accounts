@@ -8,10 +8,10 @@
  * anyone change it; any key would let that key's holder change it. The door deploys and spends a fee,
  * so its decisions are here, in plain values, where each can be watched refusing without a chain.
  */
-import REGISTRY_INFO from '../contracts/managed-registry/compiler/contract-info.json' with { type: 'json' };
+import REGISTRY_INFO from 'vaults-contracts/registry/contract-info.json' with { type: 'json' };
 
 /** The registry's holders: no keys, at threshold exactly one; the one value the assembly builds no keys from. */
-export { NO_OWNER } from '../src/midnight/held-from-the-start.js';
+export { NO_OWNER } from 'vaults-core/midnight/held-from-the-start.js';
 
 /** The circuits the registry is deployed with, each with its verifying key: every proving circuit the compiled registry has. */
 export const REGISTRY_CIRCUITS: readonly string[] = Object.freeze(
@@ -19,7 +19,7 @@ export const REGISTRY_CIRCUITS: readonly string[] = Object.freeze(
 );
 
 /** Whether the registry read back is held by no keys at threshold exactly one: the one check, shared with the wallet's restore. */
-export { registryAuthorityRefusal } from '../src/wiring/registry-call-checks.js';
+export { registryAuthorityRefusal } from 'vaults-core/wiring/registry-call-checks.js';
 
 /** What has to be on this machine before the registry can be deployed. */
 export interface RegistryDeployPreconditions {

@@ -174,6 +174,7 @@ const M = [
     '  if (target === undefined) {',
     '  if (target === undefined) { return TARGETS["linux/x64"]; }\n  if (false) {'
   ],
+  ['a download other than the pinned one accepted', 'toolchain.mjs', 'return sha256 === pinned', 'return true'],
   [
     'the release fetched over an unprotected connection',
     'toolchain.mjs',

@@ -1,12 +1,12 @@
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import type { ActingChannel } from 'midnight-identity/profile/channel';
 import type { ActRequest, KeyringRequest } from 'midnight-identity/profile/request';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { sealKeyring } from 'vaults-web-shared/keyring-blob.js';
+import { aKeptSeatInvitation } from 'vaults-web-shared/saved-entries.test-support.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { sealKeyring } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { aKeptSeatInvitation } from '../../../../packages/web-shared/src/saved-entries.test-support.js';
-import { fromHex, toHex } from '../../../../src/core/crypto.js';
-import { bodyField } from '../../../../src/testing/answer-body.js';
 import type { KeyringMark, KeyringMarks } from '../keyring/held-keyring.js';
 import { checkedChannel, forgetWatched, SecretWouldCross } from '../keyring/nothing-secret-crosses.js';
 import type * as readForThePageModule from '../keyring/read-for-the-page.js';

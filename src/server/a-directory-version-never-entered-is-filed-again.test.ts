@@ -1,17 +1,17 @@
 /** A directory version filed and never entered is passed over by the next anchored header, so its change is applied nowhere;
  * the seat's own device files its entry again as a new version the next time it enters, anchored like any other. */
+import { type Hex } from 'vaults-core/core/crypto.js';
+import { type DirectoryFiling, type RetireChange } from 'vaults-core/midnight/seat-directory.js';
 import { anchoredOnTheWayIn } from 'vaults-web-shared/anchored-on-the-way-in.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
+import { type AnchorDoorsBare, throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
+import { anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { foundingRecordsOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { passedOverSaid } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex } from '../core/crypto.js';
-import { type DirectoryFiling, type RetireChange } from '../midnight/seat-directory.js';
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
-import { type AnchorDoorsBare, throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { anchorFunctions, anchorSentInATest } from '../testing/record-tree-double.js';
-import { foundingRecordsOver } from '../testing/writes-over-a-send.js';
 import {
   acmeChain,
   acmeDirectory,

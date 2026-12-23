@@ -2,13 +2,14 @@
  * A VAULT'S SECRET RUN ON THIS DEVICE: raised, approved, set and each seat's copy written, each once the chain shows
  * the step before; sealed to the seats the account holds now, under the keys they published, as the wallet reads them.
  */
-import { type Hex } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { openNonceSecrets } from '../../../src/midnight/company-nonce-secret.js';
-import type { SecretReader } from '../../../src/midnight/on-chain-seal.js';
-import { READER_REFUSAL, type SeatsAsTheWalletRead } from '../../../src/midnight/secret-readers.js';
-import { secretRunWindowFrom } from '../../../src/midnight/secret-run-window.js';
-import type { SealedPool } from '../../../src/midnight/vault-pool.js';
+import { type Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { openNonceSecrets } from 'vaults-core/midnight/company-nonce-secret.js';
+import type { SecretReader } from 'vaults-core/midnight/on-chain-seal.js';
+import { READER_REFUSAL, type SeatsAsTheWalletRead } from 'vaults-core/midnight/secret-readers.js';
+import { secretRunWindowFrom } from 'vaults-core/midnight/secret-run-window.js';
+import type { SealedPool } from 'vaults-core/midnight/vault-pool.js';
+
 import { startVaultNonceSecretAgainOnThisDevice } from './deposit-on-device.js';
 import { handedOver, refusedBeforeSending, saysNothingWasSent } from './hand-over.js';
 import { nonceSecretOpenerOf } from './own-copy-opened.js';

@@ -1,5 +1,5 @@
 /** A private deposit's coin is chosen on the signer's own device; the server is sent only sealed records it cannot open. */
-import { canonical, type Hex } from '../../../src/core/crypto.js';
+import { canonical, type Hex } from 'vaults-core/core/crypto.js';
 import {
   keepsEveryEpochOf,
   type NonceSecretReader,
@@ -8,10 +8,10 @@ import {
   refileNonceSecret,
   startNonceSecret,
   startNonceSecretAgain
-} from '../../../src/midnight/company-nonce-secret.js';
-import type { OwnCopyOpener } from '../../../src/midnight/on-chain-seal.js';
-import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import type { VaultCoin } from '../../../src/midnight/vault-coins.js';
+} from 'vaults-core/midnight/company-nonce-secret.js';
+import type { OwnCopyOpener } from 'vaults-core/midnight/on-chain-seal.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { VaultCoin } from 'vaults-core/midnight/vault-coins.js';
 import {
   attemptKey,
   DepositJournalInStore,
@@ -20,8 +20,8 @@ import {
   paymentStep,
   spentNotesKey,
   stepOfLine
-} from '../../../src/midnight/vault-journal.js';
-import type { Note } from '../../../src/midnight/vault-notes.js';
+} from 'vaults-core/midnight/vault-journal.js';
+import type { Note } from 'vaults-core/midnight/vault-notes.js';
 import {
   assertNoSignerWouldLoseAccess,
   type FiledPoolVersion,
@@ -34,7 +34,8 @@ import {
   type SealedPool,
   type SealedPoolStore,
   sealPool
-} from '../../../src/midnight/vault-pool.js';
+} from 'vaults-core/midnight/vault-pool.js';
+
 import { versionsAsFiledOf } from './http-sealed-pool-store.js';
 import { nonceSecretOpenerOf } from './own-copy-opened.js';
 

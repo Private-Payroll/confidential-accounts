@@ -3,15 +3,15 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import * as L from '@midnightntwrk/ledger-v9';
+import * as accountModule from 'vaults-contracts/account';
+import { Chain } from 'vaults-contracts/test/a-chain-of-one-transaction-a-block';
+import { keysOnDisk, provingKeysHere, walletKeysProblems } from 'vaults-contracts/test/keys-on-disk';
+import { accountDeployOf, privateStateFor } from 'vaults-contracts/test/simulator';
+import { EMPTY_HEAD } from 'vaults-core/midnight/record-manifest.js';
+import { answeredTo } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { answerVaultAsk, type WorkerDeps } from 'vaults-web-shared/vault-worker-entry.js';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import * as accountModule from '../../../../contracts/managed/contract/index.js';
-import { Chain } from '../../../../contracts/test/a-chain-of-one-transaction-a-block.js';
-import { keysOnDisk, provingKeysHere, walletKeysProblems } from '../../../../contracts/test/keys-on-disk.js';
-import { accountDeployOf, privateStateFor } from '../../../../contracts/test/simulator.js';
-import { answerVaultAsk, type WorkerDeps } from '../../../../packages/web-shared/src/vault-worker-entry.js';
-import { EMPTY_HEAD } from '../../../../src/midnight/record-manifest.js';
-import { answeredTo } from '../../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { ProverThread } from './a-proving-thread-for-the-wallets-tests.test-support.js';
 import { ACCOUNT_CIRCUITS_THE_WALLET_PROVES } from './account-circuits.js';
 import { ACCOUNT_KEYS_FOLDER, makePinnedKeyMaterialProvider } from './key-material.js';

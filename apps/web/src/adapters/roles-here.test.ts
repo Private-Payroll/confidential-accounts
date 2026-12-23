@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
+import { isSignerRole, mayInvite, READER_PURPOSES, RIGHTS_PRESET, ROLES } from 'vaults-core/core/roles.js';
 import type * as keyringModule from 'vaults-web-shared/keyring.js';
 import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { isSignerRole, mayInvite, READER_PURPOSES, RIGHTS_PRESET, ROLES } from '../../../../src/core/roles.js';
 import { privateAddressHere, publicAddressHere } from '../addresses-here.test-support.js';
 import type * as filingJudgeModule from './filing-judge.js';
 import { aViewOf } from './page-view.test-support.js';

@@ -1,5 +1,6 @@
 /** A run refused before it is built because its payment window closes later after its raise than the account allows. */
-import { CLOCK_AHEAD_SECONDS, RUN_WINDOW_CAP_SECONDS } from '../../../src/core/proposal-filing.js';
+import { CLOCK_AHEAD_SECONDS, RUN_WINDOW_CAP_SECONDS } from 'vaults-core/core/proposal-filing.js';
+
 import type { GovernedCallDeps } from './governed-call-builder.js';
 
 /** A run whose payment window closes past the account's cap from its raise; nothing was built or sent. */

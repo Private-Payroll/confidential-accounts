@@ -4,11 +4,11 @@
  * the reads of its proposals and vaults; none of them is a read itself.
  */
 import type { TokenAmount } from 'vaults-ui';
-import type { EmployeeClassification } from '../../../../src/core/invitation.js';
-import type { ProposalKind, ProposalStatus } from '../../../../src/core/types.js';
-import type { RosterEntryRefusal } from '../../../../src/core/roster-record.js';
+import type { EmployeeClassification } from 'vaults-core/core/invitation.js';
+import type { ProposalKind, ProposalStatus } from 'vaults-core/core/types.js';
+import type { RosterEntryRefusal } from 'vaults-core/core/roster-record.js';
 import type { RunForm, RunList } from 'vaults-web-shared/proposal-in-the-wallet.js';
-import type { VaultStanding } from 'vaults-web-shared/vault-standing.js';
+import type { VaultStanding } from 'vaults-core/core/vault-standing.js';
 import type { ClosedAs } from 'vaults-web-shared/run-rebuilt-here.js';
 import { ASKS_UNREAD, type AsksUnread, type ProposalAsks } from 'vaults-web-shared/proposal-asks-here.js';
 
@@ -263,7 +263,7 @@ export interface PersonRow {
   notPayable: string | null;
 }
 
-export { VAULT, type VaultStanding } from 'vaults-web-shared/vault-standing.js';
+export { VAULT, type VaultStanding } from 'vaults-core/core/vault-standing.js';
 
 /**
  * A vault, as the vault tiles and its own page show it. `adopted` is set only on a vault the company's account adopted,

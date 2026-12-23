@@ -1,20 +1,22 @@
 /** A company vault's payouts and merges, built and proved in the proving worker on the signer's own device. */
 
-import type { ImpureCircuits } from '../../../contracts/managed-vault/contract/index.js';
-import { type Hex, HEX64 } from '../../../src/core/crypto.js';
-import { type EventOnTheWire, indexForSpend } from '../../../src/midnight/note-index.js';
-import { payeeAddress, unshieldedPayeeAddress } from '../../../src/midnight/payee-address.js';
-import { STEP_LIMITS } from '../../../src/midnight/payment-plan.js';
+import type { ImpureCircuits } from 'vaults-contracts/vault';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
+import { type EventOnTheWire, indexForSpend } from 'vaults-core/midnight/note-index.js';
+import type { PayoutChain } from 'vaults-core/midnight/one-block-read.js';
+import { payeeAddress, unshieldedPayeeAddress } from 'vaults-core/midnight/payee-address.js';
+import { STEP_LIMITS } from 'vaults-core/midnight/payment-plan.js';
 import {
   pathFromWire,
   type PrivatePaymentOnTheWire,
   type PrivatePaymentOrderOnTheWire
-} from '../../../src/midnight/private-payment-wire.js';
-import { changeCoinOf } from '../../../src/midnight/vault-coins.js';
-import { type Note, type VaultNotes, withIndexRead, witnessesOver } from '../../../src/midnight/vault-notes.js';
-import { notePlaces } from '../../../src/midnight/vault-step-notes.js';
+} from 'vaults-core/midnight/private-payment-wire.js';
+import { changeCoinOf } from 'vaults-core/midnight/vault-coins.js';
+import { type Note, type VaultNotes, withIndexRead, witnessesOver } from 'vaults-core/midnight/vault-notes.js';
+import { notePlaces } from 'vaults-core/midnight/vault-step-notes.js';
+
 import { refusedBeforeSending } from './hand-over.js';
-import { atTheBlock, fromHex, type PayoutChain, throwawayKeys, type VaultBuilderDeps } from './vault-builder.js';
+import { atTheBlock, fromHex, throwawayKeys, type VaultBuilderDeps } from './vault-builder.js';
 import { DIGITS, noteFromWire, type NoteOnTheWire, servedFromWire } from './vault-notes-wire.js';
 
 /** The run a payment is made under, as the vault hands it to the account, its asset the token the vault sends; a round

@@ -1,8 +1,9 @@
 /** Every key of the company a device reaches from its directory's filings as served, before any is believed. */
-import type { CompanyKeys } from '../../../src/core/company-key.js';
-import { companyKeyOfPayKey, keyCheckOf, openedPrevious } from '../../../src/core/company-key.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import type { DirectoryFiling, PayKeyCopy } from '../../../src/midnight/seat-directory.js';
+import type { CompanyKeys } from 'vaults-core/core/company-key.js';
+import { companyKeyOfPayKey, keyCheckOf, openedPrevious } from 'vaults-core/core/company-key.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { DirectoryFiling, PayKeyCopy } from 'vaults-core/midnight/seat-directory.js';
+
 import { CompanyKeyBeingChanged, CompanyKeyNotHeld } from './company-key-here.js';
 
 /**

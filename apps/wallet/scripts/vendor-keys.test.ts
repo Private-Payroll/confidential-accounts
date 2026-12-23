@@ -508,14 +508,17 @@ describe('a circuit the compile no longer builds leaves nothing behind in the ke
   });
 });
 
-/** The vendoring script and the modules it loads, copied into a bare checkout: its own folder's, the contract table and the run-directly check. */
+/** The vendoring script and the modules it loads, copied into a bare checkout: its own folder's and the contract table. */
 const withTheScripts = (scripts: string): void => {
   for (const f of readdirSync(HERE).filter((n) => /^vendor-[a-z-]+\.mjs$/u.test(n)))
     copyFileSync(join(HERE, f), join(scripts, f));
-  const table = join(scripts, '..', '..', '..', 'scripts');
-  mkdirSync(table, { recursive: true });
-  for (const f of ['contract-sources.mjs', 'run-directly.mjs'])
-    copyFileSync(join(REPO_ROOT, 'scripts', f), join(table, f));
+  const root = join(scripts, '..', '..', '..');
+  const contracts = join(root, 'contracts');
+  mkdirSync(contracts, { recursive: true });
+  for (const f of ['contract-table.json', 'contract-sources.mjs', 'package.json'])
+    copyFileSync(join(REPO_ROOT, 'contracts', f), join(contracts, f));
+  mkdirSync(join(root, 'node_modules'), { recursive: true });
+  symlinkSync(contracts, join(root, 'node_modules', 'vaults-contracts'));
 };
 
 /** The wallet's map of the ledger's own keys, which the script reads as it loads, copied into a bare checkout. */

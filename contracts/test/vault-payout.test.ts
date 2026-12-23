@@ -1,10 +1,8 @@
 /** A vault pays one payee of an approved run by calling its account, which authorises that one payee: two contracts,
  * one call, in this process. Whether a failure in the vault reverts the account's record is a chain question, not here. */
 import { type ChargedState, sampleContractAddress } from '@midnight-ntwrk/compact-runtime';
-import { beforeEach, describe, expect, it } from 'vitest';
-
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import { recipientOf } from '../../src/midnight/payee-address.js';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { recipientOf } from 'vaults-core/midnight/payee-address.js';
 import {
   buildRetryRun,
   buildRun,
@@ -12,13 +10,15 @@ import {
   type PaymentFacts,
   type PayoutLeafInput,
   type PayoutTree
-} from '../../src/midnight/payout-tree.js';
-import type { RunIdentity } from '../../src/midnight/run-keys.js';
-import { changeCoinOf } from '../../src/midnight/vault-coins.js';
-import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
-import { TEST_TOKEN } from '../../src/testing/assets.js';
-import { payeeFor, payFor } from '../../src/testing/payees.js';
-import { vaultDetails } from '../../src/testing/vault-details.js';
+} from 'vaults-core/midnight/payout-tree.js';
+import type { RunIdentity } from 'vaults-core/midnight/run-keys.js';
+import { changeCoinOf } from 'vaults-core/midnight/vault-coins.js';
+import { noFurtherNote } from 'vaults-core/midnight/vault-step-notes.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payeeFor, payFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
 import { ledger as accountLedger, pureCircuits } from '../managed/contract/index.js';
 import {
   type Contract as Vault,

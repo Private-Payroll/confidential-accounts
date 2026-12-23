@@ -3,21 +3,21 @@
  * view of the company once this device can seal it and read the invitation behind its seat. It files nothing it cannot sign, and a refusal leaves
  * the entry owed and says why. Nothing filed here is believed until the directory is read again and replayed.
  */
-import { keyInForce, type KeysHeld } from '../../../src/core/company-key.js';
-import type { Hex } from '../../../src/core/crypto.js';
+import { keyInForce, type KeysHeld } from 'vaults-core/core/company-key.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import { keysByPurpose } from './keys-by-purpose.js';
-import type { SealedProposal } from '../../../src/core/types.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
 import {
   directoryEntryMade,
   type CommitteeKey,
   type DirectoryEntry,
   type DirectoryFiling
-} from '../../../src/midnight/seat-directory.js';
+} from 'vaults-core/midnight/seat-directory.js';
 import type { DirectoryEntryStatement } from 'midnight-identity/profile/records-key';
 import type { OwedDirectoryEntry } from './keyring-blob.js';
-import { openSeatProof, type SeatOpening } from '../../../src/core/seat-opening.js';
-import type { SignedSeatInvitation } from '../../../src/core/invitation.js';
-import { seatInvitationIn } from '../../../src/core/proposal-filing.js';
+import { openSeatProof, type SeatOpening } from 'vaults-core/core/seat-opening.js';
+import type { SignedSeatInvitation } from 'vaults-core/core/invitation.js';
+import { seatInvitationIn } from 'vaults-core/core/proposal-filing.js';
 import type { CompanyView } from './company-view.js';
 
 /**

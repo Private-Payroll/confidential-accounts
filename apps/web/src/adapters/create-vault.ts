@@ -1,6 +1,10 @@
 /** Creating a company's vault as one action in the person's wallet, which builds, proves, seals and signs all of it;
  * this page names the company, makes the service calls, and turns where the action ended into a state or reason. */
 import { readAccountAddress } from 'midnight-identity/profile/company-label';
+import { rosterEntryRefusal, type RosterWitnesses } from 'vaults-core/core/roster-record.js';
+import type { SealedAccount } from 'vaults-core/core/types.js';
+import { type OpenedVaultKeysOffer, rosterVaultKeys } from 'vaults-core/core/vault-keys.js';
+import { READER_REFUSAL, rosterRefusalOf } from 'vaults-core/midnight/secret-readers.js';
 import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import { actOnACompanyInTheWallet, canOpenCompanies, openKeysWithWallet } from 'vaults-web-shared/keyring.js';
 import { type BelievedAccount, provedSeatsOf } from 'vaults-web-shared/roster-here.js';
@@ -8,10 +12,6 @@ import { type VaultInfoGiven } from 'vaults-web-shared/vault-created-and-started
 import { readersIn } from 'vaults-web-shared/vault-page-doors.js';
 import { SAID, type SaidCode, START_STOP, type StartStopCode } from 'vaults-web-shared/vault-start-stops.js';
 
-import { rosterEntryRefusal, type RosterWitnesses } from '../../../../src/core/roster-record.js';
-import type { SealedAccount } from '../../../../src/core/types.js';
-import { type OpenedVaultKeysOffer, rosterVaultKeys } from '../../../../src/core/vault-keys.js';
-import { READER_REFUSAL, rosterRefusalOf } from '../../../../src/midnight/secret-readers.js';
 import { FAULT, Fault } from '../faults.js';
 import { companyKeysFor, directoryHereFor, namedIn, openedHere, type PageView, sealedIn } from './filing-judge.js';
 import { keyringFor, keysOnTheWayIn } from './keyring-person.js';

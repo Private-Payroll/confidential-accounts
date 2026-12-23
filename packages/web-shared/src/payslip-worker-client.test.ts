@@ -1,9 +1,9 @@
 import { ChargedState, ContractState } from '@midnight-ntwrk/compact-runtime';
 import { describe, expect, it } from 'vitest';
 
-import { anAccountLedger } from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { type PayslipAsk, readerOver } from './payslip-worker-client.js';
 import { answerPayslipAsk, type PayslipReaderDeps, startPayslipWorker } from './payslip-worker-entry.js';
+import { anAccountLedger } from './testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 
 /** The page and its payslip reader over a stand-in message channel: what crosses between the two threads and what
  * the page makes of each answer (the read itself is held against the compiled contract elsewhere). */

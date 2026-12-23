@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { describeDb, loadEnvFile, redact } from './connect.js';
+import { describeDb, envFileRefusal, loadEnvFile, redact } from './connect.js';
 
 const NEON =
   'postgres://neondb_owner:npg_A_REAL_LOOKING_SECRET@ep-cool-frost-a1b2c3.eu-central-1.aws.neon.tech/neondb?sslmode=require'; // not-a-secret: a made-up example, kept so the scanner is strict by default
@@ -62,6 +62,54 @@ describe('reading .env', () => {
 
   it('does nothing at all when there is no .env', () => {
     expect(() => loadEnvFile(join(tmpdir(), 'definitely-not-here', '.env'))).not.toThrow();
+  });
+});
+
+describe('a file that could be read as something else', () => {
+  const refused = (body: string): string => {
+    try {
+      loadEnvFile(write(body));
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+    throw new Error('the file was read');
+  };
+
+  it('refuses a name given twice, and sets nothing', () => {
+    // RED WHEN: two lines with one name are read, and the one that wins decides the database or the key.
+    set('T_TWICE', undefined);
+    expect(refused('T_TWICE=postgres://old\nT_OTHER=1\nexport T_TWICE = postgres://new\n')).toContain(
+      'T_TWICE is set more than once'
+    );
+    expect(process.env.T_TWICE).toBeUndefined();
+  });
+
+  it('refuses a # outside quotes', () => {
+    // RED WHEN: a password with a # in it is cut there, and what is left is used as the whole of it.
+    for (const line of ['T_KEY=Long-enough-2026#and-the-rest', 'T_KEY=value # a note'])
+      expect(refused(`${line}\n`), line).toMatch(/T_KEY holds a # outside quotes/u);
+  });
+
+  it('refuses a quote that is not closed on its line, or that closes before the value ends', () => {
+    // RED WHEN: an open quote takes in the settings on the lines after it, or text after a closing quote is dropped.
+    expect(refused('T_OPEN="abc\nT_NEXT=1\nT_LAST=2"\n')).toMatch(/T_OPEN opens with a quote and does not close it/u);
+    expect(refused('T_PAST="abc"def\n')).toMatch(/T_PAST goes on after its closing quote/u);
+    expect(refused('T_LINES="a\\nb"\n')).toMatch(/T_LINES holds .n inside double quotes/u);
+  });
+
+  it('names every setting and no value', () => {
+    // RED WHEN: a refusal prints what a line holds, which can be a password, or stops at the first.
+    const said = refused('T_A=secretA#1\nT_B="secretB\nT_A=secretC\n');
+    expect(said).toContain('T_A');
+    expect(said).toContain('T_B');
+    expect(said).not.toMatch(/secret[ABC]/u);
+  });
+
+  it('reads what is written plainly: a comment, a quoted #, and a note after a closed quote', () => {
+    // RED WHEN: an ordinary file is refused, so the service stops on one it read before.
+    expect(
+      envFileRefusal('# T=a#b\n\nA=1\nB="a#b"\nC=\'x\' # note\nexport D=postgres://u:p%23@h/d\nE=\n', '.env')
+    ).toBeNull();
   });
 });
 

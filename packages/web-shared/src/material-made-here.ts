@@ -1,11 +1,11 @@
 /** What a signer's device builds a raise, a retry or a seat change from, made here from the company records it opened. */
-import type { AssetRegistry, LedgerForm } from '../../../src/core/assets.js';
-import { assetIdBytes, symbolOf } from '../../../src/core/assets.js';
-import { keyOf, type KeysHeld } from '../../../src/core/company-key.js';
-import { HEX64, parseCanonical, type Sealed, unseal } from '../../../src/core/crypto.js';
-import { paymentChecked, paymentsOnTheWire } from '../../../src/core/device-raise.js';
-import type { StateChange } from '../../../src/core/ledger.js';
-import { isLiveRound } from '../../../src/core/retry-cover.js';
+import type { AssetRegistry, LedgerForm } from 'vaults-core/core/assets.js';
+import { assetIdBytes, symbolOf } from 'vaults-core/core/assets.js';
+import { keyOf, type KeysHeld } from 'vaults-core/core/company-key.js';
+import { HEX64, parseCanonical, type Sealed, unseal } from 'vaults-core/core/crypto.js';
+import { paymentChecked, paymentsOnTheWire } from 'vaults-core/core/device-raise.js';
+import type { StateChange } from 'vaults-core/core/ledger.js';
+import { isLiveRound } from 'vaults-core/core/retry-cover.js';
 import {
   assetOfLeg,
   legChoiceOf,
@@ -16,10 +16,11 @@ import {
   legOfRound,
   legsOfRun,
   raisedLegOf
-} from '../../../src/core/run-legs.js';
-import { openRecord } from '../../../src/core/sealed-records.js';
-import type { PayrollRun, RunLeg, SealedProposal } from '../../../src/core/types.js';
-import type { PaymentFacts } from '../../../src/midnight/payout-tree.js';
+} from 'vaults-core/core/run-legs.js';
+import { openRecord } from 'vaults-core/core/sealed-records.js';
+import type { PayrollRun, RunLeg, SealedProposal } from 'vaults-core/core/types.js';
+import type { PaymentFacts } from 'vaults-core/midnight/payout-tree.js';
+
 import type { GovernedCallOrder, OpenedRound } from './governed-call-builder.js';
 import { payableFactsHere } from './payees-here.js';
 import { payrollRoundsHere, type RoundIdentity } from './payroll-rounds-here.js';

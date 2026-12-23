@@ -4,7 +4,7 @@
  * against, so an entry the read saw is never taken for one made after it.
  */
 import { describe, expect, it } from 'vitest';
-import type { ManifestEntry } from '../../../src/midnight/record-manifest.js';
+import type { ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
 import { newestWaitingOf } from './records-held-here.js';
 
 const entry = (kind: string, id: string, version: number) =>

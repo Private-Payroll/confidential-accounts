@@ -4,27 +4,27 @@
  */
 import { identityFromSecret } from 'midnight-identity';
 import { signDirectoryEntry, signRecordsKey } from 'midnight-identity/profile/records-key';
+import { openAccount, sealAccount } from 'vaults-core/core/account.js';
+import { servedAccountOf } from 'vaults-core/core/company-records-served.js';
+import { type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { sealRoster, signedFoundingRoster } from 'vaults-core/core/roster-record.js';
+import type { VaultKeysOffer } from 'vaults-core/core/vault-keys.js';
+import { openVaultKeysOffer, rosterVaultKeys, signVaultKeys, vaultKeyIndexOf } from 'vaults-core/core/vault-keys.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { type SealedCompanyRecord, signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { type ChainHolders, directoryEntryMade } from 'vaults-core/midnight/seat-directory.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { bodyField, bodyList, bodyString } from 'vaults-core/testing/answer-body.js';
 import { foldOffersHere, offerVaultKeysHere } from 'vaults-web-shared/roster-filed-here.js';
 import { type RosterDoors } from 'vaults-web-shared/roster-here.js';
+import { readRoutesOver } from 'vaults-web-shared/testing/service-routes-in-memory.js';
+import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { vaultKeysOfferOpened } from 'vaults-web-shared/vault-keys-offer-opened.js';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { openAccount, sealAccount } from '../core/account.js';
-import { servedAccountOf } from '../core/company-records-served.js';
-import { type Hex, toHex } from '../core/crypto.js';
-import { sealRoster, signedFoundingRoster } from '../core/roster-record.js';
-import type { VaultKeysOffer } from '../core/vault-keys.js';
-import { openVaultKeysOffer, rosterVaultKeys, signVaultKeys, vaultKeyIndexOf } from '../core/vault-keys.js';
 import { PostgresCompanyRecords } from '../db/vault-records.js';
-import { companyRecordEntry } from '../midnight/record-manifest.js';
-import { type SealedCompanyRecord, signCompanyFiling, toCompanyWire } from '../midnight/sealed-record-wire.js';
-import { type ChainHolders, directoryEntryMade } from '../midnight/seat-directory.js';
 import { aGate } from '../testing/a-gate.js';
 import { aServiceMethodOf } from '../testing/a-service-method.js';
-import { acmeAccountOf } from '../testing/acme-account-of-signers.js';
-import { bodyField, bodyList, bodyString } from '../testing/answer-body.js';
-import { readRoutesOver } from '../testing/service-routes-in-memory.js';
-import { viewOver } from '../testing/writes-over-a-send.js';
 import {
   acmeReads,
   aCompanyOfTwoSeats,

@@ -1,10 +1,11 @@
 /** The anchor's doors for a seat action's upkeep, through the step's view of the company or this wallet's own reads. */
-import { anchoredOnTheWayIn } from '../../../../packages/web-shared/src/anchored-on-the-way-in.js';
-import { anchorServiceThrough } from '../../../../packages/web-shared/src/anchored-through-the-view.js';
-import { signerMaterialOf } from '../../../../packages/web-shared/src/private-state.js';
-import { type AnchorDoors, anchorTheRecordsHere } from '../../../../packages/web-shared/src/records-anchored-here.js';
-import { treeKeptHere } from '../../../../packages/web-shared/src/tree-kept-in-the-browser.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { anchoredOnTheWayIn } from 'vaults-web-shared/anchored-on-the-way-in.js';
+import { anchorServiceThrough } from 'vaults-web-shared/anchored-through-the-view.js';
+import { signerMaterialOf } from 'vaults-web-shared/private-state.js';
+import { type AnchorDoors, anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
+import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
+
 import { type CompanyReach } from './company-reach.js';
 import { type Handed } from './hand-over-in-the-wallet.js';
 import { leavingForTheAnchor } from './leaving-read-in-the-wallet.js';

@@ -1,8 +1,10 @@
 /** A vault's retire, built and proved on the signer's own device: the vault marks itself retired and asks the account
  * to retire it under the proposal its signers approved and that proposal's salt. */
-import { toBase64 } from './base64-bytes.js';
-import { payoutChainFromWire } from './one-block-read.js';
-import { fromHex, HEX64, type PayoutChain, type VaultBuilderDeps, vaultCallWithTheAccount } from './vault-builder.js';
+import { toBase64 } from 'vaults-core/core/base64-bytes.js';
+import type { PayoutChain } from 'vaults-core/midnight/one-block-read.js';
+import { payoutChainFromWire } from 'vaults-core/midnight/one-block-read.js';
+
+import { fromHex, HEX64, type VaultBuilderDeps, vaultCallWithTheAccount } from './vault-builder.js';
 import type { PayoutChainOnTheWire } from './vault-worker-client.js';
 
 /** The page's ask for a vault's retire: the approved proposal, its salt, and both contracts at one block, as base64. */

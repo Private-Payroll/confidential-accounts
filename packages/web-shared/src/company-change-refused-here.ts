@@ -1,5 +1,5 @@
 /** The refusals a change to the company meets on this device before each send. */
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import {
   type BandInForce,
   type GovernanceChange as VaultCheckChange,
@@ -10,7 +10,8 @@ import {
   type SeatThresholdChange,
   seatThresholdRefusal,
   thresholdCounted
-} from '../../../src/core/vault-approvers.js';
+} from 'vaults-core/core/vault-approvers.js';
+
 import type {
   ChangeCheck,
   GovernanceDoors,

@@ -2,6 +2,14 @@
  * A signer's page reads a seat taken by address as waited for, and as no believed signer, only as the chain shows it.
  * A seat the chain holds that nobody waits for, or waits for on a forged invitation, is still refused.
  */
+import { type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { sealRoster } from 'vaults-core/core/roster-record.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { vaultKeyIndexOf } from 'vaults-core/core/vault-keys.js';
+import { payKeyCircuitsHere } from 'vaults-core/midnight/pay-key-commitment.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { companyJudges } from 'vaults-web-shared/company-judges.js';
 import { admitSignerHere } from 'vaults-web-shared/roster-filed-here.js';
 import { rosterHere, RosterNotBelieved } from 'vaults-web-shared/roster-here.js';
@@ -13,18 +21,10 @@ import {
   SeatingRefusedOnTheChain,
   TWO_SEATINGS
 } from 'vaults-web-shared/seat-not-read-on-the-chain.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { type Hex, toHex } from '../core/crypto.js';
-import { sealRoster } from '../core/roster-record.js';
-import type { SealedProposal } from '../core/types.js';
-import { vaultKeyIndexOf } from '../core/vault-keys.js';
-import { payKeyCircuitsHere } from '../midnight/pay-key-commitment.js';
-import { companyRecordEntry } from '../midnight/record-manifest.js';
-import { signCompanyFiling, toCompanyWire } from '../midnight/sealed-record-wire.js';
-import { aWorkerAnswering } from '../testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { accountAddressFrom } from '../testing/branded-ids.js';
 import { acmeReads, seatsTakenByInvitation } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

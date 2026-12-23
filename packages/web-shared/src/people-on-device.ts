@@ -39,24 +39,24 @@
  * that names a signer other than its filer is not believed. The service checks
  * who filed it and what the route is for, and opens nothing.
  */
-import { sealingWith } from '../../../src/core/company-key.js';
-import { randomBytes, signingPublicKeyOf, toHex, type Hex } from '../../../src/core/crypto.js';
-import { AnswerToAnOldInvitation, answerOpenedWith } from '../../../src/core/answer-opened.js';
+import { sealingWith } from 'vaults-core/core/company-key.js';
+import { randomBytes, signingPublicKeyOf, toHex, type Hex } from 'vaults-core/core/crypto.js';
+import { AnswerToAnOldInvitation, answerOpenedWith } from 'vaults-core/core/answer-opened.js';
 import {
   personChanged,
   sealPerson,
   stopDateRefusal,
   type MadeBy,
   type PersonChange
-} from '../../../src/core/person-record.js';
-import { isCalendarDate, utcMomentOf } from '../../../src/core/invitation.js';
-import { earliestStopOf } from '../../../src/core/payable-days.js';
-import { assets as defaultAssets, whyTheMoneyCannotReach, type AssetRegistry } from '../../../src/core/assets.js';
-import type { Invite, RosterEmployee } from '../../../src/core/types.js';
-import type { Payee } from '../../../src/midnight/payee-address.js';
-import type { NetworkName } from '../../../src/midnight/network.js';
-import { toCompanyWire } from '../../../src/midnight/sealed-record-wire.js';
-import { companyRecordEntry, signedWithItsEntry } from '../../../src/midnight/record-manifest.js';
+} from 'vaults-core/core/person-record.js';
+import { isCalendarDate, utcMomentOf } from 'vaults-core/core/invitation.js';
+import { earliestStopOf } from 'vaults-core/core/payable-days.js';
+import { assets as defaultAssets, whyTheMoneyCannotReach, type AssetRegistry } from 'vaults-core/core/assets.js';
+import type { Invite, RosterEmployee } from 'vaults-core/core/types.js';
+import type { Payee } from 'vaults-core/midnight/payee-address.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
+import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
 import type { RecordsEntered } from './record-entered-here.js';
 import { joinCodeSignedBy, type JoinCode, type PayeeParts } from 'midnight-identity/profile/join-code';
 import { payeeCodeFingerprint, tidyFingerprint } from 'midnight-identity/profile/fingerprint';

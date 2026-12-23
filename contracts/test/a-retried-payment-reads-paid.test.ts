@@ -1,11 +1,11 @@
 /** A person the first round missed and a retry paid reads "paid" on their own payslips page: the receipt sealed at the leg's
  * raise answers for every attempt at that leg, held here against the compiled account contract. */
 import { ContractState } from '@midnight-ntwrk/compact-runtime';
+import { toHex } from 'vaults-core/core/crypto.js';
 import { answerPayslipAsk, type PayslipReaderDeps } from 'vaults-web-shared/payslip-worker-entry.js';
+import { anAccountLedger } from 'vaults-web-shared/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { toHex } from '../../src/core/crypto.js';
-import { anAccountLedger } from '../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { ledger as readLedger } from '../managed/contract/index.js';
 
 afterEach(() => {

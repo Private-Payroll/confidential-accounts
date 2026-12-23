@@ -9,8 +9,8 @@ import {
   readCompanyLabel
 } from 'midnight-identity/profile/company-label';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
+import type { Hex } from 'vaults-core/core/crypto.js';
 
-import type { Hex } from '../../../src/core/crypto.js';
 import { anchorHeadsKept } from './builder-answers-kept.js';
 import { companyViewFor, type HeldReader } from './company-view.js';
 import { once } from './company-view-doors.js';

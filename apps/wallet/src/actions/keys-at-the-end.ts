@@ -6,9 +6,9 @@ import {
   readReleasedReadKeys
 } from 'midnight-identity/profile/read-keys-release';
 import type { ActRequest } from 'midnight-identity/profile/request';
+import { isPurpose } from 'vaults-core/core/sealed-records.js';
+import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
 
-import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { isPurpose } from '../../../../src/core/sealed-records.js';
 import type { HeldHere } from '../keyring/held-keyring.js';
 import { readFor } from '../keyring/read-for-the-page.js';
 

@@ -15,7 +15,7 @@ import {
 import { countOf } from 'vaults-web-shared/proposal-in-the-wallet.js';
 import { ServiceRefused } from 'vaults-web-shared/service-transport.js';
 import { whyNotInstallable } from 'midnight-identity/profile/request';
-import { sameCommittee, sameCommitteeKey } from '../../../../src/midnight/vault-committee.js';
+import { sameCommittee, sameCommitteeKey } from 'vaults-core/midnight/vault-committee.js';
 import { superAdminSigned } from 'vaults-web-shared/super-admin-ask.js';
 import {
   keepApproval,

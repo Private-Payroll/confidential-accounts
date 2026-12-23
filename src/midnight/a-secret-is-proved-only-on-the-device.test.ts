@@ -5,14 +5,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { LedgerTransaction, type ProofProvider, type UnprovenTx } from '@midnightntwrk/midnight-js-types';
+import { ACCOUNT_CIRCUIT_TABLE } from 'vaults-core/midnight/deferral.js';
+import { contractProviders } from 'vaults-core/midnight/providers.js';
+import {
+  type EntryPointsAt,
+  remoteProverOfNoSecret,
+  SecretProvedOnlyOnTheDevice
+} from 'vaults-core/midnight/remote-prover.js';
+import { VAULT_CIRCUIT_TABLE } from 'vaults-core/midnight/vault-contract.js';
+import { type Call, callsIn } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-
-import { type Call, callsIn } from '../wiring/a-transaction-the-ledger-built.test-support.js';
-import { ACCOUNT_CIRCUIT_TABLE } from './deferral.js';
-import { contractProviders } from './providers.js';
-import { type EntryPointsAt, remoteProverOfNoSecret, SecretProvedOnlyOnTheDevice } from './remote-prover.js';
-import { VAULT_CIRCUIT_TABLE } from './vault-contract.js';
 
 const Zkir = z.object({
   inputs: z.array(z.object({ name: z.string() })),

@@ -1,21 +1,21 @@
 /* Where each of a company's proposals stands, read in the page's worker from its account's own history, never from the
  * company's service; a run charged to its period, which no circuit here reaches, by the reader over a view of the test's. */
 import * as runtime from '@midnight-ntwrk/compact-runtime';
-import { roundsOnChainIn } from 'vaults-web-shared/account-rounds-read.js';
+import { roundsOnChainIn } from 'vaults-core/midnight/account-rounds-read.js';
+import type { ContractHistory, ContractHistoryEntry } from 'vaults-core/midnight/contract-history.js';
+import { payoutLeafOf, sumTreeOfLeaves } from 'vaults-core/midnight/payout-tree.js';
+import { vouchedFreshOf } from 'vaults-core/midnight/record-tree.js';
+import { NO_LEG } from 'vaults-core/midnight/spending-policy-record.js';
+import { adoptionRoundOf } from 'vaults-core/midnight/vault-start.js';
+import { aProposalRecord } from 'vaults-core/testing/a-proposal-record.js';
 import type { GovernedCallDeps } from 'vaults-web-shared/governed-call-builder.js';
 import { vouchedRunIdentityOf, vouchingRunsIn } from 'vaults-web-shared/governed-call-builder.js';
 import { standingOnChainHere } from 'vaults-web-shared/run-rebuilt-here.js';
+import { answeredTo, workerDepsWith } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { anAccountLedger } from 'vaults-web-shared/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { answerVaultAsk } from 'vaults-web-shared/vault-worker-entry.js';
 import { describe, expect, it } from 'vitest';
 
-import type { ContractHistory, ContractHistoryEntry } from '../../src/midnight/contract-history.js';
-import { payoutLeafOf, sumTreeOfLeaves } from '../../src/midnight/payout-tree.js';
-import { vouchedFreshOf } from '../../src/midnight/record-tree.js';
-import { NO_LEG } from '../../src/midnight/spending-policy-record.js';
-import { adoptionRoundOf } from '../../src/midnight/vault-start.js';
-import { aProposalRecord } from '../../src/testing/a-proposal-record.js';
-import { answeredTo, workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
-import { anAccountLedger } from '../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { ProposalKind, pureCircuits } from '../managed/contract/index.js';
 import { ledgerReading, readUnproven } from './a-ledger-reading-unproven-transactions.js';
 import {

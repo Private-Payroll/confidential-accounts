@@ -1,8 +1,8 @@
 /** The committee signatures a company collects, and the super admin changes it keeps. */
+import type { CollectedCommitteeSignatures, KeptSuperAdminChange } from 'vaults-core/core/committee-kept.js';
+import { canonical } from 'vaults-core/core/crypto.js';
 import { z } from 'zod';
 
-import type { CollectedCommitteeSignatures, KeptSuperAdminChange } from '../../core/committee-kept.js';
-import { canonical } from '../../core/crypto.js';
 import type { CompanyScope, CompanyWrite } from '../company-store.js';
 import { bodyOf, readAll, readVersioned, VersionMoved, writeVersioned } from './versioned.js';
 

@@ -1,12 +1,12 @@
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { invitedSeatRightsOf, scopeOfRole } from 'vaults-core/core/seat-rights.js';
+import { approversOf, EVERY_RIGHT, type SeatRights, vaultsLeftShort } from 'vaults-core/core/vault-approvers.js';
+import type { OpenedAccount } from 'vaults-web-shared/company-judges.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
-import type { OpenedAccount } from '../../../../packages/web-shared/src/company-judges.js';
-import { standIn } from '../../../../packages/web-shared/src/vault-operation.test-support.js';
-import type { DirectoryHere } from '../../../../packages/web-shared/src/vault-page-doors.js';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { invitedSeatRightsOf, scopeOfRole } from '../../../../src/core/seat-rights.js';
-import { approversOf, EVERY_RIGHT, type SeatRights, vaultsLeftShort } from '../../../../src/core/vault-approvers.js';
 import { approversHere, seatsWithNoRightsRead } from './approvers-here.js';
 import type { CompanyReach } from './company-reach.js';
 

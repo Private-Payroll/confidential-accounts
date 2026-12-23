@@ -1,11 +1,15 @@
 /** A change of who holds a vault's contracts is kept, handed back and sent only on a device's request, over the routes with the chain stood in. */
 import { ContractMaintenanceAuthority, MaintenanceUpdate, ReplaceAuthority } from '@midnightntwrk/ledger-v9';
+import { ANOTHER_REQUEST_HOLDS_IT } from 'vaults-core/core/another-request-holds-it.js';
+import { NothingWasSent } from 'vaults-core/core/jobs.js';
+import {
+  SUPER_ADMIN_HEADER,
+  superAdminHeaderFor,
+  superAdminRequestBytes
+} from 'vaults-core/midnight/super-admin-request.js';
+import { updateIn } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
 import { describe, expect, it } from 'vitest';
 
-import { ANOTHER_REQUEST_HOLDS_IT } from '../core/another-request-holds-it.js';
-import { NothingWasSent } from '../core/jobs.js';
-import { SUPER_ADMIN_HEADER, superAdminHeaderFor, superAdminRequestBytes } from '../midnight/super-admin-request.js';
-import { updateIn } from '../wiring/a-transaction-the-ledger-built.test-support.js';
 import { NONE_COUNTS } from './committee-signatures-kept.js';
 import { hex, key, LABEL, theVaultRoutes, VAULT } from './company-vaults.test-support.js';
 

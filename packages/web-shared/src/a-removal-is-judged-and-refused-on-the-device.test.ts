@@ -2,9 +2,9 @@
 
 import { readFileSync } from 'node:fs';
 
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { messageOf } from '../../../src/core/what-was-thrown.js';
 import {
   aCompany,
   ADA,

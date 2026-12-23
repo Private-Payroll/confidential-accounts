@@ -73,7 +73,7 @@ describe('what this path can seat', () => {
 
   it('refuses more than one rather than seating the first and dropping the rest', () => {
     /* RED WHEN the `> 1` branch is removed or made a warning: the record would say three signers and the chain one. */
-    expect(refuseUnseatableCompany(3, 2)).toMatch(/can seat one signer and was given 3/);
+    expect(refuseUnseatableCompany(3, 2)).toMatch(/seats one signer and was given 3/);
   });
 
   it('refuses none, because a company with no seat can never gain one', () => {

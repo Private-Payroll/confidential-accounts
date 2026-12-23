@@ -13,12 +13,11 @@ import {
   type PrivateStateProvider,
   type VerifierKey
 } from '@midnightntwrk/midnight-js-types';
+import { Contract as Vault } from 'vaults-contracts/vault';
+import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
+import { providersAnswering } from 'vaults-core/testing/account-providers-a-test-hands.js';
+import { served } from 'vaults-core/testing/served-state.js';
 import { beforeAll, vi } from 'vitest';
-
-import { Contract as Vault } from '../../contracts/managed-vault/contract/index.js';
-import { providersAnswering } from '../testing/account-providers-a-test-hands.js';
-import { served } from '../testing/served-state.js';
-import { VAULT_CIRCUITS } from './vault-contract.js';
 
 /** The vault contract as its generated code declares it, over no private state of its own. */
 type VaultContract = Vault<object>;

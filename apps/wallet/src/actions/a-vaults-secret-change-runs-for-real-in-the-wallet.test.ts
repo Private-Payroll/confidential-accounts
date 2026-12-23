@@ -12,23 +12,23 @@ vi.hoisted(() => {
 });
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
+import { type Hex, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
+import { newNonceSecret, openNonceSecrets, startNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { sealSecretCopy, type SecretReader } from 'vaults-core/midnight/on-chain-seal.js';
+import { directoryEntry } from 'vaults-core/midnight/record-manifest.js';
+import type { DirectoryVersionHeld } from 'vaults-core/midnight/records-held.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { DirectoryFiling, RotateChange } from 'vaults-core/midnight/seat-directory.js';
+import { MemorySealedPoolStore, type SealedPool } from 'vaults-core/midnight/vault-pool.js';
+import { type ASeat, aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import type { AccountRead, CommitteeReads } from 'vaults-web-shared/committee-reads.js';
+import type { OpenedAccount } from 'vaults-web-shared/company-judges.js';
+import type { RunKept, SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 
-import type { AccountRead, CommitteeReads } from '../../../../packages/web-shared/src/committee-reads.js';
-import type { OpenedAccount } from '../../../../packages/web-shared/src/company-judges.js';
-import type { RunKept, SecretKeptHere } from '../../../../packages/web-shared/src/vault-doors.js';
-import { standIn } from '../../../../packages/web-shared/src/vault-operation.test-support.js';
-import type { DirectoryHere } from '../../../../packages/web-shared/src/vault-page-doors.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { type Hex, signingPublicKeyOf, toHex } from '../../../../src/core/crypto.js';
-import { newNonceSecret, openNonceSecrets, startNonceSecret } from '../../../../src/midnight/company-nonce-secret.js';
-import { sealSecretCopy, type SecretReader } from '../../../../src/midnight/on-chain-seal.js';
-import { directoryEntry } from '../../../../src/midnight/record-manifest.js';
-import type { DirectoryVersionHeld } from '../../../../src/midnight/records-held.js';
-import type { WireRecord } from '../../../../src/midnight/sealed-record-wire.js';
-import type { DirectoryFiling, RotateChange } from '../../../../src/midnight/seat-directory.js';
-import { MemorySealedPoolStore, type SealedPool } from '../../../../src/midnight/vault-pool.js';
-import { type ASeat, aSeat, readerOf } from '../../../../src/testing/a-seat-that-opens-its-own-copy.js';
-import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
 import type { CompanyChain, CompanyReach } from './company-reach.js';
 import type { StepContext } from './definition.js';
 import type { AfterRemovalCarried } from './remove-signer.js';
@@ -99,7 +99,7 @@ const seal = (vault: string, secret: string, reader: string) =>
     sealingKey: [ADA, BO, CAROL].find((x) => x.seat === reader)!.sealingKey
   }).map((p) => toHex(p));
 
-vi.mock('../../../../packages/web-shared/src/vault-read-here.js', async (orig) => ({
+vi.mock('vaults-web-shared/vault-read-here.js', async (orig) => ({
   ...(await orig<object>()),
   theVaultReadForItsStart: async (
     doors: {
@@ -118,14 +118,14 @@ vi.mock('../../../../packages/web-shared/src/vault-read-here.js', async (orig) =
     return { view: { onChain: true, state: 'S', nonceCommitment: chain.commitment }, refusal: null };
   }
 }));
-vi.mock('../../../../packages/web-shared/src/removals-on-the-chain.js', () => ({
+vi.mock('vaults-web-shared/removals-on-the-chain.js', () => ({
   removalsOnTheChainHere: async () => chain.removals
 }));
-vi.mock('../../../../packages/web-shared/src/vault-secret-run-record.js', async (orig) => ({
+vi.mock('vaults-web-shared/vault-secret-run-record.js', async (orig) => ({
   ...(await orig<object>()),
   heldSecretsOf: async () => []
 }));
-vi.mock('../../../../packages/web-shared/src/vault-start-steps.js', async (orig) => ({
+vi.mock('vaults-web-shared/vault-start-steps.js', async (orig) => ({
   ...(await orig<object>()),
   standingNow: async (_d: unknown, _v: unknown, run: { secret: string }) => ({
     run: { commitment: commitmentOf(run.secret) },
@@ -137,7 +137,7 @@ vi.mock('../../../../packages/web-shared/src/vault-start-steps.js', async (orig)
     }
   })
 }));
-vi.mock('../../../../packages/web-shared/src/vault-secret-run.js', async (orig) => ({
+vi.mock('vaults-web-shared/vault-secret-run.js', async (orig) => ({
   ...(await orig<object>()),
   readersNow: async () => chain.stayers,
   raiseASecretRunHere: async (

@@ -18,14 +18,14 @@ import {
 } from 'midnight-identity/profile/address-claim';
 import { signUnshieldedClaim } from 'midnight-identity/profile/address-claim-signed';
 import type { JoinCodeRequest } from 'midnight-identity/profile/request';
-import { acceptanceProofOf, invitationIdOf, offerExpiredRefusal, openOffer } from '../../../../src/core/invitation.js';
-import { sealToInbox } from '../../../../src/core/sealed-records.js';
-import type { Hex, Sealed } from '../../../../src/core/crypto.js';
+import { acceptanceProofOf, invitationIdOf, offerExpiredRefusal, openOffer } from 'vaults-core/core/invitation.js';
+import { sealToInbox } from 'vaults-core/core/sealed-records.js';
+import type { Hex, Sealed } from 'vaults-core/core/crypto.js';
 import { addressFor } from 'midnight-identity';
 import { addressOfVerifyingKey } from 'midnight-identity/profile/disclosure';
 import { WALLET_ACCOUNTS } from '../accounts/subwallets.js';
 import { payslipKeyOfThisWallet } from '../screens/join-code-payslip-key.js';
-import { withPaidBy } from '../../../../packages/web-shared/src/keyring-blob.js';
+import { withPaidBy } from 'vaults-web-shared/keyring-blob.js';
 import { StepRefused, type ActionDefinition, type ShownLine, type StepContext, type Words } from './definition.js';
 
 const why = (key: string, values?: Readonly<Record<string, string | number>>): Words => ({

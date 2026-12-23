@@ -5,11 +5,9 @@ import { fileURLToPath } from 'node:url';
 
 import { classifySubmissionFailure, SubmissionFailure } from '@midnightntwrk/wallet-sdk/capabilities/submission';
 import type { LifecycleEntry } from '@midnightntwrk/wallet-sdk/facade';
-import { describe, expect, it } from 'vitest';
-
-import { saysNothingWasSent } from '../core/jobs.js';
-import { messageOf } from '../core/what-was-thrown.js';
-import { FeeRefused } from './fee-ceiling.js';
+import { saysNothingWasSent } from 'vaults-core/core/jobs.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { FeeRefused } from 'vaults-core/midnight/fee-ceiling.js';
 import {
   dustCannotDate,
   dustSyncFailed,
@@ -17,7 +15,7 @@ import {
   noKeyMaterial,
   refusedAtTheDoor,
   sponsorWalletStandIn
-} from './fee-payer-stand-ins.test-support.js';
+} from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
 import {
   AlreadyHandedIn,
   CUSTOMER_BALANCES,
@@ -33,8 +31,9 @@ import {
   VIEW_TIMING,
   type ViewTiming,
   WalletFeeSponsor
-} from './sponsor.js';
-import { type Booking, CUSTOMER_TOKEN_KINDS, SPONSOR_TOKEN_KINDS } from './wallet.js';
+} from 'vaults-core/midnight/sponsor.js';
+import { type Booking, CUSTOMER_TOKEN_KINDS, SPONSOR_TOKEN_KINDS } from 'vaults-core/midnight/wallet.js';
+import { describe, expect, it } from 'vitest';
 
 /** A ceiling well above what the stand-in spends, so the cases that are not about it pass. */
 const CEILING = { perTransaction: 1_000n };

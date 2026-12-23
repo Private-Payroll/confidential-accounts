@@ -1,20 +1,20 @@
 /** What every company vault route reads and the one way it sends, made once per router and handed to each group of routes. */
 import express from 'express';
 import { whyNotInstallable } from 'midnight-identity/profile/request';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
+import { saysNothingWasSent } from 'vaults-core/core/jobs.js';
+import type { VaultTxArrival } from 'vaults-core/core/ledger.js';
+import type { CompanyVault, SealedAccount } from 'vaults-core/core/types.js';
+import { VAULT } from 'vaults-core/core/vault-standing.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { SubmittedTransaction } from 'vaults-core/midnight/account-deploy.js';
+import { type AuthorityRead, readContractAuthority } from 'vaults-core/midnight/ledger.js';
+import { feeAnswerCodeOf } from 'vaults-core/midnight/sponsor.js';
+import { accountCircuitsIn, circuitsRefusal } from 'vaults-core/midnight/vault-circuits.js';
+import type { Committee } from 'vaults-core/midnight/vault-committee.js';
 import { z } from 'zod';
 
-import { VAULT } from '../../packages/web-shared/src/vault-standing.js';
-import { type Hex, HEX64 } from '../core/crypto.js';
-import { saysNothingWasSent } from '../core/jobs.js';
-import type { VaultTxArrival } from '../core/ledger.js';
-import type { CompanyVault, SealedAccount } from '../core/types.js';
-import { messageOf } from '../core/what-was-thrown.js';
 import type { CompanyWritesAt } from '../db/company-at.js';
-import type { SubmittedTransaction } from '../midnight/account-deploy.js';
-import { type AuthorityRead, readContractAuthority } from '../midnight/ledger.js';
-import { feeAnswerCodeOf } from '../midnight/sponsor.js';
-import { accountCircuitsIn, circuitsRefusal } from '../midnight/vault-circuits.js';
-import type { Committee } from '../midnight/vault-committee.js';
 import { type ContractAnswer, type FundingFacts, refusalToPutMoneyIn } from '../wiring/vault-funding-gate.js';
 import type { CompanyVaultDeps } from './company-vaults.js';
 import { companyScopeOf } from './request-scope.js';
@@ -23,8 +23,6 @@ export const fold = (h: string): string => h.trim().toLowerCase().replace(/^0x/u
 
 /** A proven transaction on this wire: base64, and never more than the product's proven limit. */
 export const VAULT_TX_LIMIT = 1_000_000;
-
-export const toBase64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64');
 
 /**
  * One word for where a vault stands, from what the chain said and why money may not go in: `held-by-committee` is a

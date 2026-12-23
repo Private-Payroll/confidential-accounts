@@ -1,12 +1,13 @@
 /** The chain set refuses a write above the ledger underneath, so nothing is staged on the way: a raise stages a salt
  * before it is built, and a refusal below that step leaves a salt for a round that was never raised. */
 import { NETWORK } from 'midnight-identity/network';
+import type { AccountOpening } from 'vaults-core/core/ledger.js';
+import type { LedgerUnderneath } from 'vaults-core/midnight/ledger.js';
+import { aLedgerUnderneath } from 'vaults-core/testing/a-ledger-underneath-answering-only-what-a-test-hands-it.js';
+import { theCompiledAccount } from 'vaults-core/testing/account-providers-a-test-hands.js';
 import { describe, expect, it } from 'vitest';
 
-import type { AccountOpening } from '../core/ledger.js';
-import { aLedgerUnderneath } from '../testing/a-ledger-underneath-answering-only-what-a-test-hands-it.js';
-import { theCompiledAccount } from '../testing/account-providers-a-test-hands.js';
-import { ChainLedger, type LedgerUnderneath } from './chain.js';
+import { ChainLedger } from './chain.js';
 import type { Deployment } from './deployment.js';
 import type { WriteCapability } from './write-capability.js';
 

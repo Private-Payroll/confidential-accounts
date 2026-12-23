@@ -2,17 +2,18 @@
  * One leg of a payroll run, raised on the signer's own device: read from records it believes, built, checked against
  * the vault, written, signed and proved here; the service files and relays it, given no key and no payment's terms.
  */
-import { type AssetId, type AssetRegistry, assets as theAssets, type LedgerForm } from '../../../src/core/assets.js';
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { type Hex, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { type PaymentChecked, paymentChecked } from '../../../src/core/device-raise.js';
-import { assetOfLeg, legChoiceOf, legEmployees, legOf, payRecordsOf, runIdForLeg } from '../../../src/core/run-legs.js';
-import { receiptsOf, refuseARunNoVaultCanPay, refuseMaterialThatIsNotThisLeg } from '../../../src/core/run-raising.js';
-import type { PayrollRun, RunLeg } from '../../../src/core/types.js';
-import { refuseWhatTheVaultCannotPay } from '../../../src/core/vault-holdings.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { vouchedRefusal } from '../../../src/midnight/record-tree.js';
-import { NO_LEG } from '../../../src/midnight/spending-policy-record.js';
+import { type AssetId, type AssetRegistry, assets as theAssets, type LedgerForm } from 'vaults-core/core/assets.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { type PaymentChecked, paymentChecked } from 'vaults-core/core/device-raise.js';
+import { assetOfLeg, legChoiceOf, legEmployees, legOf, payRecordsOf, runIdForLeg } from 'vaults-core/core/run-legs.js';
+import { receiptsOf, refuseARunNoVaultCanPay, refuseMaterialThatIsNotThisLeg } from 'vaults-core/core/run-raising.js';
+import type { PayrollRun, RunLeg } from 'vaults-core/core/types.js';
+import { refuseWhatTheVaultCannotPay } from 'vaults-core/core/vault-holdings.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { vouchedRefusal } from 'vaults-core/midnight/record-tree.js';
+import { NO_LEG } from 'vaults-core/midnight/spending-policy-record.js';
+
 import type { RoundOnThePage } from './governed-call-on-device.js';
 import { DIGITS, hex, LegNotRaisedHere, type LegRaiseDoors } from './leg-raise-doors.js';
 import { payableFactsHere } from './payees-here.js';

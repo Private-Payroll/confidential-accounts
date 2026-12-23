@@ -1,7 +1,7 @@
 /** What holds the compiler and proof server pins in `toolchain.mjs`, each decidable without fetching anything. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -10,7 +10,9 @@ import { fileURLToPath } from 'node:url';
 import {
   COMPACT_LANGUAGE_VERSION,
   COMPACTC_REPORTS,
+  COMPACTC_SHA256,
   COMPACTC_VERSION,
+  digestProblem,
   installDir,
   PROOF_SERVER_IMAGE,
   releaseAsset,
@@ -22,6 +24,13 @@ import {
 /** A version that is not the pin, made from it so no release number is typed here. */
 const other = (version) => version.replace(/\d+$/, (n) => String(Number(n) + 1));
 
+const MACHINES = [
+  ['linux', 'x64'],
+  ['linux', 'arm64'],
+  ['darwin', 'x64'],
+  ['darwin', 'arm64']
+];
+
 test('THE POSITIVE CONTROL: the machine the checks run on has a published compiler', () => {
   // RED WHEN: every machine is refused, which would satisfy every other test here.
   assert.equal(releaseAsset('linux', 'x64'), `compactc_v${COMPACTC_VERSION}_x86_64-unknown-linux-musl.zip`);
@@ -30,12 +39,7 @@ test('THE POSITIVE CONTROL: the machine the checks run on has a published compil
 
 test('every machine this is written for names a distinct release target', () => {
   const seen = new Set();
-  for (const [platform, arch] of [
-    ['linux', 'x64'],
-    ['linux', 'arm64'],
-    ['darwin', 'x64'],
-    ['darwin', 'arm64']
-  ]) {
+  for (const [platform, arch] of MACHINES) {
     const target = targetFor(platform, arch);
     assert.ok(target.length > 0, `${platform}/${arch} named nothing`);
     assert.ok(!seen.has(target), `${platform}/${arch} names the same target as another machine: ${target}`);
@@ -112,6 +116,39 @@ test('the fetch refuses a compiler of the pinned version that speaks another lan
     rmSync(home, { recursive: true, force: true });
   }
   assert.equal(refused.trim(), `COMPACT_HOME names ${home}, and ${versionProblem(COMPACTC_REPORTS, language)}`);
+});
+
+test('a download that is not the pinned one is refused before anything is unpacked', () => {
+  // RED WHEN: the fetch unpacks, and so later runs, a file whose digest is not the pinned one.
+  const home = mkdtempSync(join(tmpdir(), 'compactc-'));
+  const stand = 'globalThis.fetch = async () => new Response("not the compiler");';
+  const fetch = fileURLToPath(new URL('./fetch-compiler.mjs', import.meta.url));
+  const env = { ...process.env, HOME: home, COMPACT_HOME: '' };
+  let refused = '';
+  try {
+    execFileSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(stand)}`, fetch], {
+      env,
+      stdio: 'pipe'
+    });
+  } catch (error) {
+    refused = String(error.stderr);
+  }
+  const unpacked = existsSync(installDir(home, process.platform, process.arch));
+  rmSync(home, { recursive: true, force: true });
+  assert.match(refused, /not the pinned compiler/);
+  assert.equal(unpacked, false);
+});
+
+test('every machine a compiler is published for has its digest pinned, and only that digest passes', () => {
+  // RED WHEN: a machine has no pin, or two machines share one.
+  const digests = Object.values(COMPACTC_SHA256);
+  for (const [platform, arch] of MACHINES) {
+    const pinned = COMPACTC_SHA256[targetFor(platform, arch)];
+    assert.match(pinned, /^[0-9a-f]{64}$/);
+    assert.equal(digestProblem(pinned, platform, arch), null);
+    assert.notEqual(digestProblem(pinned.replace(/.$/, pinned.endsWith('0') ? '1' : '0'), platform, arch), null);
+  }
+  assert.equal(new Set(digests).size, MACHINES.length);
 });
 
 test("the proof server image is one exact release of Midnight's image, never a moving or candidate tag", () => {

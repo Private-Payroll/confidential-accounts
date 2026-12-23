@@ -2,22 +2,22 @@ import { readFileSync } from 'node:fs';
 
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import type * as ProposalFiling from 'vaults-core/core/proposal-filing.js';
+import { SeatKeyNotFromTheInvitee } from 'vaults-core/core/seat-invite-proof.js';
+import type { Signer } from 'vaults-core/core/types.js';
+import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { InvitationOutrun } from 'vaults-web-shared/company-change-carried-here.js';
+import type * as RosterFiled from 'vaults-web-shared/roster-filed-here.js';
+import type * as RosterHere from 'vaults-web-shared/roster-here.js';
+import type * as SeatInvited from 'vaults-web-shared/seat-invited-on-device.js';
+import { aOneSeatDirectory } from 'vaults-web-shared/testing/a-companys-records-read-here.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { aServedProposal } from 'vaults-web-shared/testing/sealed-records.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
-import { InvitationOutrun } from '../../../../packages/web-shared/src/company-change-carried-here.js';
-import type * as RosterFiled from '../../../../packages/web-shared/src/roster-filed-here.js';
-import type * as RosterHere from '../../../../packages/web-shared/src/roster-here.js';
-import type * as SeatInvited from '../../../../packages/web-shared/src/seat-invited-on-device.js';
-import type * as ProposalFiling from '../../../../src/core/proposal-filing.js';
-import { SeatKeyNotFromTheInvitee } from '../../../../src/core/seat-invite-proof.js';
-import type { Signer } from '../../../../src/core/types.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
-import { aOneSeatDirectory } from '../../../../src/testing/a-companys-records-read-here.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
-import { aServedProposal } from '../../../../src/testing/sealed-records.js';
 import {
   ACCOUNT,
   aChainServing,
@@ -56,7 +56,7 @@ const t = vi.hoisted(() => ({
 }));
 /* The proposal's identity on the chain, and where the chain shows it at each read: one approval of the two it needs, then two. */
 const { CHAIN_ID } = vi.hoisted(() => ({ CHAIN_ID: 'dd'.repeat(32) }));
-vi.mock('../../../../packages/web-shared/src/seat-invited-on-device.js', async (real) => ({
+vi.mock('vaults-web-shared/seat-invited-on-device.js', async (real) => ({
   ...(await real<typeof SeatInvited>()),
   approveSeatInvitationOnDevice: async (...a: ApprovalAsked) => {
     t.calls.push('approve');
@@ -65,14 +65,14 @@ vi.mock('../../../../packages/web-shared/src/seat-invited-on-device.js', async (
     return done;
   }
 }));
-vi.mock('../../../../packages/web-shared/src/roster-filed-here.js', async (real) => ({
+vi.mock('vaults-web-shared/roster-filed-here.js', async (real) => ({
   ...(await real<typeof RosterFiled>()),
   admitSignerHere: (...a: AdmissionAsked) => {
     t.calls.push('admit');
     return t.admit!(...a);
   }
 }));
-vi.mock('../../../../packages/web-shared/src/roster-here.js', async (real) => ({
+vi.mock('vaults-web-shared/roster-here.js', async (real) => ({
   ...(await real<typeof RosterHere>()),
   rosterHere: async () => {
     t.calls.push('roster');
@@ -80,7 +80,7 @@ vi.mock('../../../../packages/web-shared/src/roster-here.js', async (real) => ({
   }
 }));
 /* The checked reading of a listed add-signer record: by default it names this proposal's identity. */
-vi.mock('../../../../src/core/proposal-filing.js', async (real) => ({
+vi.mock('vaults-core/core/proposal-filing.js', async (real) => ({
   ...(await real<typeof ProposalFiling>()),
   addSignerByAddressIn: () => (t.body === undefined ? { chainId: CHAIN_ID } : t.body)
 }));
@@ -120,13 +120,12 @@ const AFTER_A_REMOVAL = {
 };
 const { addSignerKind } = await import('./add-signer-kind.js');
 const { admitSignerAction, ADMIT_STATE } = await import('./admit-signer.js');
-const { InvitationNotBound } = await import('../../../../packages/web-shared/src/company-change-on-device.js');
-const { ApprovalNotOwed, NothingToApprove } =
-  await import('../../../../packages/web-shared/src/proposal-approved-on-device.js');
+const { InvitationNotBound } = await import('vaults-web-shared/company-change-on-device.js');
+const { ApprovalNotOwed, NothingToApprove } = await import('vaults-web-shared/proposal-approved-on-device.js');
 const { runAction } = await import('./run.js');
-const { FiledNotEntered } = await import('../../../../packages/web-shared/src/record-entered-here.js');
-const { WaitingIdTaken } = await import('../../../../packages/web-shared/src/seat-request-here.js');
-const { SeatNotReadOnTheChain } = await import('../../../../packages/web-shared/src/seat-not-read-on-the-chain.js');
+const { FiledNotEntered } = await import('vaults-web-shared/record-entered-here.js');
+const { WaitingIdTaken } = await import('vaults-web-shared/seat-request-here.js');
+const { SeatNotReadOnTheChain } = await import('vaults-web-shared/seat-not-read-on-the-chain.js');
 const { governanceDoorsFor } = await import('./company-reach.js');
 
 const LABEL = drawCompanyLabel();

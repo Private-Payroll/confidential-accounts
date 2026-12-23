@@ -1,6 +1,7 @@
-import { startingLedgerFrom, vaultBornHeldRefusal } from '../../../src/midnight/vault-circuits.js';
-import type { Committee } from '../../../src/midnight/vault-committee.js';
-import { VAULT_CIRCUITS } from '../../../src/midnight/vault-contract.js';
+import { startingLedgerFrom, vaultBornHeldRefusal } from 'vaults-core/midnight/vault-circuits.js';
+import type { Committee } from 'vaults-core/midnight/vault-committee.js';
+import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
+
 import type { VaultChainSource } from './vault-on-chain-here.js';
 import type { WorkerDeps } from './vault-worker-entry.js';
 

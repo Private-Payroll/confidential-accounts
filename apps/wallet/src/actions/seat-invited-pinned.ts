@@ -1,7 +1,7 @@
 /** The joiner's pin and its private registry entry, wherever an invited seat's admission ends. */
 import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
+import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 
-import { signingPublicKeyOf } from '../../../../src/core/crypto.js';
 import { pinHeldFor, pinTheJoiner } from './company-pin.js';
 import type { StepContext } from './definition.js';
 import { registryEntryOwed, registryWriteThrough, type SeatToEnter } from './registry-entry.js';

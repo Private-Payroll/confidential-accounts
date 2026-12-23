@@ -1,16 +1,16 @@
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { type ActIntent, intentShapeOf, routeOf, sendsIn } from 'midnight-identity/profile/request';
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import type * as RoundOpenedHereModule from 'vaults-web-shared/round-opened-here.js';
+import { aOneSeatDirectory } from 'vaults-web-shared/testing/a-companys-records-read-here.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { VaultAskFailed } from 'vaults-web-shared/vault-ask-failed.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { RoundOnChain } from '../../../../packages/web-shared/src/account-calls-read.js';
-import type * as RoundOpenedHereModule from '../../../../packages/web-shared/src/round-opened-here.js';
-import { VaultAskFailed } from '../../../../packages/web-shared/src/vault-ask-failed.js';
-import { type Hex, signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import { aOneSeatDirectory } from '../../../../src/testing/a-companys-records-read-here.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
-import { bodyField } from '../../../../src/testing/answer-body.js';
 import {
   ACCOUNT,
   aChainServing,
@@ -44,7 +44,7 @@ const t = vi.hoisted(() => ({
   /* What the service's cancel throws once it has been handed the proven call, if anything. */
   cancelFails: null as Error | null
 }));
-vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real) => ({
+vi.mock('vaults-web-shared/round-opened-here.js', async (real) => ({
   ...(await real<typeof RoundOpenedHereModule>()),
   openTheRoundHere: async (
     _s: unknown,
@@ -64,7 +64,7 @@ vi.mock('../../../../packages/web-shared/src/round-opened-here.js', async (real)
 const withdrawModule = await import('./withdraw-proposal.js');
 const { withdrawProposalAction } = withdrawModule;
 const { KINDS_IN_THE_WALLET, NEVER_WITHDRAWN, neverWithdrawn } =
-  await import('../../../../packages/web-shared/src/proposal-kinds-in-the-wallet.js');
+  await import('vaults-web-shared/proposal-kinds-in-the-wallet.js');
 
 const LABEL = drawCompanyLabel();
 const CHAIN_ID = 'dd'.repeat(32);

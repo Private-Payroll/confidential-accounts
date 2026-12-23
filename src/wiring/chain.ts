@@ -4,9 +4,8 @@
  */
 import { type FinalizedTx, LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 import { newestManifestOf } from 'midnight-identity/wallet/released-versions';
-
-import type { Hex } from '../core/crypto.js';
-import { NothingWasSent, saysNothingWasSent } from '../core/jobs.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { NothingWasSent, saysNothingWasSent } from 'vaults-core/core/jobs.js';
 import type {
   AccountOpening,
   FeeAdded,
@@ -20,22 +19,35 @@ import type {
   VaultTxSent,
   WriteInFlight,
   WriteStart
-} from '../core/ledger.js';
-import { shownAddress, shownAddressesIn } from '../core/networks.js';
-import { messageOf } from '../core/what-was-thrown.js';
-import { refuseInACompanyTransaction } from '../db/postgres-store.js';
-import type { SubmittedTransaction } from '../midnight/account-deploy.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { FeeRefused } from '../midnight/fee-ceiling.js';
-import { type FeeSponsor, type MidnightConfig, MidnightLedger, MidnightProofSystem } from '../midnight/ledger.js';
+} from 'vaults-core/core/ledger.js';
+import { shownAddress, shownAddressesIn } from 'vaults-core/core/networks.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { SubmittedTransaction } from 'vaults-core/midnight/account-deploy.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { FeeRefused } from 'vaults-core/midnight/fee-ceiling.js';
+import {
+  type FeeSponsor,
+  type LedgerUnderneath,
+  type MidnightConfig,
+  MidnightLedger,
+  MidnightProofSystem
+} from 'vaults-core/midnight/ledger.js';
 import {
   type CustomerWallet,
   midnightProviders,
   type Serializable,
   sponsoredProviders
-} from '../midnight/providers.js';
+} from 'vaults-core/midnight/providers.js';
+import { feeAnswerCodeOf, FeeNotPaid } from 'vaults-core/midnight/sponsor.js';
+import {
+  readFinishedTransaction,
+  readProvenTransaction,
+  refusalForProven,
+  refusalUnlessOnlyACallTo
+} from 'vaults-core/wiring/proven-submission.js';
+
+import { refuseInACompanyTransaction } from '../db/postgres-store.js';
 import { FileSealedStateStore } from '../midnight/sealed-store.js';
-import { feeAnswerCodeOf, FeeNotPaid } from '../midnight/sponsor.js';
 import { type ContractBook } from './account-contract.js';
 import {
   isOverdue,
@@ -51,12 +63,6 @@ import {
 } from './chain-write-lane.js';
 import type { Deployment } from './deployment.js';
 import { HANDED_BACK_FOR_MS, settledByTheChain } from './handed-back-booking.js';
-import {
-  readFinishedTransaction,
-  readProvenTransaction,
-  refusalForProven,
-  refusalUnlessOnlyACallTo
-} from './proven-submission.js';
 import { noCustomer, noSponsor, refuseUnwired } from './unwired-seats.js';
 import { refusalForCapability, type WriteCapability } from './write-capability.js';
 
@@ -65,7 +71,7 @@ export {
   OPENING_WAITS_MS,
   SLOWEST_RECORDED_WRITE_MS,
   WRITE_OVERDUE_AFTER_MS
-} from '../core/chain-write-bound.js';
+} from 'vaults-core/core/chain-write-bound.js';
 
 // The same error with every node address shown without its query, where the network's project token travels;
 // its class, marks and code are untouched.
@@ -82,20 +88,6 @@ function withShownAddresses(e: unknown): unknown {
 
 const isSerializable = (v: unknown): v is Serializable =>
   typeof v === 'object' && v !== null && 'serialize' in v && typeof v.serialize === 'function';
-
-/** What the chain ledger reads and writes through on the ledger underneath it. */
-export type LedgerUnderneath = Pick<
-  MidnightLedger,
-  | 'wiring'
-  | 'takesCompaniesFromTheirFoundingSigner'
-  | 'address'
-  | 'status'
-  | 'holdsSigner'
-  | 'paidAmong'
-  | 'paidOnceAmong'
-  | 'fetch'
-  | 'open'
->;
 
 /**
  * The chain ledger the product is handed: reads and permitted writes are delegated whole, and a write this deployment was not given the means for is refused here by name.

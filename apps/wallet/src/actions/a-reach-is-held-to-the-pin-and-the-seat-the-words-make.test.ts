@@ -1,15 +1,15 @@
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { aServedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import type * as companyJudgesModule from 'vaults-web-shared/company-judges.js';
+import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
+import { AccountNotServed } from 'vaults-web-shared/roster-here.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type * as companyJudgesModule from '../../../../packages/web-shared/src/company-judges.js';
-import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { AccountNotServed } from '../../../../packages/web-shared/src/roster-here.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
-import { aServedAccount } from '../../../../src/testing/a-sealed-account-of-members.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
 import type { RegistryReads } from '../chain/private-registry-on-chain.js';
 import type * as privateRegistryOnChainModule from '../chain/private-registry-on-chain.js';
 import {
@@ -30,7 +30,7 @@ import { firstReadsAnswered } from './step-views.test-support.js';
 // Every reach of a company is held to the account its label is pinned to, and to the seat this wallet's words make
 // for it; with no pin the registry is asked once and the reach refused.
 
-vi.mock('../../../../packages/web-shared/src/company-judges.js', async (real) => ({
+vi.mock('vaults-web-shared/company-judges.js', async (real) => ({
   ...(await real<typeof companyJudgesModule>()),
   companyJudges: () => ({ companyKeysFor: async () => ({}), openedHere: async () => ({ signers: [] }) })
 }));

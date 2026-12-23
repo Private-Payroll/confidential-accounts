@@ -4,6 +4,7 @@ import {
   readAccountAddress,
   readCompanyLabel
 } from 'midnight-identity/profile/company-label';
+import type { TransitionStop } from 'vaults-core/midnight/record-tree.js';
 import { PROPOSAL_ACTED } from 'vaults-web-shared/proposal-in-the-wallet.js';
 import { isRecoveryParts, type RecoveryParts } from 'vaults-web-shared/recovery-file.js';
 import {
@@ -40,7 +41,6 @@ import type { StartedFrom } from 'vaults-web-shared/tree-kept-here.js';
 import type { RecordsHeldHere } from 'vaults-web-shared/vault-page-doors.js';
 import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
 
-import type { TransitionStop } from '../../../../src/midnight/record-tree.js';
 import type { PageView } from './filing-judge.js';
 import { companyKeysFor, directoryWithItsRecordsFor, openedHere, sealedIn, walletIndexerIn } from './filing-judge.js';
 import { namedIn } from './filing-judge.js';
@@ -71,7 +71,7 @@ export {
   STANDING_READ
 };
 /** The range a recovery window may be set in, and the waits a recovery may be asked for within the window in force. */
-export { daysUpTo, RECOVERY_WINDOW_RANGE } from '../../../../src/midnight/recovery-window-record.js';
+export { daysUpTo, RECOVERY_WINDOW_RANGE } from 'vaults-core/midnight/recovery-window-record.js';
 export { recoveryWithinUpTo } from 'vaults-web-shared/recovery-in-the-wallet.js';
 
 /** A recovery this page holds: its parts, the last moment it may be carried out, and the name its file is saved under. */

@@ -1,9 +1,8 @@
 // Reads across every company through the views of non-content columns, which the service may read without a scope.
 import type { Sql } from 'postgres';
+import { ADDRESS_SOURCES } from 'vaults-core/core/ledger.js';
+import { WIRING_NAMES } from 'vaults-core/core/provenance.js';
 import { z } from 'zod';
-
-import { ADDRESS_SOURCES } from '../core/ledger.js';
-import { WIRING_NAMES } from '../core/provenance.js';
 
 /** Where a company's contract is recorded: its address, which ledger assigned it, and which ledger wrote the record. */
 export interface RecordedContract {

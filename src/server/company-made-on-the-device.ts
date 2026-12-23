@@ -3,19 +3,19 @@
  * that carries a secret or does not fit together, and records the rest.
  */
 import { type CompanyLabel, readCompanyLabel } from 'midnight-identity/profile/company-label';
+import type { CompanyFounded } from 'vaults-core/core/company-founding.js';
+import { canonical } from 'vaults-core/core/crypto.js';
+import { type CompanyMadeOnTheDevice, MADE_ON_THE_DEVICE } from 'vaults-core/core/founding-request.js';
+import { foundingStateRefusal } from 'vaults-core/core/founding-state.js';
+import type { Ledger } from 'vaults-core/core/ledger.js';
+import { foundingRosterRefusal } from 'vaults-core/core/roster-record.js';
+import type { AccountOpeningRecord } from 'vaults-core/core/types.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 
-import type { CompanyFounded } from '../core/company-founding.js';
-import { canonical } from '../core/crypto.js';
-import { type CompanyMadeOnTheDevice, MADE_ON_THE_DEVICE } from '../core/founding-request.js';
-import { foundingStateRefusal } from '../core/founding-state.js';
-import type { Ledger } from '../core/ledger.js';
-import { foundingRosterRefusal } from '../core/roster-record.js';
-import type { AccountOpeningRecord } from '../core/types.js';
 import { RowTaken } from '../db/company-store/row-taken.js';
 import { CompanyAlreadyKept, type PostgresStore } from '../db/postgres-store.js';
 import { companyAccessIn, type SignedIn } from '../db/scopes.js';
 import type { CompanyRecordsFiledUnder, PostgresCompanyRecords } from '../db/vault-records.js';
-import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
 
 /**
  * Refuses by name, on a chain, a creation that does not name the founding signer's committee key; null otherwise (the

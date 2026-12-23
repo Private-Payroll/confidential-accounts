@@ -1,8 +1,8 @@
 /** Any seat with the hold right pauses every run of the company that has not begun paying, once between removals, for
  * at most 72 hours; a run already paying finishes, and the signers together lift or extend the pause. */
+import { toHex } from 'vaults-core/core/crypto.js';
 import { describe, expect, it } from 'vitest';
 
-import { toHex } from '../../src/core/crypto.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import type { AccountPrivateState } from '../src/witnesses.js';
 import { AccountSimulator, change, privateStateFor, removalPayloadFor, seatedAs } from './simulator.js';

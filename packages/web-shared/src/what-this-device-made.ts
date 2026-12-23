@@ -2,10 +2,10 @@
  * Refuses an approval or raise unless this device made the proposal's run again from the company's records it believed
  * and the person's own wallet's reads of the chain, never from the account state the service served.
  */
-import type { Ledger } from '../../../contracts/managed/contract/index.js';
-import { fromHex, type Hex, toHex } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { payKeyCheckedAt, PayKeyNotOnTheChain } from '../../../src/midnight/pay-key-epochs.js';
+import type { Ledger } from 'vaults-contracts/account';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { payKeyCheckedAt, PayKeyNotOnTheChain } from 'vaults-core/midnight/pay-key-epochs.js';
 import {
   buildOneOffRun,
   buildRetryRun,
@@ -13,8 +13,8 @@ import {
   type DetailsOfKind,
   paidOnceOfNonce,
   type PaymentFacts
-} from '../../../src/midnight/payout-tree.js';
-import { type Vouched, vouchedFreshOf, vouchedRefusal } from '../../../src/midnight/record-tree.js';
+} from 'vaults-core/midnight/payout-tree.js';
+import { type Vouched, vouchedFreshOf, vouchedRefusal } from 'vaults-core/midnight/record-tree.js';
 import {
   oneOffEntryOf,
   oneOffSaltOf,
@@ -22,14 +22,15 @@ import {
   type PayRecord,
   payRecordNonceOf,
   type RunIdentity
-} from '../../../src/midnight/run-keys.js';
-import { NO_LEG } from '../../../src/midnight/spending-policy-record.js';
+} from 'vaults-core/midnight/run-keys.js';
+import { NO_LEG } from 'vaults-core/midnight/spending-policy-record.js';
 import {
   type AccountStartPure,
   readersOnTheChain,
   secretRunOf,
   type VaultStartPure
-} from '../../../src/midnight/vault-start.js';
+} from 'vaults-core/midnight/vault-start.js';
+
 import { NotMadeOnThisDevice, payKeyMadeWith } from './pay-key-made-with.js';
 
 export { NotMadeOnThisDevice, payKeyMadeWith };

@@ -1,7 +1,7 @@
 /** A retire raised on a device commits to the payload the vault's `retire` hands the account's `vaultGovernance`. */
+import { pureCircuits, VaultChange } from 'vaults-contracts/account';
 import { describe, expect, it } from 'vitest';
 
-import { pureCircuits, VaultChange } from '../../../contracts/managed/contract/index.js';
 import { governancePayloadOf } from './governance-payload.js';
 
 const VAULT = 'ab'.repeat(32);

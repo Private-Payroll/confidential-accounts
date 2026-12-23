@@ -3,14 +3,14 @@ import { base64 } from '@scure/base';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 import { operationsFromContractState } from 'midnight-identity/profile/contract-keys';
 import type { ThisBuildsAccountKeys } from 'midnight-identity/profile/creation-sign';
+import ACCOUNT_MANIFEST from 'vaults-contracts/account/contract-manifest.json' with { type: 'json' };
+import { readAccountDeploy } from 'vaults-core/midnight/account-deploy.js';
+import { accountConstructorArgs } from 'vaults-core/midnight/account-start.js';
+import { FIRST_STEP_CIRCUITS, PLUGIN_CIRCUITS } from 'vaults-core/midnight/deferral.js';
+import { type HeldStateDeps, heldStateFromTheStart } from 'vaults-core/midnight/held-from-the-start.js';
+import type { ArtefactKind } from 'vaults-web-shared/key-material.js';
+import { runtimeVersionOf, zkConfigOver } from 'vaults-web-shared/zk-config.js';
 
-import ACCOUNT_MANIFEST from '../../../../contracts/managed/compiler/contract-manifest.json' with { type: 'json' };
-import { accountConstructorArgs } from '../../../../packages/web-shared/src/account-start.js';
-import type { ArtefactKind } from '../../../../packages/web-shared/src/key-material.js';
-import { runtimeVersionOf, zkConfigOver } from '../../../../packages/web-shared/src/zk-config.js';
-import { readAccountDeploy } from '../../../../src/midnight/account-deploy.js';
-import { FIRST_STEP_CIRCUITS, PLUGIN_CIRCUITS } from '../../../../src/midnight/deferral.js';
-import { type HeldStateDeps, heldStateFromTheStart } from '../../../../src/midnight/held-from-the-start.js';
 import { NETWORK } from '../config.js';
 import { contractPieces } from './contract-pieces.js';
 import { builtVerifierKeys } from './this-builds-account-keys.js';
@@ -118,8 +118,7 @@ export async function startingStateRefusal(
 
 /** What the constructor is run with in this wallet, loaded when the creation screen first needs it, built for this wallet's own network. */
 export const liveConstruction = async (): Promise<ConstructionDeps> => {
-  const { ledger: L, runtime, compactJs, account, accountWitnesses, contracts } = await contractPieces();
-  const { CompiledContract } = compactJs;
+  const { ledger: L, runtime, compiledAccount, contracts } = await contractPieces();
   const built = builtVerifierKeys();
   return {
     plugins: new Map(
@@ -132,8 +131,6 @@ export const liveConstruction = async (): Promise<ConstructionDeps> => {
     runtimeState: runtime.ContractState,
     contracts,
     network: NETWORK,
-    compiled: CompiledContract.make('ConfidentialAccount', account.Contract).pipe(
-      CompiledContract.withWitnesses(accountWitnesses.witnesses)
-    )
+    compiled: compiledAccount
   };
 };

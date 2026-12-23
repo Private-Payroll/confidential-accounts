@@ -9,13 +9,13 @@ import {
   computeSha256Hex,
   ZkArtifactIntegrityError
 } from '@midnightntwrk/midnight-js-utils';
+import { accountModuleFor } from 'vaults-core/midnight/contract-modules.js';
+import { INTENT_LIFETIME_MS } from 'vaults-core/midnight/intent-lifetime.js';
+import type { MidnightConfig } from 'vaults-core/midnight/ledger.js';
+import { contractProviders, midnightProviders, transactionSettingsFor } from 'vaults-core/midnight/providers.js';
 import { describe, expect, it } from 'vitest';
 
 import { noCustomer, noSponsor } from '../wiring/unwired-seats.js';
-import { accountModuleFor } from './contract-modules.js';
-import { INTENT_LIFETIME_MS } from './intent-lifetime.js';
-import type { MidnightConfig } from './ledger.js';
-import { contractProviders, midnightProviders, transactionSettingsFor } from './providers.js';
 
 const ACCOUNT = 'c45b42a29a08ded3c9400cab83d9454b83e122a953848aad1f97a36cd135d996';
 

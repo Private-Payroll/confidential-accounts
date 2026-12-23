@@ -8,22 +8,8 @@ import { addressFor, identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
 import { checkShieldedAddress } from 'midnight-identity/wallet/address-shape';
-import { companyJudges, openAccountWith } from 'vaults-web-shared/company-judges.js';
-import { companyViewFor } from 'vaults-web-shared/company-view.js';
-import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
-import { openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
-import { type ServiceCall, serviceSource } from 'vaults-web-shared/records-source.js';
-import { admitSignerHere } from 'vaults-web-shared/roster-filed-here.js';
-import {
-  approveSeatInvitationOnDevice,
-  type SeatInvitationShown,
-  signerByAddressDoorsOf
-} from 'vaults-web-shared/seat-invited-on-device.js';
-import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
-import { expect } from 'vitest';
-
-import { keyOf } from '../core/company-key.js';
-import { servedAccountOf } from '../core/company-records-served.js';
+import { keyOf } from 'vaults-core/core/company-key.js';
+import { servedAccountOf } from 'vaults-core/core/company-records-served.js';
 import {
   canonical,
   fromHex,
@@ -35,7 +21,7 @@ import {
   toHex,
   unseal,
   utf8
-} from '../core/crypto.js';
+} from 'vaults-core/core/crypto.js';
 import {
   acceptanceProofOf,
   invitationIdOf,
@@ -44,21 +30,35 @@ import {
   type SignedSeatInvitation,
   signSeatInvitation,
   tokenOfLink
-} from '../core/invitation.js';
-import { signProposalFiling } from '../core/proposal-filing.js';
-import { openRecord, sealRecord, sealToInbox } from '../core/sealed-records.js';
-import { proveSeatKeys } from '../core/seat-invite-proof.js';
-import { seatBlinding } from '../core/seat-opening.js';
-import { storedSignerLeaf } from '../core/signer-leaf.js';
-import type { PendingSignerPayload } from '../core/types.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { theNetwork } from '../midnight/network.js';
-import { payKeyCircuitsHere } from '../midnight/pay-key-commitment.js';
+} from 'vaults-core/core/invitation.js';
+import { signProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import { openRecord, sealRecord, sealToInbox } from 'vaults-core/core/sealed-records.js';
+import { proveSeatKeys } from 'vaults-core/core/seat-invite-proof.js';
+import { seatBlinding } from 'vaults-core/core/seat-opening.js';
+import { storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
+import type { PendingSignerPayload } from 'vaults-core/core/types.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { payKeyCircuitsHere } from 'vaults-core/midnight/pay-key-commitment.js';
+import { bodyString } from 'vaults-core/testing/answer-body.js';
+import { companyJudges, openAccountWith } from 'vaults-web-shared/company-judges.js';
+import { companyViewFor } from 'vaults-web-shared/company-view.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
+import { type ServiceCall, serviceSource } from 'vaults-web-shared/records-source.js';
+import { admitSignerHere } from 'vaults-web-shared/roster-filed-here.js';
+import {
+  approveSeatInvitationOnDevice,
+  type SeatInvitationShown,
+  signerByAddressDoorsOf
+} from 'vaults-web-shared/seat-invited-on-device.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { invitedLeafOfTheTestChain } from 'vaults-web-shared/testing/invitation-approved.js';
+import { writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
+import { expect } from 'vitest';
+
+import { theNetwork } from '../network-setting.js';
 import { signerOfferOf } from '../testing/a-signer-offer-as-a-link-opens-it.js';
-import { aWorkerAnswering } from '../testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { bodyString } from '../testing/answer-body.js';
-import { invitedLeafOfTheTestChain } from '../testing/invitation-approved.js';
-import { writesOver } from '../testing/writes-over-a-send.js';
 import { ACME, acmeReads, fromAda, keptNow, ORIGIN } from './a-company-of-two-seats.test-support.js';
 import {
   ADA,

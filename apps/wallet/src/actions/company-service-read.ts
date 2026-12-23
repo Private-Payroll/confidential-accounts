@@ -2,8 +2,8 @@
  * THE COMPANY'S CHOICE OF SERVICE, AS AN ACT IN THE WALLET READS IT: whether an act may ask the page for the record, and
  * the one reader (`vaults-web-shared/company-service-here`) the page reads it with too.
  */
-import { OUR_SERVICE, serviceInForce, type ServiceOpener } from '../../../../src/midnight/company-service-record.js';
-import { companyServiceFiledHere, type ServiceRead } from '../../../../packages/web-shared/src/company-service-here.js';
+import { OUR_SERVICE, serviceInForce, type ServiceOpener } from 'vaults-core/midnight/company-service-record.js';
+import { companyServiceFiledHere, type ServiceRead } from 'vaults-web-shared/company-service-here.js';
 import { intentShapeOf } from 'midnight-identity/profile/act-shape';
 import { listsRoute, SERVICE_CHOICE_READS } from 'midnight-identity/profile/act-intents';
 import type { CompanyReach } from './company-reach.js';
@@ -18,7 +18,7 @@ export {
   type ServiceFiled,
   type ServiceRead,
   type ServiceUnread
-} from '../../../../packages/web-shared/src/company-service-here.js';
+} from 'vaults-web-shared/company-service-here.js';
 
 /**
  * **THE COMPANY'S CHOICE OF SERVICE, AS THIS WALLET READS IT** from the company's own record of it, beside the

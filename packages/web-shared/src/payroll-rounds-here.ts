@@ -1,7 +1,7 @@
 /** The company's payroll rounds as this device opens them from their sealed proposals, and when each round's window closes. */
 
-import type { PayrollRound } from '../../../src/core/account.js';
-import { keyOf, type KeysHeld } from '../../../src/core/company-key.js';
+import type { PayrollRound } from 'vaults-core/core/account.js';
+import { keyOf, type KeysHeld } from 'vaults-core/core/company-key.js';
 import {
   fromHex,
   type Hex,
@@ -10,12 +10,12 @@ import {
   type Sealed,
   toHex,
   unseal
-} from '../../../src/core/crypto.js';
-import { payrollRoundOf } from '../../../src/core/retry-cover.js';
-import { openRecord } from '../../../src/core/sealed-records.js';
-import type { SealedProposal } from '../../../src/core/types.js';
-import { proposalEntry } from '../../../src/midnight/record-manifest.js';
-import { type Vouched, vouchedRefusal } from '../../../src/midnight/record-tree.js';
+} from 'vaults-core/core/crypto.js';
+import { payrollRoundOf } from 'vaults-core/core/retry-cover.js';
+import { openRecord } from 'vaults-core/core/sealed-records.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
+import { type Vouched, vouchedRefusal } from 'vaults-core/midnight/record-tree.js';
 
 /**
  * The account's own functions a payroll round's identity on chain is made with: its payload, then its identity from

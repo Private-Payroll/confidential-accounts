@@ -1,8 +1,8 @@
 import type express from 'express';
+import { NothingWasSent } from 'vaults-core/core/jobs.js';
+import { type ProposalStanding, standingOf } from 'vaults-core/core/proposal-standing.js';
 import { z } from 'zod';
 
-import { NothingWasSent } from '../core/jobs.js';
-import { type ProposalStanding, standingOf } from '../core/proposal-standing.js';
 import {
   answerASend,
   beforeSending,

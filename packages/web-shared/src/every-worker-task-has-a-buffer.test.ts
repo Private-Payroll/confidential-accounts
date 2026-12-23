@@ -6,9 +6,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { IDBFactory } from 'fake-indexeddb';
+import { type Job, type JobRunner, NothingWasSent, saysNothingWasSent } from 'vaults-core/core/jobs.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Job, type JobRunner, NothingWasSent, saysNothingWasSent } from '../../../src/core/jobs.js';
 import type { PayslipAsk } from './payslip-worker-client.js';
 import { answerPayslipAsk, type PayslipReaderDeps } from './payslip-worker-entry.js';
 import { workerNameFor } from './proving-session.js';

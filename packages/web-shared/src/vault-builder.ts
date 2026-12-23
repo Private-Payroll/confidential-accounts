@@ -1,16 +1,23 @@
 /** A company vault's transactions, built and proved in the proving worker on the signer's own device; none carries a
  * coin of the device's, and the keys the call builder asks for come from randomness nobody keeps. */
+import type { ContractState } from '@midnight-ntwrk/compact-runtime';
 import type * as Ledger from '@midnightntwrk/ledger-v9';
+import type { ZKConfigProvider } from '@midnightntwrk/midnight-js-types';
+import type { ImpureCircuits, Witnesses } from 'vaults-contracts/vault';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
+import { type ContractCalls, SPENDS_NO_COIN } from 'vaults-core/midnight/contract-calls.js';
+import { INTENT_LIFETIME_MS } from 'vaults-core/midnight/intent-lifetime.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
+import type { PayoutChain } from 'vaults-core/midnight/one-block-read.js';
+import {
+  PUBLIC_DEPOSIT_ENTRY,
+  type PublicDepositCallRefusal,
+  readPublicDepositCall
+} from 'vaults-core/midnight/public-deposit-call.js';
+import { isSignatureKind } from 'vaults-core/midnight/signature-kind.js';
+import { type Committee, committeeReplacement } from 'vaults-core/midnight/vault-committee.js';
+import { type PaymentsFitAnswer, paymentsFitAnswer } from 'vaults-core/midnight/vault-notes.js';
 
-import type { ImpureCircuits, Witnesses } from '../../../contracts/managed-vault/contract/index.js';
-import { type Hex, HEX64 } from '../../../src/core/crypto.js';
-import { INTENT_LIFETIME_MS } from '../../../src/midnight/intent-lifetime.js';
-import type { NetworkName } from '../../../src/midnight/network.js';
-import { isSignatureKind } from '../../../src/midnight/signature-kind.js';
-import { type Committee, committeeReplacement } from '../../../src/midnight/vault-committee.js';
-import { type PaymentsFitAnswer, paymentsFitAnswer } from '../../../src/midnight/vault-notes.js';
-import { type ContractCalls, SPENDS_NO_COIN } from './contract-call-built.js';
-import { PUBLIC_DEPOSIT_ENTRY, type PublicDepositCallRefusal, readPublicDepositCall } from './public-deposit-call.js';
 import { DIGITS, noteFromWire, type NoteOnTheWire } from './vault-notes-wire.js';
 import type { Provable } from './vault-proof-workers.js';
 
@@ -40,7 +47,7 @@ export const ledgerSigningKey = (k: SigningKeyLike): Ledger.SigningKey => {
 export interface VaultBuilderDeps {
   readonly ledger: typeof Ledger;
   /** `@midnight-ntwrk/compact-runtime`'s `ContractState`, which the call builder reads. */
-  readonly runtimeState: { deserialize(bytes: Uint8Array): unknown };
+  readonly runtimeState: typeof ContractState;
   /** Midnight.js's `createUnprovenDeployTxFromVerifierKeys` and `createUnprovenCallTxFromInitialStates`. */
   readonly contracts: ContractCalls;
   /** The vault's compiled contract, with its witnesses. */
@@ -48,7 +55,7 @@ export interface VaultBuilderDeps {
   /** The vault's compiled contract with the witnesses a payment out hands it. Absent where nothing pays out. */
   readonly compiledWith?: (witnesses: Witnesses<unknown>) => unknown;
   /** Hands out the vault circuits' verifying keys. */
-  readonly zkConfig: unknown;
+  readonly zkConfig: ZKConfigProvider<string>;
   /** Proves an unproven transaction. `circuit` names the one it calls, when it calls one. */
   readonly prove: (unproven: Provable, circuit?: string) => Promise<{ serialize(): Uint8Array }>;
   readonly network: NetworkName;
@@ -281,16 +288,7 @@ export { PUBLIC_DEPOSIT_ENTRY };
 
 /* ------------------------------------------------------------ a payment out */
 
-export type { EventOnTheWire } from '../../../src/midnight/note-index.js';
-
-/** The chain as one block saw it, each value its bytes. */
-export interface PayoutChain {
-  readonly blockHash: string;
-  readonly vaultState: Uint8Array;
-  readonly zswapState: Uint8Array;
-  readonly parameters: Uint8Array;
-  readonly accountState: Uint8Array;
-}
+export type { EventOnTheWire } from 'vaults-core/midnight/note-index.js';
 
 /**
  * The vault's states at one block, and the company account read at that same block alone: what a vault call that

@@ -2,8 +2,8 @@
  * What a signer's own device checks before it wraps a vault's secret to a records key: the sealed roster is the only
  * authority on whose key is whose, and the committee is never judged by it.
  */
-import type { Account } from '../../../src/core/types.js';
-import { type RosterVaultKeys, rosterVaultKeys } from '../../../src/core/vault-keys.js';
+import type { Account } from 'vaults-core/core/types.js';
+import { type RosterVaultKeys, rosterVaultKeys } from 'vaults-core/core/vault-keys.js';
 
 type Key = { tag: string; value: string };
 

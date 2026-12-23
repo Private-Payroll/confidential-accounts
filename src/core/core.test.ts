@@ -2,19 +2,19 @@
 import { readFileSync } from 'node:fs';
 
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { newSymmetricKey, parseCanonical, seal, unseal } from 'vaults-core/core/crypto.js';
+import { SimulatedCommitments, SimulatedLedger } from 'vaults-core/core/ledger.js';
+import { inboxPublicKey, openFromInbox, sealToInbox } from 'vaults-core/core/sealed-records.js';
+import { inviteKeyOf } from 'vaults-core/core/stored-keys.js';
+import type { StateBlinding, User } from 'vaults-core/core/types.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { type Harness, harness, present, THREE_SIGNERS } from '../testing/an-account-harness.js';
-import { TEST_TOKEN } from '../testing/assets.js';
 import { theCompaniesAPersonIsOn } from '../testing/scopes-through-their-checks.js';
-import { AccountService, CompanyLabelTaken } from './account.js';
-import { newSymmetricKey, parseCanonical, seal, unseal } from './crypto.js';
+import { AccountService, CompanyLabelTaken } from './account-service.js';
 import { IdentityService, KeyBundleVersionRequired, StaleKeyBundle } from './identity.js';
-import { SimulatedCommitments, SimulatedLedger } from './ledger.js';
 import { PayrollService } from './payroll.js';
-import { inboxPublicKey, openFromInbox, sealToInbox } from './sealed-records.js';
-import { inviteKeyOf } from './stored-keys.js';
-import type { StateBlinding, User } from './types.js';
 
 /** Two writers reading one row: the second's read is held until the first has written, so both build on one version. */
 const oneReadsThenTheOtherWrites = () => {
@@ -596,7 +596,7 @@ describe('the payment set, on a ledger that keeps none', () => {
 
   // RED WHEN anything in the class writes to the payment set, so `known: false` must be revisited.
   it('holds that answer honest: nothing in the class writes to the payment set', () => {
-    const src = readFileSync(new URL('./ledger.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../packages/core/src/core/ledger.ts', import.meta.url), 'utf8');
     const start = src.indexOf('export class SimulatedLedger');
     expect(start).toBeGreaterThan(-1);
     const next = src.indexOf('\nexport class ', start + 1);

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { theNetwork } from '../midnight/network.js';
+import { theNetwork } from '../network-setting.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { deploymentRecordPath, storeDir } from '../wiring/deployment.js';
 import {

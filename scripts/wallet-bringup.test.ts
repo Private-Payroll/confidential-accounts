@@ -72,7 +72,7 @@ let dustAfterRegistering = 0n;
 /** What each registration was handed: the wallet, the owner of the NIGHT, and its answer. */
 let registered: Array<{ wallet: unknown; key: string; transaction: string }> = [];
 
-vi.mock('../src/midnight/dust-registration.js', () => ({
+vi.mock('vaults-core/midnight/dust-registration.js', () => ({
   registerNightForDust: async (wallet: any, owner: any, options: any) => {
     const mine = builds - 1;
     trace.push(`register#${mine}`);

@@ -5,11 +5,10 @@ import { join } from 'node:path';
 
 import * as L from '@midnightntwrk/ledger-v9';
 import { SerializedContractState, SerializedLedgerParameters } from '@midnightntwrk/midnight-js-types';
+import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import { LATER_STEP_CIRCUITS } from 'vaults-core/midnight/deferral.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-
-import { provingKeysHere } from '../../../../contracts/test/keys-on-disk.js';
-import { LATER_STEP_CIRCUITS } from '../../../../src/midnight/deferral.js';
-import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
 
 const ACCOUNT = accountAddressFrom('c0'.repeat(32));
 const BLOCK = 'b7'.repeat(32);

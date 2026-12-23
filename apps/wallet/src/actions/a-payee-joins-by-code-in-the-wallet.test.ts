@@ -11,7 +11,7 @@ import type { ActIntent, JoinCodeRequest } from 'midnight-identity/profile/reque
 import { addressOfVerifyingKey } from 'midnight-identity/profile/disclosure';
 import { addressFor } from 'midnight-identity';
 import { signatureVerifyingKey } from '@midnightntwrk/ledger-v9';
-import { signingPublicKeyOf, toHex, type Hex } from '../../../../src/core/crypto.js';
+import { signingPublicKeyOf, toHex, type Hex } from 'vaults-core/core/crypto.js';
 import {
   acceptanceProofOf,
   invitationIdOf,
@@ -20,9 +20,9 @@ import {
   signOffer,
   utcMomentOf,
   type InvitationOffer
-} from '../../../../src/core/invitation.js';
-import { inboxPublicKey, openFromInbox } from '../../../../src/core/sealed-records.js';
-import type { Keyring } from '../../../../packages/web-shared/src/keyring-blob.js';
+} from 'vaults-core/core/invitation.js';
+import { inboxPublicKey, openFromInbox } from 'vaults-core/core/sealed-records.js';
+import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
 import { payslipKeyOfThisWallet } from '../screens/join-code-payslip-key.js';
 import { joinByCodeAction } from './join-by-code.js';
 import type { StepContext, Words } from './definition.js';

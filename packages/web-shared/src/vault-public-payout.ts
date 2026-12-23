@@ -1,12 +1,12 @@
 /* A public payment out of a company's vault, and the failure that says it may have been sent. */
 import type { AccountAddress } from 'midnight-identity/profile/company-label';
-
-import type { Hex } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire
-} from '../../../src/midnight/private-payment-wire.js';
+} from 'vaults-core/midnight/private-payment-wire.js';
+
 import { handedOver, type HandOver, refusedBeforeSending } from './hand-over.js';
 import { refuseUnlessPayableNow } from './payment-payable-now.js';
 import { type ChainHereDoors, type Pacing, until, type VaultOnChainDoors } from './vault-doors.js';

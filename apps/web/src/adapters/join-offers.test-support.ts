@@ -3,7 +3,7 @@ import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { signDirectoryEntry } from 'midnight-identity/profile/records-key';
-import { signingPublicKeyOf, toHex, type Hex } from '../../../../src/core/crypto.js';
+import { signingPublicKeyOf, toHex, type Hex } from 'vaults-core/core/crypto.js';
 import {
   invitationIdOf,
   newInvitationToken,
@@ -12,9 +12,9 @@ import {
   signSeatInvitation,
   utcMomentOf,
   type InvitationOffer
-} from '../../../../src/core/invitation.js';
-import { inboxPublicKey } from '../../../../src/core/sealed-records.js';
-import { scopeOfRole } from '../../../../src/core/seat-rights.js';
+} from 'vaults-core/core/invitation.js';
+import { inboxPublicKey } from 'vaults-core/core/sealed-records.js';
+import { scopeOfRole } from 'vaults-core/core/seat-rights.js';
 
 /*
  * REAL SEALED OFFERS FOR THE JOIN PAGE'S TESTS: signed by an inviting seat's filing key and sealed with the link's token,

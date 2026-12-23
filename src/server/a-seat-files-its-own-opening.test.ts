@@ -1,11 +1,11 @@
 /**
  * A seat's opening is never a record of its own on the service: it travels sealed inside the seat's directory entry only.
  */
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Hex } from '../core/crypto.js';
-import { signCompanyFiling, toCompanyWire } from '../midnight/sealed-record-wire.js';
-import { bodyField } from '../testing/answer-body.js';
 import { aCompanyOfTwoSeats, ADA, CO, sendAs } from './a-company-of-two-seats.test-support.js';
 
 aCompanyOfTwoSeats();

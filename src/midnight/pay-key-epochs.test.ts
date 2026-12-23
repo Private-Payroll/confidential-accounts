@@ -1,12 +1,11 @@
 /** A company's pay keys reached from one epoch's key through the chain's links. */
 import { fieldShaped } from 'midnight-identity/profile/field-key';
+import { type PayKeyEpoch, pureCircuits as P } from 'vaults-contracts/account';
+import { fromHex, type Hex, randomBytes, toHex } from 'vaults-core/core/crypto.js';
+import { payKeyLinkedFrom, payKeyLinkOf } from 'vaults-core/midnight/pay-key-commitment.js';
+import { earlierPayKeyOf, PayKeyNotOnTheChain, payKeysWalkedBack } from 'vaults-core/midnight/pay-key-epochs.js';
+import { anAccountLedger } from 'vaults-web-shared/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { describe, expect, it } from 'vitest';
-
-import { type PayKeyEpoch, pureCircuits as P } from '../../contracts/managed/contract/index.js';
-import { fromHex, type Hex, randomBytes, toHex } from '../core/crypto.js';
-import { anAccountLedger } from '../testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
-import { payKeyLinkedFrom, payKeyLinkOf } from './pay-key-commitment.js';
-import { earlierPayKeyOf, PayKeyNotOnTheChain, payKeysWalkedBack } from './pay-key-epochs.js';
 
 const aKey = (): Hex => toHex(fieldShaped(randomBytes(32)));
 

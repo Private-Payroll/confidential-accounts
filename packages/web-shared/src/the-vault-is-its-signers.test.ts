@@ -7,43 +7,43 @@ import {
   signDirectoryEntry,
   signRecordsKey
 } from 'midnight-identity/profile/records-key';
-import { describe, expect, it } from 'vitest';
-
-import { type Hex, newSigningKeypair, newWrappingKeypair } from '../../../src/core/crypto.js';
-import { invitationIdOf, newInvitationToken } from '../../../src/core/invitation.js';
-import type { SeatOpening } from '../../../src/core/seat-opening.js';
+import { type Hex, newSigningKeypair, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { invitationIdOf, newInvitationToken } from 'vaults-core/core/invitation.js';
+import type { SeatOpening } from 'vaults-core/core/seat-opening.js';
 import {
   openNonceSecrets,
   startNonceSecret,
   startNonceSecretAgain
-} from '../../../src/midnight/company-nonce-secret.js';
-import { assertWireRecord, toWire, type WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { directoryEntryMade, type DirectoryFiling } from '../../../src/midnight/seat-directory.js';
-import { attemptsFromJournalVersions, PaymentJournalInStore } from '../../../src/midnight/vault-journal.js';
-import type { Note } from '../../../src/midnight/vault-notes.js';
+} from 'vaults-core/midnight/company-nonce-secret.js';
+import { assertWireRecord, toWire, type WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { directoryEntryMade, type DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
+import { attemptsFromJournalVersions, PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
+import type { Note } from 'vaults-core/midnight/vault-notes.js';
 import {
   MemorySealedPoolStore,
   SealedNotePool,
   type SealedPool,
   sealPool,
   VaultRecordPassedOverAbove
-} from '../../../src/midnight/vault-pool.js';
-import { type ASeat, aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
-import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
-import { leavesOfTheContract, seatOpenedFor } from '../../../src/testing/directory-seats.js';
-import { retirementsOnChain } from '../../../src/testing/directory-seats.js';
-import {
-  invitedAsRaised,
-  invitedSeatsOfTheTestChain,
-  proposalIdentityOfTheContract
-} from '../../../src/testing/invitation-approved.js';
-import { aCompanysRecords } from '../../../src/testing/record-tree-double.js';
-import { readRoutesOverSend } from '../../../src/testing/service-routes-in-memory.js';
-import { manifestInto, storeReachOver } from '../../../src/testing/writes-over-a-send.js';
+} from 'vaults-core/midnight/vault-pool.js';
+import { type ASeat, aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { describe, expect, it } from 'vitest';
+
 import { fileTheChainsSecretAsTheNewest, fileThePoolTheChainHolds } from './deposit-on-device.js';
 import { deviceVaultHoldings } from './device-vault-holdings.js';
 import { FilingNotBelieved, HttpSealedPoolStore } from './http-sealed-pool-store.js';
 import type { InvitationSend as WireSend } from './invitation-on-device.js';
+import { leavesOfTheContract, seatOpenedFor } from './testing/directory-seats.js';
+import { retirementsOnChain } from './testing/directory-seats.js';
+import {
+  invitedAsRaised,
+  invitedSeatsOfTheTestChain,
+  proposalIdentityOfTheContract
+} from './testing/invitation-approved.js';
+import { aCompanysRecords } from './testing/record-tree-double.js';
+import { readRoutesOverSend } from './testing/service-routes-in-memory.js';
+import { manifestInto, storeReachOver } from './testing/writes-over-a-send.js';
 import { type VaultAsTheWalletRead } from './vault-doors.js';
 import { directoryJudge } from './vault-page-doors.js';
 import { theVaultAsItsSignersHoldIt } from './vault-read-here.js';

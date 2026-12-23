@@ -6,18 +6,18 @@
  * of it checked where the ledger loads (`claimRefusal`). A page reads vendors through this alone; admitting or
  * changing one signs with a seat's key and is done in the wallet (`admitVendorHere`, `changeVendorHere`).
  */
-import type { KeysHeld } from '../../../src/core/company-key.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
 import { keysByPurpose } from './keys-by-purpose.js';
-import { madeByRefusal, whyVendorNotPayable } from '../../../src/core/person-record.js';
-import { openVendor, vendorVersionsRefusal, type VendorRecord } from '../../../src/core/vendor-record.js';
-import type { NetworkName } from '../../../src/midnight/network.js';
+import { madeByRefusal, whyVendorNotPayable } from 'vaults-core/core/person-record.js';
+import { openVendor, vendorVersionsRefusal, type VendorRecord } from 'vaults-core/core/vendor-record.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
 import {
   fromCompanyWire,
   verifiedCompanyFiler,
   type SealedCompanyRecord
-} from '../../../src/midnight/sealed-record-wire.js';
-import { companyRecordKey } from '../../../src/midnight/seat-directory.js';
-import { companyRecordEntry } from '../../../src/midnight/record-manifest.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordKey } from 'vaults-core/midnight/seat-directory.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
 import { readAddressClaim, typedAddressIsShielded } from 'midnight-identity/profile/address-claim';
 import { judgeIn, kindAsked, namedHere, type DirectoryRead } from './vault-page-doors.js';
 import type { InvitingCompany } from './invitation-on-device.js';

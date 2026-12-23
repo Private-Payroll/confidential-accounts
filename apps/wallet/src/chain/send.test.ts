@@ -14,10 +14,10 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 import { Effect } from 'effect';
 import type { Identity } from 'midnight-identity';
 import { addressFor, identityFromWords, newSecret } from 'midnight-identity';
+import { HEX64 } from 'vaults-core/core/crypto.js';
+import { neverReached, refusedAtTheDoor } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
 import { describe, expect, it } from 'vitest';
 
-import { HEX64 } from '../../../../src/core/crypto.js';
-import { neverReached, refusedAtTheDoor } from '../../../../src/midnight/fee-payer-stand-ins.test-support.js';
 import { NETWORK } from '../config.js';
 import { carriedBy } from './carried.js';
 import { dustAddressFor } from './dust.js';

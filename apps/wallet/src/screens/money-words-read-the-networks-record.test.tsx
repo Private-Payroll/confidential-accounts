@@ -10,8 +10,8 @@ import { LiveNotice } from './send-notices.js';
  * each in turn, so the screen cannot pass by being written for one network.
  */
 const record = vi.hoisted(() => ({ real: false }));
-vi.mock('../../../../src/core/networks.js', async (importActual) => ({
-  ...(await importActual<typeof import('../../../../src/core/networks.js')>()),
+vi.mock('vaults-core/core/networks.js', async (importActual) => ({
+  ...(await importActual<typeof import('vaults-core/core/networks.js')>()),
   networkIsReal: () => record.real
 }));
 

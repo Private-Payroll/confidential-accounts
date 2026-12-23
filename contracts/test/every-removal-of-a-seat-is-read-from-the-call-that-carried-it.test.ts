@@ -1,11 +1,11 @@
 /* Every removal of a seat the account carried, read in the page's worker from the call that wrote the seat's retirement
  * mark, with the anchored head and seat bar at the end of the block that raised it. */
 import * as runtime from '@midnight-ntwrk/compact-runtime';
+import type { ContractHistory, ContractHistoryEntry } from 'vaults-core/midnight/contract-history.js';
+import { answeredTo, workerDepsWith } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { answerVaultAsk } from 'vaults-web-shared/vault-worker-entry.js';
 import { describe, expect, it } from 'vitest';
 
-import type { ContractHistory, ContractHistoryEntry } from '../../src/midnight/contract-history.js';
-import { answeredTo, workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { ledgerReading, readUnproven } from './a-ledger-reading-unproven-transactions.js';
 import {
   AccountSimulator,

@@ -2,11 +2,12 @@
  * The vault's notes and its secret, worked out in the vault worker from the state the page hands in and the chain's
  * history: a sealed copy, when the secret was set, whether a secret is the vault's, a step's coin, a coin's commitments.
  */
-import { type Hex, HEX64 as HEX64_ASKED } from '../../../src/core/crypto.js';
-import { messageOf, nameOf } from '../../../src/core/what-was-thrown.js';
-import type { VaultCoin } from '../../../src/midnight/vault-coins.js';
+import { fromBase64 } from 'vaults-core/core/base64-bytes.js';
+import { type Hex, HEX64 as HEX64_ASKED } from 'vaults-core/core/crypto.js';
+import { messageOf, nameOf } from 'vaults-core/core/what-was-thrown.js';
+import type { VaultCoin } from 'vaults-core/midnight/vault-coins.js';
+
 import { historyHere } from './account-history-here.js';
-import { fromBase64 } from './base64-bytes.js';
 import type { VaultBuilderDeps } from './vault-builder.js';
 import type { VaultAnswer, VaultAsk, VaultRebuildAsked, VaultRebuilt } from './vault-worker-client.js';
 import type { WorkerDeps } from './vault-worker-deps.js';
@@ -22,7 +23,7 @@ const ledgerHere = (d: Pick<WorkerDeps, 'vault' | 'runtimeState'>, state: string
  * Only the page holds the key that opens it; nothing here can.
  */
 async function ownChainCopyHere(d: WorkerDeps, ask: Extract<VaultAsk, { ask: 'own-chain-copy' }>) {
-  const copies = await import('../../../src/midnight/secret-copies-on-the-chain.js');
+  const copies = await import('vaults-core/midnight/secret-copies-on-the-chain.js');
   const found = copies.readersCopyOnTheChain(ledgerHere(d, ask.state), d.vault.pureCircuits, {
     reader: String(ask.reader).toLowerCase() as Hex,
     of: ask.of === 'copies-written' ? 'copies-written' : 'commitment'
@@ -85,7 +86,7 @@ async function namingForTheRebuild(
     .filter((x) => HEX64_ASKED.test(x));
   let copy: string[] | null = null;
   if (ask.state !== undefined && HEX64_ASKED.test(read)) {
-    const copies = await import('../../../src/midnight/secret-copies-on-the-chain.js');
+    const copies = await import('vaults-core/midnight/secret-copies-on-the-chain.js');
     const state = ask.state;
     const found = copies.secretsForARebuild(() => ledgerHere(d, state), d.vault.pureCircuits, {
       vault,
@@ -126,7 +127,7 @@ async function depositsOnTheChain(
     said.push("the vault's state was not handed in, so no deposit is named from its records on the chain");
     return [];
   }
-  const { depositsOpened } = await import('../../../src/midnight/deposits-on-the-chain.js');
+  const { depositsOpened } = await import('vaults-core/midnight/deposits-on-the-chain.js');
   try {
     const { opened, unopened } = depositsOpened(ledgerHere(d, ask.state), d.vault.pureCircuits, { vault, secrets });
     if (unopened.length > 0)
@@ -155,7 +156,7 @@ async function coinsTheChainNames(
   if (naming === null) return [];
   const deposits = await depositsOnTheChain(d, ask, vault, naming.nonceSecrets.secrets, said);
   if (ask.walk === undefined) return deposits;
-  const { walkCompanyRecords } = await import('../../../src/midnight/rebuild-from-records.js');
+  const { walkCompanyRecords } = await import('vaults-core/midnight/rebuild-from-records.js');
   const walked = await walkCompanyRecords({
     vault,
     deposits,
@@ -185,8 +186,8 @@ async function vaultRebuiltHere(d: Pick<WorkerDeps, 'vault' | 'runtimeState'>, a
     );
   }
   const [{ compiledOutputCommitment }, recovery] = await Promise.all([
-    import('../../../src/midnight/rebuild-from-records.js'),
-    import('../../../src/midnight/vault-pool-reconciled.js')
+    import('vaults-core/midnight/rebuild-from-records.js'),
+    import('vaults-core/midnight/vault-pool-reconciled.js')
   ]);
   const said: string[] = [];
   const coinOf = (c: { nonce: string; token: string; value: string }) => ({
@@ -275,8 +276,8 @@ export const vaultNotesAnswered = async (
     case 'step-kept': {
       /* The coin a journalled step kept, worked out with the vault's own functions: a merge's, or a payment's change. */
       const [{ keptByAStep }, { nonceCircuitsFrom }] = await Promise.all([
-        import('../../../src/midnight/vault-made-coins.js'),
-        import('../../../src/midnight/vault-coin-nonces.js')
+        import('vaults-core/midnight/vault-made-coins.js'),
+        import('vaults-core/midnight/vault-coin-nonces.js')
       ]);
       const coinOf = (n: { nonce: string; token: string; value: string }) => ({
         nonce: n.nonce,
@@ -306,8 +307,8 @@ export const vaultNotesAnswered = async (
     case 'commitments': {
       /* The two commitments a coin has: as an output the ledger records, and as the note the vault holds. */
       const [{ compiledOutputCommitment }, { commitmentForNote }] = await Promise.all([
-        import('../../../src/midnight/rebuild-from-records.js'),
-        import('../../../src/midnight/vault-recovery.js')
+        import('vaults-core/midnight/rebuild-from-records.js'),
+        import('vaults-core/midnight/vault-recovery.js')
       ]);
       const coin = { nonce: ask.coin.nonce, token: ask.coin.token, value: BigInt(ask.coin.value) };
       const output = (await compiledOutputCommitment())(coin, ask.vault);

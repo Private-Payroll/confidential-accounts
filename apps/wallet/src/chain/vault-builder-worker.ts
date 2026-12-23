@@ -1,5 +1,5 @@
 import { ensureBuffer } from 'midnight-identity/browser';
-import { startVaultWorker } from '../../../../packages/web-shared/src/vault-worker-entry.js';
+import { startVaultWorker } from 'vaults-web-shared/vault-worker-entry.js';
 import { vaultBuilderDeps } from './vault-builder.js';
 
 /**

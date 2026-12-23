@@ -4,16 +4,15 @@
  */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountHoldersRead, RecordsKeyStatement } from 'midnight-identity/profile/records-key';
-
-import { fromHex, type Hex } from '../../../src/core/crypto.js';
-import { type ProposalIdentityOf } from '../../../src/core/invitation.js';
-import type { LeafOf, SeatOpening } from '../../../src/core/seat-opening.js';
-import type { Account } from '../../../src/core/types.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import type { OwnCopyOpener } from '../../../src/midnight/on-chain-seal.js';
-import { directoryEntry, type RecordRead } from '../../../src/midnight/record-manifest.js';
-import { type CheckedHead } from '../../../src/midnight/record-tree.js';
+import { fromHex, type Hex } from 'vaults-core/core/crypto.js';
+import { type ProposalIdentityOf } from 'vaults-core/core/invitation.js';
+import type { LeafOf, SeatOpening } from 'vaults-core/core/seat-opening.js';
+import type { Account } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import type { OwnCopyOpener } from 'vaults-core/midnight/on-chain-seal.js';
+import { directoryEntry, type RecordRead } from 'vaults-core/midnight/record-manifest.js';
+import { type CheckedHead } from 'vaults-core/midnight/record-tree.js';
 import {
   askedFor,
   DIRECTORY,
@@ -22,8 +21,8 @@ import {
   neverEnteredIn,
   type RecordsAsked,
   type RecordsHeld
-} from '../../../src/midnight/records-held.js';
-import { type SealedCompanyRecord, type WireRecord } from '../../../src/midnight/sealed-record-wire.js';
+} from 'vaults-core/midnight/records-held.js';
+import { type SealedCompanyRecord, type WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import {
   type AccountHeld,
   type CommitteeKey,
@@ -34,9 +33,10 @@ import {
   FILING_REFUSAL,
   notOnTheChainNow,
   type RetiredOnChain
-} from '../../../src/midnight/seat-directory.js';
-import { statementsCountedFor } from '../../../src/midnight/seat-records-keys.js';
-import type { PoolSigner } from '../../../src/midnight/vault-pool.js';
+} from 'vaults-core/midnight/seat-directory.js';
+import { statementsCountedFor } from 'vaults-core/midnight/seat-records-keys.js';
+import type { PoolSigner } from 'vaults-core/midnight/vault-pool.js';
+
 import type { DeviceRecords, DeviceSigner } from './deposit-on-device.js';
 import { believedIn, memberHere, replaysOf } from './directory-replayed-here.js';
 import { type DirectoryReplaysKept } from './directory-replays-kept.js';

@@ -3,9 +3,9 @@
  */
 import type { Server } from 'node:http';
 
+import { bodyList, bodyString } from 'vaults-core/testing/answer-body.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { bodyList, bodyString } from '../testing/answer-body.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 import { signInWithAWallet } from '../testing/wallet-session.js';
@@ -21,7 +21,7 @@ useOnlyTheseSettings({
 
 const ORIGIN = 'https://payroll.example';
 /** The routes run over a simulated ledger handed in before the entry point is imported: these cases are no evidence about a chain. */
-const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('../core/ledger.js');
+const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 handInWiring({
   name: 'simulated',
@@ -31,7 +31,7 @@ handInWiring({
 });
 
 const { app } = await importTheServer();
-const { theNetwork } = await import('../midnight/network.js');
+const { theNetwork } = await import('../network-setting.js');
 const NETWORK = theNetwork();
 
 let server: Server;

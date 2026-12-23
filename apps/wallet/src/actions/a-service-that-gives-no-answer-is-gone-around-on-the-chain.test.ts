@@ -4,28 +4,23 @@ import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
 import { identityFromWords } from 'midnight-identity';
 import { of } from 'rxjs';
-import { describe, expect, it, vi } from 'vitest';
-
-import { aProposalFilingBody } from '../../../../packages/web-shared/src/company-view.test-support.js';
-import { nothingWasSentBy } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
-import {
-  handedOver,
-  notThroughOurService,
-  ServiceNotReached,
-  serviceNotReached
-} from '../../../../packages/web-shared/src/hand-over.js';
-import { DEVICE_RAISE_VERSION } from '../../../../src/core/device-raise.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
-import { type CompanyService, OUR_SERVICE } from '../../../../src/midnight/company-service-record.js';
-import { readRoutesOver } from '../../../../src/testing/service-routes-in-memory.js';
-import { holdersAdopting, vaultServiceOver, viewOver } from '../../../../src/testing/writes-over-a-send.js';
+import { DEVICE_RAISE_VERSION } from 'vaults-core/core/device-raise.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { type CompanyService, OUR_SERVICE } from 'vaults-core/midnight/company-service-record.js';
 import {
   dustSpentOn,
   theFeeFor,
   withItsFeeAdded
-} from '../../../../src/wiring/a-call-with-only-its-fee-added.test-support.js';
-import { callsIn, type Unproven } from '../../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
+} from 'vaults-core/testing/a-call-with-only-its-fee-added.test-support.js';
+import { callsIn, type Unproven } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { aProposalFilingBody } from 'vaults-web-shared/company-view.test-support.js';
+import { nothingWasSentBy } from 'vaults-web-shared/governed-call-on-device.js';
+import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
+import { handedOver, notThroughOurService, ServiceNotReached, serviceNotReached } from 'vaults-web-shared/hand-over.js';
+import { readRoutesOver } from 'vaults-web-shared/testing/service-routes-in-memory.js';
+import { holdersAdopting, vaultServiceOver, viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+import { describe, expect, it, vi } from 'vitest';
+
 import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
 import type { OwnWalletDoors } from '../chain/sent-straight-to-the-chain.js';
 import WORDS from '../locales/en.json';

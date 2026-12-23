@@ -1,6 +1,7 @@
 /** Which of the company's vaults owe a new secret, read by the signers page on load from the chain alone, by the
  * reasons the wallet's own rule takes from the chain; a vault whose read fails is named unread, never owing nothing. */
 import type { AccountAddress } from 'midnight-identity/profile/company-label';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
 import { removalsOnTheChainHere } from 'vaults-web-shared/removals-on-the-chain.js';
 import { publishedKeysOnce } from 'vaults-web-shared/sealing-keys-here.js';
 import type { VaultBuilderClient, VaultOnChainOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
@@ -11,7 +12,6 @@ import {
   whenTheSecretWasSetHere
 } from 'vaults-web-shared/who-holds-the-vaults-secret.js';
 
-import { type Hex, HEX64 } from '../../../../src/core/crypto.js';
 import { onTheChainIn, type PageView, vaultOnChainIn, walletIndexerIn } from './filing-judge.js';
 import { keyringFor } from './keyring-person.js';
 import { theVaultBuilder } from './vault-builder.js';

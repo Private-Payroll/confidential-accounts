@@ -13,6 +13,42 @@ import { identityFromWords, newWords } from 'midnight-identity';
 import { drawCompanyLabel, readAccountAddress } from 'midnight-identity/profile/company-label';
 import { parseAsk } from 'midnight-identity/profile/request';
 import { unlockKeyFor } from 'midnight-identity/profile/unlock';
+import { fromHex, type Hex, newSigningKeypair, newWrappingKeypair, toHex } from 'vaults-core/core/crypto.js';
+import { UNLOCK_PURPOSE, UNLOCK_WINDOW_MS, unlockAsk } from 'vaults-core/core/wallet-unlock.js';
+import {
+  admitToNonceSecret,
+  newNonceSecret,
+  openNewestNonceSecrets,
+  rotateNonceSecret
+} from 'vaults-core/midnight/company-nonce-secret.js';
+import { depositCoinFor, depositReferenceOf, depositsOpened } from 'vaults-core/midnight/deposits-on-the-chain.js';
+import { type NoteEvents, type ServedEvent, type VaultTransactions } from 'vaults-core/midnight/note-index.js';
+import { type PayoutLeafInput } from 'vaults-core/midnight/payout-tree.js';
+import {
+  type CompanyRecords,
+  compiledOutputCommitment,
+  walkCompanyRecords
+} from 'vaults-core/midnight/rebuild-from-records.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { changeCoinOf, type VaultCoin } from 'vaults-core/midnight/vault-coins.js';
+import { PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
+import { changeNoteOf } from 'vaults-core/midnight/vault-made-coins.js';
+import { type Note, smallestNoteCovering } from 'vaults-core/midnight/vault-notes.js';
+import { vaultOutputHistoryFrom } from 'vaults-core/midnight/vault-output-history.js';
+import {
+  type FiledPoolVersion,
+  MemorySealedPoolStore,
+  type PoolSigner,
+  SealedNotePool
+} from 'vaults-core/midnight/vault-pool.js';
+import { reconcileVaultPool } from 'vaults-core/midnight/vault-pool-reconciled.js';
+import { commitmentForNote, describeRecovery } from 'vaults-core/midnight/vault-recovery.js';
+import { noFurtherNote } from 'vaults-core/midnight/vault-step-notes.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { type ASeat, aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
+import { servedBytes } from 'vaults-core/testing/served-state.js';
+import { keptInMemory } from 'vaults-core/testing/vault-records-kept-in-memory.js';
 import {
   depositCoinOnThisDevice,
   type DeviceSigner,
@@ -21,59 +57,23 @@ import {
 } from 'vaults-web-shared/deposit-on-device.js';
 import { HttpSealedPoolStore } from 'vaults-web-shared/http-sealed-pool-store.js';
 import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-on-device.js';
+import { answeredTo, workerDepsWith } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { readRoutesOverSend } from 'vaults-web-shared/testing/service-routes-in-memory.js';
+import { manifestKept, storeReachOpenedEachTime } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { answerVaultAsk } from 'vaults-web-shared/vault-worker-entry.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { fromHex, type Hex, newSigningKeypair, newWrappingKeypair, toHex } from '../../src/core/crypto.js';
-import { UNLOCK_PURPOSE, UNLOCK_WINDOW_MS, unlockAsk } from '../../src/core/wallet-unlock.js';
 import type { CompanyWritesAt } from '../../src/db/company-at.js';
 import { partVersionsOf } from '../../src/db/postgres-store.js';
-import {
-  admitToNonceSecret,
-  newNonceSecret,
-  openNewestNonceSecrets,
-  rotateNonceSecret
-} from '../../src/midnight/company-nonce-secret.js';
-import { depositCoinFor, depositReferenceOf, depositsOpened } from '../../src/midnight/deposits-on-the-chain.js';
-import { type NoteEvents, type ServedEvent, type VaultTransactions } from '../../src/midnight/note-index.js';
-import { type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
-import {
-  type CompanyRecords,
-  compiledOutputCommitment,
-  walkCompanyRecords
-} from '../../src/midnight/rebuild-from-records.js';
-import type { WireRecord } from '../../src/midnight/sealed-record-wire.js';
-import { changeCoinOf, type VaultCoin } from '../../src/midnight/vault-coins.js';
-import { PaymentJournalInStore } from '../../src/midnight/vault-journal.js';
-import { changeNoteOf } from '../../src/midnight/vault-made-coins.js';
-import { type Note, smallestNoteCovering } from '../../src/midnight/vault-notes.js';
-import { vaultOutputHistoryFrom } from '../../src/midnight/vault-output-history.js';
-import {
-  type FiledPoolVersion,
-  MemorySealedPoolStore,
-  type PoolSigner,
-  SealedNotePool
-} from '../../src/midnight/vault-pool.js';
-import { reconcileVaultPool } from '../../src/midnight/vault-pool-reconciled.js';
-import { commitmentForNote, describeRecovery } from '../../src/midnight/vault-recovery.js';
-import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
 import { companyCheck } from '../../src/server/readers-route.js';
 import {
   companyVaultAt,
   mountVaultRecords,
   vaultAccountFromTheIndexer
 } from '../../src/server/vault-records-authority.js';
-import { keptInMemory } from '../../src/server/vault-records-kept-in-memory.test-support.js';
-import { aSealedAccount } from '../../src/testing/a-sealed-account-of-members.js';
-import { type ASeat, aSeat, readerOf } from '../../src/testing/a-seat-that-opens-its-own-copy.js';
-import { answeredTo, workerDepsWith } from '../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { aServedDatabase, type ServedDatabase } from '../../src/testing/fresh-store.js';
-import { portOf } from '../../src/testing/port-of.js';
 import { aCompanyMade } from '../../src/testing/scopes-through-their-checks.js';
-import { servedBytes } from '../../src/testing/served-state.js';
-import { readRoutesOverSend } from '../../src/testing/service-routes-in-memory.js';
 import { signedInByTheTestHeader } from '../../src/testing/signed-in-here.js';
-import { manifestKept, storeReachOpenedEachTime } from '../../src/testing/writes-over-a-send.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import {
   Contract as Vault,

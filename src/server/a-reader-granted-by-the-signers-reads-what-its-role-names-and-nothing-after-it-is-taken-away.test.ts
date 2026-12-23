@@ -2,6 +2,19 @@
  * A reader the signers grant at the seat bar reads what its role names, and nothing sealed after its grant is taken away; she holds no seat, so she approves and invites nothing.
  * Over real HTTP with the company's records and directory as the service keeps them, on the stand-in chain and worker of the signers-change support.
  */
+import { type Hex, newSymmetricKey, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { mayInvite } from 'vaults-core/core/roles.js';
+import { openRoster } from 'vaults-core/core/roster-record.js';
+import { keyForThePurpose, openRecord, sealRecord } from 'vaults-core/core/sealed-records.js';
+import {
+  grantEntryOf,
+  openGrants,
+  purposeWrapsFor,
+  readerIdOf,
+  sealGrants
+} from 'vaults-core/midnight/grants-record.js';
+import { filingRefusalOf } from 'vaults-core/midnight/seat-directory.js';
+import { openSpendingPolicy, SPENDING_POLICY_KIND } from 'vaults-core/midnight/spending-policy-record.js';
 import { companyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
 import { grantsChangeFiledHere, grantsWrappedAgainHere } from 'vaults-web-shared/grants-filed-here.js';
@@ -11,13 +24,6 @@ import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device
 import { sealPoliciesToNewSignersHere } from 'vaults-web-shared/spending-policy-here.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex, newSymmetricKey, signingPublicKeyOf } from '../core/crypto.js';
-import { mayInvite } from '../core/roles.js';
-import { openRoster } from '../core/roster-record.js';
-import { keyForThePurpose, openRecord, sealRecord } from '../core/sealed-records.js';
-import { grantEntryOf, openGrants, purposeWrapsFor, readerIdOf, sealGrants } from '../midnight/grants-record.js';
-import { filingRefusalOf } from '../midnight/seat-directory.js';
-import { openSpendingPolicy, SPENDING_POLICY_KIND } from '../midnight/spending-policy-record.js';
 import { keptNow, recordsUnder } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

@@ -3,18 +3,19 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 vi.mock('midnight-identity/network', async (original) =>
   (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
 );
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import postgres from 'postgres';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
+import { productFiles, productRoots } from 'vaults-core/testing/product-files.js';
+import { isShippingCode } from 'vaults-ui/rules/source-rules.test-support';
 
-import { filesUnder, isShippingCode } from '../../packages/ui/src/rules/source-rules.test-support.js';
-import type { Hex } from '../core/crypto.js';
 import { aGate } from '../testing/a-gate.js';
-import { bodyField, bodyString } from '../testing/answer-body.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 
@@ -28,13 +29,13 @@ useOnlyTheseSettings({
 
 const ORIGIN = 'https://payroll.example';
 /** The routes run over a simulated ledger handed in before the entry point is imported: these cases are no evidence about a chain. */
-const { SimulatedLedger, SimulatedProofSystem } = await import('../core/ledger.js');
-const { MidnightCommitments } = await import('../midnight/commitments.js');
+const { SimulatedLedger, SimulatedProofSystem } = await import('vaults-core/core/ledger.js');
+const { MidnightCommitments } = await import('vaults-core/midnight/commitments.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
-const { theNetwork } = await import('../midnight/network.js');
+const { theNetwork } = await import('../network-setting.js');
 const { signInWithAWallet } = await import('../testing/wallet-session.js');
-const { DEVICE_RAISE_VERSION } = await import('../core/device-raise.js');
-const { WRITE_OVERDUE_AFTER_MS } = await import('../core/chain-write-bound.js');
+const { DEVICE_RAISE_VERSION } = await import('vaults-core/core/device-raise.js');
+const { WRITE_OVERDUE_AFTER_MS } = await import('vaults-core/core/chain-write-bound.js');
 const { PostgresStore } = await import('../db/postgres-store.js');
 const { companyAccessIn } = await import('../db/scopes.js');
 const { thePersonSignedInBy } = await import('../testing/scopes-through-their-checks.js');
@@ -489,10 +490,8 @@ describe('A ROUTE THAT NAMED A PROPOSAL, A PERSON OR A VAULT RECORD WITHOUT ITS 
 
   it('no source file of the service, the page, the wallet or the packages names such a path', () => {
     const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-    const inEach = (d: string) => readdirSync(ROOT + d).flatMap((n) => [`${d}/${n}/src`, `${d}/${n}/scripts`]);
-    const roots = ['src', 'scripts', ...inEach('apps'), ...inEach('packages')].filter((dir) => existsSync(ROOT + dir));
-    const named = roots
-      .flatMap((dir) => filesUnder(ROOT, dir, (p) => isShippingCode(p) || p.endsWith('.mjs')))
+    const named = productFiles(ROOT, [...productRoots(ROOT), 'apps'])
+      .filter((file) => isShippingCode(file) || file.endsWith('.mjs'))
       .filter((file) => NO_COMPANY.test(readFileSync(ROOT + file, 'utf8')));
     /* RED WHEN: a source file names a path that leaves its company out again. */
     expect(named).toEqual([]);

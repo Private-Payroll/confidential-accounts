@@ -1,11 +1,8 @@
 import { createConstructorContext } from '@midnight-ntwrk/compact-runtime';
 import * as L from '@midnightntwrk/ledger-v9';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { describe, expect, it } from 'vitest';
-
-import { Contract as VaultContract, ledger as vaultLedger } from '../../contracts/managed-vault/contract/index.js';
-import { keyFileAround, operationHolding } from '../testing/an-operation-holding.js';
-import { DEPLOYED_CIRCUITS, PLUGIN_CIRCUITS } from './deferral.js';
+import { Contract as VaultContract, ledger as vaultLedger } from 'vaults-contracts/vault';
+import { DEPLOYED_CIRCUITS, PLUGIN_CIRCUITS } from 'vaults-core/midnight/deferral.js';
 import {
   accountCircuitsIn,
   circuitsNotThisBuilds,
@@ -13,9 +10,11 @@ import {
   startingLedgerFrom,
   vaultBornHeldRefusal,
   type VaultStartingLedger
-} from './vault-circuits.js';
-import type { Committee } from './vault-committee.js';
-import { VAULT_CIRCUITS } from './vault-contract.js';
+} from 'vaults-core/midnight/vault-circuits.js';
+import type { Committee } from 'vaults-core/midnight/vault-committee.js';
+import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
+import { keyFileAround, operationHolding } from 'vaults-core/testing/an-operation-holding.js';
+import { describe, expect, it } from 'vitest';
 
 const ACCOUNT = 'c0'.repeat(32);
 const none = (): never => {

@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
+import type { Asset, AssetRegistry } from 'vaults-core/core/assets.js';
 import type * as keyringModule from 'vaults-web-shared/keyring.js';
 import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
 import type * as spendingPolicyReadHereModule from 'vaults-web-shared/spending-policy-read-here.js';
 import type * as walletAsksModule from 'vaults-web-shared/wallet-asks.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { Asset, AssetRegistry } from '../../../../src/core/assets.js';
 import policyWords from '../locales/pages/policies/en.json';
 import type * as filingJudgeModule from './filing-judge.js';
 import { aViewOf } from './page-view.test-support.js';
@@ -204,8 +204,8 @@ const EDITED = { periodStart: 5n };
 describe("the company's signed state a policy's keys are made from", () => {
   /* RED WHEN: the state a policy's keys are made from is read and used unjudged, so a body no seat the directory names filed would make the keys. */
   it("is believed only as the page's judge believes it: a body the judge refuses is not used", async () => {
-    const { signCompanyFiling, toCompanyWire } = await import('../../../../src/midnight/sealed-record-wire.js');
-    const { newSigningKeypair } = await import('../../../../src/core/crypto.js');
+    const { signCompanyFiling, toCompanyWire } = await import('vaults-core/midnight/sealed-record-wire.js');
+    const { newSigningKeypair } = await import('vaults-core/core/crypto.js');
     const company = 'acc_Company00001';
     kr.stateFiled = [
       toCompanyWire(

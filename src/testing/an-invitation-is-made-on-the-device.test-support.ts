@@ -1,16 +1,15 @@
 /** What the invitation tests share: the joiner's wallet and the leaves and addresses the account's own scheme makes. */
 import { committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { aJoinersWallet, aWalletSecret } from 'vaults-core/testing/a-joiners-wallet.js';
 import { vi } from 'vitest';
-
-import type { Hex } from '../core/crypto.js';
-import { aJoinersWallet, aWalletSecret } from './a-joiners-wallet.js';
 vi.mock('midnight-identity/network', async (original) =>
   (await import('./a-test-network.js')).aBuildForTheTestNetwork(original)
 );
 import { identityFromSecret } from 'midnight-identity';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
+import { SimulatedCommitments } from 'vaults-core/core/ledger.js';
 
-import { SimulatedCommitments } from '../core/ledger.js';
 import { LABEL } from '../server/a-company-of-two-seats.test-support.js';
 
 /* The leaf each opening makes, as a device's vault worker works it out with the account's own scheme. */

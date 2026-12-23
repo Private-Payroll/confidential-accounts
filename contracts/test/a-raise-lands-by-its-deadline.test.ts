@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { AccountSimulator, privateStateFor, change, payoutTreeOf } from './simulator.js';
 import { pureCircuits } from '../managed/contract/index.js';
-import { toHex, fromHex } from '../../src/core/crypto.js';
+import { toHex, fromHex } from 'vaults-core/core/crypto.js';
 
 const A = privateStateFor(1);
 const B = privateStateFor(2);

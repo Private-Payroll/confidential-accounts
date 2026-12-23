@@ -1,9 +1,9 @@
+import { toHex } from 'vaults-core/core/crypto.js';
+import { NonceSecretUnreadable } from 'vaults-core/midnight/company-nonce-secret.js';
+import { cellsOf, SEALING_KEY_BYTES } from 'vaults-core/midnight/on-chain-seal.js';
+import { aSeat } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { describe, expect, it } from 'vitest';
 
-import { toHex } from '../../../src/core/crypto.js';
-import { NonceSecretUnreadable } from '../../../src/midnight/company-nonce-secret.js';
-import { cellsOf, SEALING_KEY_BYTES } from '../../../src/midnight/on-chain-seal.js';
-import { aSeat } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
 import { accountReadsAnswered } from './account-reads-answered.js';
 import { nonceSecretOpenerOf } from './own-copy-opened.js';
 

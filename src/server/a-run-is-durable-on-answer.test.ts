@@ -7,12 +7,12 @@ import { execFileSync } from 'node:child_process';
 import type { Server } from 'node:http';
 
 import postgres from 'postgres';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { z } from 'zod';
 
-import type { Hex } from '../core/crypto.js';
 import { migrate } from '../db/migrate.js';
 import { PostgresStore } from '../db/postgres-store.js';
-import { bodyField } from '../testing/answer-body.js';
 import { theMembersScope } from '../testing/scopes-through-their-checks.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 import { aServerOfItsOwn } from '../testing/test-database.js';
@@ -47,10 +47,10 @@ useOnlyTheseSettings({
 });
 const ORIGIN = 'https://payroll.example';
 /** The routes run over a simulated ledger handed in before the entry point is imported: these cases are no evidence about a chain. */
-const { SimulatedLedger, SimulatedProofSystem } = await import('../core/ledger.js');
-const { MidnightCommitments } = await import('../midnight/commitments.js');
+const { SimulatedLedger, SimulatedProofSystem } = await import('vaults-core/core/ledger.js');
+const { MidnightCommitments } = await import('vaults-core/midnight/commitments.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
-const { theNetwork } = await import('../midnight/network.js');
+const { theNetwork } = await import('../network-setting.js');
 const { signInWithAWallet } = await import('../testing/wallet-session.js');
 const { aFounder, companiesThatRaiseRuns, theRaiseOf } = await import('./companies-that-raise-runs.test-support.js');
 const { stampedFor } = await import('../db/store-network.js');

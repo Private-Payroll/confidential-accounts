@@ -1,8 +1,8 @@
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
+import { accountAtOneBlockOver, accountCallChainOf } from 'vaults-core/midnight/one-block-read.js';
+import { publicDataProviderFor } from 'vaults-web-shared/public-data.js';
 
-import { accountAtOneBlockOver, accountCallChainOf } from '../../../../packages/web-shared/src/one-block-read.js';
-import { publicDataProviderFor } from '../../../../packages/web-shared/src/public-data.js';
 import type { CompanyChain } from '../actions/company-reach.js';
 import { deployFromIndexerAt, fromIndexerAt, holdersOnChain } from './company-label-on-chain.js';
 

@@ -1,8 +1,8 @@
 /** The vault's half of a converter change: what it refuses before it asks the account, and the converter it keeps. */
 import { CompactTypeBytes, persistentHash } from '@midnight-ntwrk/compact-runtime';
+import { fromHex } from 'vaults-core/core/crypto.js';
 import { describe, expect, it } from 'vitest';
 
-import { fromHex } from '../../src/core/crypto.js';
 import { pureCircuits as P, VaultChange } from '../managed/contract/index.js';
 import { A, ACCOUNT_KEYS_ON_DISK, B, bytes, World, ZERO } from './a-vault-with-its-account.js';
 import { change, retirePayloadOf } from './simulator.js';

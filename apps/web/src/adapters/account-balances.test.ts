@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatTokenAmount, visibilityOf } from 'vaults-ui/format/token-amount';
 import type { AddressesAndBalancesShown } from 'midnight-identity/profile/addresses-and-balances';
-import { NIGHT, StaticAssetRegistry, type Asset } from '../../../../src/core/assets.js';
+import { NIGHT, StaticAssetRegistry, type Asset } from 'vaults-core/core/assets.js';
 import { WalletDidNotShowAddressesAndBalances } from 'vaults-web-shared/wallet-records-key.js';
 import { US_TO_A_WALLET, WalletClosed } from 'vaults-web-shared/wallet-sign-in.js';
 import {

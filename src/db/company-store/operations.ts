@@ -1,6 +1,7 @@
 /** Every company operation, defined once over its scope, for the store and for a command's transaction alike. */
-import { ROSTER_ID } from '../../core/roster-record.js';
-import type { SealedAccount, SealedProposal, SealedRun } from '../../core/types.js';
+import { ROSTER_ID } from 'vaults-core/core/roster-record.js';
+import type { SealedAccount, SealedProposal, SealedRun } from 'vaults-core/core/types.js';
+
 import type { CompanyScope, CompanyWrite } from '../company-store.js';
 import { noteWriter } from '../store-network.js';
 import { companyRecordsIn, fileCompanyRecordIn } from '../vault-records.js';

@@ -1,8 +1,9 @@
 /** Sign-in sessions and the sealed key bundle a person keeps here, which this service cannot open. */
+import type { Sealed } from 'vaults-core/core/crypto.js';
+
 import { VersionMoved, versionOf } from '../db/company-store/versioned.js';
 import type { PostgresStore } from '../db/postgres-store.js';
 import type { NotSignedIn as NotSignedInRead, PersonScopeOf, SignedIn } from '../db/scopes.js';
-import type { Sealed } from './crypto.js';
 import type { SessionStore, SessionSummary } from './sessions.js';
 
 export interface SessionToken {

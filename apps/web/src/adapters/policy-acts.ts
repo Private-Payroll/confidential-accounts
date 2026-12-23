@@ -6,7 +6,7 @@ import {
   type Asset,
   type AssetId,
   type AssetRegistry
-} from '../../../../src/core/assets.js';
+} from 'vaults-core/core/assets.js';
 import {
   changeHoldersOf,
   whatAChangeCosts,
@@ -14,13 +14,13 @@ import {
   type ChangeHolders,
   type GovernanceChangeAsked,
   type PublicFact
-} from '../../../../src/core/change-costs.js';
+} from 'vaults-core/core/change-costs.js';
 import {
   POLICY_BANDS,
   POLICY_PERIODS,
   policyPeriodNamed,
   type PolicyPeriodId
-} from '../../../../src/midnight/spending-policy-record.js';
+} from 'vaults-core/midnight/spending-policy-record.js';
 import { HttpCompanyRecordStore } from 'vaults-web-shared/http-sealed-pool-store.js';
 import {
   countOf,

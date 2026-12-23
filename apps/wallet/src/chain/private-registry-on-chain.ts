@@ -10,11 +10,11 @@ import {
   type ReleasedContract,
   type ReleasedVersion
 } from 'midnight-identity/wallet/released-versions';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { networkRecord } from '../../../../src/core/networks.js';
-import type { LeafScheme } from '../../../../src/core/signer-leaf.js';
-import { readContractAuthority, type AuthorityRead } from '../../../../src/midnight/contract-authority-read.js';
-import { registryAuthorityRefusal } from '../../../../src/wiring/registry-call-checks.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { networkRecord } from 'vaults-core/core/networks.js';
+import type { LeafScheme } from 'vaults-core/core/signer-leaf.js';
+import { readContractAuthority, type AuthorityRead } from 'vaults-core/midnight/contract-authority-read.js';
+import { registryAuthorityRefusal } from 'vaults-core/wiring/registry-call-checks.js';
 import { seatAt } from '../keyring/seat-at.js';
 import type { AccountBuilding } from './account-builder-client.js';
 import { bytesOf, contractStateOfHex, publishedBuildOfState, type PublishedBuild } from './published-build.js';
@@ -303,6 +303,6 @@ export function liveRegistryReads(network: string, indexerUri: string, build: Ac
       (await build({ ask: 'registry-values', registryState: base64.encode(bytesOf(hex)), tags })).values.map((v) =>
         v === null ? null : base64.decode(v)
       ),
-    scheme: async () => (await import('../../../../src/midnight/commitments.js')).MidnightCommitments
+    scheme: async () => (await import('vaults-core/midnight/commitments.js')).MidnightCommitments
   });
 }

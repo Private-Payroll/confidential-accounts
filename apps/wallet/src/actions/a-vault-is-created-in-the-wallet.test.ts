@@ -3,30 +3,27 @@ import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
 import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
 import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { NO_VAULT_COUNTED } from 'vaults-core/core/seat-rights.js';
+import { refuseLeavingAVaultShort } from 'vaults-core/core/vault-approvers.js';
+import type * as VaultKeys from 'vaults-core/core/vault-keys.js';
+import type * as SecretReaders from 'vaults-core/midnight/secret-readers.js';
+import type { SealedPool } from 'vaults-core/midnight/vault-pool.js';
+import { aServedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { accountAddressFrom, vaultAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import type { OpenedAccount } from 'vaults-web-shared/company-judges.js';
+import type { HoldersStanding } from 'vaults-web-shared/company-view-probe.js';
+import type { DeviceRecords } from 'vaults-web-shared/deposit-on-device.js';
+import type * as DirectoryFiledHere from 'vaults-web-shared/directory-filed-here.js';
+import type { Keyring, KeyringMetadata } from 'vaults-web-shared/keyring-blob.js';
+import type { AnsweredCall } from 'vaults-web-shared/records-source.js';
+import type * as RosterFiledHere from 'vaults-web-shared/roster-filed-here.js';
+import type { SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
+import type { AccountCallChainOnTheWire, VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { OpenedAccount } from '../../../../packages/web-shared/src/company-judges.js';
-import type { HoldersStanding } from '../../../../packages/web-shared/src/company-view-probe.js';
-import type { DeviceRecords } from '../../../../packages/web-shared/src/deposit-on-device.js';
-import type * as DirectoryFiledHere from '../../../../packages/web-shared/src/directory-filed-here.js';
-import type { Keyring, KeyringMetadata } from '../../../../packages/web-shared/src/keyring-blob.js';
-import type { AnsweredCall } from '../../../../packages/web-shared/src/records-source.js';
-import type * as RosterFiledHere from '../../../../packages/web-shared/src/roster-filed-here.js';
-import type { SecretKeptHere } from '../../../../packages/web-shared/src/vault-doors.js';
-import { standIn } from '../../../../packages/web-shared/src/vault-operation.test-support.js';
-import type { DirectoryHere } from '../../../../packages/web-shared/src/vault-page-doors.js';
-import type {
-  AccountCallChainOnTheWire,
-  VaultBuilderClient
-} from '../../../../packages/web-shared/src/vault-worker-client.js';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { NO_VAULT_COUNTED } from '../../../../src/core/seat-rights.js';
-import { refuseLeavingAVaultShort } from '../../../../src/core/vault-approvers.js';
-import type * as VaultKeys from '../../../../src/core/vault-keys.js';
-import type * as SecretReaders from '../../../../src/midnight/secret-readers.js';
-import type { SealedPool } from '../../../../src/midnight/vault-pool.js';
-import { aServedAccount } from '../../../../src/testing/a-sealed-account-of-members.js';
-import { accountAddressFrom, vaultAddressFrom } from '../../../../src/testing/branded-ids.js';
 import type { HeldKeyring } from '../keyring/held-keyring.js';
 import EN from '../locales/en.json' with { type: 'json' };
 import type { CompanyChain, CompanyReach } from './company-reach.js';
@@ -47,14 +44,14 @@ const t = vi.hoisted(() => ({
   order: [] as string[],
   filed: 'filed' as unknown
 }));
-vi.mock('../../../../src/midnight/secret-readers.js', async (real) => ({
+vi.mock('vaults-core/midnight/secret-readers.js', async (real) => ({
   ...(await real<typeof SecretReaders>()),
   rosterRefusalOf: (input: { seats: unknown }) => {
     t.refusalSeats.push(input.seats);
     return t.refusal;
   }
 }));
-vi.mock('../../../../src/core/vault-keys.js', async (real) => ({
+vi.mock('vaults-core/core/vault-keys.js', async (real) => ({
   ...(await real<typeof VaultKeys>()),
   rosterVaultKeys: (account: { signers: { id: string; vaultKeys?: { recordsKey: string } }[] }) =>
     account.signers.map((x) => ({
@@ -65,14 +62,14 @@ vi.mock('../../../../src/core/vault-keys.js', async (real) => ({
       keys: x.vaultKeys === undefined ? null : { recordsKey: x.vaultKeys.recordsKey }
     }))
 }));
-vi.mock('../../../../packages/web-shared/src/directory-filed-here.js', async (real) => ({
+vi.mock('vaults-web-shared/directory-filed-here.js', async (real) => ({
   ...(await real<typeof DirectoryFiledHere>()),
   fileTheOwedDirectoryEntry: async (_id: string, owed: { read(): unknown }) => {
     t.order.push(owed.read() === null ? 'filed with nothing owed' : 'filed what was kept');
     return t.filed;
   }
 }));
-vi.mock('../../../../packages/web-shared/src/roster-filed-here.js', async (real) => ({
+vi.mock('vaults-web-shared/roster-filed-here.js', async (real) => ({
   ...(await real<typeof RosterFiledHere>()),
   offerVaultKeysHere: async () => {
     t.order.push('offered');
@@ -539,8 +536,7 @@ describe("a refused start names its kind of stop to the page only from the start
   });
 
   it("names a start's stop, a read that failed and a vault not built, and nothing else", async () => {
-    const { NOT_BUILT, START_READ_STOP, START_STOP } =
-      await import('../../../../packages/web-shared/src/vault-start-stops.js');
+    const { NOT_BUILT, START_READ_STOP, START_STOP } = await import('vaults-web-shared/vault-start-stops.js');
     /*
      * RED WHEN: a kind of stop the start names is not carried, so the page cannot say which read or check stopped it.
      */
@@ -557,9 +553,8 @@ describe("a refused start names its kind of stop to the page only from the start
   });
 
   it('the start step passes the kind of stop to its refusal, for a start not finished and for a vault not built', async () => {
-    const { NOT_BUILT, START_READ_STOP, VaultStartOwed } =
-      await import('../../../../packages/web-shared/src/vault-start-stops.js');
-    const { VaultNotBuilt } = await import('../../../../packages/web-shared/src/vault-created-and-started.js');
+    const { NOT_BUILT, START_READ_STOP, VaultStartOwed } = await import('vaults-web-shared/vault-start-stops.js');
+    const { VaultNotBuilt } = await import('vaults-web-shared/vault-created-and-started.js');
     const told: Record<string, unknown>[] = [];
     const ctx = {
       tell: (o: Record<string, string | number>) => {

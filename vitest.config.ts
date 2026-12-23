@@ -1,35 +1,16 @@
 import { fileURLToPath } from 'node:url';
 
 import { globSync } from 'tinyglobby';
+import { WALLET_SOURCE } from 'vaults-wallet/bundler-aliases';
+import { SERVED_TO_THE_WALLET } from 'vaults-wallet/this-builds-account-keys';
 import type { PluginOption } from 'vite';
 import { defineConfig } from 'vitest/config';
 
-import { SERVED_TO_THE_WALLET } from './apps/wallet/this-builds-account-keys.js';
+import { SOURCE_CONDITION } from './scripts/package-exports.ts';
+import { PROJECTS } from './vitest.projects.ts';
 
 /**
- * Payroll resolves `midnight-identity` through its `exports` map at the emitted build, as an outside consumer does (a
- * test pins a key derivation against that build); the wallet, built from this repository, reaches its source.
- */
-const WALLET = fileURLToPath(new URL('./apps/wallet/', import.meta.url));
-const LIB = fileURLToPath(new URL('./packages/identity/src/', import.meta.url));
-
-/** These spellings mirror the library's `exports` map, so a published subpath is written the same way in both products. */
-const EXACT: Record<string, string> = {
-  'midnight-identity': LIB + 'index.ts',
-  'midnight-identity/browser': LIB + 'browser/index.ts',
-  'midnight-identity/network': LIB + 'wallet/network.ts'
-};
-
-export const walletLibraryResolver = (source: string, importer: string | undefined): string | null => {
-  if (importer === undefined || !importer.startsWith(WALLET)) return null;
-  const exact = EXACT[source];
-  if (exact !== undefined) return exact;
-  if (source.startsWith('midnight-identity/')) return LIB + source.slice('midnight-identity/'.length);
-  return null;
-};
-
-/**
- * Every test this runner collects, split by projectOf into named projects CI runs apart (`--project=<name>`); every
+ * Every test this runner collects, split by projectOf into the named projects of vitest.projects.ts; every
  * path has one answer, so a file never runs twice or not at all, and with no --project the whole suite runs once.
  */
 const SUITE = [
@@ -45,7 +26,9 @@ const SUITE = [
   'apps/web/**/*.test.{ts,tsx}',
   'packages/ui/**/*.test.{ts,tsx}',
   // The browser code both web applications share.
-  'packages/web-shared/src/**/*.test.{ts,tsx}'
+  'packages/web-shared/src/**/*.test.{ts,tsx}',
+  // The rules and chain code the service and both web applications share.
+  'packages/core/src/**/*.test.{ts,tsx}'
 ];
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
@@ -82,34 +65,11 @@ export const projectOf = (rel: string): string => {
     if (/one-off|vendor|run|leg|payroll|paid/.test(name)) return 'service-payments';
     return 'service-records';
   }
-  if (rel.startsWith('src/') || rel.startsWith('scripts/')) return 'service-core-and-scripts';
+  if (rel.startsWith('src/') || rel.startsWith('scripts/') || rel.startsWith('packages/core/'))
+    return 'service-core-and-scripts';
   if (rel.startsWith('packages/')) return 'packages';
   if (rel.startsWith('contracts/')) return 'contracts-logic';
   throw new Error(`${rel} is collected by the suite but has no project: give it one in projectOf.`);
-};
-
-/** The projects, each with one line on what it tests, in the order CI lists them. */
-export const PROJECTS: Record<string, string> = {
-  'service-records': "the service's records, rosters, anchors and read grants",
-  'service-signers': 'signer invitations, removals, threshold and key changes',
-  'service-seating': 'seating people and signers; two devices on one proposal',
-  'service-payments': 'payroll runs, one-off payments, vendors and legs',
-  'service-core-and-scripts': "the service's chain and core code, and the build scripts",
-  'wallet-actions-reads-runs': 'each wallet action reads the chain once as runs and payments grow',
-  'wallet-actions-reads-scale': 'the same past 256 records, with more seats and batches',
-  'wallet-actions-reads-setup': 'the same when a company is set up first',
-  'wallet-actions-reads-removals': 'the same around removals, recovery and retired vaults',
-  'wallet-actions-reads-roles': 'the same around role changes, read grants and invitations',
-  'wallet-actions-reads-upkeep': 'the same around upkeep as the company grows',
-  'wallet-actions-and-chain': "the other wallet actions, the wallet's chain code and its screens",
-  'web-panels-reads-runs': 'each web panel reads once as runs and payments grow',
-  'web-panels-reads-setup': 'each web panel reads once at the start',
-  'web-screens-reads-runs': 'each web screen reads once as runs and payments grow',
-  'web-screens-reads-past-256': 'each web screen reads once past 256 records',
-  'web-screens-reads-seats': 'each web screen reads once at the start, with more seats and batches',
-  'web-screens': 'the other web screens and components',
-  packages: 'the shared libraries',
-  'contracts-logic': "the contracts' rules, checked without real proofs"
 };
 
 const FILES: Record<string, string[]> = Object.fromEntries(Object.keys(PROJECTS).map((p) => [p, [] as string[]]));
@@ -123,29 +83,18 @@ for (const rel of globSync(SUITE, { cwd: ROOT, ignore: ['**/node_modules/**', '*
 /** Given to the root and to every project alike: a project inherits nothing it is not given. */
 const PLUGINS: PluginOption[] = [
   /* The company account's key digests the wallet checks a creation against, served to its tests as to its bundle. */
-  SERVED_TO_THE_WALLET.plugin(fileURLToPath(new URL('.', import.meta.url))),
-  {
-    name: 'wallet-reaches-the-library-from-source',
-    enforce: 'pre' as const,
-    /**
-     * `this.resolve` finishes the resolution: the mapping gives a path with no extension, and a `pre` plugin's answer is
-     * final, so returning it would name a file that is not there.
-     */
-    async resolveId(source: string, importer: string | undefined) {
-      const mapped = walletLibraryResolver(source, importer);
-      if (mapped === null) return null;
-      const finished = await this.resolve(mapped, importer, { skipSelf: true });
-      return finished ?? mapped;
-    }
-  }
+  SERVED_TO_THE_WALLET.plugin(fileURLToPath(new URL('.', import.meta.url)))
 ];
 
+/** The workspace's packages are tested from their source; Node, outside a test, loads their built files. */
+const FROM_SOURCE = [SOURCE_CONDITION];
+
 const RESOLVE = {
-  alias: [
-    // The wallet's own `@/`: a string find matches only `@` or `@/...`, never a scoped package.
-    { find: '@', replacement: WALLET + 'src' }
-  ]
+  conditions: FROM_SOURCE,
+  alias: [WALLET_SOURCE]
 };
+
+const SSR = { resolve: { conditions: FROM_SOURCE } };
 
 const SHARED_TEST = {
   // Absolute, so a run started from a subdirectory still points at the repository.
@@ -165,16 +114,18 @@ const KEYED = { globalSetup: ['./contracts/test/keys-on-disk.globalSetup.ts'] };
 export default defineConfig({
   plugins: PLUGINS,
   resolve: RESOLVE,
+  ssr: SSR,
+  environments: { __vitest__: SSR },
   test: {
     ...SHARED_TEST,
     // Read by tools that look for what the runner collects. With projects set, the projects below decide what runs.
     include: SUITE,
-    // Once, before any test, whichever projects run (a project is not given these): refuses a compiled contract or identity
+    // Once, before any test, whichever projects run (a project is not given these): refuses a compiled contract or a built
     // library older than its source, or a contract ledger wider than its layout allows.
     globalSetup: [
       './scripts/artifact-freshness.globalSetup.ts',
       './scripts/ledger-limit.globalSetup.ts',
-      './scripts/identity-lib-fresh.globalSetup.ts',
+      './scripts/built-lib-fresh.globalSetup.ts',
       // The run's PostgreSQL server, started once and stopped at the end; each test clones its own database from it.
       './src/testing/test-database.globalSetup.ts'
     ],
@@ -182,6 +133,7 @@ export default defineConfig({
     projects: Object.keys(PROJECTS).map((name) => ({
       plugins: PLUGINS,
       resolve: RESOLVE,
+      ssr: SSR,
       test: { ...SHARED_TEST, name, include: FILES[name], ...(name === 'contracts-logic' ? KEYED : {}) }
     }))
   }

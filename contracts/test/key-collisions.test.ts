@@ -5,11 +5,11 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { contractSourceText } from '../../scripts/contract-sources.mjs';
+import { contractSourceText } from '../contract-sources.mjs';
 import { pureCircuits } from '../managed/contract/index.js';
 import { recordedHexOf, versionsInForce } from './frozen-facts.js';
 
-/* The account's main file and every file it brings in (scripts/contract-sources.mjs). */
+/* The account's main file and every file it brings in (contracts/contract-sources.mjs). */
 const SRC = contractSourceText(join(import.meta.dirname, '..', '..'), 'contracts/src/ConfidentialAccount.compact');
 const bytes = (n: number) => new Uint8Array(32).fill(n);
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');

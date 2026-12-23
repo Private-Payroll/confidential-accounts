@@ -46,7 +46,10 @@ describe('a scope is made only by the check that admits a caller to it', () => {
       'src/l.ts': "import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';",
       'src/testing/j.ts': "import { CompanyStore } from '../db/company-store.js';",
       'src/db/scopes.ts': 'const s = x as CompanyScopeOf;',
-      'src/k.ts': 'const f = (s: Promise<PersonScopeOf>) => s;'
+      'src/k.ts': 'const f = (s: Promise<PersonScopeOf>) => s;',
+      'packages/core/src/testing/m.ts': 'const s = x as CompanyScopeOf;',
+      'packages/core/src/n.ts': 'const s = x as CompanyScopeOf;',
+      'packages/core/src/midnight/testing/o.ts': 'const s = x as CompanyScopeOf;'
     };
     expect(scopeMakers(Object.keys(text), (f) => text[f]!)).toEqual([
       'src/a.ts:1',
@@ -55,7 +58,9 @@ describe('a scope is made only by the check that admits a caller to it', () => {
       'src/d.ts:1',
       'src/e.ts:1',
       'src/core/f.ts:1',
-      'scripts/g.ts:1'
+      'scripts/g.ts:1',
+      'packages/core/src/n.ts:1',
+      'packages/core/src/midnight/testing/o.ts:1'
     ]);
   });
 });

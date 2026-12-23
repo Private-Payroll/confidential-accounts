@@ -1,6 +1,7 @@
 /** Whether the transaction a wallet handed back is the deposit this device built. */
-import { bare, type Hex } from '../../../src/core/crypto.js';
-import { isADepositIntoThisVault } from './calls-a-vault-claims.js';
+import { bare, type Hex } from 'vaults-core/core/crypto.js';
+import { isADepositIntoThisVault } from 'vaults-core/midnight/calls-a-vault-claims.js';
+
 import type { TransactionRead } from './vault-builder.js';
 
 /**

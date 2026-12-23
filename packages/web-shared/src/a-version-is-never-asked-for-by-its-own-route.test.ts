@@ -2,12 +2,12 @@
  * **A STORE READS A RECORD'S VERSIONS THROUGH THE COMPANY'S VIEW, NEVER BY THE ROUTE THAT GIVES ONE VERSION:** no request
  * a page's reads send is a GET of a single version; a version is taken from the list of every version.
  */
+import { newSigningKeypair, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { companyWirePaths, type SealedCompanyRecord, wirePaths } from 'vaults-core/midnight/sealed-record-wire.js';
+import { sealPool } from 'vaults-core/midnight/vault-pool.js';
+import { bodyField, bodyList } from 'vaults-core/testing/answer-body.js';
 import { describe, expect, it } from 'vitest';
 
-import { newSigningKeypair, newWrappingKeypair } from '../../../src/core/crypto.js';
-import { companyWirePaths, type SealedCompanyRecord, wirePaths } from '../../../src/midnight/sealed-record-wire.js';
-import { sealPool } from '../../../src/midnight/vault-pool.js';
-import { bodyField, bodyList } from '../../../src/testing/answer-body.js';
 import { companyViewFor, viewHeldOver } from './company-view.js';
 import { aViewDoors, believeAll, NO_NOTES, noHeldRead } from './company-view.test-support.js';
 import { HttpCompanyRecordStore, HttpSealedPoolStore, readsJoinedIn } from './http-sealed-pool-store.js';

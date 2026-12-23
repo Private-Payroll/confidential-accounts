@@ -1,11 +1,12 @@
 /** The account's threshold is held once, by the chain: the service keeps no copy of it, sealed or readable. */
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { openAccount, sealAccount } from 'vaults-core/core/account.js';
+import { SimulatedCommitments, SimulatedLedger } from 'vaults-core/core/ledger.js';
+import { sealRecord } from 'vaults-core/core/sealed-records.js';
 import { describe, expect, it } from 'vitest';
 
 import { freshStore } from '../testing/fresh-store.js';
-import { AccountService, openAccount, sealAccount } from './account.js';
-import { SimulatedCommitments, SimulatedLedger } from './ledger.js';
-import { sealRecord } from './sealed-records.js';
+import { AccountService } from './account-service.js';
 
 const THREE = [
   { name: 'Ada', role: 'admin' as const },

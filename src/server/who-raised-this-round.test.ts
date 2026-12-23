@@ -9,9 +9,9 @@ import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { addressOfVerifyingKey, mint } from 'midnight-identity/profile/disclosure';
+import { bodyField, bodyList, bodyString } from 'vaults-core/testing/answer-body.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { bodyField, bodyList, bodyString } from '../testing/answer-body.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 
@@ -25,7 +25,7 @@ useOnlyTheseSettings({
 const ORIGIN = 'https://payroll.example';
 
 /* Driven over a test double, not evidence about a chain: what is tested is which seat the route hands down, before any ledger. */
-const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('../core/ledger.js');
+const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 handInWiring({
   name: 'simulated',
@@ -35,7 +35,7 @@ handInWiring({
 });
 
 const { app } = await importTheServer();
-const { theNetwork } = await import('../midnight/network.js');
+const { theNetwork } = await import('../network-setting.js');
 const NETWORK = theNetwork();
 
 const identity = identityFromWords(TEST_MNEMONIC);

@@ -1,11 +1,11 @@
 import type * as ActIntentsModule from 'midnight-identity/profile/act-intents';
 import type { ActEnded, CalledOver } from 'midnight-identity/profile/channel';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { bodyList } from 'vaults-core/testing/answer-body.js';
+import { SentStraightNotRecorded } from 'vaults-web-shared/hand-over.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { SentStraightNotRecorded } from '../../../../packages/web-shared/src/hand-over.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { bodyList } from '../../../../src/testing/answer-body.js';
 import {
   ACCOUNT,
   aCompanyOfOneSeat,

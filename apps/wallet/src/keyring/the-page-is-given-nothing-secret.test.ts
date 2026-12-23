@@ -3,8 +3,8 @@ import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { KeyringRequest } from 'midnight-identity/profile/request';
 import { keyringHolderFor, keyringKeyFor, readKeysRead } from 'midnight-identity/profile/unlock';
-import { describe, expect, it } from 'vitest';
-
+import { fromHex, randomBytes, seal, toHex, wrapKey } from 'vaults-core/core/crypto.js';
+import { inboxPublicKey } from 'vaults-core/core/sealed-records.js';
 import {
   type Keyring,
   metadataFrom,
@@ -12,9 +12,9 @@ import {
   type SavedCreation,
   sealedDigestOf,
   sealKeyring
-} from '../../../../packages/web-shared/src/keyring-blob.js';
-import { fromHex, randomBytes, seal, toHex, wrapKey } from '../../../../src/core/crypto.js';
-import { inboxPublicKey } from '../../../../src/core/sealed-records.js';
+} from 'vaults-web-shared/keyring-blob.js';
+import { describe, expect, it } from 'vitest';
+
 import { foundTheCompanyInTheWallet } from './found-company.js';
 import { type KeyringMark, type KeyringMarks, SavedKeysRefused } from './held-keyring.js';
 import { keysReadForThePage } from './read-for-the-page.js';

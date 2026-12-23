@@ -3,14 +3,14 @@
  * seat written here then acts through the compiled circuits, so a derivation that parts from the writer fails the call.
  */
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { SimulatedCommitments } from 'vaults-core/core/ledger.js';
+import { SimulatedLedger } from 'vaults-core/core/ledger.js';
+import { type LeafScheme, storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import { describe, expect, it } from 'vitest';
 
-import { AccountService } from '../../src/core/account.js';
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import { SimulatedCommitments } from '../../src/core/ledger.js';
-import { SimulatedLedger } from '../../src/core/ledger.js';
-import { type LeafScheme, storedSignerLeaf } from '../../src/core/signer-leaf.js';
-import { MidnightCommitments } from '../../src/midnight/commitments.js';
+import { AccountService } from '../../src/core/account-service.js';
 import { freshStore } from '../../src/testing/fresh-store.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import { scopeOfRights } from '../src/witnesses.js';
@@ -63,7 +63,7 @@ describe('what a signer’s public identity is', () => {
      * The negative control: the ed25519 public key, taken from the roster field `signingPublicKey` through the product's
      * helper, must be refused, or the test above passes for any leaf the contract accepts.
      */
-    const { signingPublicKeyOf } = await import('../../src/core/crypto.js');
+    const { signingPublicKeyOf } = await import('vaults-core/core/crypto.js');
     const oldWay = MidnightCommitments.signerLeaf(
       signingPublicKeyOf(toHex(INVITEE.secretKey)),
       toHex(INVITEE.blinding),

@@ -1,10 +1,11 @@
 /** The vault worker's answers worked out by the company account's own functions, over a state the page handed in. */
-import { fromHex, type Hex, HEX64, toHex } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { payKeyWrapsIn } from '../../../src/midnight/pay-key-wraps.js';
-import { sealingKeyOf } from '../../../src/midnight/vault-start.js';
-import { fromBase64 } from './base64-bytes.js';
-import { bytesOf, hexOf } from './governance-payload.js';
+import { fromBase64 } from 'vaults-core/core/base64-bytes.js';
+import { fromHex, type Hex, HEX64, toHex } from 'vaults-core/core/crypto.js';
+import { bytesOf } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { payKeyWrapsIn } from 'vaults-core/midnight/pay-key-wraps.js';
+import { sealingKeyOf } from 'vaults-core/midnight/vault-start.js';
+
 import {
   anchorHeadsAfter,
   anchorTagIn,
@@ -43,7 +44,7 @@ export const accountReadsAnswered = async (
 ): Promise<VaultAnswer | undefined> => {
   switch (ask.ask) {
     case 'company-wide': {
-      return { id: ask.id, ok: true, ask: 'company-wide', value: hexOf(d.accountPure.companyWide()) };
+      return { id: ask.id, ok: true, ask: 'company-wide', value: toHex(d.accountPure.companyWide()) };
     }
     case 'policy-bar-key': {
       const { policyBarKey } = d.accountPure;
@@ -52,7 +53,7 @@ export const accountReadsAnswered = async (
           "this device was not given the account's function for the key its policy bar is kept under, so nothing was read."
         );
       }
-      return { id: ask.id, ok: true, ask: 'policy-bar-key', value: hexOf(policyBarKey()) };
+      return { id: ask.id, ok: true, ask: 'policy-bar-key', value: toHex(policyBarKey()) };
     }
     case 'retired-seat-keys': {
       const { retiredSeatKeyOf } = d.accountPure;
@@ -61,7 +62,7 @@ export const accountReadsAnswered = async (
           "this device was not given the account's function for where it records a seat's retirement, so nothing was read."
         );
       }
-      const keys = ask.seats.map((seat) => hexOf(retiredSeatKeyOf(bytesOf('seat', seat))));
+      const keys = ask.seats.map((seat) => toHex(retiredSeatKeyOf(bytesOf('seat', seat))));
       return { id: ask.id, ok: true, ask: 'retired-seat-keys', keys };
     }
     case 'sealing-keys': {
@@ -74,12 +75,12 @@ export const accountReadsAnswered = async (
       return { id: ask.id, ok: true, ask: 'pay-key-wraps', wraps: payKeyWrapsIn(account) };
     }
     case 'pay-key-commitment': {
-      const value = hexOf(d.accountPure.payKeyCommitmentOf(payKeyBytesOf('pay key', ask.key)));
+      const value = toHex(d.accountPure.payKeyCommitmentOf(payKeyBytesOf('pay key', ask.key)));
       return { id: ask.id, ok: true, ask: 'pay-key-commitment', value };
     }
     case 'pay-key-linked-from': {
       const earlier = d.accountPure.earlierSecretOf(payKeyBytesOf('link', ask.link), payKeyBytesOf('pay key', ask.key));
-      return { id: ask.id, ok: true, ask: 'pay-key-linked-from', value: hexOf(earlier) };
+      return { id: ask.id, ok: true, ask: 'pay-key-linked-from', value: toHex(earlier) };
     }
     case 'spending-policy-keys':
       return { id: ask.id, ok: true, ask: 'spending-policy-keys', keys: ask.pairs.map((pair) => keysMadeOf(d, pair)) };

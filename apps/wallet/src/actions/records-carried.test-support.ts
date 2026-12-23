@@ -1,11 +1,12 @@
 /* The records a service answer carried, each named, and the rule each answer is held to: a list carries every record of its kind once, a read only the records it asked. */
 import { createHash } from 'node:crypto';
 
-import { READ_AT_ONCE } from '../../../../packages/web-shared/src/records-source.js';
-import { COMPANY_RECORD_KINDS, type CompanyRecordKind } from '../../../../src/midnight/sealed-record-wire.js';
+import { COMPANY_RECORD_KINDS, type CompanyRecordKind } from 'vaults-core/midnight/sealed-record-wire.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { READ_AT_ONCE } from 'vaults-web-shared/records-source.js';
+
 import { recordsUnder } from '../../../../src/server/a-company-of-two-seats.test-support.js';
 import { CO, keptNow } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
-import { bodyField } from '../../../../src/testing/answer-body.js';
 
 type Row = Readonly<Record<string, unknown>>;
 export const isRow = (x: unknown): x is Row => x !== null && typeof x === 'object' && !Array.isArray(x);

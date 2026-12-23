@@ -13,16 +13,16 @@ import {
   RELEASED_VERSIONS,
   type SlotDigests
 } from 'midnight-identity/wallet/released-versions';
-import { describe, expect, it } from 'vitest';
-
-import { provingKeysHere, walletKeysProblems } from '../../contracts/test/keys-on-disk.js';
+import { CONTRACT_TABLE } from 'vaults-contracts/contract-sources';
+import { provingKeysHere, walletKeysProblems } from 'vaults-contracts/test/keys-on-disk';
 import {
   UNRELEASED_DIGESTS_FILE,
   unreleasedDigestsOf,
   unreleasedDigestsText
-} from '../../contracts/test/the-unreleased-digests.js';
-import { CONTRACT_TABLE } from '../../scripts/contract-sources.mjs';
-import { PLUGIN_CIRCUITS } from '../../src/midnight/deferral.js';
+} from 'vaults-contracts/test/the-unreleased-digests';
+import { PLUGIN_CIRCUITS } from 'vaults-core/midnight/deferral.js';
+import { describe, expect, it } from 'vitest';
+
 import { everyCompiledCircuit, parametersNeeded } from '../../src/server/proving-parameters-needed.js';
 import { everyOtherCircuit, sizesToVendor } from './scripts/vendor-network-keys.mjs';
 import { KEYS_DIR } from './scripts/vendor-places.mjs';
@@ -147,7 +147,9 @@ describe.skipIf(!KEYS_HERE)(
       const pins = JSON.parse(readFileSync(join(KEYS_DIR, 'manifest.json'), 'utf8')).artefacts;
       /* RED WHEN: the wallet serves no parameter for a size a circuit it may prove needs. */
       expect(sizes.filter((k) => pins[`bls_midnight_2p${k}`] === undefined)).toEqual([]);
-    });
+      // A size is found only by laying its circuit out, and every circuit is read: 89 s alone, 135 s beside two proofs on
+      // two processors.
+    }, 600_000);
 
     it('SERVES THE KEYS THIS BUILD COMPILED, AND REFUSES COPIES AN EARLIER COMPILE MADE', () => {
       /* RED WHEN: the wallet serves keys this build did not compile (the VENDOR-KEYS door copies them). */

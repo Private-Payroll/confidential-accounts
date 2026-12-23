@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { describeDb } from '../db/connect.js';
-import { theNetwork } from '../midnight/network.js';
+import { theNetwork } from '../network-setting.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { deploymentRecordPath, storeDir } from '../wiring/deployment.js';
@@ -147,6 +147,39 @@ describe('starting the payroll server', () => {
     expect(r.code).toBe(1);
   });
 
+  it('names every setting it needs and was not given, in one refusal', async () => {
+    // RED WHEN: the start stops at the first missing setting, so each is found by starting again.
+    const r = await start(null, { DATABASE_URL: undefined, MIDNIGHT_PROVER_URL: undefined });
+    expect(r.out).toContain('DATABASE_URL is not set');
+    expect(r.out).toContain('MIDNIGHT_PROVER_URL is not set');
+    expect(r.code).toBe(1);
+
+    // RED WHEN: with the database named, the rest go unsaid until a later check, which finds them one at a time.
+    const token = Object.keys(await aProjectTokenSettingForTheNetwork());
+    const rest = ['MIDNIGHT_PROVER_URL', ...token];
+    const later = await start(null, {
+      DATABASE_URL: NOWHERE,
+      ...Object.fromEntries(rest.map((name) => [name, undefined]))
+    });
+    for (const name of rest) expect(later.out).toContain(`${name} is not set`);
+    expect(later.out).not.toContain('DATABASE_URL is not set');
+    expect(later.code).toBe(1);
+  });
+
+  it('refuses a `.env` it could misread, and a port that is not one, by name and without a stack', async () => {
+    // RED WHEN: either is thrown past the start's own refusal, or the server starts on what it read.
+    const cut = await start(`DATABASE_URL=${database}\nMIDNIGHT_FEE_PAYER_SECRET=abc#def\n`, {
+      DATABASE_URL: undefined
+    });
+    expect(cut.out).toContain('MIDNIGHT_FEE_PAYER_SECRET holds a # outside quotes');
+    const port = await start(`DATABASE_URL=${database}\n`, { DATABASE_URL: undefined, PORT: '99999' });
+    expect(port.out).toContain('PORT must be a port');
+    for (const r of [cut, port]) {
+      expect(r.code).toBe(1);
+      expect(r.out).not.toMatch(/\n\s+at |abc#def/u);
+    }
+  });
+
   it('THE ONE npm run dev DEPENDS ON: the command line beats the file, at a real boot', async () => {
     /* A .env may not overwrite the command line's development settings. */
     const r = await start(`DATABASE_URL=${database}\nALLOW_SIMULATED_COMPANY_ADDRESS=0\n`, {
@@ -218,7 +251,7 @@ describe('starting the payroll server', () => {
     expect(r.code).toBe(1);
     expect(r.out).toContain('THE DATABASE DID NOT ANSWER');
     expect(r.out).toContain('check DATABASE_URL');
-    expect(r.out).not.toContain('the database setup');
+    expect(r.out).not.toContain('npm run migrate');
   });
 
   it('A STORE TWO LEDGERS HAVE WRITTEN TO IS REFUSED AT THE START, AND NOTHING LISTENS', async () => {

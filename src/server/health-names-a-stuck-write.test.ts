@@ -5,11 +5,11 @@
 import type { Server } from 'node:http';
 
 import { NETWORK } from 'midnight-identity/network';
+import { aLedgerUnderneath } from 'vaults-core/testing/a-ledger-underneath-answering-only-what-a-test-hands-it.js';
+import { theCompiledAccount } from 'vaults-core/testing/account-providers-a-test-hands.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { aLedgerUnderneath } from '../testing/a-ledger-underneath-answering-only-what-a-test-hands-it.js';
-import { theCompiledAccount } from '../testing/account-providers-a-test-hands.js';
-import { bodyField } from '../testing/answer-body.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
 import type { WriteCapability } from '../wiring/write-capability.js';
@@ -23,7 +23,7 @@ useOnlyTheseSettings({
   APP_ORIGIN: 'https://payroll.example'
 });
 
-const { SimulatedProofSystem, SimulatedCommitments } = await import('../core/ledger.js');
+const { SimulatedProofSystem, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
 const { ChainLedger } = await import('../wiring/chain.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 

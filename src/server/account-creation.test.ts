@@ -13,37 +13,38 @@ import express from 'express';
 import { identityFromWords } from 'midnight-identity';
 import { committeeKeyFor, committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
 import { buildCreationInsert, operationVersionOfKeyFile } from 'midnight-identity/profile/contract-keys';
+import * as accountModule from 'vaults-contracts/account';
+import { accountBuilderDeps, anAccountBornHeld } from 'vaults-contracts/test/an-account-born-held';
+import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import { FIRST_PAY_KEY_COMMITMENT, PAY_RECORD_KEY } from 'vaults-contracts/test/simulator';
+import * as vaultModule from 'vaults-contracts/vault';
+import { ANOTHER_REQUEST_HOLDS_IT } from 'vaults-core/core/another-request-holds-it.js';
+import { toHex } from 'vaults-core/core/crypto.js';
+import { NothingWasSent } from 'vaults-core/core/jobs.js';
+import { storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
+import { accountDeployDigest } from 'vaults-core/core/stored-keys.js';
+import type { SealedAccount } from 'vaults-core/core/types.js';
+import { readAccountDeploy } from 'vaults-core/midnight/account-deploy.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { CREATION_STEPS, DEPLOYED_CIRCUITS, FIRST_STEP_CIRCUITS } from 'vaults-core/midnight/deferral.js';
+import { NO_KEY_FILES } from 'vaults-core/midnight/no-key-files.test-support.js';
+import { sealingKeyPairOf, sealPayKeyTo } from 'vaults-core/midnight/on-chain-seal.js';
+import { FeeNotPaid } from 'vaults-core/midnight/sponsor.js';
+import { circuitsRefusal } from 'vaults-core/midnight/vault-circuits.js';
+import { callsIn, type Unproven } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { readProvenTransaction } from 'vaults-core/wiring/proven-submission.js';
+import { buildSealToSeatCall } from 'vaults-web-shared/governed-call-builder.js';
+import { buildAccountDeploy, finishedCreation } from 'vaults-web-shared/vault-builder.js';
+import { creationCarriedAgain } from 'vaults-web-shared/vault-builder.js';
+import type { WorkerDeps } from 'vaults-web-shared/vault-worker-entry.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import * as accountModule from '../../contracts/managed/contract/index.js';
-import * as vaultModule from '../../contracts/managed-vault/contract/index.js';
-import { accountBuilderDeps, anAccountBornHeld } from '../../contracts/test/an-account-born-held.js';
-import { provingKeysHere } from '../../contracts/test/keys-on-disk.js';
-import { FIRST_PAY_KEY_COMMITMENT, PAY_RECORD_KEY } from '../../contracts/test/simulator.js';
-import { buildSealToSeatCall } from '../../packages/web-shared/src/governed-call-builder.js';
-import { buildAccountDeploy, finishedCreation } from '../../packages/web-shared/src/vault-builder.js';
-import { creationCarriedAgain } from '../../packages/web-shared/src/vault-builder.js';
-import type { WorkerDeps } from '../../packages/web-shared/src/vault-worker-entry.js';
-import { ANOTHER_REQUEST_HOLDS_IT } from '../core/another-request-holds-it.js';
-import { toHex } from '../core/crypto.js';
-import { NothingWasSent } from '../core/jobs.js';
-import { storedSignerLeaf } from '../core/signer-leaf.js';
-import { accountDeployDigest } from '../core/stored-keys.js';
-import type { SealedAccount } from '../core/types.js';
 import { CompanyWritesAt } from '../db/company-at.js';
 import { PostgresStore, versionOf } from '../db/postgres-store.js';
-import { readAccountDeploy } from '../midnight/account-deploy.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { CREATION_STEPS, DEPLOYED_CIRCUITS, FIRST_STEP_CIRCUITS } from '../midnight/deferral.js';
-import { sealingKeyPairOf, sealPayKeyTo } from '../midnight/on-chain-seal.js';
-import { FeeNotPaid } from '../midnight/sponsor.js';
-import { circuitsRefusal } from '../midnight/vault-circuits.js';
-import { companyLabelFrom } from '../testing/branded-ids.js';
 import { freshDatabase } from '../testing/fresh-store.js';
 import { keptNowIn } from '../testing/kept-now.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
-import { callsIn, type Unproven } from '../wiring/a-transaction-the-ledger-built.test-support.js';
-import { readProvenTransaction } from '../wiring/proven-submission.js';
 import { accountCreationRoutes } from './account-creation.js';
 import { serverCreationRefusal } from './company-made-on-the-device.js';
 import { companyCheck } from './readers-route.js';
@@ -62,7 +63,7 @@ const workerDeps = async (): Promise<WorkerDeps> => ({
   accountZkConfig: new NodeZkConfigProvider(join(ROOT, 'contracts', 'managed')),
   /* A creation builds no vault: its contract is not compiled here, and its keys are read only when asked for. */
   compiled: undefined,
-  zkConfig: undefined,
+  zkConfig: NO_KEY_FILES,
   vault: vaultModule,
   vaultKeys: new NodeZkConfigProvider(join(ROOT, 'contracts', 'managed-vault')),
   provingWarmed: async () => undefined,

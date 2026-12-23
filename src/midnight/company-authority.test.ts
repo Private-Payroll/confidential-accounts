@@ -1,16 +1,22 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import * as L from '@midnightntwrk/ledger-v9';
 import { committeeUpdateOf, LARGEST_COUNTER } from 'midnight-identity/profile/committee-sign';
+import { CommitteeChain } from 'vaults-contracts/test/a-chain-holding-contracts-under-a-committee';
+import { authorityView, buildCommitteeChange } from 'vaults-core/midnight/company-authority.js';
+import {
+  type AuthorityRead,
+  authorityValueRefusals,
+  type OnChainAuthority,
+  readContractAuthority
+} from 'vaults-core/midnight/ledger.js';
+import { type Committee, committeeReplacement } from 'vaults-core/midnight/vault-committee.js';
+import { productFiles, productRoots } from 'vaults-core/testing/product-files.js';
 import { describe, expect, it } from 'vitest';
 
-import { CommitteeChain } from '../../contracts/test/a-chain-holding-contracts-under-a-committee.js';
 import { type ContractAnswer, refusalToPutMoneyIn } from '../wiring/vault-funding-gate.js';
-import { authorityView, buildCommitteeChange } from './company-authority.js';
-import { type AuthorityRead, authorityValueRefusals, type OnChainAuthority, readContractAuthority } from './ledger.js';
-import { type Committee, committeeReplacement } from './vault-committee.js';
 
 /* The one gate every door asks, asked about the company's account: the vault half is handed a read that passes. */
 const moneyIn = (
@@ -128,39 +134,27 @@ describe("ONE REFUSAL FOR EVERY REPLACEMENT OF A CONTRACT'S RULES", () => {
   it("NO SHIPPING FILE MAKES A REPLACEMENT OF A CONTRACT'S RULES ANYWHERE BUT THE ONE PLACE", () => {
     /* RED WHEN: a shipping file constructs `ReplaceAuthority` outside the wallet's `committeeUpdateOf`.
      * It reads source text, so a name assembled at run time, or a construction in a later private helper, is not seen. */
-    const roots = ['src', 'scripts', 'packages/identity/src', 'packages/web-shared/src', 'apps/wallet/src'];
     const hits: string[] = [];
     const named: string[] = [];
     const sdk: string[] = [];
-    const walk = (dir: string) => {
-      for (const name of readdirSync(dir)) {
-        if (name === 'node_modules' || name === 'lib' || name === 'dist') continue;
-        const path = join(dir, name);
-        if (statSync(path).isDirectory()) {
-          walk(path);
-          continue;
-        }
-        if (!/\.(ts|tsx|mjs|js)$/u.test(name) || /\.test\.(ts|tsx)$/u.test(name)) continue;
-        const text = readFileSync(path, 'utf8');
-        for (const m of text.matchAll(/new\s+[\w.]*\bReplaceAuthority\s*\(/gu)) {
-          hits.push(`${path.slice(REPO.length)}:${text.slice(0, m.index).split('\n').length}`);
-        }
-        /* Comments and string literals removed: a sentence naming the class is not code that reaches it. */
-        const code = text
-          .replace(/\/\*[\s\S]*?\*\//gu, '')
-          .replace(/(^|[^:])\/\/.*$/gmu, '$1')
-          .replace(/'(?:[^'\\\n]|\\.)*'/gu, "''")
-          .replace(/"(?:[^"\\\n]|\\.)*"/gu, '""');
-        if (/\bReplaceAuthority\b/u.test(code)) named.push(path.slice(REPO.length));
-        /* The SDK's own replacement helpers install one key at threshold one and never pass the refusal. */
-        if (
-          /\b(submitReplaceAuthorityTx|replaceContractMaintenanceAuthority|createMaintenanceAuthority)\b/u.test(code)
-        ) {
-          sdk.push(path.slice(REPO.length));
-        }
+    for (const file of productFiles(REPO)) {
+      if (/\.test\.tsx?$/u.test(file)) continue;
+      const text = readFileSync(join(REPO, file), 'utf8');
+      for (const m of text.matchAll(/new\s+[\w.]*\bReplaceAuthority\s*\(/gu)) {
+        hits.push(`${file}:${text.slice(0, m.index).split('\n').length}`);
       }
-    };
-    for (const r of roots) walk(join(REPO, r));
+      /* Comments and string literals removed: a sentence naming the class is not code that reaches it. */
+      const code = text
+        .replace(/\/\*[\s\S]*?\*\//gu, '')
+        .replace(/(^|[^:])\/\/.*$/gmu, '$1')
+        .replace(/'(?:[^'\\\n]|\\.)*'/gu, "''")
+        .replace(/"(?:[^"\\\n]|\\.)*"/gu, '""');
+      if (/\bReplaceAuthority\b/u.test(code)) named.push(file);
+      /* The SDK's own replacement helpers install one key at threshold one and never pass the refusal. */
+      if (/\b(submitReplaceAuthorityTx|replaceContractMaintenanceAuthority|createMaintenanceAuthority)\b/u.test(code)) {
+        sdk.push(file);
+      }
+    }
     expect(named).toEqual(['packages/identity/src/profile/committee-sign.ts']);
     expect(sdk).toEqual([]);
     expect(hits).toHaveLength(1);
@@ -178,7 +172,7 @@ describe('A COMMITTEE UPDATE HAS ONE BUILDER', () => {
   it('the update a vault is handed over with is the one a wallet signs: built by the same function, never a second', () => {
     /* RED WHEN: `committeeReplacement` builds its own update instead of `committeeUpdateOf`, so the bytes a device counts and
      * a wallet signs could drift apart. */
-    const code = readFileSync(join(REPO, 'src/midnight/vault-committee.ts'), 'utf8')
+    const code = readFileSync(join(REPO, 'packages/core/src/midnight/vault-committee.ts'), 'utf8')
       .replace(/\/\*[\s\S]*?\*\//gu, '')
       .replace(/(^|[^:])\/\/.*$/gmu, '$1');
     expect(code).toMatch(/committeeUpdateOf\(/u);
@@ -202,24 +196,15 @@ describe("THE SERVICE PUTS A CONTRACT'S UPDATE TOGETHER FROM THE SIGNATURES THAT
   it("no shipping file outside the wallet's own package builds a maintenance update", () => {
     /* RED WHEN: a builder of a committee update other than `committeeUpdateOf` appears in the service, the page or a script,
      * so it could sign or count other bytes than a wallet signs. */
-    const roots = ['src', 'scripts', 'packages/web-shared/src', 'apps/web/src'];
+    const others = productRoots(REPO).filter((at) => at !== 'packages/identity/src');
     const hits: string[] = [];
-    const walk = (dir: string) => {
-      for (const name of readdirSync(dir)) {
-        if (name === 'node_modules' || name === 'lib' || name === 'dist') continue;
-        const path = join(dir, name);
-        if (statSync(path).isDirectory()) {
-          walk(path);
-          continue;
-        }
-        if (!/\.(ts|tsx|mjs|js)$/u.test(name) || /\.test\.(ts|tsx)$/u.test(name)) continue;
-        const code = readFileSync(path, 'utf8')
-          .replace(/\/\*[\s\S]*?\*\//gu, '')
-          .replace(/(^|[^:])\/\/.*$/gmu, '$1');
-        if (/new\s+[\w.]*\bMaintenanceUpdate\s*\(/u.test(code)) hits.push(path.slice(REPO.length));
-      }
-    };
-    for (const r of roots) walk(join(REPO, r));
+    for (const file of productFiles(REPO, others)) {
+      if (/\.test\.tsx?$/u.test(file)) continue;
+      const code = readFileSync(join(REPO, file), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//gu, '')
+        .replace(/(^|[^:])\/\/.*$/gmu, '$1');
+      if (/new\s+[\w.]*\bMaintenanceUpdate\s*\(/u.test(code)) hits.push(file);
+    }
     expect(hits).toEqual([]);
   });
 

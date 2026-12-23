@@ -1,10 +1,10 @@
 /** A company's manifest: the rule that admits entries, over a few indexed reads, and the statements that enter them. */
+import type { ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
+import { entryIdOf, recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
+import { treeKeyOf } from 'vaults-core/midnight/record-tree.js';
+import { FOUNDING_RECORDS } from 'vaults-core/midnight/records-held.js';
 import { z } from 'zod';
 
-import type { ManifestEntry } from '../../midnight/record-manifest.js';
-import { entryIdOf, recordKeyOf } from '../../midnight/record-manifest.js';
-import { treeKeyOf } from '../../midnight/record-tree.js';
-import { FOUNDING_RECORDS } from '../../midnight/records-held.js';
 import type { CompanyScope, CompanyWrite } from '../company-store.js';
 import { asJson, insertRows } from './versioned.js';
 

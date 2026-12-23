@@ -1,7 +1,7 @@
 import { vaultKeysOfferOpened } from 'vaults-web-shared/vault-keys-offer-opened.js';
-import type { OpenedVaultKeysOffer, VaultKeysOffer } from '../../../../src/core/vault-keys.js';
+import type { OpenedVaultKeysOffer, VaultKeysOffer } from 'vaults-core/core/vault-keys.js';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import type { CompanyKeys } from '../../../../src/core/company-key.js';
+import type { CompanyKeys } from 'vaults-core/core/company-key.js';
 
 /**
  * THE VAULT-KEY OFFERS OPEN ON THE SERVICE THIS DEVICE CAN OPEN, by the seat each is for: `served` is the service's answer

@@ -2,53 +2,40 @@ import { NETWORK } from 'midnight-identity/network';
 import { readVaultAddress } from 'midnight-identity/profile/company-label';
 import type { AccountGovernance } from 'midnight-identity/profile/records-key';
 import type { ActIntent } from 'midnight-identity/profile/request';
-
-import type { RoundOnChain } from '../../../../packages/web-shared/src/governed-call-builder.js';
-import {
-  nothingWasSentBy,
-  type RoundOnThePage,
-  theRoundAsked
-} from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
-import type { InFlightOpener } from '../../../../packages/web-shared/src/in-flight-on-this-device.js';
-import { LegNotRaisedHere } from '../../../../packages/web-shared/src/leg-raise-doors.js';
-import {
-  oneOffRaisedByHere,
-  refuseAOneOffToAnotherVendorHere
-} from '../../../../packages/web-shared/src/one-off-here.js';
+import { type AssetId, type AssetRegistry, assets as theAssets, formatAmount } from 'vaults-core/core/assets.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
+import { OneOffRefused } from 'vaults-core/midnight/one-off-record.js';
+import { periodOf, periodWindowOf } from 'vaults-core/midnight/spending-policy-record.js';
+import type { RoundOnChain } from 'vaults-web-shared/governed-call-builder.js';
+import { nothingWasSentBy, type RoundOnThePage, theRoundAsked } from 'vaults-web-shared/governed-call-on-device.js';
+import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
+import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
+import { LegNotRaisedHere } from 'vaults-web-shared/leg-raise-doors.js';
+import { oneOffRaisedByHere, refuseAOneOffToAnotherVendorHere } from 'vaults-web-shared/one-off-here.js';
 import {
   approveWith,
   chargeWith,
   raiseOneOffWith,
   spendingPolicyWith
-} from '../../../../packages/web-shared/src/one-off-in-the-wallet.js';
-import { oneOffToPayHere } from '../../../../packages/web-shared/src/one-off-raised-here.js';
-import {
-  ApprovalNotOwed,
-  notEnoughApprovalsYet
-} from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
-import { ChargeNotYetSeen, type ChargesInFlight } from '../../../../packages/web-shared/src/run-charged-here.js';
-import type { CompanyRecordsHere } from '../../../../packages/web-shared/src/run-rebuilt-here.js';
-import { type CoinsKeptHere } from '../../../../packages/web-shared/src/vault-coins-kept-here.js';
-import { type SecretKeptHere } from '../../../../packages/web-shared/src/vault-doors.js';
-import { payPrivatelyFromCompanyVault } from '../../../../packages/web-shared/src/vault-pay-privately-and-merge.js';
+} from 'vaults-web-shared/one-off-in-the-wallet.js';
+import { oneOffToPayHere } from 'vaults-web-shared/one-off-raised-here.js';
+import { ApprovalNotOwed, notEnoughApprovalsYet } from 'vaults-web-shared/proposal-approved-on-device.js';
+import { ChargeNotYetSeen, type ChargesInFlight } from 'vaults-web-shared/run-charged-here.js';
+import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
+import { type CoinsKeptHere } from 'vaults-web-shared/vault-coins-kept-here.js';
+import { type SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
+import { payPrivatelyFromCompanyVault } from 'vaults-web-shared/vault-pay-privately-and-merge.js';
 import {
   PaymentLandedUnrecorded,
   PaymentNotAsBuilt,
   PaymentNotYetSeen,
   type PaymentsInFlight,
   PaymentStillInFlight
-} from '../../../../packages/web-shared/src/vault-payment-in-flight.js';
-import {
-  payPubliclyFromCompanyVault,
-  PublicPaymentNotYetSeen
-} from '../../../../packages/web-shared/src/vault-public-payout.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { type AssetId, type AssetRegistry, assets as theAssets, formatAmount } from '../../../../src/core/assets.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
-import type { NetworkName } from '../../../../src/midnight/network.js';
-import { OneOffRefused } from '../../../../src/midnight/one-off-record.js';
-import { periodOf, periodWindowOf } from '../../../../src/midnight/spending-policy-record.js';
+} from 'vaults-web-shared/vault-payment-in-flight.js';
+import { payPubliclyFromCompanyVault, PublicPaymentNotYetSeen } from 'vaults-web-shared/vault-public-payout.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+
 import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import { companyRecordsFor, paidAmongFor, pureCircuits } from './company-records-in-the-wallet.js';
 import {

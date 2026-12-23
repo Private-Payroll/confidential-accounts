@@ -2,16 +2,15 @@
  * A proposal whose payments are not what the signers approve is not raised: the one vault check every device raise runs
  * refuses a mismatched count, total, empty payment, token or mixed form before the vault is asked.
  */
-import { describe, expect, it } from 'vitest';
-
-import { type LedgerForm, ledgerFormOf } from '../../../src/core/assets.js';
+import { type LedgerForm, ledgerFormOf } from 'vaults-core/core/assets.js';
 import {
   type PaymentAsked,
   refuseWhatTheVaultCannotPay,
   type VaultCannotPayThisProposal,
   type VaultHoldings
-} from '../../../src/core/vault-holdings.js';
-import { TEST_TOKEN_ROW } from '../../../src/testing/assets.js';
+} from 'vaults-core/core/vault-holdings.js';
+import { TEST_TOKEN_ROW } from 'vaults-core/testing/assets.js';
+import { describe, expect, it } from 'vitest';
 
 const VAULT = 'c4'.repeat(32);
 const tokenIn = (form: LedgerForm): string => {

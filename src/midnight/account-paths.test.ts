@@ -1,12 +1,12 @@
 // Every path of a company's routes is built under `accountPath`, with one rule for the company's part.
 import { readFileSync } from 'node:fs';
 
+import { accountPath, readPaths } from 'vaults-core/midnight/account-paths.js';
+import { manifestPaths } from 'vaults-core/midnight/record-manifest.js';
+import { companyWirePaths, wirePaths } from 'vaults-core/midnight/sealed-record-wire.js';
 import { describe, expect, it } from 'vitest';
 
 import { sourcesIn } from '../testing/table-writes.js';
-import { accountPath, readPaths } from './account-paths.js';
-import { manifestPaths } from './record-manifest.js';
-import { companyWirePaths, wirePaths } from './sealed-record-wire.js';
 
 const VAULT = 'ab'.repeat(32);
 
@@ -33,7 +33,7 @@ describe("a company's paths", () => {
     // RED WHEN: a shipped file builds a company's path by hand instead of through `accountPath`.
     const root = new URL('../..', import.meta.url).pathname;
     const byHand = sourcesIn(root)
-      .filter((f) => !f.includes('.test-support.') && f !== 'src/midnight/account-paths.ts')
+      .filter((f) => !f.includes('.test-support.') && f !== 'packages/core/src/midnight/account-paths.ts')
       .filter((f) => readFileSync(root + f, 'utf8').includes('/api/accounts/${'));
     expect(byHand).toStrictEqual([]);
   });

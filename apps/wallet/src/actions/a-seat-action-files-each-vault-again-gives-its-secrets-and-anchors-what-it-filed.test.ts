@@ -1,11 +1,11 @@
 import { intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import { HEX64, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
+import { openNonceSecrets, startNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
+import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { HEX64, signingPublicKeyOf, toHex } from '../../../../src/core/crypto.js';
-import { openNonceSecrets, startNonceSecret } from '../../../../src/midnight/company-nonce-secret.js';
-import { MemorySealedPoolStore } from '../../../../src/midnight/vault-pool.js';
-import { aSeat, readerOf } from '../../../../src/testing/a-seat-that-opens-its-own-copy.js';
 import { aDirectorySeat, aDirectoryWith } from './a-company-reach.test-support.js';
 import {
   ACCOUNT,

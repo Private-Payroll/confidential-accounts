@@ -39,6 +39,7 @@ jobs:
       contents: read
       actions: read
     outputs:
+      projects: ${{ steps.projects.outputs.projects }}
       keys: ${{ steps.paths.outputs.keys }}
     steps:
       - uses: actions/checkout@v4
@@ -65,6 +66,9 @@ jobs:
         env:
           KEYS: ${{ steps.paths.outputs.keys }}
         run: test "$KEYS" = true || test "$KEYS" = false
+      - id: projects
+        name: list the test projects
+        run: node .github/checks/test-projects.mjs
 
   compile:
     name: compile
@@ -80,6 +84,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/build
         timeout-minutes: 15
+      # The key library as another project installs it: packed, installed elsewhere and imported.
+      - run: npm run check:consumer
 
   typecheck:
     # One mark per typecheck script in package.json: they cover different trees,
@@ -96,14 +102,8 @@ jobs:
             run: npm run typecheck:scripts
           - what: source
             run: npm run typecheck
-          - what: library
-            run: npm run typecheck:identity
-          - what: wallet
-            run: npm run typecheck:wallet
-          - what: web
-            run: npm run typecheck:web
-          - what: ui
-            run: npm run typecheck:ui
+          - what: members
+            run: npm run typecheck:members
     steps:
       - uses: actions/checkout@v4
         # Credentials are not kept: nothing here pushes, and a change from outside brings files that run here.
@@ -129,7 +129,7 @@ jobs:
             files: src/midnight/a-contracts-maintenance-authority-is-read-planned-and-refused.test.ts src/midnight/deferred-set.test.ts contracts/test/the-record-anchor-from-the-page.test.ts contracts/test/a-recovery-is-carried-out-on-the-chain.test.ts contracts/test/a-company-seats-its-signers-from-the-page.test.ts src/midnight/a-company-is-created-in-three-steps.test.ts contracts/test/a-company-born-held-from-the-browser.test.ts contracts/test/keys-on-disk.test.ts contracts/test/the-compiled-keys-are-the-keys-on-disk.test.ts contracts/test/a-company-before-its-second-step-lands.test.ts contracts/test/a-run-under-a-grant-is-proved-at-full-size.test.ts
           - group: vault
             about: the vault's real proofs
-            files: src/wiring/vault-submission.test.ts contracts/test/a-company-vault-from-the-page.test.ts contracts/test/a-vaults-committee-changes-with-its-signers.test.ts contracts/test/a-crash-mid-call-leaves-the-money-spendable.test.ts contracts/test/a-lost-pool-is-rebuilt-from-its-filed-versions.test.ts contracts/test/a-lost-pool-is-rebuilt-from-its-journals.test.ts contracts/test/vault-registry.test.ts contracts/test/vault-split.test.ts contracts/test/vault-threshold-recovery.test.ts contracts/test/vault-unshielded.test.ts src/midnight/vault-coin-nonces.test.ts contracts/test/a-vault-rebuilt-with-us-gone.test.ts contracts/test/a-vaults-secret-is-replaced-by-a-signer-who-did-not-raise-it.test.ts contracts/test/the-new-vault.test.ts contracts/test/transcript.test.ts contracts/test/vault-batch-and-merge.test.ts contracts/test/vault-client.test.ts contracts/test/vault-payout.test.ts
+            files: src/wiring/vault-submission.test.ts contracts/test/a-company-vault-from-the-page.test.ts contracts/test/a-vaults-committee-changes-with-its-signers.test.ts contracts/test/a-crash-mid-call-leaves-the-money-spendable.test.ts scripts/a-lost-pool-is-rebuilt-from-its-filed-versions.test.ts scripts/a-lost-pool-is-rebuilt-from-its-journals.test.ts contracts/test/vault-registry.test.ts contracts/test/vault-split.test.ts contracts/test/vault-threshold-recovery.test.ts contracts/test/vault-unshielded.test.ts src/midnight/vault-coin-nonces.test.ts contracts/test/a-vault-rebuilt-with-us-gone.test.ts contracts/test/a-vaults-secret-is-replaced-by-a-signer-who-did-not-raise-it.test.ts contracts/test/the-new-vault.test.ts contracts/test/transcript.test.ts contracts/test/vault-batch-and-merge.test.ts contracts/test/vault-client.test.ts contracts/test/vault-payout.test.ts
           - group: payroll
             about: runs, private payments and spending policies, proved for real
             files: contracts/test/a-private-payment-from-the-page.test.ts contracts/test/a-spending-policy-is-set-from-a-device.test.ts contracts/test/a-run-raised-and-approved-from-the-page.test.ts contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts contracts/test/the-wallets-own-actions-land-on-the-signers-devices.test.ts contracts/test/a-deposit-made-on-the-device.test.ts contracts/test/a-public-payment-from-the-page.test.ts contracts/test/a-public-token-is-put-into-the-vault-from-the-page.test.ts contracts/test/a-run-drawn-on-a-signers-device-is-paid-from-the-vault.test.ts contracts/test/the-vault-pays-splits-and-retires.test.ts contracts/test/a-converter-is-set-by-its-vault-only-as-approved.test.ts contracts/test/a-vault-takes-no-private-deposit-after-a-removal-until-a-new-secret.test.ts
@@ -160,45 +160,26 @@ jobs:
       # against the published digests for every circuit compiled here, so every real proof runs.
       - name: fetch Midnight's public proving parameters
         timeout-minutes: 10
-        run: npx tsx scripts/fetch-proving-parameters.ts --every-compiled-circuit
+        run: npm run fetch:parameters
       - name: fetch the network's shielded circuits for this build's wallet
         run: npm run vendor-keys
       # The wallet proves the account's calls itself, with the keys built above
       # copied into its own folder and pinned there.
       - name: copy the company account's and the vault's keys into the wallet
         run: npm run vendor-keys:account
-      - run: npx vitest run ${{ matrix.files }}
+      - run: npm run test:run -- ${{ matrix.files }}
 
   test:
-    # The suite as the named projects in vitest.config.ts, one machine each.
+    # The suite as the named projects in vitest.projects.ts, one machine each.
     name: test
+    needs: changes
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        project:
-          - service-records
-          - service-signers
-          - service-seating
-          - service-payments
-          - service-core-and-scripts
-          - wallet-actions-reads-runs
-          - wallet-actions-reads-scale
-          - wallet-actions-reads-setup
-          - wallet-actions-reads-removals
-          - wallet-actions-reads-roles
-          - wallet-actions-reads-upkeep
-          - wallet-actions-and-chain
-          - web-panels-reads-runs
-          - web-panels-reads-setup
-          - web-screens-reads-runs
-          - web-screens-reads-past-256
-          - web-screens-reads-seats
-          - web-screens
-          - packages
-          - contracts-logic
+        project: ${{ fromJSON(needs.changes.outputs.projects) }}
     steps:
       - uses: actions/checkout@v4
         # Credentials are not kept: nothing here pushes, and a change from outside brings files that run here.
@@ -206,11 +187,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/build
         timeout-minutes: 15
-      # The runner, not the `test` script, which compiles and typechecks again. Chromium is installed
+      # The runner, not `npm test`, which compiles and typechecks again. Chromium is installed
       # because without it the browser worker test stands down and the suite passes unstarted.
-      - run: npx playwright install chromium
+      - run: npm run setup:browser
       # This job builds no proving keys: the contract tests that need them stand down here and run in `keys`.
-      - run: npx vitest run --project=${{matrix.project}}
+      - run: npm run test:run -- --project=${{matrix.project}}
         env:
           NO_PROVING_KEYS: '1'
 
@@ -220,7 +201,7 @@ jobs:
     name: rules
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         # Credentials are not kept: nothing here pushes, and a change from outside brings files that run here.
@@ -230,9 +211,16 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: lint/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            lint/package-lock.json
+      # Some checks hold a manifest to the packages installed, so this job installs them as a contributor does.
+      - name: install what the manifest pins
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: npm ci
       - name: install the linter as its lockfile pins it
-        run: npm ci --prefix lint
+        run: npm run lint:install
       - run: npm run test:checks
 
   message:
@@ -261,7 +249,7 @@ jobs:
       - name: hold the message and the branch to what this history can carry
         env:
           BRANCH: ${{ github.head_ref }}
-        run: node .github/checks/message-check.mjs "$RUNNER_TEMP/message" --branch "$BRANCH"
+        run: npm run check:message -- "$RUNNER_TEMP/message" --branch "$BRANCH"
 
   lint:
     # No change adds a lint violation; the recorded ones in eslint-suppressions.json may only fall.
@@ -276,22 +264,21 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # The root install: the linter reads the web app's types through the
-      # declarations its build writes, which `npm run lint` builds first.
+      # The root install: the type-aware rules read the compiled contracts and the built packages this step leaves.
       - uses: ./.github/actions/build
         timeout-minutes: 15
       # The linter and the formatter have an install of their own, pinned by their own lockfile,
       # so they read types with the TypeScript they support.
       - name: install the linter and the formatter as their lockfile pins them
-        run: npm ci --prefix lint
+        run: npm run lint:install
       - run: npm run lint
       - run: npm run format:check
       - name: the comments in configuration and shell scripts follow the rules for code
-        run: git ls-files | node .github/checks/config-comments.mjs --list -
+        run: git ls-files | npm run check:config-comments
       - name: no file is a copy of one an install provides
-        run: git ls-files | node .github/checks/vendored-copies.mjs --list -
-      # Against the base branch on a pull request, else the commit before; a base with no record is allowed.
-      # A rule the base's configuration did not turn on may record what the code already held.
+        run: git ls-files | npm run check:vendored
+      # Read against the base branch on a pull request, else the commit before; a rule the base did not turn on may
+      # record what the code already held. The base is unpacked whole, since its configuration loads files from all over.
       - name: the recorded violations only fall
         env:
           EVENT: ${{ github.event_name }}
@@ -300,15 +287,27 @@ jobs:
           if [ "$EVENT" = pull_request ]; then against="$BASE"; else against="$(git rev-parse HEAD^)"; fi
           git cat-file -e "$against^{commit}"
           if ! git cat-file -e "$against:eslint-suppressions.json" 2>/dev/null; then
-            node .github/checks/suppressions-fall.mjs "$RUNNER_TEMP/none.json" eslint-suppressions.json
+            npm run check:suppressions -- "$RUNNER_TEMP/none.json" eslint-suppressions.json
             exit
           fi
           git show "$against:eslint-suppressions.json" > "$RUNNER_TEMP/base-suppressions.json"
           mkdir "$RUNNER_TEMP/base"
-          git archive "$against" eslint.config.mjs lint | tar -x -C "$RUNNER_TEMP/base"
+          git archive "$against" | tar -x -C "$RUNNER_TEMP/base"
           ln -s "$PWD/lint/node_modules" "$RUNNER_TEMP/base/lint/node_modules"
-          node .github/checks/suppressions-fall.mjs "$RUNNER_TEMP/base-suppressions.json" eslint-suppressions.json \
+          npm run check:suppressions -- "$RUNNER_TEMP/base-suppressions.json" eslint-suppressions.json \
             --config-before "$RUNNER_TEMP/base/eslint.config.mjs"
+      # A base branch with no list is this list's first landing; after it, no test and no reach may be added.
+      - name: the tests that reach the service by path only fall
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then against="$BASE"; else against="$(git rev-parse HEAD^)"; fi
+          git cat-file -e "$against^{commit}"
+          if git cat-file -e "$against:lint/harness-reaches.json" 2>/dev/null; then
+            git show "$against:lint/harness-reaches.json" > "$RUNNER_TEMP/base-reaches.json"
+          fi
+          npm run check:harness -- "$RUNNER_TEMP/base-reaches.json"
 
   done:
     # The one mark a pull request may wait for. A skipped job reports green, so this reads

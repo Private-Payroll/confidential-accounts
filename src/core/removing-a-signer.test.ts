@@ -1,13 +1,14 @@
 /** Removing a signer on the chain double clears their one slot and leaves no blinding in the store. */
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { openAccount } from 'vaults-core/core/account.js';
+import { NO_ASSET } from 'vaults-core/core/assets.js';
+import { commit, type Hex, newBlinding } from 'vaults-core/core/crypto.js';
+import { SimulatedCommitments } from 'vaults-core/core/ledger.js';
+import { NO_RETIREMENT } from 'vaults-core/midnight/retirement-digest.js';
 import { describe, expect, it } from 'vitest';
 
-import { NO_RETIREMENT } from '../midnight/retirement-digest.js';
 import { editAccount, everyRowOf, type Harness, harness, THREE_SIGNERS } from '../testing/an-account-harness.js';
-import { type CreatedAccount, openAccount } from './account.js';
-import { NO_ASSET } from './assets.js';
-import { commit, type Hex, newBlinding } from './crypto.js';
-import { SimulatedCommitments } from './ledger.js';
+import { type CreatedAccount } from './account-service.js';
 
 /** A company's signers and policy, opened with its key from what the store holds. */
 const openedIn = async (h: Harness, c: CreatedAccount) =>

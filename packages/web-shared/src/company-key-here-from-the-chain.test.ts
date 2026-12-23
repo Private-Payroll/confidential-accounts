@@ -1,9 +1,9 @@
 /** The company's keys as a seat reads them from the chain's pay keys: no served copy needed, no link walked for a landed change. */
+import { companyKeyOfPayKey } from 'vaults-core/core/company-key.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { newNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
 import { describe, expect, it } from 'vitest';
 
-import { companyKeyOfPayKey } from '../../../src/core/company-key.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { newNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
 import { companyKeyHere, CompanyKeyNotHeld } from './company-key-here.js';
 import {
   ADA,

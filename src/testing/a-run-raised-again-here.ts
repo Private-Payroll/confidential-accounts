@@ -1,12 +1,13 @@
 /** A company as a fixture wrote it, with its raised leg made again as a signer's device raises one now. */
-import { pureCircuits } from '../../contracts/managed/contract/index.js';
-import { fromHex, type Hex, parseCanonical, type Sealed, toHex, unseal } from '../core/crypto.js';
-import { assetOfLeg, legEmployees, openSealedRun, payRecordsOf, sealedRunOf } from '../core/run-legs.js';
-import { openRecord } from '../core/sealed-records.js';
-import type { RunLeg, RunPayout, SealedProposal, SealedRun } from '../core/types.js';
-import { buildRun } from '../midnight/payout-tree.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import { fromHex, type Hex, parseCanonical, type Sealed, toHex, unseal } from 'vaults-core/core/crypto.js';
+import { assetOfLeg, legEmployees, openSealedRun, payRecordsOf, sealedRunOf } from 'vaults-core/core/run-legs.js';
+import { openRecord } from 'vaults-core/core/sealed-records.js';
+import type { RunLeg, RunPayout, SealedProposal, SealedRun } from 'vaults-core/core/types.js';
+import { buildRun } from 'vaults-core/midnight/payout-tree.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+
 import { payingStateOf } from './payslips-of-a-run-drawn-here.js';
-import { vaultDetails } from './vault-details.js';
 
 /**
  * The run `runId`'s one raised leg built again under the company's first pay key, its run record sealed again, and its

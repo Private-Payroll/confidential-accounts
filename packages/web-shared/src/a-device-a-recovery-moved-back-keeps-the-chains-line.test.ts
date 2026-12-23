@@ -1,10 +1,10 @@
 // A device a recovery moved back keeps the heads of the chain's line in seq order, in memory and in the browser's
 // database, and a write from a read that never checked the kept head never sets it back.
 import { IDBFactory } from 'fake-indexeddb';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { CheckedHead } from 'vaults-core/midnight/record-tree.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Hex } from '../../../src/core/crypto.js';
-import type { CheckedHead } from '../../../src/midnight/record-tree.js';
 import { anchorDoorsServing } from './company-view.test-support.js';
 import type { AnchorLanded } from './governed-call-builder.js';
 import { headsHere } from './held-heads-here.js';

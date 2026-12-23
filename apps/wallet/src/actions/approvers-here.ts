@@ -2,13 +2,10 @@
  * Who may approve each vault's runs, counted on this wallet from the seats the chain holds and the company's directory,
  * and the open run the most removals have outrun.
  */
-import {
-  activeSeatsOnTheChain,
-  approversFrom,
-  rightsBelievedIn
-} from '../../../../packages/web-shared/src/approvers-read.js';
-import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
-import type { ApproverRoster, SeatRights } from '../../../../src/core/vault-approvers.js';
+import type { ApproverRoster, SeatRights } from 'vaults-core/core/vault-approvers.js';
+import { activeSeatsOnTheChain, approversFrom, rightsBelievedIn } from 'vaults-web-shared/approvers-read.js';
+import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
+
 import type { CompanyReach } from './company-reach.js';
 
 type DirectoryReach = Pick<CompanyReach, 'roster' | 'judges' | 'accountId' | 'label' | 'account' | 'companyKeys'>;

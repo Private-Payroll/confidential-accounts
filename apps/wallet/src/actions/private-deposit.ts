@@ -1,35 +1,29 @@
 import type { Identity } from 'midnight-identity/keys/derivation';
 import { readVaultAddress, type VaultAddress } from 'midnight-identity/profile/company-label';
 import type { ActIntent } from 'midnight-identity/profile/request';
-
-import { DepositLineNotEnded } from '../../../../packages/web-shared/src/deposit-line-ended.js';
-import { VaultSecretBeingChanged } from '../../../../packages/web-shared/src/deposit-on-device.js';
-import { readsJoinedIn } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
-import {
-  browserDepositsInFlight,
-  browserInFlightRecords
-} from '../../../../packages/web-shared/src/in-flight-in-this-browser.js';
-import type { InFlightOpener } from '../../../../packages/web-shared/src/in-flight-on-this-device.js';
-import {
-  type CoinsKeptHere,
-  coinsKeptOnThisDevice
-} from '../../../../packages/web-shared/src/vault-coins-kept-here.js';
-import { deviceRecordsFor, deviceSignerFrom, readersIn } from '../../../../packages/web-shared/src/vault-page-doors.js';
+import { bare, fromHex, type Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import type { DepositMoney } from 'vaults-core/midnight/deposits-on-the-chain.js';
+import { DepositLineNotEnded } from 'vaults-web-shared/deposit-line-ended.js';
+import { VaultSecretBeingChanged } from 'vaults-web-shared/deposit-on-device.js';
+import { readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { browserDepositsInFlight, browserInFlightRecords } from 'vaults-web-shared/in-flight-in-this-browser.js';
+import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
+import { type CoinsKeptHere, coinsKeptOnThisDevice } from 'vaults-web-shared/vault-coins-kept-here.js';
+import { deviceRecordsFor, deviceSignerFrom, readersIn } from 'vaults-web-shared/vault-page-doors.js';
 import {
   type DepositDoors,
   depositIntoCompanyVault,
   DepositLandedNotYetRecorded,
   DepositNotYetSeen,
   type DepositsInFlight
-} from '../../../../packages/web-shared/src/vault-private-deposit.js';
-import { type VaultService } from '../../../../packages/web-shared/src/vault-service.js';
-import { vaultServiceThrough } from '../../../../packages/web-shared/src/vault-service-through-the-view.js';
-import { timeShown } from '../../../../packages/web-shared/src/vault-step-reads.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { bare, fromHex, type Hex } from '../../../../src/core/crypto.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
-import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
-import type { DepositMoney } from '../../../../src/midnight/deposits-on-the-chain.js';
+} from 'vaults-web-shared/vault-private-deposit.js';
+import { type VaultService } from 'vaults-web-shared/vault-service.js';
+import { vaultServiceThrough } from 'vaults-web-shared/vault-service-through-the-view.js';
+import { timeShown } from 'vaults-web-shared/vault-step-reads.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+
 import { payForThePage, readWhatThePageAsks } from '../chain/balance-for-page.js';
 import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
 import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';

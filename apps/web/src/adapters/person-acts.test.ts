@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
+import { SEED_ASSETS } from 'vaults-core/core/assets.js';
 import type * as keyringModule from 'vaults-web-shared/keyring.js';
 import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { SEED_ASSETS } from '../../../../src/core/assets.js';
 import type * as filingJudgeModule from './filing-judge.js';
 import { TERMS } from './invite.js';
 import { aViewOf } from './page-view.test-support.js';

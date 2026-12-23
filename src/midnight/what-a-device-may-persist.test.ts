@@ -1,8 +1,6 @@
 /** A write that would put a signer's own material, a forged membership path or the company's pay key into a store is refused. */
-import { describe, expect, it } from 'vitest';
-
-import type { AccountPrivateState } from '../../contracts/src/witnesses.js';
-import { privateStateFor } from '../../contracts/test/simulator.js';
+import { privateStateFor } from 'vaults-contracts/test/simulator';
+import type { AccountPrivateState } from 'vaults-contracts/witnesses';
 import {
   NEVER_PERSISTED_FIELDS,
   neverPersistedFieldsIn,
@@ -10,7 +8,8 @@ import {
   refuseToPersistWhatMustNotBeStored,
   SIGNER_ONLY_FIELDS,
   signerSecretsIn
-} from './what-a-device-may-persist.js';
+} from 'vaults-core/midnight/what-a-device-may-persist.js';
+import { describe, expect, it } from 'vitest';
 
 /** A real device record, not a shape written here to match the assertion. */
 const deviceRecord = (): AccountPrivateState => privateStateFor(1);

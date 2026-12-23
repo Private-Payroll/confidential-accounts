@@ -4,7 +4,7 @@
  * read, or cannot tell from another, is refused rather than read as no seat.
  */
 import { callsOnTheAccountIn, type GovernedCallDeps } from './governed-call-builder.js';
-import { HEX64 } from '../../../src/midnight/directory-change-shape.js';
+import { HEX64 } from 'vaults-core/midnight/directory-change-shape.js';
 import { SeatingRefusedOnTheChain, TWO_SEATINGS, UNREAD_SEATING } from './seat-not-read-on-the-chain.js';
 
 /** One seating the account's history shows: the proposal a `seatInvited` call closed and the one leaf it seated. */

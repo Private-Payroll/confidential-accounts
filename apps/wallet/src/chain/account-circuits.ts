@@ -1,10 +1,10 @@
-import REGISTRY_INFO from '../../../../contracts/managed-registry/compiler/contract-info.json' with { type: 'json' };
-import { ACCOUNT_CIRCUITS_A_DEVICE_PROVES } from '../../../../src/midnight/deferral.js';
+import REGISTRY_INFO from 'vaults-contracts/registry/contract-info.json' with { type: 'json' };
+import { ACCOUNT_CIRCUITS_A_DEVICE_PROVES } from 'vaults-core/midnight/deferral.js';
 import {
   ACCOUNT_CIRCUITS_EVERY_VAULT_CIRCUIT_CALLS,
   VAULT_CIRCUITS,
   vaultCircuitsProvedBy
-} from '../../../../src/midnight/vault-contract.js';
+} from 'vaults-core/midnight/vault-contract.js';
 
 /**
  * The account circuits this wallet proves itself, every one a device proves on its own as the account's table names

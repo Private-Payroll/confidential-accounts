@@ -1,23 +1,28 @@
 /** What a ledger says about fees follows who is in the fee payer seat, through the wiring that ships too. */
 import { NETWORK } from 'midnight-identity/network';
+import type { Contract as Vault } from 'vaults-contracts/vault';
+import { paysNoFees } from 'vaults-core/midnight/fee-seat.js';
+import type * as LedgerModule from 'vaults-core/midnight/ledger.js';
+import {
+  type FeeSponsor,
+  type MidnightConfig,
+  MidnightLedger,
+  type SealedStateStore
+} from 'vaults-core/midnight/ledger.js';
+import { VaultLedger } from 'vaults-core/midnight/vault-ledger.js';
+import type { NotePool } from 'vaults-core/midnight/vault-note-pool.js';
+import { accountProvidersAnswering, providersAnswering } from 'vaults-core/testing/account-providers-a-test-hands.js';
+import type { Built } from 'vaults-core/wiring/what-the-chain-wiring-builds.test-support.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { Contract as Vault } from '../../contracts/managed-vault/contract/index.js';
-import { accountProvidersAnswering, providersAnswering } from '../testing/account-providers-a-test-hands.js';
 import { UNBOUND_VAULT } from '../testing/the-unbound-vault.js';
 import { ContractBook } from '../wiring/account-contract.js';
 import { chainLedger } from '../wiring/chain.js';
 import type { Deployment } from '../wiring/deployment.js';
-import type { Built } from '../wiring/what-the-chain-wiring-builds.test-support.js';
-import { paysNoFees } from './fee-seat.js';
-import type * as LedgerModule from './ledger.js';
-import { type FeeSponsor, type MidnightConfig, MidnightLedger, type SealedStateStore } from './ledger.js';
-import { VaultLedger } from './vault-ledger.js';
-import type { NotePool } from './vault-note-pool.js';
 
 const built = vi.hoisted((): Built[] => []);
-vi.mock('./ledger.js', async (importOriginal) => {
-  const { recordingWhatIsBuilt } = await import('../wiring/what-the-chain-wiring-builds.test-support.js');
+vi.mock('vaults-core/midnight/ledger.js', async (importOriginal) => {
+  const { recordingWhatIsBuilt } = await import('vaults-core/wiring/what-the-chain-wiring-builds.test-support.js');
   return recordingWhatIsBuilt(await importOriginal<typeof LedgerModule>(), built);
 });
 

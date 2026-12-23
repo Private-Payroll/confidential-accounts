@@ -5,24 +5,18 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    // The library by package name, from source. These entries mirror its `exports` map
-    // and must agree with the matching block in vite.config.ts.
-    "paths": {
-      "@/*": ["./src/*"],
-      "midnight-identity": ["../../packages/identity/src/index.ts"],
-      "midnight-identity/browser": ["../../packages/identity/src/browser/index.ts"],
-      "midnight-identity/network": ["../../packages/identity/src/wallet/network.ts"],
-      "midnight-identity/*": ["../../packages/identity/src/*"],
-      "vaults-ui": ["../../packages/ui/src/index.ts"],
-      "vaults-ui/*": ["../../packages/ui/src/*"]
-    },
+    "customConditions": ["midnight-accounts-source"],
+    "paths": { "@/*": ["./src/*"] },
     "lib": ["ES2022", "DOM"],
     "strict": true,
+    "isolatedModules": true,
     "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "exactOptionalPropertyTypes": false,
     "noEmit": true,
+    // Node loads the build configuration's own TypeScript files, by their real names.
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "types": ["vitest/globals", "vite/client"],
     "jsx": "react-jsx"
@@ -31,8 +25,6 @@
   "include": [
     "**/*.ts",
     "**/*.tsx",
-    "../../packages/identity/src/profile/registry-open.test.tsx",
-    "../../packages/identity/src/profile/unlock.test.ts",
     "../../contracts/test/a-run-is-raised-approved-and-paid-on-the-signers-devices.test.ts",
     "../../contracts/test/a-run-on-the-signers-devices.test-support.ts",
     "../../contracts/test/the-ledger-the-signers-devices-run-on.test-support.ts",

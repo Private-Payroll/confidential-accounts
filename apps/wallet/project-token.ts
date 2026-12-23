@@ -1,20 +1,12 @@
-/**
- * **THE PROJECT TOKEN OF THE NETWORK A WALLET IS BUILT FOR, AND NO OTHER.**
- *
- * A network whose record asks for a project token answers its node and indexer
- * only with one, and the wallet calls both from the browser. So the token is
- * put into the build as the one setting the network's record names, and the
- * record's reader joins it to each endpoint in the page. It is read from the
- * build's environment and written into no file. Only the built network's
- * token is read, so a token for any other network never reaches the wallet.
- */
-import { networkRecord } from '../../src/core/networks.js';
+/** Puts the project token the built network's record asks for into the wallet's build, and no other network's token. */
+import { sharedPackageNotBuilt } from 'vaults-web-shared/shared-package-not-built';
+
+const { networkRecord } = await import('vaults-core/core/networks.js').catch(sharedPackageNotBuilt);
 
 /**
- * The build-time settings that carry `network`'s project token into the
- * wallet: none for a network that asks for no token. Refuses a build for a
- * network that asks for one when the setting is empty, naming it, rather than
- * shipping a wallet every one of whose calls the network refuses.
+ * The build-time settings that carry `network`'s project token into the wallet; none for a network that asks for none.
+ *
+ * @throws Error naming the setting when the network asks for a token and it is empty, so no such wallet is built
  */
 export function projectTokenSettings(
   network: string,

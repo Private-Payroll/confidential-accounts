@@ -1,15 +1,15 @@
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { ActIntent } from 'midnight-identity/profile/request';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { EVERY_RIGHT } from 'vaults-core/core/vault-approvers.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import type * as SignerRemoved from 'vaults-web-shared/signer-removed-on-device.js';
+import type * as SpendingPolicy from 'vaults-web-shared/spending-policy-read-here.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type * as SignerRemoved from '../../../../packages/web-shared/src/signer-removed-on-device.js';
-import type * as SpendingPolicy from '../../../../packages/web-shared/src/spending-policy-read-here.js';
-import type { KeysHeld } from '../../../../src/core/company-key.js';
-import { EVERY_RIGHT } from '../../../../src/core/vault-approvers.js';
-import { aWorkerAnswering } from '../../../../src/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { acmeAccountOf } from '../../../../src/testing/acme-account-of-signers.js';
-import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
 import {
   aChainServing,
   aCompanyKeyHere,
@@ -39,16 +39,16 @@ const t = vi.hoisted(() => ({
   handed: [] as { leaf: string; name: string; approvers: string[]; directoryRead: boolean }[],
   keysCounted: [] as unknown[]
 }));
-vi.mock('../../../../packages/web-shared/src/spending-policy-read-here.js', async (real) => ({
+vi.mock('vaults-web-shared/spending-policy-read-here.js', async (real) => ({
   ...(await real<typeof SpendingPolicy>()),
   bandsInForceHere: async (here: object) => {
     t.keysCounted.push(keysIn(here));
     return [];
   }
 }));
-vi.mock('../../../../packages/web-shared/src/signer-removed-on-device.js', async (real) => {
+vi.mock('vaults-web-shared/signer-removed-on-device.js', async (real) => {
   const actual = await real<typeof SignerRemoved>();
-  const { removalApproversHere } = await import('../../../../packages/web-shared/src/removal-approvers-here.js');
+  const { removalApproversHere } = await import('vaults-web-shared/removal-approvers-here.js');
   return {
     ...actual,
     removeSignerOnDevice: async (...[doors, input]: RemovalAsked) => {
@@ -69,10 +69,10 @@ vi.mock('../../../../packages/web-shared/src/signer-removed-on-device.js', async
 });
 
 /* The change to the company is loaded first, so every reader it brings in through its own imports takes the stand-ins above. */
-await import('../../../../packages/web-shared/src/company-change-on-device.js');
+await import('vaults-web-shared/company-change-on-device.js');
 const { removeSignerAction } = await import('./remove-signer.js');
-const { RosterNotBelieved } = await import('../../../../packages/web-shared/src/roster-here.js');
-const { seatingRefusedHolding } = await import('../../../../packages/web-shared/src/roster-seating-refused.js');
+const { RosterNotBelieved } = await import('vaults-web-shared/roster-here.js');
+const { seatingRefusedHolding } = await import('vaults-web-shared/roster-seating-refused.js');
 const { UNREAD_SEAT_NAME } = await import('./roster-for-a-removal.js');
 
 const LABEL = drawCompanyLabel();

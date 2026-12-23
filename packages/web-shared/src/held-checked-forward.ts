@@ -2,13 +2,14 @@
  * Every header from the last head this device checked to the head on chain, checked here (`checkForward`), with
  * a header the service did not give filed again from what this device kept.
  */
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { isManifestEntry } from 'vaults-core/core/filings-checked.js';
 import {
   ENTRIES_AT_ONCE,
   entryIdOf,
   type ManifestEntry,
   type ManifestEntryBody
-} from '../../../src/midnight/record-manifest.js';
+} from 'vaults-core/midnight/record-manifest.js';
 import {
   type CheckedHead,
   checkForward,
@@ -19,8 +20,8 @@ import {
   type TreeHeader,
   treeHeaderReadable,
   type TreeLeaf
-} from '../../../src/midnight/record-tree.js';
-import { isManifestEntry } from '../../../src/server/filings-checked.js';
+} from 'vaults-core/midnight/record-tree.js';
+
 import type { AnchorLanded } from './governed-call-builder.js';
 import type { DirectoryAsAnchoredHere, HeadsHere, HeldDoors, SeatsHere } from './held-heads-here.js';
 import { AnchorNotMade, keptAfter, seatAsAnchoredHere } from './records-as-anchored.js';

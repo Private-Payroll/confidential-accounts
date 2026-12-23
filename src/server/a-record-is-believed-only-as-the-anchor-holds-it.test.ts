@@ -1,17 +1,38 @@
 /* A record a device reads is believed only as the chain's anchor holds it: the version its entry names, by its own filer,
    no older than the newest named; over real HTTP, with a service made to lie by a wrapper around what a device is sent. */
+import { isManifestEntry } from 'vaults-core/core/filings-checked.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import { bodyField, bodyList, bodyString } from 'vaults-core/testing/answer-body.js';
+import {
+  recordsHereServing,
+  serviceServing
+} from 'vaults-web-shared/testing/a-device-reads-only-what-a-test-serves.js';
+import { type AnchorDoorsBare, throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { RecordsAsked } from '../midnight/records-held.js';
-import { recordsHereServing, serviceServing } from '../testing/a-device-reads-only-what-a-test-serves.js';
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
-import { type AnchorDoorsBare, throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { bodyField, bodyList, bodyString } from '../testing/answer-body.js';
-import { isManifestEntry } from './filings-checked.js';
 vi.mock('midnight-identity/network', async (original) =>
   (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
 );
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { signRunFiling } from 'vaults-core/core/run-filing.js';
+import { sealRecord } from 'vaults-core/core/sealed-records.js';
+import type { SealedRun } from 'vaults-core/core/types.js';
+import {
+  companyRecordEntry,
+  entryIdOf,
+  type ManifestEntry,
+  vaultRecordEntry
+} from 'vaults-core/midnight/record-manifest.js';
+import {
+  type SealedCompanyRecord,
+  signCompanyFiling,
+  signFiling,
+  toCompanyWire,
+  toWire
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import { sealedOf, sealPool } from 'vaults-core/midnight/vault-pool.js';
 import {
   FilingNotBelieved,
   HttpCompanyRecordStore,
@@ -32,25 +53,22 @@ import {
   runsListedHere
 } from 'vaults-web-shared/run-rebuilt-here.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
+import {
+  anchoredOver,
+  anchorFunctions,
+  anchorSentInATest,
+  heldEntering
+} from 'vaults-web-shared/testing/record-tree-double.js';
+import { readRoutesOverSend } from 'vaults-web-shared/testing/service-routes-in-memory.js';
+import {
+  foundingRecordsOver,
+  listsOver,
+  storeReachOver,
+  writesOver
+} from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { directoryHere, directoryJudge } from 'vaults-web-shared/vault-page-doors.js';
 
-import type { Hex } from '../core/crypto.js';
-import { signRunFiling } from '../core/run-filing.js';
-import { sealRecord } from '../core/sealed-records.js';
-import type { SealedRun } from '../core/types.js';
-import { theNetwork } from '../midnight/network.js';
-import { companyRecordEntry, entryIdOf, type ManifestEntry, vaultRecordEntry } from '../midnight/record-manifest.js';
-import {
-  type SealedCompanyRecord,
-  signCompanyFiling,
-  signFiling,
-  toCompanyWire,
-  toWire
-} from '../midnight/sealed-record-wire.js';
-import { sealedOf, sealPool } from '../midnight/vault-pool.js';
-import { anchoredOver, anchorFunctions, anchorSentInATest, heldEntering } from '../testing/record-tree-double.js';
-import { readRoutesOverSend } from '../testing/service-routes-in-memory.js';
-import { foundingRecordsOver, listsOver, storeReachOver, writesOver } from '../testing/writes-over-a-send.js';
+import { theNetwork } from '../network-setting.js';
 import {
   ACME,
   acmeChain,

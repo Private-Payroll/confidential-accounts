@@ -3,11 +3,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import type { buildPayoutTree, PayoutLeafInput } from 'vaults-core/midnight/payout-tree.js';
 import { describe, expect, it } from 'vitest';
 
-import { contractSources, contractSourceText } from '../../scripts/contract-sources.mjs';
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import type { buildPayoutTree, PayoutLeafInput } from '../../src/midnight/payout-tree.js';
+import { contractSources, contractSourceText } from '../contract-sources.mjs';
 import { Contract, pureCircuits } from '../managed/contract/index.js';
 import { witnesses } from '../src/witnesses.js';
 import {
@@ -34,7 +34,7 @@ const PAYROLL = bytes(0xa1);
 const TREASURY = bytes(0xb2);
 const STRANGER = bytes(0xc3);
 
-/* The account's main file; its text is read with every file it brings in (scripts/contract-sources.mjs). */
+/* The account's main file; its text is read with every file it brings in (contracts/contract-sources.mjs). */
 const CONTRACT_SOURCE = 'contracts/src/ConfidentialAccount.compact';
 
 /** Raises and approves a run of `payments` naming `vault`, with `approvers` voting; the first raises it, which counts as its approval. */

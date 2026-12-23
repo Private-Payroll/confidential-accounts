@@ -1,15 +1,15 @@
-import { describe, expect, it } from 'vitest';
-
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import { type WireRecord } from '../../../src/midnight/sealed-record-wire.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { type WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import {
   MemorySealedPoolStore,
   openPool,
   SealedNotePool,
   type SealedPool,
   sealPool
-} from '../../../src/midnight/vault-pool.js';
-import { readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
+} from 'vaults-core/midnight/vault-pool.js';
+import { readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { describe, expect, it } from 'vitest';
+
 import {
   checkWhatThisBrowserDeposited,
   checkWhatThisBrowserSent,

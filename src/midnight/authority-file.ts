@@ -33,7 +33,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   requireMaintenanceAuthority, type MaintenanceAuthorityChoice,
-} from './partial-contract.js';
+} from 'vaults-core/midnight/partial-contract.js';
 
 /** Where the recorded maintenance authority is kept in a network's store folder (`storeDir`). */
 export const authorityFileIn = (store: string): string =>

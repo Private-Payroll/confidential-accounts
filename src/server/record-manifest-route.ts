@@ -3,14 +3,9 @@
  * a seat anchored, served a page or a proof at a time; it makes only the checks that need no key, and every device checks all.
  */
 import express from 'express';
-import { z } from 'zod';
-
-import { type Hex, HEX64 } from '../core/crypto.js';
-import type { SealedProposal, SealedRun } from '../core/types.js';
-import type { ManifestRefusal } from '../db/company-store/manifest.js';
-import type { PostgresStore } from '../db/postgres-store.js';
-import { aReaderMay, type CompanyWriteScopeOf } from '../db/scopes.js';
-import type { PostgresCompanyRecords } from '../db/vault-records.js';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
+import { isManifestEntry, isTreeHeader } from 'vaults-core/core/filings-checked.js';
+import type { SealedProposal, SealedRun } from 'vaults-core/core/types.js';
 import {
   companyRecordEntry,
   directoryEntry,
@@ -26,17 +21,22 @@ import {
   runEntry,
   supersededSaid,
   vaultRecordEntry
-} from '../midnight/record-manifest.js';
+} from 'vaults-core/midnight/record-manifest.js';
 import {
   HEADERS_AT_ONCE,
   proofsOf,
   PROVEN_AT_ONCE,
   treeHeaderShapeRefusal,
   treeHeaderSigned
-} from '../midnight/record-tree.js';
-import { COMPANY_RECORD_KINDS, WIRE_RECORDS } from '../midnight/sealed-record-wire.js';
-import { filerSeatIn, FILING_REFUSAL } from '../midnight/seat-directory.js';
-import { isManifestEntry, isTreeHeader } from './filings-checked.js';
+} from 'vaults-core/midnight/record-tree.js';
+import { COMPANY_RECORD_KINDS, WIRE_RECORDS } from 'vaults-core/midnight/sealed-record-wire.js';
+import { filerSeatIn, FILING_REFUSAL } from 'vaults-core/midnight/seat-directory.js';
+import { z } from 'zod';
+
+import type { ManifestRefusal } from '../db/company-store/manifest.js';
+import type { PostgresStore } from '../db/postgres-store.js';
+import { aReaderMay, type CompanyWriteScopeOf } from '../db/scopes.js';
+import type { PostgresCompanyRecords } from '../db/vault-records.js';
 import { readerAskedBeyondItsKinds, readerKindsOf } from './readers-route.js';
 import { companyScopeOf, readHere } from './request-scope.js';
 import {

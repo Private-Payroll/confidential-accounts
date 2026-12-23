@@ -1,10 +1,10 @@
 /* A seat invitation a service serves beside an approved proposal, under its id, is believed by no device: the approval is sent. */
+import { type Hex } from 'vaults-core/core/crypto.js';
+import { type SeatByAddressChange } from 'vaults-core/core/invitation.js';
+import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
 import { approveSeatInvitationOnDevice } from 'vaults-web-shared/seat-invited-on-device.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex } from '../core/crypto.js';
-import { type SeatByAddressChange } from '../core/invitation.js';
-import { proposalEntry } from '../midnight/record-manifest.js';
 import { served } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

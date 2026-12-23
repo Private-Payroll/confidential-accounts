@@ -3,7 +3,7 @@
  * approved once the chain counts what it was raised needing, or closed as the calls that closed it say. What a screen
  * offers on a proposal, Pay, Approve or Withdraw, is decided on this standing.
  */
-import type { ProposalStatus } from '../../../../src/core/types.js';
+import type { ProposalStatus } from 'vaults-core/core/types.js';
 import type { RoundOnChain } from 'vaults-web-shared/governed-call-builder.js';
 import type { ClosedAs } from 'vaults-web-shared/run-rebuilt-here.js';
 import type { ProposalRow } from './company-rows.js';

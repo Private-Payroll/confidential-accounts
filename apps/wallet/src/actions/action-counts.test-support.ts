@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import type { ActIntent } from 'midnight-identity/profile/request';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -11,7 +12,6 @@ import {
   CY,
   keptNow
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
-import { bodyField } from '../../../../src/testing/answer-body.js';
 import { noteRan, runsOfThisCountFile } from './actions-each-count-file-runs.test-support.js';
 import {
   askedAsPinned,

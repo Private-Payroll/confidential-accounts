@@ -2,15 +2,16 @@
  * Charges an approved run to its vault's spending-policy period on a signer's device, and works out again what a period
  * has been charged; a run is paid only once the chain the person's own wallet reads holds it as charged.
  */
-import { type AssetId, assetIdHex } from '../../../src/core/assets.js';
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { assetOfLeg, isRunLeg } from '../../../src/core/run-legs.js';
-import type { PayrollRun } from '../../../src/core/types.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import type { PrivatePaymentOrderOnTheWire } from '../../../src/midnight/private-payment-wire.js';
-import { type Vouched, vouchedFreshOf, vouchedRefusal } from '../../../src/midnight/record-tree.js';
-import { periodOf, periodWindowOf } from '../../../src/midnight/spending-policy-record.js';
+import { type AssetId, assetIdHex } from 'vaults-core/core/assets.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { assetOfLeg, isRunLeg } from 'vaults-core/core/run-legs.js';
+import type { PayrollRun } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { PrivatePaymentOrderOnTheWire } from 'vaults-core/midnight/private-payment-wire.js';
+import { type Vouched, vouchedFreshOf, vouchedRefusal } from 'vaults-core/midnight/record-tree.js';
+import { periodOf, periodWindowOf } from 'vaults-core/midnight/spending-policy-record.js';
+
 import { handedOver, type HandOver } from './hand-over.js';
 import type { KeptOnThisDevice } from './in-flight-on-this-device.js';
 import {

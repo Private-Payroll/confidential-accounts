@@ -7,16 +7,16 @@ import type { SubmissionService } from '@midnightntwrk/wallet-sdk/capabilities';
 import { isAwaiting } from '@midnightntwrk/wallet-sdk/facade';
 import { Buffer as PolyfillBuffer } from 'buffer/';
 import { identityFromWords } from 'midnight-identity';
-import { describe, expect, it } from 'vitest';
-
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
-import { refusedAtTheDoor } from '../../../../src/midnight/fee-payer-stand-ins.test-support.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { refusedAtTheDoor } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
 import {
   finalisedHandleFor,
   NetworkRefused,
   type SponsorWallet,
   WalletFeeSponsor
-} from '../../../../src/midnight/sponsor.js';
+} from 'vaults-core/midnight/sponsor.js';
+import { describe, expect, it } from 'vitest';
+
 import { carriedBy } from './carried.js';
 import { startRehearsal } from './rehearsal.js';
 

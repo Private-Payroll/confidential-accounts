@@ -1,17 +1,14 @@
 /** A spending policy sealed again through the wallet's door is sealed to the readers the grants in force give the policy purpose. */
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { grantEntryOf, readerIdOf } from 'vaults-core/midnight/grants-record.js';
+import { openSpendingPolicy, SPENDING_POLICY_KIND } from 'vaults-core/midnight/spending-policy-record.js';
+import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+import { grantsChangeFiledHere } from 'vaults-web-shared/grants-filed-here.js';
+import { serviceSource } from 'vaults-web-shared/records-source.js';
+import { spendingPoliciesFor, type SpendingPoliciesReach } from 'vaults-web-shared/spending-policies-reach.js';
+import { sealPoliciesToNewSignersHere } from 'vaults-web-shared/spending-policy-here.js';
 import { describe, expect, it } from 'vitest';
 
-import { withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { grantsChangeFiledHere } from '../../../../packages/web-shared/src/grants-filed-here.js';
-import { serviceSource } from '../../../../packages/web-shared/src/records-source.js';
-import {
-  spendingPoliciesFor,
-  type SpendingPoliciesReach
-} from '../../../../packages/web-shared/src/spending-policies-reach.js';
-import { sealPoliciesToNewSignersHere } from '../../../../packages/web-shared/src/spending-policy-here.js';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { grantEntryOf, readerIdOf } from '../../../../src/midnight/grants-record.js';
-import { openSpendingPolicy, SPENDING_POLICY_KIND } from '../../../../src/midnight/spending-policy-record.js';
 import { recordsUnder } from '../../../../src/server/a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

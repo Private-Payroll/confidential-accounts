@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /** The contracts' version: a fingerprint of their code and the pinned compiler, so a compile records what it built from.
- * Commands, each after an optional --root <folder>: none, --record <dir>, --current <dir> [record], --since <file>, --record-shipped <file>. */
+ * Commands, after an optional --root <folder>: none, --record, --current, --keyed, --since, --record-shipped. */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { codeOf, CONTRACT_TABLE, CONTRACTS, contractSources, WITNESSES } from './contract-sources.mjs';
+import { codeOf, CONTRACT_TABLE, CONTRACTS, contractSources, WITNESSES } from 'vaults-contracts/contract-sources';
 
 export { codeOf };
 
@@ -66,6 +66,17 @@ export const version = (p) =>
     )
   );
 
+/** Whether `dir` holds a whole build with keys made from this code: each circuit its module pins has both keys. */
+export function keyedCurrent(root, dir) {
+  if (current(root, dir) !== 0 || current(root, dir, '.keys-version') !== 0) return false;
+  const module = join(root, dir, 'contract/index.js');
+  if (!existsSync(module)) return false;
+  const pins = /^export const expectedVk = \{([^}]*)\}/m.exec(readFileSync(module, 'utf8'))?.[1] ?? '';
+  const circuits = [...pins.matchAll(/([\w$]+)['"]?\s*:/g)].map((found) => found[1]);
+  const held = (name) => ['prover', 'verifier'].every((kind) => existsSync(join(root, dir, 'keys', `${name}.${kind}`)));
+  return circuits.length > 0 && circuits.every(held);
+}
+
 const changed = (old, now) =>
   Object.keys(now)
     .sort()
@@ -108,6 +119,7 @@ function main(args) {
     return 0;
   }
   if (flag === '--current') return current(root, arg, rec);
+  if (flag === '--keyed') return keyedCurrent(root, arg) ? 0 : 1;
   if (flag === '--since') {
     const f = join(root, arg);
     if (!existsSync(f)) {
@@ -130,9 +142,9 @@ function main(args) {
     return comp.length ? 3 : 4;
   }
   console.log(
-    'usage: node scripts/contract-version.mjs [--record <dir> | --current <dir> [record] | --since <file> | --record-shipped <file>]'
+    'usage: node scripts/contract-version.mjs [--record <dir> | --current <dir> [record] | --keyed <dir> | --since <file> | --record-shipped <file>]'
   );
   return 2;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exit(main(process.argv.slice(2)));
+if (import.meta.main) process.exit(main(process.argv.slice(2)));

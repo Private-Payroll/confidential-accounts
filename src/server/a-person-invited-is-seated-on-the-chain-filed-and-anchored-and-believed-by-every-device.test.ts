@@ -5,6 +5,14 @@
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor, committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
 import { signDirectoryEntry } from 'midnight-identity/profile/records-key';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { invitationIdOf, newInvitationToken, signSeatInvitation } from 'vaults-core/core/invitation.js';
+import { seatInvitationIn } from 'vaults-core/core/proposal-filing.js';
+import { openFromInbox } from 'vaults-core/core/sealed-records.js';
+import type { PendingSignerPayload } from 'vaults-core/core/types.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { directoryEntryMade } from 'vaults-core/midnight/seat-directory.js';
+import { aJoinersWallet } from 'vaults-core/testing/a-joiners-wallet.js';
 import { newSeatKeys } from 'vaults-web-shared/accept-seat.js';
 import { fileTheOwedDirectoryEntry } from 'vaults-web-shared/directory-filed-here.js';
 import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
@@ -18,20 +26,12 @@ import { admitSignerHere, foldOffersHere, offerVaultKeysHere } from 'vaults-web-
 import { rosterHere } from 'vaults-web-shared/roster-here.js';
 import { refuseASeatNotForTheInvited, seatingOf } from 'vaults-web-shared/seat-request-here.js';
 import { seatSignerOnDevice } from 'vaults-web-shared/signer-by-link.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
+import { leafOfTheContract, leavesOfTheContract, seatOpenedFor } from 'vaults-web-shared/testing/directory-seats.js';
+import { proposalMadeByHere } from 'vaults-web-shared/testing/invitation-approved.js';
+import { viewOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Hex } from '../core/crypto.js';
-import { invitationIdOf, newInvitationToken, signSeatInvitation } from '../core/invitation.js';
-import { seatInvitationIn } from '../core/proposal-filing.js';
-import { openFromInbox } from '../core/sealed-records.js';
-import type { PendingSignerPayload } from '../core/types.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { directoryEntryMade } from '../midnight/seat-directory.js';
-import { aJoinersWallet } from '../testing/a-joiners-wallet.js';
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
-import { leafOfTheContract, leavesOfTheContract, seatOpenedFor } from '../testing/directory-seats.js';
-import { proposalMadeByHere } from '../testing/invitation-approved.js';
-import { viewOver, writesOver } from '../testing/writes-over-a-send.js';
 import { ACME, aRecordFiledBy, fromAda, ORIGIN } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

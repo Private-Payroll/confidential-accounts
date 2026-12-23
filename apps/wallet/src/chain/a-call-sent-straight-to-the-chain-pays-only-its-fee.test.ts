@@ -7,15 +7,12 @@ import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
 import { identityFromWords } from 'midnight-identity';
 import { of } from 'rxjs';
-import { describe, expect, it, vi } from 'vitest';
-
-import { type ChainCall, handedOver, NotHandedOver } from '../../../../packages/web-shared/src/hand-over.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
   dustSpentOn,
   theFeeFor,
   withItsFeeAdded
-} from '../../../../src/wiring/a-call-with-only-its-fee-added.test-support.js';
+} from 'vaults-core/testing/a-call-with-only-its-fee-added.test-support.js';
 import {
   aCoinPaid,
   aCoinSpent,
@@ -23,7 +20,10 @@ import {
   callsIn,
   sending,
   type Unproven
-} from '../../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
+} from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { type ChainCall, handedOver, NotHandedOver } from 'vaults-web-shared/hand-over.js';
+import { describe, expect, it, vi } from 'vitest';
+
 import type { StepContext } from '../actions/definition.js';
 import { handOverFor, handOverMarked } from '../actions/hand-over-in-the-wallet.js';
 import { facadeOf } from '../actions/own-wallet-double.test-support.js';

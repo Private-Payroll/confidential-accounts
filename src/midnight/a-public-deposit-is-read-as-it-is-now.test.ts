@@ -3,20 +3,20 @@
  */
 import * as runtime from '@midnight-ntwrk/compact-runtime';
 import { deserializeLedger9CompactContractState } from '@midnightntwrk/midnight-js-utils';
+import type { Contract as Vault } from 'vaults-contracts/vault';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { heldOf, PublicBalanceUnreadable, publicHoldingsOf } from 'vaults-core/midnight/public-balance.js';
+import { VaultLedger } from 'vaults-core/midnight/vault-ledger.js';
+import type { NotePool } from 'vaults-core/midnight/vault-note-pool.js';
+import { VaultCannotAfford, VaultChainUnreadable } from 'vaults-core/midnight/vault-refusals.js';
+import { providersAnswering } from 'vaults-core/testing/account-providers-a-test-hands.js';
+import { unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import { served } from 'vaults-core/testing/served-state.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Contract as Vault } from '../../contracts/managed-vault/contract/index.js';
-import type { Hex } from '../core/crypto.js';
 import { aSponsorRefusing } from '../testing/a-sponsor-refusing.js';
-import { providersAnswering } from '../testing/account-providers-a-test-hands.js';
-import { unshieldedPayeeFor } from '../testing/payees.js';
-import { served } from '../testing/served-state.js';
 import { CFG } from '../testing/the-service-settings-a-test-hands.js';
 import { UNBOUND_VAULT } from '../testing/the-unbound-vault.js';
-import { heldOf, PublicBalanceUnreadable, publicHoldingsOf } from './public-balance.js';
-import { VaultLedger } from './vault-ledger.js';
-import type { NotePool } from './vault-note-pool.js';
-import { VaultCannotAfford, VaultChainUnreadable } from './vault-refusals.js';
 
 const VAULT: Hex = 'e3'.repeat(32) as Hex;
 const NIGHT = 'ab'.repeat(32) as Hex;

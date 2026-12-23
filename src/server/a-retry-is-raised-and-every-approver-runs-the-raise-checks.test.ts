@@ -4,6 +4,15 @@
  */
 import './a-leg-is-raised-on-the-device.test-support.js';
 
+import { pureCircuits } from 'vaults-contracts/account';
+import { fromHex, type Hex, randomBytes, toHex } from 'vaults-core/core/crypto.js';
+import { signRunFiling } from 'vaults-core/core/run-filing.js';
+import { openSealedRun, sealedRunOf } from 'vaults-core/core/run-legs.js';
+import { payKeyCommitmentOf } from 'vaults-core/midnight/pay-key-commitment.js';
+import { buildRun, paidMovementOfLeaf, paidOnceOfNonce } from 'vaults-core/midnight/payout-tree.js';
+import { vouchedFreshOf } from 'vaults-core/midnight/record-tree.js';
+import { payRecordNonceOf } from 'vaults-core/midnight/run-keys.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 import { openTheRoundHere } from 'vaults-web-shared/governed-call-on-device.js';
 import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
 import { privatePaymentsHere } from 'vaults-web-shared/payments-made-here.js';
@@ -18,20 +27,11 @@ import {
   runRebuiltHere,
   signedStateHere
 } from 'vaults-web-shared/run-rebuilt-here.js';
+import { writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { payKeyMadeWith, refuseWhatThisDeviceDidNotMake } from 'vaults-web-shared/what-this-device-made.js';
 import { describe, expect } from 'vitest';
 
-import { pureCircuits } from '../../contracts/managed/contract/index.js';
-import { fromHex, type Hex, randomBytes, toHex } from '../core/crypto.js';
-import { signRunFiling } from '../core/run-filing.js';
-import { openSealedRun, sealedRunOf } from '../core/run-legs.js';
-import { payKeyCommitmentOf } from '../midnight/pay-key-commitment.js';
-import { buildRun, paidMovementOfLeaf, paidOnceOfNonce } from '../midnight/payout-tree.js';
-import { vouchedFreshOf } from '../midnight/record-tree.js';
-import { payRecordNonceOf } from '../midnight/run-keys.js';
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
-import { vaultDetails } from '../testing/vault-details.js';
-import { writesOver } from '../testing/writes-over-a-send.js';
 import {
   ACME,
   ADA,

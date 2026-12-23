@@ -7,7 +7,7 @@
  * in only while the key holds the company's account on the chain or joins it in a change kept there.
  */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { superAdminHeaderFor, SUPER_ADMIN_HEADER } from '../../../src/midnight/super-admin-request.js';
+import { superAdminHeaderFor, SUPER_ADMIN_HEADER } from 'vaults-core/midnight/super-admin-request.js';
 import type { SuperAdminDoors } from './super-admin-change.js';
 import { currentUser, isSignedIn } from './keyring.js';
 import { showWaitingFor } from './wallet-asks.js';

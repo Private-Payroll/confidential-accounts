@@ -1,26 +1,20 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '../testing/render.js';
-import { Buffer as PolyfillBuffer } from 'buffer/';
+/** The screen that gives a site the key to read a company's records, which nobody can watch or take back. It is worded in what
+ * the browser observed, and a name the site chose for itself is never the largest thing on it. */
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
+import { Buffer as PolyfillBuffer } from 'buffer/';
 import { identityFromWords, secretFromWords } from 'midnight-identity/keys/derivation';
+import { NETWORK } from 'midnight-identity/network';
+import { fromBase64Url, toBase64Url } from 'midnight-identity/passkey/bytes';
 import { EMAIL, GIVEN_NAME, REGISTRY } from 'midnight-identity/profile/attributes';
-import { emptyProfile, grantTo, originsFor, releasesOf, selfAssert } from 'midnight-identity/profile/model';
-import { load, save } from 'midnight-identity/profile/store';
-/* Second cause — the store counts its own writes so a test can wait for
- * the one `approve.tsx` deliberately does not await. `all()` is here for the
- * assertion that nothing secret reached the raw store. */
-import { afterWrites, watchedStore } from '../testing/settled-store.js';
-import type { WatchedPort } from '../testing/settled-store.js';
-/* REOPENED. **The answer is AWAITED rather than polled for**, and
- * what the screen computes in an effect is reached by turning the loop a fixed
- * number of times. Neither has a deadline left for a busier machine to defeat;
- * `settled-channel.ts` says why raising one was a delay and not a fix. */
-import { afterTheAnswer, settled, watchedOpener } from '../testing/settled-channel.js';
-import type { Posted, WatchedOpener } from '../testing/settled-channel.js';
-import { parseAsk } from 'midnight-identity/profile/request';
-import type { KeyringRequest, UnlockRequest } from 'midnight-identity/profile/request';
 import type { ChannelWindow } from 'midnight-identity/profile/channel';
+import { type AccountAddress, readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
+import { companyFingerprint } from 'midnight-identity/profile/fingerprint';
+import { emptyProfile, grantTo, originsFor, releasesOf, selfAssert } from 'midnight-identity/profile/model';
+import type { KeyringRequest, UnlockRequest } from 'midnight-identity/profile/request';
+import { parseAsk } from 'midnight-identity/profile/request';
+import { load, save } from 'midnight-identity/profile/store';
+import type { KeyringRelease, UnlockRelease } from 'midnight-identity/profile/unlock';
 import {
   HELD_ADDRESS_SLOTS,
   keyringKeyFor,
@@ -29,54 +23,40 @@ import {
   releaseFor,
   unlockKeyFor
 } from 'midnight-identity/profile/unlock';
-import { NETWORK } from 'midnight-identity/network';
+import { sealKeyring } from 'vaults-web-shared/keyring-blob.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { ownedAddressFor } from '../accounts/owned-address.js';
-import { companyFingerprint } from 'midnight-identity/profile/fingerprint';
-import type { KeyringRelease, UnlockRelease } from 'midnight-identity/profile/unlock';
-import { fromBase64Url, toBase64Url } from 'midnight-identity/passkey/bytes';
 import { unshieldedAddressFor } from '../chain/unshielded.js';
-import { rememberSignIn, walletSignedInTo } from '../lib/signed-in-here.js';
-import { Approve } from './approve.js';
 import { INDEXER_HTTP_URL, INDEXER_WS_URL } from '../config.js';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import type { LabelReader } from './company-on-chain.js';
-import { sealKeyring } from '../../../../packages/web-shared/src/keyring-blob.js';
+import type * as ReadForThePage from '../keyring/read-for-the-page.js';
 import { keyringSealKeyFor } from '../keyring/seal-key.js';
+import { rememberSignIn, walletSignedInTo } from '../lib/signed-in-here.js';
+import { act, cleanup, fireEvent, render, screen } from '../testing/render.js';
+import type { Posted, WatchedOpener } from '../testing/settled-channel.js';
+import { afterTheAnswer, settled, watchedOpener } from '../testing/settled-channel.js';
+import type { WatchedPort } from '../testing/settled-store.js';
+import { afterWrites, watchedStore } from '../testing/settled-store.js';
+import { Approve } from './approve.js';
+import type { LabelReader } from './company-on-chain.js';
+
+type SeatRead = NonNullable<ReturnType<typeof ReadForThePage.keysReadForThePage>>['read']['seats'][string];
 
 /* A keyring read that carries a whole seat, by value, when a test plants one: the answer built with it is not given. */
-const plant = vi.hoisted(() => ({ seat: null as Record<string, string> | null }));
+const plant = vi.hoisted(() => ({ seat: null as SeatRead | null }));
 vi.mock('../keyring/read-for-the-page.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../keyring/read-for-the-page.js')>();
+  const real = await importOriginal<typeof ReadForThePage>();
   return {
     ...real,
     keysReadForThePage: (...args: Parameters<typeof real.keysReadForThePage>) => {
       const here = real.keysReadForThePage(...args);
       if (plant.seat === null || here === null) return here;
-      return { ...here, read: { ...here.read, seats: { ...here.read.seats, acc_P: plant.seat as never } } };
+      return { ...here, read: { ...here.read, seats: { ...here.read.seats, acc_P: plant.seat } } };
     }
   };
 });
 
-/**
- * **THE SCREEN THAT GIVES SOMETHING AWAY RATHER THAN SAYING SOMETHING.**
- *
- * A sign-in and a disclosure both end in a statement about the past. This ends
- * in a CAPABILITY: the site can read, from now on, and nobody can watch it or
- * take it back.
- *
- * **THIS FILE HAS A SECOND JOB.** The key now belongs to a COMPANY rather
- * than to a host, and the company is the one value in the whole protocol that
- * the asker chooses. What the design owes in return is that a person can SEE
- * the mismatch — so the observed origin and the company are shown together, and
- * **a name the site chose for itself is never the largest thing on the screen.**
- * `payroll-b.example` was found calling itself *Payroll A* under a
- * wallet headline reading *"Let Payroll A open your records"*.
- *
- * `sign-in-screen.test.tsx` and `approve-screen.test.tsx` are UNCHANGED by this
- * change and still drive the other two kinds through the same component.
- */
-
-(globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
+Reflect.set(globalThis, 'Buffer', PolyfillBuffer);
 
 const NOW = 1_755_000_000_000;
 const identity = identityFromWords(TEST_MNEMONIC);
@@ -84,10 +64,10 @@ const SECRET = secretFromWords(TEST_MNEMONIC);
 const ORIGIN = 'https://payroll-a.example';
 const OTHER = 'https://payroll-b.example';
 /* Two companies by their labels, and the accounts that carry them on the chain. */
-const CO_A = 'co_7a1e2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8' as CompanyLabel;
-const CO_B = 'co_54ef954a25aefff8e1675af10a852ef29d5de5c63a51b64b978bf7bd0eaeca4e' as CompanyLabel;
-const ACCOUNT_A = 'dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8' as AccountAddress;
-const ACCOUNT_B = '0b1c2d3e4f5061728394a5b6c7d8e9f00b1c2d3e4f5061728394a5b6c7d8e9f0' as AccountAddress;
+const CO_A = readCompanyLabel('co_7a1e2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8')!;
+const CO_B = readCompanyLabel('co_54ef954a25aefff8e1675af10a852ef29d5de5c63a51b64b978bf7bd0eaeca4e')!;
+const ACCOUNT_A = readAccountAddress('dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8')!;
+const ACCOUNT_B = readAccountAddress('0b1c2d3e4f5061728394a5b6c7d8e9f00b1c2d3e4f5061728394a5b6c7d8e9f0')!;
 const accountOf = (company: unknown): AccountAddress | undefined =>
   company === CO_A ? ACCOUNT_A : company === CO_B ? ACCOUNT_B : undefined;
 /* The chain, as this wallet reads it: each account carries its own company's label. */
@@ -128,9 +108,7 @@ interface Opened {
 }
 
 const open = (data: unknown = unlock(), origin = ORIGIN): Opened => {
-  /* **THE OPENER IS WHAT RESOLVES THE WAIT.** `postMessage` is the moment the
-   * answer crosses, so it is the moment the promise settles — there is no
-   * interval here and nothing to lose a race to. `settled-channel.ts`. */
+  /* `postMessage` is the moment the answer crosses, so it is what resolves the wait: no interval, nothing to lose a race to. */
   const opener: WatchedOpener = watchedOpener();
   const { sent } = opener;
   const handlers: ((event: MessageEvent) => void)[] = [];
@@ -155,7 +133,7 @@ const open = (data: unknown = unlock(), origin = ORIGIN): Opened => {
     />
   );
   for (const h of handlers) {
-    h({ source: opener, origin, data } as unknown as MessageEvent);
+    h(Object.defineProperty(new MessageEvent('message', { origin, data }), 'source', { value: opener }));
   }
   return { sent, answered: () => afterTheAnswer(opener) };
 };
@@ -167,102 +145,62 @@ const someone = async (): Promise<string[]> => {
   return profile.held.map((h) => h.id);
 };
 
-/** What the key for a COMPANY actually is. Pinned INDEPENDENTLY — against
- * `@scure/bip32` rather than against this module — in `profile/unlock.test.ts`. */
-const keyFor = (company: string, origin = ORIGIN): string =>
-  PolyfillBuffer.from(unlockKeyFor(identity, parseAsk(unlock({ company }), origin, NOW) as UnlockRequest)).toString(
-    'hex'
-  );
-
 const hex = (bytes: Uint8Array): string => PolyfillBuffer.from(bytes).toString('hex');
+const unlockAsk = (raw: unknown, origin = ORIGIN): UnlockRequest => {
+  const ask = parseAsk(raw, origin, NOW);
+  if (ask.kind !== 'unlock') throw new Error('that is no unlock ask');
+  return ask;
+};
+const keyringAsk = (raw: unknown, origin = ORIGIN): KeyringRequest => {
+  const ask = parseAsk(raw, origin, NOW);
+  if (ask.kind !== 'keyring') throw new Error('that is no keyring ask');
+  return ask;
+};
 
-const releaseFrom = (sent: { message: unknown }[]): UnlockRelease => sent[sent.length - 1]!.message as UnlockRelease;
+/** What the key for a COMPANY actually is. Pinned INDEPENDENTLY — against
+ * `@scure/bip32` rather than against this module — in `accounts/unlock.test.ts`. */
+const keyFor = (company: string, origin = ORIGIN): string =>
+  hex(unlockKeyFor(identity, unlockAsk(unlock({ company }), origin)));
 
-/**
- * **THIS FILE NO LONGER NAMES A BUDGET, BECAUSE IT NO LONGER WAITS.** The flake,
- * closed here. An earlier version gave every wait below eight seconds and another raised the
- * central default to five, and **both were delays rather than fixes**: a
- * number can always be defeated by a busier machine, and the failures that
- * proved it landed one tick past whatever the number was — 1,015ms under a
- * one-second budget, 5,014ms under five seconds, with **different test names
- * each run.**
- *
- * What is left in its place is two things, neither of which can time out:
- * `answered()` is resolved by the `postMessage` that carries the answer, and
- * `settle()` turns the event loop a fixed number of times. A loaded machine
- * makes both SLOWER and cannot make either FAIL, and a screen that genuinely
- * stops rendering what a test expects now fails on every machine rather than
- * on one in ten — which is the difference between a defect and a habit.
- *
- * The suite's own `testTimeout` is untouched, so an answer that never arrives
- * is still a failing test rather than a run that hangs.
- */
+const schemaOf = (message: unknown): unknown =>
+  typeof message === 'object' && message !== null ? Reflect.get(message, 'schema') : undefined;
+const carriesKey = ({ message }: { message: unknown }): boolean =>
+  typeof message === 'object' && message !== null && 'key' in message;
+const isUnlockRelease = (message: unknown): message is UnlockRelease =>
+  schemaOf(message) === 'midnight-identity/unlock-release/v1';
+const isKeyringRelease = (message: unknown): message is KeyringRelease =>
+  schemaOf(message) === 'midnight-identity/keyring-release/v1';
+/** The unlock's answer, the last thing sent. */
+const releaseFrom = (sent: readonly { message: unknown }[]): UnlockRelease => {
+  const message = sent.at(-1)?.message;
+  if (!isUnlockRelease(message)) throw new Error('the last message is no unlock release');
+  return message;
+};
+/** The keyring's answer, sent after the ready ping. */
+const keyringReleaseFrom = (sent: readonly { message: unknown }[]): KeyringRelease => {
+  const message = sent[1]?.message;
+  if (!isKeyringRelease(message)) throw new Error('the second message is no keyring release');
+  return message;
+};
+
+/* Nothing here waits against a clock: `answered` is resolved by the message that carries the answer, and `settle` turns the
+ * event loop a fixed number of times, so a loaded machine makes a test slower and never red. */
 
 /** The button is written in the OBSERVED origin's words, so the label follows it. */
 const giveTo = (origin = ORIGIN): string => `Give ${origin} the key`;
 
-/**
- * **LET EVERYTHING PENDING RUN, AND THEN ASK**, and it exists because a
- * mutation survived without it.
- *
- * `findByText` resolves the moment the screen renders, which happens as soon as
- * the REQUEST arrives — before the sealed profile has finished loading. So a
- * silent answer that fires when the profile lands is a silent answer this file
- * would have missed: a mutation was watched surviving
- * against the first version of the two tests below, and dying against this one.
- *
- * **A pin nobody has watched fail is a claim**, and one watched failing only
- * because the timing happened to suit it is worse.
- */
+/** Lets everything pending run. The screen renders when the ask arrives, before the sealed profile has loaded, so a question
+ * asked at once would miss an answer sent when the profile lands. */
 const settle = (): Promise<void> => settled(20);
 
-/**
- * **WHAT THE SCREEN SAYS, ONCE EVERYTHING PENDING HAS HAD ITS TURN.**
- * It replaces thirty-three `findByText` calls.
- *
- * `findByText` is a poll with a deadline. Everything it was used for in this
- * file is markup that is already in hand a microtask later — the ask arrives
- * synchronously, the sealed profile is a promise an in-memory store has
- * already resolved — so **what a test was waiting for was never work that
- * might take a while. It was the loop coming round.** `settle` turns the loop
- * a fixed number of times and then this asks, once.
- *
- * `getByText` is deliberate: it throws with the text it could not find and the
- * markup it looked in, so a screen that genuinely stopped saying something
- * fails with a readable reason on every machine, instead of *"Unable to find
- * an element"* after eight seconds on one machine in ten.
- */
+/** What the screen says once everything pending has had its turn, asked once and not polled for. */
 const saying = async (text: string): Promise<HTMLElement> => {
   await settle();
   return screen.getByText(text);
 };
 
-/**
- * **WAIT FOR THE RECORD TO REACH THE STORE, NOT FOR THE SCREEN TO SAY IT DID.**
- *
- * The screen's done state is set synchronously; the write behind it is a
- * promise (`giveUnlockKey`, in `approve-answer-keys.ts`, `void save(...)`). A test that renders a SECOND time
- * and expects the first release to be remembered is racing that promise — and
- * it lost, once, in a full run rather than alone
- * (an earlier run showed it; this one is
- * the later). **The behaviour is correct and the test was
- * wrong**, so the test waits for the artefact instead of for the sentence.
- *
- * **THIS WAITS FOR A RELEASE, WHICH IS WHY IT COULD NOT BE COPIED.** It is
- * the right wait for this screen and there is no version of it for a screen
- * with no release to look for, so the two other screens had no pattern to take
- * and one test here simply did without. `afterWrites` in `settled-store.ts` is
- * the content-free form; this stays because checking the artefact AS WELL says
- * something the count cannot, namely that what landed was a release.
- *
- * **IT NO LONGER POLLS FOR THE RELEASE, IT AWAITS THE WRITE AND THEN
- * LOOKS.** The poll it used to be re-read the whole sealed profile every
- * fifty milliseconds against a deadline, and the deadline is the thing this
- * is about. `written()` returns when a NEW write has arrived and stopped, so
- * by the time the profile is opened below there is nothing left in flight —
- * **and a release that never landed is now a named failure rather than a
- * timeout wearing a race's clothes.**
- */
+/** Waits for the release to be written, which the screen does not wait for before it says it is done, then checks that a
+ * release is what was written. */
 const remembered = async (pressed: { written: () => Promise<void> }): Promise<void> => {
   await pressed.written();
   const opened = await load(port, identity);
@@ -276,64 +214,22 @@ const remembered = async (pressed: { written: () => Promise<void> }): Promise<vo
   }
 };
 
-/**
- * **PRESS THE BUTTON ONLY ONCE THE SCREEN CAN ANSWER IT.**
- *
- * `release()` returns early while the sealed profile is still loading
- * (`giveUnlockKey`, in `approve-answer-keys.ts`: `if (… || profile === null || channel === null) return;`), and
- * the screen renders as soon as the REQUEST arrives, which is earlier than that.
- * So a click fired the instant `Who is asking` appears can land on a button that
- * does nothing, and nothing re-fires it.
- *
- * It cost a full run to find (8,018ms
- * waiting for a message that was never going to come, on a loaded machine). It
- * is the same shape as an earlier FINDING facing the other way: that one was a
- * mutation firing too EARLY to be caught, this is a press landing too early to
- * be answered. `settle()` is the same instrument for both.
- *
- * **THE BEHAVIOUR BEHIND IT IS REPORTED, NOT FIXED** — the button is not
- * disabled while the profile loads, so a person can press it and see nothing
- * happen. It fails closed, so it is a defect of feedback and not of safety.
- */
+/** Presses the button once the screen can answer it: a press before the sealed profile has loaded does nothing, and nothing
+ * makes it again. */
 const press = async (channel: Opened, origin = ORIGIN) => {
   await saying('Who is asking');
   await settle();
-  /*
-   * **THE WRITE COUNT IS TAKEN BEFORE THE CLICK, WHICH IS THE ONLY MOMENT IT
-   * CAN BE.** Second cause. `giveUnlockKey` (`approve-answer-keys.ts`) writes its history entry with
-   * `void save(...)` — not awaited, and correctly so, because a key that has
-   * gone cannot be un-given and the write must never gate the answer. So the
-   * screen says *"They have the key"* before the record lands, and a test that
-   * reads the store on the next line is racing a promise it cannot see.
-   * `written()` is how any test here waits for it; `settled-store.ts` says why
-   * it waits for the WRITE rather than for what the write said.
-   */
+  /* Counted before the click: the write is not waited for by the answer, since a key that has gone cannot be un-given. */
   const written = afterWrites(port);
   /* The keyring's button says what the page is let do with what it reads; an unlock's says it gives the key. */
   const keyringButton = document.querySelector('[data-approve][data-keyring]');
   fireEvent.click(keyringButton ?? screen.getByText(giveTo(origin)));
-  /*
-   * **THE ANSWER IS AWAITED, NOT POLLED FOR**, and this is the wait
-   * that lost the race on a real machine at 5,014ms in its old shape,
-   * `waitFor(() => { if (sent.length < 2) throw })`. What it is waiting for is
-   * a real Schnorr key release — **the one genuinely CPU-hungry step in this
-   * file, and so the one step that loses a race for a core** when sixty other
-   * files are running. `answered()` is resolved by the `postMessage` that
-   * carries it, so a busier machine makes this slower and cannot make it fail.
-   */
+  /* The answer is a signature worked out here, the one slow step, so the wait ends when it crosses and not at a time. */
   await channel.answered();
   return Object.assign(channel.sent, { written });
 };
 
-/**
- * **HOW BIG A THING IS, IN THE ONLY UNITS THIS DESIGN SYSTEM HAS.** There is a
- * claim rendered larger than the fact that checks it, so the test that closes
- * it has to be able to compare two sizes rather than assert that both exist.
- *
- * Tailwind's scale is a fixed ladder of tokens; the screen names its two rungs
- * (`FACT_TEXT`, `CLAIM_TEXT`) rather than typing them at each call site. A
- * heading has no token and is the largest thing there is.
- */
+/** How big a thing is, by the place of its size token in the design system's ladder; a heading has none and is the largest. */
 const SCALE = ['text-xs', 'text-sm', 'text-base', 'text-lg', 'text-xl', 'text-2xl'];
 const sizeOf = (selector: string): number => {
   const element = document.querySelector(selector);
@@ -346,14 +242,9 @@ const sizeOf = (selector: string): number => {
   return SCALE.indexOf(token);
 };
 
-describe('§4 — THE SCREEN IS WRITTEN IN WHAT WAS OBSERVED, NOT IN WHAT WAS CLAIMED', () => {
+describe('THE SCREEN IS WRITTEN IN WHAT WAS OBSERVED, NOT IN WHAT WAS CLAIMED', () => {
   it('THE HEADLINE IS THE OBSERVED ORIGIN, AND THE NAME IS NOT IN IT', async () => {
-    /*
-     * **THIS IS THE TEST THAT CLOSES IT FOR THIS SCREEN.** The
-     * headline used to be built from `request.requester.name` — the one field
-     * on the whole ask the ASKER chose — which is how a page served from
-     * `payroll-b.example` came to sit under *"Let Payroll A open your records"*.
-     */
+    /* RED WHEN: the headline or the button is built from the name the page chose for itself. */
     await someone();
     open();
     await saying('Who is asking');
@@ -402,13 +293,7 @@ describe('§4 — THE SCREEN IS WRITTEN IN WHAT WAS OBSERVED, NOT IN WHAT WAS CL
   });
 
   it('THE COMPANY IS ALSO SHOWN AS SOMETHING A PERSON COULD READ DOWN A PHONE', async () => {
-    /*
-     * **THE FINDING.** The screen told somebody *"if you do not recognise the
-     * company, do not give the key"* and then showed them
-     * `dbe119a3…65c8`. **The one instruction on the page a person must follow
-     * was the one no person can.** The fingerprint is the same address in a
-     * form that can be put in an invitation, read down a phone, and compared.
-     */
+    /* RED WHEN: the company is shown only as sixty-four characters, which nobody can recognise or read down a phone. */
     await someone();
     open();
     await saying('Who is asking');
@@ -442,12 +327,7 @@ describe('§4 — THE SCREEN IS WRITTEN IN WHAT WAS OBSERVED, NOT IN WHAT WAS CL
   });
 
   it('A LABEL ON AN ACCOUNT THAT DOES NOT CARRY IT GIVES NOTHING, AND SHOWS NO FINGERPRINT', async () => {
-    /*
-     * **THE WAY ONE COMPANY WEARS ANOTHER'S FACE.** A page names company A's
-     * label and an account that carries somebody else's. The wallet has read
-     * the account itself and says so, and the button stays shut.
-     * RED WHEN: the unlock screen gives a key before the account is found to carry the label.
-     */
+    /* RED WHEN: the unlock screen gives a key before the account is found to carry the label. */
     await someone();
     const channel = open(unlock({ company: CO_A, account: ACCOUNT_B }));
     await saying('Who is asking');
@@ -458,9 +338,7 @@ describe('§4 — THE SCREEN IS WRITTEN IN WHAT WAS OBSERVED, NOT IN WHAT WAS CL
     expect(give.disabled).toBe(true);
     fireEvent.click(give);
     await settled(5);
-    expect(
-      channel.sent.filter((m) => (m.message as { schema?: string }).schema === 'midnight-identity/unlock-release/v1')
-    ).toEqual([]);
+    expect(channel.sent.filter((m) => isUnlockRelease(m.message))).toEqual([]);
   });
 
   it('AN UNLOCK THAT NAMES NO ACCOUNT GIVES NOTHING: there is nothing to check the label against', async () => {
@@ -476,9 +354,7 @@ describe('§4 — THE SCREEN IS WRITTEN IN WHAT WAS OBSERVED, NOT IN WHAT WAS CL
   });
 
   it('THE FINGERPRINT IS ON THE WARNING AND IN THE SENTENCE AFTERWARDS TOO', async () => {
-    /* The finding names all three places the raw address was shown. The sentence
-     * afterwards is the one that wrapped sixty-four characters through the
-     * middle of itself. */
+    /* The sentence afterwards and the warning show the code, and keep the sixty-four characters out of the sentence. */
     await someone();
     const first = open();
     const pressed = await press(first);
@@ -499,12 +375,8 @@ describe('§4 — THE SCREEN IS WRITTEN IN WHAT WAS OBSERVED, NOT IN WHAT WAS CL
   });
 
   it('THE FINGERPRINT IS NEVER AN INPUT TO THE KEY, WHATEVER THE SCREEN SHOWS', async () => {
-    /*
-     * **A HUNDRED-BIT SELECTOR FOR A TWO-HUNDRED-AND-FIFTY-SIX-BIT THING IS
-     * THE REJECTED DESIGN IN A NEW HAT**, and it would read perfectly.
-     * The key that crosses is still the pure function of the seed and the
-     * WHOLE address, checked here against the same value pinned elsewhere.
-     */
+    /* RED WHEN: the key that crosses is worked out from the code on the screen, which holds a hundred bits, and not from the whole
+     * label. */
     await someone();
     const channel = open();
     const { sent } = channel;
@@ -528,7 +400,7 @@ describe('§4 — THE SCREEN IS WRITTEN IN WHAT WAS OBSERVED, NOT IN WHAT WAS CL
   });
 });
 
-describe('§2 — THE SCREEN SAYS WHAT THEY WILL BE ABLE TO DO, NOT THAT A KEY MOVES', () => {
+describe('THE SCREEN SAYS WHAT THEY WILL BE ABLE TO DO, NOT THAT A KEY MOVES', () => {
   it('asks one question about reading, and lists no attributes at all', async () => {
     await someone();
     open();
@@ -560,7 +432,7 @@ describe('§2 — THE SCREEN SAYS WHAT THEY WILL BE ABLE TO DO, NOT THAT A KEY M
     expect(words).toContain('This is not a fact about you. It is the ability to read.');
     /* FOR HOW LONG: the honest answer rather than "until you say stop". */
     expect(words).toContain('nothing stops them keeping their own copy');
-    /* AND IT DOES NOT COME BACK. §6 binds hardest here. */
+    /* AND IT DOES NOT COME BACK. */
     expect(words).toContain('nothing can take back a key');
     /* NEVER THE MECHANISM: not "release a key". */
     for (const jargon of ['release', 'derive', 'hkdf', 'seed', 'secret key']) {
@@ -578,13 +450,8 @@ describe('§2 — THE SCREEN SAYS WHAT THEY WILL BE ABLE TO DO, NOT THAT A KEY M
   });
 
   it('OFFERS NO WALLET PICKER, and says the key belongs to the company', async () => {
-    /*
-     * The key is a function of the ACCOUNT and the company. A picker here would
-     * imply a per-slot separation the mechanism does not provide — and
-     * a per-slot key could only be found again if the slot were REMEMBERED,
-     * which is that shape. **This adds the other half of the same sentence:**
-     * it is not per-host either, which is what makes a copy worth taking.
-     */
+    /* RED WHEN: the screen offers a wallet to pick, as if each had a key of its own: one could only be found again if the choice
+     * were remembered. */
     await someone();
     open();
     await saying('Who is asking');
@@ -604,7 +471,7 @@ describe('§2 — THE SCREEN SAYS WHAT THEY WILL BE ABLE TO DO, NOT THAT A KEY M
   });
 });
 
-describe('§3 — THE WALLET REMEMBERS WHICH HOST ASKED FOR WHICH COMPANY, AND WARNS', () => {
+describe('THE WALLET REMEMBERS WHICH HOST ASKED FOR WHICH COMPANY, AND WARNS', () => {
   it('SAYS NOTHING THE FIRST TIME A COMPANY IS SEEN', async () => {
     await someone();
     open();
@@ -625,15 +492,7 @@ describe('§3 — THE WALLET REMEMBERS WHICH HOST ASKED FOR WHICH COMPANY, AND W
     /* Asked again, for the same company, from B. */
     open(unlock({ nonce: 'n2' }), OTHER);
     await saying('Who is asking');
-    /*
-     * **AND THEN LET THE PROFILE ARRIVE.** `findByText` resolves when the
-     * REQUEST does, which is earlier than the sealed profile — and the
-     * warning is computed from the profile, so without this the query below
-     * can read a screen that has not been told anything yet. **It was watched
-     * failing at 61ms** in one run of this file while five others were green,
-     * which is the second-cause shape again: fast, not a timeout, and nothing
-     * to do with the wait budget. No assertion here changed.
-     */
+    /* The warning is worked out from the profile, which arrives after the ask does. */
     await settle();
     const warning = document.querySelector('[data-seen-elsewhere]')?.textContent ?? '';
     expect(warning).toContain(ORIGIN);
@@ -647,22 +506,8 @@ describe('§3 — THE WALLET REMEMBERS WHICH HOST ASKED FOR WHICH COMPANY, AND W
   });
 
   it('A KNOWN COMPANY FROM A NEW HOST IS WARNED AND NEVER REFUSED — SAID DIRECTLY', async () => {
-    /*
-     * **§4. THE RULE WAS PINNED ONLY BY ACCIDENT AND THAT IS THE FINDING.**
-     * Nothing asserted the button was still PRESSABLE. The rule survived
-     * because the test above this one drives a second host all the way
-     * through and hangs when the button is disabled — **failing after 8,094ms
-     * of waiting.**
-     *
-     * **A REGRESSION CAUGHT BY A TIMEOUT LOOKS EXACTLY LIKE A FLAKE**, which is
-     * the one disguise a real failure must never be allowed to wear: a person
-     * who has learned that a slow red means "run it again" would run it
-     * again, and the second run would be red for a reason nobody could name.
-     *
-     * So this asserts it in one place, immediately, and fails in
-     * milliseconds: the warning is there, the button is there, it is not
-     * disabled, and the screen is not the refusal screen.
-     */
+    /* RED WHEN: a known company from a new host is refused. Asked here at once, since elsewhere it would show only as a wait that
+     * never ends. */
     await someone();
     const first = open();
     const pressed = await press(first);
@@ -677,9 +522,9 @@ describe('§3 — THE WALLET REMEMBERS WHICH HOST ASKED FOR WHICH COMPANY, AND W
     /* WARNED. */
     expect(document.querySelector('[data-seen-elsewhere]')).not.toBeNull();
     /* AND NOT REFUSED — every way this screen has of refusing. */
-    const button = document.querySelector('[data-approve]');
+    const button = document.querySelector<HTMLButtonElement>('[data-approve]');
     expect(button).not.toBeNull();
-    expect((button as HTMLButtonElement).disabled).toBe(false);
+    expect(button!.disabled).toBe(false);
     expect(button!.getAttribute('aria-disabled')).toBeNull();
     expect(button!.textContent).toBe(giveTo(OTHER));
     expect(screen.queryByText('This request was refused before you saw it')).toBeNull();
@@ -700,16 +545,8 @@ describe('§3 — THE WALLET REMEMBERS WHICH HOST ASKED FOR WHICH COMPANY, AND W
   });
 
   it('THE REMEMBERED LIST IS NEVER AN INPUT: the second host gets the SAME key', async () => {
-    /*
-     * **AT THE SCREEN, AND IT IS THE QUIETEST DANGER.** If a
-     * remembered pair ever reached the derivation, a recovered wallet — or a
-     * second device, or one whose history was cleared — would stop opening a
-     * company's records with nothing broken and nothing to fix. The defect by a
-     * different door.
-     *
-     * So: give the key once at A, ask again from B, and compare the bytes
-     * against the pure function computed with no history at all.
-     */
+    /* RED WHEN: a remembered pair reaches the derivation, so a wallet with another history gives another key and stops opening
+     * the company's records. */
     await someone();
     const first = open();
     const pressed = await press(first);
@@ -729,7 +566,7 @@ describe('§3 — THE WALLET REMEMBERS WHICH HOST ASKED FOR WHICH COMPANY, AND W
   });
 });
 
-describe('§1 — NO SILENT UNLOCK, EVER', () => {
+describe('NO SILENT UNLOCK, EVER', () => {
   it('NOTHING IS ANSWERED UNTIL A PERSON PRESSES SOMETHING', async () => {
     await someone();
     const { sent } = open();
@@ -791,18 +628,10 @@ describe('WHAT CROSSES BACK, AND WHICH KEY IT IS', () => {
     });
     expect(read.ok).toBe(true);
     expect(read.ok && hex(read.key)).toBe(keyFor(CO_A));
-    /*
-     * And where this wallet reads the chain, so the page can read its
-     * company's contract there itself. RED WHEN the release leaves it out or
-     * names an indexer this wallet does not read.
-     */
+    /* RED WHEN: the release leaves out where this wallet reads the chain, or names an indexer it does not read. */
     expect(read.ok && read.indexer).toEqual({ indexerUri: INDEXER_HTTP_URL, indexerWsUri: INDEXER_WS_URL });
-    /*
-     * And which receiving addresses this wallet holds, as digests under the
-     * page's nonce, for every account it offers, from the one press. RED WHEN
-     * the press sends no list, or a list that does not hold the wallet's own
-     * main and last subwallet addresses.
-     */
+    /* Which receiving addresses this wallet holds, as digests under the page's nonce, for every account it offers.
+     * RED WHEN: no list is sent, or one without the wallet's own main and last subwallet addresses. */
     const held = read.ok ? read.held : null;
     expect(held).toHaveLength(HELD_ADDRESS_SLOTS);
     const scope = { nonce: 'n1', origin: ORIGIN, company: CO_A };
@@ -813,9 +642,7 @@ describe('WHAT CROSSES BACK, AND WHICH KEY IT IS', () => {
   });
 
   it('A REQUEST CALLING ITSELF SOMEBODY ELSE STILL GETS THE KEY FOR WHAT IT NAMED', async () => {
-    /* The body says Payroll B in the one field it is allowed to have; the
-     * event came from A; the key is the one for the COMPANY it asked about,
-     * and the answer goes to where the browser said the page came from. */
+    /* The company and not the name decides the key, and where the browser saw the page decides where it goes. */
     await someone();
     const channel = open(unlock({ requester: { name: 'Payroll A', rdns: 'example.payroll-b' } }), ORIGIN);
     const { sent } = channel;
@@ -837,21 +664,12 @@ describe('WHAT CROSSES BACK, AND WHICH KEY IT IS', () => {
   });
 });
 
-describe('§3 — WHAT IS RECORDED, AND WHAT MUST NOT BE', () => {
+describe('WHAT IS RECORDED, AND WHAT MUST NOT BE', () => {
   it('records that a key was given, to which origin, for which company, and when', async () => {
     await someone();
     const pressed = await press(open());
     await saying('They have the key');
-    /*
-     * **THE WRITE IS AWAITED AND THEN THE RECORD IS READ ONCE.**
-     * This used to re-open the whole sealed profile every fifty milliseconds
-     * against a deadline, with the assertions INSIDE the poll — so a record
-     * that was written wrong was retried until the budget ran out and then
-     * reported as *"waiting"*, which names neither the field that was wrong
-     * nor the value it held. `written()` returns when the write has arrived
-     * and stopped; everything below is then an ordinary assertion that says
-     * what it found.
-     */
+    /* The write is awaited, then the record is read once, so a wrong record says which field is wrong. */
     await pressed.written();
     const opened = await load(port, identity);
     if (opened.of !== 'profile') throw new Error('the sealed profile did not open');
@@ -891,15 +709,7 @@ describe('§3 — WHAT IS RECORDED, AND WHAT MUST NOT BE', () => {
   });
 
   it('THE KEY IS ON NO SCREEN, IN NO RECORD, IN NO STORE AND IN NO URL', async () => {
-    /*
-     * THE RULE: *the key itself is never recorded. Anywhere. Not in the
-     * history, not in a log, not in a URL, not in `localStorage`, not in a
-     * screenshot. The walker photographs this screen — make sure there is
-     * nothing on it to photograph.*
-     *
-     * Eight characters of a base64url key would be enough to be a leak, so the
-     * search is for a prefix as well as for the whole string.
-     */
+    /* RED WHEN: the key, its bytes or its first eight characters are on a screen, in the store or in an address. */
     await someone();
     const channel = open();
     const { sent } = channel;
@@ -920,19 +730,7 @@ describe('§3 — WHAT IS RECORDED, AND WHAT MUST NOT BE', () => {
       expect(text.includes(raw), `the key’s bytes are in ${where}`).toBe(false);
     }
 
-    /*
-     * **WAIT FOR THE WRITE THAT IS DELIBERATELY NOT AWAITED.** Found by §1:
-     * under load this test failed at **106ms** on
-     * `expect(stored.includes(CO_A)).toBe(true)` — the POSITIVE control — while
-     * every key-absence assertion in it passed. Not a timeout; the `void
-     * save(...)` race the file's own `remembered` helper already exists for.
-     * **The behaviour is correct and the reading was early**, so the test waits
-     * for the write. Not one assertion below is different.
-     *
-     * It waits with `written()` rather than with `remembered()` because what it
-     * reads the store for is an ABSENCE — no key, anywhere — and there is no
-     * artefact to wait for the appearance of. `settled-store.ts` is that wait.
-     */
+    /* The write is not waited for by the answer, and what the store is read for below is an absence. */
     await pressed.written();
     const opened = await load(port, identity);
     if (opened.of !== 'profile') throw new Error('unreachable');
@@ -966,13 +764,8 @@ describe('§3 — WHAT IS RECORDED, AND WHAT MUST NOT BE', () => {
 });
 
 describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signed in there', () => {
-  /*
-   * A person's saved keys at a site are sealed under one key this wallet makes
-   * for that person there. Those saved keys are how they approve payments for
-   * every company they belong to on that site, so the screen says so, names the
-   * page by where the browser saw it come from, and gives the key only when this
-   * is the wallet the page signed in with.
-   */
+  /* The keys a person's payments are approved with, at one site, are sealed under one key made for them there, so the screen
+   * names the page as the browser saw it and gives only from the wallet that signed in. */
   const PERSON = 'usr_AbCdEf123456';
   /* Well shaped, and not the address of any account this wallet has. */
   const NOT_HELD = 'mn_addr_test1qqqqqqqqqqqqqqqqqqqq';
@@ -993,26 +786,22 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
   });
 
   const keyringKeyOf = (ask: Record<string, unknown>, origin = ORIGIN): string =>
-    toBase64Url(keyringKeyFor(identity, parseAsk(ask, origin, NOW) as KeyringRequest));
+    toBase64Url(keyringKeyFor(identity, keyringAsk(ask, origin)));
 
   const giveButton = (): HTMLButtonElement => {
-    const button = document.querySelector('[data-approve][data-keyring]');
+    const button = document.querySelector<HTMLButtonElement>('[data-approve][data-keyring]');
     if (button === null) throw new Error('the keyring screen has no Give button');
-    return button as HTMLButtonElement;
+    return button;
   };
 
-  /**
-   * Calls the Give button's own click handler, even while the button is
-   * disabled - a disabled button is the screen's refusal, and this checks the
-   * refusal that stands behind it.
-   */
+  /** Calls the button's own handler even while it is disabled, to check the refusal that stands behind it. */
   const invokeHandlerAnyway = (element: Element): void => {
     const name = Object.keys(element).find((k) => k.startsWith('__reactProps$'));
     if (name === undefined) throw new Error('the button carries no rendered props to call');
-    const props = (element as unknown as Record<string, { onClick?: () => void }>)[name]!;
-    if (typeof props.onClick !== 'function') throw new Error('the button has no click handler');
+    const onClick: unknown = Reflect.get(Object(Reflect.get(element, name)), 'onClick');
+    if (typeof onClick !== 'function') throw new Error('the button has no click handler');
     act(() => {
-      props.onClick!();
+      onClick();
     });
   };
 
@@ -1071,7 +860,7 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
     const answers = channel.sent.slice(1);
     expect(answers).toHaveLength(1);
     expect(answers[0]!.target).toBe(ORIGIN);
-    const release = answers[0]!.message as KeyringRelease;
+    const release = keyringReleaseFrom(channel.sent);
     expect(release.schema).toBe('midnight-identity/keyring-release/v1');
     expect(release.origin).toBe(ORIGIN);
     /* RED WHEN: the answer carries the key the saved keys open with. */
@@ -1113,7 +902,7 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
 
     /* Only the ready ping has crossed, and no message carries a key. */
     expect(channel.sent).toHaveLength(1);
-    expect(channel.sent.some((m) => (m.message as { key?: unknown } | null)?.key !== undefined)).toBe(false);
+    expect(channel.sent.some(carriesKey)).toBe(false);
     const problem = document.querySelector('[data-keyring-problem]')?.textContent ?? '';
     expect(problem).toContain("none of this wallet's accounts has");
     expect(problem).toContain('Nothing has been given.');
@@ -1132,7 +921,7 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
     expect(giveButton().disabled).toBe(false);
 
     await press(channel);
-    const release = channel.sent[1]!.message as KeyringRelease;
+    const release = keyringReleaseFrom(channel.sent);
     expect(release.signedInAs).toBeNull();
     expect('key' in release).toBe(false);
   });
@@ -1165,13 +954,9 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
     expect(document.querySelector('[data-company-label]')?.textContent).toBe(CO_A);
 
     const pressed = await press(channel);
-    const release = channel.sent[1]!.message as KeyringRelease;
+    const release = keyringReleaseFrom(channel.sent);
     expect(release.company).toBe(CO_A);
-    const ordinary = releaseFor(
-      identity,
-      parseAsk(unlock({ company: CO_A, nonce: 'k1' }), ORIGIN, NOW) as UnlockRequest,
-      NOW
-    );
+    const ordinary = releaseFor(identity, unlockAsk(unlock({ company: CO_A, nonce: 'k1' })), NOW);
     expect(release.companyKey).toBe(ordinary.key);
     expect('key' in release).toBe(false);
 
@@ -1193,11 +978,8 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
   };
 
   it('STARTING A COMPANY: the wallet draws the label itself, and answers with it and its keys', async () => {
-    /*
-     * RED WHEN: the screen offers a fingerprint for a company that has no
-     * account, the answer carries no label or one the wallet did not draw, or
-     * the company key in it is not that label's.
-     */
+    /* RED WHEN: a company with no account is given a fingerprint, or the answer's label is not one the wallet drew, or its key is
+     * not that label's. */
     await someone();
     const channel = open(keyring({ signedInAs: mine(), drawLabel: true, ...FOUNDING }));
     await saying('Who is asking');
@@ -1207,18 +989,18 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
     expect(document.querySelector('[data-founding][data-shown-from=page]')?.textContent).toContain('Acme');
     expect(document.querySelector('[data-company-fingerprint]')).toBeNull();
     await press(channel);
-    const release = channel.sent[1]!.message as KeyringRelease;
+    const release = keyringReleaseFrom(channel.sent);
     expect(release.company).toMatch(/^co_[0-9a-f]{64}$/u);
     expect(release.account).toBeNull();
     const ordinary = releaseFor(
       identity,
-      parseAsk(unlock({ company: release.company, account: undefined, nonce: 'k1' }), ORIGIN, NOW) as UnlockRequest,
+      unlockAsk(unlock({ company: release.company, account: undefined, nonce: 'k1' })),
       NOW
     );
     expect(release.companyKey).toBe(ordinary.key);
     /* RED WHEN: the founding seat's keys reach the page, or the answer carries no founding and no saved keys sealed again. */
     expect('seat' in release).toBe(false);
-    expect((release.founded as { account: { id: string } }).account.id).toMatch(/^acc_/u);
+    expect(release.founded).toMatchObject({ account: { id: expect.stringMatching(/^acc_/u) } });
     expect(release.sealed).toEqual(
       expect.objectContaining({ iv: expect.any(String), tag: expect.any(String), body: expect.any(String) })
     );
@@ -1239,7 +1021,7 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
     };
     const pressed = await press(channel);
     await pressed.written();
-    const release = channel.sent[1]!.message as KeyringRelease;
+    const release = keyringReleaseFrom(channel.sent);
     expect(answeredAtEachWrite.length).toBeGreaterThan(0);
     expect(answeredAtEachWrite[0]).toBe(1);
     const opened = await load(port, identity);
@@ -1279,9 +1061,9 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
     await someone();
     /* Another person, so the mark this device raises for these saved keys is not one a later test meets. */
     const ask = keyring({ signedInAs: mine(), person: 'usr_Planted000001' });
-    const key = keyringSealKeyFor(identity, parseAsk(ask, ORIGIN, NOW) as KeyringRequest);
+    const key = keyringSealKeyFor(identity, keyringAsk(ask));
     const handed = { sealed: sealKeyring({ accounts: { acc_P: SEAT } }, hex(key)).sealed, version: 3 };
-    plant.seat = SEAT;
+    plant.seat = { ...SEAT, signingPublicKey: '8d'.repeat(32), wrappingPublicKey: '9e'.repeat(32) };
     try {
       const channel = open({ ...ask, keyring: handed });
       await saying('Who is asking');
@@ -1302,27 +1084,22 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
   });
 
   it('STARTING A COMPANY: afterwards the screen shows the label the wallet drew, and says there is no fingerprint yet', async () => {
-    /*
-     * RED WHEN: the screen after the answer does not show the label the wallet drew, shows a label other than the one
-     * in the answer, or offers a fingerprint for a company that has no account.
-     */
+    /* RED WHEN: the label shown afterwards is missing or another than the answer's, or a company with no account is given a
+     * fingerprint. */
     await someone();
     const channel = open(keyring({ signedInAs: mine(), drawLabel: true, ...FOUNDING }));
     await saying('Who is asking');
     await settle();
     await press(channel);
     await saying('They have the key');
-    const release = channel.sent[1]!.message as KeyringRelease;
+    const release = keyringReleaseFrom(channel.sent);
     expect(document.querySelector('[data-keyring-label]')?.textContent).toBe(release.company);
     expect(document.querySelector('[data-given-fingerprint]')).toBeNull();
     expect(document.querySelector('[data-keyring-given]')?.textContent ?? '').toContain('no fingerprint yet');
   });
 
   it('WITH A COMPANY: afterwards the screen shows the company\u2019s fingerprint and label, as the records key screen does', async () => {
-    /*
-     * RED WHEN: the screen after the answer shows no fingerprint for a company that has an account, or one other
-     * than the fingerprint of the company and account the answer carries, or no label.
-     */
+    /* RED WHEN: the screen after the answer shows no fingerprint or label, or one of another company or account. */
     await someone();
     const channel = open(keyring({ signedInAs: mine(), company: CO_A, account: ACCOUNT_A }));
     await saying('Who is asking');

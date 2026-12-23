@@ -1,11 +1,11 @@
 /** A merge built through the worker hands the vault's circuit each note at the place the chain's own events filed it. */
 import * as L from '@midnightntwrk/ledger-v9';
 import { LedgerTransaction } from '@midnightntwrk/midnight-js-types';
+import { type EventOnTheWire, vaultNoteCommitment } from 'vaults-core/midnight/note-index.js';
+import { unusedNotePlace } from 'vaults-core/midnight/vault-step-notes.js';
 import { describe, expect, it } from 'vitest';
 
-import { type EventOnTheWire, vaultNoteCommitment } from '../../../src/midnight/note-index.js';
-import { unusedNotePlace } from '../../../src/midnight/vault-step-notes.js';
-import { answeredTo, workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { answeredTo, workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { fromHex, type NoteOnTheWire } from './vault-builder.js';
 import { answerVaultAsk } from './vault-worker-entry.js';
 

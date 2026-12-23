@@ -1,8 +1,8 @@
 /** Sign-ins that can be revoked: a random token handed out once, and a row keyed by its sha256 that decides whether it is live. */
 import { sha256 } from '@noble/hashes/sha2.js';
+import { randomBytes, toHex } from 'vaults-core/core/crypto.js';
 
 import type { PersonScopeOf } from '../db/scopes.js';
-import { randomBytes, toHex } from './crypto.js';
 
 export interface IssuedSession {
   /** Returned to the client ONCE. Never stored, never logged, never recoverable. */

@@ -5,9 +5,9 @@
  * re-issued invitation, sending the service only what is sealed to the
  * company's inbox. Sending an invitation is in `invitation-on-device.ts`.
  */
-import { type KeysHeld } from '../../../src/core/company-key.js';
-import { canonical, type Hex, type Sealed } from '../../../src/core/crypto.js';
-import { sealToInbox } from '../../../src/core/sealed-records.js';
+import { type KeysHeld } from 'vaults-core/core/company-key.js';
+import { canonical, type Hex, type Sealed } from 'vaults-core/core/crypto.js';
+import { sealToInbox } from 'vaults-core/core/sealed-records.js';
 import {
   acceptanceProofOf,
   invitationIdOf,
@@ -22,17 +22,17 @@ import {
   type Inviter,
   type SignedOffer,
   type SignedSeatInvitation
-} from '../../../src/core/invitation.js';
-import type { PendingSignerPayload } from '../../../src/core/types.js';
-import type { LeafScheme } from '../../../src/core/signer-leaf.js';
-import type { SealedHandover } from '../../../src/core/invite-handover.js';
+} from 'vaults-core/core/invitation.js';
+import type { PendingSignerPayload } from 'vaults-core/core/types.js';
+import type { LeafScheme } from 'vaults-core/core/signer-leaf.js';
+import type { SealedHandover } from 'vaults-core/core/invite-handover.js';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { writeJoinCode, type JoinCode, type PayeeParts, type SignerParts } from 'midnight-identity/profile/join-code';
 import { payeeCodeFingerprint, seatKeyFingerprint } from 'midnight-identity/profile/fingerprint';
 import { seatRequestFingerprint } from './seat-request-fingerprint.js';
 import { acceptSeatOnThisDevice, type AcceptedSeat, type SeatDoors } from './accept-seat.js';
-import type { WalletKey } from '../../../src/core/seat-opening.js';
-import { seatAddressSignedFor, type InviteAddressOf, type SeatAddress } from '../../../src/core/seat-address.js';
+import type { WalletKey } from 'vaults-core/core/seat-opening.js';
+import { seatAddressSignedFor, type InviteAddressOf, type SeatAddress } from 'vaults-core/core/seat-address.js';
 import { typedAddressIsShielded } from 'midnight-identity/profile/address-claim';
 import { answered, replacedFor, type InvitationSend, type Reissued } from './invitation-on-device.js';
 import { invitationSource, type InvitationSource } from './records-source.js';

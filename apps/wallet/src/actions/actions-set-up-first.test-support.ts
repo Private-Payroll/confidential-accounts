@@ -1,20 +1,20 @@
 /* The wallet actions that act on something the company holds only once it is set up for them; each run sets up its own first, through the product's own functions, so each size of the company acts on a record of its own. */
 import type { ActIntent } from 'midnight-identity/profile/request';
+import { NIGHT } from 'vaults-core/core/assets.js';
+import { tokenOfLink } from 'vaults-core/core/invitation.js';
+import { addSignerByAddressIn } from 'vaults-core/core/proposal-filing.js';
+import { openFromInbox } from 'vaults-core/core/sealed-records.js';
+import type { PendingSignerPayload } from 'vaults-core/core/types.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { type AJoinersWallet, aJoinersWallet, aWalletSecret } from 'vaults-core/testing/a-joiners-wallet.js';
+import { newSeatKeys } from 'vaults-web-shared/accept-seat.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { acceptAsSignerHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
+import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
+import { writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { expect, it } from 'vitest';
 
-import { newSeatKeys } from '../../../../packages/web-shared/src/accept-seat.js';
-import { inviteHere } from '../../../../packages/web-shared/src/invitation-on-device.js';
-import {
-  acceptAsSignerHere,
-  openInvitationHere
-} from '../../../../packages/web-shared/src/invitation-taken-on-device.js';
-import { anchorTheRecordsHere } from '../../../../packages/web-shared/src/records-anchored-here.js';
-import { NIGHT } from '../../../../src/core/assets.js';
-import { tokenOfLink } from '../../../../src/core/invitation.js';
-import { addSignerByAddressIn } from '../../../../src/core/proposal-filing.js';
-import { openFromInbox } from '../../../../src/core/sealed-records.js';
-import type { PendingSignerPayload } from '../../../../src/core/types.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
 import { ACME, acmeReads, ORIGIN } from '../../../../src/server/a-company-of-two-seats.test-support.js';
 import {
   ADA,
@@ -30,9 +30,6 @@ import {
   KEY,
   theInviteeTakesTheSeatHere
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
-import { type AJoinersWallet, aJoinersWallet, aWalletSecret } from '../../../../src/testing/a-joiners-wallet.js';
-import { throughAView } from '../../../../src/testing/anchor-doors-through-a-view.js';
-import { writesOver } from '../../../../src/testing/writes-over-a-send.js';
 import {
   AS_MONEY_GROWS_ACTION_PINS,
   AS_MONEY_GROWS_CARRIED_PINS

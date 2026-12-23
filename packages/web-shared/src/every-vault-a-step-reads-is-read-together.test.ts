@@ -2,11 +2,11 @@
 import { ApolloClient, ApolloLink, InMemoryCache } from '@apollo/client/core';
 import * as L from '@midnightntwrk/ledger-v9';
 import { Observable } from 'rxjs';
+import { contractStateAt } from 'vaults-core/midnight/contract-state-at.js';
+import { HISTORIES_AT_ONCE } from 'vaults-core/midnight/indexer-queries.js';
+import { NoteIndexUnaskable, NoteIndexUnreadable, type ServedEvent } from 'vaults-core/midnight/note-index.js';
 import { describe, expect, it } from 'vitest';
 
-import { contractStateAt } from '../../../src/midnight/contract-state-at.js';
-import { HISTORIES_AT_ONCE } from '../../../src/midnight/indexer-queries.js';
-import { NoteIndexUnaskable, NoteIndexUnreadable, type ServedEvent } from '../../../src/midnight/note-index.js';
 import {
   contractStatesAt,
   readVaultOnChain,

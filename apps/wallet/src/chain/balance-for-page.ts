@@ -4,16 +4,16 @@ import { InsufficientFundsError } from '@midnightntwrk/wallet-sdk/capabilities/b
 import { Predicate } from 'effect';
 import type { LeavesTheWallet } from 'midnight-identity/profile/balance';
 import type { PaymentFailure } from 'midnight-identity/profile/channel';
-
+import { bare } from 'vaults-core/midnight/account-deploy.js';
 import {
   type CallAndItsClaims,
   callAndItsClaims,
   type ClaimableCall,
   isADepositIntoThisVault,
   unclaimedCalls
-} from '../../../../packages/web-shared/src/calls-a-vault-claims.js';
-import { bare } from '../../../../src/midnight/account-deploy.js';
-import { causesOf } from '../../../../src/midnight/wallet-sdk-failure.js';
+} from 'vaults-core/midnight/calls-a-vault-claims.js';
+import { causesOf } from 'vaults-core/midnight/wallet-sdk-failure.js';
+
 import {
   carriesDustActions,
   everyCallIsThePublicDeposit,
@@ -30,8 +30,7 @@ export {
   CHAIN_SILENCE_GIVE_UP_MS,
   CHAIN_WENT_QUIET,
   CHAIN_WOULD_NOT_ANSWER,
-  untilItHasReadTheChain,
-  WaitingForTheChain
+  untilItHasReadTheChain
 } from './chain-read-wait.js';
 
 /* Pays the coin legs of a deposit into a company's vault on the press, never balancing DUST; only its service checks the vault is the company's. */

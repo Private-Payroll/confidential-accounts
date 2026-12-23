@@ -3,13 +3,10 @@
  * refused by every signer's device by name, before anything is proved; the honest entry is read first through the same doors.
  */
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { describe, expect, it } from 'vitest';
-
-import { AccountService } from '../../../src/core/account.js';
-import { openAccount } from '../../../src/core/account.js';
-import { answerDigestOf, type SealedAnswer } from '../../../src/core/answer-opened.js';
-import { NO_ASSET } from '../../../src/core/assets.js';
-import type { CompanyKeys } from '../../../src/core/company-key.js';
+import { openAccount } from 'vaults-core/core/account.js';
+import { answerDigestOf, type SealedAnswer } from 'vaults-core/core/answer-opened.js';
+import { NO_ASSET } from 'vaults-core/core/assets.js';
+import type { CompanyKeys } from 'vaults-core/core/company-key.js';
 import {
   type Hex,
   newBlinding,
@@ -17,40 +14,36 @@ import {
   newSymmetricKey,
   newWrappingKeypair,
   signingPublicKeyOf
-} from '../../../src/core/crypto.js';
+} from 'vaults-core/core/crypto.js';
 import {
   invitationIdOf,
   newInvitationToken,
   type SeatInvitationTerms,
   signSeatInvitation
-} from '../../../src/core/invitation.js';
-import { SimulatedLedger } from '../../../src/core/ledger.js';
-import { sealGovernanceProposal } from '../../../src/core/proposal-filing.js';
-import type { DirectoryWitness } from '../../../src/core/roster-record.js';
-import { inboxPublicKey, sealToInbox } from '../../../src/core/sealed-records.js';
-import { signSeatAddress } from '../../../src/core/seat-address.js';
-import { newSeatInvitation, proveSeatKeys, SeatKeyNotFromTheInvitee } from '../../../src/core/seat-invite-proof.js';
-import { seatBlinding, type SeatOpening } from '../../../src/core/seat-opening.js';
-import { scopeOfRole } from '../../../src/core/seat-rights.js';
-import { storedSignerLeaf } from '../../../src/core/signer-leaf.js';
-import type { PendingSignerPayload, SealedProposal } from '../../../src/core/types.js';
-import { MidnightCommitments } from '../../../src/midnight/commitments.js';
-import { recordsHereServing, serviceServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
+} from 'vaults-core/core/invitation.js';
+import { SimulatedLedger } from 'vaults-core/core/ledger.js';
+import { sealGovernanceProposal } from 'vaults-core/core/proposal-filing.js';
+import type { DirectoryWitness } from 'vaults-core/core/roster-record.js';
+import { inboxPublicKey, sealToInbox } from 'vaults-core/core/sealed-records.js';
+import { signSeatAddress } from 'vaults-core/core/seat-address.js';
+import { newSeatInvitation, proveSeatKeys, SeatKeyNotFromTheInvitee } from 'vaults-core/core/seat-invite-proof.js';
+import { seatBlinding, type SeatOpening } from 'vaults-core/core/seat-opening.js';
+import { scopeOfRole } from 'vaults-core/core/seat-rights.js';
+import { storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
+import type { PendingSignerPayload, SealedProposal } from 'vaults-core/core/types.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { aJoinersWallet, aWalletSecret } from 'vaults-core/testing/a-joiners-wallet.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { describe, expect, it } from 'vitest';
+
+import { AccountService } from '../../../src/core/account-service.js';
 import {
   aGovernanceProposalWrittenDownHere,
   aSeatRequestWaitingHere
 } from '../../../src/testing/a-governance-proposal-written-down-here.js';
-import { aJoinersWallet, aWalletSecret } from '../../../src/testing/a-joiners-wallet.js';
-import { aRosterASeatFiled } from '../../../src/testing/a-roster-a-seat-filed.js';
-import { bodyField } from '../../../src/testing/answer-body.js';
-import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
 import { aDatabaseForTheWholeFile } from '../../../src/testing/fresh-store.js';
-import { governanceIdentityOfTheContract } from '../../../src/testing/invitation-approved.js';
 import { keptNowIn } from '../../../src/testing/kept-now.js';
-import { enteredHere } from '../../../src/testing/records-entered.js';
-import { aSeatRoundFiledBound, seatRoundBound } from '../../../src/testing/seat-round-bound.js';
-import { readRoutesOver } from '../../../src/testing/service-routes-in-memory.js';
-import { viewOver } from '../../../src/testing/writes-over-a-send.js';
 import { InvitationNotBound } from './company-change-on-device.js';
 import type { GovernedCallOrder, OpenedRound } from './governed-call-builder.js';
 import { type GovernedCallDoors, type GovernedCallService, openTheRoundHere } from './governed-call-on-device.js';
@@ -62,6 +55,13 @@ import type { RecordsForTheRound } from './round-opened-here.js';
 import { seatRequestFingerprint } from './seat-request-fingerprint.js';
 import { refuseASeatNotForTheInvited, seatingOf, waitingHere } from './seat-request-here.js';
 import { seatSignerOnDevice } from './signer-by-link.js';
+import { recordsHereServing, serviceServing } from './testing/a-device-reads-only-what-a-test-serves.js';
+import { aRosterASeatFiled } from './testing/a-roster-a-seat-filed.js';
+import { governanceIdentityOfTheContract } from './testing/invitation-approved.js';
+import { enteredHere } from './testing/records-entered.js';
+import { aSeatRoundFiledBound, seatRoundBound } from './testing/seat-round-bound.js';
+import { readRoutesOver } from './testing/service-routes-in-memory.js';
+import { viewOver } from './testing/writes-over-a-send.js';
 import { directoryHere } from './vault-page-doors.js';
 
 /* Dana is invited as an approver, so her seat is made with an approver's rights. */

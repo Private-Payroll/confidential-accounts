@@ -3,23 +3,18 @@
  * gives them to every step it runs.
  */
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
-
-import {
-  type CompanyView,
-  companyViewFor,
-  type ViewHeld,
-  viewHeldOver
-} from '../../../../packages/web-shared/src/company-view.js';
-import type { OwnChainReads } from '../../../../packages/web-shared/src/company-view-doors.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { type CompanyView, companyViewFor, type ViewHeld, viewHeldOver } from 'vaults-web-shared/company-view.js';
+import type { OwnChainReads } from 'vaults-web-shared/company-view-doors.js';
 import {
   type AnsweredCall,
   invitationSource,
   type ServiceCall,
   serviceSource
-} from '../../../../packages/web-shared/src/records-source.js';
-import { treeKeptInMemory } from '../../../../packages/web-shared/src/tree-kept-here.js';
-import { bodyField } from '../../../../src/testing/answer-body.js';
-import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
+} from 'vaults-web-shared/records-source.js';
+import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
+
 import { ownChainReadsOf } from '../chain/view-doors.js';
 import type { CompanyChain } from './company-reach.js';
 import type { StepContext } from './definition.js';

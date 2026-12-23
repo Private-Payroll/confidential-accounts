@@ -1,11 +1,11 @@
 /* A check that files nothing reads each line of the vault's deposit journal by the sealed coin reader: a line whose
  * value is not a whole amount names no coin, and is neither judged nor asked about. */
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { MemorySealedPoolStore, sealPool } from 'vaults-core/midnight/vault-pool.js';
+import { readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { describe, expect, it } from 'vitest';
 
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { MemorySealedPoolStore, sealPool } from '../../../src/midnight/vault-pool.js';
-import { readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
 import { checkWhatThisBrowserDeposited } from './check-what-this-browser-sent.js';
 import {
   ACCOUNT,

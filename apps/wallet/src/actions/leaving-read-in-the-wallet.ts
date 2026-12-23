@@ -1,15 +1,12 @@
 /** Who is leaving the company as the wallet's own acts read it: a removal approved at the seat bar, or a retirement. */
-import type { BoundariesAtTheRaise } from '../../../../packages/web-shared/src/boundary-at-the-raise.js';
-import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
-import { FiledNotEntered } from '../../../../packages/web-shared/src/record-entered-here.js';
-import { RosterNotBelieved } from '../../../../packages/web-shared/src/roster-here.js';
-import {
-  leavingBoundariesHere,
-  LeavingNotRead,
-  type LeavingReads
-} from '../../../../packages/web-shared/src/seats-leaving-here.js';
-import { signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
+import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { BoundariesAtTheRaise } from 'vaults-web-shared/boundary-at-the-raise.js';
+import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
+import { FiledNotEntered } from 'vaults-web-shared/record-entered-here.js';
+import { RosterNotBelieved } from 'vaults-web-shared/roster-here.js';
+import { leavingBoundariesHere, LeavingNotRead, type LeavingReads } from 'vaults-web-shared/seats-leaving-here.js';
+
 import type { CompanyReach } from './company-reach.js';
 import { ActionStopped } from './run.js';
 

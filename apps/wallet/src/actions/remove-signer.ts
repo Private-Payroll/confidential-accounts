@@ -4,31 +4,28 @@
  */
 import type { AccountGovernance } from 'midnight-identity/profile/records-key';
 import type { ActIntent } from 'midnight-identity/profile/request';
-
-import { directoryChangeFiledHere } from '../../../../packages/web-shared/src/anchored-on-the-way-in.js';
-import type { ThresholdChangeSteps } from '../../../../packages/web-shared/src/company-change-on-device.js';
-import type { RoundChangeOnTheWire } from '../../../../packages/web-shared/src/governed-call-builder.js';
-import { nothingWasSentBy, withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import {
-  ApprovalNotOwed,
-  WithdrawnWhileSent
-} from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
-import { anchorTheRecordsHere } from '../../../../packages/web-shared/src/records-anchored-here.js';
-import { removalApproversHere } from '../../../../packages/web-shared/src/removal-approvers-here.js';
-import { openTheRoundHere } from '../../../../packages/web-shared/src/round-opened-here.js';
-import { removalsOpenHere } from '../../../../packages/web-shared/src/seats-leaving-here.js';
+import { type Hex, HEX64 as LEAF } from 'vaults-core/core/crypto.js';
+import { isSignerRole, type SignerRole } from 'vaults-core/core/roles.js';
+import { removalRefusal } from 'vaults-core/core/vault-approvers.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { payKeyCircuitsHere } from 'vaults-core/midnight/pay-key-commitment.js';
+import { directoryChangeFiledHere } from 'vaults-web-shared/anchored-on-the-way-in.js';
+import type { ThresholdChangeSteps } from 'vaults-web-shared/company-change-on-device.js';
+import type { RoundChangeOnTheWire } from 'vaults-web-shared/governed-call-builder.js';
+import { nothingWasSentBy, withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+import { ApprovalNotOwed, WithdrawnWhileSent } from 'vaults-web-shared/proposal-approved-on-device.js';
+import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
+import { removalApproversHere } from 'vaults-web-shared/removal-approvers-here.js';
+import { openTheRoundHere } from 'vaults-web-shared/round-opened-here.js';
+import { removalsOpenHere } from 'vaults-web-shared/seats-leaving-here.js';
 import {
   type RemovalDoors,
   type RemovalOutcome,
   removeSignerOnDevice
-} from '../../../../packages/web-shared/src/signer-removed-on-device.js';
-import { attestedIn, leaversStatementIn } from '../../../../packages/web-shared/src/vault-page-doors.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { type Hex, HEX64 as LEAF } from '../../../../src/core/crypto.js';
-import { isSignerRole, type SignerRole } from '../../../../src/core/roles.js';
-import { removalRefusal } from '../../../../src/core/vault-approvers.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
-import { payKeyCircuitsHere } from '../../../../src/midnight/pay-key-commitment.js';
+} from 'vaults-web-shared/signer-removed-on-device.js';
+import { attestedIn, leaversStatementIn } from 'vaults-web-shared/vault-page-doors.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+
 import { admittedSeatsHere, approversHere, runsOutrunHere } from './approvers-here.js';
 import {
   type CompanyChain,

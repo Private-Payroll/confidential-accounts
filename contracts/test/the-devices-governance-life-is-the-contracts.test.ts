@@ -1,8 +1,8 @@
 /** The governance life devices set deadlines by is the one the account enforces. */
+import { CLOCK_AHEAD_SECONDS, GOVERNANCE_LIFE_SECONDS } from 'vaults-core/core/proposal-filing.js';
+import { RECOVERY_WINDOW_RANGE } from 'vaults-core/midnight/recovery-window-record.js';
 import { describe, expect, it } from 'vitest';
 
-import { CLOCK_AHEAD_SECONDS, GOVERNANCE_LIFE_SECONDS } from '../../src/core/proposal-filing.js';
-import { RECOVERY_WINDOW_RANGE } from '../../src/midnight/recovery-window-record.js';
 import { pureCircuits } from '../managed/contract/index.js';
 
 describe("the devices' governance life", () => {

@@ -1,14 +1,11 @@
 /** The change of the account's pay key from a seat that stays: owed, raised or approved, and carried once no run is open. */
+import { type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { newNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { SEALED_KEY_BYTES } from 'vaults-core/midnight/on-chain-seal.js';
+import { payKeyCommitmentOf } from 'vaults-core/midnight/pay-key-commitment.js';
+import type { GovernedChangeAskedWithoutKeys, GovernedOutcome } from 'vaults-web-shared/company-change-on-device.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type {
-  GovernedChangeAskedWithoutKeys,
-  GovernedOutcome
-} from '../../../../packages/web-shared/src/company-change-on-device.js';
-import { type Hex, toHex } from '../../../../src/core/crypto.js';
-import { newNonceSecret } from '../../../../src/midnight/company-nonce-secret.js';
-import { SEALED_KEY_BYTES } from '../../../../src/midnight/on-chain-seal.js';
-import { payKeyCommitmentOf } from '../../../../src/midnight/pay-key-commitment.js';
 import { payKeyRotatedHere, type PayKeyRotationDoors, payKeyTakenUp, rotationOwedIn } from './pay-key-rotated-here.js';
 
 const LEAF = 'a1'.repeat(32);

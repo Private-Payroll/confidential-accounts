@@ -8,6 +8,14 @@ import { identityFromWords } from 'midnight-identity';
 import { companyLabelOf, readAccountAddress } from 'midnight-identity/profile/company-label';
 import { parseAsk } from 'midnight-identity/profile/request';
 import { unlockKeyFor } from 'midnight-identity/profile/unlock';
+import { type Hex, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { UNLOCK_PURPOSE, UNLOCK_WINDOW_MS, unlockAsk } from 'vaults-core/core/wallet-unlock.js';
+import { type WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { accountVerifierKeysIn } from 'vaults-core/midnight/verifier-keys.js';
+import { theCompiledAccount } from 'vaults-core/testing/account-providers-a-test-hands.js';
+import { nothingElse } from 'vaults-wallet/actions/a-company-reach.test-support';
+import { pinnedIn } from 'vaults-wallet/actions/seats-the-words-make.test-support';
+import { paymentsInAccountState } from 'vaults-wallet/chain/company-label-on-chain';
 import {
   inFlightInMemory as inFlightRecordsInMemory,
   type KeptOnThisDevice,
@@ -16,14 +24,6 @@ import {
 import { type PaymentInFlight, type PaymentsInFlight } from 'vaults-web-shared/vault-payment-in-flight.js';
 import { type DepositInFlight, type DepositsInFlight } from 'vaults-web-shared/vault-private-deposit.js';
 
-import { nothingElse } from '../../apps/wallet/src/actions/a-company-reach.test-support.js';
-import { pinnedIn } from '../../apps/wallet/src/actions/seats-the-words-make.test-support.js';
-import { paymentsInAccountState } from '../../apps/wallet/src/chain/company-label-on-chain.js';
-import { type Hex, newWrappingKeypair } from '../../src/core/crypto.js';
-import { UNLOCK_PURPOSE, UNLOCK_WINDOW_MS, unlockAsk } from '../../src/core/wallet-unlock.js';
-import { type WireRecord } from '../../src/midnight/sealed-record-wire.js';
-import { accountVerifierKeysIn } from '../../src/server/vault-chain.js';
-import { theCompiledAccount } from '../../src/testing/account-providers-a-test-hands.js';
 import * as accountModule from '../managed/contract/index.js';
 import * as vaultModule from '../managed-vault/contract/index.js';
 import { keysOnDisk, provingKeysHere } from './keys-on-disk.js';

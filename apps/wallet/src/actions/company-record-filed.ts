@@ -4,11 +4,11 @@
  * (`not-filed`), and one filed and not entered (`not-entered`). Used by every act that files a policy record from the
  * wallet.
  */
-import type { Hex } from '../../../../src/core/crypto.js';
-import { companyRecordEntry } from '../../../../src/midnight/record-manifest.js';
-import type { SealedCompanyRecord } from '../../../../src/midnight/sealed-record-wire.js';
-import { VaultPoolVersionAlreadyFiled } from '../../../../src/midnight/vault-pool.js';
-import { HttpCompanyRecordStore, readsJoinedIn } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { VaultPoolVersionAlreadyFiled } from 'vaults-core/midnight/vault-pool.js';
+import { HttpCompanyRecordStore, readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
 import { enteredFor, type CompanyReach } from './company-reach.js';
 import { codeOfError, StepRefused, type Words } from './definition.js';
 import { ActionStopped } from './run.js';

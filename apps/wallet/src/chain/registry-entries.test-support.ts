@@ -6,9 +6,9 @@ import type { Identity } from 'midnight-identity/keys/derivation';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { type RegistryEntry, sealEntry, tagAt } from 'midnight-identity/profile/private-registry';
 import type { ReleasedVersion } from 'midnight-identity/wallet/released-versions';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 
-import type { Hex } from '../../../../src/core/crypto.js';
-import { MidnightCommitments } from '../../../../src/midnight/commitments.js';
 import { seatAt } from '../keyring/seat-at.js';
 import type { HoldersOnChain } from './company-label-on-chain.js';
 import type { RegistryReads } from './private-registry-on-chain.js';

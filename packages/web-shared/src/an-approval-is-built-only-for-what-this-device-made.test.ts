@@ -1,31 +1,28 @@
 /** An approval of a run is built only for the run this device made again: each case is the check where the approval
  * is built, run with the account's and the vault's own compiled circuits. */
-import { describe, expect, it } from 'vitest';
-
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { pureCircuits as vaultCircuits } from '../../../contracts/managed-vault/contract/index.js';
-import { fromHex, type Hex, toHex } from '../../../src/core/crypto.js';
-import { newNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
-import { cellsOf, SEALING_KEY_BYTES } from '../../../src/midnight/on-chain-seal.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import { pureCircuits as vaultCircuits } from 'vaults-contracts/vault';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { newNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { cellsOf, SEALING_KEY_BYTES } from 'vaults-core/midnight/on-chain-seal.js';
 import {
   buildPayoutTree,
   buildRetryRun,
   buildRun,
   paidOnceOfNonce,
   type PaymentFacts
-} from '../../../src/midnight/payout-tree.js';
-import { vouchedFreshOf } from '../../../src/midnight/record-tree.js';
-import { payRecordNonceOf } from '../../../src/midnight/run-keys.js';
-import { secretRunOf } from '../../../src/midnight/vault-start.js';
-import { aSeat } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
-import {
-  anAccountLedger,
-  payKeyEpochsOf
-} from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
-import { TEST_TOKEN } from '../../../src/testing/assets.js';
-import { payeeFor, payFor } from '../../../src/testing/payees.js';
-import { vaultDetails } from '../../../src/testing/vault-details.js';
+} from 'vaults-core/midnight/payout-tree.js';
+import { vouchedFreshOf } from 'vaults-core/midnight/record-tree.js';
+import { payRecordNonceOf } from 'vaults-core/midnight/run-keys.js';
+import { secretRunOf } from 'vaults-core/midnight/vault-start.js';
+import { aSeat } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payeeFor, payFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+import { describe, expect, it } from 'vitest';
+
 import { paymentEntriesOf } from './payment-entries.js';
+import { anAccountLedger, payKeyEpochsOf } from './testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import {
   type AccountLedgerView,
   type MadeHere,

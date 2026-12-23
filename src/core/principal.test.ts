@@ -2,9 +2,9 @@ import { describe, it, expect } from 'vitest';
 import {
   principal, admitFactor, removeFactor, canAct, canAdmit, securityRung, mayHoldMoney,
   payableAddress, startingRules, admitRuleFor, type Factor,
-} from './principal.js';
-import { newSigningKeypair, newWrappingKeypair } from './crypto.js';
-import { payeeFor } from '../testing/payees.js';
+} from 'vaults-core/core/principal.js';
+import { newSigningKeypair, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
 
 const factor = (id: string, kind: Factor['kind'] = 'device'): Factor => ({
   id, kind, label: id, enrolledAt: '2026-08-17T00:00:00.000Z',

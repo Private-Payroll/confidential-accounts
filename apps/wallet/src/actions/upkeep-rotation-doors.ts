@@ -1,18 +1,19 @@
 /** What changing the company's key and sealing its pay key read from this wallet alone, for a seat action's upkeep. */
-import { directoryChangeFiledHere } from '../../../../packages/web-shared/src/anchored-on-the-way-in.js';
+import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { peopleServed } from 'vaults-core/core/person-record.js';
+import type { SealedAccount } from 'vaults-core/core/types.js';
+import { payKeyCircuitsHere } from 'vaults-core/midnight/pay-key-commitment.js';
+import { directoryChangeFiledHere } from 'vaults-web-shared/anchored-on-the-way-in.js';
 import {
   anchoredRotationsIn,
   companyKeyHere,
   type RotationDoors,
   type SealedAnswer
-} from '../../../../packages/web-shared/src/company-key-here.js';
-import { governedCallServiceThrough } from '../../../../packages/web-shared/src/governed-call-through-the-view.js';
-import { grantsReadWith, revokedAtHere } from '../../../../packages/web-shared/src/purpose-wraps.js';
-import { seatsLeavingHere } from '../../../../packages/web-shared/src/seats-leaving-here.js';
-import { type Hex, signingPublicKeyOf } from '../../../../src/core/crypto.js';
-import { peopleServed } from '../../../../src/core/person-record.js';
-import type { SealedAccount } from '../../../../src/core/types.js';
-import { payKeyCircuitsHere } from '../../../../src/midnight/pay-key-commitment.js';
+} from 'vaults-web-shared/company-key-here.js';
+import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
+import { grantsReadWith, revokedAtHere } from 'vaults-web-shared/purpose-wraps.js';
+import { seatsLeavingHere } from 'vaults-web-shared/seats-leaving-here.js';
+
 import { type CompanyReach, rosterOrNone } from './company-reach.js';
 import { payKeysOnTheChainFor } from './payments-on-the-chain.js';
 import { anchorDoorsIn } from './upkeep-anchor-doors.js';

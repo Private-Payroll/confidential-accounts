@@ -12,7 +12,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { readMigrations, type Migration } from './migrate.js';
-import { COMPANY_RECORD_KINDS } from '../midnight/sealed-record-wire.js';
+import { COMPANY_RECORD_KINDS } from 'vaults-core/midnight/sealed-record-wire.js';
 
 const TABLE = 'company_sealed_records';
 

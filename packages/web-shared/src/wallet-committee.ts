@@ -22,7 +22,7 @@ import {
 } from 'midnight-identity/profile/committee-sign';
 import type { SuperAdminChangeOnTheWire } from 'midnight-identity/profile/request';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { toHex, randomBytes } from '../../../src/core/crypto.js';
+import { toHex, randomBytes } from 'vaults-core/core/crypto.js';
 import { askWallet, type Openable, type WalletDialog } from './wallet-sign-in.js';
 
 /** How long the wallet has to answer. */

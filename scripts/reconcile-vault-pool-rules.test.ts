@@ -2,20 +2,20 @@
  * The rebuild door's decisions live in an importable file because the door itself is not run here; they are measured by
  * named mutations, since the worst defects found in a door were in the half outside the typecheck and the test glob.
  */
-import { describe, expect, it } from 'vitest';
-
-import type { Hex } from '../src/core/crypto.js';
-import { messageOf } from '../src/core/what-was-thrown.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
   newNonceSecret,
   openNonceSecrets,
   rotateNonceSecret,
   startNonceSecret
-} from '../src/midnight/company-nonce-secret.js';
-import type { Note } from '../src/midnight/vault-notes.js';
-import { NoteDescribedTwice } from '../src/midnight/vault-pool-reconciled.js';
-import { type PoolRecovery } from '../src/midnight/vault-recovery.js';
-import { aSeat, readerOf } from '../src/testing/a-seat-that-opens-its-own-copy.js';
+} from 'vaults-core/midnight/company-nonce-secret.js';
+import type { Note } from 'vaults-core/midnight/vault-notes.js';
+import { NoteDescribedTwice } from 'vaults-core/midnight/vault-pool-reconciled.js';
+import { type PoolRecovery } from 'vaults-core/midnight/vault-recovery.js';
+import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { describe, expect, it } from 'vitest';
+
 import {
   assertNoSignerWouldLoseAccess,
   assertThePoolHasNotMovedSinceTheRebuild,

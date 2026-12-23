@@ -1,10 +1,10 @@
 /** The facts a deployed contract keeps for good, recorded per released version and held against the build and the
  * wallet, so a change that would leave deployed contracts unreadable or unspendable goes red before it ships. */
+import { COMPANY_LABEL_ENTRY } from 'midnight-identity/profile/company-label';
+import { RELEASED_VERSIONS, UNRELEASED_VERSION } from 'midnight-identity/wallet/released-versions';
+import { compiledVaultLedgerShape } from 'vaults-core/midnight/vault-ledger-shape.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { COMPANY_LABEL_ENTRY } from '../../packages/identity/src/profile/company-label.js';
-import { RELEASED_VERSIONS, UNRELEASED_VERSION } from '../../packages/identity/src/wallet/released-versions.js';
-import { compiledVaultLedgerShape } from '../../src/midnight/vault-ledger-shape.js';
 import {
   ACCOUNT_FIELDS_THE_WALLET_READS,
   entryDigestOf,

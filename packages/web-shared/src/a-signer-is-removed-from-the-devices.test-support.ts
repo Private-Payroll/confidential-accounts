@@ -1,8 +1,6 @@
 /** What the tests of a signer's removal share: the chain double, the records double and the service that keeps proposals. */
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
-import { vi } from 'vitest';
-
-import { companyKeyOfPayKey } from '../../../src/core/company-key.js';
+import { companyKeyOfPayKey } from 'vaults-core/core/company-key.js';
 import {
   fromHex,
   type Hex,
@@ -12,30 +10,31 @@ import {
   type Sealed,
   toHex,
   unseal
-} from '../../../src/core/crypto.js';
+} from 'vaults-core/core/crypto.js';
 import {
   type RetirementTerms,
   type SignedProposalFiling,
   signProposalFiling
-} from '../../../src/core/proposal-filing.js';
-import { ROSTER_ID } from '../../../src/core/roster-record.js';
-import { openRecord } from '../../../src/core/sealed-records.js';
-import type { ProposalStatus, SealedProposal } from '../../../src/core/types.js';
-import { approverRosterFrom, EVERY_RIGHT } from '../../../src/core/vault-approvers.js';
-import { newNonceSecret, recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import { applyFiling } from '../../../src/midnight/directory-filing-applied.js';
-import { sealPayKeyTo } from '../../../src/midnight/on-chain-seal.js';
-import { payKeyCircuitsHere, payKeyCommitmentOf } from '../../../src/midnight/pay-key-commitment.js';
+} from 'vaults-core/core/proposal-filing.js';
+import { ROSTER_ID } from 'vaults-core/core/roster-record.js';
+import { openRecord } from 'vaults-core/core/sealed-records.js';
+import type { ProposalStatus, SealedProposal } from 'vaults-core/core/types.js';
+import { approverRosterFrom, EVERY_RIGHT } from 'vaults-core/core/vault-approvers.js';
+import type { RemovalOnChain } from 'vaults-core/midnight/account-rounds-read.js';
+import { newNonceSecret, recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { applyFiling } from 'vaults-core/midnight/directory-filing-applied.js';
+import { sealPayKeyTo } from 'vaults-core/midnight/on-chain-seal.js';
+import { payKeyCircuitsHere, payKeyCommitmentOf } from 'vaults-core/midnight/pay-key-commitment.js';
 import {
   directoryEntry,
   type ManifestEntry,
   proposalEntry,
   recordKeyOf
-} from '../../../src/midnight/record-manifest.js';
-import { boundaryKeyOfEntry } from '../../../src/midnight/record-manifest.js';
-import { kindKeyOf } from '../../../src/midnight/records-held.js';
-import { NO_RETIREMENT, retirementDigestOf } from '../../../src/midnight/retirement-digest.js';
-import { COMPANY_RECORD_KINDS, WIRE_RECORDS } from '../../../src/midnight/sealed-record-wire.js';
+} from 'vaults-core/midnight/record-manifest.js';
+import { boundaryKeyOfEntry } from 'vaults-core/midnight/record-manifest.js';
+import { kindKeyOf } from 'vaults-core/midnight/records-held.js';
+import { NO_RETIREMENT, retirementDigestOf } from 'vaults-core/midnight/retirement-digest.js';
+import { COMPANY_RECORD_KINDS, WIRE_RECORDS } from 'vaults-core/midnight/sealed-record-wire.js';
 import {
   asAMember,
   type Directory,
@@ -45,11 +44,11 @@ import {
   type PayKeyCopy,
   type RotateChange,
   type SeatChange
-} from '../../../src/midnight/seat-directory.js';
-import { recordsHereServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
-import { aSeat } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
-import { accountAddressFrom, companyLabelFrom } from '../../../src/testing/branded-ids.js';
-import type { RemovalOnChain } from './account-rounds-read.js';
+} from 'vaults-core/midnight/seat-directory.js';
+import { aSeat } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { vi } from 'vitest';
+
 import { retiredBoundariesIn } from './boundary-at-the-raise.js';
 import type { GovernedCallOrder, OpenedRound, RoundOnChain } from './governed-call-builder.js';
 import type { RoundOnThePage } from './governed-call-on-device.js';
@@ -58,6 +57,7 @@ import * as retirementSigned from './retirement-signed-here.js';
 import { leavingBoundariesHere } from './seats-leaving-here.js';
 import * as seatsLeaving from './seats-leaving-here.js';
 import { type RemovalDoors, removeSignerOnDevice } from './signer-removed-on-device.js';
+import { recordsHereServing } from './testing/a-device-reads-only-what-a-test-serves.js';
 import { type DirectoryHere } from './vault-page-doors.js';
 
 export const onDevice = { ...seatsLeaving, ...retirementSigned };

@@ -1,10 +1,10 @@
 /** A company's vaults, its account's deploy and opening, and the vault keys its signers are offered. */
 import type { TransactionSql } from 'postgres';
+import { accountDeployDigest } from 'vaults-core/core/stored-keys.js';
+import type { AccountDeploy, AccountOpeningRecord, CompanyVault } from 'vaults-core/core/types.js';
+import type { CompanyVaultKeyIndex, VaultKeysOffer } from 'vaults-core/core/vault-keys.js';
 import { z } from 'zod';
 
-import { accountDeployDigest } from '../../core/stored-keys.js';
-import type { AccountDeploy, AccountOpeningRecord, CompanyVault } from '../../core/types.js';
-import type { CompanyVaultKeyIndex, VaultKeysOffer } from '../../core/vault-keys.js';
 import type { CompanyScope, CompanyWrite } from '../company-store.js';
 import { bodyOf, claimFor, readAll, readHeld, readVersioned, VersionMoved, writeVersioned } from './versioned.js';
 

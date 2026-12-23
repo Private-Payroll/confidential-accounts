@@ -153,7 +153,7 @@ useOnlyTheseSettings({
   WALLET_ORIGIN: WALLET
 });
 
-const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('../core/ledger.js');
+const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 handInWiring({
   name: 'simulated',
@@ -162,7 +162,7 @@ handInWiring({
   createProofSystem: () => new SimulatedProofSystem()
 });
 const { app } = await importTheServer();
-const { theNetwork } = await import('../midnight/network.js');
+const { theNetwork } = await import('../network-setting.js');
 const NETWORK = theNetwork();
 const identity = identityFromWords(TEST_MNEMONIC);
 

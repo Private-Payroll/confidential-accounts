@@ -7,7 +7,7 @@
  * upkeep, which keeps the window read beside the records it checked.
  */
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { sign, signingPublicKeyOf, type Hex } from '../../../../src/core/crypto.js';
+import { sign, signingPublicKeyOf, type Hex } from 'vaults-core/core/crypto.js';
 import {
   durationSaid,
   RECOVERY_WINDOW_RANGE,
@@ -16,13 +16,13 @@ import {
   windowMessage,
   windowSecondsRefusal,
   type WindowChange
-} from '../../../../src/midnight/recovery-window-record.js';
-import { quorumOf } from '../../../../src/midnight/seat-quorum.js';
-import { CompanyKeyBeingChanged } from '../../../../packages/web-shared/src/company-key-here.js';
-import { mayFileHere } from '../../../../packages/web-shared/src/may-file-here.js';
-import { recoveryWindowHere, type WindowRead } from '../../../../packages/web-shared/src/recovery-window-here.js';
-import { readersIn } from '../../../../packages/web-shared/src/vault-page-doors.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
+} from 'vaults-core/midnight/recovery-window-record.js';
+import { quorumOf } from 'vaults-core/midnight/seat-quorum.js';
+import { CompanyKeyBeingChanged } from 'vaults-web-shared/company-key-here.js';
+import { mayFileHere } from 'vaults-web-shared/may-file-here.js';
+import { recoveryWindowHere, type WindowRead } from 'vaults-web-shared/recovery-window-here.js';
+import { readersIn } from 'vaults-web-shared/vault-page-doors.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import { companyReachFor, keptReach, type CompanyChain, type CompanyReach } from './company-reach.js';
 import {
   codeOfError,

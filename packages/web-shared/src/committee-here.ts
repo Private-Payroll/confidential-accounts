@@ -4,10 +4,10 @@
  */
 import type { ContractAuthority } from 'midnight-identity/profile/contract-authority';
 import { whyNotInstallable } from 'midnight-identity/profile/request';
+import { HEX64 } from 'vaults-core/core/crypto.js';
+import type { DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
+import { sameCommittee } from 'vaults-core/midnight/vault-committee.js';
 
-import { HEX64 } from '../../../src/core/crypto.js';
-import type { DirectorySeat } from '../../../src/midnight/seat-directory.js';
-import { sameCommittee } from '../../../src/midnight/vault-committee.js';
 import type { CommitteeReads } from './committee-reads.js';
 
 /** A change of the super admins in progress, as their own signed proposal names it: the committee, its threshold, and each

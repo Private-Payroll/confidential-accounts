@@ -1,11 +1,11 @@
 /** A public deposit into a company's vault, with the failures that name what happened to it. */
 import { type AccountAddress, type CompanyLabel, readVaultAddress } from 'midnight-identity/profile/company-label';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { VaultCallOnChain } from 'vaults-core/midnight/note-index.js';
+import { PUBLIC_DEPOSIT_ENTRY } from 'vaults-core/midnight/public-deposit-call.js';
 
-import type { Hex } from '../../../src/core/crypto.js';
-import type { VaultCallOnChain } from '../../../src/midnight/note-index.js';
 import { CompanyChangedMeanwhile, VaultNotAdopted } from './company-view-probe.js';
 import { whyNotTheDepositBuilt } from './deposit-as-built.js';
-import { PUBLIC_DEPOSIT_ENTRY } from './public-deposit-call.js';
 import { ReadRanOutOfTime } from './read-bound.js';
 import { type ChainHereDoors, type Pacing, until as lookUntil, type VaultOnChainDoors } from './vault-doors.js';
 import { takesDepositsOrThrow } from './vault-fundable-here.js';

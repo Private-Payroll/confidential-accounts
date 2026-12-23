@@ -1,9 +1,9 @@
 /** A proposal's raise is sent, and its standing read, only as the chain says, for a seat that may act, over real HTTP. */
+import { DEVICE_RAISE_VERSION } from 'vaults-core/core/device-raise.js';
+import { raiseByOf } from 'vaults-core/core/proposal-filing.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { describe, expect, it } from 'vitest';
 
-import { DEVICE_RAISE_VERSION } from '../core/device-raise.js';
-import { raiseByOf } from '../core/proposal-filing.js';
-import { bodyField } from '../testing/answer-body.js';
 import { CO, keptNow } from './a-company-of-two-seats.test-support.js';
 import {
   CHAIN,

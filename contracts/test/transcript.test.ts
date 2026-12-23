@@ -1,11 +1,11 @@
 /** The transcript instrument (`transcript.ts`) tested on real compiled calls: it finds what a call publishes, its
  * absence checks hold over a real cross-contract payout, and it goes red on a false value put where a ledger read takes it. */
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { KEY_BYTES, sealedLengthOf } from 'vaults-core/midnight/on-chain-seal.js';
+import { type PayoutLeafInput } from 'vaults-core/midnight/payout-tree.js';
+import { noFurtherNote } from 'vaults-core/midnight/vault-step-notes.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import { KEY_BYTES, sealedLengthOf } from '../../src/midnight/on-chain-seal.js';
-import { type PayoutLeafInput } from '../../src/midnight/payout-tree.js';
-import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
 import { pureCircuits } from '../managed/contract/index.js';
 import { type Contract as Vault, pureCircuits as vaultCircuits } from '../managed-vault/contract/index.js';
 import {

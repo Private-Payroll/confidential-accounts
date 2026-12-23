@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { newSigningKeypair, type Hex } from '../../../../src/core/crypto.js';
-import { signVaultKeys } from '../../../../src/core/vault-keys.js';
+import { newSigningKeypair, type Hex } from 'vaults-core/core/crypto.js';
+import { signVaultKeys } from 'vaults-core/core/vault-keys.js';
 
 /*
  * THE COMMITTEE CHANGE AND WHERE A COMPANY STANDS, THROUGH THE ADAPTERS. The keyring and the service are

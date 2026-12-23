@@ -9,16 +9,17 @@ import * as L from '@midnightntwrk/ledger-v9';
 import * as contracts from '@midnightntwrk/midnight-js-contracts';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
 import * as midnightTypes from '@midnightntwrk/midnight-js-types';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { contractCallsOf } from 'vaults-core/midnight/contract-call-built.js';
+import { SPENDS_NO_COIN } from 'vaults-core/midnight/contract-calls.js';
+import { accountModuleFor } from 'vaults-core/midnight/contract-modules.js';
+import { transactionSettingsFor } from 'vaults-core/midnight/providers.js';
+import { fileKeyMaterialSource, wasmProofProvider, ZKIR_ENGINES } from 'vaults-core/midnight/wasm-proving.js';
+import { theCompiledAccount } from 'vaults-core/testing/account-providers-a-test-hands.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { contractCallsOf, SPENDS_NO_COIN } from '../../packages/web-shared/src/contract-call-built.js';
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import { accountModuleFor } from '../../src/midnight/contract-modules.js';
-import { transactionSettingsFor } from '../../src/midnight/providers.js';
-import { fileKeyMaterialSource, wasmProofProvider, ZKIR_ENGINES } from '../../src/midnight/wasm-proving.js';
 import { publishedByMidnight } from '../../src/server/proving-parameters.js';
 import { vaultArtefactPlaces } from '../../src/server/vault-artefacts.js';
-import { theCompiledAccount } from '../../src/testing/account-providers-a-test-hands.js';
 import { ledger, pureCircuits } from '../managed/contract/index.js';
 import { Chain } from './a-chain-of-one-transaction-a-block.js';
 import { A, ANA, BO, grant, grantRunOf, H, HELPER, live, NOW, POLICY } from './a-grant-for-a-helper.js';
@@ -27,7 +28,7 @@ import { AccountSimulator } from './simulator.js';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const MANAGED = join(ROOT, 'contracts', 'managed');
-const PARAMS = vaultArtefactPlaces(ROOT, process.env).params;
+const PARAMS = vaultArtefactPlaces(ROOT).params;
 const CIRCUIT = 'raiseRunByGrant';
 const SIZE = 18;
 const PARAMETERS = `bls_midnight_2p${SIZE}`;
@@ -82,7 +83,7 @@ describe.skipIf(!KEYS_ON_DISK)(
 );
 
 describe.skipIf(!KEYS_ON_DISK)(
-  'A RUN RAISED UNDER A GRANT IS PROVED AT FULL SIZE AND THE LEDGER TAKES IT [needs contracts/managed/keys and the bls_midnight_2p18 public parameter file; `npm run compact` builds the keys, `npx tsx scripts/fetch-proving-parameters.ts --every-compiled-circuit` fetches the file]',
+  'A RUN RAISED UNDER A GRANT IS PROVED AT FULL SIZE AND THE LEDGER TAKES IT [needs contracts/managed/keys and the bls_midnight_2p18 public parameter file; `npm run compact` builds the keys, `npm run fetch:parameters` fetches the file]',
   () => {
     let chain: Chain;
     let address: string;

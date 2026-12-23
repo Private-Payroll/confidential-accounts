@@ -1,11 +1,16 @@
 /** A vault's deposit and start routes, and the fee a device's call is paid with, over the routes with the chain and the fee payer stood in. */
+import { ANOTHER_REQUEST_HOLDS_IT } from 'vaults-core/core/another-request-holds-it.js';
+import { NothingWasSent } from 'vaults-core/core/jobs.js';
+import { FeeNotPaid, NetworkRefused, WalletFeeSponsor } from 'vaults-core/midnight/sponsor.js';
+import {
+  type Call,
+  callsIn,
+  noIntent,
+  type Unproven
+} from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { ANOTHER_REQUEST_HOLDS_IT } from '../core/another-request-holds-it.js';
-import { NothingWasSent } from '../core/jobs.js';
-import { FeeNotPaid, NetworkRefused, WalletFeeSponsor } from '../midnight/sponsor.js';
 import { theMembersScope } from '../testing/scopes-through-their-checks.js';
-import { type Call, callsIn, noIntent, type Unproven } from '../wiring/a-transaction-the-ledger-built.test-support.js';
 import {
   aLaneThrough,
   anAccountNotBornHeld,

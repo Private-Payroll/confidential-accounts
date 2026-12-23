@@ -1,8 +1,8 @@
 /** A person's own row: their sealed key bundle, which belongs to no company. */
 import type { TransactionSql } from 'postgres';
+import type { User } from 'vaults-core/core/types.js';
 import { z } from 'zod';
 
-import type { User } from '../../core/types.js';
 import type { PersonScope } from '../company-store.js';
 import { bodyOf, insertRow, readHeld, stamped, writeRow } from './versioned.js';
 

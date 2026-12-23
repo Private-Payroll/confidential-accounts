@@ -1,19 +1,19 @@
 /** A company whose roster was filed again before its first anchor still anchors its first roster first, so every device believes its founding seat. */
-import { foundedOnChainHere, FOUNDING_ASKED } from 'vaults-web-shared/founding-seat-here.js';
-import { describe, expect, it } from 'vitest';
-
-import type { Hex } from '../core/crypto.js';
-import { signProposalFiling } from '../core/proposal-filing.js';
-import { sealRoster } from '../core/roster-record.js';
-import type { SealedProposal } from '../core/types.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { signProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import { sealRoster } from 'vaults-core/core/roster-record.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
 import {
   companyRecordEntry,
   directoryEntry,
   type ManifestEntryBody,
   proposalEntry,
   signManifestEntry
-} from '../midnight/record-manifest.js';
-import { type SealedCompanyRecord, signCompanyFiling } from '../midnight/sealed-record-wire.js';
+} from 'vaults-core/midnight/record-manifest.js';
+import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { foundedOnChainHere, FOUNDING_ASKED } from 'vaults-web-shared/founding-seat-here.js';
+import { describe, expect, it } from 'vitest';
+
 import {
   ACME_STATE,
   acmeDirectoryWithItsFold,

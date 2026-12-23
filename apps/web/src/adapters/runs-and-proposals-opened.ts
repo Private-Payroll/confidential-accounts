@@ -4,8 +4,8 @@
  * proposal's envelope (its kind, summary and plain fields) under the proposals purpose. What a proposal pays is sealed
  * inside the envelope under the company key and is not opened here. A record that does not open throws (`openRecord`).
  */
-import { openRecord } from '../../../../src/core/sealed-records.js';
-import type { PayrollRun, Proposal, SealedProposal, SealedRun } from '../../../../src/core/types.js';
+import { openRecord } from 'vaults-core/core/sealed-records.js';
+import type { PayrollRun, Proposal, SealedProposal, SealedRun } from 'vaults-core/core/types.js';
 import { keysByPurpose, type HeldForReading } from 'vaults-web-shared/keys-by-purpose.js';
 import { SERVICE } from './company-rows.js';
 

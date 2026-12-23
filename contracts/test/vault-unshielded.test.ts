@@ -6,11 +6,11 @@ import {
   sampleContractAddress
 } from '@midnight-ntwrk/compact-runtime';
 import * as ocrt from '@midnightntwrk/onchain-runtime-v4';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { type PayoutLeafInput, type PayoutTree } from 'vaults-core/midnight/payout-tree.js';
+import { noFurtherNote } from 'vaults-core/midnight/vault-step-notes.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { fromHex, toHex } from '../../src/core/crypto.js';
-import { type PayoutLeafInput, type PayoutTree } from '../../src/midnight/payout-tree.js';
-import { noFurtherNote } from '../../src/midnight/vault-step-notes.js';
 import { ledger as accountLedger, pureCircuits } from '../managed/contract/index.js';
 import {
   type Contract as Vault,

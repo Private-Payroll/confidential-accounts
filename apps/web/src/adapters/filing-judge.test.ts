@@ -1,4 +1,9 @@
 // @vitest-environment jsdom
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { emptyDirectory } from 'vaults-core/midnight/seat-directory.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import type { HeldDoors } from 'vaults-web-shared/held-heads-here.js';
 import type { FreshJudge } from 'vaults-web-shared/http-sealed-pool-store.js';
 import type * as Keyring from 'vaults-web-shared/keyring.js';
@@ -7,12 +12,6 @@ import type * as ServiceTransport from 'vaults-web-shared/service-transport.js';
 import type { DirectoryBelieved } from 'vaults-web-shared/vault-page-doors.js';
 import type * as WalletAsks from 'vaults-web-shared/wallet-asks.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-import type { Hex } from '../../../../src/core/crypto.js';
-import { emptyDirectory } from '../../../../src/midnight/seat-directory.js';
-import { aSealedAccount } from '../../../../src/testing/a-sealed-account-of-members.js';
-import { holdersAdopting } from '../../../../src/testing/account-holders-adopting.js';
-import { accountAddressFrom, companyLabelFrom } from '../../../../src/testing/branded-ids.js';
 
 /*
  * The company's records as this page reads them, its worker and the person's wallet stood in for: the company each read
@@ -89,8 +88,8 @@ vi.mock('vaults-web-shared/service-transport.js', async (real) => {
   const api = async (path: string, init?: RequestInit) => {
     t.paths.push(path);
     if (path === '/api/accounts/acc_northwind') {
-      const served = await import('../../../../src/testing/a-sealed-account-of-members.js');
-      const ids = await import('../../../../src/testing/branded-ids.js');
+      const served = await import('vaults-core/testing/a-sealed-account-of-members.js');
+      const ids = await import('vaults-core/testing/branded-ids.js');
       const account = served.aSealedAccount('acc_northwind', [], {
         companyLabel: ids.companyLabelFrom(`co_${'a7'.repeat(32)}`),
         contractAddress: 'b7'.repeat(32)

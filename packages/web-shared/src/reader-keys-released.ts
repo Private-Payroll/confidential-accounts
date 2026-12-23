@@ -1,7 +1,7 @@
 import type { ActEnded } from 'midnight-identity/profile/channel';
 import { readReleasedReadKeys } from 'midnight-identity/profile/act-channel';
-import type { Hex } from '../../../src/core/crypto.js';
-import { isPurpose, type Purpose } from '../../../src/core/sealed-records.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { isPurpose, type Purpose } from 'vaults-core/core/sealed-records.js';
 import { actOnACompanyInTheWallet, currentUser, isSignedIn } from './keyring.js';
 import type { PurposeWrapsHeld } from './purpose-wraps.js';
 

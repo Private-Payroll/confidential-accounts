@@ -4,8 +4,6 @@ import { x25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { type CompanyLabel, isCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { UnreadName } from 'midnight-identity/profile/unlock';
-import { z } from 'zod';
-
 import {
   canonical,
   fromHex,
@@ -18,9 +16,11 @@ import {
   unseal,
   unwrapKey,
   utf8
-} from '../../../src/core/crypto.js';
-import type { Inviter, SignedSeatInvitation } from '../../../src/core/invitation.js';
-import { inboxPublicKey } from '../../../src/core/sealed-records.js';
+} from 'vaults-core/core/crypto.js';
+import type { Inviter, SignedSeatInvitation } from 'vaults-core/core/invitation.js';
+import { inboxPublicKey } from 'vaults-core/core/sealed-records.js';
+import { z } from 'zod';
+
 import { creationsInOneRecord, savedCreation, withoutCreation } from './keyring-creations.js';
 import {
   type AccountKeys,

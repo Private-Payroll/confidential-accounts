@@ -2,8 +2,9 @@
  * When a change of the company's key is owed and what it waits for before this device makes it, read from the
  * directory this device believes and the chain's holders. The change itself is made in `company-key-here.ts`.
  */
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import type { DirectoryRotation, DirectorySeat, RotateChange } from '../../../src/midnight/seat-directory.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { DirectoryRotation, DirectorySeat, RotateChange } from 'vaults-core/midnight/seat-directory.js';
+
 import type { RotationDoors } from './company-key-here.js';
 import type { DirectoryHere } from './vault-page-doors.js';
 

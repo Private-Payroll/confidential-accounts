@@ -4,17 +4,18 @@
  * classification line may not take effect inside a month a run has already been raised for, and an end or leaving
  * date may not leave out a month that has. A record filed before the history was kept is read as one line.
  */
-import { describe, it, expect } from 'vitest';
 import { identityFromSecret } from 'midnight-identity';
 import { signJoinCode } from 'midnight-identity/profile/join-code';
 import {
   classificationOn, daysOfPeriod, madeByRefusal, outsideTheirDates, payableDaysIn, payableDaysOrWhy, payLineFor, payLinesOf, periodsPastDraft,
   personChanged, personVersionsRefusal, whyNotPayable,
-} from './person-record.js';
-import { amountOnTheRun } from './run-drawing.js';
-import { payeeFor } from '../testing/payees.js';
-import { theNetwork } from '../midnight/network.js';
-import type { RosterEmployee } from './types.js';
+} from 'vaults-core/core/person-record.js';
+import { amountOnTheRun } from 'vaults-core/core/run-drawing.js';
+import type { RosterEmployee } from 'vaults-core/core/types.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
+import { describe, expect,it } from 'vitest';
+
+import { theNetwork } from '../network-setting.js';
 
 const LABEL = `co_${'a7'.repeat(32)}`;
 const SLIP = 'cd'.repeat(32);

@@ -1,5 +1,6 @@
 /** Which contract an account is read at: its own durable record, or the address a deploy handed over moments ago. */
-import type { WiringName } from '../core/provenance.js';
+import type { WiringName } from 'vaults-core/core/provenance.js';
+
 import type { RecordedContract } from '../db/system-views.js';
 
 /**

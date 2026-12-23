@@ -1,12 +1,11 @@
 /** A change to the company open past its deadline is read as expired and is never carried out from here. */
+import { ProposalKind, pureCircuits as P } from 'vaults-contracts/account';
+import { pureCircuits as V } from 'vaults-contracts/vault';
+import { CLOCK_AHEAD_SECONDS } from 'vaults-core/core/proposal-filing.js';
+import { adoptionRoundOf, startStandingOf, type VaultLedgerForAStart } from 'vaults-core/midnight/vault-start.js';
+import { aProposalRecord } from 'vaults-core/testing/a-proposal-record.js';
+import { anAccountLedger } from 'vaults-web-shared/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { describe, expect, it } from 'vitest';
-
-import { ProposalKind, pureCircuits as P } from '../../contracts/managed/contract/index.js';
-import { pureCircuits as V } from '../../contracts/managed-vault/contract/index.js';
-import { CLOCK_AHEAD_SECONDS } from '../core/proposal-filing.js';
-import { aProposalRecord } from '../testing/a-proposal-record.js';
-import { anAccountLedger } from '../testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
-import { adoptionRoundOf, startStandingOf, type VaultLedgerForAStart } from './vault-start.js';
 
 const VAULT = 'ab'.repeat(32);
 const DEADLINE = 5_000n;

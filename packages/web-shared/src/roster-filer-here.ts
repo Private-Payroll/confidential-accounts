@@ -1,19 +1,19 @@
 /** Who filed the company's roster, judged, and which of its entries' records-key statements this device counts. */
 
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-
 import {
   believedSigners,
   type DirectoryWitness,
   foundingRosterRefusal,
   ROSTER_ID,
   type RosterWitnesses
-} from '../../../src/core/roster-record.js';
-import type { Account, Signer } from '../../../src/core/types.js';
-import { companyRecordEntry } from '../../../src/midnight/record-manifest.js';
-import { type SealedCompanyRecord, verifiedCompanyFiler } from '../../../src/midnight/sealed-record-wire.js';
-import { companyRecordKey, type DirectorySeat } from '../../../src/midnight/seat-directory.js';
-import { seatsWithAnotherRecordsKey } from '../../../src/midnight/seat-records-keys.js';
+} from 'vaults-core/core/roster-record.js';
+import type { Account, Signer } from 'vaults-core/core/types.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { type SealedCompanyRecord, verifiedCompanyFiler } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordKey, type DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
+import { seatsWithAnotherRecordsKey } from 'vaults-core/midnight/seat-records-keys.js';
+
 import { foundingRecordRefusalHere } from './founding-seat-here.js';
 import { attestedIn, type DirectoryHere, type directoryHere, judgeIn, newerNamedRefusal } from './vault-page-doors.js';
 

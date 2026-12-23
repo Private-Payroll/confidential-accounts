@@ -8,22 +8,17 @@ import {
   StateBoundedMerkleTree
 } from '@midnight-ntwrk/compact-runtime';
 import * as Ledger from '@midnightntwrk/ledger-v9';
-import { describe, expect, it } from 'vitest';
-
-import { pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { LATER_STEP_CIRCUITS } from '../../../src/midnight/deferral.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import { LATER_STEP_CIRCUITS } from 'vaults-core/midnight/deferral.js';
+import { NO_KEY_FILES } from 'vaults-core/midnight/no-key-files.test-support.js';
 import {
   aCallBuilder,
   builtUnchanged,
   type CallHanded,
   fieldHandedIn
-} from '../../../src/testing/a-call-builder-that-builds-nothing.js';
-import {
-  anAccountLedger,
-  aReaderOfEachState
-} from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
-import { readRoutesOver } from '../../../src/testing/service-routes-in-memory.js';
-import { viewOver } from '../../../src/testing/writes-over-a-send.js';
+} from 'vaults-core/testing/a-call-builder-that-builds-nothing.js';
+import { describe, expect, it } from 'vitest';
+
 import { anchorPlacementOf, buildAnchorCall, buildRecoverAnchorCall } from './anchor-call-builder.js';
 import { anchorServiceThrough } from './anchored-through-the-view.js';
 import { COMPANY_ADDRESS_NOT_VALID } from './company-address-refused.js';
@@ -36,6 +31,12 @@ import {
   lastRecoveryIn,
   signerRootOf
 } from './governed-call-builder.js';
+import {
+  anAccountLedger,
+  aReaderOfEachState
+} from './testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+import { readRoutesOver } from './testing/service-routes-in-memory.js';
+import { viewOver } from './testing/writes-over-a-send.js';
 
 const ACCOUNT = 'c0'.repeat(32);
 const material = { signingSecret: '11'.repeat(32), blinding: '22'.repeat(32), scope: '33'.repeat(32) };
@@ -74,7 +75,7 @@ const depsWith = (log: string[], transaction: unknown, handed: CallHanded[] = []
   }),
   network: 'undeployed',
   accountCompiled: 'COMPILED',
-  accountZkConfig: 'ZK',
+  accountZkConfig: NO_KEY_FILES,
   accountPure: pureCircuits,
   prove: async (_u, circuit) => {
     log.push(`proved ${circuit}`);

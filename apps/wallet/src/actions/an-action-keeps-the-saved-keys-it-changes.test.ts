@@ -2,10 +2,10 @@ import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation
 import type { ActEnded, KeptOver, Relayed } from 'midnight-identity/profile/channel';
 import type { ActRequest } from 'midnight-identity/profile/request';
 import type { SealedKeyring } from 'midnight-identity/profile/unlock';
+import { toHex, unseal } from 'vaults-core/core/crypto.js';
+import { sealKeyring, withNewSeat } from 'vaults-web-shared/keyring-blob.js';
 import { describe, expect, it } from 'vitest';
 
-import { sealKeyring, withNewSeat } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { toHex, unseal } from '../../../../src/core/crypto.js';
 import type { KeyringMark, KeyringMarks } from '../keyring/held-keyring.js';
 import { keyringSealKeyFor } from '../keyring/seal-key.js';
 import { anActingChannel, endedInto } from './a-company-reach.test-support.js';

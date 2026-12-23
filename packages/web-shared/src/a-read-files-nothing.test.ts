@@ -1,14 +1,14 @@
 /** A read of a vault's records files nothing (`recordsReadHere`): its store holds no signing key and refuses to file before anything is sent. */
+import { type Hex, newSigningKeypair, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { sealPool } from 'vaults-core/midnight/vault-pool.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex, newSigningKeypair, newWrappingKeypair } from '../../../src/core/crypto.js';
-import { sealPool } from '../../../src/midnight/vault-pool.js';
-import { bodyField } from '../../../src/testing/answer-body.js';
-import { readRoutesOverSend } from '../../../src/testing/service-routes-in-memory.js';
-import { storeReachOver } from '../../../src/testing/writes-over-a-send.js';
 import { believeAll, NO_NOTES } from './company-view.test-support.js';
 import { HttpSealedPoolStore, ReadFilesNothing, type ThroughTheView } from './http-sealed-pool-store.js';
 import type { InvitationSend as WireSend } from './invitation-on-device.js';
+import { readRoutesOverSend } from './testing/service-routes-in-memory.js';
+import { storeReachOver } from './testing/writes-over-a-send.js';
 import { recordsReadHere } from './vault-page-doors.js';
 
 const VAULT = 'ab'.repeat(32);

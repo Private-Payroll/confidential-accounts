@@ -4,12 +4,11 @@
  */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
-
-import { ANOTHER_REQUEST_HOLDS_IT } from '../../../src/core/another-request-holds-it.js';
-import { WRITE_OVERDUE_AFTER_MS } from '../../../src/core/chain-write-bound.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { accountPath, readPaths } from '../../../src/midnight/account-paths.js';
-import { type ManifestEntry, manifestPaths } from '../../../src/midnight/record-manifest.js';
+import { ANOTHER_REQUEST_HOLDS_IT } from 'vaults-core/core/another-request-holds-it.js';
+import { WRITE_OVERDUE_AFTER_MS } from 'vaults-core/core/chain-write-bound.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { accountPath, readPaths } from 'vaults-core/midnight/account-paths.js';
+import { type ManifestEntry, manifestPaths } from 'vaults-core/midnight/record-manifest.js';
 import {
   type HeadersPage,
   type ProofsAsk,
@@ -17,14 +16,15 @@ import {
   PROVEN_AT_ONCE,
   type RecordName,
   type TreeHeader
-} from '../../../src/midnight/record-tree.js';
+} from 'vaults-core/midnight/record-tree.js';
 import {
   type CompanyRecordKind,
   companyWirePaths,
   wirePaths,
   type WireRecord
-} from '../../../src/midnight/sealed-record-wire.js';
-import type { DirectoryFiling } from '../../../src/midnight/seat-directory.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
+
 import type { HoldersMove } from './company-view-probe.js';
 import { type PathAsk, posted } from './person-asks.js';
 import type { ManifestService, TreeService } from './record-entered-here.js';

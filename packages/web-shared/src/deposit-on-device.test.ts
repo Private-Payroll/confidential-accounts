@@ -2,9 +2,7 @@
  * A deposit's coin chosen on the device, against in-memory stores; the same journey over the real route, with a rebuild
  * and a spend, is `contracts/test/a-deposit-made-on-the-device.test.ts`.
  */
-import { describe, expect, it } from 'vitest';
-
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import {
   newNonceSecret,
   openNonceSecrets,
@@ -12,11 +10,13 @@ import {
   rotateNonceSecret,
   startNonceSecret,
   startNonceSecretAgain
-} from '../../../src/midnight/company-nonce-secret.js';
-import type { WireRecord } from '../../../src/midnight/sealed-record-wire.js';
-import { DepositJournalInStore } from '../../../src/midnight/vault-journal.js';
-import { MemorySealedPoolStore, type PoolSigner } from '../../../src/midnight/vault-pool.js';
-import { aSeat, readerOf } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
+} from 'vaults-core/midnight/company-nonce-secret.js';
+import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { DepositJournalInStore } from 'vaults-core/midnight/vault-journal.js';
+import { MemorySealedPoolStore, type PoolSigner } from 'vaults-core/midnight/vault-pool.js';
+import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { describe, expect, it } from 'vitest';
+
 import {
   depositCoinOnThisDevice,
   type DepositCoinRead,

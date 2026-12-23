@@ -6,10 +6,10 @@
  * payee's code is handed over the same way an accepted link hands it over.
  * Every code is read for this company and refused when its parts were changed.
  */
-import { inboxPublicKey as inboxOf, sealToInbox } from '../../../src/core/sealed-records.js';
-import { proveSeatKeys } from '../../../src/core/seat-invite-proof.js';
-import { acceptanceProofOf } from '../../../src/core/invitation.js';
-import type { PendingSignerPayload, Role } from '../../../src/core/types.js';
+import { inboxPublicKey as inboxOf, sealToInbox } from 'vaults-core/core/sealed-records.js';
+import { proveSeatKeys } from 'vaults-core/core/seat-invite-proof.js';
+import { acceptanceProofOf } from 'vaults-core/core/invitation.js';
+import type { PendingSignerPayload, Role } from 'vaults-core/core/types.js';
 import {
   readJoinCode,
   JOIN_CODE_REFUSAL,
@@ -18,8 +18,8 @@ import {
   type SignerParts
 } from 'midnight-identity/profile/join-code';
 import { payeeCodeFingerprint, seatKeyFingerprint } from 'midnight-identity/profile/fingerprint';
-import { walletKeyProvedBy, type SeatOpening } from '../../../src/core/seat-opening.js';
-import { seatAddressSignedFor, type InviteAddressOf } from '../../../src/core/seat-address.js';
+import { walletKeyProvedBy, type SeatOpening } from 'vaults-core/core/seat-opening.js';
+import { seatAddressSignedFor, type InviteAddressOf } from 'vaults-core/core/seat-address.js';
 import type { CompanyWrites, InvitationSource } from './records-source.js';
 import {
   answered,

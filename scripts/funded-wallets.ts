@@ -9,10 +9,9 @@ import { BlockHash } from '@midnightntwrk/wallet-sdk/indexer-client';
 import { HttpQueryClient } from '@midnightntwrk/wallet-sdk/indexer-client/effect';
 import { Effect, Predicate } from 'effect';
 import { firstValueFrom } from 'rxjs';
-
-import { NETWORK_IDS, networkRecord } from '../src/core/networks.js';
-import type { FeeCeiling } from '../src/midnight/fee-ceiling.js';
-import { finalisedTransactionOf } from '../src/midnight/finalised-transaction.js';
+import { NETWORK_IDS, networkRecord } from 'vaults-core/core/networks.js';
+import type { FeeCeiling } from 'vaults-core/midnight/fee-ceiling.js';
+import { finalisedTransactionOf } from 'vaults-core/midnight/finalised-transaction.js';
 import {
   dustViewHeight,
   type FeePayerView,
@@ -20,9 +19,10 @@ import {
   type SponsorWallet,
   type SponsorWalletHeld,
   WalletFeeSponsor
-} from '../src/midnight/sponsor.js';
-import type { SponsoredFeeSink } from '../src/midnight/sponsored-fees.js';
-import { type BalancingWallet, SponsoredCustomerWallet } from '../src/midnight/wallet.js';
+} from 'vaults-core/midnight/sponsor.js';
+import type { SponsoredFeeSink } from 'vaults-core/midnight/sponsored-fees.js';
+import { type BalancingWallet, SponsoredCustomerWallet } from 'vaults-core/midnight/wallet.js';
+
 import type { FundedParties } from '../src/wiring/write-capability-for-deployment.js';
 import { dustIndexerHttpOf, dustNumbers, dustProgressOf, networkHeightAt } from './dust-wallet.js';
 import type { FeePayerHolder } from './fee-payer-held.js';

@@ -1,14 +1,15 @@
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { openAccount, sealAccount } from 'vaults-core/core/account.js';
+import { HEX64 } from 'vaults-core/core/crypto.js';
+import { SimulatedCommitments, SimulatedLedger } from 'vaults-core/core/ledger.js';
+import type { SealedAccount } from 'vaults-core/core/types.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { partVersionsOf, type PostgresStore } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { freshStore } from '../testing/fresh-store.js';
-import { AccountService, openAccount, sealAccount } from './account.js';
+import { AccountService } from './account-service.js';
 import { companyForSession, NoCompanyAddress } from './company-address.js';
-import { HEX64 } from './crypto.js';
-import { SimulatedCommitments, SimulatedLedger } from './ledger.js';
-import type { SealedAccount } from './types.js';
 
 /**
  * Whether a company's address came from a chain is recorded beside it, so an address the simulated ledger made

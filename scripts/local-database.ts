@@ -5,12 +5,12 @@ import { createConnection } from 'node:net';
 import { dirname, join } from 'node:path';
 
 import postgres, { type Sql } from 'postgres';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
 
-import { messageOf } from '../src/core/what-was-thrown.js';
 import { type Logins, provisionLogins } from '../src/db/database-roles.js';
 import { DATABASE_WAKE, migrate, MIGRATIONS_DIR, refuseWhileMigrationsPending } from '../src/db/migrate.js';
 import { refuseAStoreOfAnotherNetwork, stampedFor, storeSeen } from '../src/db/store-network.js';
-import type { NetworkName } from '../src/midnight/network.js';
 import { localDatabaseDir } from '../src/wiring/deployment.js';
 import { processSeen, serverLeftIn, startedServer, stopTheServerLeftIn } from './embedded-server.js';
 import {
@@ -115,6 +115,9 @@ export function holdingTheFolder<T>(dir: string, holder: Holder, use: () => T): 
   }
 }
 
+/** The command that makes the local database the first time and applies its migrations. */
+const MAKES_IT = 'npx tsx --conditions=midnight-accounts-source scripts/serve-with-wallets.ts';
+
 /** Whether the local database in `dir` has been made: a start before that makes it. */
 export const theFolderIsMade = (dir: string): boolean => existsSync(join(dir, 'PG_VERSION'));
 
@@ -140,9 +143,11 @@ export async function startTheLocalDatabase(
   say: (line: string) => void
 ): Promise<LocalDatabase> {
   const { opensTo } = HOLDERS[holder];
-  if (opensTo === 'copy') throw new Error(`${holder} copies the folder and never starts its server.`);
+  if (opensTo === 'copy') throw new Error('the folder is only copied here, so its server is never started.');
   if (opensTo !== 'write' && !theFolderIsMade(dir)) {
-    throw new NoLocalDatabase(`there is no local database in ${dir}: nothing has made it yet.`);
+    throw new NoLocalDatabase(
+      `there is no local database in ${dir}: nothing has made it yet. Run ${MAKES_IT} once to make it.`
+    );
   }
   say(`the companies are kept in the local database in ${dir}`);
   const chosen = localDatabasePortFrom(env);
@@ -257,7 +262,6 @@ async function startedIn(
   return { server, url: urlOf({ host: LOOPBACK, port, user: SERVER_USER, password: secret }, 'postgres') };
 }
 
-/** What applies a pending migration to the local database: a start of a holder that writes, RUN-WEB's first. */
 /** Makes or updates the service and backup logins as the server's superuser, and answers the service login's url. */
 async function provisioned(dir: string, ownerUrl: string, port: number): Promise<string> {
   const login = (name: keyof typeof LOCAL_LOGINS) => {
@@ -274,13 +278,16 @@ async function provisioned(dir: string, ownerUrl: string, port: number): Promise
   return urlOf({ host: LOOPBACK, port, ...logins.service }, 'postgres');
 }
 
-const RUN_WEB_APPLIES_THEM = 'Start RUN-WEB once on this network, which applies them, then start again.';
-
 /** The service's own refusal while a migration is pending on the database at `url`, thrown; it applies nothing. */
 async function refusedWhilePending(url: string): Promise<void> {
   const sql = postgres(url, { max: 1, onnotice: () => undefined });
   try {
-    const outOfDate = await refuseWhileMigrationsPending(sql, MIGRATIONS_DIR, DATABASE_WAKE, RUN_WEB_APPLIES_THEM);
+    const outOfDate = await refuseWhileMigrationsPending(
+      sql,
+      MIGRATIONS_DIR,
+      DATABASE_WAKE,
+      `Run ${MAKES_IT} once on this network, which applies them, then start again.`
+    );
     if (outOfDate !== null) throw new Error(outOfDate);
   } finally {
     await sql.end();

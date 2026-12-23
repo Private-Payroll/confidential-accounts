@@ -1,8 +1,8 @@
 import type { AccountAddress } from 'midnight-identity/profile/company-label';
 import type { AccountHolders } from 'midnight-identity/profile/records-key';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 
-import type { Hex } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
 import { ViewEnded } from './company-view-probe.js';
 import { refusedBeforeSending } from './hand-over.js';
 import { MONEY_UNREAD, type MoneyOnChain, moneyOnChainOf } from './money-on-chain.js';

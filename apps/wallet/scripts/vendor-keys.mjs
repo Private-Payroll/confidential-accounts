@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { CONTRACT_TABLE } from '../../../scripts/contract-sources.mjs';
-import { ranDirectly } from '../../../scripts/run-directly.mjs';
+import { CONTRACT_TABLE } from 'vaults-contracts/contract-sources';
+
 import {
   compiledManifestOf,
   contractFilesServed,
@@ -356,4 +356,4 @@ async function main(args) {
   return refused > 0 ? 1 : 0;
 }
 
-if (ranDirectly(import.meta)) process.exit(await main(process.argv.slice(2)));
+if (import.meta.main) process.exit(await main(process.argv.slice(2)));

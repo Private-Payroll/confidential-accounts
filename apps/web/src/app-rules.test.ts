@@ -2,8 +2,8 @@ import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFile
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { beforeAll, describe, expect, it } from 'vitest';
-import { SEED_ASSETS } from '../../../src/core/assets.js';
+
+import { SEED_ASSETS } from 'vaults-core/core/assets.js';
 import {
   amountsMadeOutsideTheAdapters,
   amountsOutsideTheComponent,
@@ -11,8 +11,6 @@ import {
   codesUnder,
   colourValues,
   declaredBy,
-  namedOutside,
-  stylesReachingIntoComponents,
   englishSentences,
   filesUnder,
   gapsThatDiffer,
@@ -21,44 +19,27 @@ import {
   isShippingCode,
   keysAskedFor,
   missingPhrases,
+  namedOutside,
   paletteClasses,
   pathsIntoTheKit,
   physicalClasses,
   SCREEN_FORMATTERS,
   secondCn,
+  type Source,
+  stylesReachingIntoComponents,
   THE_WAY_THROUGH,
   undeclaredImports,
   waysIntoSharedCode,
   wordingCensus,
-  wordingInCode,
-  type Source
+  wordingInCode
 } from 'vaults-ui/rules/source-rules.test-support';
+import { beforeAll, describe, expect, it } from 'vitest';
+
 import { WORKERS } from '../vite.config.js';
 import { LOCALES, wordsOf } from './english.test-support.js';
 
-/*
- * THE APPLICATION HELD TO THE KIT'S RULES, AND ITS LANGUAGE FILES TO EACH
- * OTHER. Each rule's function is shown finding what it is for in the kit's
- * `rules/source-rules.test.ts`; here it runs over the application as it is.
- *
- * WHAT IS READ: every file of the application's own source, and every module
- * the page reaches, found by walking the page the way the bundler does
- * (`scripts/browser-graph.ts`). The wording, amount, colour and left-or-right
- * rules refuse by default, and read the application's own files, its page and
- * stylesheet, and the kit's files the page reaches. The shared browser code the
- * page reaches is not written for this application alone: it is held to no
- * call of a number formatter (`formatTokenAmount`, `NumberFormat`,
- * `toLocaleString`, `toFixed`, ...), its other conversions are not read, and it
- * is held to no English sentence where the page reaches it other than through
- * an adapter.
- *
- * THE ADAPTERS, `apps/web/src/adapters/`, are the only files that reach the
- * shared browser code, the product's own code, the service or the wallet.
- * They are the application's own files, so every rule above reads them too,
- * and a test below walks what they reach from a page of their own, so what
- * they reach is read whether or not a screen imports them yet. Each adapter's
- * own test shows it hands a screen no words.
- */
+/* The application held to the kit's rules, over its own source and every module its page reaches (`scripts/browser-graph.ts`).
+ * Only `apps/web/src/adapters/` reaches shared code, the service or the wallet; shared code is held to the number rules. */
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const read = (p: string): Source => ({ path: p, text: readFileSync(ROOT + p, 'utf8') });
 const OWN = filesUnder(ROOT, 'apps/web/src', isShippingCode).map(read);
@@ -69,16 +50,14 @@ const CODES = new Set(SEED_ASSETS.map((a) => a.symbol));
 const languageFiles = () =>
   [
     ...new Set(
-      (readdirSync(LOCALES, { recursive: true }) as string[]).filter((p) => p.endsWith('.json')).map((p) => basename(p))
+      readdirSync(LOCALES, { recursive: true, encoding: 'utf8' })
+        .filter((p) => p.endsWith('.json'))
+        .map((p) => basename(p))
     )
   ].sort();
 const messagesOf = (name: string) => wordsOf(name.replace(/\.json$/, ''));
 
-/*
- * The walk is loaded by its address rather than imported by name, so that it
- * is typechecked where it lives, under the scripts' settings, and not a second
- * time under this application's stricter ones. What is used of it is typed here.
- */
+/* The walk is loaded by its address, so it is typechecked under the scripts' settings and not this application's. */
 interface BuildGraph {
   entries: string[];
   files: string[];
@@ -86,38 +65,42 @@ interface BuildGraph {
   dynamicNode: unknown[];
   unresolved: { file: string; specifier: string }[];
 }
+interface Build {
+  name: string;
+  alias: readonly unknown[];
+  pages?: string[];
+}
 interface Walker {
-  BROWSER_BUILDS: { name: string }[];
-  walkBuild: (build: unknown, root: string) => Promise<BuildGraph>;
-  importsOf: (file: string, source: string) => Promise<{ specifier: string }[]>;
+  BROWSER_BUILDS: Build[];
+  walkBuild: (build: Build, root: string) => Promise<BuildGraph>;
+  importsOf: (file: string, source: string) => Promise<{ specifier: string; worker?: boolean }[]>;
 }
 const ADAPTERS = 'apps/web/src/adapters';
-/**
- * PACKAGES OF THE MIDNIGHT SDK THE ADAPTERS MAY REACH, because they are plain
- * JavaScript and load no WebAssembly, each with why it is reached. The test
- * below holds each to that.
- */
+/** SDK packages the adapters may reach, being plain JavaScript with no WebAssembly, each with why; a test holds each. */
 const PLAIN_SDK: Readonly<Record<string, string>> = {
   '@midnightntwrk/wallet-sdk-hd':
     "the shared keyring reaches the account's key derivation through midnight-identity, as the legacy page does; it is @scure/bip32 and @scure/bip39, with no WebAssembly"
 };
 const WALKER = new URL('../../../scripts/browser-graph.ts', import.meta.url).href;
+const isWalker = (loaded: unknown): loaded is Walker =>
+  typeof loaded === 'object' &&
+  loaded !== null &&
+  ['BROWSER_BUILDS', 'walkBuild', 'importsOf'].every((name) => name in loaded);
+async function walker(): Promise<Walker> {
+  const loaded: unknown = await import(WALKER);
+  if (!isWalker(loaded)) throw new Error('scripts/browser-graph.ts does not export the walk');
+  return loaded;
+}
+/** The names a `package.json` lists under one of its keys. */
+const namesUnder = (text: string, key: string): string[] => {
+  const parsed: unknown = JSON.parse(text);
+  const listed: unknown = typeof parsed === 'object' && parsed !== null ? Reflect.get(parsed, key) : undefined;
+  return typeof listed === 'object' && listed !== null ? Object.keys(listed) : [];
+};
 
-/**
- * THE WORKERS THE APPLICATION STARTS, by their entry's path from the
- * repository root: the build's own list (`vite.config.ts`). The walk starts
- * from each as it does from the page. What a worker reaches runs in the
- * worker, never on the page, so the rules about what the page may load or
- * show read the page's side alone.
- */
+/** The workers the application starts, from the build's own list: the walk starts from each as it does from the page. */
 const WORKER_ENTRIES = Object.keys(WORKERS).map((p) => relative(ROOT, join(ROOT, 'apps/web', p)));
-/**
- * THE PAGE'S SIDE ALONE: the walk with each worker's entry, as the file that
- * starts it names it, stood in for by a module the walk reads anyway and that
- * imports nothing (`adapters/reads.ts`), so the walk stops where the worker
- * begins. Each worker is named by the file that starts it and the address it
- * starts it by.
- */
+/** The page's side alone: each worker's entry, as its starter names it, is stood in for by a module importing nothing. */
 const STARTED_BY: Readonly<Record<string, { file: string; as: string }>> = {
   'packages/web-shared/src/vault-worker-entry.ts': {
     file: 'packages/web-shared/src/vault-worker-client.ts',
@@ -129,10 +112,14 @@ const STARTED_BY: Readonly<Record<string, { file: string; as: string }>> = {
   }
 };
 const STAND_IN = 'apps/web/src/adapters/reads.ts';
-const pageSideOf = <B extends { alias: unknown[] }>(build: B): B => ({
+const pageSideOf = (build: Build): Build => ({
   ...build,
-  alias: [...build.alias, ...Object.values(STARTED_BY).map((w) => ({ find: w.as, replacement: STAND_IN }))]
+  alias: [...build.alias, ...Object.values(STARTED_BY).map((w) => ({ find: w.as, replacement: join(ROOT, STAND_IN) }))]
 });
+
+/** Every package the page reaches but the kit, which is held to rules of its own. */
+const isShared = (p: string): boolean =>
+  p.startsWith('packages/') && !p.startsWith('packages/ui/') && isShippingCode(p);
 
 let graph: BuildGraph;
 let pageGraph: BuildGraph;
@@ -140,13 +127,13 @@ let reached: Source[];
 /** The shared browser code the page itself reaches, the workers' code left out. */
 let sharedOnThePage: Source[];
 beforeAll(async () => {
-  const { BROWSER_BUILDS, walkBuild } = (await import(WALKER)) as Walker;
+  const { BROWSER_BUILDS, walkBuild } = await walker();
   const web = BROWSER_BUILDS.find((b) => b.name === 'web');
   if (web === undefined) throw new Error('scripts/browser-graph.ts lists no build named web');
   graph = await walkBuild(web, ROOT);
-  pageGraph = await walkBuild(pageSideOf(web as unknown as { alias: unknown[] }) as unknown as typeof web, ROOT);
+  pageGraph = await walkBuild(pageSideOf(web), ROOT);
   reached = graph.files.filter(isShippingCode).map(read);
-  sharedOnThePage = pageGraph.files.filter((p) => p.startsWith('packages/web-shared/') && isShippingCode(p)).map(read);
+  sharedOnThePage = pageGraph.files.filter(isShared).map(read);
 });
 /**
  * What the adapters reach, walked from a page of their own that loads every
@@ -160,11 +147,9 @@ function adaptersWalk(pageSide = false): Promise<BuildGraph> {
     adapterGraphs.set(
       key,
       (async () => {
-        const { BROWSER_BUILDS, walkBuild } = (await import(WALKER)) as Walker;
+        const { BROWSER_BUILDS, walkBuild } = await walker();
         const found = BROWSER_BUILDS.find((b) => b.name === 'web')!;
-        const web = pageSide
-          ? (pageSideOf(found as unknown as { alias: unknown[] }) as unknown as typeof found)
-          : found;
+        const web = pageSide ? pageSideOf(found) : found;
         const adapters = OWN.map((f) => f.path).filter((p) => p.startsWith(`${ADAPTERS}/`));
         const dir = mkdtempSync(join(tmpdir(), 'adapters-'));
         try {
@@ -183,13 +168,8 @@ function adaptersWalk(pageSide = false): Promise<BuildGraph> {
   return adapterGraphs.get(key)!;
 }
 
-/**
- * SHARED MODULES THE PAGE REACHES THAT WRITE A FIGURE INTO A SENTENCE THAT
- * ONLY THE PAGES IN src/web SHOW, each with the one formatter it calls and why
- * none of it reaches a screen here. The adapter that reaches it hands a screen
- * a code for every answer, never a sentence, and its own test shows that.
- */
-const SENTENCES_FOR_THE_LEGACY_PAGE: Readonly<Record<string, { writes: string; times: number; why: string }>> = {
+/** Shared modules whose sentences carry a figure no screen shows: each adapter hands a screen a code instead. */
+const SENTENCES_NO_SCREEN_SHOWS: Readonly<Record<string, { writes: string; times: number; why: string }>> = {
   'packages/web-shared/src/vault-step-reads.ts': {
     writes: 'toLocaleString',
     times: 1,
@@ -214,19 +194,12 @@ describe('the application is read', () => {
       expect(readFileSync(ROOT + w.file, 'utf8'), entry).toContain(`new Worker(new URL('${w.as}', import.meta.url)`);
       expect(pageGraph.files, entry).not.toContain(entry);
     }
-    /*
-     * RED WHEN: a file on the page's side names a worker's entry other than to
-     * start it, which the stand-in would hide: every import of that address,
-     * static or waiting, is refused, and only the start of the worker is let
-     * through.
-     */
-    const { importsOf } = (await import(WALKER)) as Walker;
+    /* RED WHEN: a file on the page's side names a worker's entry other than to start it, which the stand-in would hide:
+     * every import of that address, static or waiting, is refused, and only the start of the worker is let through. */
+    const { importsOf } = await walker();
     const named: string[] = [];
     for (const f of pageGraph.files) {
-      for (const e of (await importsOf(ROOT + f, readFileSync(ROOT + f, 'utf8'))) as {
-        specifier: string;
-        worker?: boolean;
-      }[]) {
+      for (const e of await importsOf(ROOT + f, readFileSync(ROOT + f, 'utf8'))) {
         if (Object.values(STARTED_BY).some((w) => w.as === e.specifier) && e.worker !== true)
           named.push(`${f} ${e.specifier}`);
       }
@@ -258,10 +231,7 @@ describe('every rule, over the application', () => {
   it('declares every package it imports', async () => {
     const pkg = readFileSync(ROOT + 'apps/web/package.json', 'utf8');
     expect(await undeclaredImports(OWN, declaredBy(pkg))).toEqual([]);
-    const withDev = new Set([
-      ...declaredBy(pkg),
-      ...Object.keys((JSON.parse(pkg) as { devDependencies?: object }).devDependencies ?? {})
-    ]);
+    const withDev = new Set([...declaredBy(pkg), ...namesUnder(pkg, 'devDependencies')]);
     expect((await undeclaredImports([CONFIG], withDev)).filter((b) => !b.what.startsWith('node:'))).toEqual([]);
   });
 
@@ -284,15 +254,10 @@ describe('every rule, over the application', () => {
     );
   });
 
-  /*
-   * RED WHEN: an adapter reaches a Node built-in, a module the walk cannot
-   * follow, or a package of the Midnight SDK, whose WebAssembly must not load
-   * in the page; or the walk stops reaching the shared reader and so passes for
-   * reading nothing. The adapters are walked from a page of their own, because
-   * no page the application serves reaches them until a screen imports one.
-   */
+  /* RED WHEN: an adapter reaches a Node built-in, a module the walk cannot follow or an SDK package with WebAssembly, or the
+   * walk stops reaching the shared reader. They are walked from a page of their own, as no served page reaches them yet. */
   it('has adapters that reach nothing a page cannot load', async () => {
-    const { importsOf } = (await import(WALKER)) as Walker;
+    const { importsOf } = await walker();
     const adapters = OWN.map((f) => f.path).filter((p) => p.startsWith(`${ADAPTERS}/`));
     /* Walked whole, the adapters start the workers the build names and no others. */
     expect((await adaptersWalk()).entries).toEqual([...adapters, ...WORKER_ENTRIES]);
@@ -303,7 +268,7 @@ describe('every rule, over the application', () => {
       expect.arrayContaining([
         'packages/web-shared/src/device-vault-holdings.ts',
         'packages/web-shared/src/wallet-sign-in.ts',
-        'src/core/assets.ts'
+        'packages/core/src/core/assets.ts'
       ])
     );
     const packages = new Set<string>();
@@ -313,13 +278,10 @@ describe('every rule, over the application', () => {
     expect([...packages].filter((p) => /^@midnight(ntwrk|-ntwrk)\//.test(p) && !(p in PLAIN_SDK))).toEqual([]);
   });
 
-  /*
-   * RED WHEN: a package let through as plain JavaScript ships WebAssembly,
-   * depends on another package of the SDK, or is let through without a reason;
-   * or one is listed that the adapters no longer reach.
-   */
+  /* RED WHEN: a package let through as plain JavaScript ships WebAssembly, depends on another SDK package or gives no reason;
+   * or one is listed that the adapters no longer reach. */
   it('lets through only packages of the SDK that load no WebAssembly, each with why', async () => {
-    const { importsOf } = (await import(WALKER)) as Walker;
+    const { importsOf } = await walker();
     const g = await adaptersWalk(true);
     const packages = new Set<string>();
     for (const f of g.files)
@@ -340,11 +302,10 @@ describe('every rule, over the application', () => {
         scripts.filter((p) => /\bWebAssembly\./.test(readFileSync(join(dir, p), 'utf8'))),
         name
       ).toEqual([]);
-      const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
-        dependencies?: Record<string, string>;
-      };
       expect(
-        Object.keys(pkg.dependencies ?? {}).filter((d) => /^@midnight(ntwrk|-ntwrk)\//.test(d)),
+        namesUnder(readFileSync(join(dir, 'package.json'), 'utf8'), 'dependencies').filter((d) =>
+          /^@midnight(ntwrk|-ntwrk)\//.test(d)
+        ),
         name
       ).toEqual([]);
     }
@@ -368,12 +329,8 @@ describe('every rule, over the application', () => {
     expect(inlineStyles([...OWN, ...STYLE])).toEqual([]);
   });
 
-  /*
-   * RED WHEN: the application names a part of a kit component, or writes a
-   * class that reaches inside an element it did not write, in its code, its
-   * stylesheet or its page: the Public pill is such a part, and a class that
-   * reached it could hide it.
-   */
+  /* RED WHEN: the application, its stylesheet or its page names a part of a kit component, or writes a class reaching inside
+   * an element it did not write: the Public pill is such a part, and a class that reached it could hide it. */
   it('styles only the elements it writes', () => {
     expect(stylesReachingIntoComponents([...OWN, ...STYLE])).toEqual([]);
     expect(namedOutside(OWN, 'AmountFigure', [])).toEqual([]);
@@ -393,38 +350,24 @@ describe('every rule, over the application', () => {
     expect(wordingInCode([...ownAndKit(), ...STYLE], CODES)).toEqual([]);
   });
 
-  /*
-   * RED WHEN: a module of the shared browser code the page reaches other than
-   * through an adapter carries an English sentence a screen could show.
-   *
-   * Shared code reached through an adapter is not read for sentences: the
-   * pages in src/web show its words, so it keeps them, and each adapter's
-   * own test shows that none of them is handed to a screen. What is read is
-   * the shared code the page reaches that the adapters do not, which the
-   * rule above, that only the adapters reach shared code, keeps empty; so a
-   * shared module reached any other way is read, and its sentences refused.
-   */
+  /* RED WHEN: shared code the page reaches other than through an adapter carries an English sentence a screen could show.
+   * Code reached through an adapter keeps its words: each adapter's test hands none to a screen. */
   it('reaches no English sentence in the shared browser code outside the adapters', async () => {
     const throughAdapters = new Set((await adaptersWalk()).files);
-    const shared = reached.filter((f) => f.path.startsWith('packages/web-shared/'));
+    const shared = reached.filter((f) => isShared(f.path));
     /* The page does reach shared code with sentences in it, all of it through the adapters: the rule is not passing for want of reading any. */
     expect(englishSentences(shared).length).toBeGreaterThan(0);
     /* The rule: no shared module the page reaches is reached other than through an adapter, so there is no shared code outside them to hold a sentence. */
     expect(shared.filter((f) => !throughAdapters.has(f.path)).map((f) => f.path)).toEqual([]);
   });
 
-  /*
-   * RED WHEN: the application turns any value into text or a number, or shared
-   * browser code its page reaches puts a figure on a screen, anywhere but the
-   * kit's amount component; or a shared module named below as writing only
-   * sentences only the pages in src/web show writes a figure some other way, or no
-   * longer writes one and is still named.
-   */
+  /* RED WHEN: the application makes text or a number of a value, or shared code on the page shows a figure, outside the amount
+   * component; or a module named below writes a figure another way, or writes none now and is still named. */
   it('shows an amount only through the amount component', () => {
     expect(amountsOutsideTheComponent(ownAndKit(), undefined, ADAPTERS)).toEqual([]);
     const found = amountsOutsideTheComponent(sharedOnThePage).filter((b) => SCREEN_FORMATTERS.has(b.what));
-    expect(found.filter((b) => !(b.path in SENTENCES_FOR_THE_LEGACY_PAGE))).toEqual([]);
-    for (const [path, what] of Object.entries(SENTENCES_FOR_THE_LEGACY_PAGE)) {
+    expect(found.filter((b) => !(b.path in SENTENCES_NO_SCREEN_SHOWS))).toEqual([]);
+    for (const [path, what] of Object.entries(SENTENCES_NO_SCREEN_SHOWS)) {
       /* Each let through is a time, written by the date's own formatter on a line that makes the date, and there are exactly as many as named: a number formatted there is refused. */
       const lines = readFileSync(ROOT + path, 'utf8').split('\n');
       const here = found.filter((b) => b.path === path);

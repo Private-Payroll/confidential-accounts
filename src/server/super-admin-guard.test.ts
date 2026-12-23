@@ -5,13 +5,17 @@
 
 import * as L from '@midnightntwrk/ledger-v9';
 import express from 'express';
+import type { AuthorityRead } from 'vaults-core/midnight/ledger.js';
+import {
+  SUPER_ADMIN_HEADER,
+  superAdminHeaderFor,
+  superAdminRequestBytes
+} from 'vaults-core/midnight/super-admin-request.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import type { AuthorityRead } from '../midnight/ledger.js';
-import { SUPER_ADMIN_HEADER, superAdminHeaderFor, superAdminRequestBytes } from '../midnight/super-admin-request.js';
-import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
 import { aDatabaseForThisFile } from '../testing/fresh-store.js';
-import { portOf } from '../testing/port-of.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { companyCheck } from './readers-route.js';

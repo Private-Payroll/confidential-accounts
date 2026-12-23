@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountAddress } from 'midnight-identity/profile/company-label';
-import type { Account, Signer } from '../../../src/core/types.js';
-import type { RosterWitnesses } from '../../../src/core/roster-record.js';
+import type { Account, Signer } from 'vaults-core/core/types.js';
+import type { RosterWitnesses } from 'vaults-core/core/roster-record.js';
 import { seatingRefusedHolding, seatingRefusedRead } from './roster-seating-refused.js';
 
 /*

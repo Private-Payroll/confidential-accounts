@@ -12,13 +12,13 @@ vi.mock('@midnightntwrk/onchain-runtime-v4', () => {
 describe("the modules that must load without the ledger's WebAssembly", () => {
   it("loads the service's client without loading the ledger, however far its imports reach", async () => {
     /* RED WHEN: the client, or any module it imports, loads the ledger, so the service cannot start without its WebAssembly. */
-    const loaded = await import('./ledger.js');
+    const loaded = await import('vaults-core/midnight/ledger.js');
     expect(typeof loaded.MidnightLedger).toBe('function');
   });
 
   it("loads the seat directory's judge, the service's directory route and the one rule for the seat bar without loading the ledger", async () => {
     /* RED WHEN: the judge, the route, or the rule a demotion or retirement is held to loads the ledger, so the service cannot judge one without its WebAssembly. */
-    const judge = await import('./directory-filing-applied.js');
+    const judge = await import('vaults-core/midnight/directory-filing-applied.js');
     const route = await import('../server/seat-directory-route.js');
     const rule = await import('midnight-identity/profile/records-key');
     expect(typeof judge.applyFiling).toBe('function');
@@ -28,7 +28,7 @@ describe("the modules that must load without the ledger's WebAssembly", () => {
 
   it('loads the account-deploy reading without loading the ledger, however far its imports reach', async () => {
     /* RED WHEN: the account-deploy reading, or any module it imports, loads the ledger, so the wallet cannot read a deploy without its WebAssembly. */
-    const loaded = await import('./account-deploy.js');
+    const loaded = await import('vaults-core/midnight/account-deploy.js');
     expect(typeof loaded.readAccountDeploy).toBe('function');
   });
 });

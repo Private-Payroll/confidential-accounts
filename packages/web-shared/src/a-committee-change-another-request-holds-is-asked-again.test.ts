@@ -1,8 +1,8 @@
 // A committee change's signatures or send that another request holds are asked again, never handed on as a failure.
+import { ANOTHER_REQUEST_HOLDS_IT } from 'vaults-core/core/another-request-holds-it.js';
+import { WRITE_OVERDUE_AFTER_MS } from 'vaults-core/core/chain-write-bound.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ANOTHER_REQUEST_HOLDS_IT } from '../../../src/core/another-request-holds-it.js';
-import { WRITE_OVERDUE_AFTER_MS } from '../../../src/core/chain-write-bound.js';
 import { type ServiceCall, superAdminAsks } from './records-source.js';
 
 const A = 'aa'.repeat(32);

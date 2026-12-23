@@ -12,12 +12,12 @@ import { identityFromWords } from 'midnight-identity/keys/derivation';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { companyLabelOf } from 'midnight-identity/profile/company-label';
 import type { ThisBuildsAccountKeys } from 'midnight-identity/profile/creation-sign';
+import * as account from 'vaults-contracts/account';
+import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import { witnesses } from 'vaults-contracts/witnesses';
+import { FIRST_STEP_CIRCUITS, LATER_STEP_CIRCUITS } from 'vaults-core/midnight/deferral.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import * as account from '../../../../contracts/managed/contract/index.js';
-import { witnesses } from '../../../../contracts/src/witnesses.js';
-import { provingKeysHere } from '../../../../contracts/test/keys-on-disk.js';
-import { FIRST_STEP_CIRCUITS, LATER_STEP_CIRCUITS } from '../../../../src/midnight/deferral.js';
 import { liveConstruction, startingStateRefusal } from './account-as-constructed.js';
 
 const NET = 'undeployed';

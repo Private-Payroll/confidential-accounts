@@ -1,4 +1,5 @@
-import { networkRecord } from '../../../../src/core/networks.js';
+import { networkRecord } from 'vaults-core/core/networks.js';
+
 import { NETWORK } from '../config.js';
 
 /**

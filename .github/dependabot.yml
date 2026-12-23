@@ -21,13 +21,19 @@ updates:
       prefix: chore
       prefix-development: chore
       include: scope
+    ignore:
+      # A newer minor makes the web build exceed its per-file size limit; drop this once it fits.
+      - dependency-name: vite
+        update-types:
+          - version-update:semver-minor
+          - version-update:semver-major
 
-  # The key library ships its own manifest and its own lockfile.
+  # The published linter keeps its own install and its own lockfile.
   - package-ecosystem: npm
-    directory: /packages/identity
+    directory: /lint
     schedule:
       interval: weekly
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 5
     groups:
       minor-and-patch:
         update-types:

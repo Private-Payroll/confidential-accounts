@@ -1,17 +1,14 @@
 import type { ActIntent } from 'midnight-identity/profile/request';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { openedWithAnyKey } from '../../../../src/core/company-key.js';
-import { openFromInbox } from '../../../../src/core/sealed-records.js';
-import type { PendingSignerPayload } from '../../../../src/core/types.js';
-import {
-  SeatMayNotInvite,
-  refuseASeatThatMayNotInvite
-} from '../../../../packages/web-shared/src/invitation-on-device.js';
-import { nothingWasSentBy } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { InvitationNotBound } from '../../../../packages/web-shared/src/company-change-on-device.js';
-import { seatSignerOnDevice } from '../../../../packages/web-shared/src/signer-by-link.js';
-import { FiledNotEntered } from '../../../../packages/web-shared/src/record-entered-here.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { openedWithAnyKey } from 'vaults-core/core/company-key.js';
+import { openFromInbox } from 'vaults-core/core/sealed-records.js';
+import type { PendingSignerPayload } from 'vaults-core/core/types.js';
+import { SeatMayNotInvite, refuseASeatThatMayNotInvite } from 'vaults-web-shared/invitation-on-device.js';
+import { nothingWasSentBy } from 'vaults-web-shared/governed-call-on-device.js';
+import { InvitationNotBound } from 'vaults-web-shared/company-change-on-device.js';
+import { seatSignerOnDevice } from 'vaults-web-shared/signer-by-link.js';
+import { FiledNotEntered } from 'vaults-web-shared/record-entered-here.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import {
   companyReachFor,
   governanceDoorsFor,

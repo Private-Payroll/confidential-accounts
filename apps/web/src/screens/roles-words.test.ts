@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { whatAChangeCosts } from '../../../../src/core/change-costs.js';
+import { whatAChangeCosts } from 'vaults-core/core/change-costs.js';
 import { ENGLISH } from '../english.test-support.js';
 
 /*

@@ -2,7 +2,8 @@
  * **WHAT THE COMPANY'S VAULT ROUTES ANSWER, AS A DEVICE TAKES IT**: a refusal keeps the service's mark of whether
  * anything was sent; a service that gives no answer is passed on as it is.
  */
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+
 import { CompanyChangedMeanwhile } from './company-view-probe.js';
 import { saysNothingWasSent, serviceNotReached } from './hand-over.js';
 

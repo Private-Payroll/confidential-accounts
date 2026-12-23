@@ -24,9 +24,9 @@
  * one a vault's name is sealed under): the file shows only that it is one, and
  * opens only with this company's key.
  */
-import { canonical, parseCanonical, seal, unseal, type Hex, type Sealed } from '../../../src/core/crypto.js';
-import { keyForThePurpose, type Purpose } from '../../../src/core/sealed-records.js';
-import { sealingWith, type KeysHeld } from '../../../src/core/company-key.js';
+import { canonical, parseCanonical, seal, unseal, type Hex, type Sealed } from 'vaults-core/core/crypto.js';
+import { keyForThePurpose, type Purpose } from 'vaults-core/core/sealed-records.js';
+import { sealingWith, type KeysHeld } from 'vaults-core/core/company-key.js';
 import { keysByPurpose, openedWithAnyEpoch } from './keys-by-purpose.js';
 import {
   openInFlight,

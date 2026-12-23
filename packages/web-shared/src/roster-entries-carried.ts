@@ -1,6 +1,6 @@
 /** Which entries of a roster a version filed from this device carries on, and what a refused version's entries bind. */
-import { type RosterEntryRefusal, rosterEntryRefusal, type RosterWitnesses } from '../../../src/core/roster-record.js';
-import type { Signer } from '../../../src/core/types.js';
+import { type RosterEntryRefusal, rosterEntryRefusal, type RosterWitnesses } from 'vaults-core/core/roster-record.js';
+import type { Signer } from 'vaults-core/core/types.js';
 
 /** The refusals no later read can lift: an entry refused for one of them is dropped from every version filed from here. */
 const REFUSED_FOR_GOOD: ReadonlySet<RosterEntryRefusal> = new Set<RosterEntryRefusal>([

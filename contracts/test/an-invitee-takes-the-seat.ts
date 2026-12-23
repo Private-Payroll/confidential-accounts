@@ -3,8 +3,9 @@
  * the call is built, so a seat the account refuses is refused here, and what comes back is the unproven call.
  */
 import * as L from '@midnightntwrk/ledger-v9';
+import type { ZKConfigProvider } from '@midnightntwrk/midnight-js-types';
+import { cellsOf, SEALING_KEY_BYTES } from 'vaults-core/midnight/on-chain-seal.js';
 
-import { cellsOf, SEALING_KEY_BYTES } from '../../src/midnight/on-chain-seal.js';
 import type { AccountPrivateState, InvitedAddress } from '../src/witnesses.js';
 import { AN_INVITEES_SEALING_KEY, invitedAddressFor } from './simulator.js';
 import { callsTheProductBuilds } from './the-calls-the-product-builds.js';
@@ -13,7 +14,7 @@ export interface InviteeSeat {
   /** The account's compiled contract, with its witnesses. */
   readonly accountCompiled: unknown;
   /** Where the account's proving material is read from. */
-  readonly accountZk: unknown;
+  readonly accountZk: ZKConfigProvider<string>;
   /** The company's account address, hex. */
   readonly company: string;
   /** The account's state on the chain now, serialized. */

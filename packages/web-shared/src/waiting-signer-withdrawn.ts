@@ -4,13 +4,13 @@
  * proposals could is read from the chain by the person's own wallet, and from the
  * company's proposals only once its anchored records show none was left out.
  */
-import { openedWithAnyKey } from '../../../src/core/company-key.js';
-import { openFromInbox } from '../../../src/core/sealed-records.js';
-import { signWithdrawal } from '../../../src/core/invitation.js';
-import type { PendingSignerPayload, SealedAccount, SealedProposal } from '../../../src/core/types.js';
-import { raiseMayStillLandAt, seatStillProposedFor } from '../../../src/core/proposal-filing.js';
-import { seatProposalsFor } from '../../../src/core/add-signer-filing.js';
-import type { KeysHeld } from '../../../src/core/company-key.js';
+import { openedWithAnyKey } from 'vaults-core/core/company-key.js';
+import { openFromInbox } from 'vaults-core/core/sealed-records.js';
+import { signWithdrawal } from 'vaults-core/core/invitation.js';
+import type { PendingSignerPayload, SealedAccount, SealedProposal } from 'vaults-core/core/types.js';
+import { raiseMayStillLandAt, seatStillProposedFor } from 'vaults-core/core/proposal-filing.js';
+import { seatProposalsFor } from 'vaults-core/core/add-signer-filing.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
 import { kindAsked, listedHere } from './vault-page-doors.js';
 import type { CompanyRecordsHere } from './run-rebuilt-here.js';
 import { raisesStillHolding, sittingSigningKeysIn } from './filed-raise-still-holds.js';

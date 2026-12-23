@@ -3,12 +3,12 @@ import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation
 import { ACT_ENDED_SCHEMA, type ActEnded, type ActingChannel } from 'midnight-identity/profile/channel';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { ActRequest, ServedHandedIn } from 'midnight-identity/profile/request';
+import { fromHex, randomBytes, toHex, wrapKey } from 'vaults-core/core/crypto.js';
+import { inboxPublicKey } from 'vaults-core/core/sealed-records.js';
+import { type Keyring, type SavedCreation, sealKeyring } from 'vaults-web-shared/keyring-blob.js';
+import { aCreation } from 'vaults-web-shared/saved-entries.test-support.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Keyring, type SavedCreation, sealKeyring } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { aCreation } from '../../../../packages/web-shared/src/saved-entries.test-support.js';
-import { fromHex, randomBytes, toHex, wrapKey } from '../../../../src/core/crypto.js';
-import { inboxPublicKey } from '../../../../src/core/sealed-records.js';
 import type { KeyringMark, KeyringMarks } from '../keyring/held-keyring.js';
 import { keyringSealKeyFor } from '../keyring/seal-key.js';
 import { anActingChannel, nothingElse } from './a-company-reach.test-support.js';

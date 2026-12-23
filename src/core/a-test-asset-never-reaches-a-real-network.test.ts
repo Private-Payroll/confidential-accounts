@@ -3,14 +3,6 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { NETWORK as THE_NETWORK_THIS_BUILD_IS_ON, NETWORKS } from 'midnight-identity/network';
-import { afterEach, describe, expect, it } from 'vitest';
-
-import {
-  afterABuildForANetwork,
-  assetsBuiltFor,
-  TEST_NETWORK,
-  TEST_NETWORK_COLOUR
-} from '../testing/a-test-network.js';
 import {
   type Asset,
   assets as productAssets,
@@ -25,9 +17,17 @@ import {
   StaticAssetRegistry,
   testAssetsFor,
   testTokenOn
-} from './assets.js';
-import { HEX64 } from './crypto.js';
-import { NETWORK_IDS, networkRecord } from './networks.js';
+} from 'vaults-core/core/assets.js';
+import { HEX64 } from 'vaults-core/core/crypto.js';
+import { NETWORK_IDS, networkRecord } from 'vaults-core/core/networks.js';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import {
+  afterABuildForANetwork,
+  assetsBuiltFor,
+  TEST_NETWORK,
+  TEST_NETWORK_COLOUR
+} from '../testing/a-test-network.js';
 
 afterEach(afterABuildForANetwork);
 
@@ -36,7 +36,7 @@ const REAL_NETWORKS: readonly string[] = NETWORK_IDS.filter((id) => networkRecor
 
 /** The registry's own source, and the same source with every comment blanked. */
 const registrySource = readFileSync(
-  fileURLToPath(new URL('./assets.js', import.meta.url)).replace(/\.js$/, '.ts'),
+  fileURLToPath(new URL('../../packages/core/src/core/assets.js', import.meta.url)).replace(/\.js$/, '.ts'),
   'utf8'
 );
 

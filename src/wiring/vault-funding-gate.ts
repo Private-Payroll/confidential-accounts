@@ -1,5 +1,5 @@
 /** The one answer, for every door, to whether money may go into a vault. */
-import { bare } from '../midnight/account-deploy.js';
+import { bare } from 'vaults-core/midnight/account-deploy.js';
 
 /**
  * What a door must have read before it answers whether money goes into a vault: the chain as it is now, but for the

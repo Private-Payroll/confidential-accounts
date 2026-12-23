@@ -1,8 +1,8 @@
 /** What a device builds a call on, read from the chain: public state only, nothing that opens a note. */
 import type express from 'express';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { messageOf, nameOf } from 'vaults-core/core/what-was-thrown.js';
 
-import type { Hex } from '../core/crypto.js';
-import { messageOf, nameOf } from '../core/what-was-thrown.js';
 import { type CompanyVaultReads, fold, HEX64 } from './company-vault-reads-and-sends.js';
 
 /** The routes that answer what the chain holds for a call to be built on. */

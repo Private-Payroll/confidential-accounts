@@ -1,7 +1,8 @@
 /** The record of the account one call is handed: the fields it answers, and a named refusal for every other it reads. */
-import type { AccountPrivateState } from '../../../contracts/src/witnesses.js';
-import { FOUNDING_KEY_EPOCH } from '../../../src/core/founding-state.js';
-import { SIGNER_ONLY_FIELDS } from '../../../src/midnight/what-a-device-may-persist.js';
+import type { AccountPrivateState } from 'vaults-contracts/witnesses';
+import { FOUNDING_KEY_EPOCH } from 'vaults-core/core/founding-state.js';
+import { SIGNER_ONLY_FIELDS } from 'vaults-core/midnight/what-a-device-may-persist.js';
+
 import type { ACCOUNT_FIELDS } from './governed-call-refusals.js';
 
 /** A field of the account's record that one call is either handed or refuses. */

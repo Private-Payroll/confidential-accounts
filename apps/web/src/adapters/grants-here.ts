@@ -6,14 +6,14 @@ import {
 } from 'vaults-web-shared/proposal-in-the-wallet.js';
 import { grantsHere, grantsReadWith } from 'vaults-web-shared/purpose-wraps.js';
 import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
-import { canonical } from '../../../../src/core/crypto.js';
-import { isReaderRole, READER_ROLES, type ReaderRole } from '../../../../src/core/roles.js';
+import { canonical } from 'vaults-core/core/crypto.js';
+import { isReaderRole, READER_ROLES, type ReaderRole } from 'vaults-core/core/roles.js';
 import {
   grantsChangeCounted,
   grantsMessage,
   narrowsOnly,
   type GrantEntry
-} from '../../../../src/midnight/grants-record.js';
+} from 'vaults-core/midnight/grants-record.js';
 import { readThroughAViewOf, type PageView } from './filing-judge.js';
 import { namedBefore } from './named-before.js';
 import { refusalOf, SEAT_REFUSALS, type ActRefusal } from './refusals.js';

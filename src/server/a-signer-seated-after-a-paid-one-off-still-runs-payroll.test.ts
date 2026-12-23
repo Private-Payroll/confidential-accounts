@@ -1,16 +1,43 @@
+import type { OneOff } from 'vaults-core/midnight/one-off-record.js';
 import type { LegRaiseDoors } from 'vaults-web-shared/leg-raise-doors.js';
+import {
+  anEmptyRun,
+  factsReadingOnly,
+  nothingPaidOf
+} from 'vaults-web-shared/testing/a-round-as-a-one-off-test-reads-it.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { CompanyReads } from '../db/company-at.js';
-import type { OneOff } from '../midnight/one-off-record.js';
-import { anEmptyRun, factsReadingOnly, nothingPaidOf } from '../testing/a-round-as-a-one-off-test-reads-it.js';
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
 vi.mock('midnight-identity/network', async (original) =>
   (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
 );
 import { identityFromSecret } from 'midnight-identity';
 import { type JoinCode, signJoinCode } from 'midnight-identity/profile/join-code';
+import { type AssetId, assetIdHex } from 'vaults-core/core/assets.js';
+import { canonical, type Hex, newWrappingKeypair, randomBytes, seal, toHex } from 'vaults-core/core/crypto.js';
+import { newProposalId } from 'vaults-core/core/proposal-filing.js';
+import { purposeKey } from 'vaults-core/core/sealed-records.js';
+import {
+  newOneOffSeed,
+  ONE_OFF_KIND,
+  ONE_OFF_PURPOSE,
+  ONE_OFF_SEALED_BYTES
+} from 'vaults-core/midnight/one-off-record.js';
+import {
+  buildRetryRun,
+  buildRun,
+  paidMovementOfLeaf,
+  paidOnceOfNonce,
+  rootOfPayments
+} from 'vaults-core/midnight/payout-tree.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { aVaultHolding, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 import { HttpCompanyRecordStore } from 'vaults-web-shared/http-sealed-pool-store.js';
 import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
 import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
@@ -26,30 +53,12 @@ import { chargeTheRunHere } from 'vaults-web-shared/run-charged-here.js';
 import { drawRunHere } from 'vaults-web-shared/run-drawn-here.js';
 import { checkedAgainstTheRecordsAndTheWallet, type CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
+import { anchoredOver } from 'vaults-web-shared/testing/record-tree-double.js';
+import { listsOver, storeReachOver, viewOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { checkedHeadsInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import { directoryHere, judgeIn } from 'vaults-web-shared/vault-page-doors.js';
 
-import { type AssetId, assetIdHex } from '../core/assets.js';
-import { canonical, type Hex, newWrappingKeypair, randomBytes, seal, toHex } from '../core/crypto.js';
-import { newProposalId } from '../core/proposal-filing.js';
-import { purposeKey } from '../core/sealed-records.js';
-import { theNetwork } from '../midnight/network.js';
-import { newOneOffSeed, ONE_OFF_KIND, ONE_OFF_PURPOSE, ONE_OFF_SEALED_BYTES } from '../midnight/one-off-record.js';
-import {
-  buildRetryRun,
-  buildRun,
-  paidMovementOfLeaf,
-  paidOnceOfNonce,
-  rootOfPayments
-} from '../midnight/payout-tree.js';
-import { companyRecordEntry } from '../midnight/record-manifest.js';
-import type { RecordsAsked } from '../midnight/records-held.js';
-import { type SealedCompanyRecord, signCompanyFiling } from '../midnight/sealed-record-wire.js';
-import { aVaultHolding, TEST_TOKEN } from '../testing/assets.js';
-import { payeeFor } from '../testing/payees.js';
-import { anchoredOver } from '../testing/record-tree-double.js';
-import { vaultDetails } from '../testing/vault-details.js';
-import { listsOver, storeReachOver, viewOver, writesOver } from '../testing/writes-over-a-send.js';
+import { theNetwork } from '../network-setting.js';
 import {
   ACME,
   acmeDirectory,
@@ -85,7 +94,7 @@ import {
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 import { chargingOn, type ClearRunAsked } from './a-run-charged-on-a-signers-device.test-support.js';
 
-const { pureCircuits } = await import('../../contracts/managed/contract/index.js');
+const { pureCircuits } = await import('vaults-contracts/account');
 
 /**
  * A one-off paid while the directory the raising device read did not yet hold Cy's seat is still the company's on Cy's own device.

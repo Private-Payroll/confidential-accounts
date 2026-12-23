@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compiles the contracts named, or every one in CONTRACT_TABLE (scripts/contract-sources.mjs), in table order.
+# Compiles the contracts named, or every one in CONTRACT_TABLE (contracts/contract-sources.mjs), in table order.
 # Usage: compile-contracts.sh [--full] [<contract> ...]; without --full no proving keys are built.
 set -euo pipefail
 
@@ -9,14 +9,14 @@ cd "$ROOT"
 FULL=""
 if [ "${1:-}" = "--full" ]; then FULL=1; shift; fi
 
-TABLE="$(node scripts/contract-sources.mjs --table)"
+TABLE="$(node contracts/contract-sources.mjs --table)"
 WANTED=("$@")
 if [ ${#WANTED[@]} -eq 0 ]; then
   while IFS=$'\t' read -r name _; do WANTED+=("$name"); done <<< "$TABLE"
 fi
 for name in "${WANTED[@]}"; do
   if ! grep -q "^$name"$'\t' <<< "$TABLE"; then
-    echo "no contract called \"$name\" in the table (scripts/contract-sources.mjs); nothing was compiled." >&2
+    echo "no contract called \"$name\" in the table (contracts/contract-sources.mjs); nothing was compiled." >&2
     exit 2
   fi
 done
@@ -26,14 +26,9 @@ if [ -z "$COMPACTC" ]; then
   cat >&2 <<'MSG'
 compactc not found.
 
-The contract tests run the compiled circuits, so the compiler is required to
-run the full suite. Install it with:
+The contracts are compiled before the suite runs, so the compiler is needed. Install the pinned release with:
 
-    export $(node .github/checks/fetch-compiler.mjs)
-
-Or, to run only the core tests and skip the contracts:
-
-    npx vitest run src
+    npm run fetch:compiler
 
 MSG
   exit 1
@@ -88,37 +83,30 @@ link_modules () { # <table row>
   done
 }
 
-# A quick compile keeps proving keys still built from this code (per .keys-version) and sets the rest aside.
+# A quick compile keeps a whole build with keys from this code; any other keys are set aside, never deleted.
 compile_quick () { # <source> <compiled folder>
-  local SRC="$1" REL="$2" OUT="$ROOT/$2" KEPT=""
+  local SRC="$1" REL="$2" OUT="$ROOT/$2"
+  # A build with keys from this code is left whole: a module compiled without keys pins none of them.
+  if node scripts/contract-version.mjs --keyed "$REL"; then
+    node scripts/contract-version.mjs --record "$REL"; touch "$OUT/contract/index.js"
+    echo "$SRC is already built from this code with its proving keys, which are kept"
+    return 0
+  fi
   echo "compiling $SRC without proving keys ($ACTUAL)"
-  if [ -d "$OUT/keys" ] && [ -f "$OUT/.keys-version" ]; then
-    KEPT="$ROOT/contracts/.keys-kept-$(basename "$OUT")"
-    # A run cut off after this point leaves its kept keys behind; set them aside so the move below cannot nest them.
-    for left in "$KEPT" "$KEPT.version"; do
-      if [ -e "$left" ] || [ -L "$left" ]; then set_aside "$left" "$(basename "$left")"; fi
-    done
-    mv "$OUT/keys" "$KEPT"; cp "$OUT/.keys-version" "$KEPT.version"
+  if [ -d "$OUT/keys" ]; then
+    set_aside "$OUT/keys" "keys-$(basename "$OUT")"
+    echo "  the old proving keys no longer belong to this build and are set aside; run the key build"
   fi
-  # A failed compile, map step or record puts the kept keys back before it stops.
-  { "$COMPACTC" --skip-zk "$ROOT/$SRC" "$OUT" && node scripts/contract-source-map.mjs "$REL" \
-      && node scripts/contract-version.mjs --record "$REL"; } \
-    || { RC=$?; if [ -n "$KEPT" ]; then mv "$KEPT" "$OUT/keys"; fi; return $RC; }
-  if [ -n "$KEPT" ]; then
-    cp "$KEPT.version" "$OUT/.keys-version"
-    if node scripts/contract-version.mjs --current "$REL" .keys-version; then
-      mv "$KEPT" "$OUT/keys"; echo "  the proving keys still match the code and are kept"
-    else
-      set_aside "$KEPT" "keys-$(basename "$OUT")"
-      echo "  the code or the compiler changed: the old proving keys are set aside; run the key build"
-    fi
-    set_aside "$KEPT.version" "$(basename "$KEPT").version"
-  fi
+  "$COMPACTC" --skip-zk "$ROOT/$SRC" "$OUT" || return $?
+  node scripts/contract-source-map.mjs "$REL"
+  node scripts/contract-version.mjs --record "$REL"
 }
 
 compile_full () { # <source> <compiled folder>
   local SRC="$1" REL="$2" OUT="$ROOT/$2"
   echo "compiling $SRC with proving keys ($ACTUAL)"
+  # The keys' record goes first, so a build cut off part way is never read as a whole one.
+  if [ -f "$OUT/.keys-version" ]; then set_aside "$OUT/.keys-version" "keys-version-$(basename "$OUT")"; fi
   "$COMPACTC" "$ROOT/$SRC" "$OUT" || return $?
   node scripts/contract-source-map.mjs "$REL"
   node scripts/contract-version.mjs --record "$REL"; cp "$OUT/.version" "$OUT/.keys-version"

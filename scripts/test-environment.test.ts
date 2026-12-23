@@ -1,10 +1,11 @@
+import { endpointsOf, NETWORK_IDS, networkRecord, websocketNodeOf } from 'vaults-core/core/networks.js';
+import { isNetworkName } from 'vaults-core/midnight/network.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { NETWORK_IDS, endpointsOf, networkRecord, websocketNodeOf } from '../src/core/networks.js';
-import type { NetworkName } from '../src/midnight/network.js';
+
 import { healthCheckFailure, looksTransient, startEnvironment, testEnvironmentFor } from './test-environment.js';
 
 const TOKEN = 'aProjectToken42';
-const reachable = NETWORK_IDS.filter((id) => networkRecord(id).endpoints !== null);
+const reachable = NETWORK_IDS.filter(isNetworkName).filter((id) => networkRecord(id).endpoints !== null);
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -15,8 +16,8 @@ describe('the environment every door and the run path reach a network through', 
     for (const id of reachable) {
       const token = networkRecord(id).endpoints!.projectToken;
       if (token !== null) vi.stubEnv(token.setting, TOKEN);
-      const e = endpointsOf(id);
-      const config = testEnvironmentFor(id as NetworkName, console).env.getEnvironmentConfiguration();
+      const e = endpointsOf(id, () => TOKEN);
+      const config = testEnvironmentFor(id, console).env.getEnvironmentConfiguration();
       /* RED WHEN a door or the run path reaches a network at hosts the record does not name - a testkit
        * class's own hosts, with no project token - while the readers beside it use the record. */
       expect(
@@ -43,7 +44,7 @@ describe('the environment every door and the run path reach a network through', 
   it('a network that asks for no project token is reached exactly as its record writes it', () => {
     for (const id of reachable.filter((n) => networkRecord(n).endpoints!.projectToken === null)) {
       const recorded = networkRecord(id).endpoints!;
-      const config = testEnvironmentFor(id as NetworkName, console).env.getEnvironmentConfiguration();
+      const config = testEnvironmentFor(id, console).env.getEnvironmentConfiguration();
       /* RED WHEN stagenet, or any network reached without a token, moves as a side effect of reaching
        * every network through its record. */
       expect([config.node, config.nodeWS, config.indexer, config.indexerWS], id).toEqual([
@@ -58,26 +59,32 @@ describe('the environment every door and the run path reach a network through', 
   it("PRINTS EACH ENDPOINT WITHOUT ITS QUERY, SO NO PROJECT TOKEN REACHES A DOOR'S OUTPUT", () => {
     for (const id of reachable.filter((n) => networkRecord(n).endpoints!.projectToken !== null)) {
       vi.stubEnv(networkRecord(id).endpoints!.projectToken!.setting, TOKEN);
-      const { how } = testEnvironmentFor(id as NetworkName, console);
+      const { how } = testEnvironmentFor(id, console);
       /* RED WHEN the line a door prints names an endpoint with the token joined to it. */
       expect(how, id).not.toContain(TOKEN);
-      expect(how, id).toContain(new URL(endpointsOf(id).indexer).host);
+      expect(how, id).toContain(new URL(endpointsOf(id, () => TOKEN).indexer).host);
     }
   });
 });
 
 describe('the health check a run starts with', () => {
   it('asks again when a gateway is busy, and not when it refuses', () => {
-    /* RED WHEN a 503 from a provider ends a run on its first answer, or a 403 is asked again. */
-    for (const busy of [
-      'Request failed with status code 503',
-      'Request failed with status code 502',
-      'Request failed with status code 504',
-      'timeout of 1000ms exceeded'
+    const answered = (status: number) => Object.assign(new Error('worded any way at all'), { response: { status } });
+    const dropped = (code: string) => Object.assign(new Error('worded any way at all'), { code });
+    /* RED WHEN: a busy gateway or a dropped request ends a run on its first answer, or the answer is read off its words. */
+    for (const busy of [502, 503, 504]) expect(looksTransient(answered(busy)), String(busy)).toBe(true);
+    for (const code of ['ECONNABORTED', 'ECONNRESET', 'ETIMEDOUT'])
+      expect(looksTransient(dropped(code)), code).toBe(true);
+    /* RED WHEN: a refusal is asked again. */
+    for (const no of [
+      answered(403),
+      answered(404),
+      dropped('ENOTFOUND'),
+      new Error('status code 503'),
+      'timeout',
+      null
     ])
-      expect(looksTransient(busy), busy).toBe(true);
-    for (const no of ['Request failed with status code 403', 'Request failed with status code 404'])
-      expect(looksTransient(no), no).toBe(false);
+      expect(looksTransient(no)).toBe(false);
   });
 
   it('names the endpoint that failed, without its query, so no project token is printed', () => {
@@ -97,7 +104,8 @@ describe('the health check a run starts with', () => {
         calls += 1;
         if (calls < 3)
           throw Object.assign(new Error('Request failed with status code 503'), {
-            config: { url: 'https://x.example/health' }
+            config: { url: 'https://x.example/health' },
+            response: { status: 503 }
           });
         return 'started';
       }

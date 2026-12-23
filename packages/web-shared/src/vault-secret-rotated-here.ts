@@ -1,16 +1,17 @@
 /** Changes a vault's secret after a removal, or for a seat with no copy on the chain, doing only what the chain says is
  * owed; raising needs `may: 'raise'`, a person's press, and `'finish'` only sets an approved run and writes its copies. */
-import { type Hex, HEX64, signingPublicKeyOf } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
+import { type Hex, HEX64, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
   newNonceSecret,
   type OpenedNonceSecrets,
   openNonceSecrets,
   refileNonceSecret,
   rotateNonceSecret
-} from '../../../src/midnight/company-nonce-secret.js';
-import { mayFile } from '../../../src/midnight/seat-directory.js';
-import type { SealedPool } from '../../../src/midnight/vault-pool.js';
+} from 'vaults-core/midnight/company-nonce-secret.js';
+import { mayFile } from 'vaults-core/midnight/seat-directory.js';
+import type { SealedPool } from 'vaults-core/midnight/vault-pool.js';
+
 import { removalWaitsHere, type RotationDoors } from './company-key-here.js';
 import { newestKeyReached } from './company-key-sealed.js';
 import { nonceSecretOpenerOf, ownCopyAmong } from './own-copy-opened.js';

@@ -6,10 +6,10 @@ import {
   SerializedLedgerParameters,
   SerializedZswapChainState
 } from '@midnightntwrk/midnight-js-types';
+import * as vaultModule from 'vaults-contracts/vault';
 import { describe, expect, it, vi } from 'vitest';
 
-import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
-import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { vaultAsDeployed } from './vault-as-deployed.js';
 import {
   accountAtOneBlockOver,

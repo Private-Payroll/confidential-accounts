@@ -29,20 +29,20 @@
  *   `invitation-taken-on-device.ts`. Re-issuing one for a person whose
  *   inviter left (`reissueInvitationHere`) is here, beside inviting.
  */
-import { sealingWith, type KeysHeld } from '../../../src/core/company-key.js';
+import { sealingWith, type KeysHeld } from 'vaults-core/core/company-key.js';
 import { keysByPurpose } from './keys-by-purpose.js';
-import { canonical, randomBytes, signingPublicKeyOf, toHex, type Hex, type Sealed } from '../../../src/core/crypto.js';
-import { inboxPublicKey as inboxOf } from '../../../src/core/sealed-records.js';
-import { sealPerson } from '../../../src/core/person-record.js';
+import { canonical, randomBytes, signingPublicKeyOf, toHex, type Hex, type Sealed } from 'vaults-core/core/crypto.js';
+import { inboxPublicKey as inboxOf } from 'vaults-core/core/sealed-records.js';
+import { sealPerson } from 'vaults-core/core/person-record.js';
 import {
   openVendor,
   sealVendor,
   vendorTermsRefusal,
   type VendorRecord,
   type VendorTerms
-} from '../../../src/core/vendor-record.js';
-import { assets as defaultAssets, whyTheMoneyCannotReach, type AssetId } from '../../../src/core/assets.js';
-import { invitationSecret, newSeatInvitation, type SeatInvitation } from '../../../src/core/seat-invite-proof.js';
+} from 'vaults-core/core/vendor-record.js';
+import { assets as defaultAssets, whyTheMoneyCannotReach, type AssetId } from 'vaults-core/core/assets.js';
+import { invitationSecret, newSeatInvitation, type SeatInvitation } from 'vaults-core/core/seat-invite-proof.js';
 import {
   acceptanceHashOf,
   acceptanceProofOf,
@@ -74,31 +74,31 @@ import {
   type SeatInvitationAddress,
   type SignedSeatInvitation,
   type VendorOffer
-} from '../../../src/core/invitation.js';
-import type { Role, RosterEmployee, SealedProposal } from '../../../src/core/types.js';
-import { seatInvitationIn } from '../../../src/core/proposal-filing.js';
-import { mayInvite } from '../../../src/midnight/seat-directory.js';
-import { isSignerRole } from '../../../src/core/roles.js';
+} from 'vaults-core/core/invitation.js';
+import type { Role, RosterEmployee, SealedProposal } from 'vaults-core/core/types.js';
+import { seatInvitationIn } from 'vaults-core/core/proposal-filing.js';
+import { mayInvite } from 'vaults-core/midnight/seat-directory.js';
+import { isSignerRole } from 'vaults-core/core/roles.js';
 import {
   NO_VAULT_COUNTED,
   scopeOfRole,
   seatScopeRefusal,
   vaultsOfferedRefusal,
   vaultsRefusal
-} from '../../../src/core/seat-rights.js';
-import type { SeatRights } from '../../../src/core/vault-approvers.js';
+} from 'vaults-core/core/seat-rights.js';
+import type { SeatRights } from 'vaults-core/core/vault-approvers.js';
 import {
   fromCompanyWire,
   toCompanyWire,
   verifiedCompanyFiler,
   type SealedCompanyRecord
-} from '../../../src/midnight/sealed-record-wire.js';
-import { companyRecordEntry, signedWithItsEntry } from '../../../src/midnight/record-manifest.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
 import type { CompanyWrites, RecordWrite } from './records-source.js';
 import { FiledNotEntered, type RecordsEntered } from './record-entered-here.js';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { checkShieldedAddress } from 'midnight-identity/wallet/address-shape';
-import type { NetworkName } from '../../../src/midnight/network.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
 import type { VendorsHere } from './vendors-on-device.js';
 
 /** How this device reaches the service: a path and a JSON body, an answer with its status. */
@@ -549,8 +549,8 @@ async function fileVendorInvitation(
 }
 
 /** The one reading of an address into where a payee is paid, for people and vendors alike. */
-export { payeeAt } from '../../../src/core/payee-keys.js';
-import { payeeAt } from '../../../src/core/payee-keys.js';
+export { payeeAt } from 'vaults-core/core/payee-keys.js';
+import { payeeAt } from 'vaults-core/core/payee-keys.js';
 
 /** Refuses `address` when an active vendor entry this device believes is already paid there: one vendor gets one entry. */
 const refuseAnAddressAVendorHolds = async (address: string, doors: VendorByAddressDoors | undefined): Promise<void> => {

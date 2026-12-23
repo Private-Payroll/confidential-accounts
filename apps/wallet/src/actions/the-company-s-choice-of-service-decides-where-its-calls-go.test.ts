@@ -8,35 +8,31 @@ import type { ActEnded } from 'midnight-identity/profile/channel';
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
 import type { ActIntentName, ActRequest } from 'midnight-identity/profile/request';
 import { of } from 'rxjs';
-import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
-import { describe, expect, it, vi } from 'vitest';
-
-import { handedOver, notThroughOurService } from '../../../../packages/web-shared/src/hand-over.js';
-import { treeKeptInMemory } from '../../../../packages/web-shared/src/tree-kept-here.js';
-import { type Hex, newSigningKeypair, unwrapKey } from '../../../../src/core/crypto.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
-import { recordsKeypairFrom } from '../../../../src/midnight/company-nonce-secret.js';
+import { type Hex, newSigningKeypair, unwrapKey } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
 import {
   COMPANY_WRAP_ID,
   type CompanyService,
   openedWithTheCompanyKey,
   OUR_SERVICE,
   sealCompanyService
-} from '../../../../src/midnight/company-service-record.js';
-import { recordKeyOf } from '../../../../src/midnight/record-manifest.js';
-import {
-  type SealedCompanyRecord,
-  signCompanyFiling,
-  toCompanyWire
-} from '../../../../src/midnight/sealed-record-wire.js';
-import { aOneSeatDirectory } from '../../../../src/testing/a-companys-records-read-here.js';
-import { accountAddressFrom } from '../../../../src/testing/branded-ids.js';
+} from 'vaults-core/midnight/company-service-record.js';
+import { recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
+import { type SealedCompanyRecord, signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import {
   dustSpentOn,
   theFeeFor,
   withItsFeeAdded
-} from '../../../../src/wiring/a-call-with-only-its-fee-added.test-support.js';
-import { callsIn, type Unproven } from '../../../../src/wiring/a-transaction-the-ledger-built.test-support.js';
+} from 'vaults-core/testing/a-call-with-only-its-fee-added.test-support.js';
+import { callsIn, type Unproven } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { handedOver, notThroughOurService } from 'vaults-web-shared/hand-over.js';
+import { aOneSeatDirectory } from 'vaults-web-shared/testing/a-companys-records-read-here.js';
+import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
+import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
+import { describe, expect, it, vi } from 'vitest';
+
 import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
 import type { OwnWalletDoors } from '../chain/sent-straight-to-the-chain.js';
 import {

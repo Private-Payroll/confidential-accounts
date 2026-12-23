@@ -1,13 +1,13 @@
 /** The doubles the tests of a step's view of the company share: its service in memory, its doors, the held read, the judge and the placeholders. */
-import type { Hex } from '../../../src/core/crypto.js';
-import type { SignedProposalFiling } from '../../../src/core/proposal-filing.js';
-import type { ManifestEntry } from '../../../src/midnight/record-manifest.js';
-import type { TreeHeader } from '../../../src/midnight/record-tree-headers.js';
-import type { HeldVersion } from '../../../src/midnight/records-held.js';
-import type { DirectoryFiling } from '../../../src/midnight/seat-directory.js';
-import type { VaultNotes } from '../../../src/midnight/vault-notes.js';
-import { aOneSeatDirectory } from '../../../src/testing/a-companys-records-read-here.js';
-import type { AnchorsOnChain } from './account-anchors-read.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { SignedProposalFiling } from 'vaults-core/core/proposal-filing.js';
+import type { AnchorsOnChain } from 'vaults-core/midnight/account-anchors-read.js';
+import type { ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
+import type { TreeHeader } from 'vaults-core/midnight/record-tree-headers.js';
+import type { HeldVersion } from 'vaults-core/midnight/records-held.js';
+import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
+import type { VaultNotes } from 'vaults-core/midnight/vault-notes.js';
+
 import { type CompanyView, companyViewFor, type HeldReader, viewHeldOver } from './company-view.js';
 import type { ViewDoors } from './company-view-doors.js';
 import { CompanyChangedMeanwhile } from './company-view-probe.js';
@@ -15,6 +15,7 @@ import type { FreshJudge } from './http-sealed-pool-store.js';
 import type { TreeService } from './record-entered-here.js';
 import type { AnchorDoors, ReadHere } from './records-anchored-here.js';
 import { type ServiceCall, serviceSource } from './records-source.js';
+import { aOneSeatDirectory } from './testing/a-companys-records-read-here.js';
 import type { RecordsHeldHere } from './vault-page-doors.js';
 
 /** A judge that believes every filing it is asked about. */

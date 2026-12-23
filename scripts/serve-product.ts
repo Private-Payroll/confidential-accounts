@@ -6,6 +6,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { settingsFrom } from '../src/settings.js';
 import type { PageStart } from './serve-rules.js';
 
 const children: ChildProcess[] = [];
@@ -54,7 +55,7 @@ export function stopEverythingOnExit(): void {
  */
 export async function startTheServer(root: string): Promise<{ said: string; port: number }> {
   await import(pathToFileURL(join(root, 'src', 'server', 'index.ts')).href);
-  const port = Number(process.env.PORT ?? 8787);
+  const { PORT: port } = settingsFrom();
   let said = '';
   for (let i = 0; i < 30 && !said; i++) {
     await new Promise((r) => setTimeout(r, 500));

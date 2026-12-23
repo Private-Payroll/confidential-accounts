@@ -1,8 +1,8 @@
 /** Test builders for a leg or a retry of a run drawn here, written down with its proposal as a signer's device writes them before it sends anything. */
-import { pureCircuits } from '../../contracts/managed/contract/index.js';
-import { type AssetId, sumChangeAmount } from '../core/assets.js';
-import { fromHex, type Hex, randomBytes, toHex } from '../core/crypto.js';
-import { paymentChecked, paymentsOnTheWire } from '../core/device-raise.js';
+import { pureCircuits } from 'vaults-contracts/account';
+import { type AssetId, sumChangeAmount } from 'vaults-core/core/assets.js';
+import { fromHex, type Hex, randomBytes, toHex } from 'vaults-core/core/crypto.js';
+import { paymentChecked, paymentsOnTheWire } from 'vaults-core/core/device-raise.js';
 import {
   batchDigestOf,
   newProposalId,
@@ -10,7 +10,7 @@ import {
   sealPayrollProposal,
   type SignedProposalFiling,
   signProposalFiling
-} from '../core/proposal-filing.js';
+} from 'vaults-core/core/proposal-filing.js';
 import {
   assetOfLeg,
   formOfLeg,
@@ -19,16 +19,17 @@ import {
   legOf,
   openSealedRun,
   sealedRunOf
-} from '../core/run-legs.js';
-import { receiptsOf } from '../core/run-raising.js';
-import type { Employee, PayrollRun, RosterEmployee, RunLeg, ShieldedEntry } from '../core/types.js';
+} from 'vaults-core/core/run-legs.js';
+import { receiptsOf } from 'vaults-core/core/run-raising.js';
+import type { Employee, PayrollRun, RosterEmployee, RunLeg, ShieldedEntry } from 'vaults-core/core/types.js';
+import { buildRetryRun, buildRun, type PaymentFacts } from 'vaults-core/midnight/payout-tree.js';
+import { vouchedFreshOf } from 'vaults-core/midnight/record-tree.js';
+import { NO_LEG } from 'vaults-core/midnight/spending-policy-record.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+
 import type { CompanyWritesAt } from '../db/company-at.js';
 import { versionOf } from '../db/postgres-store.js';
-import { buildRetryRun, buildRun, type PaymentFacts } from '../midnight/payout-tree.js';
-import { vouchedFreshOf } from '../midnight/record-tree.js';
-import { NO_LEG } from '../midnight/spending-policy-record.js';
 import { aLegRaisedHere, type CompanyHere } from './payslips-of-a-run-drawn-here.js';
-import { vaultDetails } from './vault-details.js';
 
 /** A proposal written down for a leg or a retry of it: its name at the service, its identity on the chain, its salt, its change and its signed filing. */
 interface WrittenDownHere {

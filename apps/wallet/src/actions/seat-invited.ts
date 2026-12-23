@@ -13,29 +13,29 @@ import {
 } from 'midnight-identity/profile/company-label';
 import { companyFingerprint } from 'midnight-identity/profile/fingerprint';
 import type { AccountRoleEntry } from 'midnight-identity/profile/records-key';
-
-import { handedOver } from '../../../../packages/web-shared/src/hand-over.js';
-import {
-  type Keyring,
-  type PendingSeat,
-  withNewSeat,
-  withPendingSeat,
-  withSeatSetAside
-} from '../../../../packages/web-shared/src/keyring-blob.js';
-import { signerMaterialOf } from '../../../../packages/web-shared/src/private-state.js';
-import { fromHex, type Hex, HEX64, signingPublicKeyOf, toHex } from '../../../../src/core/crypto.js';
+import { fromHex, type Hex, HEX64, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
 import {
   acceptanceProofOf,
   invitationIdOf,
   offerExpiredRefusal,
   openOffer,
   thresholdTheInvitationSets
-} from '../../../../src/core/invitation.js';
-import { sealToInbox } from '../../../../src/core/sealed-records.js';
-import { proveSeatKeys } from '../../../../src/core/seat-invite-proof.js';
-import { rightsRecordFor } from '../../../../src/core/seat-rights.js';
-import type { PendingSignerPayload } from '../../../../src/core/types.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
+} from 'vaults-core/core/invitation.js';
+import { sealToInbox } from 'vaults-core/core/sealed-records.js';
+import { proveSeatKeys } from 'vaults-core/core/seat-invite-proof.js';
+import { rightsRecordFor } from 'vaults-core/core/seat-rights.js';
+import type { PendingSignerPayload } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { handedOver } from 'vaults-web-shared/hand-over.js';
+import {
+  type Keyring,
+  type PendingSeat,
+  withNewSeat,
+  withPendingSeat,
+  withSeatSetAside
+} from 'vaults-web-shared/keyring-blob.js';
+import { signerMaterialOf } from 'vaults-web-shared/private-state.js';
+
 import { watchFor } from '../keyring/nothing-secret-crosses.js';
 import { sealingKeyOfSeat } from '../keyring/own-copy-opener.js';
 import { seatAt } from '../keyring/seat-at.js';

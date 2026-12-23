@@ -2,11 +2,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { sha256 } from '@noble/hashes/sha2.js';
+import * as account from 'vaults-contracts/account';
+import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import { FIRST_STEP_CIRCUITS, LATER_STEP_CIRCUITS } from 'vaults-core/midnight/deferral.js';
 import { describe, expect, it } from 'vitest';
 
-import * as account from '../../../contracts/managed/contract/index.js';
-import { provingKeysHere } from '../../../contracts/test/keys-on-disk.js';
-import { FIRST_STEP_CIRCUITS, LATER_STEP_CIRCUITS } from '../../../src/midnight/deferral.js';
 import { checkedAccountKeys } from './vault-worker-entry.js';
 
 /* A verifying key is used only if its digest is the one this build's compiled account carries; any other is refused by name. */

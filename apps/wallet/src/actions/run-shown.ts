@@ -1,11 +1,11 @@
 /* A payroll run as the page shows or asks it, read from the ask's fields, and where the run opened here differs from it. */
 import { readVaultAddress } from 'midnight-identity/profile/company-label';
 import type { ActIntent } from 'midnight-identity/profile/request';
+import { type AssetId, type AssetRegistry, formatAmount, type LedgerForm } from 'vaults-core/core/assets.js';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
+import { canonicalPeriod, legEmployees, listOfRun } from 'vaults-core/core/run-legs.js';
+import type { Employee, PayrollRun, RunLeg, RunList } from 'vaults-core/core/types.js';
 
-import { type AssetId, type AssetRegistry, formatAmount, type LedgerForm } from '../../../../src/core/assets.js';
-import { type Hex, HEX64 } from '../../../../src/core/crypto.js';
-import { canonicalPeriod, legEmployees, listOfRun } from '../../../../src/core/run-legs.js';
-import type { Employee, PayrollRun, RunLeg, RunList } from '../../../../src/core/types.js';
 import type { ShownLine, Words } from './definition.js';
 
 export const raiseRunWhy = (key: string, values?: Readonly<Record<string, string | number>>): Words => ({

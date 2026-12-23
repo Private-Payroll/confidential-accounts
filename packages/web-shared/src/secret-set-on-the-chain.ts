@@ -2,8 +2,8 @@
  * When the vault's secret was set, as the chain's own history at the wallet's indexer shows it, read in the vault
  * worker; nothing here is read from the company's records or its service.
  */
-import type { Ledger } from '../../../contracts/managed/contract/index.js';
-import type { ContractHistoryEntry } from '../../../src/midnight/contract-history.js';
+import type { Ledger } from 'vaults-contracts/account';
+import type { ContractHistoryEntry } from 'vaults-core/midnight/contract-history.js';
 
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 

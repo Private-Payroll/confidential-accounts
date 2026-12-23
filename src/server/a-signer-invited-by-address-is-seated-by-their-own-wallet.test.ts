@@ -8,6 +8,28 @@ import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { signDirectoryEntry } from 'midnight-identity/profile/records-key';
 import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
 import { checkShieldedAddress } from 'midnight-identity/wallet/address-shape';
+import { type Hex, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
+import {
+  acceptanceProofOf,
+  type EmployeeOffer,
+  invitationIdOf,
+  invitationLink,
+  invitationProposalSalt,
+  newInvitationToken,
+  type SignerOffer,
+  signSeatInvitation,
+  tokenOfLink,
+  type VendorOffer
+} from 'vaults-core/core/invitation.js';
+import { addressesInvitedIn, GOVERNANCE_LIFE_SECONDS } from 'vaults-core/core/proposal-filing.js';
+import { inboxPublicKey, sealToInbox } from 'vaults-core/core/sealed-records.js';
+import { proveSeatKeys } from 'vaults-core/core/seat-invite-proof.js';
+import { seatBlinding } from 'vaults-core/core/seat-opening.js';
+import { scopeOfRole } from 'vaults-core/core/seat-rights.js';
+import { storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
+import type { PendingSignerPayload } from 'vaults-core/core/types.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
 import { addressSeatedOrInvitedRefusal } from 'vaults-web-shared/address-seated-or-invited.js';
 import { governOnDevice } from 'vaults-web-shared/company-change-on-device.js';
 import { fileTheOwedDirectoryEntry } from 'vaults-web-shared/directory-filed-here.js';
@@ -29,33 +51,11 @@ import {
   signerByAddressDoorsOf
 } from 'vaults-web-shared/seat-invited-on-device.js';
 import { SEAT_READ_STOP } from 'vaults-web-shared/seat-not-read-on-the-chain.js';
+import { viewOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex, signingPublicKeyOf, toHex } from '../core/crypto.js';
-import {
-  acceptanceProofOf,
-  type EmployeeOffer,
-  invitationIdOf,
-  invitationLink,
-  invitationProposalSalt,
-  newInvitationToken,
-  type SignerOffer,
-  signSeatInvitation,
-  tokenOfLink,
-  type VendorOffer
-} from '../core/invitation.js';
-import { addressesInvitedIn, GOVERNANCE_LIFE_SECONDS } from '../core/proposal-filing.js';
-import { inboxPublicKey, sealToInbox } from '../core/sealed-records.js';
-import { proveSeatKeys } from '../core/seat-invite-proof.js';
-import { seatBlinding } from '../core/seat-opening.js';
-import { scopeOfRole } from '../core/seat-rights.js';
-import { storedSignerLeaf } from '../core/signer-leaf.js';
-import type { PendingSignerPayload } from '../core/types.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { theNetwork } from '../midnight/network.js';
+import { theNetwork } from '../network-setting.js';
 import { signerOfferOf } from '../testing/a-signer-offer-as-a-link-opens-it.js';
-import { bodyField, bodyString } from '../testing/answer-body.js';
-import { viewOver, writesOver } from '../testing/writes-over-a-send.js';
 import {
   ACME,
   acmeReads,

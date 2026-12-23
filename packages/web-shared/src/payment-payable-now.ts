@@ -2,7 +2,8 @@
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire
-} from '../../../src/midnight/private-payment-wire.js';
+} from 'vaults-core/midnight/private-payment-wire.js';
+
 import { refusedBeforeSending } from './hand-over.js';
 
 /**

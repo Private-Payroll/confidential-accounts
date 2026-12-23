@@ -1,5 +1,9 @@
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
+import type { CompanyKeys } from 'vaults-core/core/company-key.js';
+import { servedAccountOf } from 'vaults-core/core/company-records-served.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { Account, SealedAccount } from 'vaults-core/core/types.js';
 import { companyJudges, openAccountWith, seatsAdmittedWith } from 'vaults-web-shared/company-judges.js';
 import { type CompanyKeyHere, payKeyCircuitsOf } from 'vaults-web-shared/company-key-here.js';
 import { watchReadsStale } from 'vaults-web-shared/company-reads-stale.js';
@@ -32,10 +36,6 @@ import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
 import type { DirectoryRead } from 'vaults-web-shared/vault-page-doors.js';
 import type { VaultOnChainOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
 
-import type { CompanyKeys } from '../../../../src/core/company-key.js';
-import { servedAccountOf } from '../../../../src/core/company-records-served.js';
-import type { Hex } from '../../../../src/core/crypto.js';
-import type { Account, SealedAccount } from '../../../../src/core/types.js';
 import { FAULT, Fault } from '../faults.js';
 import { ACCOUNT_ORIGIN } from './session.js';
 import { theVaultBuilder } from './vault-builder.js';

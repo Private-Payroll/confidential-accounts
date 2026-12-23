@@ -150,7 +150,7 @@ describe('a deployment resolves from one place or it refuses', () => {
     const d = deployment(root, {
       MIDNIGHT_NETWORK_ID: NETWORK,
       MIDNIGHT_PROVER_URL: 'http://prover.invalid:1'
-    } as NodeJS.ProcessEnv);
+    });
 
     expect(d.zkConfigPath).toBe(join(root, 'contracts', 'managed'));
     expect(d.vaultZkConfigPath).toBe(join(root, 'contracts', 'managed-vault'));

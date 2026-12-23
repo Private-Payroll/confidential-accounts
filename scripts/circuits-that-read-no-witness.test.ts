@@ -1,11 +1,10 @@
 /** The circuits that read no witness, derived from the compiled contract and compared with the set calls are judged by. */
 import { fileURLToPath } from 'node:url';
 
+import { ARTIFACTS, readContract } from 'vaults-contracts/scripts/artifact-scan';
+import { DEPLOYED_CIRCUITS } from 'vaults-core/midnight/deferral.js';
+import { CIRCUITS_THAT_READ_NO_WITNESS } from 'vaults-core/midnight/governed-call.js';
 import { describe, expect, it } from 'vitest';
-
-import { DEPLOYED_CIRCUITS } from '../src/midnight/deferral.js';
-import { CIRCUITS_THAT_READ_NO_WITNESS } from '../src/midnight/governed-call.js';
-import { ARTIFACTS, readContract } from './artifact-scan.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 

@@ -1,12 +1,14 @@
 /** The record anchor's two calls, an anchor and a recovery of it, built and proved on the signer's own device. */
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { HEX64 } from '../../../src/midnight/directory-change-shape.js';
-import type { BatchHolders } from '../../../src/midnight/record-manifest.js';
-import { AnchorNotBuilt, anchorPure, rootOfHex } from './account-anchors-read.js';
+import { bytesOf, toHex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { AnchorNotBuilt, anchorPure, rootOfHex } from 'vaults-core/midnight/account-anchors-read.js';
+import { SPENDS_NO_COIN } from 'vaults-core/midnight/contract-calls.js';
+import { HEX64 } from 'vaults-core/midnight/directory-change-shape.js';
+import type { BatchHolders } from 'vaults-core/midnight/record-manifest.js';
+
 import { signersRecord } from './account-record.js';
 import { COMPANY_ADDRESS_NOT_VALID } from './company-address-refused.js';
-import { SPENDS_NO_COIN } from './contract-call-built.js';
-import { bytesOf, digitsOf, governancePayloadOf, hexOf } from './governance-payload.js';
+import { digitsOf, governancePayloadOf } from './governance-payload.js';
 import { type GovernedCallDeps, wipe } from './governed-call-builder.js';
 import { RecordChangedByTheCall, theWitnessSaid } from './governed-call-refusals.js';
 import type { AccountCallChain } from './governed-call-wire.js';
@@ -117,7 +119,7 @@ export async function buildRecoverAnchorCall(
   } catch (e) {
     throw new AnchorNotBuilt(messageOf(e).replace(/\.$/u, ''), { cause: e, recovery: true });
   }
-  if (hexOf(made) !== hexOf(proposal)) {
+  if (toHex(made) !== toHex(proposal)) {
     throw new AnchorNotBuilt(
       'the recovery this device was asked to carry out is not the proposal the signers approved: the head it ' +
         'resumes from, its last time, the latest recovery, its batch and its salt make another identity. Reload the page and carry it out again ' +

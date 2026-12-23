@@ -16,8 +16,8 @@ import {
   type CompanyLabel
 } from 'midnight-identity/profile/company-label';
 import type { Identity } from 'midnight-identity/keys/derivation';
-import type { PendingSeat, SavedAccountKeys } from '../../../../packages/web-shared/src/keyring-blob.js';
-import type { Hex } from '../../../../src/core/crypto.js';
+import type { PendingSeat, SavedAccountKeys } from 'vaults-web-shared/keyring-blob.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import type { AccountBuilding } from '../chain/account-builder-client.js';
 import { FOUNDING_SEAT } from '../keyring/founding-seat.js';
 import { seatAt } from '../keyring/seat-at.js';
@@ -139,7 +139,7 @@ export async function seatOfThePin(
   seat: SavedAccountKeys & { readonly scope: Hex },
   refuse: (key: HeadRefusal) => never
 ): Promise<void> {
-  const { MidnightCommitments } = await import('../../../../src/midnight/commitments.js');
+  const { MidnightCommitments } = await import('vaults-core/midnight/commitments.js');
   const n = seat.seat ?? FOUNDING_SEAT;
   if (!Number.isSafeInteger(n) || n < 0) refuse('seat-not-yours');
   const made = seatAt(identity, head.label, n, seat.scope, MidnightCommitments);

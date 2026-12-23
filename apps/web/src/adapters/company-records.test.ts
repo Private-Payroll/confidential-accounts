@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
+import { sealVendor, type VendorRecord } from 'vaults-core/core/vendor-record.js';
+import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { publicAmount } from 'vaults-ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { sealVendor, type VendorRecord } from '../../../../src/core/vendor-record.js';
-import { signCompanyFiling, toCompanyWire } from '../../../../src/midnight/sealed-record-wire.js';
 import {
   filedPerson,
   kr,
@@ -422,7 +422,7 @@ describe('each read, on its own', () => {
       name: 'Northwind',
       signers: [
         { id: 'sF', name: 'You', status: 'active', leafCommitment: leaf(1), signingPublicKey: 'b1'.repeat(32) },
-        { id: 's1', name: 'KC-Wallet 2', status: 'active', leafCommitment: leaf(2), signingPublicKey: 'A1'.repeat(32) }
+        { id: 's1', name: 'Work laptop', status: 'active', leafCommitment: leaf(2), signingPublicKey: 'A1'.repeat(32) }
       ]
     };
     kr.seats = [leaf(1), leaf(2)];
@@ -433,7 +433,7 @@ describe('each read, on its own', () => {
       /* RED WHEN: the signer marked as you is chosen by name, by order or by anything but the signing key of the seat this device holds. */
       expect(c.signerStandings.value.map((s) => [s.name, s.you])).toEqual([
         ['You', false],
-        ['KC-Wallet 2', true]
+        ['Work laptop', true]
       ]);
       /* RED WHEN: a seated signer whose entry the company's directory does not hold is not told apart from one whose entry it holds. */
       expect(c.signerStandings.value.map((s) => s.entryFiled)).toEqual([true, false]);
@@ -457,7 +457,7 @@ describe('each read, on its own', () => {
       name: 'Northwind',
       signers: [
         { id: 'sX', name: 'Copy', status: 'pending', leafCommitment: leaf(3), signingPublicKey: 'a1'.repeat(32) },
-        { id: 's1', name: 'KC-Wallet 2', status: 'active', leafCommitment: leaf(2), signingPublicKey: 'a1'.repeat(32) }
+        { id: 's1', name: 'Work laptop', status: 'active', leafCommitment: leaf(2), signingPublicKey: 'a1'.repeat(32) }
       ]
     };
     kr.seats = [leaf(2), leaf(3)];

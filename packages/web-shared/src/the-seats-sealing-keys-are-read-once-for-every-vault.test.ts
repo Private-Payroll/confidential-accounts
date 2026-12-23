@@ -3,10 +3,10 @@
  * for, since they are the account's; a read that fails at one vault is made again at the next.
  */
 import { readAccountAddress } from 'midnight-identity/profile/company-label';
+import { type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { sealingKeyPairOf } from 'vaults-core/midnight/on-chain-seal.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex, toHex } from '../../../src/core/crypto.js';
-import { sealingKeyPairOf } from '../../../src/midnight/on-chain-seal.js';
 import { publishedKeysOnce, type SealingKeysDoors } from './sealing-keys-here.js';
 
 const VAULT_A = 'a0'.repeat(32) as Hex;

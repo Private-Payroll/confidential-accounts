@@ -1,17 +1,17 @@
 /** The scopes a caller hands the store, each made only by the check in this file that admits the caller to it. */
 import type { SignatureCheck } from 'midnight-identity/profile/committee-sign';
+import { changesAt, signaturesAt } from 'vaults-core/core/committee-kept.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { ROSTER_ID } from 'vaults-core/core/roster-record.js';
+import type { Invite, SealedAccount, SealedRun, User } from 'vaults-core/core/types.js';
+import type { AuthorityRead } from 'vaults-core/midnight/ledger.js';
+import { type ManifestEntryBody, recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
+import { DIRECTORY, FOUNDING_RECORDS } from 'vaults-core/midnight/records-held.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { signedBySuperAdmin, type SuperAdminAsks } from 'vaults-core/midnight/super-admin-request.js';
+import { type CommitteeKey, sameCommitteeKey } from 'vaults-core/midnight/vault-committee.js';
 
-import { changesAt, signaturesAt } from '../core/committee-kept.js';
-import type { Hex } from '../core/crypto.js';
-import { ROSTER_ID } from '../core/roster-record.js';
 import type { WhyNotLive } from '../core/sessions.js';
-import type { Invite, SealedAccount, SealedRun, User } from '../core/types.js';
-import type { AuthorityRead } from '../midnight/ledger.js';
-import { type ManifestEntryBody, recordKeyOf } from '../midnight/record-manifest.js';
-import { DIRECTORY, FOUNDING_RECORDS } from '../midnight/records-held.js';
-import type { SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
-import { signedBySuperAdmin, type SuperAdminAsks } from '../midnight/super-admin-request.js';
-import { type CommitteeKey, sameCommitteeKey } from '../midnight/vault-committee.js';
 import type { CompanyStore, CompanyWrite } from './company-store.js';
 import { deployOf, getAccount, type Membership, membershipOf } from './company-store/account-parts.js';
 import { getCommitteeSignatures, listSuperAdminChanges } from './company-store/committee.js';

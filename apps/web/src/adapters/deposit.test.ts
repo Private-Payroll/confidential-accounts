@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { Asset, AssetRegistry } from 'vaults-core/core/assets.js';
 import type * as CheckWhatThisBrowserSent from 'vaults-web-shared/check-what-this-browser-sent.js';
 import type * as InFlightInThisBrowser from 'vaults-web-shared/in-flight-in-this-browser.js';
 import type * as Keyring from 'vaults-web-shared/keyring.js';
@@ -8,7 +9,6 @@ import type * as VaultPublicDeposit from 'vaults-web-shared/vault-public-deposit
 import type * as WalletAsks from 'vaults-web-shared/wallet-asks.js';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Asset, AssetRegistry } from '../../../../src/core/assets.js';
 import type {
   AmountRefusal,
   AmountToPutIn,
@@ -1098,7 +1098,7 @@ describe('a vault the service says it refuses stops the deposit before the walle
   /* RED WHEN: any standing the vaults can be reported in, other than the one the service funds and an unreadable answer, is not refused by the page, so a standing added later slips past it. */
   it('refuses every standing a vault can have except the funded one and unknown', async () => {
     const { m } = await load();
-    const { VAULT: STANDS } = await import('vaults-web-shared/vault-standing.js');
+    const { VAULT: STANDS } = await import('vaults-core/core/vault-standing.js');
     const standings = Object.values(STANDS);
     expect(standings).toHaveLength(8);
     for (const standing of standings) {

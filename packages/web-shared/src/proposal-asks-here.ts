@@ -5,12 +5,12 @@
  * these are what the person is shown and the wallet checks, never what it trusts. Each field is named as the wallet's
  * approval reads it; a count or an amount stays a number until the act carries it (`proposalActInTheWallet`).
  */
-import { parseCanonical, unseal } from '../../../src/core/crypto.js';
-import { ledgerTokenOf } from '../../../src/core/assets.js';
-import { keyOf, type KeysHeld } from '../../../src/core/company-key.js';
-import type { AddSignerByAddress } from '../../../src/core/proposal-filing.js';
-import { assetOfLeg, formOfLeg, isRunLeg, legEmployees, listOfRun } from '../../../src/core/run-legs.js';
-import type { PayrollRun, Proposal, SealedProposal } from '../../../src/core/types.js';
+import { parseCanonical, unseal } from 'vaults-core/core/crypto.js';
+import { ledgerTokenOf } from 'vaults-core/core/assets.js';
+import { keyOf, type KeysHeld } from 'vaults-core/core/company-key.js';
+import type { AddSignerByAddress } from 'vaults-core/core/proposal-filing.js';
+import { assetOfLeg, formOfLeg, isRunLeg, legEmployees, listOfRun } from 'vaults-core/core/run-legs.js';
+import type { PayrollRun, Proposal, SealedProposal } from 'vaults-core/core/types.js';
 import type { ProposalAsked } from './proposal-in-the-wallet.js';
 import { WALLET_KIND } from './proposal-kinds-in-the-wallet.js';
 import type { OneOffOnTheWire } from './vault-worker-client.js';

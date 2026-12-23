@@ -18,27 +18,23 @@
  * aside.
  */
 import type { ActIntent } from 'midnight-identity/profile/request';
-import type { Hex } from '../../../../src/core/crypto.js';
-import { newInvitationToken } from '../../../../src/core/invitation.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { newInvitationToken } from 'vaults-core/core/invitation.js';
 import { NETWORK } from 'midnight-identity/network';
 import { checkShieldedAddress } from 'midnight-identity/wallet/address-shape';
-import type { NetworkName } from '../../../../src/midnight/network.js';
-import { HEX64 } from '../../../../src/midnight/directory-change-shape.js';
-import { isSignerRole } from '../../../../src/core/roles.js';
-import type { SeatRights } from '../../../../src/core/vault-approvers.js';
-import type { DirectorySeat } from '../../../../src/midnight/seat-directory.js';
-import { refusalSaid, removalThresholdRefusal } from '../../../../src/core/vault-approvers.js';
-import {
-  roleChangeKeyOf,
-  withRoleChangeDone,
-  withRoleChangeKept
-} from '../../../../packages/web-shared/src/keyring-blob.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
+import { HEX64 } from 'vaults-core/midnight/directory-change-shape.js';
+import { isSignerRole } from 'vaults-core/core/roles.js';
+import type { SeatRights } from 'vaults-core/core/vault-approvers.js';
+import type { DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
+import { refusalSaid, removalThresholdRefusal } from 'vaults-core/core/vault-approvers.js';
+import { roleChangeKeyOf, withRoleChangeDone, withRoleChangeKept } from 'vaults-web-shared/keyring-blob.js';
 import {
   addressTieOf,
   keptRoleChangeRefusal,
   roleAskedRefusal,
   roleChangeStageOf
-} from '../../../../packages/web-shared/src/role-change-on-device.js';
+} from 'vaults-web-shared/role-change-on-device.js';
 import { companyReachFor, keptReach, type CompanyReach } from './company-reach.js';
 import {
   StepRefused,

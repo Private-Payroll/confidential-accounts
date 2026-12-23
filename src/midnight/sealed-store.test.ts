@@ -13,7 +13,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FileSealedStateStore, MemorySealedStateStore, noSealedStateStore } from './sealed-store.js';
-import type { Sealed } from '../core/crypto.js';
+import type { Sealed } from 'vaults-core/core/crypto.js';
 
 const sealed = (body: string): Sealed => ({ iv: 'aa'.repeat(12), tag: '', body });
 

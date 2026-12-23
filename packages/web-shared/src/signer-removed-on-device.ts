@@ -3,14 +3,14 @@
  * seat's retirement filed and anchored, and the company's key changed after it.
  */
 import type { RecordsKeyStatement } from 'midnight-identity/profile/records-key';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { RetirementTerms } from 'vaults-core/core/proposal-filing.js';
+import { noAdminLeftRefusal, removalThresholdRefusal } from 'vaults-core/core/vault-approvers.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { NO_RETIREMENT, recordedIs, retirementDigestOf } from 'vaults-core/midnight/retirement-digest.js';
+import type { DirectorySeat, SeatChange } from 'vaults-core/midnight/seat-directory.js';
 
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import type { RetirementTerms } from '../../../src/core/proposal-filing.js';
-import { noAdminLeftRefusal, removalThresholdRefusal } from '../../../src/core/vault-approvers.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import { NO_RETIREMENT, recordedIs, retirementDigestOf } from '../../../src/midnight/retirement-digest.js';
-import type { DirectorySeat, SeatChange } from '../../../src/midnight/seat-directory.js';
 import {
   type GovernanceDoors,
   type GovernedOutcome,

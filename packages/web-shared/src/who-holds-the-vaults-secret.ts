@@ -1,7 +1,8 @@
 /** Whether the secret a vault takes deposits under must change: what the chain alone says (a removal since it was set,
  * a seat with a sealing key and no copy of it), and what the device's opened record adds. */
-import { type Hex, HEX64 } from '../../../src/core/crypto.js';
-import { type OpenedNonceSecrets, secretBehindTheChain } from '../../../src/midnight/company-nonce-secret.js';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
+import { type OpenedNonceSecrets, secretBehindTheChain } from 'vaults-core/midnight/company-nonce-secret.js';
+
 import type { VaultBuilderClient } from './vault-worker-client.js';
 
 const lower = (x: string): Hex => String(x).toLowerCase() as Hex;

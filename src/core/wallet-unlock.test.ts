@@ -11,6 +11,20 @@ import { keyringReleaseFor } from 'midnight-identity/profile/keyring-answer';
 import type { Ask, KeyringRequest, UnlockRequest } from 'midnight-identity/profile/request';
 import { parseAsk } from 'midnight-identity/profile/request';
 import { releaseFor, unlockKeyFor } from 'midnight-identity/profile/unlock';
+import { openAccount, sealAccount } from 'vaults-core/core/account.js';
+import { HEX64, seal, toHex, unseal } from 'vaults-core/core/crypto.js';
+import { SimulatedCommitments, SimulatedLedger } from 'vaults-core/core/ledger.js';
+import {
+  KEYRING_AND_COMPANY_PURPOSE,
+  KEYRING_AND_NEW_COMPANY_PURPOSE,
+  KEYRING_AND_OPENED_COMPANY_PURPOSE,
+  KEYRING_PURPOSE,
+  keyringAsk,
+  UNLOCK_PURPOSE,
+  unlockAsk
+} from 'vaults-core/core/wallet-unlock.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { keyringAsTheWalletAnswers, savedKeysSealKey } from 'vaults-wallet/testing/a-wallet-founds-a-company';
 import type { Openable, WalletWindow } from 'vaults-web-shared/wallet-sign-in.js';
 import {
   askWalletForKeys,
@@ -23,23 +37,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { partVersionsOf, PostgresStore } from '../db/postgres-store.js';
 import { companyAccessIn } from '../db/scopes.js';
 import { contractsKept } from '../db/system-views.js';
-import { keyringAsTheWalletAnswers, savedKeysSealKey } from '../testing/a-wallet-founds-a-company.js';
-import { accountAddressFrom, companyLabelFrom } from '../testing/branded-ids.js';
 import { freshDatabase } from '../testing/fresh-store.js';
 import { aPersonSignedIn } from '../testing/scopes-through-their-checks.js';
-import { AccountService, CompanyLabelTaken, NotACompanyLabel, openAccount, sealAccount } from './account.js';
+import { AccountService, CompanyLabelTaken, NotACompanyLabel } from './account-service.js';
 import { companyForSession, NoCompanyAddress, StoredLabelUnreadable } from './company-address.js';
-import { HEX64, seal, toHex, unseal } from './crypto.js';
-import { SimulatedCommitments, SimulatedLedger } from './ledger.js';
-import {
-  KEYRING_AND_COMPANY_PURPOSE,
-  KEYRING_AND_NEW_COMPANY_PURPOSE,
-  KEYRING_AND_OPENED_COMPANY_PURPOSE,
-  KEYRING_PURPOSE,
-  keyringAsk,
-  UNLOCK_PURPOSE,
-  unlockAsk
-} from './wallet-unlock.js';
 
 const US = 'https://payroll.example';
 const ELSEWHERE = 'https://payroll.self-hosted.example';
@@ -488,7 +489,7 @@ describe('§3 — THE KEY IS IN NO LOG, NO URL AND NO STORED FIELD', () => {
       '../../packages/web-shared/src/wallet-unlock.ts',
       '../../packages/web-shared/src/keyring.ts',
       '../../packages/web-shared/src/saved-keys-served.ts',
-      './wallet-unlock.ts',
+      '../../packages/core/src/core/wallet-unlock.ts',
       '../../packages/web-shared/src/company-creation.ts',
       '../../packages/web-shared/src/wallet-asks.ts',
       '../../packages/web-shared/src/service-transport.ts',

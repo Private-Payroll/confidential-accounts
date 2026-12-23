@@ -1,9 +1,8 @@
 /** A proposal is not raised over a vault the chain cannot be read for, and the refusal carries the read's own reason. */
+import { ledgerFormOf } from 'vaults-core/core/assets.js';
+import { refuseWhatTheVaultCannotPay, VaultCannotPayThisProposal } from 'vaults-core/core/vault-holdings.js';
+import { TEST_TOKEN_ROW } from 'vaults-core/testing/assets.js';
 import { describe, expect, it } from 'vitest';
-
-import { TEST_TOKEN_ROW } from '../testing/assets.js';
-import { ledgerFormOf } from './assets.js';
-import { refuseWhatTheVaultCannotPay, VaultCannotPayThisProposal } from './vault-holdings.js';
 
 const shielded = ledgerFormOf(TEST_TOKEN_ROW, 'shielded');
 

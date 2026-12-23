@@ -3,24 +3,24 @@
  * of a run's leaves the account already records as paid.
  */
 import { NETWORK } from 'midnight-identity/network';
+import { type AssetRegistry, assets as theAssets } from 'vaults-core/core/assets.js';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import type { PaymentsAmong } from 'vaults-core/core/ledger.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
+import { openOneOff } from 'vaults-core/midnight/one-off-record.js';
+import { buildOneOffRun, type DetailsOfKind } from 'vaults-core/midnight/payout-tree.js';
+import { detailsOfKind } from 'vaults-core/midnight/vault-details.js';
+import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+import { HttpCompanyRecordStore, readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { readPeopleHere } from 'vaults-web-shared/people-read-here.js';
+import { firstFiledThrough } from 'vaults-web-shared/roster-through-the-view.js';
+import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
+import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
+import { type TreeKept } from 'vaults-web-shared/tree-kept-here.js';
+import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
+import { readVendorsWithKeys } from 'vaults-web-shared/vendors-on-device.js';
 
-import { withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { HttpCompanyRecordStore, readsJoinedIn } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
-import { readPeopleHere } from '../../../../packages/web-shared/src/people-read-here.js';
-import { firstFiledThrough } from '../../../../packages/web-shared/src/roster-through-the-view.js';
-import type { CompanyRecordsHere } from '../../../../packages/web-shared/src/run-rebuilt-here.js';
-import { signedClaimRefusal } from '../../../../packages/web-shared/src/signed-claim-refusal.js';
-import { type TreeKept } from '../../../../packages/web-shared/src/tree-kept-here.js';
-import { treeKeptHere } from '../../../../packages/web-shared/src/tree-kept-in-the-browser.js';
-import { readVendorsWithKeys } from '../../../../packages/web-shared/src/vendors-on-device.js';
-import { type AssetRegistry, assets as theAssets } from '../../../../src/core/assets.js';
-import { fromHex, type Hex, toHex } from '../../../../src/core/crypto.js';
-import type { PaymentsAmong } from '../../../../src/core/ledger.js';
-import type { SealedProposal } from '../../../../src/core/types.js';
-import type { NetworkName } from '../../../../src/midnight/network.js';
-import { openOneOff } from '../../../../src/midnight/one-off-record.js';
-import { buildOneOffRun, type DetailsOfKind } from '../../../../src/midnight/payout-tree.js';
-import { detailsOfKind } from '../../../../src/midnight/vault-details.js';
 import { type CompanyReach, proposalsInTheView, runsInTheView } from './company-reach.js';
 import { policiesInTheWallet } from './policy-doors-in-the-wallet.js';
 
@@ -39,10 +39,7 @@ let pureLoaded: Promise<PureCircuits> | null = null;
 /** The pure circuits, loaded once for every payment action and loaded again only after a failed load. */
 export const pureCircuits = (): Promise<PureCircuits> => {
   pureLoaded ??= (async () => {
-    const [account, vault] = await Promise.all([
-      import('../../../../contracts/managed/contract/index.js'),
-      import('../../../../contracts/managed-vault/contract/index.js')
-    ]);
+    const [account, vault] = await Promise.all([import('vaults-contracts/account'), import('vaults-contracts/vault')]);
     return { account: account.pureCircuits, details: detailsOfKind(vault.pureCircuits) };
   })();
   pureLoaded.catch(() => {

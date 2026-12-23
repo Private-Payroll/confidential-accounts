@@ -14,7 +14,7 @@
 import { PROGRESS_SCHEMA, REQUEST_SCHEMA } from 'midnight-identity/profile/request';
 import { readBalancedAnswer, type LeavesTheWallet } from 'midnight-identity/profile/balance';
 import type { AccountAddress, CompanyLabel, VaultAddress } from 'midnight-identity/profile/company-label';
-import { toHex, randomBytes } from '../../../src/core/crypto.js';
+import { toHex, randomBytes } from 'vaults-core/core/crypto.js';
 import { askWallet, type Openable, type WalletDialog } from './wallet-sign-in.js';
 
 /**

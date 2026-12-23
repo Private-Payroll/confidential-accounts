@@ -4,9 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it } from 'vitest';
-
-import { messageOf } from '../core/what-was-thrown.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
   addVault,
   assertVaultName,
@@ -25,7 +23,9 @@ import {
   vaultRegistryFile,
   vaultRegistryForDisk,
   whenThisNameWasTaken
-} from './vault-record.js';
+} from 'vaults-core/midnight/vault-record.js';
+import { productFiles, productRoots } from 'vaults-core/testing/product-files.js';
+import { describe, expect, it } from 'vitest';
 
 const ADDRESS = '7c'.repeat(32);
 const ACCOUNT = '3d'.repeat(32);
@@ -619,19 +619,13 @@ describe('nothing resolves a vault name to a vault outside this module', () => {
   /* Ten doors once turned a name into a vault and only one checked the disposal flag, two by hand-read JSON: the rule the
    * next door would have to remember is checked here instead. */
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-  const sourceFiles = (): string[] => {
-    const out: string[] = [];
-    const walk = (dir: string): void => {
-      for (const e of readdirSync(dir, { withFileTypes: true })) {
-        if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
-        const full = join(dir, e.name);
-        if (e.isDirectory()) walk(full);
-        else if (e.name.endsWith('.ts') && !e.name.endsWith('.test.ts')) out.push(full);
-      }
-    };
-    for (const d of ['src', 'scripts', join('packages', 'web-shared', 'src')]) walk(join(root, d));
-    return out;
-  };
+  /* The record is a file the service and its scripts keep. The applications, identity and the contracts never hold it: there
+   * `vaults` is the account's own, so a lookup is hunted where the record can be read. */
+  const HOLDS_NO_RECORD = /^(?:apps\/|packages\/(?:identity|ui)\/|contracts\/src$)/u;
+  const sourceFiles = (roots = productRoots(root).filter((at) => !HOLDS_NO_RECORD.test(at))): string[] =>
+    productFiles(root, roots)
+      .filter((f) => /(?<!\.test)\.tsx?$/u.test(f))
+      .map((f) => join(root, f));
 
   /* A count of names (`Object.keys(<x>.vaults)`) hands back no entry and is the one reading allowed: it is removed first,
    * then the word itself is refused, whatever spelling a lookup uses. */
@@ -647,13 +641,13 @@ describe('nothing resolves a vault name to a vault outside this module', () => {
     ],
     'packages/web-shared/src/committee-reads.ts': ['view?.vaults === undefined', '[...view.vaults].map(hexOf)'],
     /* `terms` and `t` are a seat invitation's terms (`SeatInvitationTerms`): `vaults` the addresses its rights name. */
-    'src/core/seat-invitation.ts': [
+    'packages/core/src/core/seat-invitation.ts': [
       '...(terms.vaults === undefined ? {} : { vaults: terms.vaults.map((v) => v.toLowerCase() as Hex) })',
       'const vaults = vaultsRefusal(t.vaults);',
       'seatScopeRefusal(t.role, t.vaults, String(t.invite.scope))'
     ],
     /* `rights` and `record` are a rights record (`RightsRecord`), `invited` a role and the addresses its rights name. */
-    'src/core/seat-rights.ts': [
+    'packages/core/src/core/seat-rights.ts': [
       '...rights.vaults.map((v) => bytesOf(v.toLowerCase()))',
       'onVaults: [...record.vaults]',
       'invited at `invited.role` on `invited.vaults`',
@@ -661,12 +655,12 @@ describe('nothing resolves a vault name to a vault outside this module', () => {
       'seatRightsRecordOf(invited.role, invited.vaults)'
     ],
     /* `invited.terms` is a signed seat invitation's terms (`SeatInvitationTerms`). */
-    'src/midnight/directory-filing-applied.ts': [
+    'packages/core/src/midnight/directory-filing-applied.ts': [
       'seatScopeRefusal(invited.terms.role, invited.terms.vaults, proof.opening.scope)',
       'vaultsOfferedRefusal(inviter.rights ?? NO_VAULT_COUNTED, invited.terms.vaults)'
     ],
     /* `terms` is a seat invitation's terms (`SeatInvitationTerms`). */
-    'src/testing/invitation-approved.ts': ['scopeOfRole(terms.role, terms.vaults)'],
+    'packages/web-shared/src/testing/invitation-approved.ts': ['scopeOfRole(terms.role, terms.vaults)'],
     /* `offered` is the role and the vault addresses a seat was offered. */
     'packages/web-shared/src/accept-seat.ts': ['seatRightsRecordOf(offered.role, offered.vaults)'],
     /* `signer` and `spec` are what a signer is offered (`SignerSpec`), `t` a seat invitation's terms. */
@@ -710,14 +704,14 @@ describe('nothing resolves a vault name to a vault outside this module', () => {
     /* `pages` names the pages a screen is drawn on: `'vaults'` is the name of the page that lists them. */
     'packages/web-shared/src/company-view-inventory.ts': ["pages: ['vaults']"],
     /* `parsed` is the account contract's ledger: `vaults` the set of vault addresses the company adopted. */
-    'src/midnight/account-reads.ts': ['parsed.vaults.member(fromHex(vault))'],
+    'packages/core/src/midnight/account-reads.ts': ['parsed.vaults.member(fromHex(vault))'],
     /* The keyring's schemas for a seat invitation's terms and a seat's rights: `vaults` the addresses they name. */
     'packages/web-shared/src/keyring-entry-readers.ts': [
       'vaults: z.array(z.string()).optional()',
       'vaults: z.array(z.string())'
     ],
     /* `answers` is what a test hands an account ledger: `vaults` the account's own collection, not the vault record's map. */
-    'src/testing/an-account-ledger-answering-only-what-a-test-hands-it.ts': ['...answers.vaults']
+    'packages/web-shared/src/testing/an-account-ledger-answering-only-what-a-test-hands-it.ts': ['...answers.vaults']
   };
   const withoutReadingsThatAreNotTheMap = (file: string, text: string): string =>
     Object.entries(READINGS_THAT_ARE_NOT_THE_MAP)
@@ -725,7 +719,7 @@ describe('nothing resolves a vault name to a vault outside this module', () => {
       .flatMap(([, readings]) => readings)
       .reduce((t, r) => t.split(r).join(''), text);
 
-  const offenders = (rx: RegExp, allowed: readonly string[]): string[] => {
+  const offenders = (rx: RegExp, allowed: readonly string[], files = sourceFiles()): string[] => {
     for (const a of allowed) {
       /*
        * **`'anything'.endsWith('')` IS TRUE**, so one empty entry in this list
@@ -739,7 +733,7 @@ describe('nothing resolves a vault name to a vault outside this module', () => {
         );
       }
     }
-    return sourceFiles()
+    return files
       .filter((f) => !allowed.some((a) => f.endsWith(a)))
       .filter((f) => rx.test(withoutReadingsThatAreNotTheMap(f, withoutTheAllowedReading(readFileSync(f, 'utf8')))))
       .map((f) => f.slice(root.length + 1));
@@ -751,7 +745,7 @@ describe('nothing resolves a vault name to a vault outside this module', () => {
 
   it('finds no hand-rolled lookup of a vault by name', () => {
     expect(
-      offenders(A_LOOKUP, ['src/midnight/vault-record.ts']),
+      offenders(A_LOOKUP, ['packages/core/src/midnight/vault-record.ts']),
       'RED WHEN: a file starts reaching into the map of vaults itself instead of calling ' +
         'theVault, which is how two instruments stayed outside every rule the record enforces, ' +
         'including the refusal of a retired vault'
@@ -761,7 +755,11 @@ describe('nothing resolves a vault name to a vault outside this module', () => {
   it('finds the post-mortem allowance passed only where it is argued for', () => {
     /* The allowance is a parameter, not an environment variable, so no door is talked past its guard; keep its callers few. */
     expect(
-      offenders(THE_ALLOWANCE, ['src/midnight/vault-record.ts', 'scripts/read-the-chain.ts']),
+      offenders(
+        THE_ALLOWANCE,
+        ['packages/core/src/midnight/vault-record.ts', 'scripts/read-the-chain.ts'],
+        sourceFiles(productRoots(root))
+      ),
       'RED WHEN: a door that moves money or writes a pool starts passing the post-mortem ' +
         'allowance, turning the one refusal on the money path into an option'
     ).toEqual([]);
@@ -804,7 +802,7 @@ describe('nothing resolves a vault name to a vault outside this module', () => {
     /* A checker that scans nothing passes everything. RED WHEN: the walk stops finding the source tree. */
     const files = sourceFiles();
     expect(files.length).toBeGreaterThan(100);
-    expect(files.some((f) => f.endsWith('src/midnight/vault-record.ts'))).toBe(true);
+    expect(files.some((f) => f.endsWith('packages/core/src/midnight/vault-record.ts'))).toBe(true);
     expect(offenders(/theVault\b/, []).length).toBeGreaterThanOrEqual(3);
 
     /* A positive control on each pattern the two checks above use. RED WHEN: either stops matching the file it is known to match. */
@@ -812,11 +810,11 @@ describe('nothing resolves a vault name to a vault outside this module', () => {
       offenders(A_LOOKUP, []),
       'RED WHEN: the lookup pattern stops matching, and the check above passes because it ' +
         'finds nothing anywhere rather than because nothing is there'
-    ).toContain('src/midnight/vault-record.ts');
+    ).toContain('packages/core/src/midnight/vault-record.ts');
     expect(
       offenders(THE_ALLOWANCE, []).sort(),
       'RED WHEN: the allowance pattern stops matching, or a third file starts passing it'
-    ).toEqual(['scripts/read-the-chain.ts', 'src/midnight/vault-record.ts']);
+    ).toEqual(['packages/core/src/midnight/vault-record.ts', 'scripts/read-the-chain.ts']);
 
     /* The pattern measured against the spellings it exists for, so narrowing it back to one spelling is seen. */
     const aLookupHoweverItIsSpelled = [

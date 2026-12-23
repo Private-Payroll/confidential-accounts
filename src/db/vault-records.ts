@@ -7,10 +7,9 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import postgres, { type Sql } from 'postgres';
-
-import { HEX64 } from '../core/crypto.js';
-import { ROSTER_ID } from '../core/roster-record.js';
-import { messageOf } from '../core/what-was-thrown.js';
+import { HEX64 } from 'vaults-core/core/crypto.js';
+import { ROSTER_ID } from 'vaults-core/core/roster-record.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
   type CompanyRecordAsked,
   type CompanyRecordKind,
@@ -18,15 +17,16 @@ import {
   type SealedCompanyRecord,
   type VaultRecordsUnder,
   whyThisIsNotACompanyRecord
-} from '../midnight/sealed-record-wire.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
 import {
   type FiledPoolVersion,
   type SealedPool,
   type SealedPoolStore,
   VaultRecordRefused,
   whyThisIsNotASealedPool
-} from '../midnight/vault-pool.js';
-import { namesRecordedFor, parseVaultRegistry } from '../midnight/vault-record.js';
+} from 'vaults-core/midnight/vault-pool.js';
+import { namesRecordedFor, parseVaultRegistry } from 'vaults-core/midnight/vault-record.js';
+
 import { CompanyNotKept, type CompanyScope, CompanyStore, type CompanyWrite } from './company-store.js';
 import { getAccount, partVersionsOf, profileOf, writePart } from './company-store/account-parts.js';
 import { type CompanyOps, opsIn } from './company-store/operations.js';

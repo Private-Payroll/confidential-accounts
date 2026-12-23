@@ -3,17 +3,14 @@
  * Both settings or neither; plain HTTP only to this machine's own loopback, so the secret never crosses a network in the clear.
  */
 import type * as LedgerV9 from '@midnightntwrk/ledger-v9';
+import { fromBase64, toBase64 } from 'vaults-core/core/base64-bytes.js';
+import { NothingWasSent } from 'vaults-core/core/jobs.js';
+import type { TxRef } from 'vaults-core/core/ledger.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
 
-import { NothingWasSent } from '../core/jobs.js';
-import type { TxRef } from '../core/ledger.js';
-import { messageOf } from '../core/what-was-thrown.js';
-import type { FeeSponsor } from '../midnight/ledger.js';
+import { FEE_PAYER_SECRET_SETTING, FEE_PAYER_URL_SETTING, type Settings } from '../settings.js';
 import type { TransactionCodec } from './service.js';
-
-/** Where the fee payer answers. */
-export const FEE_PAYER_URL_SETTING = 'MIDNIGHT_FEE_PAYER_URL';
-/** The secret the fee payer expects. */
-export const FEE_PAYER_SECRET_SETTING = 'MIDNIGHT_FEE_PAYER_SECRET';
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
@@ -48,9 +45,6 @@ export function feePayerAddress(raw: string): URL | string {
     'behind https, or on loopback beside this process.'
   );
 }
-
-const toBase64 = (b: Uint8Array): string => Buffer.from(b).toString('base64');
-const fromBase64 = (s: string): Uint8Array => new Uint8Array(Buffer.from(s, 'base64'));
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -234,12 +228,12 @@ export const finalisedTransactionCodec = (): TransactionCodec => {
  * **BOTH SETTINGS OR NEITHER.** One without the other throws, naming both.
  */
 export function feePayerFrom(
-  env: Readonly<Record<string, string | undefined>>,
+  settings: Pick<Settings, typeof FEE_PAYER_URL_SETTING | typeof FEE_PAYER_SECRET_SETTING>,
   codec: TransactionCodec = finalisedTransactionCodec(),
   fetchImpl?: Fetch
 ): FeeSponsor | null {
-  const raw = env[FEE_PAYER_URL_SETTING]?.trim() ?? '';
-  const secret = env[FEE_PAYER_SECRET_SETTING] ?? '';
+  const raw = settings[FEE_PAYER_URL_SETTING]?.trim() ?? '';
+  const secret = settings[FEE_PAYER_SECRET_SETTING] ?? '';
   if (raw === '' && secret === '') return null;
   if (raw === '' || secret === '') {
     throw new Error(

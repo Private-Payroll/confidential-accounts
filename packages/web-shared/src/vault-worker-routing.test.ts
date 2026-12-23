@@ -1,11 +1,11 @@
-import { describe, expect, it } from 'vitest';
-
-import { accountCircuitsProvedBy } from '../../../src/midnight/deferral.js';
+import { accountCircuitsProvedBy } from 'vaults-core/midnight/deferral.js';
 import {
   ACCOUNT_CIRCUITS_A_VAULT_CALLS,
   ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE,
   VAULT_CIRCUITS
-} from '../../../src/midnight/vault-contract.js';
+} from 'vaults-core/midnight/vault-contract.js';
+import { describe, expect, it } from 'vitest';
+
 import { accountCircuitsBeside, networkCircuitsBeside } from './circuits-served-beside.js';
 import type { ArtefactSource } from './key-material.js';
 

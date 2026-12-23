@@ -2,12 +2,11 @@
  * the company's service. */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
+import type { OwnChainReads, RolesRead } from 'vaults-web-shared/company-view-doors.js';
 
-import type { OwnChainReads, RolesRead } from '../../../../packages/web-shared/src/company-view-doors.js';
 import type { CompanyChain } from '../actions/company-reach.js';
 import { StepRefused } from '../actions/definition.js';
 
-export { accountAtOneBlockOver, accountPresenceAt } from '../../../../packages/web-shared/src/vault-on-chain-here.js';
 export { liveCompanyChain } from './company-chain.js';
 export {
   accountFieldsIn,
@@ -23,8 +22,9 @@ export {
   type VaultOnChain,
   vaultOnChain
 } from './company-label-on-chain.js';
+export { accountAtOneBlockOver, accountPresenceAt } from 'vaults-web-shared/vault-on-chain-here.js';
 /** The anchors the company's account holds on the chain, read through this wallet's builder and indexer. */
-export { anchorsOnChainAt as companyAnchorsOnChain } from '../../../../packages/web-shared/src/records-anchored-here.js';
+export { anchorsOnChainAt as companyAnchorsOnChain } from 'vaults-web-shared/records-anchored-here.js';
 
 /** Thrown when this wallet's own indexer does not answer with the company's account at one block. */
 export class AccountNotReadAtOneBlock extends Error {

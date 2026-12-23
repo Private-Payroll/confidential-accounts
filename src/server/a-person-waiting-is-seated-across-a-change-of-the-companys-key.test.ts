@@ -4,6 +4,12 @@
  */
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor, committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
+import { openAccount } from 'vaults-core/core/account.js';
+import { answerDigestOf, type SealedAnswer } from 'vaults-core/core/answer-opened.js';
+import { type Hex, unwrapKey } from 'vaults-core/core/crypto.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { payKeyCircuitsHere } from 'vaults-core/midnight/pay-key-commitment.js';
+import { aJoinersWallet } from 'vaults-core/testing/a-joiners-wallet.js';
 import { type NewSeatKeys, newSeatKeys } from 'vaults-web-shared/accept-seat.js';
 import { companyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
@@ -13,17 +19,11 @@ import type { PendingSeat } from 'vaults-web-shared/keyring.js';
 import { admitSignerHere } from 'vaults-web-shared/roster-filed-here.js';
 import { rosterHere } from 'vaults-web-shared/roster-here.js';
 import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device.js';
+import { leafOfTheContract } from 'vaults-web-shared/testing/directory-seats.js';
+import { writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { directoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
-import { openAccount } from '../core/account.js';
-import { answerDigestOf, type SealedAnswer } from '../core/answer-opened.js';
-import { type Hex, unwrapKey } from '../core/crypto.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { payKeyCircuitsHere } from '../midnight/pay-key-commitment.js';
-import { aJoinersWallet } from '../testing/a-joiners-wallet.js';
-import { leafOfTheContract } from '../testing/directory-seats.js';
-import { writesOver } from '../testing/writes-over-a-send.js';
 import { ACME, acmeDirectoryDeps, fromAda, ORIGIN, rosterServedAs } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,

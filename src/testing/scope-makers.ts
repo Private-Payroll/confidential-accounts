@@ -1,6 +1,6 @@
 /** Who may make a database scope: the census both scope guards read, the shipped one and the private one. */
 export const THE_CHECKS = 'src/db/scopes.ts';
-const NOT_PRODUCT = /(\.test-support\.tsx?$|^src\/testing\/)/u;
+const NOT_PRODUCT = /(\.test-support\.tsx?$|^(packages\/[^/]+\/)?src\/testing\/)/u;
 const SCOPE = String.raw`(?:Company|CompanyWrite|Person|Invitation|Reader)ScopeOf`;
 const DOOR = String.raw`(?:\.at|\.invitation|readIn|writeIn|asPersonIn|inInvitation|readInvitation|putUserOf|userOf|superAdminScopeOf)\(`;
 const FORGES = [

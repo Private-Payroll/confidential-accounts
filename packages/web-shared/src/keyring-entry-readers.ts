@@ -2,8 +2,6 @@
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { isCompanyLabel, readAccountAddress } from 'midnight-identity/profile/company-label';
 import type { DirectoryEntryStatement, SeatOpening } from 'midnight-identity/profile/records-key';
-import { z } from 'zod';
-
 import type {
   Inviter,
   SeatInvitationAddress,
@@ -11,10 +9,12 @@ import type {
   SignedOffer,
   SignedSeatInvitation,
   SignerOffer
-} from '../../../src/core/invitation.js';
-import { isRole, isSignerRole, type Role, type SignerRole } from '../../../src/core/roles.js';
-import type { RightsRecord } from '../../../src/core/seat-rights.js';
-import type { CommitteeKey } from '../../../src/midnight/seat-directory.js';
+} from 'vaults-core/core/invitation.js';
+import { isRole, isSignerRole, type Role, type SignerRole } from 'vaults-core/core/roles.js';
+import type { RightsRecord } from 'vaults-core/core/seat-rights.js';
+import type { CommitteeKey } from 'vaults-core/midnight/seat-directory.js';
+import { z } from 'zod';
+
 import type { KeptSeatInvitation } from './invitation-on-device.js';
 
 export const companyLabel = z.custom<CompanyLabel>(isCompanyLabel);

@@ -1,13 +1,9 @@
 import { recordsKeyAnswerFor, type RecordsKeyAnswer } from 'midnight-identity/profile/records-key';
 import type { RecordsKeyRequest } from 'midnight-identity/profile/request';
-import {
-  ownEntryFiled,
-  vaultKeysOfferedAndFolded,
-  type HeldForTheSeat
-} from '../../../../packages/web-shared/src/vault-keys-given.js';
-import { withOwedEntry, withoutOwedEntry } from '../../../../packages/web-shared/src/keyring-blob.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { signingPublicKeyOf } from '../../../../src/core/crypto.js';
+import { ownEntryFiled, vaultKeysOfferedAndFolded, type HeldForTheSeat } from 'vaults-web-shared/vault-keys-given.js';
+import { withOwedEntry, withoutOwedEntry } from 'vaults-web-shared/keyring-blob.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import { companyReachFor, enteredFor, keptReach, type CompanyChain, type CompanyReach } from './company-reach.js';
 import { pinHeldFor } from './company-pin.js';
 import {

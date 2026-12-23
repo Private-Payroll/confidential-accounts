@@ -5,17 +5,12 @@
 import express from 'express';
 import { type CompanyLabel, readAccountAddress } from 'midnight-identity/profile/company-label';
 import { seatBarOf } from 'midnight-identity/profile/records-key';
-
-import { storedLabelOf } from '../core/company-address.js';
-import { fromHex, type Hex, toHex } from '../core/crypto.js';
-import { messageOf } from '../core/what-was-thrown.js';
-import type { DirectoryRead } from '../db/invitation-at.js';
-import type { PostgresStore } from '../db/postgres-store.js';
-import type { CompanyScopeOf } from '../db/scopes.js';
-import { retiredSeatKeyOf } from '../midnight/commitments.js';
-import { applyFiling } from '../midnight/directory-filing-applied.js';
-import { believedDirectory } from '../midnight/directory-replayed.js';
-import { readContractAuthority } from '../midnight/ledger.js';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { retiredSeatKeyOf } from 'vaults-core/midnight/commitments.js';
+import { applyFiling } from 'vaults-core/midnight/directory-filing-applied.js';
+import { believedDirectory } from 'vaults-core/midnight/directory-replayed.js';
+import { readContractAuthority } from 'vaults-core/midnight/ledger.js';
 import {
   atTheServer,
   type ChainHolders,
@@ -29,8 +24,13 @@ import {
   type RetiredOnChain,
   type ServerSeatRefusal,
   signerSeatOf
-} from '../midnight/seat-directory.js';
-import { policyBarKey } from '../midnight/spending-policy.js';
+} from 'vaults-core/midnight/seat-directory.js';
+import { policyBarKey } from 'vaults-core/midnight/spending-policy.js';
+
+import { storedLabelOf } from '../core/company-address.js';
+import type { DirectoryRead } from '../db/invitation-at.js';
+import type { PostgresStore } from '../db/postgres-store.js';
+import type { CompanyScopeOf } from '../db/scopes.js';
 import { personSignedInOf } from './authed.js';
 import { companyScopeOf, readHere } from './request-scope.js';
 import type {} from './signed-in-request.js';

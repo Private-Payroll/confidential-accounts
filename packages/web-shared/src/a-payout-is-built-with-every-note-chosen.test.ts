@@ -10,8 +10,8 @@
  */
 import { describe, it, expect } from 'vitest';
 import { answerVaultAsk } from './vault-worker-entry.js';
-import { vaultNoteCommitment } from '../../../src/midnight/note-index.js';
-import { payeeFor } from '../../../src/testing/payees.js';
+import { vaultNoteCommitment } from 'vaults-core/midnight/note-index.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
 
 const VAULT = 'ab'.repeat(32);
 const ACCOUNT = 'c0'.repeat(32);

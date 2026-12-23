@@ -1,26 +1,26 @@
 /** Every record opens with the key its reader holds for its purpose; the purposes a read grant names come from one place. */
-import { describe, expect, it } from 'vitest';
-
-import { type Hex, newSigningKeypair, signingPublicKeyOf, wrapKey } from '../../../src/core/crypto.js';
-import { openPerson, sealPerson } from '../../../src/core/person-record.js';
-import { grantPurposes, READER_ROLES, SIGNER_ROLES } from '../../../src/core/roles.js';
-import { openRoster, sealRoster } from '../../../src/core/roster-record.js';
+import { type Hex, newSigningKeypair, signingPublicKeyOf, wrapKey } from 'vaults-core/core/crypto.js';
+import { openPerson, sealPerson } from 'vaults-core/core/person-record.js';
+import { grantPurposes, READER_ROLES, SIGNER_ROLES } from 'vaults-core/core/roles.js';
+import { openRoster, sealRoster } from 'vaults-core/core/roster-record.js';
 import {
   keyForThePurpose,
   openRecord,
   purposeKey,
   type PurposeKeys,
   PURPOSES
-} from '../../../src/core/sealed-records.js';
-import { openSeatProof, sealSeatProof } from '../../../src/core/seat-opening.js';
-import type { RosterEmployee } from '../../../src/core/types.js';
-import { recordsKeypairFrom } from '../../../src/midnight/company-nonce-secret.js';
-import { grantEntryOf, purposeWrapsFor, readerIdOf } from '../../../src/midnight/grants-record.js';
-import { SEALED_UNDER_PURPOSE } from '../../../src/midnight/sealed-record-wire.js';
-import { type DirectoryEntry, proofsOpenedWith } from '../../../src/midnight/seat-directory.js';
-import { seatOpenedFor } from '../../../src/testing/directory-seats.js';
+} from 'vaults-core/core/sealed-records.js';
+import { openSeatProof, sealSeatProof } from 'vaults-core/core/seat-opening.js';
+import type { RosterEmployee } from 'vaults-core/core/types.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { grantEntryOf, purposeWrapsFor, readerIdOf } from 'vaults-core/midnight/grants-record.js';
+import { SEALED_UNDER_PURPOSE } from 'vaults-core/midnight/sealed-record-wire.js';
+import { type DirectoryEntry, proofsOpenedWith } from 'vaults-core/midnight/seat-directory.js';
+import { describe, expect, it } from 'vitest';
+
 import { keysByPurpose } from './keys-by-purpose.js';
 import { purposeWrapsHeldFrom } from './purpose-wraps.js';
+import { seatOpenedFor } from './testing/directory-seats.js';
 
 const CO = 'acme';
 const KEY = '33'.repeat(32) as Hex;

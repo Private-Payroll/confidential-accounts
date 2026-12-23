@@ -1,9 +1,9 @@
-import type { Account, Proposal, ProposalStatus, SealedAccount, SealedProposal } from '../../../../src/core/types.js';
+import type { Account, Proposal, ProposalStatus, SealedAccount, SealedProposal } from 'vaults-core/core/types.js';
 import { filingJudgeFor, rosterReadsIn, storeReachIn, walletIndexerIn, type PageView } from './filing-judge.js';
 import type { RoundOnChain } from 'vaults-web-shared/governed-call-builder.js';
 import { shownStatus, statusOnChain, type ClosingRead, type ProposalStanding } from './proposal-standing-on-chain.js';
 import type { DirectoryRead } from 'vaults-web-shared/vault-page-doors.js';
-import type { CompanyKeys } from '../../../../src/core/company-key.js';
+import type { CompanyKeys } from 'vaults-core/core/company-key.js';
 import { theVaultBuilder } from './vault-builder.js';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
@@ -204,7 +204,7 @@ export async function proposalsHere(
     import('vaults-web-shared/run-rebuilt-here.js'),
     import('vaults-web-shared/round-opened-here.js'),
     import('vaults-web-shared/vault-page-doors.js'),
-    import('../../../../src/midnight/record-manifest.js')
+    import('vaults-core/midnight/record-manifest.js')
   ]);
   /* Every proposal's record is proven in this one read of the kind, and each proposal's filer is judged against it. */
   const ofTheKind = await directory(kindAsked(SERVICE.proposalKind));

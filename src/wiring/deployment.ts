@@ -6,8 +6,11 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { messageOf } from '../core/what-was-thrown.js';
-import { ENDPOINTS, type NetworkName, theNetwork } from '../midnight/network.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { type NetworkName } from 'vaults-core/midnight/network.js';
+
+import { ENDPOINTS, theNetwork } from '../network-setting.js';
+import { type Settings, settingsFrom } from '../settings.js';
 
 /** The facts, resolved: every field is present or the object does not exist, so nothing reads a missing half elsewhere. */
 export interface Deployment {
@@ -127,8 +130,11 @@ export function resolveDeployment(input: {
 }
 
 /** The reader. I/O, then the rules above. */
-export function deployment(root: string, env: NodeJS.ProcessEnv = process.env): Deployment {
-  const network = theNetwork(env);
+export function deployment(
+  root: string,
+  settings: Pick<Settings, 'MIDNIGHT_NETWORK_ID' | 'MIDNIGHT_PROVER_URL'> = settingsFrom()
+): Deployment {
+  const network = theNetwork(settings);
   const recordPath = deploymentRecordPath(root, network);
 
   let record: DeploymentRecord | null = null;
@@ -152,7 +158,7 @@ export function deployment(root: string, env: NodeJS.ProcessEnv = process.env): 
     record,
     recordPath,
     endpoints: ENDPOINTS[network],
-    proverUrl: env.MIDNIGHT_PROVER_URL,
+    proverUrl: settings.MIDNIGHT_PROVER_URL,
     stateRoot: root,
     zkConfigPath: join(root, 'contracts', 'managed'),
     vaultZkConfigPath: join(root, 'contracts', 'managed-vault')

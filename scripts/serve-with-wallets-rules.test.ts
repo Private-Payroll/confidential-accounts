@@ -6,9 +6,9 @@ import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { PAIR_NETWORK } from 'vaults-core/midnight/network.js';
 import { describe, expect, it } from 'vitest';
 
-import { PAIR_NETWORK } from '../src/midnight/network.js';
 import { servedCircuits } from '../src/server/proving-parameters-needed.js';
 import { refuseIncompleteSetup } from './create-company-rules.js';
 import {
@@ -140,6 +140,8 @@ describe('the launcher hands the pair over before the server exists', () => {
   // RED WHEN the server is not handed the local database's URL, is handed it before `.env` is read, or the database is not stopped with the launcher.
   it('hands the server its own local database, after `.env` is read, and stops that database on every exit', () => {
     const env = launcher.indexOf('loadEnvFile();');
+    /* RED WHEN: a setting is read before `.env` is, so the prover's port written there is not the one asked. */
+    expect(env).toBeLessThan(launcher.indexOf('settingsFrom()'));
     const start = launcher.indexOf('await startTheLocalDatabase(localDatabaseDir(NETWORK)');
     const stop = launcher.indexOf('stopOnExit(() => void local.stop());');
     const set = launcher.indexOf('process.env.DATABASE_URL = local.url;');
@@ -194,7 +196,7 @@ describe('the launcher hands the pair over before the server exists', () => {
    * or builds its pair without passing the ceiling on.
    */
   it('the launcher reads the fee ceiling before any wallet, and hands it to the pair', () => {
-    const ceiling = launcher.indexOf('feeCeilingFrom(process.env)');
+    const ceiling = launcher.indexOf('feeCeilingFrom(settingsFrom()[FEE_CEILING_SETTING])');
     const bringUp = launcher.indexOf('bringUpWallet(');
     expect(ceiling, 'the launcher does not read the ceiling').toBeGreaterThan(-1);
     expect(ceiling, 'the launcher brings a wallet up before reading the ceiling').toBeLessThan(bringUp);
@@ -405,7 +407,7 @@ describe('the wait itself, driven', () => {
     expect(await somethingAlreadyServes(STARTS, async () => false)).toBeNull();
     const r = await somethingAlreadyServes(STARTS, async (o) => o === 'http://w');
     expect(r).toMatch(
-      /^something is already serving at http:\/\/w \(the wallet\), before this launcher started its own page there/
+      /^something is already serving at http:\/\/w \(the wallet\), before this script started its own page there/
     );
   });
 

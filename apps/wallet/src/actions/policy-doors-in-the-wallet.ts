@@ -5,16 +5,16 @@
  * filing door, which signs each version with the seat this wallet holds and enters it in the company's records; a
  * payment or an approval of another seat's policy files none.
  */
-import type { Hex } from '../../../../src/core/crypto.js';
-import { companyRecordEntry } from '../../../../src/midnight/record-manifest.js';
-import type { SealedCompanyRecord } from '../../../../src/midnight/sealed-record-wire.js';
-import { HttpCompanyRecordStore, readsJoinedIn } from '../../../../packages/web-shared/src/http-sealed-pool-store.js';
-import type { CompanyRecordsHere } from '../../../../packages/web-shared/src/run-rebuilt-here.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { HttpCompanyRecordStore, readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
+import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import {
   filedTogetherThrough,
   spendingPoliciesFor,
   type SpendingPoliciesReach
-} from '../../../../packages/web-shared/src/spending-policies-reach.js';
+} from 'vaults-web-shared/spending-policies-reach.js';
 import { enteredFor, type CompanyReach } from './company-reach.js';
 import { StepRefused } from './definition.js';
 

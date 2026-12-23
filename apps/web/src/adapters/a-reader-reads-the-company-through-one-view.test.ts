@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { sealRecord, type Purpose } from '../../../../src/core/sealed-records.js';
+import { sealRecord, type Purpose } from 'vaults-core/core/sealed-records.js';
 
 /*
  * A READER'S PAGE READS THE COMPANY THROUGH ONE VIEW AN OPENING, with the page's own readers: the runs, the proposals

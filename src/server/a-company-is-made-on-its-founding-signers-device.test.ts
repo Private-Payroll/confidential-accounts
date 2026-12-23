@@ -1,24 +1,25 @@
 // On a chain the service makes nothing for a company: it records what the founding device made, and refuses a secret.
 import express from 'express';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
+import { newStateBlinding, openAccount, sealState } from 'vaults-core/core/account.js';
+import { type CompanyFounded, foundTheCompanyHere } from 'vaults-core/core/company-founding.js';
+import { type Hex, newSigningKeypair, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { type Ledger, SimulatedCommitments, SimulatedLedger } from 'vaults-core/core/ledger.js';
+import { accountStartOf, assetBlindingOf } from 'vaults-core/midnight/commitments.js';
+import { signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { portOf } from 'vaults-core/testing/port-of.js';
+import { newSeatKeys } from 'vaults-web-shared/accept-seat.js';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { newSeatKeys } from '../../packages/web-shared/src/accept-seat.js';
-import { AccountService, newStateBlinding, openAccount, sealState } from '../core/account.js';
-import { type CompanyFounded, foundTheCompanyHere } from '../core/company-founding.js';
-import { type Hex, newSigningKeypair, newWrappingKeypair } from '../core/crypto.js';
+import { AccountService } from '../core/account-service.js';
 import { IdentityService } from '../core/identity.js';
-import { type Ledger, SimulatedCommitments, SimulatedLedger } from '../core/ledger.js';
 import type { CompanyReads } from '../db/company-at.js';
 import { PostgresSessionStore } from '../db/postgres-sessions.js';
 import { PostgresStore } from '../db/postgres-store.js';
 import { contractsKept } from '../db/system-views.js';
 import { PostgresCompanyRecords } from '../db/vault-records.js';
-import { accountStartOf, assetBlindingOf } from '../midnight/commitments.js';
-import { signCompanyFiling } from '../midnight/sealed-record-wire.js';
-import { companyLabelFrom } from '../testing/branded-ids.js';
 import { freshDatabase } from '../testing/fresh-store.js';
-import { portOf } from '../testing/port-of.js';
 import { aSignInIssued, theMembersScope, thePersonSignedInBy } from '../testing/scopes-through-their-checks.js';
 import { accountRoutes } from './account-routes.js';
 import { authedBy } from './authed.js';
@@ -455,7 +456,7 @@ describe("A COMPANY ITS FOUNDING SIGNER'S DEVICE MADE", () => {
 
 describe('THE ONE SEALING CODE', () => {
   it('THE DEVICE SEALS WITH THE FUNCTIONS THIS SERVICE SEALS WITH: ITS STATE OPENS AS THE SERVICE READS ONE', async () => {
-    const { unwrapKey, unseal, parseCanonical } = await import('../core/crypto.js');
+    const { unwrapKey, unseal, parseCanonical } = await import('vaults-core/core/crypto.js');
     const wk = newWrappingKeypair();
     const signing = newSigningKeypair();
     const f = foundTheCompanyHere({

@@ -2,12 +2,13 @@ import { createHash } from 'node:crypto';
 
 import { CompactError, ContractState } from '@midnight-ntwrk/compact-runtime';
 import * as Ledger from '@midnightntwrk/ledger-v9';
-import { describe, expect, it } from 'vitest';
-
-import { type Proposal, pureCircuits } from '../../../contracts/managed/contract/index.js';
-import { type Hex, HEX64 } from '../../../src/core/crypto.js';
-import { CLOCK_AHEAD_SECONDS, RUN_WINDOW_CAP_SECONDS } from '../../../src/core/proposal-filing.js';
-import { vouchedFreshOf } from '../../../src/midnight/record-tree.js';
+import { type Proposal, pureCircuits } from 'vaults-contracts/account';
+import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
+import { CLOCK_AHEAD_SECONDS, RUN_WINDOW_CAP_SECONDS } from 'vaults-core/core/proposal-filing.js';
+import { anchorHeadIn } from 'vaults-core/midnight/account-anchors-read.js';
+import { SPENDS_NO_COIN } from 'vaults-core/midnight/contract-calls.js';
+import { NO_KEY_FILES } from 'vaults-core/midnight/no-key-files.test-support.js';
+import { vouchedFreshOf } from 'vaults-core/midnight/record-tree.js';
 import {
   aCallBuilder,
   builtUnchanged,
@@ -16,17 +17,12 @@ import {
   type CallHanded,
   fieldHandedIn,
   recordHandedIn
-} from '../../../src/testing/a-call-builder-that-builds-nothing.js';
-import { aProposalRecord } from '../../../src/testing/a-proposal-record.js';
-import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
-import {
-  anAccountLedger,
-  payKeyEpochsOf
-} from '../../../src/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
-import { vaultDetails } from '../../../src/testing/vault-details.js';
+} from 'vaults-core/testing/a-call-builder-that-builds-nothing.js';
+import { aProposalRecord } from 'vaults-core/testing/a-proposal-record.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+import { describe, expect, it } from 'vitest';
+
 import { aLedgerHolding, aRunMadeHere, RUN_FRESH, RUN_VOUCHED } from './a-run-made-here.test-support.js';
-import { anchorHeadIn } from './account-anchors-read.js';
-import { SPENDS_NO_COIN } from './contract-call-built.js';
 import {
   argumentsFor,
   buildGovernedCall,
@@ -47,6 +43,8 @@ import {
 } from './governed-call-builder.js';
 import type { RaiseRunOrder } from './governed-call-wire.js';
 import { RunWindowTooLong } from './run-window-refused.js';
+import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { anAccountLedger, payKeyEpochsOf } from './testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { answerVaultAsk } from './vault-worker-entry.js';
 
 /* The builder with the call builder and the prover as stand-ins, so every decision it makes around them can be watched;
@@ -247,7 +245,7 @@ const depsWith = (
   }),
   accountCompiled: 'COMPILED',
   network: 'undeployed',
-  accountZkConfig: 'ZK',
+  accountZkConfig: NO_KEY_FILES,
   accountPure,
   /* The chain holds every proposal asked about open. */
   accountLedger: () => anAccountLedger(aLedgerHolding('every proposal', RUN_MADE)),
@@ -396,7 +394,7 @@ describe('ONE GOVERNED CALL', () => {
     /* RED WHEN: any other entry point of the package is reached - one that reads or writes a private-state store among them. */
     expect(log).toEqual(['reached buildCall', 'proved UNPROVEN for propose']);
     const { asked, zkConfig } = handed[0]!;
-    expect(zkConfig).toBe('ZK');
+    expect(zkConfig).toBe(NO_KEY_FILES);
     expect(asked.compiledContract).toBe('COMPILED');
     expect(asked.circuitId).toBe('propose');
     expect(asked.contractAddress).toBe(ACCOUNT);

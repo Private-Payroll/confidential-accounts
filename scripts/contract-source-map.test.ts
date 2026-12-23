@@ -11,10 +11,10 @@ import {
   ZK_MANIFEST_FILE_NAME
 } from '@midnightntwrk/midnight-js-utils';
 import { type RawSourceMap, SourceMapConsumer, SourceMapGenerator } from 'source-map-js';
+import { CONTRACT_TABLE } from 'vaults-contracts/contract-sources';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { holdMapToCheckout, MAP, withoutSources } from './contract-source-map.mjs';
-import { CONTRACT_TABLE } from './contract-sources.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const LIBRARY = 'compiler/standard-library.compact';

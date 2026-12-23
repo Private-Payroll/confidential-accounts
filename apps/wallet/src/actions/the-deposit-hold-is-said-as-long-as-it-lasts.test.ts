@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  DEPOSIT_CLOCKS_MAY_DIFFER_MS,
-  DEPOSIT_TIME_TO_LIVE_MS
-} from '../../../../packages/web-shared/src/vault-private-deposit.js';
+import { DEPOSIT_CLOCKS_MAY_DIFFER_MS, DEPOSIT_TIME_TO_LIVE_MS } from 'vaults-web-shared/vault-private-deposit.js';
 
 /*
  * A deposit that may still arrive holds its vault for the deposit's time to live and the allowance for clocks that

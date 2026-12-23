@@ -26,8 +26,8 @@ const t = vi.hoisted(() => ({
   raisedHanded: false
 }));
 const CHAIN_ID = 'dd'.repeat(32);
-vi.mock('../../../../packages/web-shared/src/vault-retire-round.js', async (real) => {
-  const actual = await real<typeof import('../../../../packages/web-shared/src/vault-retire-round.js')>();
+vi.mock('vaults-web-shared/vault-retire-round.js', async (real) => {
+  const actual = await real<typeof import('vaults-web-shared/vault-retire-round.js')>();
   const found = (named: { proposal: string }) => ({
     rec: { id: named.proposal },
     round: { chainId: CHAIN_ID },
@@ -98,7 +98,7 @@ vi.mock('./upkeep.js', async (real) => {
 const { approveProposalAction } = await import('./approve-proposal.js');
 const { retireDoorsFor, retireVaultAction, retireVaultKind } = await import('./retire-vault.js');
 const { carriedCall } = await import('./holders-moved-here.js');
-const { RetireRefused } = await import('../../../../packages/web-shared/src/vault-retire-round.js');
+const { RetireRefused } = await import('vaults-web-shared/vault-retire-round.js');
 const WORDS = JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')) as Record<
   string,
   string
@@ -370,8 +370,8 @@ describe('THE DOORS A RETIRE ACTS THROUGH IN THE WALLET', () => {
   });
 
   it("the real retire, given the wallet's own doors, is not refused for want of a key, and sends nothing before it has read the chain", async () => {
-    const real = await vi.importActual<typeof import('../../../../packages/web-shared/src/vault-retire-round.js')>(
-      '../../../../packages/web-shared/src/vault-retire-round.js'
+    const real = await vi.importActual<typeof import('vaults-web-shared/vault-retire-round.js')>(
+      'vaults-web-shared/vault-retire-round.js'
     );
     const sentBy: string[] = [];
     t.handOver = {

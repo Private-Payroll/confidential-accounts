@@ -1,6 +1,7 @@
 /** The vaults a signer's removal reaches beyond those the account holds now: a removal that would leave any vault's
  * secret, or the copies its payouts wait on, in the reach of no signer who stays is refused, naming the vault. */
-import type { Hex } from '../../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+
 import { admittedSeatsHere } from './approvers-here.js';
 import type { CompanyReach } from './company-reach.js';
 import type { StepContext } from './definition.js';

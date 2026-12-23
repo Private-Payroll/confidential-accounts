@@ -1,16 +1,17 @@
 import { networkName } from 'midnight-identity/network';
-
-import ACCOUNT_MANIFEST from '../../../../contracts/managed/compiler/contract-manifest.json' with { type: 'json' };
-import type * as AccountModule from '../../../../contracts/managed/contract/index.js';
-import REGISTRY_MANIFEST from '../../../../contracts/managed-registry/compiler/contract-manifest.json' with { type: 'json' };
+import type * as AccountModule from 'vaults-contracts/account';
+import ACCOUNT_MANIFEST from 'vaults-contracts/account/contract-manifest.json' with { type: 'json' };
+import REGISTRY_MANIFEST from 'vaults-contracts/registry/contract-manifest.json' with { type: 'json' };
+import type { ContractCalls } from 'vaults-core/midnight/contract-calls.js';
+import { type FoundingSeal, foundingSealIn } from 'vaults-core/midnight/founding-seal.js';
+import type { HeldStateDeps } from 'vaults-core/midnight/held-from-the-start.js';
 import {
   type AnchorPlacement,
   buildAnchorCall,
   buildRecoverAnchorCall
-} from '../../../../packages/web-shared/src/anchor-call-builder.js';
-import { companyAddressRefusal } from '../../../../packages/web-shared/src/company-address-refused.js';
-import { once } from '../../../../packages/web-shared/src/company-view-doors.js';
-import type { ContractCalls } from '../../../../packages/web-shared/src/contract-call-built.js';
+} from 'vaults-web-shared/anchor-call-builder.js';
+import { companyAddressRefusal } from 'vaults-web-shared/company-address-refused.js';
+import { once } from 'vaults-web-shared/company-view-doors.js';
 import {
   buildGovernedCall,
   buildSealToSeatCall,
@@ -19,19 +20,10 @@ import {
   type OpenedRound,
   type SealToSeatInput,
   type SignerMaterial
-} from '../../../../packages/web-shared/src/governed-call-builder.js';
-import {
-  buildAccountDeploy,
-  creationCarriedAgain,
-  finishedCreation
-} from '../../../../packages/web-shared/src/vault-builder.js';
-import {
-  byCircuitName,
-  runtimeVersionOf,
-  verifierOnlySource,
-  zkConfigOver
-} from '../../../../packages/web-shared/src/zk-config.js';
-import { type FoundingSeal, foundingSealIn } from '../../../../src/midnight/founding-seal.js';
+} from 'vaults-web-shared/governed-call-builder.js';
+import { buildAccountDeploy, creationCarriedAgain, finishedCreation } from 'vaults-web-shared/vault-builder.js';
+import { byCircuitName, runtimeVersionOf, verifierOnlySource, zkConfigOver } from 'vaults-web-shared/zk-config.js';
+
 import { describeFailure } from '../lib/failure-text.js';
 import { ACCOUNT_CIRCUITS_THE_WALLET_PROVES, REGISTRY_CIRCUITS_THE_WALLET_PROVES } from './account-circuits.js';
 import { accountTreeOf, contractPieces } from './contract-pieces.js';
@@ -236,6 +228,7 @@ const hexOf = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString
 export type AccountBuildingDeps = Omit<GovernedCallDeps, 'network' | 'contracts' | 'accountPure'> & {
   readonly accountPure: typeof AccountModule.pureCircuits;
   readonly contracts: ContractCalls;
+  readonly runtimeState: HeldStateDeps['runtimeState'];
   readonly registry: RegistryParts;
 };
 
@@ -253,16 +246,13 @@ export const accountCallsWith = (
   pieces: Awaited<ReturnType<typeof contractPieces>>,
   keys: Pick<PinnedKeyMaterial, 'accountVerifierKey'>
 ) => {
-  const { ledger, runtime, compactJs, account, accountWitnesses, contracts } = pieces;
-  const { CompiledContract } = compactJs;
+  const { ledger, runtime, account, compiledAccount, contracts } = pieces;
   return {
     ledger,
     runtimeState: runtime.ContractState,
     accountTree: accountTreeOf(runtime),
     contracts,
-    accountCompiled: CompiledContract.make('ConfidentialAccount', account.Contract).pipe(
-      CompiledContract.withWitnesses(accountWitnesses.witnesses)
-    ),
+    accountCompiled: compiledAccount,
     accountZkConfig: zkConfigOver(
       verifierOnlySource((c) => keys.accountVerifierKey(c), 'the company account'),
       byCircuitName,
@@ -279,8 +269,11 @@ export const accountCallsWith = (
  */
 export const accountBuilderDeps = (options: AccountBuilderOptions = {}): (() => Promise<AccountBuildingDeps>) =>
   once(async () => {
-    const pieces = await contractPieces();
-    const { runtime, compactJs, account, registry } = pieces;
+    const [pieces, { compiledRegistry }] = await Promise.all([
+      contractPieces(),
+      import('vaults-contracts/registry/compiled')
+    ]);
+    const { runtime, account, registry } = pieces;
     const keyMaterial = makePinnedKeyMaterialProvider({
       ...options.keyMaterial,
       accountCircuits: ACCOUNT_CIRCUITS_THE_WALLET_PROVES,
@@ -292,13 +285,10 @@ export const accountBuilderDeps = (options: AccountBuilderOptions = {}): (() => 
       ...(options.provers === undefined ? {} : { provers: options.provers }),
       ...(options.onProof === undefined ? {} : { onProof: options.onProof })
     });
-    const { CompiledContract } = compactJs;
     const deps: AccountBuildingDeps = {
       ...accountCallsWith(pieces, keyMaterial),
       registry: {
-        compiled: CompiledContract.make('PrivateRegistry', registry.Contract).pipe(
-          CompiledContract.withVacantWitnesses
-        ),
+        compiled: compiledRegistry,
         zkConfig: zkConfigOver(
           verifierOnlySource((c) => keyMaterial.registryVerifierKey(c), 'the private registry'),
           byCircuitName,

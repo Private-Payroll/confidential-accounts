@@ -1,5 +1,5 @@
-import type { Hex } from '../../../src/core/crypto.js';
-import type { Committee } from '../../../src/midnight/vault-committee.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { Committee } from 'vaults-core/midnight/vault-committee.js';
 
 /**
  * What the company's service answers for one vault's chain route: the service's own read, shown only, never an answer to

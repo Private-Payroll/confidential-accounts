@@ -4,8 +4,8 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 
-import { ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE, VAULT_CIRCUITS } from '../midnight/vault-contract.js';
-import type { KeyLocation } from '../midnight/wasm-proving.js';
+import { ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE, VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
+import type { KeyLocation } from 'vaults-core/midnight/wasm-proving.js';
 
 /** A compiled circuit this server hands to a device, the file its size is read from, and that file's format. */
 export interface ServedCircuit {

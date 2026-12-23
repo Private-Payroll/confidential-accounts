@@ -3,15 +3,23 @@
  * Over real HTTP on the chain's stand-in, which runs none of the contract's circuits; the two comes from the vault's spending policy.
  */
 import type { LegRaiseDoors } from 'vaults-web-shared/leg-raise-doors.js';
+import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
-import { throughAView } from '../testing/anchor-doors-through-a-view.js';
 vi.mock('midnight-identity/network', async (original) =>
   (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
 );
 import { identityFromSecret } from 'midnight-identity';
 import { type JoinCode, signJoinCode } from 'midnight-identity/profile/join-code';
+import { type Hex, newWrappingKeypair, randomBytes, toHex } from 'vaults-core/core/crypto.js';
+import { newProposalId } from 'vaults-core/core/proposal-filing.js';
+import type { SealedProposal } from 'vaults-core/core/types.js';
+import { buildRetryRun, buildRun, rootOfPayments } from 'vaults-core/midnight/payout-tree.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import { aVaultHolding } from 'vaults-core/testing/assets.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
 import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import { legToPayHere } from 'vaults-web-shared/payments-made-here.js';
@@ -23,20 +31,12 @@ import { chargeTheRunHere } from 'vaults-web-shared/run-charged-here.js';
 import { drawRunHere } from 'vaults-web-shared/run-drawn-here.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
+import { anchoredOver } from 'vaults-web-shared/testing/record-tree-double.js';
+import { listsOver, viewOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { checkedHeadsInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import { directoryHere } from 'vaults-web-shared/vault-page-doors.js';
 
-import { type Hex, newWrappingKeypair, randomBytes, toHex } from '../core/crypto.js';
-import { newProposalId } from '../core/proposal-filing.js';
-import type { SealedProposal } from '../core/types.js';
-import { theNetwork } from '../midnight/network.js';
-import { buildRetryRun, buildRun, rootOfPayments } from '../midnight/payout-tree.js';
-import type { RecordsAsked } from '../midnight/records-held.js';
-import { aVaultHolding } from '../testing/assets.js';
-import { payeeFor } from '../testing/payees.js';
-import { anchoredOver } from '../testing/record-tree-double.js';
-import { vaultDetails } from '../testing/vault-details.js';
-import { listsOver, viewOver, writesOver } from '../testing/writes-over-a-send.js';
+import { theNetwork } from '../network-setting.js';
 import {
   ACME,
   acmeDirectory,
@@ -73,7 +73,7 @@ import {
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 import { chargingOn } from './a-run-charged-on-a-signers-device.test-support.js';
 
-const { pureCircuits } = await import('../../contracts/managed/contract/index.js');
+const { pureCircuits } = await import('vaults-contracts/account');
 
 const DEE = seatOf('dee', 4, LABEL, ADDRESS, CO, ADA);
 const ELI = seatOf('eli', 5, LABEL, ADDRESS, CO, ADA);

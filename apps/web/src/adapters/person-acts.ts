@@ -1,7 +1,7 @@
 import { tidyFingerprint } from 'midnight-identity/profile/fingerprint';
 import { admitPersonInTheWallet, changePersonInTheWallet } from 'vaults-web-shared/person-in-the-wallet.js';
-import { assets, type AssetId } from '../../../../src/core/assets.js';
-import { EMPLOYEE_CLASSIFICATIONS, type EmployeeClassification } from '../../../../src/core/invitation.js';
+import { assets, type AssetId } from 'vaults-core/core/assets.js';
+import { EMPLOYEE_CLASSIFICATIONS, type EmployeeClassification } from 'vaults-core/core/invitation.js';
 import { ADMIT_BY, type AdmitBy } from './company-rows.js';
 import { MADE, PROBLEM as AMOUNT_PROBLEM, TERMS, unitsOf } from './invite.js';
 import { namedBefore } from './named-before.js';

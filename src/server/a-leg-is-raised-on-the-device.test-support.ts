@@ -4,6 +4,25 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { identityFromSecret } from 'midnight-identity';
 import { type JoinCode, signJoinCode } from 'midnight-identity/profile/join-code';
 import type * as recordsKeyModule from 'midnight-identity/profile/records-key';
+import { pureCircuits } from 'vaults-contracts/account';
+import { newStateBlinding, sealState } from 'vaults-core/core/account.js';
+import type * as cryptoModule from 'vaults-core/core/crypto.js';
+import { type Hex, newWrappingKeypair, randomBytes, type Sealed, toHex } from 'vaults-core/core/crypto.js';
+import { signedFoundingState } from 'vaults-core/core/founding-state.js';
+import { NothingWasSent } from 'vaults-core/core/jobs.js';
+import type { LedgerStatus } from 'vaults-core/core/ledger.js';
+import { CLOCK_AHEAD_SECONDS, newProposalId } from 'vaults-core/core/proposal-filing.js';
+import { openSealedRun } from 'vaults-core/core/run-legs.js';
+import type { Policy, SealedProposal, StateBlinding } from 'vaults-core/core/types.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { payKeyCommitmentOf } from 'vaults-core/midnight/pay-key-commitment.js';
+import { buildRetryRun, buildRun, rootOfPayments } from 'vaults-core/midnight/payout-tree.js';
+import { companyRecordEntry, proposalEntry } from 'vaults-core/midnight/record-manifest.js';
+import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
+import { type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { payKeysReadOff } from 'vaults-core/testing/pay-keys-a-wallet-reads-off-the-chain.js';
+import { payeeFor } from 'vaults-core/testing/payees.js';
+import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 import {
   type GovernedCallOrder,
   type OpenedRound,
@@ -21,37 +40,21 @@ import { drawRunHere, type RunDrawDoors } from 'vaults-web-shared/run-drawn-here
 import { type CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
 import { chainReadThroughTheWallet } from 'vaults-web-shared/spending-policy-here.js';
+import {
+  anAccountLedger,
+  payKeyEpochsOf
+} from 'vaults-web-shared/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+import { noOneOffsHere } from 'vaults-web-shared/testing/no-one-offs.js';
+import { anchoredOver, roundsOnATestChain } from 'vaults-web-shared/testing/record-tree-double.js';
+import { listsOver, viewOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { checkedHeadsInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import type * as vaultPageDoorsModule from 'vaults-web-shared/vault-page-doors.js';
 import { deviceSignerFrom, directoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { type AccountLedgerView, refuseWhatThisDeviceDidNotMake } from 'vaults-web-shared/what-this-device-made.js';
 import { afterEach, beforeAll, beforeEach, it as runnerIt, vi } from 'vitest';
 
-import { pureCircuits } from '../../contracts/managed/contract/index.js';
-import { newStateBlinding, sealState } from '../core/account.js';
-import type * as cryptoModule from '../core/crypto.js';
-import { type Hex, newWrappingKeypair, randomBytes, type Sealed, toHex } from '../core/crypto.js';
-import { signedFoundingState } from '../core/founding-state.js';
-import { NothingWasSent } from '../core/jobs.js';
-import type { LedgerStatus } from '../core/ledger.js';
-import { CLOCK_AHEAD_SECONDS, newProposalId } from '../core/proposal-filing.js';
-import { openSealedRun } from '../core/run-legs.js';
-import type { Policy, SealedProposal, StateBlinding } from '../core/types.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { theNetwork } from '../midnight/network.js';
-import { payKeyCommitmentOf } from '../midnight/pay-key-commitment.js';
-import { buildRetryRun, buildRun, rootOfPayments } from '../midnight/payout-tree.js';
-import { companyRecordEntry, proposalEntry } from '../midnight/record-manifest.js';
-import type { RecordsAsked } from '../midnight/records-held.js';
-import { type SealedCompanyRecord } from '../midnight/sealed-record-wire.js';
+import { theNetwork } from '../network-setting.js';
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
-import { anAccountLedger, payKeyEpochsOf } from '../testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
-import { noOneOffsHere } from '../testing/no-one-offs.js';
-import { payKeysReadOff } from '../testing/pay-keys-a-wallet-reads-off-the-chain.js';
-import { payeeFor } from '../testing/payees.js';
-import { anchoredOver, roundsOnATestChain } from '../testing/record-tree-double.js';
-import { vaultDetails } from '../testing/vault-details.js';
-import { listsOver, viewOver, writesOver } from '../testing/writes-over-a-send.js';
 import {
   ACME,
   acmeChain,
@@ -76,7 +79,7 @@ import {
 import { proposalRelayRoutes } from './proposal-relays.js';
 import { runRoutes } from './run-routes.js';
 /* Caches each signature check by key, signature and message: the tests read the directory dozens of times; a changed byte is asked afresh. */
-vi.mock('../core/crypto.js', async (importOriginal) => {
+vi.mock('vaults-core/core/crypto.js', async (importOriginal) => {
   const real = await importOriginal<typeof cryptoModule>();
   const answered = new Map<string, boolean>();
   return {

@@ -1,17 +1,17 @@
 /** A run's vouching read from an account or proposals list the service served as something else stops by name, filing nothing. */
+import { payKeyCircuitsHere } from 'vaults-core/midnight/pay-key-commitment.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it } from 'vitest';
 
-import { payKeyCircuitsHere } from '../../../src/midnight/pay-key-commitment.js';
-import { aSealedAccount } from '../../../src/testing/a-sealed-account-of-members.js';
-import { holdersAdopting } from '../../../src/testing/account-holders-adopting.js';
-import { accountAddressFrom } from '../../../src/testing/branded-ids.js';
-import { readRoutesOver } from '../../../src/testing/service-routes-in-memory.js';
-import { NOTHING_FILED } from '../../../src/testing/writes-over-a-send.js';
 import { companyJudges, VOUCHING_NOT_READ } from './company-judges.js';
 import { companyViewFor } from './company-view.js';
 import type { HoldersOnPage } from './company-view-judges.js';
 import { AnchorNotMade } from './records-as-anchored.js';
 import { serviceSource } from './records-source.js';
+import { readRoutesOver } from './testing/service-routes-in-memory.js';
+import { NOTHING_FILED } from './testing/writes-over-a-send.js';
 import { treeKeptInMemory } from './tree-kept-here.js';
 
 const CO = 'acc_vouched';

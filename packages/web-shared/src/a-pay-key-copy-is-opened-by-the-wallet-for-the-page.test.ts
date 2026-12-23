@@ -1,12 +1,12 @@
 /** A seat's copy of a change's pay key, opened for the page only by the seat's wallet, and asked of it only when allowed. */
 import type { PayKeyCopyHandedIn } from 'midnight-identity/profile/request';
+import { type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { newNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
+import { sealPayKeyTo } from 'vaults-core/midnight/on-chain-seal.js';
+import type { OwnPayKeyOpener } from 'vaults-core/midnight/pay-key-wraps.js';
+import { aSeat } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { describe, expect, it } from 'vitest';
 
-import { type Hex, toHex } from '../../../src/core/crypto.js';
-import { newNonceSecret } from '../../../src/midnight/company-nonce-secret.js';
-import { sealPayKeyTo } from '../../../src/midnight/on-chain-seal.js';
-import type { OwnPayKeyOpener } from '../../../src/midnight/pay-key-wraps.js';
-import { aSeat } from '../../../src/testing/a-seat-that-opens-its-own-copy.js';
 import { CompanyKeyNotOpened } from './company-key-here.js';
 import { payKeyReleasedHere, releasedPayKeyOpener } from './own-copy-opened.js';
 import { SavedKeysDidNotOpen } from './saved-keys-refused.js';

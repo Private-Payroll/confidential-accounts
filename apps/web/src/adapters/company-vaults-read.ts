@@ -1,4 +1,4 @@
-import type { SealedAccount } from '../../../../src/core/types.js';
+import type { SealedAccount } from 'vaults-core/core/types.js';
 import {
   companyKeysQuietlyFor,
   filingJudgeFor,
@@ -9,8 +9,8 @@ import {
   walletIndexerIn,
   type PageView
 } from './filing-judge.js';
-import { VAULT, type VaultStanding } from 'vaults-web-shared/vault-standing.js';
-import type { CompanyKeys } from '../../../../src/core/company-key.js';
+import { VAULT, type VaultStanding } from 'vaults-core/core/vault-standing.js';
+import type { CompanyKeys } from 'vaults-core/core/company-key.js';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { keyringFor, keysOnTheWayIn } from './keyring-person.js';
 import { vaultPublicMoney, type VaultPublicMoney } from './vault-public-money.js';
@@ -18,7 +18,7 @@ import { READ, type Read } from './reads.js';
 import { LIST, PROVEN } from './view-asks.js';
 import { type ChainSeats } from './signers.js';
 import type { VaultRow } from './company-rows.js';
-import { VAULT_INFO_KIND } from '../../../../src/midnight/vault-info-record.js';
+import { VAULT_INFO_KIND } from 'vaults-core/midnight/vault-info-record.js';
 
 /*
  * THE VAULTS OF A COMPANY, THEIR PUBLIC MONEY AND THEIR NAMES, READ ON THIS DEVICE.

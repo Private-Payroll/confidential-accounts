@@ -2,11 +2,12 @@
  * Settles a payment kept on this device: found on the chain as its own or as overtaken by another step, and the
  * vault's record of notes advanced for it.
  */
-import { bare, type Hex } from '../../../src/core/crypto.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import type { VaultCallOnChain } from '../../../src/midnight/note-index.js';
-import { attemptKey, PaymentJournalInStore, stepOfLine } from '../../../src/midnight/vault-journal.js';
-import { isALostPoolRace, SealedNotePool } from '../../../src/midnight/vault-pool.js';
+import { bare, type Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { VaultCallOnChain } from 'vaults-core/midnight/note-index.js';
+import { attemptKey, PaymentJournalInStore, stepOfLine } from 'vaults-core/midnight/vault-journal.js';
+import { isALostPoolRace, SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
+
 import type { NoteOnTheWire } from './vault-builder.js';
 import type { VaultChainView } from './vault-doors.js';
 import {

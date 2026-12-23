@@ -1,5 +1,6 @@
 /** The set the product runs, assembled where a deployment can be read, and the refusal printed when it cannot be. */
-import type { Ledger, ProofSystem } from '../core/ledger.js';
+import type { Ledger, ProofSystem } from 'vaults-core/core/ledger.js';
+
 import type { ContractBook } from './account-contract.js';
 import { chainWiring } from './chain.js';
 import { type Deployment, deployment } from './deployment.js';
@@ -119,11 +120,11 @@ export function unconfiguredWiring(refusal: string): Wiring {
 export function startProduct(
   book: ContractBook,
   root: string = process.cwd(),
-  env: NodeJS.ProcessEnv = process.env,
+  settings?: Parameters<typeof deployment>[1],
   capability?: WriteCapability
 ): Startup {
   try {
-    const d = deployment(root, env);
+    const d = deployment(root, settings);
     return { started: true, wiring: assembleFor(d, book, capability), deployment: d };
   } catch (e) {
     const refusal = startupRefusal(e);

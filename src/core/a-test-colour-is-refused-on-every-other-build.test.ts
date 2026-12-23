@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { NETWORK_IDS, networkRecord } from './networks.js';
+import { NETWORK_IDS, networkRecord } from 'vaults-core/core/networks.js';
 import { afterABuildForANetwork, assetsBuiltFor } from '../testing/a-test-network.js';
 
 /**

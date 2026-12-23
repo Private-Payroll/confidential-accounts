@@ -17,15 +17,15 @@
  * filing seat's check. The record is sealed under the company's key for
  * vaults, so every signer reads it. Nothing that moves money reads it.
  */
-import type { KeysHeld } from '../../../src/core/company-key.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
 import { keysByPurpose } from './keys-by-purpose.js';
-import type { Hex } from '../../../src/core/crypto.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import {
   fromCompanyWire,
   type CompanyRecordKind,
   type SealedCompanyRecord
-} from '../../../src/midnight/sealed-record-wire.js';
-import { openVaultInfo, VAULT_INFO_KIND, VaultInfoRefused } from '../../../src/midnight/vault-info-record.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import { openVaultInfo, VAULT_INFO_KIND, VaultInfoRefused } from 'vaults-core/midnight/vault-info-record.js';
 import {
   filesThrough,
   FilingNotBelieved,

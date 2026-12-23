@@ -1,5 +1,5 @@
-import type { Hex } from '../../../src/core/crypto.js';
-import type { ReaderRefusalCode } from '../../../src/midnight/secret-readers.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { ReaderRefusalCode } from 'vaults-core/midnight/secret-readers.js';
 
 /** A vault that is not one its company's account adopted as the chain shows it. Nothing is set up, put in or paid from it. */
 export class VaultNotTheCompanys extends Error {

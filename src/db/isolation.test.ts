@@ -1,12 +1,12 @@
 // Each company's rows are walled off by the database itself: a scope reads and writes only what its setting names.
 import postgres, { type Sql, type TransactionSql } from 'postgres';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { inviteKeyOf } from 'vaults-core/core/stored-keys.js';
+import type { Invite, User } from 'vaults-core/core/types.js';
+import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it } from 'vitest';
 
-import type { Hex } from '../core/crypto.js';
-import { inviteKeyOf } from '../core/stored-keys.js';
-import type { Invite, User } from '../core/types.js';
-import { aSealedAccount } from '../testing/a-sealed-account-of-members.js';
-import { companyLabelFrom } from '../testing/branded-ids.js';
 import { freshDatabase } from '../testing/fresh-store.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { companyTablesIn, NETWORK_TABLES } from '../testing/table-writes.js';

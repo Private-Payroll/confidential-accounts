@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { publishedByMidnight, type PublishedDigest } from '../midnight/proving-parameter-digests.js';
+import { publishedByMidnight, type PublishedDigest } from 'vaults-core/midnight/proving-parameter-digests.js';
+
 import { parametersNeeded, type ReadSizes, type ServedCircuit, servedCircuits } from './proving-parameters-needed.js';
 
 /** Midnight's published digests, re-exported so the server checks a downloaded file against them. */
@@ -10,7 +11,7 @@ export {
   MIDNIGHT_PARAMETER_SHA256,
   publishedByMidnight,
   type PublishedDigest
-} from '../midnight/proving-parameter-digests.js';
+} from 'vaults-core/midnight/proving-parameter-digests.js';
 
 /** The file name of the public parameters for circuits of size 2^k. */
 export const parameterName = (k: number): string => `bls_midnight_2p${k}`;
@@ -21,9 +22,9 @@ export const PARAMETER_SOURCES: readonly string[] = Object.freeze([
   'https://midnight-s3-fileshare-dev-eu-west-1.s3.eu-west-1.amazonaws.com'
 ]);
 
-/** The sources to fetch from; `MIDNIGHT_PARAM_SOURCE`, the variable Midnight's own tools read, replaces the list with one. */
-export const parameterSources = (env: NodeJS.ProcessEnv): readonly string[] =>
-  env.MIDNIGHT_PARAM_SOURCE ? [env.MIDNIGHT_PARAM_SOURCE.replace(/\/+$/u, '')] : PARAMETER_SOURCES;
+/** The sources to fetch from: the one `MIDNIGHT_PARAM_SOURCE` names, the variable Midnight's own tools read, or the list. */
+export const parameterSources = (named: string | undefined): readonly string[] =>
+  named ? [named.replace(/\/+$/u, '')] : PARAMETER_SOURCES;
 
 const sha256Hex = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 

@@ -1,10 +1,10 @@
 /** The people and vendors a run pays, as this device believes and would pay them, and what each is paid on a run. */
 
-import type { AssetRegistry } from '../../../src/core/assets.js';
-import type { KeysHeld } from '../../../src/core/company-key.js';
-import { earliestStopOf, outsideTheirDates, periodsPastDraft } from '../../../src/core/payable-days.js';
-import { amountOnTheRun, runsWithALiveRound } from '../../../src/core/run-drawing.js';
-import { factsOfThePaid, listOfRun, openSealedRun } from '../../../src/core/run-legs.js';
+import type { AssetRegistry } from 'vaults-core/core/assets.js';
+import type { KeysHeld } from 'vaults-core/core/company-key.js';
+import { earliestStopOf, outsideTheirDates, periodsPastDraft } from 'vaults-core/core/payable-days.js';
+import { amountOnTheRun, runsWithALiveRound } from 'vaults-core/core/run-drawing.js';
+import { factsOfThePaid, listOfRun, openSealedRun } from 'vaults-core/core/run-legs.js';
 import type {
   Employee,
   PayrollRun,
@@ -12,10 +12,11 @@ import type {
   RunList,
   SealedProposal,
   SealedRun
-} from '../../../src/core/types.js';
-import { vendorAmountOnTheRun, type VendorRecord } from '../../../src/core/vendor-record.js';
-import { messageOf } from '../../../src/core/what-was-thrown.js';
-import type { PaymentFacts } from '../../../src/midnight/payout-tree.js';
+} from 'vaults-core/core/types.js';
+import { vendorAmountOnTheRun, type VendorRecord } from 'vaults-core/core/vendor-record.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { PaymentFacts } from 'vaults-core/midnight/payout-tree.js';
+
 import { keysByPurpose } from './keys-by-purpose.js';
 import { payrollRoundsHere } from './payroll-rounds-here.js';
 import {

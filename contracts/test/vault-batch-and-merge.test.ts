@@ -7,14 +7,14 @@ import {
   type Effects,
   sampleContractAddress
 } from '@midnight-ntwrk/compact-runtime';
+import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { STEP_LIMITS } from 'vaults-core/midnight/payment-plan.js';
+import { copiesTreeOf, copyPathOf, pathEntriesOf } from 'vaults-core/midnight/sealed-copies-tree.js';
+import { keptByAStep, whyNoStepCouldBe } from 'vaults-core/midnight/vault-made-coins.js';
+import { replayVault, type VaultEvent } from 'vaults-core/midnight/vault-recovery.js';
+import { noFurtherNote, notePlaces, unusedNotePlace } from 'vaults-core/midnight/vault-step-notes.js';
 import { describe, expect, it } from 'vitest';
 
-import { fromHex, type Hex, toHex } from '../../src/core/crypto.js';
-import { STEP_LIMITS } from '../../src/midnight/payment-plan.js';
-import { copiesTreeOf, copyPathOf, pathEntriesOf } from '../../src/midnight/sealed-copies-tree.js';
-import { keptByAStep, whyNoStepCouldBe } from '../../src/midnight/vault-made-coins.js';
-import { replayVault, type VaultEvent } from '../../src/midnight/vault-recovery.js';
-import { noFurtherNote, notePlaces, unusedNotePlace } from '../../src/midnight/vault-step-notes.js';
 import { pureCircuits as P } from '../managed/contract/index.js';
 import vaultInfo from '../managed-vault/compiler/contract-info.json';
 import { type ImpureCircuits, ledger as vaultLedger, pureCircuits as V } from '../managed-vault/contract/index.js';

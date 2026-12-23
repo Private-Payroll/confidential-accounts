@@ -2,15 +2,15 @@
 import { readFileSync } from 'node:fs';
 
 import * as runtime from '@midnight-ntwrk/compact-runtime';
+import * as accountModule from 'vaults-contracts/account';
+import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import * as vaultModule from 'vaults-contracts/vault';
+import { DEPLOYED_CIRCUITS, PLUGIN_CIRCUITS } from 'vaults-core/midnight/deferral.js';
+import { keyFileAround } from 'vaults-core/testing/an-operation-holding.js';
 import { describe, expect, it } from 'vitest';
 
-import * as accountModule from '../../../contracts/managed/contract/index.js';
-import * as vaultModule from '../../../contracts/managed-vault/contract/index.js';
-import { provingKeysHere } from '../../../contracts/test/keys-on-disk.js';
-import { DEPLOYED_CIRCUITS, PLUGIN_CIRCUITS } from '../../../src/midnight/deferral.js';
-import { aWorkerOnThePageThread } from '../../../src/testing/a-worker-answering-on-the-page-thread.js';
-import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
-import { keyFileAround } from '../../../src/testing/an-operation-holding.js';
+import { aWorkerOnThePageThread } from './testing/a-worker-answering-on-the-page-thread.js';
+import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { readVaultOnChain, type VaultChainSource } from './vault-on-chain-here.js';
 import { ACCOUNT, anIndexer, aVault, d, INDEXER, NOTE, onChain, VAULT } from './vault-on-chain-here.test-support.js';
 import { vaultBuilderOver } from './vault-worker-client.js';

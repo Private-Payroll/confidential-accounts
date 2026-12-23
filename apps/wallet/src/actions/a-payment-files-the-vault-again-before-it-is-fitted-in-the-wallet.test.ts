@@ -1,8 +1,8 @@
+import type * as DeviceVaultHoldingsModule from 'vaults-web-shared/device-vault-holdings.js';
+import type { CoinsKeptHere } from 'vaults-web-shared/vault-coins-kept-here.js';
+import type * as VaultNotesHereModule from 'vaults-web-shared/vault-notes-here.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import type * as DeviceVaultHoldingsModule from '../../../../packages/web-shared/src/device-vault-holdings.js';
-import type { CoinsKeptHere } from '../../../../packages/web-shared/src/vault-coins-kept-here.js';
-import type * as VaultNotesHereModule from '../../../../packages/web-shared/src/vault-notes-here.js';
 import {
   aCompanyOfOneSeat,
   aDirectoryWith,
@@ -29,7 +29,7 @@ const t = vi.hoisted(() => ({
     leaver: ['a change a seat that left kept is in no pool it filed']
   } as Awaited<ReturnType<typeof VaultNotesHereModule.vaultNotesHere>>
 }));
-vi.mock('../../../../packages/web-shared/src/device-vault-holdings.js', async (real) => {
+vi.mock('vaults-web-shared/device-vault-holdings.js', async (real) => {
   const holdings = await real<typeof DeviceVaultHoldingsModule>();
   return {
     ...holdings,
@@ -39,7 +39,7 @@ vi.mock('../../../../packages/web-shared/src/device-vault-holdings.js', async (r
     }
   };
 });
-vi.mock('../../../../packages/web-shared/src/vault-notes-here.js', async (real) => ({
+vi.mock('vaults-web-shared/vault-notes-here.js', async (real) => ({
   ...(await real<typeof VaultNotesHereModule>()),
   vaultNotesHere: async (doors: Parameters<typeof VaultNotesHereModule.vaultNotesHere>[0], vault: string) => {
     t.rebuilt.push({ doors, vault });

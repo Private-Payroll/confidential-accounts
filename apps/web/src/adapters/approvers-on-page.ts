@@ -1,9 +1,9 @@
 import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
+import { isSignerRole } from 'vaults-core/core/roles.js';
+import { invitedSeatRightsOf, scopeOfRole } from 'vaults-core/core/seat-rights.js';
+import { refusalSaid, seatThresholdRefusal } from 'vaults-core/core/vault-approvers.js';
 import { approversFrom, rightsBelievedIn, seatAndThreshold } from 'vaults-web-shared/approvers-read.js';
 
-import { isSignerRole } from '../../../../src/core/roles.js';
-import { invitedSeatRightsOf, scopeOfRole } from '../../../../src/core/seat-rights.js';
-import { refusalSaid, seatThresholdRefusal } from '../../../../src/core/vault-approvers.js';
 import { companyKeysQuietlyFor, directoryHereFor, openedQuietly, type PageView, sealedIn } from './filing-judge.js';
 import { keysOnTheWayIn } from './keyring-person.js';
 import { theVaultBuilder } from './vault-builder.js';

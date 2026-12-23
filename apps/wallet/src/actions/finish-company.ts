@@ -10,18 +10,18 @@ import {
 } from 'midnight-identity/profile/company-label';
 import { buildCreationInsert, type CreationUpdate } from 'midnight-identity/profile/contract-keys';
 import { type CreationLedger, creationShown } from 'midnight-identity/profile/creation-sign';
-
-import { type SavedCreation, withCreation, withoutCreation } from '../../../../packages/web-shared/src/keyring-blob.js';
-import { signerMaterialOf } from '../../../../packages/web-shared/src/private-state.js';
-import { fromHex, toHex } from '../../../../src/core/crypto.js';
+import { fromHex, toHex } from 'vaults-core/core/crypto.js';
 import {
   CREATION_STEPS,
   FIRST_STEP_CIRCUITS,
   LATER_STEP_CIRCUITS,
   PLUGIN_CIRCUITS
-} from '../../../../src/midnight/deferral.js';
-import { A_STEP_IS_BUILT_AGAIN_BELOW_MS } from '../../../../src/midnight/intent-lifetime.js';
-import { sealPayKeyTo } from '../../../../src/midnight/on-chain-seal.js';
+} from 'vaults-core/midnight/deferral.js';
+import { A_STEP_IS_BUILT_AGAIN_BELOW_MS } from 'vaults-core/midnight/intent-lifetime.js';
+import { sealPayKeyTo } from 'vaults-core/midnight/on-chain-seal.js';
+import { type SavedCreation, withCreation, withoutCreation } from 'vaults-web-shared/keyring-blob.js';
+import { signerMaterialOf } from 'vaults-web-shared/private-state.js';
+
 import type { ConstructionDeps } from '../chain/account-as-constructed.js';
 import { startingStateRefusal } from '../chain/account-as-constructed.js';
 import type { FoundingSealStanding } from '../chain/account-builder.js';

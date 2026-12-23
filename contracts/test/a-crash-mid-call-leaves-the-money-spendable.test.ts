@@ -1,11 +1,11 @@
 /** A vault's pool lost to a crash mid-call is rebuilt by replaying its history against the chain's note set, which
  * decides what is live in either crash window; every note the replay names must spend. */
+import { type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { changeCoinOf, paidCoinsTo } from 'vaults-core/midnight/vault-coins.js';
+import { paidCoinOf } from 'vaults-core/midnight/vault-made-coins.js';
+import { replayVault, type VaultEvent } from 'vaults-core/midnight/vault-recovery.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { type Hex, toHex } from '../../src/core/crypto.js';
-import { changeCoinOf, paidCoinsTo } from '../../src/midnight/vault-coins.js';
-import { paidCoinOf } from '../../src/midnight/vault-made-coins.js';
-import { replayVault, type VaultEvent } from '../../src/midnight/vault-recovery.js';
 import { ledger as vaultLedger, pureCircuits as vaultCircuits } from '../managed-vault/contract/index.js';
 import {
   ACCOUNT_KEYS_ON_DISK,

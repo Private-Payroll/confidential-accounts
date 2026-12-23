@@ -4,8 +4,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-import { ranDirectly } from '../../scripts/run-directly.mjs';
-
 export const PROMISE_RULES = new Set([
   '@typescript-eslint/no-floating-promises',
   '@typescript-eslint/no-misused-promises',
@@ -34,6 +32,17 @@ export const enabledRules = (config) =>
     )
   );
 
+/**
+ * What paths new in `head` record under each rule, beside what paths gone from `base` held there: a new path may take only
+ * what gone ones held, so a split or a rename passes and a move of a violation to a path that stays does not.
+ * @returns {{ rule: string, total: number, gone: number }[]}
+ */
+export const takenByNewPaths = (base, head) => {
+  const gone = totals(Object.fromEntries(Object.entries(base).filter(([file]) => !(file in head))));
+  const added = totals(Object.fromEntries(Object.entries(head).filter(([file]) => !(file in base))));
+  return [...added].map(([rule, total]) => ({ rule, total, gone: gone.get(rule) ?? 0 }));
+};
+
 /** Every reason `head` records more than `base` allows; empty when it may land. `turnedOn` are rules this change turns on. */
 export const rises = (base, fullHead, turnedOn = new Set()) => {
   const out = [];
@@ -47,13 +56,8 @@ export const rises = (base, fullHead, turnedOn = new Set()) => {
   for (const [rule, total] of totals(head)) {
     if (total > (before.get(rule) ?? 0)) out.push(`${rule}: ${total} recorded, ${before.get(rule) ?? 0} before`);
   }
-  // A path new here may take, per rule, only what paths gone from here held: a split or a rename, never a move.
-  const gone = totals(Object.fromEntries(Object.entries(base).filter(([file]) => !(file in head))));
-  const added = totals(Object.fromEntries(Object.entries(head).filter(([file]) => !(file in base))));
-  for (const [rule, total] of added) {
-    if (total > (gone.get(rule) ?? 0))
-      out.push(`${rule}: ${total} recorded on new paths, ${gone.get(rule) ?? 0} on paths gone`);
-  }
+  for (const { rule, total, gone } of takenByNewPaths(base, head))
+    if (total > gone) out.push(`${rule}: ${total} recorded on new paths, ${gone} on paths gone`);
   for (const [file, rules] of Object.entries(head)) {
     for (const [rule, { count }] of Object.entries(rules)) {
       if (PROMISE_RULES.has(rule) && !PROMISE_ENTRIES_ALLOWED.has(file))
@@ -67,9 +71,9 @@ export const rises = (base, fullHead, turnedOn = new Set()) => {
   return out;
 };
 
-const read = (path) => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null);
+export const read = (path) => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : null);
 
-if (ranDirectly(import.meta)) {
+if (import.meta.main) {
   const [basePath, headPath, flag, configBefore] = process.argv.slice(2);
   const head = read(headPath) ?? {};
   const base = read(basePath);

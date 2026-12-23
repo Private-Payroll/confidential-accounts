@@ -1,5 +1,6 @@
 /** How much life a company's recorded creation steps have left to land, by this service's clock. */
-import { A_STEP_MAY_BE_REPLACED_BELOW_MS, A_STEP_NEEDS_LEFT_MS } from '../midnight/intent-lifetime.js';
+import { A_STEP_MAY_BE_REPLACED_BELOW_MS, A_STEP_NEEDS_LEFT_MS } from 'vaults-core/midnight/intent-lifetime.js';
+
 import type { AccountCreationDeps } from './account-creation.js';
 
 const EXPIRY_MARGIN_MS = 5 * 60_000;

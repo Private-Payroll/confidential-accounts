@@ -14,26 +14,26 @@
  * before the company's first anchor, which holds the records it was founded
  * with and is made by its founding seat alone.
  */
-import type { Hex } from '../../../src/core/crypto.js';
-import { carriedEntryRefusal } from '../../../src/midnight/carried-entry.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { carriedEntryRefusal } from 'vaults-core/midnight/carried-entry.js';
 import {
   companyRecordEntry,
   ENTRIES_AT_ONCE,
   entryIdOf,
   type ManifestEntry
-} from '../../../src/midnight/record-manifest.js';
+} from 'vaults-core/midnight/record-manifest.js';
 import {
   FOUNDING_RECORDS,
   heldStandingOf,
   type RecordsAsked,
   type RecordsHeld
-} from '../../../src/midnight/records-held.js';
+} from 'vaults-core/midnight/records-held.js';
 import {
   fromCompanyWire,
   verifiedCompanyFiler,
   type CompanyRecordKind,
   type SealedCompanyRecord
-} from '../../../src/midnight/sealed-record-wire.js';
+} from 'vaults-core/midnight/sealed-record-wire.js';
 import type { ManifestService } from './record-entered-here.js';
 import type { CompanyView } from './company-view.js';
 

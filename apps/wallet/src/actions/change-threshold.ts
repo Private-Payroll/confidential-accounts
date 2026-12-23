@@ -5,28 +5,21 @@
 import { readVaultAddress } from 'midnight-identity/profile/company-label';
 import type { AccountGovernance } from 'midnight-identity/profile/records-key';
 import type { ActIntent } from 'midnight-identity/profile/request';
-
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { thresholdCarryBar, type ThresholdChange, thresholdChangeRefusal } from 'vaults-core/core/vault-approvers.js';
 import {
   changeThresholdOnDevice,
   changeVaultThresholdOnDevice,
   type GovernanceDoors,
   type GovernedOutcome,
   type ThresholdChangeSteps
-} from '../../../../packages/web-shared/src/company-change-on-device.js';
-import type { RoundChangeOnTheWire } from '../../../../packages/web-shared/src/governed-call-builder.js';
-import { nothingWasSentBy, withCompanyKeys } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import {
-  ApprovalNotOwed,
-  WithdrawnWhileSent
-} from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
-import { openTheRoundHere } from '../../../../packages/web-shared/src/round-opened-here.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import type { Hex } from '../../../../src/core/crypto.js';
-import {
-  thresholdCarryBar,
-  type ThresholdChange,
-  thresholdChangeRefusal
-} from '../../../../src/core/vault-approvers.js';
+} from 'vaults-web-shared/company-change-on-device.js';
+import type { RoundChangeOnTheWire } from 'vaults-web-shared/governed-call-builder.js';
+import { nothingWasSentBy, withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+import { ApprovalNotOwed, WithdrawnWhileSent } from 'vaults-web-shared/proposal-approved-on-device.js';
+import { openTheRoundHere } from 'vaults-web-shared/round-opened-here.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+
 import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
 import { approversHere, runsOutrunHere } from './approvers-here.js';
 import {

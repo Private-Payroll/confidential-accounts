@@ -4,12 +4,12 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { invitationLink } from 'vaults-core/core/invitation.js';
 import { KitProvider, languagesFrom } from 'vaults-ui';
 import type * as keyringModule from 'vaults-web-shared/keyring.js';
 import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { invitationLink } from '../../../../src/core/invitation.js';
 import type * as companyRecordsModule from '../adapters/company-records.js';
 import type * as filingJudgeModule from '../adapters/filing-judge.js';
 import type * as sessionModule from '../adapters/session.js';

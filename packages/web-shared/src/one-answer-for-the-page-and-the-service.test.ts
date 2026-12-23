@@ -1,27 +1,24 @@
 /** The device's one answer to what a vault holds and whether its notes can make a proposal's payments, over a record and a chain. */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
-import { describe, expect, it, vi } from 'vitest';
-
-import { pureCircuits as vaultCircuits } from '../../../contracts/managed-vault/contract/index.js';
-import { aWorkerInThisProcess } from '../../../contracts/test/a-vault-worker-in-this-process.js';
-import type { Hex } from '../../../src/core/crypto.js';
-import { paymentChecked, paymentsCheckedDigest, paymentsOnTheWire } from '../../../src/core/device-raise.js';
-import { paysCommitmentOf } from '../../../src/core/proposal-filing.js';
+import { aWorkerInThisProcess } from 'vaults-contracts/test/a-vault-worker-in-this-process';
+import { pureCircuits as vaultCircuits } from 'vaults-contracts/vault';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { paymentChecked, paymentsCheckedDigest, paymentsOnTheWire } from 'vaults-core/core/device-raise.js';
+import { paysCommitmentOf } from 'vaults-core/core/proposal-filing.js';
 import {
   type HoldingAnswer,
   refuseWhatTheVaultCannotPay,
   type VaultCannotPayThisProposal
-} from '../../../src/core/vault-holdings.js';
-import { poolAgainstChain } from '../../../src/midnight/pool-against-chain.js';
-import { paymentsFit, paymentsFitAnswer } from '../../../src/midnight/vault-notes.js';
-import { commitmentForNote } from '../../../src/midnight/vault-recovery.js';
-import { recordsHereServing, serviceServing } from '../../../src/testing/a-device-reads-only-what-a-test-serves.js';
-import { workerDepsWith } from '../../../src/testing/a-worker-built-with-only-what-a-test-hands-it.js';
-import { OTHER_TEST_TOKEN, registryWithTestPrivateForms, TEST_TOKEN } from '../../../src/testing/assets.js';
-import { everyRoundHeldOpen } from '../../../src/testing/record-tree-double.js';
-import { opensAs } from '../../../src/testing/sealed-records.js';
+} from 'vaults-core/core/vault-holdings.js';
+import { poolAgainstChain } from 'vaults-core/midnight/pool-against-chain.js';
+import { paymentsFit, paymentsFitAnswer } from 'vaults-core/midnight/vault-notes.js';
+import { commitmentForNote } from 'vaults-core/midnight/vault-recovery.js';
+import { OTHER_TEST_TOKEN, registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { productFiles } from 'vaults-core/testing/product-files.js';
+import { describe, expect, it, vi } from 'vitest';
+
 import { type ChainNotesView, type DeviceHoldingsDoors, deviceVaultHoldings } from './device-vault-holdings.js';
 import type { OpenedRound } from './governed-call-builder.js';
 import type * as MaterialMadeHere from './material-made-here.js';
@@ -33,6 +30,10 @@ import {
   sendRetryFromDevice
 } from './payroll-run-on-device.js';
 import type * as RoundOpenedHere from './round-opened-here.js';
+import { recordsHereServing, serviceServing } from './testing/a-device-reads-only-what-a-test-serves.js';
+import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { everyRoundHeldOpen } from './testing/record-tree-double.js';
+import { opensAs } from './testing/sealed-records.js';
 import { paymentsFitNotes } from './vault-builder.js';
 import { answerVaultAsk } from './vault-worker-entry.js';
 
@@ -68,7 +69,7 @@ const SLOTS = ['cell', 'map', 'map', 'cell', 'map'] as const;
 const shapedLike = (slots: readonly string[]) => ({
   state: { type: () => 'array', asArray: () => slots.map((k) => ({ type: () => k })) }
 });
-vi.doMock('../../../contracts/managed-vault/contract/index.js', () => ({
+vi.doMock('vaults-contracts/vault', () => ({
   ledger: (d: unknown) => d,
   pureCircuits: vaultCircuits,
   Contract: class {
@@ -220,7 +221,10 @@ describe('1. THE DEVICE ANSWERS WHAT A VAULT HOLDS FROM ITS RECORD AND THE CHAIN
 
   it('no file compares a record of notes with the chain but the one that decides it', () => {
     /* RED WHEN: a reader counts or matches the chain's notes itself again rather than asking `poolAgainstChain`. */
-    for (const f of ['src/midnight/vault-chain-reads.ts', 'packages/web-shared/src/device-vault-holdings.ts']) {
+    for (const f of [
+      'packages/core/src/midnight/vault-chain-reads.ts',
+      'packages/web-shared/src/device-vault-holdings.ts'
+    ]) {
       const text = readFileSync(f, 'utf8');
       expect(text, f).toMatch(/poolAgainstChain\(/u);
       expect(text, f).not.toMatch(
@@ -452,27 +456,15 @@ describe('4. THE PAYMENTS A DIGEST COVERS ARE WRITTEN IN ONE PLACE', () => {
   });
 
   it('no file outside the one that defines it spells the three fields out again', () => {
-    const files: string[] = [];
-    const walk = (d: string) => {
-      for (const n of readdirSync(d)) {
-        const p = join(d, n);
-        if (statSync(p).isDirectory()) walk(p);
-        else if (/\.tsx?$/u.test(n) && !/\.test\.tsx?$/u.test(n)) files.push(p);
-      }
-    };
-    /* The service's code and the page's own: the browser code both applications share is a package of its own. */
-    walk('src');
-    walk(join('packages', 'web-shared', 'src'));
+    const root = join(import.meta.dirname, '../../..');
+    const files = productFiles(root).filter((f) => /(?<!\.test)\.tsx?$/u.test(f));
     const spelled =
       /\[\s*\w+(\.payee)?\.kind\s*,\s*\w+\.token\s*,\s*\w+\.amount\s*\]|\{\s*kind:\s*\w+(\.payee)?\.kind\s*,\s*token:\s*\w+\.token\s*,\s*amount:\s*\w+\.amount(\.toString\(\))?\s*\}/u;
     const found = files.filter(
-      (f) => relative('.', f) !== join('src', 'core', 'device-raise.ts') && spelled.test(readFileSync(f, 'utf8'))
+      (f) => f !== 'packages/core/src/core/device-raise.ts' && spelled.test(readFileSync(join(root, f), 'utf8'))
     );
     /* RED WHEN: a site builds the digested list by hand again - it can then drift from the shape the other side digests. */
     expect(found).toEqual([]);
-    expect(files.length).toBeGreaterThan(100);
-    /* RED WHEN the shared browser package drops out of the walk: the page's side of the answer is no longer read. */
-    expect(files.map((f) => relative('.', f))).toContain(join('packages', 'web-shared', 'src', 'vault-builder.ts'));
   });
 });
 

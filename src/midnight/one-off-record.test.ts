@@ -1,13 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { newSymmetricKey, unseal, type Hex } from '../core/crypto.js';
-import { purposeKey } from '../core/sealed-records.js';
-import { toCompanyWire, whyThisIsNotACompanyRecord } from './sealed-record-wire.js';
-import { payeeFor, unshieldedPayeeFor } from '../testing/payees.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from '../testing/assets.js';
+import { newSymmetricKey, unseal, type Hex } from 'vaults-core/core/crypto.js';
+import { purposeKey } from 'vaults-core/core/sealed-records.js';
+import { toCompanyWire, whyThisIsNotACompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { payeeFor, unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import {
   newOneOffId, newOneOffSeed, ONE_OFF_KIND, ONE_OFF_SEALED_BYTES, OneOffRefused, openOneOff, oneOffTidied, sealOneOff,
   type OneOffGiven,
-} from './one-off-record.js';
+} from 'vaults-core/midnight/one-off-record.js';
 
 const NET = 'undeployed' as const;
 const REGISTRY = registryWithTestPrivateForms();

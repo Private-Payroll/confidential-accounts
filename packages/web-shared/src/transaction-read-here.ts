@@ -3,16 +3,15 @@
  * public deposits and coins it carries for a contract, with nothing taken from whoever handed it over.
  */
 import type * as Ledger from '@midnightntwrk/ledger-v9';
-
-import { bare, nameOf } from '../../../src/core/crypto.js';
-import type { CallAsBuilt } from '../../../src/midnight/note-index.js';
-import { type CallAndItsClaims, callAndItsClaims } from './calls-a-vault-claims.js';
+import { bare, nameOf } from 'vaults-core/core/crypto.js';
+import { type CallAndItsClaims, callAndItsClaims } from 'vaults-core/midnight/calls-a-vault-claims.js';
+import type { CallAsBuilt } from 'vaults-core/midnight/note-index.js';
 import {
   PUBLIC_DEPOSIT_ENTRY,
   type PublicDepositCallRefusal,
   publicTakesOfTranscript,
   readPublicDepositCall
-} from './public-deposit-call.js';
+} from 'vaults-core/midnight/public-deposit-call.js';
 
 /** What a transaction says of itself, read from its own bytes, with nothing taken from whoever handed them over. */
 export interface TransactionRead {

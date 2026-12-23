@@ -2,8 +2,9 @@
  * Which ledger fields each proving circuit writes, read from the compiled contract's own JavaScript: each query holding
  * an insert, a removal or an increment, placed in a field by its whole path through the contract's own field table.
  */
-import type { FieldPath } from '../../packages/web-shared/src/ledger-field-paths.js';
-import { callSpansFlat, classifyQuery, fieldReadAt, indexDescriptor } from '../../scripts/artifact-scan.js';
+import type { FieldPath } from 'vaults-core/midnight/ledger-field-paths.js';
+
+import { callSpansFlat, classifyQuery, fieldReadAt, indexDescriptor } from '../scripts/artifact-scan.js';
 
 const METHOD = /^ {2}(?:async )?(_[A-Za-z0-9]+_\d+)\(/gmu;
 const CALL = /this\.(_[A-Za-z0-9]+_\d+)\(/gu;

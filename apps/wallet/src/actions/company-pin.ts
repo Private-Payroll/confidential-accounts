@@ -11,13 +11,7 @@ import {
   type AccountAddress,
   type CompanyLabel
 } from 'midnight-identity/profile/company-label';
-import {
-  pinIn,
-  withPin,
-  type Keyring,
-  type PendingSeat,
-  type PinFrom
-} from '../../../../packages/web-shared/src/keyring-blob.js';
+import { pinIn, withPin, type Keyring, type PendingSeat, type PinFrom } from 'vaults-web-shared/keyring-blob.js';
 import type { StepContext } from './definition.js';
 
 /** What the saved keys say of a label: pinned to an account, and how; no pin; or no saved keys open to say. */

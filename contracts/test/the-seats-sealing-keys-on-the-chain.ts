@@ -4,18 +4,18 @@ import * as L from '@midnightntwrk/ledger-v9';
 import type { Identity } from 'midnight-identity';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
-
-import { ownCopyOpenerFor, ownPayKeyOpenerFor } from '../../apps/wallet/src/keyring/own-copy-opener.js';
-import { fieldPathsOf } from '../../packages/web-shared/src/ledger-field-paths.js';
-import { fromHex, type Hex } from '../../src/core/crypto.js';
+import { fromHex, type Hex } from 'vaults-core/core/crypto.js';
+import { fieldPathsOf } from 'vaults-core/midnight/ledger-field-paths.js';
 import {
   cellCountOf,
   cellsOf,
   SEALING_KEY_BYTES,
   sealingKeyPairOf,
   type SecretReader
-} from '../../src/midnight/on-chain-seal.js';
-import type { ASeat } from '../../src/testing/a-seat-that-opens-its-own-copy.js';
+} from 'vaults-core/midnight/on-chain-seal.js';
+import type { ASeat } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { ownCopyOpenerFor, ownPayKeyOpenerFor } from 'vaults-wallet/keyring/own-copy-opener';
+
 import ACCOUNT_INFO from '../managed/compiler/contract-info.json' with { type: 'json' };
 
 const SEALING_KEYS = fieldPathsOf(ACCOUNT_INFO).find((f) => f.name === 'sealingKeys')?.path;

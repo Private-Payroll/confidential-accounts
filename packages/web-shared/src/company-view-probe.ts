@@ -1,8 +1,9 @@
 /** The check before a view writes or sends: whether another signer changed the company since the view read it. */
-import { GRANTS_RECORD } from '../../../src/midnight/grants-record.js';
-import { type ManifestEntry, recordKeyOf } from '../../../src/midnight/record-manifest.js';
-import type { RecordName } from '../../../src/midnight/record-tree.js';
-import type { DirectoryFiling } from '../../../src/midnight/seat-directory.js';
+import { GRANTS_RECORD } from 'vaults-core/midnight/grants-record.js';
+import { type ManifestEntry, recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
+import type { RecordName } from 'vaults-core/midnight/record-tree.js';
+import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
+
 import { inParts } from './company-view-batch.js';
 import { type RecordSource, type RecordWrite, type ServedFact, servedFactsOf } from './records-source.js';
 import { LANDED_EVERY_MS, LANDED_WITHIN_MS } from './watched-on-the-chain.js';

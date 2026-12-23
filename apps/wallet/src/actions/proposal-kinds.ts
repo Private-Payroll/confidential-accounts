@@ -2,16 +2,13 @@
  * through this wallet's own indexer, and approved or carried out only while it is owed. */
 import type { AccountGovernance } from 'midnight-identity/profile/records-key';
 import type { ActIntent } from 'midnight-identity/profile/request';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { RoundOnChain } from 'vaults-web-shared/governed-call-builder.js';
+import { nothingWasSentBy } from 'vaults-web-shared/governed-call-on-device.js';
+import { SentStraightNotRecorded } from 'vaults-web-shared/hand-over.js';
+import { ApprovalNotOwed, WithdrawnWhileSent } from 'vaults-web-shared/proposal-approved-on-device.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 
-import type { RoundOnChain } from '../../../../packages/web-shared/src/governed-call-builder.js';
-import { nothingWasSentBy } from '../../../../packages/web-shared/src/governed-call-on-device.js';
-import { SentStraightNotRecorded } from '../../../../packages/web-shared/src/hand-over.js';
-import {
-  ApprovalNotOwed,
-  WithdrawnWhileSent
-} from '../../../../packages/web-shared/src/proposal-approved-on-device.js';
-import type { VaultBuilderClient } from '../../../../packages/web-shared/src/vault-worker-client.js';
-import { messageOf } from '../../../../src/core/what-was-thrown.js';
 import { addSignerKind, type AddSignerReach } from './add-signer-kind.js';
 import { thresholdKind } from './change-threshold.js';
 import type { CompanyChain, CompanyReach } from './company-reach.js';

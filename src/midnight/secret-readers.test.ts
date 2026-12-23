@@ -1,19 +1,18 @@
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { signRecordsKey } from 'midnight-identity/profile/records-key';
-import { describe, expect, it } from 'vitest';
-
-import type { RosterVaultKeys } from '../core/vault-keys.js';
-import { accountAddressFrom, companyLabelFrom } from '../testing/branded-ids.js';
-import { leafOfTheContract, seatOpenedFor } from '../testing/directory-seats.js';
-import { recordsKeypairFrom } from './company-nonce-secret.js';
+import type { RosterVaultKeys } from 'vaults-core/core/vault-keys.js';
+import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
 import {
   READER_REFUSAL,
   readerRefusalOf,
   rosterRefusalOf,
   type RosterToCheck,
   type SecretReadersToCheck
-} from './secret-readers.js';
+} from 'vaults-core/midnight/secret-readers.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { leafOfTheContract, seatOpenedFor } from 'vaults-web-shared/testing/directory-seats.js';
+import { describe, expect, it } from 'vitest';
 
 /* Every seat a vault's secret is sealed to, and every signer's keys, checked on the device that approves it; each check
  * reads only what it is handed. */

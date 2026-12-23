@@ -1,6 +1,7 @@
 // A waiting seat request let go, checked against the account as it is now, with its invitation, in one transaction.
-import type { WaitingSignerWithdrawal } from '../core/invitation.js';
-import type { Invite } from '../core/types.js';
+import type { WaitingSignerWithdrawal } from 'vaults-core/core/invitation.js';
+import type { Invite } from 'vaults-core/core/types.js';
+
 import { type CompanyOps, partVersionsOf, versionOf } from '../db/postgres-store.js';
 import type { DirectoryNow } from './seat-directory-route.js';
 

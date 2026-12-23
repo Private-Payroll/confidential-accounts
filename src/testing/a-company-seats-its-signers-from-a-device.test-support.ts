@@ -3,14 +3,13 @@ import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { signDirectoryEntry } from 'midnight-identity/profile/records-key';
-
-import { NO_ASSET } from '../core/assets.js';
-import { type Hex, newSigningKeypair, signingPublicKeyOf } from '../core/crypto.js';
-import { SimulatedLedger } from '../core/ledger.js';
-import { newSeatBlinding, type SeatOpening } from '../core/seat-opening.js';
-import { storedSignerLeaf } from '../core/signer-leaf.js';
-import { MidnightCommitments } from '../midnight/commitments.js';
-import { bodyField, bodyString } from './answer-body.js';
+import { NO_ASSET } from 'vaults-core/core/assets.js';
+import { type Hex, newSigningKeypair, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { SimulatedLedger } from 'vaults-core/core/ledger.js';
+import { newSeatBlinding, type SeatOpening } from 'vaults-core/core/seat-opening.js';
+import { storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
 
 type CommitteeKey = ReturnType<typeof committeeKeyFor>;
 

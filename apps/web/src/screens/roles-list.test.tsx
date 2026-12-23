@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom } from 'vaults-ui';
-import { mayInvite, READER_PURPOSES, RIGHTS_PRESET, ROLES, SIGNER_ROLES } from '../../../../src/core/roles.js';
+import { mayInvite, READER_PURPOSES, RIGHTS_PRESET, ROLES, SIGNER_ROLES } from 'vaults-core/core/roles.js';
 import { DEFAULT_PREFERENCES } from '../preferences.js';
 import { VIEWS } from '../pages.js';
 import { ENGLISH } from '../english.test-support.js';

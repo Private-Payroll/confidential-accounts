@@ -3,12 +3,12 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { assets } from 'vaults-core/core/assets.js';
+import { invitationIdOf, invitationLink } from 'vaults-core/core/invitation.js';
 import type * as keyringModule from 'vaults-web-shared/keyring.js';
 import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
 import { describe, expect, it, vi } from 'vitest';
 
-import { assets } from '../../../../src/core/assets.js';
-import { invitationIdOf, invitationLink } from '../../../../src/core/invitation.js';
 import { privateAddressHere, publicAddressHere } from '../addresses-here.test-support.js';
 import type * as filingJudgeModule from './filing-judge.js';
 import { aViewOf } from './page-view.test-support.js';

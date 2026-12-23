@@ -9,8 +9,8 @@
  * nothing else rides along to that address; and a redirect from that address is an error, so the call is never
  * sent on to an address the company did not choose.
  */
-import { NotHandedOver, ServiceNotReached } from '../../../../packages/web-shared/src/hand-over.js';
-import { serviceAddressRefusal } from '../../../../src/midnight/company-service-record.js';
+import { serviceAddressRefusal } from 'vaults-core/midnight/company-service-record.js';
+import { NotHandedOver, ServiceNotReached } from 'vaults-web-shared/hand-over.js';
 
 /** Where on the company's own service a finished call is handed. */
 export const COMPANY_SERVICE_ROUTE = '/relay';

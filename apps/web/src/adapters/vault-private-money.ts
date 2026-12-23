@@ -1,5 +1,9 @@
 import { type AccountAddress, type CompanyLabel, readAccountAddress } from 'midnight-identity/profile/company-label';
 import { type CopyHandedIn, MOST_COPIES } from 'midnight-identity/profile/request';
+import { type AssetRegistry, assets } from 'vaults-core/core/assets.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import type { SealedAccount } from 'vaults-core/core/types.js';
+import { SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
 import { type PrivateAmount, privateAmount } from 'vaults-ui';
 import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import type { DeviceRecords, DeviceSigner } from 'vaults-web-shared/deposit-on-device.js';
@@ -29,10 +33,6 @@ import { wireOf } from 'vaults-web-shared/vault-payment-in-flight.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import type { VaultsReadOnce } from 'vaults-web-shared/vaults-read-in-the-view.js';
 
-import { type AssetRegistry, assets } from '../../../../src/core/assets.js';
-import type { Hex } from '../../../../src/core/crypto.js';
-import type { SealedAccount } from '../../../../src/core/types.js';
-import { SealedNotePool } from '../../../../src/midnight/vault-pool.js';
 import { FAULT, Fault } from '../faults.js';
 import {
   companyKeysFor,

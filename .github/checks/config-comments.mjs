@@ -74,7 +74,7 @@ export const problems = (path, text) => {
   return out;
 };
 
-if (process.argv[1] === import.meta.filename) {
+if (import.meta.main) {
   const args = process.argv.slice(2);
   const files = (args[0] === '--list' ? readFileSync(0, 'utf8').split('\n') : args).filter(isChecked);
   let bad = 0;

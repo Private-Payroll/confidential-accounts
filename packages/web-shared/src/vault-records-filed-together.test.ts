@@ -2,11 +2,11 @@
  * **VAULT RECORDS FILED AS ONE BATCH THROUGH A STEP'S VIEW:** the view checks once, sends each write in order and stops at
  * the first refused; what landed is entered with one entry write, the rest are answered as not filed and the next batch files them.
  */
+import { newSigningKeypair, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { sealPool, VaultRecordRefused } from 'vaults-core/midnight/vault-pool.js';
+import { bodyField, bodyList } from 'vaults-core/testing/answer-body.js';
 import { describe, expect, it } from 'vitest';
 
-import { newSigningKeypair, newWrappingKeypair } from '../../../src/core/crypto.js';
-import { sealPool, VaultRecordRefused } from '../../../src/midnight/vault-pool.js';
-import { bodyField, bodyList } from '../../../src/testing/answer-body.js';
 import { companyViewFor, viewHeldOver } from './company-view.js';
 import { aViewDoors, believeAll, messageOf, NO_NOTES, noHeldRead, reasonOf } from './company-view.test-support.js';
 import { CompanyChangedMeanwhile, type HoldersStanding } from './company-view-probe.js';
