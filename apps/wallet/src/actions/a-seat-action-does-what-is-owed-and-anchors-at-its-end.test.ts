@@ -2,10 +2,9 @@ import { intentShapeOf, routeOf } from 'midnight-identity/profile/request';
 import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import { SEALED_KEY_BYTES } from 'vaults-core/midnight/on-chain-seal.js';
 import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
-import { aDirectoryFiling } from 'vaults-web-shared/company-view.test-support.js';
-import type { AnsweredCall } from 'vaults-web-shared/records-source.js';
+import type { DepositInFlight } from 'vaults-web-shared/private-deposit-in-flight.js';
+import type { AnsweredCall } from 'vaults-web-shared/service-asks.js';
 import { inFlightInMemory } from 'vaults-web-shared/vault-operation.test-support.js';
-import type { DepositInFlight } from 'vaults-web-shared/vault-private-deposit.js';
 import { NOT_SEALED } from 'vaults-web-shared/vault-records-filed-again-here.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -52,7 +51,7 @@ import {
   viewOfTheStep,
   withItsView
 } from './a-seat-action-over-its-shared-steps.test-support.js';
-import { type StepContext, StepRefused } from './definition.js';
+import type { StepContext } from './definition.js';
 import { ActionStopped } from './run.js';
 import { callOf, NO_VIEW_OPENED } from './step-views.test-support.js';
 
@@ -62,8 +61,6 @@ import { callOf, NO_VIEW_OPENED } from './step-views.test-support.js';
  */
 
 beforeEach(resetTheSteps);
-
-const whyRefused = (e: unknown): string | null => (e instanceof StepRefused ? e.words.key : null);
 
 const leavingOf = async (doors: AnchorOnTheWayInDoors) => {
   if (doors.leaving === undefined) throw new Error('the anchor was handed no read of who is leaving');
@@ -152,6 +149,16 @@ describe("the head changes the company's key first, then follows the roster, all
     expect(followed.doors?.companyKeys).toBe(KEYS_AFTER_THE_CHANGE);
     expect(followed.doors?.reads).toBe(ROSTER_READS);
     expect(told).toEqual({ upkeep: UPKEEP.done });
+  });
+
+  it('files a retirement nobody filed before the key is changed, and reads the company again for it', async () => {
+    t.retirement = true;
+    const c = company([reachWith(), reachWith()]);
+    const { ctx } = ctxWith('give-vault-keys');
+    await upkeepSteps(c.doors, {}).first.run(ctx);
+    /* RED WHEN: the key is changed over a seat nobody retired, so its person can be seated again and believed by no device. */
+    expect(t.order).toEqual(['retire', 'rotate', 'roster']);
+    expect(c.renewed[0]).toBe(1);
   });
 
   /* RED WHEN: an offer of vault keys the fold refused is dropped, so the upkeep says done while that seat can sign for no vault. */
@@ -320,7 +327,7 @@ describe('a private deposit made after the head filed something', () => {
     const action = privateDepositAction({
       ...theActionsReach,
       balance: nothingElse('balancing a deposit'),
-      kept: () => ({ inFlight: inFlightInMemory<DepositInFlight>() }),
+      kept: () => ({ inFlight: inFlightInMemory<DepositInFlight>(), publicInFlight: inFlightInMemory() }),
       reachFor: async () => {
         reads += 1;
         return reachWith();
@@ -335,7 +342,7 @@ describe('a private deposit made after the head filed something', () => {
       token: '9b'.repeat(32),
       amount: '5'
     };
-    (ctx as { intent: unknown }).intent = { name: 'private-deposit', fields };
+    Object.assign(ctx, { intent: { name: 'private-deposit', fields }, confirm: async () => undefined });
     const steps = action.steps(ctx.intent);
     for (const s of steps.slice(0, 3)) await s.run(ctx);
     /* RED WHEN: the deposit step finds the company the head let go of and refuses, so a deposit after any upkeep is never made. */
@@ -540,13 +547,9 @@ describe("the tail seals the company's newest pay key to every seat owed it, bef
     const reach = givingReach('admin', {
       builder: { ...THE_WALLETS_BUILDER, sealToSeat: async () => 'sealed-tx' },
       handOver: {
-        path: 'service',
-        fallback: {
-          toChain: async (tx, call) => {
-            sent.push([tx, call]);
-          },
-          fellBack: () => undefined,
-          taken: () => false
+        path: 'chain',
+        toChain: async (tx, call) => {
+          sent.push([tx, call]);
         }
       }
     });
@@ -772,80 +775,7 @@ describe('the upkeep says what it could not do, and stops only for what the page
     expect(told).toEqual({ upkeep: UPKEEP.partial, anchored: 0 });
   });
 
-  it('stops at the step when the service did not confirm sending the anchor', async () => {
-    /* The anchor's send, as each attempt writes it through the step's view. */
-    t.onTheWayIn = async (doors) => {
-      try {
-        await doors.view.current().write([{ to: 'proven', tx: 'AAAA' }]);
-      } catch {
-        return { notAnchored: 'not sent' };
-      }
-      return { anchored: 1, head: '00' };
-    };
-    const { ctx, calls } = ctxWith('create-vault', {
-      answer: (m, p) => (m === 'POST' && p.endsWith('/proven') ? { status: 502, body: { error: 'down' } } : undefined)
-    });
-    const e = await upkeepSteps(company([withItsView(reachWith(), ctx)]).doors, {})
-      .last.run(ctx)
-      .catch((x: unknown) => x);
-    expect(calls).toContain('POST /api/accounts/acc_1/proven');
-    /* RED WHEN: an anchor that may have been sent is swallowed by the upkeep, so the page is told the action is done with nothing unconfirmed. */
-    expect(e).toBeInstanceOf(StepRefused);
-    expect(whyRefused(e)).toBe('act.upkeep.why.not-confirmed');
-  });
-
-  it('does not say an anchor may have been sent when the check before it was refused and nothing left', async () => {
-    /* The anchor's send, as each attempt writes it through the step's view. */
-    t.onTheWayIn = async (doors) => {
-      try {
-        await doors.view.current().write([{ to: 'proven', tx: 'AAAA' }]);
-      } catch {
-        return { notAnchored: 'not sent' };
-      }
-      return { anchored: 1, head: '00' };
-    };
-    let newest = 0;
-    /* The view's first read of the newest versions is answered; the check before the anchor's send is refused. */
-    const { ctx, calls } = ctxWith('create-vault', {
-      answer: (m, p) =>
-        m === 'POST' && p.endsWith('/manifest/newest') && (newest += 1) > 1
-          ? { status: 503, body: { error: 'down' } }
-          : undefined
-    });
-    const e = await upkeepSteps(company([withItsView(reachWith(), ctx)]).doors, {})
-      .last.run(ctx)
-      .catch((x: unknown) => x);
-    expect(calls).not.toContain('POST /api/accounts/acc_1/proven');
-    /* RED WHEN: a send the view's check stopped before it left is told to the page as one that may have been sent. */
-    expect(whyRefused(e)).not.toBe('act.upkeep.why.not-confirmed');
-  });
-
-  it('counts only the write that failed: a refused write that sends nothing, before a send in its batch, is not unconfirmed', async () => {
-    t.onTheWayIn = async (doors) => {
-      try {
-        await doors.view.current().write([
-          { to: 'directory', filing: aDirectoryFiling(1) },
-          { to: 'proven', tx: 'AAAA' }
-        ]);
-      } catch {
-        return { notAnchored: 'not sent' };
-      }
-      return { anchored: 1, head: '00' };
-    };
-    const { ctx, calls } = ctxWith('create-vault', {
-      answer: (m, p) =>
-        m === 'PUT' && p.endsWith('/directory/1') ? { status: 500, body: { error: 'down' } } : undefined
-    });
-    const e = await upkeepSteps(company([withItsView(reachWith(), ctx)]).doors, {})
-      .last.run(ctx)
-      .catch((x: unknown) => x);
-    expect(calls).toContain('PUT /api/accounts/acc_1/directory/1');
-    expect(calls).not.toContain('POST /api/accounts/acc_1/proven');
-    /* RED WHEN: a batch is counted as a send that may be out because a write in it sends, though the write that failed sent nothing. */
-    expect(whyRefused(e)).not.toBe('act.upkeep.why.not-confirmed');
-  });
-
-  it('counts a proposal call as unconfirmed only when it carried a transaction', async () => {
+  it('never counts a proposal written down as something that may have been sent', async () => {
     const tried = (body: string) => async (d: Parameters<typeof t.roster>[0]) => {
       try {
         await d.view.current().write([{ to: 'proposal-filed', body: JSON.parse(body) }]);
@@ -865,13 +795,6 @@ describe('the upkeep says what it could not do, and stops only for what the page
       upkeepSteps(company([withItsView(reachWith(), bare.ctx)]).doors, {}).first.run(bare.ctx)
     ).resolves.toBeUndefined();
     expect(bare.calls).toContain('POST /api/accounts/acc_1/proposals');
-    t.roster = tried('{"proposal":{},"salt":"ab","tx":"AAAA"}');
-    const sent = ctxWith('create-vault', refusing);
-    const e = await upkeepSteps(company([withItsView(reachWith(), sent.ctx)]).doors, {})
-      .first.run(sent.ctx)
-      .catch((x: unknown) => x);
-    /* RED WHEN: a raise that may have been sent with its transaction is swallowed by the upkeep. */
-    expect(whyRefused(e)).toBe('act.upkeep.why.not-confirmed');
   });
 
   it('never swallows a stop, even where the shared step it calls catches every error', async () => {

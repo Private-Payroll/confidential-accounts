@@ -2,48 +2,47 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cleanup, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { KitProvider, languagesFrom, privateAmount, publicAmount } from 'vaults-ui';
-import type { Company } from './adapters/company-records.js';
-import { untilPageShown } from './page-shown.test-support.js';
-import { ENGLISH } from './english.test-support.js';
 
-/*
- * ONE MENU. No page adds a second menu beside the main left menu: whatever a
- * page holds (its sections, lists or steps) is reached by tabs across the
- * top, and those tabs are the kit's one tabs component. Every page is drawn,
- * in the frame when its viewer is signed in, with the company's records
- * locked and again opened; and every file of the application is read, so a
- * later change cannot bring a second menu back on any page.
- *
- * And a test that opens a page waits for it through the one shared helper,
- * never for a fixed number of turns.
- */
+import { cleanup, render } from '@testing-library/react';
+import { KitProvider, languagesFrom, privateAmount, publicAmount } from 'vaults-ui';
+import type * as KeyringModule from 'vaults-web-shared/keyring.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as CompanyRecordsModule from './adapters/company-records.js';
+import type { Company } from './adapters/company-records.js';
+import type * as FilingJudgeModule from './adapters/filing-judge.js';
+import type * as HandoverStateModule from './adapters/handover-state.js';
+import type * as SessionModule from './adapters/session.js';
+import { ENGLISH } from './english.test-support.js';
+import { untilPageShown } from './page-shown.test-support.js';
+import type { PageId, Viewer } from './pages.js';
+
+/* One menu: no page adds a second beside the main left one; what a page holds is reached by the kit's tabs. Every
+ * page is drawn and every file read, so no later change brings another back. */
 const records = vi.hoisted(() => ({ company: { of: 'locked' } as unknown }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('./adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('./adapters/filing-judge.js')>())
+  ...(await real<typeof FilingJudgeModule>())
 }));
 vi.mock('./adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('./adapters/company-records.js')>()),
+  ...(await real<typeof CompanyRecordsModule>()),
   readCompany: async () => records.company
 }));
 vi.mock('./adapters/handover-state.js', async (real) => ({
-  ...(await real<typeof import('./adapters/handover-state.js')>()),
+  ...(await real<typeof HandoverStateModule>()),
   readHandover: async () => ({ of: 'held' })
 }));
 /* The waits between asks after a service could not check the sign-in are not waited for here; their lengths are pinned in the keyring's own tests. */
 vi.mock('vaults-web-shared/keyring.js', async (real) => {
-  const actual = await real<typeof import('vaults-web-shared/keyring.js')>();
+  const actual = await real<typeof KeyringModule>();
   return {
     ...actual,
     resumeSession: (carried?: Parameters<typeof actual.resumeSession>[0]) =>
-      actual.resumeSession(carried ?? null, async () => {})
+      actual.resumeSession(carried ?? null, async () => undefined)
   };
 });
 vi.mock('./adapters/session.js', async (real) => ({
-  ...(await real<typeof import('./adapters/session.js')>()),
+  ...(await real<typeof SessionModule>()),
   companyNamesFor: async () => new Map<string, string>()
 }));
 
@@ -52,15 +51,21 @@ const { SessionProvider } = await import('./session.js');
 const { DEFAULT_PREFERENCES } = await import('./preferences.js');
 const { addressOf, resolve: resolveAddress, RESOLVED } = await import('./router.js');
 const { EVERY_PAGE, mayOpen, VIEWS } = await import('./pages.js');
-type PageId = import('./pages.js').PageId;
-type Viewer = import('./pages.js').Viewer;
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    /* jsdom draws nothing, so there is nothing to do. */
+  }
+  unobserve() {
+    /* jsdom draws nothing, so there is nothing to do. */
+  }
+  disconnect() {
+    /* jsdom draws nothing, so there is nothing to do. */
+  }
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= function scrollIntoView() {
+  /* jsdom draws nothing, so there is nothing to do. */
+};
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
@@ -160,7 +165,7 @@ const OPEN: Company = {
   },
   vaults: {
     of: 'read',
-    value: [{ vault: 'x1', createdAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' }]
+    value: [{ vault: 'x1', recordedAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' }]
   },
   invitations: {
     of: 'read',
@@ -198,7 +203,7 @@ function drawNow(id: PageId) {
     choose: vi.fn(),
     signOut: vi.fn(),
     mac: true,
-    companiesChanged: vi.fn(async () => {})
+    companiesChanged: vi.fn(async () => undefined)
   };
   const view = render(
     <KitProvider languages={LANGUAGES} pick="en">
@@ -226,12 +231,8 @@ async function draw(id: PageId) {
 /** The main left menu, which is the one menu, and the kit's tab lists: the places navigation may be. */
 const ALLOWED = '[data-menu], [data-slot=tabs-list]';
 
-/**
- * The second menus drawn on a page: a nav or navigation landmark outside the
- * main menu; a tab list or tab that is not the kit's; a kit tab list set
- * down the side; or a list of three or more links to other pages, each entry
- * one link, outside the main menu and the kit's tabs.
- */
+/** The second menus drawn on a page: a nav or navigation landmark outside the main menu; a tab list or tab that is
+ * not the kit's; a kit tab list set down the side. */
 function secondMenusIn(container: HTMLElement): string[] {
   const found: string[] = [];
   const outside = (e: Element) => e.closest(ALLOWED) === null;
@@ -264,7 +265,7 @@ function secondMenusIn(container: HTMLElement): string[] {
 }
 
 beforeEach(() => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
   window.sessionStorage.clear();
   records.company = { of: 'locked' };
 });
@@ -274,11 +275,8 @@ afterEach(() => {
 });
 
 describe('one menu', () => {
-  /*
-   * RED WHEN: any page draws a second menu beside the main one: a nav, a
-   * menu, tabs that are not the kit's or that run down the side, or a list
-   * of links to other pages.
-   */
+  /* RED WHEN: any page draws a second menu beside the main one: a nav, a menu, tabs that are not the kit's or that
+   * run down the side, or a list of links to other pages. */
   it.each(EVERY_PAGE.map((p) => p.id))('%s has no second menu, with the records locked and opened', async (id) => {
     records.company = { of: 'locked' };
     expect(secondMenusIn(await draw(id)), 'locked').toEqual([]);
@@ -355,13 +353,8 @@ describe('one menu, in every file', () => {
     'apps/web/src/shell/company-switcher.tsx'
   ];
 
-  /*
-   * RED WHEN: a file of the application writes a menu of its own (a nav, a
-   * tab list, a menu), imports the primitives directly (from which tabs or a
-   * menu could be built by hand) rather than using the kit's components,
-   * takes the kit's tabs from anywhere but the kit, lays the kit's tabs out
-   * itself, or uses the sidebar outside the frame's main menu.
-   */
+  /* RED WHEN: a file of the application writes a menu of its own (a nav, a tab list, a menu), imports the primitives
+   * directly (from which tabs or a menu could be built by hand) rather than using the kit's components. */
   it('has no nav, no tabs by hand and no second sidebar in the application', () => {
     expect(APP_CODE.length).toBeGreaterThan(40);
     expect(APP_CODE.filter((f) => NAV.test(f.text)).map((f) => f.path)).toEqual([]);
@@ -379,19 +372,8 @@ describe('one menu, in every file', () => {
     expect(APP_CODE.filter((f) => TABS_LAID_OUT.test(f.text)).map((f) => f.path)).toEqual([]);
   });
 
-  /*
-   * RED WHEN: a file not named here goes to a page from code, so a column of
-   * buttons could be a menu the link rules above do not see. Each file named
-   * goes to one page for one reason: the router and the frame, the landing
-   * page's Create a company, Home's setup card, Settings' tabs, the way out
-   * of a focused page, and the way from an action opened in the right-hand
-   * panel on the vault pages to the setup step that makes it possible, and
-   * the way from a company whose creation is not finished, opened from any
-   * list of companies, to the step that finishes it, and the way on from the
-   * joining page, once a person has joined or left, to where their view begins,
-   * and the way from a reader's sign-up page to the reader's page once the wallet has given
-   * read keys, and back to the sign-up page when a check of the access gives none.
-   */
+  /* RED WHEN: a file not named here goes to a page from code, so a column of buttons could be a menu the link rules
+   * above do not see. Each file named goes to one page for one reason. */
   it('goes to a page from code only where it is named', () => {
     expect(
       APP_CODE.filter((f) => GOES.test(f.text) && f.path !== 'apps/web/src/router.tsx')
@@ -414,12 +396,8 @@ describe('one menu, in every file', () => {
     ]);
   });
 
-  /*
-   * RED WHEN: the kit builds tabs, or a tab, anywhere but its one tabs
-   * component. A kit component that uses the tabs imports them from that
-   * component and takes no tabs primitive of its own; the table's filters are
-   * the one such component.
-   */
+  /* RED WHEN: the kit builds tabs anywhere but its one tabs component, or a kit component other than the table's
+   * filters uses them. */
   it('has one tabs component in the kit', () => {
     const TABS = /\bTabs\w*\b|\brole=\{?\s*["'`](?:tablist|tab)["'`]/;
     const USES_THE_KIT_TABS = (text: string): boolean =>

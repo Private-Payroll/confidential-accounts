@@ -32,13 +32,13 @@ import {
   paidOnceOfNonce,
   rootOfPayments
 } from 'vaults-core/midnight/payout-tree.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
 import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
-import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import { aVaultHolding, TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import { payeeFor } from 'vaults-core/testing/payees.js';
 import { vaultDetails } from 'vaults-core/testing/vault-details.js';
-import { HttpCompanyRecordStore } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { HttpCompanyRecordStore } from 'vaults-web-shared/http-company-record-store.js';
 import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
 import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import { oneOffHere, oneOffsHere } from 'vaults-web-shared/one-off-here.js';
@@ -211,6 +211,7 @@ const raisingOn = (s: Seat): LegRaiseDoors => {
     service: device.service,
     builder: device.builder,
     material: device.material,
+    handOver: device.handOver,
     accountId: CO,
     records: payrollRecordsOf(s),
     holdings: aVaultHolding(),
@@ -285,7 +286,7 @@ const aSecondVersionPutBy = async (
     by.signingSecret as Hex,
     async (asked) => judgeIn(await directoryOf(by)(asked))
   ).put(rec);
-  const signed = signCompanyFiling(rec, by.signingSecret as Hex);
+  const signed = signedWithItsEntry(rec, by.signingSecret as Hex);
   await by.entered.enter([companyRecordEntry(signed)]);
   await anchorTheRecordsHere(throughAView(anchorDoorsOf(by)));
   return signed;

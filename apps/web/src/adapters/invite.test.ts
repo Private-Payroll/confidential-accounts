@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { assets } from 'vaults-core/core/assets.js';
 import { invitationIdOf, invitationLink } from 'vaults-core/core/invitation.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import type * as keyringModule from 'vaults-web-shared/keyring.js';
 import type * as serviceTransportModule from 'vaults-web-shared/service-transport.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -24,7 +25,7 @@ const LABEL = `co_${'c1'.repeat(32)}`;
 const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   calls: 0,
   refusal: null as string | null,
@@ -67,7 +68,11 @@ async function load() {
   vi.stubEnv('VITE_WALLET_ORIGIN', 'http://wallet.localhost:5180');
   return import('./invite.js');
 }
-const NAMED = { record: 'acc_Company00001', company: LABEL, account: 'c0'.repeat(32) };
+const NAMED = {
+  record: 'acc_Company00001',
+  company: companyLabelFrom(LABEL),
+  account: accountAddressFrom('c0'.repeat(32))
+};
 const ASSET = assets.enabled()[0]!;
 const PRIVATE = privateAddressHere(0x11);
 const PUBLIC = publicAddressHere(0x22);
@@ -189,7 +194,7 @@ describe('sending an invitation', () => {
   it('gives back the link and the token of a filed invitation', async () => {
     const m = await load();
     kr.acts.length = 0;
-    kr.ended = { of: 'done', steps: 1, relayed: 0, outcome: { state: 'filed' } };
+    kr.ended = { of: 'done', steps: 1, outcome: { state: 'filed' } };
     const sent = await m.sendInvite('u1', aViewOf('acc_Company00001'), draft(m));
     const token = kr.acts[0]!['token']!;
     expect(sent).toEqual({
@@ -204,35 +209,34 @@ describe('sending an invitation', () => {
   /* RED WHEN: the same invitation filed before is told as a new one. */
   it('tells an invitation filed before', async () => {
     const m = await load();
-    kr.ended = { of: 'done', steps: 1, relayed: 0, outcome: { state: 'already-filed' } };
+    kr.ended = { of: 'done', steps: 1, outcome: { state: 'already-filed' } };
     expect(await m.sendInvite('u1', aViewOf('acc_Company00001'), draft(m))).toMatchObject({
       of: 'done',
       already: true
     });
   });
 
-  /* RED WHEN: a refusal that follows transactions the wallet handed the page (sent, or not confirmed as sent) is told as one that sent nothing, or a refusal that handed over none is told as one that did. */
-  it('says a stop handed transactions over when any were sent or left unconfirmed, whatever its reason, and none when none were', async () => {
+  /* RED WHEN: a refusal that follows transactions the wallet handed the page (which may land) is told as one that sent nothing, or a refusal that handed over none is told as one that did. */
+  it('says a stop handed transactions over when any were sent, whatever its reason, and none when none were', async () => {
     const m = await load();
-    for (const [relayed, unconfirmed, handedOver] of [
-      [0, 0, false],
-      [1, 0, true],
-      [0, 1, true],
-      [2, 1, true]
+    for (const [unconfirmed, handedOver] of [
+      [0, false],
+      [1, true],
+      [3, true]
     ] as const) {
       kr.ended = {
         of: 'stopped',
         step: 3,
         steps: 4,
-        relayed,
         unconfirmed,
         why: 'check-failed',
         refused: 'act.invite.why.offer-not-read'
       };
-      expect(
-        await m.sendInvite('u1', aViewOf('acc_Company00001'), draft(m)),
-        `${relayed}/${unconfirmed}`
-      ).toMatchObject({ of: 'stopped', why: 'offer-not-read', handedOver });
+      expect(await m.sendInvite('u1', aViewOf('acc_Company00001'), draft(m)), `${unconfirmed}`).toMatchObject({
+        of: 'stopped',
+        why: 'offer-not-read',
+        handedOver
+      });
     }
   });
 
@@ -244,9 +248,8 @@ describe('sending an invitation', () => {
         of: 'stopped',
         step: 3,
         steps: 4,
-        relayed: 0,
         unconfirmed: 0,
-        why: refused === undefined ? 'relay-refused' : 'check-failed',
+        why: refused === undefined ? 'call-refused' : 'check-failed',
         ...(refused === undefined ? {} : { refused })
       };
     };
@@ -283,7 +286,7 @@ describe('sending an invitation', () => {
     const kept = 'cd'.repeat(32);
     kr.acts.length = 0;
     kr.calls = 0;
-    kr.ended = { of: 'done', steps: 1, relayed: 0 };
+    kr.ended = { of: 'done', steps: 1 };
     const sent = await m.sendInvite('u1', aViewOf('acc_Company00001'), draft(m), kept);
     expect(kr.acts[0]!['token']).toBe(kept);
     expect(sent).toMatchObject({ of: 'done', token: kept });
@@ -455,7 +458,7 @@ describe('an invitation the wallet would refuse for its threshold is refused her
     const m = await load();
     kr.calls = 0;
     kr.refusal = null;
-    kr.ended = { of: 'done', steps: 1, relayed: 0, outcome: { state: 'filed' } };
+    kr.ended = { of: 'done', steps: 1, outcome: { state: 'filed' } };
     expect(await m.sendInvite('u1', aViewOf('acc_Company00001'), signer(m, 3))).toMatchObject({ of: 'done' });
     expect(kr.calls).toBe(1);
   });
@@ -465,7 +468,7 @@ describe('an invitation the wallet would refuse for its threshold is refused her
     const m = await load();
     kr.asked.length = 0;
     kr.refusal = SAID;
-    kr.ended = { of: 'done', steps: 1, relayed: 0, outcome: { state: 'filed' } };
+    kr.ended = { of: 'done', steps: 1, outcome: { state: 'filed' } };
     expect(await m.sendInvite('u1', aViewOf('acc_Company00001'), signer(m, null))).toMatchObject({ of: 'done' });
     expect(
       await m.sendInvite('u1', aViewOf('acc_Company00001'), {

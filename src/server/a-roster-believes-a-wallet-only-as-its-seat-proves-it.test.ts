@@ -29,8 +29,8 @@ import { newSeatInvitation, proveSeatKeys } from 'vaults-core/core/seat-invite-p
 import { scopeOfRole } from 'vaults-core/core/seat-rights.js';
 import type { PendingSignerPayload, Signer } from 'vaults-core/core/types.js';
 import { signVaultKeys, vaultKeyIndexOf } from 'vaults-core/core/vault-keys.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
-import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { directoryEntryMade, type RetireChange } from 'vaults-core/midnight/seat-directory.js';
 import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
@@ -53,6 +53,7 @@ import {
 import { seatRequestFingerprint } from 'vaults-web-shared/seat-request-fingerprint.js';
 import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { foundingRecordsOver, viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { directoryWithItsRecordsHere } from 'vaults-web-shared/vault-page-doors.js';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -100,12 +101,12 @@ const adaAnchors = () =>
       service: {
         foundingRecords: foundingRecordsOver(apiAs('ada'), CO),
         sealedProposals: async (company) => await keptNow.at(company).read((r) => r.listProposals()),
-        callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
-        sendProven: async (_company, tx) => {
-          const { previous, batch, held, tag } = anchorCallOf(tx);
-          acmeChain.move(previous, batch, held, tag);
-        }
+        callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' })
       },
+      handOver: theWalletSends(async (tx) => {
+        const { previous, batch, held, tag } = anchorCallOf(tx);
+        acmeChain.move(previous, batch, held, tag);
+      }),
       builder: { ...anchorFunctions, anchor: anchorSentInATest }
     })
   );
@@ -217,7 +218,7 @@ const doorsOf = (s: Seat): RosterDoors => ({
 /** Ada's device files the roster's next version as `next` says, through the service's own roster route, and enters it. */
 const adaFiles = async (next: RosterSecrets) => {
   const version = ((await served()).roster?.version ?? 0) + 1;
-  const rec = signCompanyFiling(sealRoster(CO, next, version, 0, KEY), ADA.signingSecret as Hex);
+  const rec = signedWithItsEntry(sealRoster(CO, next, version, 0, KEY), ADA.signingSecret as Hex);
   const r = await sendAs('ada')(`/api/accounts/${CO}/roster`, {
     method: 'POST',
     body: JSON.stringify({

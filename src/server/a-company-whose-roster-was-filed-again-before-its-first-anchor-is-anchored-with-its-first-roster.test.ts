@@ -8,9 +8,10 @@ import {
   directoryEntry,
   type ManifestEntryBody,
   proposalEntry,
+  signedWithItsEntry,
   signManifestEntry
 } from 'vaults-core/midnight/record-manifest.js';
-import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import { foundedOnChainHere, FOUNDING_ASKED } from 'vaults-web-shared/founding-seat-here.js';
 import { describe, expect, it } from 'vitest';
 
@@ -31,7 +32,7 @@ import {
 
 /** Acme's roster at `version`, as Ada's device seals and signs each: one seat, hers. */
 const rosterAt = (version: number): SealedCompanyRecord =>
-  signCompanyFiling(
+  signedWithItsEntry(
     sealRoster(
       CO,
       {

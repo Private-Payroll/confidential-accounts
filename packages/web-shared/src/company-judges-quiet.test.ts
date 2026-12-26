@@ -270,7 +270,7 @@ describe('A SEAT AN INVITATION TOOK IS ASKED OF THE CHAIN ONCE FOR A READ OF THE
     await read(['p1']);
     /* RED WHEN: a write that sends nothing to the chain makes the seats invitations took be asked of the chain again. */
     expect(asked).toBe(1);
-    await view.write([{ to: 'proven', tx: 'ab' }]);
+    await view.write([{ to: 'committee-change', body: { u: 1 } }]);
     await read(['p1']);
     /* RED WHEN: a proposal read as having taken no seat is still served after a call reached the chain, so a seat it took reads as not taken. */
     expect(asked).toBe(2);

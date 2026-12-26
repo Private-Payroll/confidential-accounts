@@ -78,8 +78,8 @@ describe('the tail files each vault again with this seat, then anchors what the 
     expect(doors.builder).toBe(THE_WALLETS_BUILDER);
     for (const name of ['create-vault', 'give-vault-keys', 'private-deposit']) {
       const shape = intentShapeOf(name)!;
-      /* RED WHEN: the anchor is sent on a route that is not counted as sending, so a refused send is never said. */
-      expect(routeOf(shape, 'POST', '/api/accounts/acc_1/proven')?.sends, name).toBe(true);
+      /* RED WHEN: an act may hand the service an anchor to send, in place of the person's own wallet. */
+      expect(routeOf(shape, 'POST', '/api/accounts/acc_1/proven'), name).toBeNull();
       for (const [m, p] of [
         ['POST', '/api/accounts/acc_1/manifest/tree/headers'],
         ['GET', '/api/accounts/acc_1/people'],

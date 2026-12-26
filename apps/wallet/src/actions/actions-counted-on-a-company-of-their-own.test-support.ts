@@ -2,16 +2,10 @@
 // First: it registers the mocks, and what is loaded before them keeps the real modules.
 import './company-harness.test-support.js';
 
-import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
 import { beforeAll } from 'vitest';
 
 import { acmeChain, ORIGIN } from '../../../../src/server/a-company-of-two-seats.test-support.js';
-import {
-  ADA,
-  BO,
-  keptNow,
-  vaultStateOnTheChain
-} from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
+import { ADA, BO } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import { ON_THEIR_OWN_ACTION_PINS, ON_THEIR_OWN_CARRIED_PINS } from './action-count-set-up-pins.test-support.js';
 import { countedAtBothSizes } from './action-counts.test-support.js';
 import { runsOfThisCountFile } from './actions-each-count-file-runs.test-support.js';
@@ -19,6 +13,7 @@ import { aCompanyOf, type Company, type IntentCount, runIntent, runUpkeep } from
 import { readerCodeFrom } from './own-wallet-double.test-support.js';
 import { FILE_FIELDS } from './recovery.js';
 import { pinnedIn } from './seats-the-words-make.test-support.js';
+import { vaultStartsFinished, withVaultStatesOnTheChain } from './vault-starts-finished.test-support.js';
 
 /** The actions counted here, each on a company of its own. */
 export const COUNTED_ALONE: readonly string[] = [
@@ -99,70 +94,19 @@ const vaultCreated = async (company: Company): Promise<IntentCount> => {
   return made;
 };
 
-/*
- * The indexer as a wallet reads a contract's state at it over HTTP: each vault the test's chain holds, as it holds it.
- * Every other fetch goes where it went before.
- */
-const fetchBefore = globalThis.fetch.bind(globalThis);
-const STATE_ASKED = /^query \(\$address: HexEncoded!\) \{ contract\(address: \$address\) \{ state \} \}$/u;
-const jsonOf = (body: unknown): unknown => {
-  if (typeof body !== 'string') return null;
-  try {
-    return JSON.parse(body);
-  } catch {
-    return null;
-  }
-};
-globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
-  const asked = jsonOf(init?.body);
-  const query = bodyField(asked, 'query');
-  if (typeof query !== 'string' || !STATE_ASKED.test(query)) return fetchBefore(url, init);
-  const state = await vaultStateOnTheChain(bodyString(bodyField(asked, 'variables'), 'address'));
-  return new Response(JSON.stringify({ data: { contract: state === null ? null : { state } } }), {
-    headers: { 'content-type': 'application/json' }
-  });
-}) as typeof fetch;
-
-/* The company's proposals the service holds that were not among `before`, as the second seat's approval names them. */
-const proposalsFiledSince = async (company: Company, before: ReadonlySet<string>): Promise<string> => {
-  const now = (await keptNow.at(company.fields.record).read((reads) => reads.listProposals()))
-    .map((p) => String(p.id))
-    .filter((id) => !before.has(id));
-  if (now.length !== 1) throw new Error(`the start filed ${now.length} proposals, not one`);
-  return now[0]!;
-};
-const proposalsNow = async (company: Company): Promise<ReadonlySet<string>> =>
-  new Set((await keptNow.at(company.fields.record).read((reads) => reads.listProposals())).map((p) => String(p.id)));
+globalThis.fetch = withVaultStatesOnTheChain(globalThis.fetch.bind(globalThis));
 
 /* A vault started as the product starts it, created from the founding seat's wallet and adopted from the second seat's, then its first secret's run raised and approved. Hands back the vault. */
 const vaultStarted = async (company: Company): Promise<string> => {
-  let before = await proposalsNow(company);
   const made = await vaultCreated(company);
-  const vault = String(made.told['vault']);
-  const approve = async (kind: string, proposal: string) => {
-    const done = await runIntent(
-      'approve-proposal',
-      { name: 'approve-proposal', fields: { ...company.fields, kind, vault, proposal } },
-      company,
-      BO.person
-    );
-    if (done.told['state'] !== 'carried-out')
-      throw new Error(`the ${kind} approved was ${JSON.stringify(done.told)}, not carried out`);
-  };
-  await approve('adopt-vault', await proposalsFiledSince(company, before));
-  before = await proposalsNow(company);
-  const raised = await runIntent(
-    'create-vault',
-    { name: 'create-vault', fields: { ...company.fields, vault } },
-    company,
-    ADA.person
-  );
-  if (raised.told['round'] !== 'first-secret')
-    throw new Error(
-      `the vault ${vault} was left at ${JSON.stringify(raised.told)}, not waiting for its first secret's approvals`
-    );
-  await approve('vault-secret', await proposalsFiledSince(company, before));
-  return vault;
+  await vaultStartsFinished(company);
+  return String(made.told['vault']);
+};
+
+/* A new vault created once the one created before it is finished: while one is not, no other is made unasked. */
+const aVaultMoreCreated = async (company: Company): Promise<IntentCount> => {
+  await vaultStartsFinished(company);
+  return vaultCreated(company);
 };
 
 /* A started vault's retirement raised from the founding seat's own wallet; the account asks more approvals than the raise counts. */
@@ -208,7 +152,7 @@ export function countedOnACompanyOfItsOwn(url: string): void {
   const company = aCompanyOf({ people: 3, vendors: 2, vaults: 2, proposals: 1 });
   const every: Readonly<Record<string, (at: 0 | 1) => Promise<IntentCount>>> = {
     recovery: () => recovered(company),
-    'create-vault': () => vaultCreated(company),
+    'create-vault': () => aVaultMoreCreated(company),
     'retire-vault': () => retireRaised(company),
     'one-off-payment': () => company.oneOffRaised(),
     'grant-read': (at) => readGranted(company, at)

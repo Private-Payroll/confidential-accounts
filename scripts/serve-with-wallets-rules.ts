@@ -3,8 +3,6 @@ import { shownAddressesIn } from 'vaults-core/core/networks.js';
 import { PAIR_NETWORK } from 'vaults-core/midnight/network.js';
 
 import type { ParameterOutcome } from '../src/server/proving-parameters.js';
-import type { CreatePreconditions } from './create-company-rules.js';
-import { PRECONDITIONS, refuseIncompleteSetup } from './create-company-rules.js';
 import { pageStartsFor } from './serve-rules.js';
 
 /** The one network this script serves: the one both products are compiled for. */
@@ -34,10 +32,26 @@ export function postureFrom(devScript: string): Record<string, string> {
   return out;
 }
 
-/** What serving needs: all that creating a company does but a company wallet, since a company's money comes from its own signer's. */
-export const SERVED_PRECONDITIONS: readonly (keyof CreatePreconditions)[] = PRECONDITIONS.filter(
-  (p) => p !== 'companySeed'
-);
+/** What has to be on this machine before anything is served; no company's wallet and no key to any contract is among it. */
+export interface ServedPreconditions {
+  /** The compiled contract with its proving and verifier keys. */
+  readonly compiledContract: boolean;
+  /** A proof server this machine can reach. */
+  readonly proofServer: boolean;
+  /** A wallet holding NIGHT, generating DUST, whose seed this machine has. */
+  readonly fundedSeed: boolean;
+}
+
+/* In the order the work of arranging them happens, which is the order a refusal lists them in. */
+const WHAT_IS_MISSING: readonly (readonly [keyof ServedPreconditions, string])[] = [
+  ['compiledContract', 'the compiled contract and its proving keys are not on this machine'],
+  ['proofServer', 'no proof server is reachable, and the wallet that pays proves each fee'],
+  [
+    'fundedSeed',
+    'this machine holds no funded wallet to pay network fees with. It needs NIGHT that has been generating DUST ' +
+      'long enough to have some'
+  ]
+];
 
 /** Whether two seed files bring up one wallet: compared after the space, letter case and leading `0x` that do not change it. */
 export function seedsAreOneParty(first: string, second: string): boolean {
@@ -48,7 +62,7 @@ export function seedsAreOneParty(first: string, second: string): boolean {
 /** Every reason this machine cannot serve, all at once, before a wallet that takes minutes to sync is brought up; null for none. */
 export function refuseToServe(input: {
   readonly network: string;
-  readonly present: Omit<CreatePreconditions, 'companySeed'>;
+  readonly present: ServedPreconditions;
   readonly posture: Record<string, string>;
 }): string | null {
   const reasons: string[] = [];
@@ -73,15 +87,13 @@ export function refuseToServe(input: {
       reasons.push("the development script's origins cannot be started as they are: " + plan.refusals.join('; '));
     }
   }
-  const setup = refuseIncompleteSetup(input.present, SERVED_PRECONDITIONS);
-  if (reasons.length === 0 && setup === null) return null;
-  const head =
-    reasons.length === 0
-      ? ''
-      : 'the product cannot be served with wallets from this machine:\n\n  ' +
-        reasons.join(';\n\n  ') +
-        '.\n\nNothing has been brought up and nothing has been spent.';
-  return [head, setup ?? ''].filter(Boolean).join('\n\n');
+  for (const [piece, why] of WHAT_IS_MISSING) if (!input.present[piece]) reasons.push(why);
+  if (reasons.length === 0) return null;
+  return (
+    'the product cannot be served with wallets from this machine:\n\n  ' +
+    reasons.join(';\n\n  ') +
+    '.\n\nNothing has been brought up and nothing has been spent.'
+  );
 }
 
 /**

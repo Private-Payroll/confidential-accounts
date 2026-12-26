@@ -4,8 +4,8 @@ import type { ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
 import type { HeldVersion } from 'vaults-core/midnight/records-held.js';
 import { type DirectorySeat, emptyDirectory } from 'vaults-core/midnight/seat-directory.js';
 
-import type { FilingJudge } from './http-sealed-pool-store.js';
 import type { CompanyRecordsHere } from './run-rebuilt-here.js';
+import type { FilingJudge } from './sealed-store-reach.js';
 import type { SpendingPoliciesHere } from './spending-policy-read-here.js';
 import { aOneSeatDirectory } from './testing/a-companys-records-read-here.js';
 import { noOneOffsHere } from './testing/no-one-offs.js';

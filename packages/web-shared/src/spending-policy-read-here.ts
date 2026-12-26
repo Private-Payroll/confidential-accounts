@@ -4,8 +4,8 @@ import type { PolicyOpening } from 'vaults-contracts/witnesses';
 import { type AssetId, assetIdHex } from 'vaults-core/core/assets.js';
 import { type KeysHeld } from 'vaults-core/core/company-key.js';
 import { canonical, type Hex } from 'vaults-core/core/crypto.js';
+import { becauseOf } from 'vaults-core/core/refused-because.js';
 import type { BandInForce } from 'vaults-core/core/vault-approvers.js';
-import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { isReaderId } from 'vaults-core/midnight/grants-record.js';
 import { companyRecordEntry, recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
 import { type SealedCompanyRecord, verifiedCompanyFiler } from 'vaults-core/midnight/sealed-record-wire.js';
@@ -589,9 +589,7 @@ export async function policyForARunHere(
   } catch (e) {
     return {
       state: 'unread',
-      why: messageOf(e)
-        .replace(/\s*Nothing was built or sent\.\s*$/u, '')
-        .replace(/\.?\s*$/u, '')
+      why: becauseOf(e).replace(/\.?\s*$/u, '')
     };
   }
 }

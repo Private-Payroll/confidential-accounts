@@ -126,7 +126,7 @@ const { runAction } = await import('./run.js');
 const { FiledNotEntered } = await import('vaults-web-shared/record-entered-here.js');
 const { WaitingIdTaken } = await import('vaults-web-shared/seat-request-here.js');
 const { SeatNotReadOnTheChain } = await import('vaults-web-shared/seat-not-read-on-the-chain.js');
-const { governanceDoorsFor } = await import('./company-reach.js');
+const { governanceDoorsFor } = await import('./company-doors-of-the-step.js');
 
 const LABEL = drawCompanyLabel();
 const ALL = MidnightCommitments.allVaults().toLowerCase();
@@ -225,9 +225,6 @@ const ctxOf = (i: ActIntent) => {
     held: HELD,
     at: { step: 3, steps: 4 },
     signal: new AbortController().signal,
-    relay: async () => {
-      throw new Error('an approval and an admission are sent through their calls, never a bare relay');
-    },
     call: async (method: string, path: string) => {
       t.called.push(`${method} ${path}`);
       return { status: 404, body: {} };
@@ -239,7 +236,6 @@ const ctxOf = (i: ActIntent) => {
     confirm: neverInThisTest('wait on a Confirm'),
     releaseReadKeys: neverInThisTest('hand a page read keys'),
     sentByTheWallet: neverInThisTest('send straight to the chain'),
-    seenOnTheChain: neverInThisTest('wait to be seen on the chain'),
     keyring: {
       open: () => ({
         read: () => ({ accounts: {} }),
@@ -299,7 +295,6 @@ const ranWhole = async (def: ReturnType<typeof approveProposalAction>, i: ActInt
     },
     channel: {
       step: () => true,
-      relay: async () => 'relayed',
       answer: (a: unknown) => {
         ended.push(a);
         return true;
@@ -307,7 +302,6 @@ const ranWhole = async (def: ReturnType<typeof approveProposalAction>, i: ActInt
       keep: neverInThisTest('keep the saved keys through the page'),
       call: neverInThisTest('call through the page'),
       refuse: neverInThisTest('refuse the page'),
-      progress: neverInThisTest('tell the page its progress'),
       over: neverInThisTest('ask whether the page is gone'),
       stop: neverInThisTest('stop the page')
     },
@@ -523,7 +517,7 @@ describe('A SIGNER INVITED BY ADDRESS IS APPROVED IN THE WALLET, EXACTLY AS THE 
     };
     const gone = await ranWhole(approveProposalAction(reach()), intent('approve-proposal', APPROVE));
     expect(gone.lines).toContain(
-      'action approve-proposal in the wallet: stopped at step 3 of 4: check-failed (relayed 0, unconfirmed 0) ' +
+      'action approve-proposal in the wallet: stopped at step 3 of 4: check-failed (unconfirmed 0) ' +
         '(refused: act.approve-proposal.why.not-approved nothing-to-approve)'
     );
     expect(gone.ended[0]).toMatchObject({
@@ -536,7 +530,7 @@ describe('A SIGNER INVITED BY ADDRESS IS APPROVED IN THE WALLET, EXACTLY AS THE 
     };
     const done = await ranWhole(approveProposalAction(reach()), intent('approve-proposal', APPROVE));
     expect(done.lines).toContain(
-      'action approve-proposal in the wallet: stopped at step 3 of 4: check-failed (relayed 0, unconfirmed 0) ' +
+      'action approve-proposal in the wallet: stopped at step 3 of 4: check-failed (unconfirmed 0) ' +
         '(refused: act.approve-proposal.why.carried-out approval-not-owed)'
     );
     t.approve = async () => {
@@ -735,7 +729,6 @@ describe('EACH ACTION CALLS ONLY THE ROUTES ITS INTENT LISTS, AND HAS ITS WORDS'
     ).toEqual([]);
     /* The doors the approval is handed are the action's own: the routes they reach are read by calling the ones an approval goes through. */
     const [doors] = asked[0]!;
-    await doors.service.approve(APPROVE.proposal, { tx: '00', filer: 'aa'.repeat(32) });
     await doors.service.standing(APPROVE.proposal);
     await doors.service.sealedProposals!('acc_1');
     const approved = t.called.slice();
@@ -743,7 +736,7 @@ describe('EACH ACTION CALLS ONLY THE ROUTES ITS INTENT LISTS, AND HAS ITS WORDS'
     await run(admitSignerAction(reach()), intent('admit-signer', ADMIT), ctxOf(intent('admit-signer', ADMIT)).ctx);
     const admitted = t.called.slice();
     /* RED WHEN: the approving wallet reaches the service by a route its intent does not list, which the wallet refuses only when it runs. */
-    expect(approved).toContain(`POST /api/accounts/acc_1/proposals/${APPROVE.proposal}/approve`);
+    expect(approved).toContain(`POST /api/accounts/acc_1/proposals/${APPROVE.proposal}/standing`);
     for (const [shape, called] of [
       [intentShapeOf('approve-proposal')!, approved],
       [intentShapeOf('admit-signer')!, admitted]
@@ -755,7 +748,6 @@ describe('EACH ACTION CALLS ONLY THE ROUTES ITS INTENT LISTS, AND HAS ITS WORDS'
   it('the routes each intent lists are the ones the shared code uses, an approval lists the raise only for the vault secrets after a removal, and every stop and line has its words', async () => {
     const approve = intentShapeOf('approve-proposal')!;
     for (const [m, p] of [
-      ['POST', '/api/accounts/acc_1/proposals/prp_abcdefghijkl/approve'],
       ['POST', '/api/accounts/acc_1/proposals/prp_abcdefghijkl/standing'],
       ['GET', '/api/accounts/acc_1/proposals'],
       ['POST', '/api/accounts/acc_1/manifest/entries']
@@ -764,7 +756,7 @@ describe('EACH ACTION CALLS ONLY THE ROUTES ITS INTENT LISTS, AND HAS ITS WORDS'
     }
     /* The raise routes are listed only for a removal's hook, which raises each vault's secret run once this press carried the removal out. */
     expect(routeOf(approve, 'POST', '/api/accounts/acc_1/proposals')).not.toBeNull();
-    expect(routeOf(approve, 'POST', '/api/accounts/acc_1/proposals/prp_abcdefghijkl/send')).not.toBeNull();
+    expect(routeOf(approve, 'POST', '/api/accounts/acc_1/proposals/prp_abcdefghijkl/send')).toBeNull();
     expect(routeOf(intentShapeOf('admit-signer')!, 'POST', '/api/accounts/acc_1/signers/sig_eve/admit')).not.toBeNull();
     const keys = new Set<string>();
     for (const [name, a, i] of [

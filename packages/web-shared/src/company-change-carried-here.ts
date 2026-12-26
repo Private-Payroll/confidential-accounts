@@ -13,17 +13,17 @@ import type {
 } from './company-change-on-device.js';
 import type { OpenedRound } from './governed-call-builder.js';
 import {
+  builtAndHandedOver,
   type CarryCircuit,
-  closedOnTheChainHere,
-  closesOnRecord,
   counted,
   filerHere,
   type GovernedCallDoors,
   type RoundOnThePage,
-  standingHere,
-  theRoundAsked
+  seenOnTheChainHere,
+  serviceTold,
+  standingHere
 } from './governed-call-on-device.js';
-import { handedOver, refusedBeforeSending } from './hand-over.js';
+import { refusedBeforeSending, THE_CHAIN_IS_THE_RECORD } from './hand-over.js';
 import { carryOrderHere } from './material-made-here.js';
 import { ApprovalNotOwed, approveHere } from './proposal-approved-on-device.js';
 
@@ -121,6 +121,18 @@ export async function approvedByThisSeatHere(
   return { approved: round };
 }
 
+/** The change was sent to be carried out, and the chain closed its proposal without showing that this carried it out. */
+export class ClosedNotCarriedOut extends Error {
+  readonly nothingWasSent = false;
+  constructor() {
+    super(
+      'this change was sent to be carried out, and the chain shows its proposal closed without showing that it was ' +
+        'carried out. Nothing more was sent. Open the company again to see where it stands before you raise it again.'
+    );
+    this.name = 'ClosedNotCarriedOut';
+  }
+}
+
 /** A change at its bar carried out from this device, checked again first; one short of its bar waits for approvals,
  * and an invitation waits for the invitee. */
 export async function carriedOutHere(
@@ -135,10 +147,6 @@ export async function carriedOutHere(
   const carryCircuit = CARRIED_BY[input.change.kind];
   if (carryCircuit === null) return { state: 'waiting-for-the-invitee', round };
   if (input.stopBeforeCarry === true) return { state: 'ready-to-carry', round };
-  if (!service.carry)
-    throw refusedBeforeSending(
-      new Error('This page cannot carry out proposals. Reload the page to get the current version. Nothing was sent.')
-    );
   await check(opened, round.id);
   await input.beforeCarry?.(opened, round);
   /* What carries it out is made here, from the proposal as this device opened it. */
@@ -153,30 +161,15 @@ export async function carriedOutHere(
         'Reload the page and try again.'
     );
   }
-  doors.progress?.('reading-the-chain');
-  const chain = await service.callState(doors.accountId);
-  doors.progress?.('building');
-  const { tx } = await doors.builder.governedCall({
-    account: chain.account,
-    order,
-    material: doors.material,
-    chain,
-    opened
-  });
-  doors.progress?.('sending');
-  const carry = service.carry;
-  const done = theRoundAsked(
-    await handedOver(doors.handOver, {
-      tx,
-      call: { kind: 'account-call', contract: chain.account, circuit: carryCircuit },
-      viaService: () => carry(round.id, { tx, circuit: carryCircuit, filer: filerHere(doors) }),
-      before: async () => {
-        closesOnRecord(service);
-      },
-      after: () => closedOnTheChainHere(doors, round.id, round.chainId, 'carried')
-    }),
-    round.id,
-    round.chainId
+  await builtAndHandedOver(doors, { opened, order, before: THE_CHAIN_IS_THE_RECORD });
+  const done = await seenOnTheChainHere(
+    doors,
+    'the call that carries out this change',
+    round,
+    (r) => r.status !== 'open'
   );
+  /* Our service is told only what the chain shows: a close it does not explain is never told as carried out. */
+  if (done.status !== 'executed') throw new ClosedNotCarriedOut();
+  await serviceTold(() => service.closed?.(round.id, { filer: filerHere(doors), how: 'carried' }));
   return { state: 'done', round: done };
 }

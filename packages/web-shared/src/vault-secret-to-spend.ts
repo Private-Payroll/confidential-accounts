@@ -4,8 +4,8 @@ import { NonceSecretUnreadable, openNonceSecrets } from 'vaults-core/midnight/co
 import type { FiledPoolVersion, PassedOverVersion } from 'vaults-core/midnight/vault-pool.js';
 
 import { refusedBeforeSending } from './hand-over.js';
-import { versionsAsFiledOf } from './http-sealed-pool-store.js';
 import { nonceSecretOpenerOf } from './own-copy-opened.js';
+import { versionsAsFiledOf } from './sealed-pool-read.js';
 import type { NoteOnTheWire } from './vault-builder.js';
 import type { PoolDoors } from './vault-doors.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';

@@ -48,8 +48,6 @@ export const ownChainReadsOf = (chain: Pick<CompanyChain, 'callState'>, account:
       if (read === null) throw new AccountNotReadAtOneBlock();
       return { ...read, account };
     },
-    vaultChain: notHere('a vault'),
-    payoutState: notHere("a vault's payouts"),
     authority: notHere("who holds the company's account"),
     committeeChange: notHere('a change of the committee')
   });

@@ -2,16 +2,20 @@
 import { readFileSync } from 'node:fs';
 
 import * as runtime from '@midnight-ntwrk/compact-runtime';
+import { LedgerParameters } from '@midnightntwrk/ledger-v9';
+import { SerializedContractState, SerializedLedgerParameters } from '@midnightntwrk/midnight-js-types';
 import * as accountModule from 'vaults-contracts/account';
 import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
 import * as vaultModule from 'vaults-contracts/vault';
 import { DEPLOYED_CIRCUITS, PLUGIN_CIRCUITS } from 'vaults-core/midnight/deferral.js';
 import { keyFileAround } from 'vaults-core/testing/an-operation-holding.js';
+import { type ChainOfActions, readerOver } from 'vaults-core/testing/served-state.js';
 import { describe, expect, it } from 'vitest';
 
+import { contractStatesOver, stateAtATimedBlock } from './contract-states-decoded.js';
 import { aWorkerOnThePageThread } from './testing/a-worker-answering-on-the-page-thread.js';
 import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
-import { readVaultOnChain, type VaultChainSource } from './vault-on-chain-here.js';
+import { readVaultAtABlock, readVaultOnChain, type VaultChainSource } from './vault-on-chain-here.js';
 import { ACCOUNT, anIndexer, aVault, d, INDEXER, NOTE, onChain, VAULT } from './vault-on-chain-here.test-support.js';
 import { vaultBuilderOver } from './vault-worker-client.js';
 
@@ -235,3 +239,82 @@ describe.skipIf(!HAS_KEYS)(
     });
   }
 );
+
+describe('A VAULT JUDGED BY TIME IS READ AT THE BLOCK WHOSE TIME WAS READ', () => {
+  const TIME = 1_800_000_000_000;
+  const PARAMETERS = SerializedLedgerParameters.fromBytes('v9', LedgerParameters.initialParameters().serialize());
+  const reading = (block: { hash: string; time: number } | null, held: runtime.ContractState | null) => {
+    const asked: string[] = [];
+    const vaultAtABlock = async (vault: string) =>
+      stateAtATimedBlock(
+        async () => {
+          asked.push('the newest block');
+          return block;
+        },
+        {
+          queryContractState: async (address, at) => {
+            asked.push(`${address.slice(0, 4)} at ${at?.type === 'blockHash' ? at.blockHash : 'no block'}`);
+            return held === null
+              ? null
+              : {
+                  contractState: SerializedContractState.fromBytes('v9', held.serialize()),
+                  protocolVersion: 1,
+                  ledgerParameters: PARAMETERS
+                };
+          }
+        },
+        vault
+      );
+    return { asked, source: { ...anIndexer(aVault({ notes: [], started: false })), vaultAtABlock } };
+  };
+
+  it('names the block first, reads the vault as of it, and dates the read by that block', async () => {
+    const { asked, source } = reading({ hash: 'b1', time: TIME }, aVault({ notes: [NOTE], started: true }));
+    const read = await readVaultAtABlock(d, source, VAULT);
+    /* RED WHEN: the state is read at whatever block is newest by then, so a payment that landed between is judged over. */
+    expect(asked).toEqual(['the newest block', `${VAULT.slice(0, 4)} at b1`]);
+    /* RED WHEN: the read is not dated, or is taken from the undated read beside it. */
+    expect(read).toMatchObject({ onChain: true, blockTime: TIME });
+    expect(read.onChain ? read.notes : []).toHaveLength(1);
+    /* RED WHEN: the state is handed on as served, off which no public money can be read. */
+    expect(read.onChain ? read.publicBalances : undefined).toEqual([]);
+  });
+
+  it('answers not held when no block is named or the block holds no vault, and refuses a reader without the dated read', async () => {
+    expect(await readVaultAtABlock(d, reading(null, null).source, VAULT)).toEqual({ onChain: false });
+    expect(await readVaultAtABlock(d, reading({ hash: 'b1', time: TIME }, null).source, VAULT)).toEqual({
+      onChain: false
+    });
+    /* RED WHEN: a reader that cannot date its read answers an undated one, which nothing later can tell apart. */
+    await expect(readVaultAtABlock(d, anIndexer(null), VAULT)).rejects.toThrow(/cannot read a vault at one block/u);
+  });
+});
+
+describe('AN ACCOUNT AS IT STOOD WHEN A CONTRACT WAS MADE', () => {
+  it('is read at the very block that holds the deploy, whose hash is asked for once', async () => {
+    const chain: ChainOfActions = {
+      [ACCOUNT]: [1, 6].map((height) => ({
+        kind: 'ContractUpdate',
+        height,
+        state: aVault({ notes: [], started: height > 5 })
+      })),
+      [VAULT]: [{ kind: 'ContractDeploy', height: 5, state: aVault({ notes: [], started: false }) }]
+    };
+    const asked: string[] = [];
+    const states = contractStatesOver(
+      readerOver(() => chain),
+      async (address) => {
+        asked.push(address);
+        if (asked.length === 1) throw new Error('the indexer did not answer');
+        return '5'.padStart(64, '0');
+      }
+    );
+    await expect(states.stateWhenDeployed(VAULT, ACCOUNT)).rejects.toThrow('did not answer');
+    const then = await states.stateWhenDeployed(VAULT, ACCOUNT);
+    /* RED WHEN: the account is read as it stands now, so who made a vault is judged by today's super admins. */
+    expect(then?.serialize()).toEqual(chain[ACCOUNT]![0]!.state.serialize());
+    expect(await states.stateWhenDeployed(VAULT, 'ee'.repeat(32))).toBeNull();
+    /* RED WHEN: a block that could not be read is kept as the answer, or one that was read is asked for again. */
+    expect(asked).toEqual([VAULT, VAULT]);
+  });
+});

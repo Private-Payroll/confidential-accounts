@@ -267,10 +267,10 @@ describe('what each standing means', () => {
 });
 
 describe('which companies are marked not finished', () => {
-  const OWED = ['deploy-sent', 'deploy-expired', 'finish-owed', 'finish-expired', 'finish-sent', 'pay-key-owed'];
+  const OWED = ['deploy-sent', 'deploy-expired', 'finish-owed', 'finish-expired', 'pay-key-owed'];
 
   /* RED WHEN: a company in a state that still owes the chain a step carries no mark, or a finished or unknown one does. */
-  it('marks the six owed states, and neither a finished company nor one whose state is not known', async () => {
+  it('marks the five owed states, and neither a finished company nor one whose state is not known', async () => {
     const { creationOf, creationChanged, CREATION_MARK } = await load();
     for (const standing of [...OWED, 'finished', 'unknown']) {
       kr.standing = standing;

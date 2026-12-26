@@ -1,5 +1,4 @@
-import { useCompanyView } from '../records/company-records.js';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Alert,
   AlertDescription,
@@ -23,54 +22,48 @@ import {
   useLanguage,
   useText
 } from 'vaults-ui';
+
 import { ActRefused } from '../act-refused.js';
-import { useVaultActions } from '../records/vault-pending.js';
 import {
+  AFTER_REFUSAL,
   AMOUNT_REFUSAL,
-  CHAIN_SAID,
+  type AmountRefusal,
   CHECKED,
   checkMyLastDeposit,
   companyKeyHeldHere,
   DEPOSIT_KIND,
   DEPOSIT_METHODS,
   DEPOSIT_STEP,
+  DEPOSIT_STOP,
   DEPOSITED,
-  depositNow,
-  MAX,
-  putAwayEndedDeposit,
-  putMoneyIn,
-  PUT_IN,
-  STOPPED,
-  usualSecondsOf,
-  watchDeposit,
-  type AmountRefusal,
   type DepositMethod,
   type DepositNow,
+  depositNow,
   type DepositStep,
+  type DepositStop,
   type LastDepositChecked,
-  type Stopped
+  MAX,
+  PUT_IN,
+  putAwayEndedDeposit,
+  putMoneyIn,
+  watchDeposit
 } from '../adapters/deposit.js';
-import type { VaultStanding } from '../adapters/company-rows.js';
-import { proofsRunning } from '../adapters/proofs-running.js';
 import { ACT_REFUSAL, type ActRefusal } from '../adapters/refusals.js';
-import { useStandingSays } from '../records/vault-pending.js';
+import { useCompanyView } from '../records/company-records.js';
+import { useVaultActions } from '../records/vault-pending.js';
 import { useSession } from '../session.js';
 import { STEP, type StepProps } from '../setup/step-ids.js';
-import { secondsSince, StageProgress, useTicker } from '../stage-progress.js';
-import { AccountTokens, WalletWindowNamed, type TokenChosen } from './account-tokens.js';
 import { PanelFooter } from '../shell/right-panel.js';
+import { secondsSince, StageProgress, useTicker } from '../stage-progress.js';
+import { AccountTokens, type TokenChosen, WalletWindowNamed } from './account-tokens.js';
 
 /**
  * THE DEPOSIT THE ADAPTER KEEPS FOR A VAULT IN THIS TAB, followed as it changes. A deposit lives in the adapter, not in
  * a panel: closing a panel or opening another never stops it, and every view of it reads the same one.
  */
 function useDepositNow(vault: string): DepositNow | null {
-  const [now, setNow] = useState<DepositNow | null>(() => depositNow(vault));
-  useEffect(() => {
-    setNow(depositNow(vault));
-    return watchDeposit(vault, () => setNow(depositNow(vault)));
-  }, [vault]);
-  return now;
+  const watch = useCallback((changed: () => void) => watchDeposit(vault, changed), [vault]);
+  return useSyncExternalStore(watch, () => depositNow(vault));
 }
 
 /** The finished deposits the page has been told of, so a page that is drawn again, or a second view of the same deposit, never tells it twice. */
@@ -82,24 +75,15 @@ function useToldWhenDone(now: DepositNow | null, told: () => void): void {
     if (now?.of !== DEPOSITED.done || TOLD.has(now)) return;
     TOLD.add(now);
     told();
-  }, [now]);
+  }, [now, told]);
 }
 
 function useStepWords(): Record<DepositStep, string> {
   const t = useText();
   return {
-    [DEPOSIT_STEP.checkingTheVault]: t('deposit.step.checkingTheVault'),
-    [DEPOSIT_STEP.provingTheDeposit]: t('deposit.step.provingTheDeposit'),
     [DEPOSIT_STEP.payingInYourWallet]: t('deposit.step.payingInYourWallet'),
-    [DEPOSIT_STEP.sending]: t('deposit.step.sending'),
-    [DEPOSIT_STEP.waitingForTheChain]: t('deposit.step.waitingForTheChain')
+    [DEPOSIT_STEP.makingTheDeposit]: t('deposit.step.makingTheDeposit')
   };
-}
-
-/** The press the wallet's payment window offers, by how the money goes in. */
-function usePayPress(kind: DepositNow['kind']): string {
-  const t = useText();
-  return kind === DEPOSIT_KIND.private ? t('deposit.payWindow.press.private') : t('deposit.payWindow.press.public');
 }
 
 /**
@@ -108,23 +92,20 @@ function usePayPress(kind: DepositNow['kind']): string {
  */
 function useOpenDeposit(
   company: string,
-  vault: string,
-  standing?: VaultStanding
+  vault: string
 ): (from?: { checked?: LastDepositChecked | null; naming?: boolean }) => void {
   const t = useText();
   const { inPanel } = useVaultActions();
   return ({ checked = null, naming = false } = {}) => {
     inPanel(checked === null && !naming ? t('vault.deposit') : t('vault.checkLastDeposit'), (props) => (
-      <Deposit company={company} vault={vault} standing={standing} checked={checked} naming={naming} {...props} />
+      <Deposit company={company} vault={vault} checked={checked} naming={naming} {...props} />
     ));
   };
 }
 
 /**
- * THE PRESS ON CHECK MY LAST DEPOSIT, written once for the vault page and the panel. It is taken once however often it
- * is pressed, and tells what it found only while the view that pressed it is still drawn. In a tab that holds no
- * company key the check opens the person's wallet, so a press there only names that window (`naming`) and the check
- * itself waits for the next press.
+ * The press on Check my last deposit, for the vault page and the panel: taken once, told only while its view is drawn.
+ * In a tab that holds no company key a press first names the wallet window it opens.
  */
 function useCheckMyLastDeposit(company: string, vault: string) {
   const view = useCompanyView();
@@ -153,23 +134,13 @@ function useCheckMyLastDeposit(company: string, vault: string) {
 }
 
 /**
- * THE VAULT PAGE'S LINE ABOUT A DEPOSIT THAT RUNS, OR HAS ENDED AND NOT BEEN PUT AWAY: the step it is on, and a way back
- * to the panel that shows it. `onDone` is told once for each deposit seen to finish.
+ * THE VAULT PAGE'S LINE ABOUT A DEPOSIT THAT RUNS, OR HAS ENDED AND NOT BEEN PUT AWAY: the step it is on, and a way
+ * back to the panel that shows it. `onDone` is told once for each deposit seen to finish.
  */
-export function DepositStrip({
-  company,
-  vault,
-  standing,
-  onDone
-}: {
-  company: string;
-  vault: string;
-  standing?: VaultStanding;
-  onDone: () => void;
-}) {
+export function DepositStrip({ company, vault, onDone }: { company: string; vault: string; onDone: () => void }) {
   const t = useText();
   const now = useDepositNow(vault);
-  const open = useOpenDeposit(company, vault, standing);
+  const open = useOpenDeposit(company, vault);
   useToldWhenDone(now, onDone);
   if (now === null) return null;
   const says =
@@ -193,25 +164,11 @@ export function DepositStrip({
   );
 }
 
-/**
- * DEPOSIT AND CHECK MY LAST DEPOSIT, THE VAULT PAGE'S TWO ACTIONS. Deposit is always there and opens the panel on the ways
- * to put money in. Checking the last deposit shows at once that it was taken, and opens the panel on what it found, or,
- * in a tab that holds no company key, on the naming of the wallet window it opens; it waits while a deposit into this
- * vault runs, since the two would read and settle the same deposit. `standing` is the service's answer about the vault; the
- * panel Deposit opens stops a vault it says the service refuses at the press.
- */
-export function DepositActions({
-  company,
-  vault,
-  standing
-}: {
-  company: string;
-  vault: string;
-  standing?: VaultStanding;
-}) {
+/** The vault page's two actions. Checking waits while a deposit into this vault runs, since both would settle it. */
+export function DepositActions({ company, vault }: { company: string; vault: string }) {
   const t = useText();
   const now = useDepositNow(vault);
-  const open = useOpenDeposit(company, vault, standing);
+  const open = useOpenDeposit(company, vault);
   const { checking, run, keyHeld } = useCheckMyLastDeposit(company, vault);
   const check = (): void => {
     if (!keyHeld()) {
@@ -306,51 +263,31 @@ function AmountRefused({ why }: { why: AmountRefusal }) {
 }
 
 /**
- * THE AMOUNT, AND THE PRESS. What is typed (or Max, which is exactly what the wallet said is held) is checked by the
- * adapter at the press, before the wallet is asked; the windows the press opens are named before it. A vault the service's
- * answer (`standing`, read when the vault screen loaded) says it refuses stops the press the same way, in that answer's own words.
+ * The amount, and the press. What is typed (or Max, which is exactly what the wallet said is held) is checked by the
+ * adapter at the press, before the wallet is asked; the windows the press opens are named before it.
  */
-function AmountEntry({ vault, standing, chosen }: { vault: string; standing?: VaultStanding; chosen: TokenChosen }) {
+function AmountEntry({ vault, chosen }: { vault: string; chosen: TokenChosen }) {
   const t = useText();
   /* The opening's view of the company: a private deposit takes where the company is on the chain from it at the press. */
   const view = useCompanyView();
-  const standingSays = useStandingSays();
   const { person } = useSession();
   const field = useId();
   const [entry, setEntry] = useState<string | typeof MAX>('');
   const [refused, setRefused] = useState<AmountRefusal | null>(null);
-  const [vaultRefused, setVaultRefused] = useState<VaultStanding | null>(null);
   const [taken, setTaken] = useState(false);
   const took = useRef(false);
   const { side, token } = chosen;
   const isPrivate = side === DEPOSIT_KIND.private;
-  const press = usePayPress(side);
 
   const put = (): void => {
     if (took.current || view === null) return;
-    const started = putMoneyIn(
-      person.id,
-      view,
-      vault,
-      { code: token.code, kind: side },
-      entry,
-      token.held,
-      undefined,
-      standing
-    );
-    if (started.of === PUT_IN.vaultRefused) {
-      setRefused(null);
-      setVaultRefused(started.standing);
-      return;
-    }
+    const started = putMoneyIn(person.id, view, vault, { code: token.code, kind: side }, entry, token.held);
     if (started.of === PUT_IN.refused) {
-      setVaultRefused(null);
       setRefused(started.why);
       return;
     }
     took.current = true;
     setRefused(null);
-    setVaultRefused(null);
     setTaken(true);
   };
 
@@ -401,8 +338,8 @@ function AmountEntry({ vault, standing, chosen }: { vault: string; standing?: Va
         {isPrivate ? t('deposit.privacy.private') : t('deposit.privacy.public')}
       </p>
       <WalletWindowNamed
-        what={isPrivate ? t('deposit.payWindow.opensPrivate') : t('deposit.payWindow.opens')}
-        press={press}
+        what={isPrivate ? t('deposit.payWindow.opensPrivate') : t('deposit.payWindow.opensPublic')}
+        press={t('deposit.payWindow.press')}
       />
       {isPrivate ? null : (
         <p className="text-sm text-muted-foreground" data-paid-from-public>
@@ -412,14 +349,6 @@ function AmountEntry({ vault, standing, chosen }: { vault: string; standing?: Va
       {/* The refusal and the press are in the foot of the panel, which stays in view while the form above them scrolls: a refusal is seen where the press is made, and the press is never below the fold. */}
       <PanelFooter>
         <div className="flex flex-col gap-3" data-deposit-footer>
-          {vaultRefused === null ? null : (
-            <Alert data-vault-refused={vaultRefused}>
-              <AlertTitle>{t('deposit.refused.vaultTitle')}</AlertTitle>
-              <AlertDescription>
-                <span>{standingSays(vaultRefused)}</span> <span>{t('deposit.refused.notAsked')}</span>
-              </AlertDescription>
-            </Alert>
-          )}
           {refused === null ? null : <AmountRefused why={refused} />}
           <div>
             <Button disabled={taken} onClick={put} data-action="put-money-in">
@@ -436,8 +365,7 @@ function AmountEntry({ vault, standing, chosen }: { vault: string; standing?: Va
 function Running({ now }: { now: Extract<DepositNow, { of: 'running' }> }) {
   const t = useText();
   const stepWords = useStepWords();
-  const press = usePayPress(now.kind);
-  const { now: tick, proofStartedAt } = useTicker(proofsRunning);
+  const tick = useTicker();
   return (
     <div className="flex flex-col gap-4" data-deposit="running" data-step={now.step}>
       <p className="flex flex-wrap items-center gap-1.5 text-sm">
@@ -452,24 +380,18 @@ function Running({ now }: { now: Extract<DepositNow, { of: 'running' }> }) {
       </p>
       <StageProgress
         stage={now.step}
-        elapsedSeconds={secondsSince(tick, proofStartedAt ?? now.since)}
-        usualSeconds={usualSecondsOf(now.kind, now.step)}
+        elapsedSeconds={secondsSince(tick, now.since)}
+        usualSeconds={null}
         usualLine={false}
       />
-      {now.step === DEPOSIT_STEP.provingTheDeposit && now.kind === DEPOSIT_KIND.private ? (
+      {now.step === DEPOSIT_STEP.makingTheDeposit ? (
         <p className="text-sm" data-wallet-makes>
-          {t('deposit.walletMakes')}
-        </p>
-      ) : null}
-      {now.step === DEPOSIT_STEP.provingTheDeposit && now.kind !== DEPOSIT_KIND.private ? (
-        <p className="text-sm" data-next-window>
-          {t('deposit.next.lead')} <Amount value={now.amount} kind={AMOUNT_KIND.paid} />
-          {t('deposit.next.tail', { press })}
+          {now.kind === DEPOSIT_KIND.private ? t('deposit.walletMakes') : t('deposit.walletMakesPublic')}
         </p>
       ) : null}
       {now.step === DEPOSIT_STEP.payingInYourWallet ? (
         <p className="text-sm" data-wallet-open>
-          {t('deposit.payWindow.open', { press })}
+          {t('deposit.payWindow.open', { press: t('deposit.payWindow.press') })}
         </p>
       ) : null}
       <div>
@@ -504,12 +426,6 @@ function Done({ vault, now }: { vault: string; now: Extract<DepositNow, { of: 'd
                 </span>
               </>
             )}
-            {now.earlier === 'recorded' ? (
-              <span data-earlier="recorded">{t('deposit.done.earlierRecorded')}</span>
-            ) : null}
-            {now.earlier === 'never-landed' ? (
-              <span data-earlier="never-landed">{t('deposit.done.earlierNeverLanded')}</span>
-            ) : null}
           </span>
         </AlertDescription>
       </Alert>
@@ -522,16 +438,47 @@ function Done({ vault, now }: { vault: string; now: Extract<DepositNow, { of: 'd
   );
 }
 
+/** What each way the wallet stopped a deposit says; whether it may still arrive is said beside it. */
+const stoppedWords = (t: ReturnType<typeof useText>): Record<DepositStop, string> => ({
+  [DEPOSIT_STOP.notMade]: t('deposit.failed.stopped.not-made'),
+  [DEPOSIT_STOP.notEnough]: t('deposit.failed.stopped.not-enough'),
+  [DEPOSIT_STOP.noOneCoin]: t('deposit.failed.stopped.no-one-coin'),
+  [DEPOSIT_STOP.declined]: t('deposit.failed.stopped.declined'),
+  [DEPOSIT_STOP.tooLittleDust]: t('deposit.failed.stopped.too-little-dust'),
+  [DEPOSIT_STOP.justUsed]: t('deposit.failed.stopped.just-used'),
+  [DEPOSIT_STOP.notPaid]: t('deposit.failed.stopped.not-paid')
+});
+
+/** How the time a deposit on its way is waited for until is written: the browser's date format turns it into the person's language. */
+const UNTIL = { dateStyle: 'medium', timeStyle: 'short' } as const;
+
+/** The longest wait a timer takes in one go; a longer one is waited for again when it ends. */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+
+/** Whether `until` (epoch ms, or null for none) is still ahead, drawn again at that time. */
+function useBefore(until: number | null): boolean {
+  const ahead = (): boolean => until !== null && Date.now() < until;
+  const atThatTime = useCallback(
+    (changed: () => void) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const wait = (): void => {
+        const left = until === null ? 0 : until - Date.now();
+        if (left > 0) timer = setTimeout(wait, Math.min(left, MAX_TIMEOUT_MS));
+        else changed();
+      };
+      if (until !== null && Date.now() < until) wait();
+      return () => clearTimeout(timer);
+    },
+    [until]
+  );
+  return useSyncExternalStore(atThatTime, ahead);
+}
+
 const SETUP_MAY_HELP: readonly ActRefusal[] = [ACT_REFUSAL.vaultNotTheCompanys, ACT_REFUSAL.didNotFinish];
 
 /**
- * A DEPOSIT THAT DID NOT FINISH. A private one that may have been sent says its own agreed words and leads to Check my
- * last deposit. A public one that may have been sent leads with the time before which the same money must not be put
- * in again and with looking at the wallet's public balance, because Check my last deposit reads private deposits only;
- * Try again is held back until that time. A public one the wallet signed and this page did not send says that this
- * page did not send it, until when whoever holds it can still send it, and its whole reason under the details; Try
- * again is held back until then too. A public one the chain refused, or that never landed, was sent and put nothing
- * in: it says so, and never that nothing was sent.
+ * A deposit that did not finish. One that may have been sent says until when, and offers no other before then; a
+ * private one also leads to Check my last deposit. One the chain refused says nothing went in.
  */
 function Failed({
   vault,
@@ -549,57 +496,45 @@ function Failed({
   const reasonsSaid = useReasonsSaid();
   const reasons = reasonsSaid(now.reasons);
   const isPublic = now.mayHaveBeenSent && now.kind === DEPOSIT_KIND.public;
-  const holding = useBefore(isPublic && now.until !== undefined ? now.until : null);
-  const notSentHere = isPublic && now.signedNotSent === true && now.until !== undefined;
-  const heldWords =
-    !isPublic && now.stopped !== undefined && now.stopped !== STOPPED.notMade ? stoppedWords(t)[now.stopped] : null;
-  const lead =
-    heldWords !== null
-      ? heldWords
-      : !isPublic
+  const holding = useBefore(now.mayHaveBeenSent && now.until !== undefined ? now.until : null);
+  const stoppedSaid = now.stopped === undefined ? null : stoppedWords(t)[now.stopped];
+  const when = now.until === undefined ? null : formatDate(new Date(now.until), language, UNTIL);
+  const maybeSent = isPublic
+    ? when === null
+      ? t('deposit.failed.publicMaybeSentNoTime')
+      : t('deposit.failed.publicMaybeSent', { when })
+    : when !== null
+      ? t('deposit.failed.privateMaybeSentUntil', { when })
+      : stoppedSaid === null
         ? t('deposit.failed.maybeSent', { reasons })
-        : now.until === undefined
-          ? t('deposit.failed.publicMaybeSentNoTime')
-          : notSentHere
-            ? t('deposit.failed.publicNotSent', { when: formatDate(new Date(now.until), language, UNTIL) })
-            : t('deposit.failed.publicMaybeSent', { when: formatDate(new Date(now.until), language, UNTIL) });
-  /* The first reason of a deposit that may have been sent repeats what the lead says; the reason a signed deposit was not sent is its own. */
-  const causes = notSentHere ? now.reasons : isPublic ? now.reasons.slice(1) : [];
+        : t('deposit.failed.privateMaybeSent');
+  const after =
+    now.chainRefused === AFTER_REFUSAL.takesDeposits
+      ? t('deposit.failed.chainRefusedAgain')
+      : now.chainRefused === AFTER_REFUSAL.retired
+        ? t('vault.retire.again')
+        : null;
   return (
     <div className="flex flex-col gap-4" data-deposit="failed" data-may-have-been-sent={now.mayHaveBeenSent}>
-      {now.chainSaid !== undefined ? (
-        <>
-          <Alert data-refusal="chain" data-chain-refused={now.chainSaid === CHAIN_SAID.refused}>
-            <AlertTitle>{t('act.refused.title')}</AlertTitle>
-            <AlertDescription data-failed-words>
-              {now.chainSaid === CHAIN_SAID.refused
-                ? t('deposit.failed.publicRefused')
-                : t('deposit.failed.publicNeverLanded', {
-                    when: formatDate(new Date(now.until ?? 0), language, UNTIL)
-                  })}
-            </AlertDescription>
-          </Alert>
-          {now.reasons.length === 0 ? null : (
-            <p className="text-xs text-muted-foreground" data-details>
-              {t('deposit.failed.details', { reasons })}
-            </p>
-          )}
-        </>
+      {now.chainRefused !== undefined ? (
+        <Alert data-refusal="chain">
+          <AlertTitle>{t('act.refused.title')}</AlertTitle>
+          <AlertDescription data-failed-words>
+            {t('deposit.failed.chainRefused')}
+            {after === null ? null : <> {after}</>}
+          </AlertDescription>
+        </Alert>
       ) : now.mayHaveBeenSent ? (
-        <>
-          <Alert data-refusal="may-have-been-sent" data-stopped={heldWords === null ? undefined : now.stopped}>
-            <AlertTitle>{t('act.refused.title')}</AlertTitle>
-            <AlertDescription data-failed-words>{lead}</AlertDescription>
-          </Alert>
-          {causes.length === 0 ? null : (
-            <p className="text-xs text-muted-foreground" data-details>
-              {t('deposit.failed.details', { reasons: reasonsSaid(causes) })}
-            </p>
-          )}
-        </>
+        <Alert data-refusal="may-have-been-sent" data-stopped={now.stopped}>
+          <AlertTitle>{t('act.refused.title')}</AlertTitle>
+          <AlertDescription data-failed-words>
+            {stoppedSaid === null ? null : <>{stoppedSaid} </>}
+            {maybeSent}
+          </AlertDescription>
+        </Alert>
       ) : (
         <>
-          {now.stopped === undefined ? (
+          {stoppedSaid === null ? (
             <>
               <ActRefused why={now.refusal} />
               <p className="text-sm" data-nothing-sent>
@@ -609,7 +544,9 @@ function Failed({
           ) : (
             <Alert data-refusal="stopped" data-stopped={now.stopped}>
               <AlertTitle>{t('act.refused.title')}</AlertTitle>
-              <AlertDescription data-failed-words>{stoppedWords(t)[now.stopped]}</AlertDescription>
+              <AlertDescription data-failed-words>
+                {stoppedSaid} {t('deposit.failed.nothingSent')}
+              </AlertDescription>
             </Alert>
           )}
           {now.reasons.length === 0 ? null : (
@@ -625,12 +562,12 @@ function Failed({
             {t('vault.checkLastDeposit')}
           </Button>
         ) : null}
-        {holding ? null : (
+        {holding || now.chainRefused === AFTER_REFUSAL.retired ? null : (
           <Button variant="outline" onClick={() => putAwayEndedDeposit(vault)} data-action="try-again">
             {t('deposit.failed.again')}
           </Button>
         )}
-        {!now.mayHaveBeenSent && now.chainSaid === undefined && SETUP_MAY_HELP.includes(now.refusal) ? (
+        {!now.mayHaveBeenSent && now.chainRefused === undefined && SETUP_MAY_HELP.includes(now.refusal) ? (
           <Button variant="outline" onClick={() => leadTo(STEP.vault)} data-lead-to={STEP.vault}>
             {t('deposit.failed.setup')}
           </Button>
@@ -639,33 +576,6 @@ function Failed({
     </div>
   );
 }
-
-/** What each way the wallet stopped a private deposit says. */
-const stoppedWords = (t: ReturnType<typeof useText>): Record<Stopped, string> => ({
-  [STOPPED.notMade]: t('deposit.failed.stopped.not-made'),
-  [STOPPED.declined]: t('deposit.failed.stopped.declined'),
-  [STOPPED.tooLittleDust]: t('deposit.failed.stopped.too-little-dust'),
-  [STOPPED.notPaid]: t('deposit.failed.stopped.not-paid'),
-  [STOPPED.networkRefused]: t('deposit.failed.stopped.network-refused')
-});
-
-/** How the time a deposit on its way is waited for until is written: the browser's date format turns it into the person's language. */
-const UNTIL = { dateStyle: 'medium', timeStyle: 'short' } as const;
-
-/** Whether `until` (a time in milliseconds, or null for none) is still ahead, drawn again at that time. */
-function useBefore(until: number | null): boolean {
-  const [, draw] = useState(0);
-  const ahead = until !== null && Date.now() < until;
-  useEffect(() => {
-    if (!ahead || until === null) return;
-    const timer = setTimeout(() => draw((n) => n + 1), Math.min(until - Date.now(), MAX_TIMEOUT_MS));
-    return () => clearTimeout(timer);
-  }, [ahead, until]);
-  return ahead;
-}
-
-/** The longest wait a timer takes in one go; a longer one is waited for again when it ends. */
-const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 /** The reasons something failed, one after another, as the failure words give them, with the language file's own separator. */
 function useReasonsSaid(): (reasons: readonly string[]) => string {
@@ -690,25 +600,19 @@ function LastDepositAnswer({ answer, back }: { answer: LastDepositChecked; back?
         ? t('deposit.check.nothingWaiting')
         : d === 'already-recorded'
           ? t('deposit.check.alreadyRecorded')
-          : d === 'never-landed'
-            ? t('deposit.check.neverLanded')
-            : d === 'recorded'
-              ? t('deposit.check.recorded')
-              : d === 'still-on-its-way'
-                ? t('deposit.check.stillOnItsWay', { when: formatDate(new Date(found.until ?? 0), language, UNTIL) })
-                : d === 'landed-owed-its-record'
-                  ? t('deposit.check.owedItsRecord')
-                  : d === 'journalled-not-seen'
-                    ? t('deposit.check.journalledNotSeen', {
-                        when: formatDate(new Date(found.until ?? 0), language, UNTIL)
-                      })
-                    : d === 'journalled-never-landed'
-                      ? t('deposit.check.journalledNeverLanded')
-                      : d === 'journalled-not-recorded'
-                        ? t('deposit.check.journalledNotRecorded')
-                        : d === 'landed-and-since-spent'
-                          ? t('deposit.check.landedAndSinceSpent')
-                          : t('deposit.check.landedNotRecorded');
+          : d === 'landed-owed-its-record'
+            ? t('deposit.check.owedItsRecord')
+            : d === 'journalled-not-seen'
+              ? t('deposit.check.journalledNotSeen', {
+                  when: formatDate(new Date(found.until ?? 0), language, UNTIL)
+                })
+              : d === 'journalled-never-landed'
+                ? t('deposit.check.journalledNeverLanded')
+                : d === 'journalled-not-recorded'
+                  ? t('deposit.check.journalledNotRecorded')
+                  : d === 'landed-and-since-spent'
+                    ? t('deposit.check.landedAndSinceSpent')
+                    : null;
   const details =
     answer.of === CHECKED.checked
       ? t('deposit.check.details', { text: answer.forSupport })
@@ -738,11 +642,6 @@ function LastDepositAnswer({ answer, back }: { answer: LastDepositChecked; back?
           ) : answer.unshown !== null ? (
             <p className="text-sm" data-checked-unshown={answer.unshown}>
               {t('records.unrecognised', { count: 1 })}
-            </p>
-          ) : null}
-          {answer.notYetSpendable ? (
-            <p className="text-sm" data-not-spendable>
-              {t('deposit.check.notSpendable')}
             </p>
           ) : null}
           {answer.earlier.map((e, i) => (
@@ -792,24 +691,18 @@ function LastDepositAnswer({ answer, back }: { answer: LastDepositChecked; back?
 }
 
 /**
- * THE DEPOSIT PANEL. It opens on the list of ways to put money in; the way from the person's wallet shows the account's
- * tokens (asked on a press), then the amount. A deposit that runs, or has ended and not been put away, is the adapter's:
- * this panel shows it whenever it is open, so closing it and opening it again shows the same deposit. When a deposit
- * ends nothing picked or held for it is kept: the next one asks the wallet again. `checked` opens the panel on what
- * checking the last deposit found, and `naming` on the naming of the wallet window that check opens. `standing` is the
- * service's answer about the vault as the screen loaded it; it can only stop a deposit, and none changes nothing.
+ * The deposit panel. It opens on the list of ways to put money in; the way from the person's wallet shows the account's
+ * tokens (asked on a press), then the amount.
  */
 export function Deposit({
   company,
   vault,
-  standing,
   leadTo,
   checked = null,
   naming: namingFirst = false
 }: {
   company: string;
   vault: string;
-  standing?: VaultStanding;
   checked?: LastDepositChecked | null;
   naming?: boolean;
 } & Pick<StepProps, 'leadTo' | 'onChanged'>) {
@@ -821,11 +714,14 @@ export function Deposit({
   const [naming, setNaming] = useState(namingFirst);
   const { checking, run, keyHeld } = useCheckMyLastDeposit(company, vault);
   const ended = now?.of === DEPOSITED.done || now?.of === DEPOSITED.failed;
-  useEffect(() => {
-    if (!ended) return;
-    setMethod(null);
-    setChosen(null);
-  }, [ended]);
+  const [sawItEnd, setSawItEnd] = useState(ended);
+  if (ended !== sawItEnd) {
+    setSawItEnd(ended);
+    if (ended) {
+      setMethod(null);
+      setChosen(null);
+    }
+  }
 
   const checkNow = (): void =>
     run((found) => {
@@ -866,9 +762,7 @@ export function Deposit({
         </Button>
       </div>
       <AccountTokens choose={setChosen} onAnswered={() => setChosen(null)} />
-      {chosen === null ? null : (
-        <AmountEntry key={chosen.side + chosen.token.code} vault={vault} standing={standing} chosen={chosen} />
-      )}
+      {chosen === null ? null : <AmountEntry key={chosen.side + chosen.token.code} vault={vault} chosen={chosen} />}
     </div>
   );
 }

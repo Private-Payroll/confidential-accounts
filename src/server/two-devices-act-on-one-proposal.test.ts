@@ -21,12 +21,18 @@ import {
   heldEntering,
   roundsOnATestChain
 } from 'vaults-web-shared/testing/record-tree-double.js';
+import { theWalletSendsTo } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { aGate } from '../testing/a-gate.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
+import { theTestChain } from '../testing/how-a-test-chain-closed-a-proposal.js';
 import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
+
+vi.mock('./proposal-relays.js', async (original) =>
+  (await import('../testing/how-a-test-chain-closed-a-proposal.js')).relaysOverTheTestChain(original)
+);
 const database = await aDatabaseForTheWholeFile();
 useOnlyTheseSettings({
   ALLOW_SIMULATED_COMPANY_ADDRESS: '1',
@@ -37,7 +43,7 @@ useOnlyTheseSettings({
 
 const ORIGIN = 'https://payroll.example';
 
-const { SimulatedLedger, SimulatedProofSystem } = await import('vaults-core/core/ledger.js');
+const { SimulatedLedger } = await import('vaults-core/core/ledger.js');
 const { MidnightCommitments } = await import('vaults-core/midnight/commitments.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 const { versionOf } = await import('../db/postgres-store.js');
@@ -48,12 +54,10 @@ const { aRunDrawnHere, payeeHere, payingStateOf } = await import('../testing/pay
 const { aLegWrittenDownHere } = await import('../testing/a-leg-written-down-here.js');
 const { payeeFor } = await import('vaults-core/testing/payees.js');
 const { raiseOrderHere } = await import('vaults-web-shared/material-made-here.js');
-const { DEVICE_RAISE_VERSION } = await import('vaults-core/core/device-raise.js');
 const { registryWithTestPrivateForms, aVaultHolding } = await import('vaults-core/testing/assets.js');
 const { addressOfSlot, signInWithAWallet } = await import('../testing/wallet-session.js');
 const { theNetwork } = await import('../network-setting.js');
-const { toHex, fromHex, newSigningKeypair, newWrappingKeypair, signingPublicKeyOf } =
-  await import('vaults-core/core/crypto.js');
+const { toHex, fromHex, newSigningKeypair, newWrappingKeypair } = await import('vaults-core/core/crypto.js');
 const { pureCircuits } = await import('vaults-contracts/account');
 const { directorySeats } = await import('vaults-web-shared/testing/directory-seats.js');
 const { signedFoundingState } = await import('vaults-core/core/founding-state.js');
@@ -96,9 +100,25 @@ let door: (
 ) => Promise<{ ref: string; at: string }> = (_c, land) => land();
 /* Each seat's approval this file's chain holds, as `proposal signer`: its raise of the proposal or its approval of it. */
 const approvedOnChain = new Set<string>();
+/* Where a company's proposals stand on this file's chain; one the ledger no longer holds was closed by the call the chain took for it. */
+const chainWatched = new Map<string, ReturnType<typeof roundsOnATestChain>>();
+const roundsOf = (company: string): ReturnType<typeof roundsOnATestChain> => {
+  const watched =
+    chainWatched.get(company) ??
+    roundsOnATestChain(
+      async () => (await ledger.status(company))?.openProposals ?? [],
+      (chainId) => {
+        const c = closedWith.get(chainId);
+        return c === undefined ? [] : [c];
+      }
+    );
+  chainWatched.set(company, watched);
+  return watched;
+};
+theTestChain.rounds = (company, ids) => roundsOf(company)(ids);
 /* Each seat's raise this file's chain holds, as `proposal signer`: the seat whose withdraw key the proposal's hold carries. */
 const raisedOnChain = new Set<string>();
-Object.assign(ledger, {
+const takesProvenCalls = Object.assign(ledger, {
   submitProvenCall: async (accountId: string, bytes: Uint8Array, circuit: string) => {
     const built: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'));
     const signer = bodyString(built, 'signer');
@@ -278,14 +298,7 @@ const seeded = await (async () => {
         runs: async () => runsFiledBy(await company.read((reads) => reads.listRuns()), account, founder.secret),
         proposals: () => company.read((reads) => reads.listProposals()),
         /* Where each proposal stands, as the person's own wallet reads this file's chain. */
-        roundsOnChain: roundsOnATestChain(
-          async () => (await ledger.status(account))?.openProposals ?? [],
-          /* One the ledger no longer holds was closed by the call this file's chain took for it - never by the service's record. */
-          (chainId) => {
-            const c = closedWith.get(chainId);
-            return c === undefined ? [] : [c];
-          }
-        ),
+        roundsOnChain: roundsOf(account),
         registry,
         roundIdentity: pureCircuits,
         /* The person's own wallet over this file's chain: the pay-record key the service holds, nobody paid, the rounds it holds open. */
@@ -347,7 +360,6 @@ handInWiring({
   name: 'simulated',
   commitments: MidnightCommitments,
   createLedger: () => ledger,
-  createProofSystem: () => new SimulatedProofSystem(),
   directoryChain: seats.directoryChain
 });
 
@@ -382,13 +394,18 @@ beforeAll(async () => {
     expect(signedIn.userId).toBe(USERS[who]);
     tokens[who] = signedIn.token;
   }
-  /* Ada's device sends each leg the chain is to hold, as written down: the raise its signers then approve or withdraw. */
+  /* Ada's wallet sends each leg the chain is to hold, as written down: the raise its signers then approve or withdraw. */
   for (const c of Object.values(seeded).filter((x) => x.onChain)) {
     const order = await raiseOrderHere(c.records, c.account, c.runId, c.viewingKey as Hex);
-    const tx = Buffer.from(JSON.stringify({ signer: c.ada.signerId, order: order.order })).toString('base64');
-    const r = await call('POST', `/api/accounts/${c.account}/proposals/${c.proposalId}/send`, {
+    const raise = Buffer.from(JSON.stringify({ signer: c.ada.signerId, order: order.order })).toString('base64');
+    await theWalletSendsTo(c.account, takesProvenCalls.submitProvenCall).toChain(raise, {
+      kind: 'account-call',
+      contract: c.account,
+      circuit: 'propose'
+    });
+    const r = await call('POST', `/api/accounts/${c.account}/proposals/${c.proposalId}/standing`, {
       token: tokens.ada,
-      body: { tx, version: DEVICE_RAISE_VERSION, filer: signingPublicKeyOf(c.ada.signingSecret as Hex) }
+      body: {}
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
   }
@@ -446,6 +463,7 @@ const aDevice = (
     holdings: aVaultHolding(),
     assets: registryWithTestPrivateForms(),
     accountId: company.account,
+    handOver: theWalletSendsTo(company.account, takesProvenCalls.submitProvenCall),
     /* This seat's wallet also reads its own approval markers on this chain, and, while it holds a proposal, whether this seat raised it. */
     records: {
       ...company.records,
@@ -519,7 +537,7 @@ describe('TWO DEVICES, ONE PROPOSAL, THE SERVED ROUTES', () => {
     door = (_c, land) => land();
   });
 
-  it('ONE PROPOSAL SENT FROM TWO TABS AT ONCE IS HANDED OVER ONCE, AND THE OTHER TAB IS TOLD NOTHING WAS SENT', async () => {
+  it('ONE PROPOSAL SENT FROM TWO TABS AT ONCE IS RAISED ONCE, AND NEITHER TAB IS TOLD NOTHING WAS SENT', async () => {
     const c = seeded.raisedTwice;
     const gate = aGate();
     door = async (_c, land) => {
@@ -534,20 +552,16 @@ describe('TWO DEVICES, ONE PROPOSAL, THE SERVED ROUTES', () => {
     const second = settle(
       device.sendRaiseFromDevice(two.doors, { runId: c.runId, viewingKey: c.viewingKey, asset: TEST_TOKEN })
     );
-    await until(
-      'the second request being answered while the first holds the lock',
-      () => sent.length >= 2 || (sent.length === 1 && (first.done || second.done))
-    );
+    await until('both tabs handing the call over', () => sent.length === 2);
     gate.open();
-    await until('both requests being answered', () => first.done && second.done);
+    await until('both tabs being answered', () => first.done && second.done);
     const [won, lost] = first.error === undefined ? [first, second] : [second, first];
-    /* RED WHEN: both tabs pass the service's check before either is written - both are handed to the chain. */
-    expect(sent.filter((s) => s.circuit === 'propose')).toHaveLength(1);
-    expect(won.error).toBeUndefined();
     expect(won.value!.raisedAt).toBeDefined();
-    /* RED WHEN: the refusal loses the sentence the page reads to say nothing was sent. */
-    expect(messageOf(lost.error)).toMatch(/is being sent from another request right now/u);
-    expect(device.nothingWasSentBy(lost.error)).toBe(true);
+    /* RED WHEN: the tab whose call left its wallet, and which the chain refused as it holds the proposal already, says nothing was sent. */
+    expect(messageOf(lost.error)).toMatch(/already open/u);
+    expect(device.nothingWasSentBy(lost.error)).toBe(false);
+    const { chainId } = await standing('ada', c);
+    expect((await ledger.status(c.account))!.openProposals.filter((p) => p.id === chainId)).toHaveLength(1);
     expect((await standing('ada', c)).raisedAt).toBeDefined();
   });
 
@@ -577,7 +591,7 @@ describe('TWO DEVICES, ONE PROPOSAL, THE SERVED ROUTES', () => {
     expect(after.status).toBe('open');
   });
 
-  it('ONE PERSON APPROVING FROM TWO TABS AT ONCE: ONE TRANSACTION, AND THE OTHER TAB IS TOLD NOTHING WAS SENT', async () => {
+  it('ONE PERSON APPROVING FROM TWO TABS AT ONCE IS COUNTED ONCE, AND NEITHER TAB IS TOLD NOTHING WAS SENT', async () => {
     const c = seeded.twoTabs;
     const round = await standing('ada', c);
     const gate = aGate();
@@ -597,18 +611,14 @@ describe('TWO DEVICES, ONE PROPOSAL, THE SERVED ROUTES', () => {
         viewingKey: c.viewingKey
       })
     );
-    await until(
-      'the second request being answered while the first holds the lock',
-      () => sent.length >= 2 || (sent.length === 1 && (first.done || second.done))
-    );
+    await until('both tabs handing the call over', () => sent.length === 2);
     gate.open();
-    await until('both requests being answered', () => first.done && second.done);
+    await until('both tabs being answered', () => first.done && second.done);
     const [won, lost] = first.error === undefined ? [first, second] : [second, first];
-    /* RED WHEN: both tabs' approvals pass the check before either is sent, and both are handed to the chain. */
-    expect(sent.filter((s) => s.circuit === 'approve')).toHaveLength(1);
-    expect(won.error).toBeUndefined();
-    expect(messageOf(lost.error)).toMatch(/is being sent from another request right now/u);
-    expect(device.nothingWasSentBy(lost.error)).toBe(true);
+    expect(won.value!.approvalCount).toBe(2);
+    /* RED WHEN: the tab whose approval left its wallet, and which the chain refused as it counted the other's, says nothing was sent. */
+    expect(messageOf(lost.error)).toMatch(/already approved/u);
+    expect(device.nothingWasSentBy(lost.error)).toBe(false);
     expect((await standing('ada', c)).approvalCount).toBe(2);
   });
 
@@ -659,28 +669,13 @@ describe('TWO DEVICES, ONE PROPOSAL, THE SERVED ROUTES', () => {
     expect(sent.map((x) => x.circuit)).toEqual(['approve', 'cancel']);
   });
 
-  it('AN APPROVAL CARRYING A SIGNING SECRET IS REFUSED BY NAME ON THE SERVED ROUTE, AND NOTHING IS SENT', async () => {
-    const c = seeded.twoSigners;
-    const r = await call('POST', `/api/accounts/${c.account}/proposals/${c.proposalId}/approve`, {
-      token: tokens.ada,
-      body: { tx: Buffer.from('{}').toString('base64'), signingSecret: c.ada.signingSecret }
-    });
-    /* RED WHEN: the served approval route stops refusing a signing secret by name - a key sent by an old page is then dropped silently, and nobody is told to replace it. */
-    expect(r.status).toBe(400);
-    expect(bodyField(r.body, 'code')).toBe('signing-secret-refused');
-    expect(bodyField(r.body, 'error')).toMatch(/does not accept a signing secret.*replace it\./su);
-    expect(sent).toEqual([]);
-  });
-
   it('EVERY RELAY OF A PROPOSAL, AND THE RUN ROUTES THAT RAISE ONE, ANSWER ONLY A MEMBER OF ITS COMPANY: ANYONE ELSE IS TOLD IT IS NOT FOUND', async () => {
     const c = seeded.raisedTwice;
     /* A body no route takes: a member gets past the gate and is refused for the body; nothing is written or sent. */
     const body = { nothing: 'this route takes' };
     const before = await standing('ada', c);
     const routes = [
-      ...['approve', 'standing', 'cancel', 'send', 'carry'].map(
-        (r) => `/api/accounts/${c.account}/proposals/${c.proposalId}/${r}`
-      ),
+      ...['standing', 'cancel', 'closed'].map((r) => `/api/accounts/${c.account}/proposals/${c.proposalId}/${r}`),
       `/api/accounts/${c.account}/proposals`
     ];
     for (const path of routes) {

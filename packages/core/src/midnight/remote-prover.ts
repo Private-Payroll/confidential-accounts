@@ -1,6 +1,7 @@
 /** A proof provider that hands a remote prover only calls into the company's contracts that carry no secret. */
 import type { ProofProvider, PublicDataProvider } from '@midnightntwrk/midnight-js-types';
 
+import { RefusedBecause } from '../core/refused-because.js';
 import { nameOf } from './account-deploy.js';
 import { contractStateAt } from './contract-state-at.js';
 import { ACCOUNT_CIRCUIT_TABLE } from './deferral.js';
@@ -29,11 +30,12 @@ const tableOf = (entryPoints: readonly string[] | null) => {
 };
 
 /** A transaction refused before any prover saw it: it calls a circuit only a device holding its secrets may prove. */
-export class SecretProvedOnlyOnTheDevice extends Error {
+export class SecretProvedOnlyOnTheDevice extends RefusedBecause {
   constructor(readonly circuits: readonly string[]) {
     super(
       `${circuits.join(', ')} may carry a secret of the company or one of its people, so it is proved only on their own ` +
-        'device and was not sent to the prover. Nothing was proved or sent.'
+        'device and was not sent to the prover.',
+      'Nothing was proved or sent.'
     );
     this.name = 'SecretProvedOnlyOnTheDevice';
   }

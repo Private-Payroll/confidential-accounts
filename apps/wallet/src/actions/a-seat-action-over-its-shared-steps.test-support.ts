@@ -16,14 +16,14 @@ import type * as PayKeyWrappedHereModule from 'vaults-web-shared/pay-key-wrapped
 import type { PayKeyWrapDoors } from 'vaults-web-shared/pay-key-wrapped-here.js';
 import type * as PoliciesResealedHereModule from 'vaults-web-shared/policies-resealed-here.js';
 import type * as RecordsAnchoredHereModule from 'vaults-web-shared/records-anchored-here.js';
-import type { AnsweredCall } from 'vaults-web-shared/records-source.js';
+import type { AnsweredCall } from 'vaults-web-shared/service-asks.js';
 import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import type { CoinsKeptHere } from 'vaults-web-shared/vault-coins-kept-here.js';
 import type * as VaultKeysGivenModule from 'vaults-web-shared/vault-keys-given.js';
 import type * as VaultNotesHereModule from 'vaults-web-shared/vault-notes-here.js';
 import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
-import type * as VaultPageDoorsModule from 'vaults-web-shared/vault-page-doors.js';
 import type * as VaultPrivateDepositModule from 'vaults-web-shared/vault-private-deposit.js';
+import type * as VaultRecordsFiledHereModule from 'vaults-web-shared/vault-records-filed-here.js';
 import type * as VaultSecretGivenModule from 'vaults-web-shared/vault-secret-given.js';
 import type { VaultOnChainOnTheWire } from 'vaults-web-shared/vault-worker-wire.js';
 import { vaultsReadInTheView } from 'vaults-web-shared/vaults-read-in-the-view.js';
@@ -46,6 +46,7 @@ import {
 import type { CompanyReach } from './company-reach.js';
 import { type StepContext } from './definition.js';
 import type * as LeavingReadInTheWalletModule from './leaving-read-in-the-wallet.js';
+import type * as RemovalFinishedHereModule from './removal-finished-here.js';
 import { callOf, NO_VIEW_OPENED, viewsOfTheStep } from './step-views.test-support.js';
 import type * as VaultSecretsChangedHereModule from './vault-secrets-changed-here.js';
 
@@ -73,6 +74,8 @@ const t = vi.hoisted(() => ({
   onTheWayIn: { anchored: 2, head: '00' } as OnTheWayInAnswer,
   anchorNow: { anchored: 3, head: '00' } as unknown,
   roster: async (_d: RosterDoors): Promise<unknown> => null,
+  /** Whether the upkeep found a removal nobody finished and filed its retirement. */
+  retirement: false,
   notes: { of: 'as-filed', notes: [], unexplained: 0, said: [] } as unknown,
   owedFiled: [] as unknown[],
   gives: [] as GiveInput[],
@@ -123,6 +126,13 @@ vi.mock('vaults-web-shared/pay-key-wrapped-here.js', async (real) => {
     }
   };
 });
+vi.mock('./removal-finished-here.js', async (real) => ({
+  ...(await real<typeof RemovalFinishedHereModule>()),
+  removalsFinishedInTheUpkeep: async () => {
+    if (t.retirement) t.order.push('retire');
+    return t.retirement;
+  }
+}));
 vi.mock('./vault-secrets-changed-here.js', async (real) => ({
   ...(await real<typeof VaultSecretsChangedHereModule>()),
   vaultSecretsChangedHere: async (...a: unknown[]) => {
@@ -176,8 +186,8 @@ vi.mock('vaults-web-shared/records-anchored-here.js', async (real) => ({
     return t.anchorNow;
   }
 }));
-vi.mock('vaults-web-shared/vault-page-doors.js', async (real) => {
-  const doors = await real<typeof VaultPageDoorsModule>();
+vi.mock('vaults-web-shared/vault-records-filed-here.js', async (real) => {
+  const doors = await real<typeof VaultRecordsFiledHereModule>();
   return {
     ...doors,
     deviceRecordsFor: (...a: Parameters<typeof doors.deviceRecordsFor>) =>
@@ -335,9 +345,6 @@ export const ctxWith = (
     steps: 4,
     keys,
     held: { identity, secret, account: 0 },
-    relay: async () => {
-      throw new Error('upkeep sends through its calls, never a bare relay');
-    },
     call: async (method, path, body) => {
       calls.push(`${method} ${path}`);
       return over.answer?.(method, path) ?? viewsFirstRead(path, body) ?? { status: 200, body: {} };
@@ -487,6 +494,7 @@ export const resetTheSteps = () => {
   t.payKey = [];
   t.order = [];
   t.rotated = [];
+  t.retirement = false;
   t.rotationDoors = null;
   t.anchorDoors = [];
   t.rebuilt = [];

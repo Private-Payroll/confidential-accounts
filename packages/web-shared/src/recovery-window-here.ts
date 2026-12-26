@@ -66,6 +66,9 @@ interface WindowUnread extends Partial<WindowNamed> {
   readonly noKey?: true;
 }
 
+/** Whether a read of the window could not read it, which it says with why. */
+export const windowWasUnread = (got: WindowRead | WindowUnread): got is WindowUnread => 'unread' in got;
+
 /** The doors: the service reach the wallet and the page already build, whose opener's seat copy opens a version. */
 export type WindowReach = Pick<
   ServiceReach,
@@ -235,7 +238,7 @@ export async function keepRecoveryWindowHere(
     return window;
   };
   if (got.at === undefined || got.at.seq < 0) return before;
-  if (!('unread' in got)) return keep({ ...got.at, seconds: got.inForce?.seconds ?? null });
+  if (!windowWasUnread(got)) return keep({ ...got.at, seconds: got.inForce?.seconds ?? null });
   if (got.noKey === true) return keep({ ...got.at, seconds: null, unread: got.unread });
   const named = got.named ?? [];
   if (named.length === 0) return keep({ ...got.at, seconds: null });

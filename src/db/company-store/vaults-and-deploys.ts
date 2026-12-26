@@ -10,7 +10,7 @@ import { bodyOf, claimFor, readAll, readHeld, readVersioned, VersionMoved, write
 
 const vault = bodyOf<CompanyVault>(
   'vault',
-  z.object({ accountId: z.string(), vault: z.string(), deployedAt: z.string(), intended: z.object({}) })
+  z.object({ accountId: z.string(), vault: z.string(), recordedAt: z.string() })
 );
 const deploy = bodyOf<AccountDeploy>(
   'account deploy',
@@ -53,7 +53,7 @@ const claimAddress = (s: CompanyWrite, address: string, kind: 'account' | 'vault
 export const putCompanyVault = async (s: CompanyWrite, v: CompanyVault, builtOn: number): Promise<number> => {
   const written = await writeVersioned(
     s,
-    { table: 'company_vaults', keys: { vault: v.vault.toLowerCase() }, columns: { deployed_at: v.deployedAt } },
+    { table: 'company_vaults', keys: { vault: v.vault.toLowerCase() }, columns: { recorded_at: v.recordedAt } },
     v,
     builtOn
   );
@@ -66,9 +66,9 @@ export const putCompanyVault = async (s: CompanyWrite, v: CompanyVault, builtOn:
 export const getCompanyVault = (s: CompanyScope, address: string): Promise<CompanyVault | null> =>
   readVersioned(s, 'company_vaults', { vault: address.toLowerCase() }, vault);
 
-/** The company's vaults, oldest deploy first. */
+/** The company's vaults, the first recorded first. */
 export const listCompanyVaults = (s: CompanyScope): Promise<CompanyVault[]> =>
-  readAll(s, 'company_vaults', ['deployed_at', 'vault'], vault);
+  readAll(s, 'company_vaults', ['recorded_at', 'vault'], vault);
 
 /** The company an account or vault address belongs to, or null. */
 const owners = z.array(z.object({ company: z.string(), kind: z.enum(['account', 'vault']) }));

@@ -1,31 +1,30 @@
 import { typedAddressIsShielded } from 'midnight-identity/profile/address-claim';
+import type { StepAt } from 'midnight-identity/profile/channel';
+import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
+import type { Sealed } from 'vaults-core/core/crypto.js';
 import {
   EMPLOYEE_CLASSIFICATIONS,
-  InvitationNotOpened,
   INVITATION_KINDS,
   invitationIdOf,
   invitationLink,
+  InvitationNotOpened,
   offerExpiredRefusal,
   openOffer,
   type SignedOffer
 } from 'vaults-core/core/invitation.js';
-import type { Sealed } from 'vaults-core/core/crypto.js';
 import type { Role } from 'vaults-core/core/types.js';
-import type { StepAt } from 'midnight-identity/profile/channel';
 import { invitationOnPage } from 'vaults-web-shared/asks-on-page.js';
-import { InvitationRefused } from 'vaults-web-shared/invitation-on-device.js';
+import { InvitationRefused } from 'vaults-web-shared/invitation-refusals.js';
 import { claimIntentOf, openInvitationThrough } from 'vaults-web-shared/invitation-taken-on-device.js';
 import { joinByCodeInTheWallet } from 'vaults-web-shared/join-in-the-wallet.js';
 import { actOnACompanyInTheWallet } from 'vaults-web-shared/keyring.js';
-import { ACCOUNT_ORIGIN } from './session.js';
-import { keyringFor } from './keyring-person.js';
-import { ACT_REFUSAL, ACTED, refusalOf, type ActRefusal } from './refusals.js';
 
-/*
- * THE JOIN PAGE'S READS AND ACTS. The page holds the invitation's id and token in memory (`useHeldLink`). This opens the
- * offer with the device's own check (`openInvitationThrough`), says which kind and which way it is, and runs the one wallet
- * act that kind and way need. The page is told nothing secret: the payee's fingerprint is shown in the wallet's window only.
- */
+import { keyringFor } from './keyring-person.js';
+import { ACT_REFUSAL, ACTED, type ActRefusal, refusalOf } from './refusals.js';
+import { ACCOUNT_ORIGIN } from './session.js';
+
+/* The join page's reads and acts: it opens the offer with the device's own check and runs the wallet act its kind and way
+ * need. The page is told nothing secret; a payee's fingerprint is shown in the wallet's window only. */
 
 /** The ways a person takes an invitation, each its own wallet act: a re-issued one is kept for the seat they hold. */
 export const WAY = { seat: 'seat', code: 'code', claim: 'claim', reissue: 'reissue' } as const;
@@ -56,7 +55,7 @@ export const CLOSED = {
 } as const;
 export type ClosedWhy = (typeof CLOSED)[keyof typeof CLOSED];
 
-const SERVICE_CLOSED: ReadonlySet<string> = new Set([
+const SERVICE_CLOSED: ReadonlySet<ClosedWhy> = new Set<ClosedWhy>([
   CLOSED.notFound,
   CLOSED.withdrawn,
   CLOSED.expired,
@@ -73,8 +72,8 @@ export interface Offered {
   readonly kind: 'employee' | 'vendor' | 'signer';
   readonly way: Way;
   readonly record: string;
-  readonly label: string;
-  readonly account: string;
+  readonly label: CompanyLabel;
+  readonly account: AccountAddress;
   readonly companyName: string;
   readonly name: string;
   readonly title: string | null;
@@ -105,8 +104,8 @@ function offeredFrom(id: string, opened: Opened): Opening {
     id,
     token: opened.token,
     record: o.company,
-    label: o.label as string,
-    account: o.account as string,
+    label: o.label,
+    account: o.account,
     companyName: o.companyName,
     name: f.name,
     expiresAt: opened.expiresAt,
@@ -170,7 +169,7 @@ function offeredFrom(id: string, opened: Opened): Opening {
 function notOpenedAs(token: string, sealed: Sealed | null): Opening {
   if (sealed === null) return closed(CLOSED.notOpened);
   try {
-    const offer = openOffer(sealed, token as never).offer;
+    const offer = openOffer(sealed, token).offer;
     return offerExpiredRefusal(offer, Date.now()) === null
       ? closed(CLOSED.notOpened)
       : closed(CLOSED.expired, new Date(offer.expiresAt).toISOString());
@@ -182,12 +181,13 @@ function notOpenedAs(token: string, sealed: Sealed | null): Opening {
 export async function openTheInvitation(id: string, token: string, personId: string | null): Promise<Opening> {
   let sealed: Sealed | null = null;
   try {
-    const link = invitationLink(window.location.origin, token as never);
-    if (invitationIdOf(token as never) !== id) return closed(CLOSED.notOpened);
+    const link = invitationLink(window.location.origin, token);
+    if (invitationIdOf(token) !== id) return closed(CLOSED.notOpened);
     const asks = invitationOnPage(() => personId);
     const opened = await openInvitationThrough(link, {
       offer: async (invitation) => {
         const answer = await asks.offer(invitation);
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- a sealed offer is only opened, and a wrong one does not open
         const b = answer.body as { offer?: Sealed } | null;
         if (b !== null && typeof b === 'object' && b.offer !== undefined) sealed = b.offer;
         return answer;
@@ -196,9 +196,7 @@ export async function openTheInvitation(id: string, token: string, personId: str
     return offeredFrom(id, opened);
   } catch (e) {
     if (e instanceof InvitationRefused) {
-      return e.refused !== null && SERVICE_CLOSED.has(e.refused)
-        ? closed(e.refused as ClosedWhy)
-        : closed(CLOSED.unreachable);
+      return closed([...SERVICE_CLOSED].find((why) => why === e.refused) ?? CLOSED.unreachable);
     }
     if (e instanceof InvitationNotOpened) return notOpenedAs(token, sealed);
     return closed(CLOSED.unreachable);
@@ -259,7 +257,7 @@ export type Joined =
 export async function joinTheCompany(
   personId: string,
   offer: Offered,
-  onStep: (at: StepAt) => void = () => {}
+  onStep: (at: StepAt) => void = () => undefined
 ): Promise<Joined> {
   try {
     if (ACCOUNT_ORIGIN === '') return { of: ACTED.refused, why: ACT_REFUSAL.notSetUp };
@@ -268,7 +266,7 @@ export async function joinTheCompany(
     const watch = { onStep };
     const ended =
       offer.way === WAY.code
-        ? await joinByCodeInTheWallet(ask as never, ACCOUNT_ORIGIN, watch)
+        ? await joinByCodeInTheWallet(ask, ACCOUNT_ORIGIN, watch)
         : await actOnACompanyInTheWallet(
             offer.way === WAY.claim
               ? { ...claimIntentOf(offer.opened) }
@@ -282,7 +280,7 @@ export async function joinTheCompany(
       why: stoppedAs(ended.refused),
       step: ended.step,
       steps: ended.steps,
-      handedOver: ended.relayed > 0 || ended.unconfirmed > 0
+      handedOver: ended.unconfirmed > 0
     };
   } catch (e) {
     return { of: ACTED.refused, why: refusalOf(e) };

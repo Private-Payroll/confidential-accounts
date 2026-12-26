@@ -1,56 +1,16 @@
-/** The step's view of the company, watched so a stop or an unconfirmed send cannot be swallowed on the way. */
-import { intentShapeOf, routeOf, sendsIn } from 'midnight-identity/profile/request';
+/** The step's view of the company, watched so a stop cannot be swallowed on the way. */
 import type { CompanyView } from 'vaults-web-shared/company-view.js';
-import { type RecordWrite, serviceSource } from 'vaults-web-shared/records-source.js';
 
 import type { CompanyReach } from './company-reach.js';
 import type { StepContext } from './definition.js';
 import { ActionStopped } from './run.js';
 
-/** The method, path and body a write goes out with, as the company's source sends it. */
-const sentAs = async (
-  company: string,
-  w: RecordWrite
-): Promise<{ readonly method: string; readonly path: string; readonly body: string | undefined }> => {
-  let out = { method: 'GET', path: '', body: undefined as string | undefined };
-  await serviceSource(async (path, init) => {
-    out = { method: init?.method ?? 'GET', path, body: typeof init?.body === 'string' ? init.body : undefined };
-    return {};
-  }, company).write(w);
-  return out;
-};
-
-/** What a refused write carries: its status, whether the batch was held back, and the write that failed. */
-interface Failure {
-  readonly status?: unknown;
-  readonly thisSendNotSent?: unknown;
-  readonly failedWrite?: RecordWrite;
-}
-
-const failureOf = (e: unknown): Failure | null => (typeof e === 'object' ? e : null);
-
-/**
- * The step's view of the company, watched: a stop through it is kept past code that swallows errors, and a sent
- * transaction the service did not confirm is counted.
- */
+/** The step's view of the company, watched: a stop through it is kept past code that swallows errors. */
 export function watchedSteps(ctx: StepContext) {
-  const shape = intentShapeOf(ctx.intent.name);
-  const seen = { stopped: null as ActionStopped | null, unconfirmed: 0 };
-  const sends = (method: string, path: string, body: string | undefined): boolean => {
-    const route = shape === undefined ? null : routeOf(shape, method, path);
-    return route !== null && sendsIn(route, body);
-  };
+  const seen = { stopped: null as ActionStopped | null };
   const rethrow = (): void => {
     if (seen.stopped !== null) throw seen.stopped;
     if (ctx.signal.aborted) throw new ActionStopped('stopped');
-  };
-  /* Counts a refused write only when it sends a transaction itself: a refusal before the batch left sent nothing. */
-  const unsent = async (company: string, e: unknown): Promise<void> => {
-    const failed = failureOf(e);
-    if (typeof failed?.status !== 'number' || failed.thisSendNotSent === true || failed.failedWrite === undefined)
-      return;
-    const out = await sentAs(company, failed.failedWrite);
-    if (sends(out.method, out.path, out.body)) seen.unconfirmed += 1;
   };
   const caught = (e: unknown): void => {
     if (e instanceof ActionStopped) seen.stopped ??= e;
@@ -63,9 +23,8 @@ export function watchedSteps(ctx: StepContext) {
         return (...args: unknown[]): unknown => {
           const out: unknown = Reflect.apply(got, v, args);
           if (!(out instanceof Promise)) return out;
-          return out.catch(async (e: unknown) => {
+          return out.catch((e: unknown) => {
             caught(e);
-            if (name === 'write') await unsent(v.company, e);
             throw e;
           });
         };

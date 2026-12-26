@@ -2,15 +2,13 @@
 import { recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
 
 import {
-  adopts,
   CompanyChangedMeanwhile,
   ENDED_BY_ANOTHER_SIGNER,
+  enteredBy,
   FACT_KEY,
   GRANTS_NAME,
   type HoldersStanding,
-  holdersStandingOf,
-  probe,
-  VaultNotAdopted
+  probe
 } from './company-view-probe.js';
 import { countedSource, endOn, live, started, type ViewState } from './company-view-state.js';
 import type { RecordSource, RecordWrite } from './records-source.js';
@@ -76,8 +74,6 @@ export const STALE_AFTER: Readonly<Record<RecordWrite['to'], (k: string) => bool
   'vendor-admitted': () => false,
   'self-payee': (k: string) => k === 'list:people',
   run: (k: string) => k === 'list:runs',
-  fee: () => false,
-  'fee-done': () => false,
   entries: (k: string) =>
     k === 'filings' ||
     k === 'held' ||
@@ -92,11 +88,8 @@ export const STALE_AFTER: Readonly<Record<RecordWrite['to'], (k: string) => bool
     k.startsWith('pending:') ||
     k.startsWith('proofs:') ||
     k.startsWith('headers:'),
-  proven: chainMoved,
-  /* A vault send can adopt or hand over a vault, so the account and its list of vaults are read again too. */
-  'vault-send': (k: string) => chainMoved(k) || k === 'account' || k === 'list:vaults',
-  'vault-start': (k: string) => chainMoved(k) || k === 'account' || k === 'list:vaults',
-  /* Signatures given or an update sent: the change owed, who holds the account as the service reads it, and the chain's answers are read again. */
+  'vault-made': (k: string) => k === 'list:vaults',
+  /* Signatures given on a change of the committee: the change owed, who holds the account as the service reads it, and the chain's answers are read again. */
   'committee-change': (k: string) => k === 'committee-change' || k === 'authority' || chainMoved(k),
   directory: (k: string) =>
     k === 'filings' ||
@@ -109,9 +102,10 @@ export const STALE_AFTER: Readonly<Record<RecordWrite['to'], (k: string) => bool
 
 /** Forgets what one write can change: the answers `STALE_AFTER` names and the records it filed or entered. */
 const forget = <H>(st: ViewState<H>, w: RecordWrite): void => {
-  st.kept.drop(STALE_AFTER[w.to]);
-  st.base.forgetFacts(STALE_AFTER[w.to]);
-  if (STALE_AFTER[w.to]('held')) st.heldAsked = '';
+  const stale = (k: string): boolean => STALE_AFTER[w.to](k) || (w.entering !== undefined && STALE_AFTER.entries(k));
+  st.kept.drop(stale);
+  st.base.forgetFacts(stale);
+  if (stale('held')) st.heldAsked = '';
   if (w.to === 'record') {
     st.records.drop((k) => k.startsWith(`${w.kind}:${w.id}:`));
     st.newest.drop((k) => k === recordKeyOf({ store: 'company', kind: w.kind, id: w.id }));
@@ -135,11 +129,7 @@ const forget = <H>(st: ViewState<H>, w: RecordWrite): void => {
     st.kept.drop((k) => k === FACT_KEY.invites);
     st.base.forgetFacts((k) => k === handover || k === FACT_KEY.invites);
   }
-  if (w.to === 'vault-start') st.vaultRecords.drop((k) => k.startsWith(`${w.vault}:`));
-  if (w.to === 'vault-send')
-    for (const c of w.calls) if (c.vault !== undefined) st.vaultRecords.drop((k) => k.startsWith(`${c.vault}:`));
-  if (w.to === 'entries' || w.to === 'header')
-    for (const e of w.entries ?? []) st.newest.drop((k) => k === recordKeyOf(e));
+  for (const e of enteredBy(w)) st.newest.drop((k) => k === recordKeyOf(e));
 };
 
 /** The check before a write or a send; a change found, or the company not read again, ends the view. */
@@ -163,58 +153,25 @@ export const checked = async <H extends HoldersStanding>(st: ViewState<H>, throu
   }
 };
 
-/* Money goes into a vault only while the holders the check just read adopt it, which a vault's own deposits do not check. */
-const DEPOSITS: ReadonlySet<string> = new Set(['deposit', 'public-deposit']);
-
-/** The vault a deposit among the calls of `w` goes into that `holders` do not adopt, if any. */
-const notAdoptedIn = (w: RecordWrite, holders: HoldersStanding): string | null => {
-  if (w.to !== 'vault-send') return null;
-  for (const c of w.calls) if (DEPOSITS.has(c.act) && !adopts(holders, c.vault!)) return c.vault!;
-  return null;
-};
-
 /**
- * The check, then each write in order; a write refused or not known ends the view, a deposit into a vault the holders
- * do not adopt sends nothing more, and a send that moves who holds the company ends the view as sent.
+ * The check, then each write in order; a write refused or not known ends the view.
  */
 export const written = async <H extends HoldersStanding>(
   st: ViewState<H>,
   batch: readonly RecordWrite[]
 ): Promise<readonly unknown[]> => {
-  let holders: H;
   try {
-    holders = await checked(st);
+    await checked(st);
   } catch (e) {
     /* The check stops before the first write: nothing of the batch was sent, whatever stopped it. */
     if (e !== null && typeof e === 'object') Object.assign(e, { nothingWasSent: true, thisSendNotSent: true });
     throw e;
   }
   const answers: unknown[] = [];
-  let sent = false;
-  /* What landed before a write that did not still moved who holds the company: the next view reads on from that. */
-  const settled = (): void => {
-    if (sent) st.base.moveHolders(holdersStandingOf(holders));
-  };
-  const notAdopted = (vault: string): never => {
-    settled();
-    endOn(st, 'a deposit was asked into a vault the company does not adopt', 'not-adopted');
-    throw Object.assign(new VaultNotAdopted(vault), {
-      thisSendNotSent: true,
-      ...(answers.length === 0 ? { nothingWasSent: true } : {})
-    });
-  };
   for (const w of batch) {
-    const refused = notAdoptedIn(w, holders);
-    if (refused !== null) notAdopted(refused);
-  }
-  for (const w of batch) {
-    /* Each deposit again, against the holders as the writes before it in the batch moved them. */
-    const refused = notAdoptedIn(w, holders);
-    if (refused !== null) notAdopted(refused);
     try {
       answers.push(await st.src.write(w));
     } catch (e) {
-      settled();
       endOn(st, 'a write was refused, or its outcome is not known', 'refused');
       /* Which write failed, so a watcher counts that one, and the answers of the writes before it, which landed. */
       if (e !== null && typeof e === 'object') Object.assign(e, { failedWrite: w, answered: [...answers] });
@@ -222,13 +179,6 @@ export const written = async <H extends HoldersStanding>(
     }
     st.base.acknowledged(w, st.doors.filer?.() ?? null);
     forget(st, w);
-    const moves = st.src.movesOf?.(w);
-    if (moves !== undefined) holders = moves(holders);
-    sent ||= w.to === 'vault-send' || w.to === 'vault-start' || moves !== undefined;
-  }
-  if (sent) {
-    settled();
-    endOn(st, THE_STEP_SENT, 'sent');
   }
   return answers;
 };

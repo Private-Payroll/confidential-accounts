@@ -2,7 +2,7 @@ import type { ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
 import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
 import { describe, expect, it } from 'vitest';
 
-import { companyViewFor, viewHeldOver } from './company-view.js';
+import { companyViewFor } from './company-view.js';
 import {
   A_HEADER,
   aDirectoryFiling,
@@ -25,19 +25,11 @@ import {
   CompanyChangedMeanwhile,
   ENDED_BY_ANOTHER_SIGNER,
   GRANTS_NAME,
-  type HoldersStanding,
   holdersStandingOf,
   probe
 } from './company-view-probe.js';
 import { ViewEnded } from './company-view-probe.js';
-import {
-  AskTooLong,
-  type RecordWrite,
-  type ServiceCall,
-  serviceSource,
-  superAdminAsks,
-  treeServiceOf
-} from './records-source.js';
+import { AskTooLong, type ServiceCall, serviceSource, superAdminAsks, treeServiceOf } from './records-source.js';
 import { LANDED_EVERY_MS, LANDED_WITHIN_MS } from './watched-on-the-chain.js';
 
 const person = (i: number) => ({ kind: 'person' as const, id: `p${i}` });
@@ -192,12 +184,12 @@ describe('a view reads each thing once, however many ask, and joins what is aske
   });
 });
 
-describe('A VIEW READS WHO HOLDS THE ACCOUNT, THE COMMITTEE CHANGE OWED AND THE ROLES ONCE, AND SENDS THE CHANGE BY ITS OWN ROUTE', () => {
+describe('A VIEW READS WHO HOLDS THE ACCOUNT, THE COMMITTEE CHANGE OWED AND THE ROLES ONCE, AND GIVES ITS SIGNATURES BY THEIR OWN ROUTE', () => {
   it('reads each once, and the change owed and who holds the account again after the change is signed', async () => {
     const { service, view } = aView();
     await Promise.all([view.authority(), view.authority(), view.committeeChange(), view.committeeChange()]);
     expect(['/authority', '/committee-change'].map((end) => service.readsOf(end))).toEqual([1, 1]);
-    await view.write([{ to: 'committee-change', act: 'signatures', body: { s: 1 } }]);
+    await view.write([{ to: 'committee-change', body: { s: 1 } }]);
     expect(service.calls.at(-1)).toMatchObject({
       path: '/api/accounts/c1/committee-change/signatures',
       method: 'POST',
@@ -206,20 +198,14 @@ describe('A VIEW READS WHO HOLDS THE ACCOUNT, THE COMMITTEE CHANGE OWED AND THE 
     await Promise.all([view.authority(), view.committeeChange()]);
     /* RED WHEN: after this device signed the change, the change owed or who holds the account is answered from before it. */
     expect(['/authority', '/committee-change'].map((end) => service.readsOf(end))).toEqual([2, 2]);
-    await view.write([{ to: 'committee-change', act: 'send', body: { u: 1 } }]);
-    expect(service.calls.at(-1)).toMatchObject({
-      path: '/api/accounts/c1/committee-change/send',
-      method: 'POST',
-      body: { u: 1 }
-    });
   });
 
   it('sends no change of the committee once another signer changed the company', async () => {
     const { service, chain, view } = aView();
     await view.authority();
     chain.seats = ['a', 'b', 'c'];
-    /* RED WHEN: a committee change is signed or sent without the check that the company is as it was read. */
-    const stopped = view.write([{ to: 'committee-change', act: 'send', body: {} }]);
+    /* RED WHEN: signatures on a committee change are given without the check that the company is as it was read. */
+    const stopped = view.write([{ to: 'committee-change', body: {} }]);
     await expect(stopped).rejects.toBeInstanceOf(CompanyChangedMeanwhile);
     /* RED WHEN: a write the check stopped is said as one that may have been sent. */
     await expect(stopped).rejects.toMatchObject({ nothingWasSent: true, thisSendNotSent: true });
@@ -259,7 +245,7 @@ describe('A VIEW READS WHO HOLDS THE ACCOUNT, THE COMMITTEE CHANGE OWED AND THE 
     });
     expect(asked).toEqual([['x', 'y'], ['z'], ['w']]);
     asked.length = 0;
-    await view.write([{ to: 'proven', tx: 'ab' }]);
+    await view.write([{ to: 'committee-change', body: { u: 1 } }]);
     await view.roles(['x', 'y']);
     /* RED WHEN: after a call reached the chain, the roles are answered from before it. */
     expect(asked).toEqual([['x', 'y']]);
@@ -289,7 +275,7 @@ describe('A VIEW READS WHO HOLDS THE ACCOUNT, THE COMMITTEE CHANGE OWED AND THE 
     expect(asked).toHaveLength(2);
   });
 
-  it('asks and sends a change of the super admins by its own routes, each with the headers given', async () => {
+  it('asks and keeps a change of the super admins by its own routes, each with the headers given', async () => {
     const service = aService();
     const headers: unknown[] = [];
     const asks = superAdminAsks(
@@ -305,16 +291,14 @@ describe('A VIEW READS WHO HOLDS THE ACCOUNT, THE COMMITTEE CHANGE OWED AND THE 
     await asks.join({ j: 1 }, h);
     await asks.kept(h);
     await asks.keep({ k: 1 }, h);
-    await asks.send({ u: 1 }, h);
     expect(service.calls.map((c) => `${c.method} ${c.path} ${JSON.stringify(c.body ?? null)}`)).toEqual([
       'POST /api/accounts/c1/committee-change/raise {"r":1}',
       'POST /api/accounts/c1/committee-change/join {"j":1}',
       'GET /api/accounts/c1/committee-change/signatures null',
-      'POST /api/accounts/c1/committee-change/signatures {"k":1}',
-      'POST /api/accounts/c1/committee-change/send {"u":1}'
+      'POST /api/accounts/c1/committee-change/signatures {"k":1}'
     ]);
     /* RED WHEN: an ask of a super admin's change goes without the signed request the service checks. */
-    expect(headers).toEqual([h, h, h, h, h]);
+    expect(headers).toEqual([h, h, h, h]);
   });
 });
 
@@ -541,7 +525,7 @@ describe('a view writes only when the company is as it read it', () => {
     await expect(view.write([{ to: 'roster', body: {} }])).rejects.toBeInstanceOf(CompanyChangedMeanwhile);
   });
 
-  it('sends a proven call through the service after the check, and reads the chain and held again after it', async () => {
+  it('sends a change through the service after the check, and reads the chain and held again after it', async () => {
     const service = aService();
     let [held, chain] = [0, 0];
     const counted = companyViewFor(
@@ -559,8 +543,12 @@ describe('a view writes only when the company is as it read it', () => {
       }
     );
     await Promise.all([counted.doors.onChain(), counted.held()]);
-    await counted.write([{ to: 'proven', tx: 'ab' }]);
-    expect(service.calls.at(-1)).toMatchObject({ path: '/api/accounts/c1/proven', method: 'POST', body: { tx: 'ab' } });
+    await counted.write([{ to: 'committee-change', body: { u: 1 } }]);
+    expect(service.calls.at(-1)).toMatchObject({
+      path: '/api/accounts/c1/committee-change/signatures',
+      method: 'POST',
+      body: { u: 1 }
+    });
     await Promise.all([counted.doors.onChain(), counted.held()]);
     /* RED WHEN: after its own call reached the chain, the view answers the anchors or held from before it. */
     expect([chain, held]).toEqual([2, 2]);
@@ -577,84 +565,26 @@ describe('a view writes only when the company is as it read it', () => {
       path: '/api/accounts/c1/proposals/pr1/standing',
       method: 'POST'
     });
-    await view.write([{ to: 'proposal', id: 'pr1', act: 'approve', body: {} }]);
+    await view.write([{ to: 'proposal', id: 'pr1', act: 'closed', body: {} }]);
     await Promise.all([view.standing('pr1'), view.callState()]);
     /* RED WHEN: after a step of the proposal, where it stands or the call chain is answered from before it. */
     expect([service.readsOf('/standing'), service.readsOf('/call-state')]).toEqual([2, 2]);
   });
 
-  it('sends a vault call by its own route, and reads the vault, the account and the list of vaults again after it', async () => {
-    const service = aService();
-    const held = viewHeldOver((from) =>
-      companyViewFor(serviceSource(service.call, COMPANY), holdersOf(seated('a', 'b')), NO_HELD, from)
-    );
-    const reads = () => {
-      const v = held.current();
-      return Promise.all([
-        v.vaultChain('v1'),
-        v.payoutState('v1'),
-        v.account(),
-        v.list('vaults'),
-        v.vaultRecords([{ vault: 'v1', record: 'pool' }])
-      ]);
-    };
+  it('has a vault recorded by its own route, and reads the list of vaults alone again after it', async () => {
+    const { service, view } = aView();
+    const reads = () => Promise.all([view.list('vaults'), view.vaultRecords([{ vault: 'v1', record: 'pool' }])]);
     await reads();
-    const first = held.current();
-    await first.write([{ to: 'vault-send', tx: 'cd', calls: [{ act: 'deposit', vault: 'v1' }] }]);
+    await view.write([{ to: 'vault-made', vault: 'v1' }]);
     expect(service.calls.at(-1)).toMatchObject({
-      path: '/api/accounts/c1/vaults/v1/deposit',
+      path: '/api/accounts/c1/vaults',
       method: 'POST',
-      body: { tx: 'cd' }
+      body: { vault: 'v1' }
     });
-    /* RED WHEN: a send into a vault leaves the view open, where the same send through the runner's door ends it. */
-    expect(first.endedAs).toBe('sent');
-    await held.current().write([{ to: 'vault-send', tx: 'ef', calls: [{ act: 'deploy' }] }]);
-    expect(service.calls.at(-1)).toMatchObject({ path: '/api/accounts/c1/vaults', method: 'POST', body: { tx: 'ef' } });
     await reads();
-    /* RED WHEN: after a vault call reached the chain, the vault, its payouts, the account, the vaults or the vault's records are answered from before it. */
-    /* The account once more: the check read it again before the first send, as it was served; the deploy's view had not read it. */
-    expect(
-      ['/chain', '/payout-state', '/accounts/c1', '/vault-records/read'].map((end) => service.readsOf(end))
-    ).toEqual([2, 2, 3, 2]);
+    /* RED WHEN: a record that moves nothing on the chain ends the view, or the list of vaults is answered from before it. */
+    expect(service.readsOf('/vault-records/read')).toBe(1);
     expect(service.calls.filter((c) => c.method === 'GET' && c.path === '/api/accounts/c1/vaults')).toHaveLength(2);
-  });
-
-  it('sends no deposit, public or private, into a vault the holders it just read do not adopt', async () => {
-    for (const act of ['deposit', 'public-deposit'] as const) {
-      const { service, view } = aView();
-      await view.account();
-      /* RED WHEN: money goes into a vault the company's account does not adopt, which a vault's own deposits do not check. */
-      await expect(view.write([{ to: 'vault-send', tx: 'cd', calls: [{ act, vault: 'v9' }] }])).rejects.toMatchObject({
-        name: 'VaultNotAdopted',
-        nothingWasSent: true
-      });
-      expect(
-        service.calls.filter((c) => c.method === 'POST' && c.path.includes('/vaults/')),
-        act
-      ).toEqual([]);
-      expect(view.endedAs, act).toBe('not-adopted');
-    }
-  });
-
-  it('moves the reading by exactly the move its source gives a proposal step, and opens again from it', async () => {
-    const service = aService();
-    const chain = seated('a', 'b');
-    const source = {
-      ...serviceSource(service.call, COMPANY),
-      movesOf: (w: RecordWrite) =>
-        w.to === 'proposal' ? <H extends HoldersStanding>(h: H): H => ({ ...h, seats: [...h.seats, 'c'] }) : undefined
-    };
-    const held = viewHeldOver((from) => companyViewFor(source, holdersOf(chain), NO_HELD, from));
-    await held.current().account();
-    await held.current().write([{ to: 'proposal', id: 'p1', act: 'carry', body: {} }]);
-    chain.seats = ['a', 'b', 'c'];
-    /* RED WHEN: the step's own declared move is taken for another signer's change at its next write. */
-    await expect(held.current().write([{ to: 'roster', body: {} }])).resolves.toBeDefined();
-    chain.seats = ['a', 'b', 'c', 'd'];
-    /* RED WHEN: a change beyond the declared move passes. */
-    await expect(held.current().write([{ to: 'roster', body: {} }])).rejects.toThrow(
-      /Another signer changed the company/u
-    );
   });
 
   it('reads the account and the vault keys offered again after a roster or vault keys write', async () => {
@@ -701,7 +631,7 @@ describe('a view writes only when the company is as it read it', () => {
     await view.write([{ to: 'vault-record', vault: 'v1', record: 'pool', version: 1, body: {} }]);
     /* RED WHEN: a write that sends nothing to the chain makes the seats invitations took be asked of the chain again. */
     expect(await seats()).toBe(1);
-    await view.write([{ to: 'proven', tx: 'ab' }]);
+    await view.write([{ to: 'committee-change', body: { u: 1 } }]);
     /* RED WHEN: after a call of the view's own reached the chain, the seats invitations took are answered from before it. */
     expect(await seats()).toBe(2);
   });
@@ -836,21 +766,6 @@ describe("AN INDEXER THAT DOES NOT SHOW THIS SIDE'S OWN SEND YET IS WAITED FOR, 
     await expect(back.check()).rejects.toBeInstanceOf(CompanyChangedMeanwhile);
     expect(back.pauses).toEqual([]);
   });
-
-  it('keeps the reading before the send across a view opened again after it', async () => {
-    const service = aService();
-    const chain = seated('a', 'b');
-    const source = {
-      ...serviceSource(service.call, COMPANY),
-      movesOf: (w: RecordWrite) =>
-        w.to === 'proposal' ? <H extends HoldersStanding>(h: H): H => ({ ...h, seats: [...h.seats, 'c'] }) : undefined
-    };
-    const held = viewHeldOver((from) => companyViewFor(source, holdersOf(chain), NO_HELD, from));
-    await held.current().account();
-    await held.current().write([{ to: 'proposal', id: 'p1', act: 'carry', body: {} }]);
-    /* RED WHEN: a view opened again after its own send forgets the reading before it, so a lagging indexer stops it at once. */
-    expect(held.current().carried().lagging).toBe(holdersStandingOf(seated('a', 'b')));
-  });
 });
 
 describe('WHO HOLDS THE COMPANY IS COMPARED BY ONE RULE, OVER ITS SEATS, ITS APPROVALS NEEDED AND ITS ADOPTED VAULTS', () => {
@@ -948,8 +863,8 @@ describe('WHO HOLDS THE COMPANY IS COMPARED BY ONE RULE, OVER ITS SEATS, ITS APP
   });
 });
 
-describe("a vault's start and a proposal carried go through the view to their own routes", () => {
-  it("sends each step of a vault's start to its route and ends the view as sent, and tells a carried proposal without ending it", async () => {
+describe('a proposal carried is told through the view', () => {
+  it('on its own route, without ending the view', async () => {
     const { service, view } = aView();
     await view.write([{ to: 'carried', id: 'prp/1', body: { vault: 'v1' } }]);
     /* RED WHEN: a carried proposal is told to another route, or ends the view as if a call had gone to the chain. */
@@ -959,17 +874,6 @@ describe("a vault's start and a proposal carried go through the view to their ow
       body: { vault: 'v1' }
     });
     expect(view.ended).toBeNull();
-    for (const step of ['account', 'secret', 'copy'] as const) {
-      const { service: s, view: v } = aView();
-      await v.write([{ to: 'vault-start', vault: 'v2', step, body: { tx: 'AA' } }]);
-      /* RED WHEN: a step of a vault's start goes to another route, or leaves the view open on a company its own send changed. */
-      expect(s.calls.at(-1)).toMatchObject({
-        method: 'POST',
-        path: `/api/accounts/${COMPANY}/vaults/v2/start/${step}`,
-        body: { tx: 'AA' }
-      });
-      expect(v.endedAs).toBe('sent');
-    }
   });
 });
 
@@ -981,8 +885,6 @@ describe('what a device reads of the company on the chain itself is never asked 
     };
     const chain = {
       callState: async () => ({ blockHash: 'b1' }),
-      vaultChain: refused,
-      payoutState: refused,
       authority: refused,
       committeeChange: refused
     };
@@ -1188,65 +1090,6 @@ describe('the check reads again what a write rests on that carries no version', 
       })
     );
     expect(servedFactsOf('invites', [a])).not.toBe(servedFactsOf('invites', [{ ...a, revokedAt: 't1' }]));
-  });
-});
-
-describe('a send is checked call by call', () => {
-  it('sends no transaction one of whose calls deposits into a vault the company does not adopt', async () => {
-    const { service, view } = aView();
-    await view.holders();
-    /* RED WHEN: only one call of a transaction is checked, so a second deposit goes into a vault the account does not adopt. */
-    await expect(
-      view.write([
-        {
-          to: 'vault-send',
-          tx: 'aa',
-          calls: [
-            { act: 'deposit', vault: 'v1' },
-            { act: 'deposit', vault: 'v9' }
-          ]
-        }
-      ])
-    ).rejects.toMatchObject({ name: 'VaultNotAdopted', vault: 'v9', nothingWasSent: true });
-    expect(service.calls.filter((c) => c.method === 'POST' && c.path.includes('/vaults'))).toHaveLength(0);
-  });
-
-  it('sends no deposit into a vault an earlier write of the batch stopped adopting, and reads on from what landed', async () => {
-    const service = aService();
-    const retired = <H extends HoldersStanding>(h: H): H => ({ ...h, adoptedVaults: [] });
-    const source = {
-      ...serviceSource(service.call, COMPANY),
-      movesOf: (w: RecordWrite) => (w.to === 'proposal' ? retired : undefined)
-    };
-    const view = companyViewFor(source, holdersOf(seated('a', 'b')), NO_HELD);
-    await view.holders();
-    const failed = await view
-      .write([
-        { to: 'proposal', id: 'r1', act: 'carry', body: {} },
-        { to: 'vault-send', tx: 'bb', calls: [{ act: 'deposit', vault: 'v1' }] }
-      ])
-      .catch((e: unknown) => e);
-    /* RED WHEN: every deposit is checked only against the holders read before the batch, so it goes into the vault just retired. */
-    expect(failed).toMatchObject({ name: 'VaultNotAdopted', vault: 'v1', thisSendNotSent: true });
-    expect(failed).not.toMatchObject({ nothingWasSent: expect.anything() });
-    expect(service.calls.filter((c) => c.path.endsWith('/vaults/v1/deposit'))).toHaveLength(0);
-    /* RED WHEN: the reading stays where it was before the retirement that landed, so the next view stops as if another signer moved it. */
-    expect(view.carried().holders).toBe(holdersStandingOf(retired(seated('a', 'b'))));
-  });
-
-  it("refuses at the service's door a transaction of more calls than its vault routes file, and sends nothing", async () => {
-    const service = aService();
-    await expect(
-      serviceSource(service.call, COMPANY).write({
-        to: 'vault-send',
-        tx: 'cc',
-        calls: [
-          { act: 'payout', vault: 'v1' },
-          { act: 'merge', vault: 'v1' }
-        ]
-      })
-    ).rejects.toMatchObject({ nothingWasSent: true });
-    expect(service.calls).toHaveLength(0);
   });
 });
 

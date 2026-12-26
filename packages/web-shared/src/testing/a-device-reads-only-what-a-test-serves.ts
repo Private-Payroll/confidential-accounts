@@ -35,11 +35,9 @@ export const recordsHereServing = <T extends Partial<CompanyRecordsHere>>(served
   ...served
 });
 
-/** The service a device sends its governed calls through, answering with `served` and refusing every other ask by name. */
+/** The service that keeps a company's proposals, answering with `served` and refusing every other ask by name. */
 export const serviceServing = (served: Partial<GovernedCallService>): GovernedCallService => ({
   callState: neverAsked("read the account's state on the chain"),
-  send: neverAsked('send a raise'),
-  approve: neverAsked('send an approval'),
   standing: neverAsked('read where a proposal stands'),
   ...served
 });
@@ -76,6 +74,9 @@ export const legRaiseDoorsServing = (served: Partial<LegRaiseDoors>): LegRaiseDo
   },
   get runs(): LegRaiseDoors['runs'] {
     return neverOpened("a run's identity");
+  },
+  get handOver(): LegRaiseDoors['handOver'] {
+    return neverOpened('the way a finished call goes');
   },
   get recorded(): LegRaiseDoors['recorded'] {
     return neverOpened("the company's records entered and anchored");

@@ -28,26 +28,29 @@ import {
   filedRecordEnteredHere,
   firstAskRefusal,
   INVITATION_UNDER_THIS_LINK_CLOSED,
+  openTheFiledOffer
+} from 'vaults-web-shared/invitation-asked-again.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import {
   InvitationNotMade,
-  InvitationRaisedNotFiled,
   InvitationRefused,
-  inviteHere,
   type InviteOptions,
   type InviteSpecs,
   type InvitingCompany,
   type InvitingSeat,
   type KeptSeatInvitation,
-  openTheFiledOffer,
   SeatMayNotInvite
-} from 'vaults-web-shared/invitation-on-device.js';
+} from 'vaults-web-shared/invitation-refusals.js';
+import { InvitationRaisedNotFiled } from 'vaults-web-shared/invitation-signer-filed.js';
 import {
   keptSeatInvitationForAddress,
   withoutSeatInvitationsKept,
   withSeatInvitationKept
 } from 'vaults-web-shared/kept-seat-invitations.js';
 import { FiledNotEntered } from 'vaults-web-shared/record-entered-here.js';
-import type { Answered, CompanyWrites } from 'vaults-web-shared/records-source.js';
+import type { CompanyWrites } from 'vaults-web-shared/records-source.js';
 import { signerByAddressDoorsOf } from 'vaults-web-shared/seat-invited-on-device.js';
+import type { Answered } from 'vaults-web-shared/service-asks.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
 import { seatHereIn } from 'vaults-web-shared/vault-notes-here.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
@@ -57,16 +60,8 @@ import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
 import { watchFor } from '../keyring/nothing-secret-crosses.js';
 import { approversHere, runsOutrunHere } from './approvers-here.js';
 import { chainTimeOf } from './chain-time.js';
-import {
-  type CompanyChain,
-  type CompanyReach,
-  companyReachFor,
-  enteredFor,
-  governanceDoorsFor,
-  keptReach,
-  listsOfTheStep,
-  writesOfTheStep
-} from './company-reach.js';
+import { enteredFor, governanceDoorsFor, listsOfTheStep } from './company-doors-of-the-step.js';
+import { type CompanyChain, type CompanyReach, companyReachFor, keptReach, writesOfTheStep } from './company-reach.js';
 import {
   type ActionDefinition,
   type ActionStep,

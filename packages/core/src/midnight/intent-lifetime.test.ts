@@ -1,31 +1,40 @@
+/** How long a built transaction, and a fee added to one, may wait, and when neither can land any more. */
+import { Intent, Transaction } from '@midnightntwrk/ledger-v9';
 import { describe, expect, it } from 'vitest';
+
 import {
-  A_STEP_IS_BUILT_AGAIN_BELOW_MS, A_STEP_MAY_BE_REPLACED_BELOW_MS, A_STEP_NEEDS_LEFT_MS, INTENT_LIFETIME_MS, aStepIsShortOfLife,
+  A_STEP_IS_BUILT_AGAIN_BELOW_MS,
+  canNoLongerLand,
+  deadlineOf,
+  INTENT_LIFETIME_MS,
+  LANDS_BY_MARGIN_MS
 } from './intent-lifetime.js';
 
 describe('HOW MUCH LIFE A BUILT TRANSACTION MUST STILL HAVE TO BE SENT', () => {
   const MIN = 60_000;
-  /* RED WHEN: the lifetime a builder stamps, or any of the three lines drawn inside it, is changed without this being looked at again. */
-  it('is built for thirty minutes, is sent with fifteen left, built again below seventeen, replaced from nineteen', () => {
+  /* RED WHEN: the lifetime a builder stamps, or the line drawn inside it, is changed without this being looked at again. */
+  it('is built for thirty minutes, and built again below seventeen left', () => {
     expect(INTENT_LIFETIME_MS).toBe(30 * MIN);
-    expect(A_STEP_NEEDS_LEFT_MS).toBe(15 * MIN);
     expect(A_STEP_IS_BUILT_AGAIN_BELOW_MS).toBe(17 * MIN);
-    expect(A_STEP_MAY_BE_REPLACED_BELOW_MS).toBe(19 * MIN);
+  });
+});
+
+describe('UNTIL WHEN A TRANSACTION CAN LAND', () => {
+  const at = (ms: number) => Intent.new(new Date(ms));
+
+  it('is the earliest deadline among its parts, and none where it carries no part', () => {
+    const two = Transaction.fromParts('undeployed', undefined, undefined, at(9_000_000)).addIntent(
+      { tag: 'random' },
+      at(5_000_000)
+    );
+    /* RED WHEN: a later part's deadline is taken, so a transaction already dead is waited for or sent. */
+    expect(deadlineOf(two)).toBe(5_000_000);
+    expect(deadlineOf(Transaction.fromParts('undeployed'))).toBeNull();
   });
 
-  it('is short of life from the minute fewer than seventeen are left, and not before', () => {
-    const builtAt = 1_000_000_000;
-    /* RED WHEN: a step with plenty of life left is built again at every press. */
-    expect(aStepIsShortOfLife(builtAt, builtAt)).toBe(false);
-    expect(aStepIsShortOfLife(builtAt, builtAt + 13 * MIN)).toBe(false);
-    /* RED WHEN: a step with less than the device's line left is sent as it is. */
-    expect(aStepIsShortOfLife(builtAt, builtAt + 13 * MIN + 1)).toBe(true);
-    expect(aStepIsShortOfLife(builtAt, builtAt + 2 * 60 * MIN)).toBe(true);
-  });
-
-  it('counts a step whose build time is not known as short of life', () => {
-    /* RED WHEN: a creation kept before the time was kept, or kept with a time that is not one, is sent as it is. */
-    expect(aStepIsShortOfLife(undefined, 5)).toBe(true);
-    expect(aStepIsShortOfLife(Number.NaN, 5)).toBe(true);
+  it("is past only once a block's time is past it by the margin", () => {
+    /* RED WHEN: a transaction is given up while a block could still take it. */
+    expect(canNoLongerLand(1_000, 1_000 + LANDS_BY_MARGIN_MS)).toBe(false);
+    expect(canNoLongerLand(1_000, 1_001 + LANDS_BY_MARGIN_MS)).toBe(true);
   });
 });

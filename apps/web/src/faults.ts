@@ -10,8 +10,6 @@ export const FAULT = {
   vaultCompanyDidNotOpen: 'web-9-vault-company-did-not-open',
   vaultPaymentsNotAsked: 'web-10-vault-payments-not-asked',
   companyKeysWithNoAccount: 'web-11-company-keys-with-no-account',
-  depositCheckPays: 'web-12-deposit-check-pays',
-  privateDepositPaidHere: 'web-13-private-deposit-paid-here',
   noClaimCheckInTheBuilder: 'web-14-no-claim-check-in-the-builder',
   noAccountToReadProposalsFrom: 'web-15-no-account-to-read-proposals-from',
   noIndexerToReadProposalsAt: 'web-16-no-indexer-to-read-proposals-at',
@@ -20,7 +18,8 @@ export const FAULT = {
   readerHoldsNoSeat: 'web-20-reader-holds-no-seat',
   judgeAskedAnotherCompany: 'web-21-judge-asked-another-company',
   pageListNotSelfNamed: 'web-22-page-list-not-self-named',
-  serviceAnsweredNoAccount: 'web-23-service-answered-no-account'
+  serviceAnsweredNoAccount: 'web-23-service-answered-no-account',
+  serviceAnsweredNoList: 'web-24-service-answered-no-list'
 } as const;
 
 export type FaultCode = (typeof FAULT)[keyof typeof FAULT];

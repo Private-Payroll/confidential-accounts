@@ -6,7 +6,7 @@ import { isTreeHeader } from 'vaults-core/core/filings-checked.js';
 import { manifestPaths } from 'vaults-core/midnight/record-manifest.js';
 import { treeBatchOf, type TreeHeader } from 'vaults-core/midnight/record-tree.js';
 import { type RetireChange } from 'vaults-core/midnight/seat-directory.js';
-import { bodyList, bodyString } from 'vaults-core/testing/answer-body.js';
+import { bodyList } from 'vaults-core/testing/answer-body.js';
 import { directoryChangeFiledHere } from 'vaults-web-shared/anchored-on-the-way-in.js';
 import { heldHere } from 'vaults-web-shared/anchored-through-the-view.js';
 import { anchorServiceThrough } from 'vaults-web-shared/anchored-through-the-view.js';
@@ -19,12 +19,14 @@ import {
 } from 'vaults-web-shared/company-view.js';
 import { heldReaderOver, judgeReadsOf } from 'vaults-web-shared/company-view-judges.js';
 import { ViewEnded } from 'vaults-web-shared/company-view-probe.js';
+import { THE_STEP_SENT } from 'vaults-web-shared/company-view-written.js';
 import { FiledNotEntered, recordsEnteredFor } from 'vaults-web-shared/record-entered-here.js';
 import { type AnchorDoors, anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
 import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { foundingRecordsOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { type TreeKept, treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import { directoryWithItsRecordsHere } from 'vaults-web-shared/vault-page-doors.js';
@@ -81,7 +83,7 @@ interface Losing {
 }
 
 /**
- * The service as `s`'s device reaches it: the routes mounted here, and the chain moved by an anchor sent to it. With
+ * The service as `s`'s device reaches it, over the routes mounted here. With
  * `losing`, the service leaves that header out of every page of headers until a device files it again.
  */
 const serviceFor =
@@ -89,15 +91,6 @@ const serviceFor =
   async (path: string, init?: RequestInit & { read?: boolean }): Promise<unknown> => {
     const writing = init?.method !== undefined && init.method !== 'GET' && init.read !== true;
     sent.push(`${writing ? 'write' : 'read'} ${init?.method ?? 'GET'} ${path}`);
-    if (path === `/api/accounts/${CO}/proven`) {
-      const proven: unknown = JSON.parse(String(init!.body));
-      const { previous, batch, held, tag } = anchorCallOf(bodyString(proven, 'tx'));
-      const before = meanwhile;
-      meanwhile = null;
-      await before?.();
-      acmeChain.move(previous, batch, held, tag);
-      return { ok: true };
-    }
     /* The company's proposals, as the service lists them; its route is not mounted here. */
     if (path === `/api/accounts/${CO}/proposals`) return await readCompany((reads) => reads.listProposals());
     const isLost = (h: TreeHeader) => losing !== undefined && !losing.refiled && treeBatchOf(h) === losing.batch;
@@ -151,6 +144,16 @@ const viewFor = (
   );
 };
 
+/** An anchor the person's own wallet sent, landing on the test's chain once whatever `meanwhile` holds has landed first. */
+const landed = async (tx: string): Promise<void> => {
+  sent.push('write the wallet to the chain');
+  const { previous, batch, held, tag } = anchorCallOf(tx);
+  const before = meanwhile;
+  meanwhile = null;
+  await before?.();
+  acmeChain.move(previous, batch, held, tag);
+};
+
 /** `s`'s anchor doors with the step's view: every door the anchor reads or writes without a view refuses. */
 const doorsThrough = (s: Seat, view: ViewHeld<unknown>): AnchorDoors => ({
   accountId: CO,
@@ -176,6 +179,15 @@ const doorsThrough = (s: Seat, view: ViewHeld<unknown>): AnchorDoors => ({
     callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' })
   },
   builder,
+  /* As the wallet's runner sends: the company checked as it was read, and the view ended once the call is handed over. */
+  handOver: theWalletSends(async (tx) => {
+    await view.current().stillAsRead();
+    try {
+      await landed(tx);
+    } finally {
+      view.current().end(THE_STEP_SENT, 'sent');
+    }
+  }),
   view
 });
 
@@ -194,12 +206,10 @@ const plainDoorsOf = (s: Seat): AnchorDoors =>
     onChain: acmeChain.onChain,
     service: {
       callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
-      sendProven: async (_company, tx) => {
-        await serviceFor(s)(`/api/accounts/${CO}/proven`, { method: 'POST', body: JSON.stringify({ tx }) });
-      },
       sealedProposals: async (company) => await readCompany((reads) => reads.listProposals(), company),
       foundingRecords: foundingRecordsOver(apiAs(s.person), CO)
-    }
+    },
+    handOver: theWalletSends(landed)
   });
 
 /** A record `s` filed whose entry the service dropped: what `s`'s device enters again when it anchors. */
@@ -230,10 +240,7 @@ describe("AN ANCHOR HANDED THE STEP'S VIEW", () => {
     /* RED WHEN: the entry, the header or the send is written around the view - the doors without it refuse, and nothing is anchored. */
     expect((await entriesHeld(CO)).some((e) => e.id === entry.id)).toBe(true);
     const written = sent.filter((r) => r.startsWith('write '));
-    expect(written.slice(-2)).toEqual([
-      `write POST ${manifestPaths.treeHeaders(CO)}`,
-      `write POST /api/accounts/${CO}/proven`
-    ]);
+    expect(written.slice(-2)).toEqual([`write POST ${manifestPaths.treeHeaders(CO)}`, 'write the wallet to the chain']);
     expect(new Set(written.slice(0, -2))).toEqual(new Set([`write POST ${manifestPaths.entries(CO)}`]));
     /* RED WHEN: a batch of writes is sent without the check before it: the directory's filings and the newest versions read again. */
     let from = 0;
@@ -288,7 +295,7 @@ describe("AN ANCHOR HANDED THE STEP'S VIEW", () => {
     /* RED WHEN: the attempt after the race reads the view the race moved past, or a directory not believed over the fresh view. */
     const out = await anchorTheRecordsHere(doorsThrough(ADA, held));
     expect(views.length).toBe(2);
-    expect(views[0]!.ended).toMatch(/refused, or its outcome is not known/u);
+    expect(views[0]!.ended).toBe(THE_STEP_SENT);
     expect(views[1]!.ended).toBeNull();
     expect(out.anchored).toBe(0);
   });

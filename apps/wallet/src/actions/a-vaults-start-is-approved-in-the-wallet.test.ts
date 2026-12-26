@@ -30,7 +30,7 @@ import {
 import type { ApproveProposalReach } from './approve-proposal.js';
 import type * as CreateVaultModule from './create-vault.js';
 import { type StepContext } from './definition.js';
-import { callOf, NO_VIEW_OPENED } from './step-views.test-support.js';
+import { NO_VIEW_OPENED } from './step-views.test-support.js';
 import type * as UpkeepModule from './upkeep.js';
 
 /**
@@ -89,13 +89,9 @@ vi.mock('vaults-web-shared/seats-leaving-here.js', async (real) => ({
 }));
 vi.mock('./create-vault.js', async (real) => ({
   ...(await real<typeof CreateVaultModule>()),
-  /* The vault's own start's doors, stood in: each send is a call to the page, as the real ones make it. */
-  vaultDoorsFor: (ctx: StepContext) => ({
-    service: {
-      startAccountCall: async () => callOf(ctx)('POST', `/api/accounts/acc_1/vaults/${PAYROLL}/start/account`, '{}'),
-      startSecret: async () => callOf(ctx)('POST', `/api/accounts/acc_1/vaults/${PAYROLL}/start/secret`, '{}'),
-      startCopy: async () => callOf(ctx)('POST', `/api/accounts/acc_1/vaults/${PAYROLL}/start/copy`, '{}')
-    },
+  /* The vault's own start's doors, stood in: the person's own wallet takes each call. */
+  vaultDoorsFor: () => ({
+    handOver: { path: 'chain', toChain: async () => undefined },
     approvers: async () => {
       throw new Error("the start's own count of the company, without its open runs");
     }
@@ -302,7 +298,7 @@ describe("A NEW VAULT'S ADOPTION ANOTHER SIGNER RAISED IS APPROVED AND CARRIED O
       code: 'too-few-approvers'
     });
     t.approve = async (doors) => {
-      await doors.service.startAccountCall?.(PAYROLL, { tx: 'TX', step: 'adoption', call: 'adopt' });
+      await doors.handOver.toChain?.('TX', { kind: 'account-call', contract: ACCOUNT, circuit: 'adopt' });
       throw new Error('the answer was lost');
     };
     /* RED WHEN: a stop after the approval was handed over to be sent says nothing was sent. */
@@ -379,7 +375,7 @@ describe("A NEW VAULT'S FIRST SECRET RUN ANOTHER SIGNER RAISED IS APPROVED AND C
   it('the window shows the vault, the seats its secret is sealed to as the wallet read them, and the signers as the page names them', async () => {
     const shown = await approveProposalAction(reach()).shown(intent({ kind: 'vault-secret', readers: 'Ada, Bo' }));
     /* RED WHEN: the first secret is approved without the window showing the vault and who will hold its secret. */
-    expect(shown).toContainEqual({ key: 'act.approve-start.shown.secret', values: { vault: PAYROLL }, from: 'page' });
+    expect(shown).toContainEqual({ key: 'act.approve-start.shown.secret', from: 'page' });
     expect(shown).toContainEqual({ key: 'act.approve-start.shown.sealed-to', values: { seats: 3 }, from: 'wallet' });
     expect(shown).toContainEqual({
       key: 'act.approve-start.shown.readers',
@@ -391,6 +387,12 @@ describe("A NEW VAULT'S FIRST SECRET RUN ANOTHER SIGNER RAISED IS APPROVED AND C
       /names are the page's word; this wallet checks the keys, not the names/u
     );
     expect(WORDS['act.approve-start.shown.checks-secret']).not.toMatch(/shows the vault and each signer/u);
+    /* RED WHEN: the window does not say who the wallet reads holds a vault before it approves it, or says what will be as if it were read. */
+    for (const of of ['adopt', 'secret'])
+      expect(WORDS[`act.approve-start.shown.checks-${of}`]).toMatch(
+        /super admins, as they are today, have held (?:the vault|it) since its first transaction/u
+      );
+    expect(WORDS['act.approve-start.shown.adopt']).not.toMatch(/signers hold it/u);
     expect(WORDS['act.approve-start.shown.sealed-to']).toMatch(
       /exactly those seats', each signed by that signer's own wallet and matched to the company's list of signers/u
     );
@@ -428,9 +430,7 @@ describe("A NEW VAULT'S FIRST SECRET RUN ANOTHER SIGNER RAISED IS APPROVED AND C
 describe('THE WALLET ASKS THE PAGE ONLY FOR THE CALLS ITS ACT LISTS, IN WORDS IT HOLDS', () => {
   it("every word the start's approvals say is written, and every call they make is one the act lists", async () => {
     t.approve = async (doors) => {
-      await doors.service.startAccountCall?.(PAYROLL, { tx: 'TX', step: 'adoption', call: 'adopt' });
-      await doors.service.startSecret?.(PAYROLL, 'S');
-      await doors.service.startCopy?.(PAYROLL, 'C', 0);
+      await doors.handOver.toChain?.('TX', { kind: 'account-call', contract: ACCOUNT, circuit: 'adopt' });
       return 'approved';
     };
     const i = intent({ kind: 'vault-secret' });

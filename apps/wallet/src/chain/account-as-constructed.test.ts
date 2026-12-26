@@ -18,9 +18,14 @@ import { witnesses } from 'vaults-contracts/witnesses';
 import { FIRST_STEP_CIRCUITS, LATER_STEP_CIRCUITS } from 'vaults-core/midnight/deferral.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { liveConstruction, startingStateRefusal } from './account-as-constructed.js';
+import { deployAsConstructed, liveConstruction } from './account-as-constructed.js';
 
 const NET = 'undeployed';
+/** Why the deploy is refused, or null when it is the account its constructor makes. */
+const startingStateRefusal = async (...asked: Parameters<typeof deployAsConstructed>): Promise<string | null> => {
+  const made = await deployAsConstructed(...asked);
+  return 'refusal' in made ? made.refusal : null;
+};
 /* The commitments of a fixture asset blinding and pay-record key, made as a founding device makes them. */
 const OTHER_PAY_KEY_COMMITMENT = account.pureCircuits.payKeyCommitmentOf(new Uint8Array(32).fill(0x0a));
 const FIRST_PAY_KEY_COMMITMENT = account.pureCircuits.payKeyCommitmentOf(new Uint8Array(32).fill(0x0b));

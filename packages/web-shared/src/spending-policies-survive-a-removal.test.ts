@@ -46,6 +46,8 @@ import { bandsInForceHere, spendingPolicyHere } from './spending-policy-read-her
 import { serviceServing } from './testing/a-device-reads-only-what-a-test-serves.js';
 import { noOneOffsHere } from './testing/no-one-offs.js';
 import { heldFiledBy } from './testing/record-tree-double.js';
+import { enteringInto } from './testing/records-entered.js';
+import { theWalletSends } from './testing/the-persons-wallet-sends.js';
 import { type DirectoryBelieved, kindAsked } from './vault-page-doors.js';
 const onDevice = { ...seatsLeaving, ...companyChange };
 
@@ -292,11 +294,9 @@ const policyDoorsOver = (
 ): PolicyGovernanceDoors => ({
   records,
   accountId: COMPANY,
+  handOver: theWalletSends((_tx, call) => writtenDown(sent, call.circuit)()),
   service: serviceServing({
     file: writtenDown(sent, 'raise'),
-    send: writtenDown(sent, 'raise'),
-    approve: writtenDown(sent, 'approve'),
-    carry: writtenDown(sent, 'carry'),
     ...served
   }),
   material: { signingSecret: as.filing.secret, blinding: '00'.repeat(32), scope: '00'.repeat(32) },
@@ -305,7 +305,7 @@ const policyDoorsOver = (
     keyEpoch: 0,
     salt: () => '11'.repeat(32),
     newId: () => 'p1',
-    entered: { enter: async () => undefined }
+    entered: enteringInto(async () => undefined)
   },
   approvers: async () => {
     throw new Error('not read here');
@@ -614,7 +614,9 @@ describe("A VAULT'S SPENDING POLICY AS SIGNERS LEAVE AND JOIN", () => {
       }
     });
     /* RED WHEN: a version the leaver anchored after the raise's head is believed once they leave, or one anchored by it is not. */
-    expect(pastItsBoundaryHere(raisedAfter(1), BO.filing.publicKey, key, 2)).toBe(FILING_REFUSAL['past-its-boundary']);
+    expect(pastItsBoundaryHere(raisedAfter(1), BO.filing.publicKey, key, 2)?.says).toBe(
+      FILING_REFUSAL['past-its-boundary']
+    );
     expect(pastItsBoundaryHere(raisedAfter(2), BO.filing.publicKey, key, 2)).toBeNull();
     /* Another signer's versions are not the leaver's to keep. */
     expect(pastItsBoundaryHere(raisedAfter(1), ADA.filing.publicKey, key, 1)).toBeNull();

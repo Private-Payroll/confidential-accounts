@@ -130,6 +130,14 @@ const enterEntries = (s: CompanyWrite, entries: readonly ManifestEntry[]): Promi
     'refuse'
   );
 
+/** Thrown for an entry refused in the write that files its record, so the write is undone and neither is kept. */
+export class NotEntered extends Error {
+  constructor(readonly refusal: ManifestRefusal) {
+    super(`version ${refusal.entry.version} of ${refusal.entry.store} record ${refusal.entry.id} was not entered`);
+    this.name = 'NotEntered';
+  }
+}
+
 /**
  * Admits entries by the rule and enters the ones it admits; the first refusal, or null.
  * @param aRepeatIsRefused refuse a version already held, as a tree header's own entries must be entered under their id.
@@ -143,4 +151,10 @@ export const enterInManifest = async (
   if ('refused' in ruled) return ruled.refused;
   await enterEntries(s, ruled.fresh);
   return null;
+};
+
+/** Enters a filing's entries in the write that files it. @throws NotEntered for the first refused, which undoes the write. */
+export const enterWithItsFiling = async (s: CompanyWrite, entries: readonly ManifestEntry[]): Promise<void> => {
+  const refused = await enterInManifest(s, entries);
+  if (refused !== null) throw new NotEntered(refused);
 };

@@ -1,26 +1,23 @@
-/*
- * Withdrawing somebody waiting for a seat, from a device whose seat may invite: the
- * withdrawal is signed here and sent once no proposal could still seat them. Which
- * proposals could is read from the chain by the person's own wallet, and from the
- * company's proposals only once its anchored records show none was left out.
- */
-import { openedWithAnyKey } from 'vaults-core/core/company-key.js';
-import { openFromInbox } from 'vaults-core/core/sealed-records.js';
-import { signWithdrawal } from 'vaults-core/core/invitation.js';
-import type { PendingSignerPayload, SealedAccount, SealedProposal } from 'vaults-core/core/types.js';
-import { raiseMayStillLandAt, seatStillProposedFor } from 'vaults-core/core/proposal-filing.js';
+/** Withdrawing somebody waiting for a seat: signed here and sent once no proposal could still seat them,
+ * as read from the chain by the person's own wallet and from records that show no proposal left out. */
 import { seatProposalsFor } from 'vaults-core/core/add-signer-filing.js';
 import type { KeysHeld } from 'vaults-core/core/company-key.js';
-import { kindAsked, listedHere } from './vault-page-doors.js';
-import type { CompanyRecordsHere } from './run-rebuilt-here.js';
+import { openedWithAnyKey } from 'vaults-core/core/company-key.js';
+import { signWithdrawal } from 'vaults-core/core/invitation.js';
+import { raiseMayStillLandAt, seatStillProposedFor } from 'vaults-core/core/proposal-filing.js';
+import { openFromInbox } from 'vaults-core/core/sealed-records.js';
+import type { PendingSignerPayload, SealedAccount, SealedProposal } from 'vaults-core/core/types.js';
+
 import { raisesStillHolding, sittingSigningKeysIn } from './filed-raise-still-holds.js';
 import {
+  type InvitingSeat,
   refuseASeatThatMayNotInvite,
   SeatMayNotInvite,
-  writtenOrRefused,
-  type InvitingSeat
-} from './invitation-on-device.js';
+  writtenOrRefused
+} from './invitation-refusals.js';
 import type { CompanyWrites } from './records-source.js';
+import type { CompanyRecordsHere } from './run-rebuilt-here.js';
+import { kindAsked, listedHere } from './vault-page-doors.js';
 
 /** What this device reads to withdraw a seat request: the company's inbox and proposals, and the chain's seats now. */
 export interface WaitingReads {
@@ -32,22 +29,8 @@ export interface WaitingReads {
   readonly openOnTheChain: readonly string[];
 }
 
-/**
- * **SOMEBODY WAITING FOR A SEAT, WITHDRAWN FROM THIS DEVICE**, so the same
- * person can accept a new invitation. The request is opened here with any
- * key of the company this device holds, so one sealed before the key changed
- * is withdrawn too, and refused - before anything is signed - while the chain
- * holds a proposal to seat it open (as this device's own read of the chain
- * says, never the service), since it may still seat them: that proposal is
- * withdrawn first. The withdrawal names the request, the invitation it
- * answered and its leaf, signed by this seat's filing key. This device also
- * refuses a seat that may not invite and a seat the chain does not hold, and a
- * request that carries neither as its name nor as its invitation's the name
- * `named` the person was shown, so a page cannot show one person and have
- * another withdrawn; the service decides the rest, and for a leaf the chain holds it lets go only a
- * request filed after its invitation closed, which leaves the invitation open
- * to the person it seated.
- */
+/** Withdraws a waiting seat request, signed by this seat; refused while a proposal could still seat them.
+ * Refused too for a seat that may not invite, or a request that does not carry the name the person was shown. */
 export async function withdrawWaitingSignerHere(
   company: { readonly id: string; readonly companyKeys: KeysHeld },
   seat: Pick<InvitingSeat, 'signingSecret' | 'held' | 'statement'>,
@@ -93,10 +76,8 @@ export async function withdrawWaitingSignerHere(
   await writtenOrRefused(writes, company.id, { to: 'signer-withdrawn', signer: signerId, body: { withdrawal } });
 }
 
-/**
- * Where this device reads what a withdrawal needs: the company's anchored records, its proposals, the chain and its
- * time. A device that cannot read the proposals or the chain's standing of them withdraws nobody (`withdrawalReadsHere`).
- */
+/** Where this device reads what a withdrawal needs; one that cannot read the proposals or their standing withdraws
+ * nobody. */
 export interface WithdrawalReads {
   readonly directory: CompanyRecordsHere['directory'];
   readonly proposals?: CompanyRecordsHere['proposals'];
@@ -115,15 +96,8 @@ export const WITHDRAWAL_ROUND_NOT_READ =
   'where a proposal to seat this person stands on the network was not read, so it may still seat them. ' +
   'Nothing was signed or sent. Try again in a minute.';
 
-/**
- * **WHAT A WITHDRAWAL OF `signerId` IS JUDGED ON, READ HERE**: the company's proposals, refused when its anchored records
- * name one the service left out (`listedHere`); the seats the chain holds; and the ids of every proposal to seat that
- * request the chain could still carry out. That is one the chain holds open, approved or not, or one written down and
- * not on the chain yet whose raise may still land by the chain's time, up to its raise-by time however far ahead it is
- * dated, filed by a seat that sits now (`raisesStillHolding`): either could still seat the person. A proposal the chain
- * closed, or one whose raise can no longer land, seats nobody. Throws when the chain, a proposal's standing on it or its time cannot be read, so nobody is
- * withdrawn on a guess.
- */
+/** What a withdrawal of `signerId` is judged on: the proposals, the chain's seats and every one that could still
+ * seat them. Throws when the chain, a standing on it or its time cannot be read, so nobody goes on a guess. */
 export async function withdrawalReadsHere(
   reads: WithdrawalReads,
   sealed: SealedAccount,

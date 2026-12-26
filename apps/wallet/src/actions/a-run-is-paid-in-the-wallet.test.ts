@@ -4,6 +4,7 @@ import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
 import type { PayrollRound } from 'vaults-core/core/account.js';
 import type { LedgerForm } from 'vaults-core/core/assets.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import { PUBLIC_PAYMENT_SAYS } from 'vaults-core/core/movement.js';
 import type { Employee, PayrollRun, RunLeg } from 'vaults-core/core/types.js';
 import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
@@ -11,16 +12,17 @@ import type { PrivatePaymentOrderOnTheWire } from 'vaults-core/midnight/private-
 import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
 import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
 import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { ServiceNotReached } from 'vaults-web-shared/hand-over.js';
 import type * as LegPaid from 'vaults-web-shared/leg-paid-here.js';
 import type * as PaymentsMade from 'vaults-web-shared/payments-made-here.js';
 import type * as Rounds from 'vaults-web-shared/payroll-rounds-here.js';
 import type * as RoundOpened from 'vaults-web-shared/round-opened-here.js';
-import type { ChargeInFlight } from 'vaults-web-shared/run-charged-here.js';
 import type * as RunRebuilt from 'vaults-web-shared/run-rebuilt-here.js';
 import { aOneSeatDirectory } from 'vaults-web-shared/testing/a-companys-records-read-here.js';
 import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { inFlightInMemory } from 'vaults-web-shared/vault-operation.test-support.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import type { PaymentInFlight } from 'vaults-web-shared/vault-payment-in-flight.js';
+import type * as VaultPaymentSettledModule from 'vaults-web-shared/vault-payment-settled.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -32,6 +34,7 @@ import {
   HELD,
   intent as anIntent,
   judgesServing,
+  keptInMemory,
   nothingElse,
   refusedAs,
   setFirst,
@@ -46,10 +49,12 @@ import type * as Upkeep from './upkeep.js';
 type PaidWith = Parameters<typeof LegPaid.payAnApprovedLeg>;
 const t = vi.hoisted(() => ({
   calls: [] as string[],
+  settles: null as Error | null,
   paid: [] as { doors: PaidWith[0]; leg: PaidWith[1] }[],
-  payAnswer: null as null | (() => Promise<LegPaid.LegPaid>),
+  payAnswer: null as null | ((doors: PaidWith[0]) => Promise<LegPaid.LegPaid>),
   order: null as PrivatePaymentOrderOnTheWire | null,
   run: null as PayrollRun | null,
+  unreached: false,
   rounds: [] as PayrollRound[],
   opened: null as Awaited<ReturnType<typeof RoundOpened.openTheRoundHere>> | null,
   standing: { held: 'open', approvals: 2, needed: 2, raisedAt: 1, approvedHere: true } as RoundOnChain,
@@ -60,7 +65,7 @@ vi.mock('vaults-web-shared/leg-paid-here.js', async (real) => ({
   payAnApprovedLeg: async (...[doors, leg]: PaidWith): Promise<LegPaid.LegPaid> => {
     t.calls.push('pay');
     t.paid.push({ doors, leg });
-    if (t.payAnswer !== null) return t.payAnswer();
+    if (t.payAnswer !== null) return t.payAnswer(doors);
     return {
       paid: [0, 1],
       sentNotNamed: [],
@@ -71,6 +76,14 @@ vi.mock('vaults-web-shared/leg-paid-here.js', async (real) => ({
         { kind: 'payment', index: 1, transactionHash: 'a2', seenAs: 'its-own-transaction' }
       ]
     };
+  }
+}));
+vi.mock('vaults-web-shared/vault-payment-settled.js', async (real) => ({
+  ...(await real<typeof VaultPaymentSettledModule>()),
+  settlePaymentInFlight: async (_doors: unknown, vault: string) => {
+    t.calls.push(`settle ${vault}`);
+    if (t.settles !== null) throw t.settles;
+    return { state: 'none' as const };
   }
 }));
 vi.mock('vaults-web-shared/payments-made-here.js', async (real) => ({
@@ -96,7 +109,10 @@ vi.mock('vaults-web-shared/run-rebuilt-here.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/payroll-rounds-here.js', async (real) => ({
   ...(await real<typeof Rounds>()),
-  payrollRoundsHere: () => t.rounds
+  payrollRoundsHere: () => {
+    if (t.unreached) throw new ServiceNotReached("the company's service could not be reached", true);
+    return t.rounds;
+  }
 }));
 vi.mock('vaults-web-shared/round-opened-here.js', async (real) => ({
   ...(await real<typeof RoundOpened>()),
@@ -131,8 +147,11 @@ vi.mock('./upkeep.js', async (real) => {
 const { payRunAction } = await import('./pay-run.js');
 const { walletHoldsTheMergeKey } = await import('../chain/key-material.js');
 const { LegStopped } = await import('vaults-web-shared/leg-paid-here.js');
-const { PaymentLandedUnrecorded, PaymentNotYetSeen, PaymentStillInFlight } =
+const { PaymentLandedUnrecorded, PaymentNotYetSeen, PaymentRefusedOnChain, PaymentStillInFlight } =
   await import('vaults-web-shared/vault-payment-in-flight.js');
+const { RunNotChargedHere } = await import('vaults-web-shared/run-charged-here.js');
+const { inFlightInMemory } = await import('vaults-web-shared/vault-operation.test-support.js');
+const { StepOvertaken } = await import('vaults-web-shared/vault-step-out-refused.js');
 const { PublicPaymentNotYetSeen } = await import('vaults-web-shared/vault-public-payout.js');
 const { pureCircuits: P } = await import('vaults-contracts/account');
 
@@ -335,7 +354,7 @@ const reach: PayRunReach = {
   network: 'undeployed',
   waitMs: 3,
   everyMs: 1,
-  kept: () => ({ payments: inFlightInMemory<PaymentInFlight>(), charges: inFlightInMemory<ChargeInFlight>() }),
+  kept: keptInMemory,
   mergesProvedHere: async () => true
 };
 const action = (r: PayRunReach = reach) => payRunAction(r);
@@ -348,7 +367,8 @@ const run = async (i: ActIntent, r: PayRunReach = reach) => {
   return told;
 };
 const stopped = async (
-  i: ActIntent
+  i: ActIntent,
+  r: PayRunReach = reach
 ): Promise<{
   key: string;
   values: Readonly<Record<string, string | number>> | undefined;
@@ -357,7 +377,7 @@ const stopped = async (
   const { ctx, told } = ctxWith(i);
   const refused = await refusedAs(
     (async () => {
-      for (const s of action().steps(i)) await s.run(ctx);
+      for (const s of action(r).steps(i)) await s.run(ctx);
     })()
   );
   return { key: refused.words.key, values: refused.words.values, told };
@@ -368,7 +388,9 @@ beforeEach(() => {
   t.calls = [];
   t.paid = [];
   t.payAnswer = null;
+  t.settles = null;
   t.run = RAISED();
+  t.unreached = false;
   t.rounds = [roundOf()];
   t.opened = OPENED(VAULT);
   t.order = ORDER();
@@ -380,8 +402,9 @@ describe('THE WINDOW SHOWS THE RUN AS THE PAGE GAVE IT, AND WHAT ITS FORM MAKES 
   it("names the page's words as the page's, says a public run puts every address and amount on the record, and holds every word it uses", async () => {
     const keys = (await action().shown(intent())).map((l): [string, string] => [l.key, l.from]);
     /* RED WHEN: the proposal, month, people, total or vault is shown as something the wallet read itself. */
-    for (const k of ['proposal', 'run', 'list-employees', 'period', 'payees', 'total', 'vault'])
+    for (const k of ['proposal', 'run', 'list-employees', 'period', 'payees', 'total'])
       expect(keys, k).toContainEqual([`act.pay-run.shown.${k}`, 'page']);
+    expect(keys).toContainEqual(['act.vault.shown.not-called', 'page']);
     for (const k of ['private', 'matched', 'pay', 'merge', 'again', 'nothing-else'])
       expect(keys, k).toContainEqual([`act.pay-run.shown.${k}`, 'action']);
     /* RED WHEN: a wallet that cannot prove a merge promises one before the passkey. */
@@ -473,7 +496,6 @@ describe('AN APPROVED RUN IS PAID THROUGH THE ONE PAYMENT PATH', () => {
     expect(typeof leg.records.payments.read).toBe('function');
     expect(typeof doors.paidYet).toBe('function');
     expect(await doors.mergesProvedHere?.()).toBe(true);
-    expect(typeof doors.service.merge).toBe('function');
     expect(told).toMatchObject({ state: 'paid', paid: 2, owed: 0, charge: 'charged', approvals: 2, needed: 2 });
   });
 
@@ -526,8 +548,75 @@ describe('NOTHING IS SENT UNTIL THE RUN IS THE ONE SHOWN, AT ITS BAR AND INSIDE 
     t.standing = { held: 'closed', approvals: 0, closedBy: ['cancel'] };
     expect((await stopped(intent())).key).toBe('act.pay-run.why.withdrawn');
     t.standing = { held: 'closed', approvals: 0, closedBy: ['closeDeadProposal'] };
-    expect((await stopped(intent())).key).toBe('act.pay-run.why.closed');
+    expect((await stopped(intent())).key).toBe('act.pay-run.why.window-closed');
     expect(t.calls).not.toContain('pay');
+  });
+
+  it('our service giving no answer is said so, never as a run this wallet cannot pay', async () => {
+    t.unreached = true;
+    /* RED WHEN: a service that is down has the person told that the run itself is wrong. */
+    expect((await stopped(intent())).key).toBe('act.reach.why.service-unreached');
+    expect(t.calls).not.toContain('pay');
+  });
+
+  it('a run the chain closed by paying it is told as paid, never as one to raise again', async () => {
+    for (const closedBy of [['recordPaymentFromVault'], ['recordBatchFromVault', 'recordPaymentFromVault']]) {
+      t.standing = { held: 'closed', approvals: 2, closedBy };
+      /* RED WHEN: a fully paid run pressed again is told that nothing was paid, which invites paying everyone twice. */
+      expect(await run(intent())).toMatchObject({ state: 'already-paid', owed: 0 });
+      /* RED WHEN: the last payment kept of a run whose window closed as it landed is left kept, so its vault is never retired. */
+      expect(t.calls).toContain(`settle ${VAULT}`);
+      t.calls.length = 0;
+    }
+    expect(t.calls).not.toContain('pay');
+  });
+
+  it('a run another window paid while this one was getting ready is told as paid, or as on its way while this browser still holds the payment', async () => {
+    const nothingToCharge = async (): Promise<LegPaid.LegPaid> => {
+      throw new RunNotChargedHere('the chain holds no open proposal for this run, so there is nothing to charge');
+    };
+    t.payAnswer = async () => {
+      t.standing = { held: 'closed', approvals: 2, closedBy: ['recordPaymentFromVault'] };
+      return nothingToCharge();
+    };
+    /* RED WHEN: a run the account shows paid is told as one that was not charged and so not paid. */
+    expect(await run(intent())).toMatchObject({ state: 'already-paid', owed: 0 });
+    expect(t.calls).toContain(`settle ${VAULT}`);
+    t.standing = { held: 'open', approvals: 2, needed: 2, raisedAt: 1, approvedHere: true };
+    t.payAnswer = nothingToCharge;
+    const chainId = OPENED(VAULT).chainId;
+    const holding = (proposal: string): PayRunReach => {
+      const payments = inFlightInMemory<PaymentInFlight>(
+        new Map([
+          [
+            VAULT,
+            {
+              claim: 'claim-of-the-other-window',
+              spent: { nonce: '01'.repeat(32) as Hex, token: '02'.repeat(32) as Hex, value: '1' },
+              amount: '1',
+              change: null,
+              recordedAt: NOW_MS,
+              pays: { proposal, leaf: '03'.repeat(32) as Hex }
+            }
+          ]
+        ])
+      );
+      return { ...reach, kept: (opener) => ({ ...keptInMemory(opener), payments }) };
+    };
+    t.settles = new PaymentStillInFlight(VAULT as Hex, NOW_MS + 60_000);
+    /* RED WHEN: a payment of this run this browser still holds on its way is not what the person is told of. */
+    expect((await stopped(intent(), holding(chainId))).key).toBe('act.pay-run.why.payment-on-its-way');
+    /* RED WHEN: another run's payment is told as this one's. */
+    expect((await stopped(intent(), holding('ee'.repeat(32)))).key).toBe('act.pay-run.why.not-charged');
+    t.settles = null;
+  });
+
+  it('a run closed in a way that does not say whether it was paid is told so, and never as unpaid', async () => {
+    for (const closedBy of [[], ['cancel', 'recordPaymentFromVault'], ['notOneThisWalletKnows']]) {
+      t.standing = { held: 'closed', approvals: 2, closedBy };
+      /* RED WHEN: a close nobody can read is told as a withdrawal, an ended window or a payment. */
+      expect((await stopped(intent())).key, closedBy.join()).toBe('act.pay-run.why.closed');
+    }
   });
 
   it('a window not yet open, or closed, is refused before anything is charged or paid', async () => {
@@ -545,6 +634,7 @@ describe('NOTHING IS SENT UNTIL THE RUN IS THE ONE SHOWN, AT ITS BAR AND INSIDE 
     const told = await run(intent());
     expect(t.calls).not.toContain('pay');
     expect(told).toMatchObject({ state: 'already-paid', paid: 0, owed: 0 });
+    expect(t.calls).toContain(`settle ${VAULT}`);
   });
 });
 
@@ -573,9 +663,9 @@ describe('A RUN THAT STOPS PART WAY SAYS WHO WAS PAID, AND PAYING AGAIN PAYS ONL
 
   it('a stop while a payment may still be landing says to wait and look again before paying, and counts that payment as not yet seen, not owed', async () => {
     const causes = [
-      () => new PaymentNotYetSeen(VAULT, 'o', 'the wallet stopped waiting'),
-      () => new PublicPaymentNotYetSeen(VAULT, 'u1'),
-      () => new PaymentStillInFlight(VAULT, 'o', NOW_MS + 60_000),
+      () => new PaymentNotYetSeen(VAULT, 'the wallet stopped waiting'),
+      () => new PublicPaymentNotYetSeen(VAULT),
+      () => new PaymentStillInFlight(VAULT, NOW_MS + 60_000),
       () => new PaymentLandedUnrecorded(VAULT, 'cc'.repeat(32), 'the record was not filed')
     ];
     for (const cause of causes) {
@@ -607,13 +697,29 @@ describe('A RUN THAT STOPS PART WAY SAYS WHO WAS PAID, AND PAYING AGAIN PAYS ONL
 
   it("a stop before anything was sent is told in its step's own words", async () => {
     t.payAnswer = async () => {
-      throw new PaymentNotYetSeen(VAULT, 'o', 'gone');
+      throw new PaymentNotYetSeen(VAULT, 'gone');
     };
     expect((await stopped(intent())).key).toBe('act.pay-run.why.payment-not-seen');
     t.payAnswer = async () => {
       throw new Error('the vault holds too little. Nothing was sent.');
     };
     expect((await stopped(intent())).key).toBe('act.pay-run.why.not-paid');
+  });
+
+  it('a payment handed over and then refused by the chain, or overtaken by another step, is told as not paid', async () => {
+    const sending = { ...reach, reachFor: async () => ({ ...reachOf(), handOver: theWalletSends(() => undefined) }) };
+    for (const over of [new PaymentRefusedOnChain(VAULT, 'r1'), new StepOvertaken(VAULT, 'this payment')]) {
+      t.payAnswer = async (doors) => {
+        await doors.handOver.toChain!('AAAA', { kind: 'account-call', contract: VAULT, circuit: 'payPrivately' }).catch(
+          () => undefined
+        );
+        throw over;
+      };
+      const s = await stopped(intent(), sending);
+      /* RED WHEN: a payment the chain says is over is told as one that may still be on its way, so nobody pays it again. */
+      expect(s.key, over.name).toBe('act.pay-run.why.not-paid');
+      expect(over.message, over.name).toContain(String(s.values!['says']));
+    }
   });
 });
 
@@ -652,16 +758,15 @@ describe('A MERGE IS PROVED HERE ONLY WITH THE KEY THIS WALLET PINS', () => {
 });
 
 describe('EVERY CALL THE PAYMENT MAKES IS ONE ITS ENTRY LISTS', () => {
-  it('lists the charge, the payments and the merge as sends, and the reads as not', () => {
+  it('lists its reads, and no payment or merge, which this wallet sends itself', () => {
     const shape = intentShapeOf('pay-run')!;
-    /* RED WHEN: a payment, a merge or the charge is not counted as a send, or a read is. */
+    /* RED WHEN: the page can be asked to send a payment or a merge, or a read is counted as a send. */
     for (const p of [
-      '/api/accounts/acc_1/proposals/prp_1/charge',
       `/api/accounts/acc_1/vaults/${VAULT}/payout`,
       `/api/accounts/acc_1/vaults/${VAULT}/merge`,
       `/api/accounts/acc_1/vaults/${VAULT}/public-payout`
     ]) {
-      expect(routeOf(shape, 'POST', p)?.sends, p).toBe(true);
+      expect(routeOf(shape, 'POST', p), p).toBeNull();
     }
     for (const [m, p] of [
       ['GET', '/api/accounts/acc_1/runs'],
@@ -669,7 +774,6 @@ describe('EVERY CALL THE PAYMENT MAKES IS ONE ITS ENTRY LISTS', () => {
       ['POST', '/api/accounts/acc_1/proposals/prp_1/standing']
     ] as const) {
       expect(routeOf(shape, m, p), `${m} ${p}`).not.toBeNull();
-      expect(routeOf(shape, m, p)!.sends, `${m} ${p}`).toBeUndefined();
     }
   });
 });

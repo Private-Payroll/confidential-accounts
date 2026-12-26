@@ -1,11 +1,11 @@
-/**
- * **A COMPANY'S PEOPLE, READ ON THIS DEVICE WITH NO SEAT SECRET.** Every person's newest record is opened here with
- * the key this device holds for the company's people (`keysByPurpose`) and believed only when a seat this device believes filed it and their history holds; a believed
- * person is payable only while their record names the address its first version was filed with, if any, and, for an
- * unshielded one, with their wallet's signed claim of it checked where the ledger loads (`claimRefusal`). The service
- * only serves sealed records. A page reads people through this alone; filing a change signs with a seat's key and
- * is done in the wallet (`admitHere`, `setStatusHere`, `changePersonHere`).
- */
+/** A company's people, read on this device with no seat secret: each newest record opened with the company's key and
+ * believed only when a believed seat filed it. Filing a change signs with a seat's key and is done in the wallet. */
+import {
+  type AddressClaimFor,
+  readAddressClaim,
+  typedAddressIsShielded,
+  type UnshieldedAddressClaim
+} from 'midnight-identity/profile/address-claim';
 import { canonical, type Hex } from 'vaults-core/core/crypto.js';
 import {
   madeByRefusal,
@@ -16,30 +16,21 @@ import {
 } from 'vaults-core/core/person-record.js';
 import type { RosterEmployee } from 'vaults-core/core/types.js';
 import type { NetworkName } from 'vaults-core/midnight/network.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
 import {
   fromCompanyWire,
-  verifiedCompanyFiler,
-  type SealedCompanyRecord
+  type SealedCompanyRecord,
+  verifiedCompanyFiler
 } from 'vaults-core/midnight/sealed-record-wire.js';
 import { companyRecordKey } from 'vaults-core/midnight/seat-directory.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
-import { judgeIn, kindAsked, namedHere, type DirectoryRead } from './vault-page-doors.js';
-import { keysByPurpose } from './keys-by-purpose.js';
-import type { InvitingCompany } from './invitation-on-device.js';
-import type { CompanyView } from './company-view.js';
-import {
-  readAddressClaim,
-  typedAddressIsShielded,
-  type AddressClaimFor,
-  type UnshieldedAddressClaim
-} from 'midnight-identity/profile/address-claim';
 
-/**
- * Why a wallet's claim of an unshielded address, signed with that address's key, does not prove it for this company,
- * record and payslip key, or null when it does. The signature check needs the ledger's WebAssembly, so a page fills it
- * from its vault builder's worker and the wallet with `signedClaimRefusal` itself; either way the same function runs. It
- * is never optional, so no read is built that skips it.
- */
+import type { CompanyView } from './company-view.js';
+import { type InvitingCompany, isRecord } from './invitation-refusals.js';
+import { keysByPurpose } from './keys-by-purpose.js';
+import { type DirectoryRead, judgeIn, kindAsked, namedHere } from './vault-page-doors.js';
+
+/** Why a wallet's claim of an unshielded address does not prove it for this company, record and key, or null.
+ * Never optional: the check needs the ledger's WebAssembly, so a page and a wallet each fill it. */
 export type ClaimRefusal = (claim: UnshieldedAddressClaim, f: AddressClaimFor) => Promise<string | null>;
 
 /** The company's view as a read of its people or its vendors asks it: its lists, its records by name, and what its people and vendors handed over. */
@@ -48,11 +39,8 @@ export type ListsView = Pick<CompanyView<unknown>, 'list' | 'records' | 'handove
 /** How the people and vendors are reached: through the company's view, which reads the list and the versions of every record named in one request. */
 export type ListsReach = { readonly view: ListsView };
 
-/**
- * What reading the company's people needs of a device, and no more: its keys (never a seat secret), the way it reaches
- * the service (`ListsReach`), the directory this device believes, the network, and where a signed claim of an address
- * is checked. A seat's device (`PeopleDevice`) is one; a page that holds only the company's keys passes this.
- */
+/** What reading the company's people needs of a device: its keys and never a seat secret, how it reaches the
+ * service, the directory it believes, the network and where a signed claim of an address is checked. */
 interface PeopleReadWith {
   readonly company: Pick<InvitingCompany, 'id' | 'label' | 'viewingKey'>;
   readonly directory: DirectoryRead;
@@ -60,6 +48,49 @@ interface PeopleReadWith {
   readonly claimRefusal: ClaimRefusal;
 }
 export type PeopleReader = PeopleReadWith & ListsReach;
+
+type VersionsReader = Pick<PeopleReadWith, 'company'> & ListsReach;
+
+/**
+ * Every version of one of the company's people or vendors, as the service answers them: through the company's view,
+ * joined with every other record asked in the same turn.
+ */
+export const everyVersionAsked = async (
+  d: VersionsReader,
+  kind: 'person' | 'vendor',
+  id: string
+): Promise<Record<string, unknown>> => {
+  const answer = (await d.view.records([{ kind, id, every: true }]))[0];
+  return isRecord(answer) ? answer : {};
+};
+
+/**
+ * Asks the view, in one request, for every version of each record named, and waits for its answer, so the reads of
+ * them one by one that follow are answered from it. A failure is left to the read of each record, which says why.
+ */
+export const versionsAskedTogether = async (
+  d: VersionsReader,
+  kind: 'person' | 'vendor',
+  ids: readonly string[]
+): Promise<void> => {
+  if (ids.length === 0) return;
+  await Promise.allSettled([d.view.records(ids.map((id) => ({ kind, id, every: true })))]);
+};
+
+/**
+ * A person's record opened with the key this device holds for the company's people, or why it does not open: a
+ * record sealed under another key (another purpose, or an epoch this device cannot reach) is never read as no person.
+ */
+const personOpened = (
+  d: Pick<PeopleReader, 'company'>,
+  rec: SealedCompanyRecord
+): { readonly person: RosterEmployee } | { readonly why: string } => {
+  try {
+    return { person: openPerson(rec, keysByPurpose(d.company.viewingKey).at(rec.keyEpoch)) };
+  } catch (e) {
+    return { why: e instanceof Error ? e.message : String(e) };
+  }
+};
 
 /** What a claim of the address a person or vendor was added by answers: their company, their record, their payslip key and that address. */
 export const claimFor = (
@@ -70,16 +101,12 @@ export const claimFor = (
   company: d.company.label,
   person: person.id,
   payslipKey: payslipKey.toLowerCase(),
-  address: person.invitedAddress as string,
+  address: person.invitedAddress ?? '',
   network: d.network
 });
 
-/**
- * The address a person's record was first filed with (`invitedAddress` of version 1, or null when they were
- * invited by link), or a refusal when version 1 is not one this device believes was filed by a seat. Read for
- * every person, whatever the newest version says: a seat that files a version leaving the typed address out
- * must not turn somebody added by address into somebody payable wherever a wallet signs.
- */
+/** The address version 1 of a person's record was filed with, or why that version is not believed.
+ * Read whatever the newest says, so a later version cannot make somebody added by address payable anywhere. */
 export async function typedAddressOf(
   d: PeopleReader,
   id: string,
@@ -111,15 +138,8 @@ export async function typedAddressOf(
     : { typed: opened.person.invitedAddress ?? null };
 }
 
-/**
- * Why a person is not payable on this device for the address they were added by, or null when nothing about it
- * stops them. Their record must name exactly the address version 1 of it was filed with by a seat this device
- * believes, or none when version 1 named none: a later version that names another address, or drops it, is never
- * paid. An unshielded address must be proved by their wallet's claim, signed with that address's key and checked
- * by the reader's `claimRefusal`; a check that cannot be made fails the read. A shielded address has no claim:
- * they were admitted on the fingerprint they read out (`whyNotPayable` refuses a record that rests on a claim of one
- * instead).
- */
+/** Why the address a person was added by stops them being paid, or null: the record must name what version 1 named,
+ * and an unshielded one needs their wallet's signed claim; a check that cannot be made fails the read. */
 async function addedByAddressRefusal(
   d: PeopleReader,
   rec: SealedCompanyRecord,
@@ -158,33 +178,6 @@ export interface PersonHere {
   readonly handedOver: boolean;
 }
 
-type VersionsReader = Pick<PeopleReadWith, 'company'> & ListsReach;
-
-/**
- * Every version of one of the company's people or vendors, as the service answers them: through the company's view,
- * joined with every other record asked in the same turn.
- */
-export const everyVersionAsked = async (
-  d: VersionsReader,
-  kind: 'person' | 'vendor',
-  id: string
-): Promise<Record<string, unknown>> => {
-  return ((await d.view.records([{ kind, id, every: true }]))[0] ?? {}) as Record<string, unknown>;
-};
-
-/**
- * Asks the view, in one request, for every version of each record named, and waits for its answer, so the reads of
- * them one by one that follow are answered from it. A failure is left to the read of each record, which says why.
- */
-export const versionsAskedTogether = async (
-  d: VersionsReader,
-  kind: 'person' | 'vendor',
-  ids: readonly string[]
-): Promise<void> => {
-  if (ids.length === 0) return;
-  await Promise.allSettled([d.view.records(ids.map((id) => ({ kind, id, every: true })))]);
-};
-
 /** The people as this device read them: those it believes and would pay, those no seat it believes filed, and those active with nothing their own wallet signed for where they are paid. */
 export interface PeopleHere {
   readonly people: readonly PersonHere[];
@@ -195,39 +188,11 @@ export interface PeopleHere {
   readonly notPayable: readonly { readonly here: PersonHere; readonly why: string }[];
 }
 
-/**
- * A person's record opened with the key this device holds for the company's people, or why it does not open: a
- * record sealed under another key (another purpose, or an epoch this device cannot reach) is never read as no person.
- */
-const personOpened = (
-  d: Pick<PeopleReader, 'company'>,
-  rec: SealedCompanyRecord
-): { readonly person: RosterEmployee } | { readonly why: string } => {
-  try {
-    return { person: openPerson(rec, keysByPurpose(d.company.viewingKey).at(rec.keyEpoch)) };
-  } catch (e) {
-    return { why: e instanceof Error ? e.message : String(e) };
-  }
-};
-
-/**
- * **EVERY PERSON ON THE COMPANY'S PAYROLL, OPENED HERE.** A version no seat
- * this device believes filed is not opened: it is named in `notBelieved`, so a
- * screen never shows it as a person and never hides that it is there. So is a
- * person the company's records name whom the service did not give at all. An
- * active person, or a leaver with an address, who may still be paid for days
- * before they left, whose address or payslip key is not their own code's is not
- * read as a person either, whoever filed them: they are named in `notPayable`,
- * with why. A version that names a signer other than the seat that filed it is
- * not believed (`madeByRefusal`), and neither is a person any of whose versions
- * rewrites the history the versions before it made (`historyKeptHere`). A
- * person whose record does not read as a person record at all - one filed with
- * the payslip key beside its seal among them - or does not open with this
- * device's people key is refused alone (`refused`, with why), and everybody
- * else is still read.
- */
+/** Every person on the company's payroll, opened here; none this device does not believe is read as a person.
+ * Each is named instead: in `notBelieved`, in `refused` with why, or in `notPayable` with why. */
 export async function readPeopleHere(d: PeopleReader): Promise<PeopleHere> {
-  const answer = ((await d.view.list('people')) ?? {}) as Record<string, unknown>;
+  const listed = await d.view.list('people');
+  const answer = isRecord(listed) ? listed : {};
   const here = await d.directory(kindAsked('company', 'person'));
   const judge = judgeIn(here);
   const people: PersonHere[] = [];
@@ -264,33 +229,30 @@ export async function readPeopleHere(d: PeopleReader): Promise<PeopleHere> {
       notBelieved.push(rec.id);
       continue;
     }
-    const here: PersonHere = { person: opened.person, version: rec.version, handedOver };
+    const one: PersonHere = { person: opened.person, version: rec.version, handedOver };
     if (
-      madeByRefusal(here.person, verifiedCompanyFiler(rec)) !== null ||
+      madeByRefusal(one.person, verifiedCompanyFiler(rec)) !== null ||
       (rec.version > 1 && !(await historyKeptHere(d, rec, judge)))
     ) {
       notBelieved.push(rec.id);
       continue;
     }
     const why =
-      here.person.status === 'pending' || (here.person.status === 'leaver' && !here.person.address)
+      one.person.status === 'pending' || (one.person.status === 'leaver' && !one.person.address)
         ? null
-        : (whyNotPayable({ ...here.person, status: 'active' }, d.company.label) ??
-          (await addedByAddressRefusal(d, rec, here.person, judge)));
+        : (whyNotPayable({ ...one.person, status: 'active' }, d.company.label) ??
+          (await addedByAddressRefusal(d, rec, one.person, judge)));
     if (why !== null) {
-      notPayable.push({ here, why });
+      notPayable.push({ here: one, why });
       continue;
     }
-    people.push(here);
+    people.push(one);
   }
   return { people, notBelieved, refused, notPayable };
 }
 
-/**
- * Whether the person `newest` is, read here over all their versions, keeps the history the versions a seat filed
- * before it made (`personVersionsRefusal`): one read of their versions, made for each person filed more than once
- * each time the people are read. Their first version must be believed.
- */
+/** Whether the person `newest` is keeps the history the versions a seat filed before it made, over all of them.
+ * Their first version must be believed. */
 async function historyKeptHere(
   d: PeopleReader,
   newest: SealedCompanyRecord,

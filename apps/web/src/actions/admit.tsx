@@ -1,19 +1,20 @@
 import { useId, useState } from 'react';
 import { Alert, AlertDescription, Button, Field, FieldDescription, FieldLabel, Input, useText } from 'vaults-ui';
-import { ADMIT_BY, STANDING, type AdmitBy, type PersonStanding } from '../adapters/company-rows.js';
+
+import { ActRefused } from '../act-refused.js';
+import { ADMIT_BY, type AdmitBy, type PersonStanding, STANDING } from '../adapters/company-rows.js';
 import {
   admitPerson,
   PERSON_ACT,
   PERSON_ACTED,
-  PROBLEM,
-  WHY,
   type PersonAct,
   type PersonActed,
   type PersonKind,
   type PersonProblem,
-  type PersonWhy
+  type PersonWhy,
+  PROBLEM,
+  WHY
 } from '../adapters/person-acts.js';
-import { ActRefused } from '../act-refused.js';
 import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
 import { useSession } from '../session.js';
 
@@ -37,8 +38,6 @@ function useWhySays(): Record<PersonWhy, string> {
     [WHY.notChanged]: t('people.why.not-changed'),
     [WHY.dateRaised]: t('people.why.date-raised'),
     [WHY.termsRaised]: t('people.why.terms-raised'),
-    [WHY.filedNotEntered]: t('people.why.filed-not-entered'),
-    [WHY.filedNotEnteredNorAnchored]: t('people.why.filed-not-entered-nor-anchored'),
     [WHY.askedWrongly]: t('people.why.asked-wrongly'),
     [WHY.stopped]: t('people.why.stopped'),
     [WHY.other]: t('people.why.other')
@@ -69,9 +68,8 @@ export function useAdmitBySays(): Record<AdmitBy, string> {
 }
 
 /**
- * WHY AN ACTION IS SHOWN DISABLED, in the page's words, for the one record whose panel is open: an action is never hidden, so a form that
- * does not apply to where somebody stands is drawn with every control disabled and this beside it. Null when the action applies. The change
- * forms apply to an active person or vendor the check will pay; the admit control to one waiting for the check, or just admitted from this panel.
+ * Why an action is shown disabled, in the page's words, for the one record whose panel is open, or null when it applies:
+ * an action is never hidden, so its form is drawn with every control disabled and this beside it.
  */
 export function useLockedSays(): {
   change: (standing: PersonStanding, notPayable: string | null) => string | null;
@@ -149,9 +147,8 @@ export function ActWorking({ phase }: { phase: { readonly step: number; readonly
 }
 
 /**
- * Admits one person or vendor (`kind`, an employee when none is given) who accepted, which is the one control for it: a fingerprint
- * box only for one admitted on the fingerprint they read out. It keeps its own answer, so a host shows it outside what is drawn from the records (reading them again unmounts
- * that) and keeps showing it after the person is admitted; `onDone` tells the host when to.
+ * Admits one person or vendor (`kind`, an employee when none is given) who accepted; a fingerprint box only for one
+ * admitted on the fingerprint they read out. It keeps its own answer, shown after they are admitted (`onDone`).
  */
 export function AdmitPerson({
   person,

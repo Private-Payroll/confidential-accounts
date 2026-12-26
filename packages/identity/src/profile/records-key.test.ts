@@ -691,6 +691,7 @@ describe('THE HOLDERS ASK: PUBLIC CHAIN FACTS, NO PRESS, AND NOTHING ELSE', () =
     seats: [SEAT],
     approvals: 2,
     adoptedVaults: [VAULT],
+    retiredVaults: ['e7'.repeat(32)],
     vaultThresholds: [{ vault: VAULT, threshold: 3 }],
     policyBar: 3,
     seatBar: 3,
@@ -711,6 +712,7 @@ describe('THE HOLDERS ASK: PUBLIC CHAIN FACTS, NO PRESS, AND NOTHING ELSE', () =
       'founding',
       'foundingCommittee',
       'policyBar',
+      'retiredVaults',
       'seatBar',
       'seats',
       'threshold',
@@ -728,6 +730,7 @@ describe('THE HOLDERS ASK: PUBLIC CHAIN FACTS, NO PRESS, AND NOTHING ELSE', () =
       'founding',
       'foundingCommittee',
       'policyBar',
+      'retiredVaults',
       'seatBar',
       'seats',
       'threshold',
@@ -758,6 +761,15 @@ describe('THE HOLDERS ASK: PUBLIC CHAIN FACTS, NO PRESS, AND NOTHING ELSE', () =
     expect(code({ ...answer, holders: { ...holders, adoptedVaults: [VAULT, VAULT] } }, expecting)).toBe(
       'not-an-answer'
     );
+    /* RED WHEN: a vault said to be both adopted and retired is taken, or vaults retired in a shape no wallet writes. */
+    for (const retiredVaults of [[VAULT], ['not a vault'], 'none', null])
+      expect(code({ ...answer, holders: { ...holders, retiredVaults } }, expecting), String(retiredVaults)).toBe(
+        'not-an-answer'
+      );
+    /* RED WHEN: a reader that does not say which vaults were retired is read as saying there are none. */
+    const { retiredVaults: _r, ...unsaid } = holders;
+    const older = readHoldersAnswer({ ...answer, holders: unsaid }, expecting);
+    expect(older.ok && 'retiredVaults' in older.holders).toBe(false);
     /* RED WHEN: holders with no founding seat, or one that is not a seat, are taken: a page would anchor to nothing. */
     const { founding: _f, ...noFounding } = holders;
     expect(code({ ...answer, holders: noFounding }, expecting)).toBe('not-an-answer');

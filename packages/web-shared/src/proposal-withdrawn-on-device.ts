@@ -5,16 +5,17 @@ import { raiseMayStillLandAt } from 'vaults-core/core/proposal-filing.js';
 
 import type { OpenedRound, RoundOnChain } from './governed-call-builder.js';
 import {
-  closedOnRecord,
-  closesOnRecord,
+  askedOfTheChain,
+  builtAndHandedOver,
   filerHere,
   type GovernedCallDoors,
-  onChainHere,
   type RoundOnThePage,
   SentAndNotYetSeen,
+  serviceTold,
   theRoundAsked
 } from './governed-call-on-device.js';
-import { handedOver, notThroughOurService, refusedBeforeSending } from './hand-over.js';
+import { refusedBeforeSending, THE_CHAIN_IS_THE_RECORD } from './hand-over.js';
+import { standingOnChainHere } from './proposal-standing-here.js';
 import { NotOpenedOnThisDevice, openTheRoundHere } from './round-opened-here.js';
 import { VaultAskFailed } from './vault-ask-failed.js';
 
@@ -143,11 +144,6 @@ const holdsTheChain = (records: GovernedCallDoors['records']): records is HeldWi
  * it; refuses a page that cannot read the chain, a name the records disagree with, and a seat already retired. */
 async function withdrawalReadHere(doors: GovernedCallDoors, input: WithdrawalAsked) {
   const { service } = doors;
-  if (service.cancel === undefined) {
-    throw refusedBeforeSending(
-      new Error('This page cannot withdraw proposals. Reload the page to get the current version. Nothing was sent.')
-    );
-  }
   const served = theRoundAsked(await service.standing(input.round.id), input.round.id, input.round.chainId);
   const opened = await openTheRoundHere(
     doors.service,
@@ -199,9 +195,14 @@ async function withdrawnFromTheRecordsHere(
 ): Promise<RoundOnThePage & { readonly withdrawal: WithdrawalOutcome }> {
   const { service } = doors;
   const { served, opened, chainId, records } = read;
+  if (service.cancel === undefined) {
+    throw refusedBeforeSending(
+      new Error('This page cannot withdraw proposals. Reload the page to get the current version. Nothing was sent.')
+    );
+  }
   /* A raise may still land until the deadline its signed record fixes; past it by the chain's time none can, so only
    * then may the records say withdrawn, whatever the service says it sent. */
-  const sent = served.txRef !== undefined || served.raisedAt !== undefined;
+  const sent = served.raisedAt !== undefined;
   const mine = String(opened.filedBy ?? '').toLowerCase() === filerHere(doors).toLowerCase();
   const raiseByMs = opened.raiseBy === undefined ? undefined : Number(opened.raiseBy) * 1000;
   const chainNow = raiseByMs === undefined ? undefined : await chainTimeRead(input.chainTime).catch(() => undefined);
@@ -235,7 +236,7 @@ async function withdrawnFromTheRecordsHere(
     );
   }
   const answer = theRoundAsked(
-    await service.cancel!(input.round.id, { filer: filerHere(doors) }),
+    await service.cancel(input.round.id, { filer: filerHere(doors) }),
     input.round.id,
     chainId
   );
@@ -256,20 +257,11 @@ async function withdrawalSeenHere(
 ): Promise<RoundOnChain> {
   const gone = (r: RoundOnChain | undefined): r is RoundOnChain =>
     r !== undefined && r.held !== 'open' && r.held !== 'cleared';
-  const sleep = doors.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const waitMs = doors.waitMs ?? 5 * 60_000;
-  const everyMs = doors.everyMs ?? 6_000;
-  let now: RoundOnChain | undefined = (await records.roundsOnChain([chainId]))[chainId];
-  for (let waited = 0; !gone(now) && waited < waitMs; waited += everyMs) {
-    doors.progress?.('waiting-for-the-chain');
-    await sleep(everyMs);
-    try {
-      now = (await records.roundsOnChain([chainId]))[chainId];
-    } catch {
-      /* A read that failed decides nothing: the chain is asked again. */
-    }
-  }
-  if (!gone(now)) throw new SentAndNotYetSeen('Your withdrawal', sent);
+  const now = await askedOfTheChain(doors, async () => {
+    const r = (await records.roundsOnChain([chainId]))[chainId];
+    return gone(r) ? r : null;
+  });
+  if (now === null) throw new SentAndNotYetSeen('Your withdrawal', sent);
   return now;
 }
 
@@ -292,50 +284,23 @@ export async function withdrawOnDevice(
   } else if (!onChain.raisedHere) {
     throw new WithdrawalRefused('not-raised-here');
   }
-  const chain = await service.callState(doors.accountId);
-  doors.progress?.('building');
   /* The cancel is run here against this device's clock before it is proved; the chain's time already said the window
    * has not opened, so the contract refusing it as started means this clock is ahead of the chain's. */
-  const { tx } = await doors.builder
-    .governedCall({
-      account: chain.account,
-      order: { circuit: 'cancel', proposal: opened.chainId },
-      material: doors.material,
-      chain,
-      opened
-    })
-    .catch((e: unknown) => {
-      if (
-        onChain.opensAt !== undefined &&
-        e instanceof VaultAskFailed &&
-        e.reason === 'answered' &&
-        RUN_STARTED.test(e.message)
-      ) {
-        throw new WithdrawalRefused('clock-ahead');
-      }
-      throw e;
-    });
-  doors.progress?.('sending');
-  const sent = theRoundAsked(
-    await handedOver(doors.handOver, {
-      tx,
-      call: { kind: 'account-call', contract: chain.account, circuit: 'cancel' },
-      viaService: () => service.cancel!(input.round.id, { tx, filer: filerHere(doors) }),
-      before: async () => {
-        closesOnRecord(service);
-      },
-      after: () => service.standing(input.round.id)
-    }),
-    input.round.id,
-    chainId
-  );
-  const now = await withdrawalSeenHere(doors, records, chainId, sent);
+  const clockAhead = (e: unknown): boolean =>
+    onChain.opensAt !== undefined &&
+    e instanceof VaultAskFailed &&
+    e.reason === 'answered' &&
+    RUN_STARTED.test(e.message);
+  await builtAndHandedOver(doors, {
+    opened,
+    order: { circuit: 'cancel', proposal: opened.chainId },
+    before: THE_CHAIN_IS_THE_RECORD,
+    notBuilt: (e) => (clockAhead(e) ? new WithdrawalRefused('clock-ahead') : e)
+  });
+  const now = await withdrawalSeenHere(doors, records, chainId, served);
   const withdrawal = outcomeOfAClose(now.closedBy ?? []);
-  /* Sent any way but through our service, our service's record is closed from its own read of the chain once it is gone. */
-  const kept =
-    notThroughOurService(doors.handOver) && withdrawal === 'withdrawn'
-      ? await closedOnRecord(service, input.round.id, chainId, filerHere(doors), 'withdrawn').catch(() => sent)
-      : sent;
-  const standing = await onChainHere(doors, kept);
-  return { ...standing, withdrawal };
+  if (withdrawal === 'withdrawn')
+    await serviceTold(() => service.closed?.(input.round.id, { filer: filerHere(doors), how: 'withdrawn' }));
+  const [standing] = await standingOnChainHere({ roundsOnChain: async () => ({ [chainId]: now }) }, [served]);
+  return { ...standing!, withdrawal };
 }

@@ -2,7 +2,6 @@ import type { NotAskedWhy, ProgressStage } from 'midnight-identity/profile/chann
 import {
   ACT_CALL_SCHEMA,
   ACT_KEEP_SCHEMA,
-  ACT_RELAY_SCHEMA,
   NOT_ASKING_SCHEMA,
   PROGRESS_SCHEMA,
   PROGRESS_STAGES,
@@ -25,11 +24,8 @@ export const US_TO_A_WALLET = {
 
 /** How long to wait for the wallet to say it is listening, then how long it may stay silent: every report starts that wait again,
  * and the ask's own deadline bounds the whole. */
-export const READY_TIMEOUT_MS = 20_000;
+const READY_TIMEOUT_MS = 20_000;
 export const ANSWER_TIMEOUT_MS = 5 * 60_000;
-
-/** Why a payment the person approved did not happen, as the wallet names it. A word this page does not know reads as the last. */
-export type WalletPaymentFailure = 'chain-unreadable' | 'not-enough' | 'not-as-approved' | 'did-not-finish';
 
 export type WalletRefusal =
   | { readonly of: 'declined' }
@@ -37,8 +33,6 @@ export type WalletRefusal =
   | { readonly of: 'expired'; readonly while?: 'open' }
   /** The wallet refused what this page sent before the person could approve it, so nobody declined anything. */
   | { readonly of: 'unreadable' }
-  /** The person approved and the wallet could not pay: never said as a decline. */
-  | { readonly of: 'failed'; readonly why: WalletPaymentFailure }
   | { readonly of: 'no-wallet-tab' }
   /** The window opened and is not there any more, unlike one that never opened or one that is there and silent. */
   | { readonly of: 'window-gone' }
@@ -55,7 +49,7 @@ export class WalletClosed extends Error {
   }
 }
 
-export interface AskedFor {
+interface AskedFor {
   readonly nonce: string;
   readonly expiresAt: number;
   /** The requester's own words about itself: untrusted by the wallet, shown as text. */
@@ -262,35 +256,12 @@ const WINDOW_GONE_SAYS =
   'your wallet window could not be reached, so nothing has been signed and nothing has been ' +
   'sent. Press the button again — a press is what lets this page open a fresh one.';
 
-/** What is said when the person approved and the wallet could not pay: that nothing was paid or sent, and what to do next. */
-export const PAYMENT_FAILED_SAYS: Readonly<Record<WalletPaymentFailure, string>> = Object.freeze({
-  'chain-unreadable':
-    'your wallet could not read the network to find your money, so it paid nothing and ' +
-    'nothing has been sent. Check your connection and try again; if your connection is working, the network ' +
-    'may be unavailable, so try again later.',
-  'not-enough':
-    'your wallet does not have enough available to pay for this, so it paid nothing and nothing ' +
-    'has been sent. Add to your wallet or choose a smaller amount, and try again.',
-  'not-as-approved':
-    'your wallet stopped before paying, because what it was about to pay did not match what ' +
-    'you approved, so it paid nothing and nothing has been sent. Try again. If it happens again, stop and ' +
-    'report it before paying from here.',
-  'did-not-finish':
-    'your wallet could not finish the payment you approved, so it paid nothing and nothing ' +
-    'has been sent. Try again.'
-});
-
-const isFailure = (why: unknown): why is WalletPaymentFailure =>
-  typeof why === 'string' && Object.prototype.hasOwnProperty.call(PAYMENT_FAILED_SAYS, why);
-
-const failureNamed = (why: unknown): WalletPaymentFailure => (isFailure(why) ? why : 'did-not-finish');
-
 const GAVE_UP_SAYS =
   'you stopped waiting for your wallet. Nothing was signed, nothing was released, and ' + 'nothing has changed here.';
 
 /** The wallet would not take what this page sent. */
 export const UNREADABLE_SAYS =
-  'your wallet would not take this request: it could not read it, or it would not pay for what it read. ' +
+  'your wallet would not take this request: it could not read it. ' +
   'Nothing was signed and nothing has been sent. Reload this page and try again.';
 
 // Silence, with nothing heard since the ask was sent.
@@ -446,16 +417,10 @@ export function askWallet<Answer = unknown>(
       }
 
       // Work handed over by an action is the wallet at work too, never the answer.
-      if (body.schema === ACT_RELAY_SCHEMA || body.schema === ACT_KEEP_SCHEMA || body.schema === ACT_CALL_SCHEMA) {
+      if (body.schema === ACT_KEEP_SCHEMA || body.schema === ACT_CALL_SCHEMA) {
         if (!asked) return;
         waitForTheWallet();
         hears?.(body);
-        return;
-      }
-
-      if (body.schema === 'midnight-identity/disclosure-refused/v1' && body.reason === 'failed') {
-        const why = failureNamed(body.why);
-        stop(new WalletClosed({ of: 'failed', why }, PAYMENT_FAILED_SAYS[why]));
         return;
       }
 

@@ -18,7 +18,7 @@ const LABEL = `co_${'c1'.repeat(32)}`;
 const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   calls: 0,
   throws: null as Error | null
@@ -59,9 +59,8 @@ const stopped = (refused?: string) => ({
   of: 'stopped',
   step: 3,
   steps: 4,
-  relayed: 0,
   unconfirmed: 0,
-  why: refused === undefined ? 'relay-refused' : 'check-failed',
+  why: refused === undefined ? 'call-refused' : 'check-failed',
   ...(refused === undefined ? {} : { refused })
 });
 
@@ -70,7 +69,7 @@ describe('admitting a person', () => {
   it('asks the wallet to admit exactly the person pressed, with the fingerprint read out', async () => {
     const m = await load();
     kr.acts.length = 0;
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'admitted' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'admitted' } };
     expect(
       await m.admitPerson('u1', aViewOf(COMPANY), {
         id: 'emp_ana',
@@ -97,7 +96,7 @@ describe('admitting a person', () => {
   it("sends no fingerprint for a person admitted on their wallet's signed claim, even if one was typed", async () => {
     const m = await load();
     kr.acts.length = 0;
-    kr.ended = { of: 'done', steps: 4, relayed: 0, outcome: { state: 'already-admitted' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'already-admitted' } };
     expect(
       await m.admitPerson('u1', aViewOf(COMPANY), {
         id: 'emp_bo',
@@ -155,8 +154,6 @@ describe('admitting a person', () => {
       ['act.admit-person.why.no-seat', 'no-seat', false],
       ['act.admit-person.why.seat-not-held', 'seat-not-held', false],
       ['act.admit-person.why.roster-not-opened', 'roster-not-opened', false],
-      ['act.admit-person.why.filed-not-entered', 'filed-not-entered', true],
-      ['act.admit-person.why.filed-not-entered-nor-anchored', 'filed-not-entered-nor-anchored', true],
       ['act.admit-person.why.not-a-person', 'asked-wrongly', false],
       ['act.admit-person.why.not-a-fingerprint', 'asked-wrongly', false],
       ['act.admit-person.why.no-person', 'asked-wrongly', false],
@@ -195,7 +192,7 @@ describe('changing a person', () => {
   it("asks for a new salary in the token's smallest unit, in the person's own token, from the day given", async () => {
     const m = await load();
     kr.acts.length = 0;
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'changed' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'changed' } };
     expect(await ask(m, { kind: m.CHANGE.pay, amount: '1,250.5'.replace(',', ''), from: '2027-01-01' })).toEqual({
       of: m.PERSON_ACTED.done,
       state: 'changed'
@@ -246,7 +243,7 @@ describe('changing a person', () => {
     const m = await load();
     kr.acts.length = 0;
     kr.calls = 0;
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'changed' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'changed' } };
     expect(
       await ask(m, { kind: m.CHANGE.classification, classification: 'part-time', from: '2027-03-01' })
     ).toMatchObject({ of: 'done' });
@@ -268,7 +265,7 @@ describe('changing a person', () => {
     const m = await load();
     kr.acts.length = 0;
     kr.calls = 0;
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'changed' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'changed' } };
     await ask(m, { kind: m.CHANGE.endDate, day: '2027-06-30' });
     await ask(m, { kind: m.CHANGE.endDate, day: null });
     await ask(m, { kind: m.CHANGE.leavingDate, day: '2027-05-31' });
@@ -293,7 +290,7 @@ describe('changing a person', () => {
     const m = await load();
     kr.acts.length = 0;
     kr.calls = 0;
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'changed' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'changed' } };
     await ask(m, { kind: m.CHANGE.leave, day: '2027-05-31' });
     await ask(m, { kind: m.CHANGE.leave, day: '' });
     expect(kr.acts).toEqual([
@@ -318,8 +315,6 @@ describe('changing a person', () => {
       ['act.change-person.why.not-as-shown', 'not-as-shown', false],
       ['act.change-person.why.no-seat', 'no-seat', false],
       ['act.change-person.why.not-on-chain', 'not-on-chain', false],
-      ['act.change-person.why.filed-not-entered', 'filed-not-entered', true],
-      ['act.change-person.why.filed-not-entered-nor-anchored', 'filed-not-entered-nor-anchored', true],
       ['act.change-person.why.status-and-details', 'asked-wrongly', false],
       ['act.change-person.why.terms-raised', 'terms-raised', false],
       ['act.admit-person.why.not-believed', 'other', true],
@@ -342,7 +337,7 @@ describe('admitting a vendor', () => {
   it('asks the wallet to admit the vendor pressed, as a vendor, on a fingerprint or on their claim', async () => {
     const m = await load();
     kr.acts.length = 0;
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'admitted' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'admitted' } };
     expect(
       await m.admitPerson('u1', aViewOf(COMPANY), {
         id: 'ven_vee',
@@ -395,7 +390,7 @@ describe('changing a vendor', () => {
   it("asks for monthly terms in the token's smallest unit, and for one-off terms with no amount", async () => {
     const m = await load();
     kr.acts.length = 0;
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'changed' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'changed' } };
     expect(
       await ask(m, { kind: m.VENDOR_CHANGE.terms, terms: TERMS.monthly, asset: NIGHT.code, amount: '2.5' })
     ).toEqual({ of: m.PERSON_ACTED.done, state: 'changed' });
@@ -433,7 +428,7 @@ describe('changing a vendor', () => {
     const m = await load();
     kr.acts.length = 0;
     kr.calls = 0;
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'changed' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'changed' } };
     await ask(m, { kind: m.VENDOR_CHANGE.endDate, day: '2026-12-31' });
     await ask(m, { kind: m.VENDOR_CHANGE.endDate, day: null });
     expect(kr.acts).toEqual([
@@ -522,24 +517,23 @@ describe('before either act reaches the wallet', () => {
 });
 
 describe('a stop after the wallet handed over transactions', () => {
-  /* RED WHEN: a refusal that follows transactions the wallet handed the page (sent, or not confirmed as sent) is told as one that did nothing, or a refusal that handed over none is told as one that did. */
-  it('says a stop handed transactions over when any were sent or left unconfirmed, whatever its reason, and none when none were', async () => {
+  /* RED WHEN: a refusal that follows transactions the wallet handed the page (which may land) is told as one that did nothing, or a refusal that handed over none is told as one that did. */
+  it('says a stop handed transactions over when any were sent, whatever its reason, and none when none were', async () => {
     const m = await load();
-    for (const [relayed, unconfirmed, handedOver] of [
-      [0, 0, false],
-      [1, 0, true],
-      [0, 1, true],
-      [2, 1, true]
+    for (const [unconfirmed, handedOver] of [
+      [0, false],
+      [1, true],
+      [3, true]
     ] as const) {
-      kr.ended = { ...stopped('act.admit-person.why.not-found'), relayed, unconfirmed };
+      kr.ended = { ...stopped('act.admit-person.why.not-found'), unconfirmed };
       expect(
         await m.admitPerson('u1', aViewOf(COMPANY), { id: 'emp_bo', name: 'Bo', admitBy: 'claim' }),
-        `admit ${relayed}/${unconfirmed}`
+        `admit ${unconfirmed}`
       ).toEqual({ of: m.PERSON_ACTED.stopped, act: m.PERSON_ACT.admit, why: 'not-found', partial: false, handedOver });
-      kr.ended = { ...stopped('act.change-person.why.date-raised'), relayed, unconfirmed };
+      kr.ended = { ...stopped('act.change-person.why.date-raised'), unconfirmed };
       expect(
         await m.changePerson('u1', aViewOf(COMPANY), ANA, { kind: m.CHANGE.endDate, day: null }),
-        `change ${relayed}/${unconfirmed}`
+        `change ${unconfirmed}`
       ).toEqual({
         of: m.PERSON_ACTED.stopped,
         act: m.PERSON_ACT.change,

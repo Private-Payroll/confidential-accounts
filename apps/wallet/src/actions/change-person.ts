@@ -9,7 +9,7 @@ import type { SealedRun } from 'vaults-core/core/types.js';
 import type { VendorTerms } from 'vaults-core/core/vendor-record.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import type { NetworkName } from 'vaults-core/midnight/network.js';
-import { InvitationRefused } from 'vaults-web-shared/invitation-on-device.js';
+import { InvitationRefused } from 'vaults-web-shared/invitation-refusals.js';
 import { periodsPastDraftHere } from 'vaults-web-shared/payees-here.js';
 import { type RoundIdentity } from 'vaults-web-shared/payroll-rounds-here.js';
 import {
@@ -18,25 +18,13 @@ import {
   PersonNotChanged,
   setStatusHere
 } from 'vaults-web-shared/people-on-device.js';
-import { FiledNotEntered } from 'vaults-web-shared/record-entered-here.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import { changeVendorHere, type VendorChange, VendorNotChanged } from 'vaults-web-shared/vendors-on-device.js';
 
-import {
-  enteredUntilTaken,
-  type HeldUntilEntered,
-  peopleDeviceFor,
-  personNamedHere,
-  upkeepThenEntered
-} from './admit-person.js';
-import {
-  type CompanyChain,
-  type CompanyReach,
-  companyReachFor,
-  keptReach,
-  proposalsInTheView
-} from './company-reach.js';
-import { enteredFor } from './company-reach.js';
+import { peopleDeviceFor, personNamedEntering } from './admit-person.js';
+import { proposalsInTheView } from './company-doors-of-the-step.js';
+import { enteredFor } from './company-doors-of-the-step.js';
+import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import {
   type ActionDefinition,
   type ActionStep,
@@ -239,18 +227,16 @@ export function changePersonAction(reach: ChangePersonReach): ActionDefinition {
         }
       };
       const upkeep = upkeepSteps({ reach: read.at, renew: read.renew }, {});
-      let held: HeldUntilEntered | null = null;
       const change: ActionStep = {
         title: { key: 'act.change-person.step.change' },
         run: async (ctx) => {
           const asked = changeAskedOf(intent, registry);
           if ('key' in asked) throw new StepRefused(asked);
           const r = await read.at(ctx);
-          const entries = enteredUntilTaken(enteredFor(r));
-          const d = await peopleDeviceFor(ctx, r, network, registry, refuse, entries.entered);
+          const d = await peopleDeviceFor(ctx, r, network, registry, refuse, enteredFor(r));
           const pastDraft = pastDraftFor(r, d, reach, asked.kind === 'employee' ? 'employees' : 'vendors');
           try {
-            const found = await personNamedHere(d, asked.kind, intent.fields['person']!, refuse);
+            const found = await personNamedEntering(r, d, asked.kind, intent.fields['person']!, refuse);
             const rec = found.kind === 'employee' ? found.here.person : found.here.vendor;
             if (rec.name !== intent.fields['personName']) refuse('not-as-shown');
             const first = firstDayNotRaised(await pastDraft());
@@ -284,28 +270,16 @@ export function changePersonAction(reach: ChangePersonReach): ActionDefinition {
             }
           } catch (e) {
             if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
-            if (e instanceof FiledNotEntered) throw new StepRefused(why('filed-not-entered', { says: messageOf(e) }));
             if (e instanceof PersonNotChanged || e instanceof VendorNotChanged)
               throw new StepRefused(why('not-changed', { says: messageOf(e) }));
             if (e instanceof InvitationRefused) throw new StepRefused(why('not-filed', { says: messageOf(e) }));
             throw new StepRefused(why('not-changed', { says: messageOf(e) }));
           }
           read.renew();
-          if (entries.waiting()) {
-            held = { entries, state: 'changed' };
-            return;
-          }
           ctx.tell({ state: 'changed' });
         }
       };
-      const last: ActionStep = {
-        ...upkeep.last,
-        run: (ctx) =>
-          upkeepThenEntered(ctx, upkeep.last, held, (anchored, says) =>
-            anchored ? why('filed-not-entered', { says }) : why('filed-not-entered-nor-anchored', { says })
-          )
-      };
-      return [upkeep.first, seat, change, last];
+      return [upkeep.first, seat, change, upkeep.last];
     }
   } satisfies ActionDefinition);
 }

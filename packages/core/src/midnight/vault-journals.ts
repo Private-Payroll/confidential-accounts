@@ -31,18 +31,6 @@ export interface PaymentJournal {
   record(vaultAddress: string, attempt: PaymentAttempt): Promise<void>;
 }
 
-/** The payment journal a ledger has when it is given none: it refuses a private payment by name, before proving. */
-export const noPaymentJournal = (): PaymentJournal => ({
-  record: () =>
-    Promise.reject(
-      new Error(
-        'a private payment writes down the note it is about to spend and the amount before the money moves, and ' +
-          'this ledger was given nowhere to write it. Nothing is proved or paid. Construct the ledger with a ' +
-          'payment journal, the sealed one the payment door keeps beside the pool, and pay again.'
-      )
-    )
-});
-
 /** What a private deposit writes down before its money moves: the coin it is about to create, whole. */
 export interface DepositAttempt {
   readonly coin: JournalledCoin;
@@ -57,15 +45,3 @@ export interface DepositAttempt {
 export interface DepositJournal {
   file(vaultAddress: string, coin: JournalledCoin, attemptedAt: string): Promise<DepositAttempt>;
 }
-
-/** The deposit journal a ledger has when it is given none: it refuses a private deposit by name, before proving. */
-export const noDepositJournal = (): DepositJournal => ({
-  file: () =>
-    Promise.reject(
-      new Error(
-        'a private deposit writes down the coin it is about to create before the money moves, and this ledger was ' +
-          'given nowhere to write it. Nothing is proved or deposited. Construct the ledger with a deposit journal, ' +
-          'the sealed one the deposit door keeps beside the pool, and deposit again.'
-      )
-    )
-});

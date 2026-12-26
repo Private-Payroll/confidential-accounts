@@ -1,4 +1,5 @@
 /** A list read of vault records over one store per record, for the stores a test keeps in memory. */
+import type { ManifestEntry } from '../midnight/record-manifest.js';
 import type { VaultRecordsUnder, WireRecord } from '../midnight/sealed-record-wire.js';
 import type { SealedPoolStore } from '../midnight/vault-pool.js';
 
@@ -14,9 +15,20 @@ export const readEachOf =
       })
     );
 
-/** The same stores under every company, as a test that keeps one company's records in memory hands them in. */
-export const keptInMemory = (
-  of: (record: WireRecord) => SealedPoolStore
-): { readonly under: () => VaultRecordsUnder } => ({
-  under: () => ({ of, readEach: readEachOf(of) })
+/**
+ * The same stores under every company, as a test that keeps one company's records in memory hands them in. What is filed
+ * with its entries hands them to `entered`, under the scope it was filed in, once its store has it.
+ */
+export const keptInMemory = <S>(
+  of: (record: WireRecord) => SealedPoolStore,
+  entered?: (scope: S, entries: readonly ManifestEntry[]) => Promise<unknown>
+): { readonly under: (scope: S) => VaultRecordsUnder } => ({
+  under: (scope) => ({
+    of,
+    file: async (record, vault, rec, entries) => {
+      await of(record).put(vault, rec);
+      await entered?.(scope, entries);
+    },
+    readEach: readEachOf(of)
+  })
 });

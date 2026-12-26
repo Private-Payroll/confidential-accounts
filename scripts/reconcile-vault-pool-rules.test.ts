@@ -200,7 +200,7 @@ describe("a rebuild never takes away a signer's access, and never lands on a poo
     expect(
       () => assertNoSignerWouldLoseAccess(['a', 'b', 'c'], ['a', 'b']),
       "RED WHEN: a repair silently ends a signer's access to the record of the company's money and reports success -- one matching signer is enough to open the pool and enough to write it back narrower"
-    ).toThrow(/no longer lists \(c\)/);
+    ).toThrow(/would leave out \(c\)/);
     const why = (() => {
       try {
         assertNoSignerWouldLoseAccess(['a', 'c'], ['a'], "this vault's payment journal");
@@ -214,10 +214,10 @@ describe("a rebuild never takes away a signer's access, and never lands on a poo
       'RED WHEN: the refusal sends the reader to a door that does not exist - nothing on this machine removes a signer deliberately, for a pool or a journal'
     ).not.toMatch(/door that exists/);
     expect(why, 'RED WHEN: the refusal stops naming what resolves it').toMatch(
-      /What resolves it: add them back to the signers file and run this again/
+      /What resolves it: read the company again/
     );
-    expect(why, 'RED WHEN: the refusal pretends removing a signer is something the reader can do here').toMatch(
-      /nothing on this machine makes that decision\s+yet/
+    expect(why, 'RED WHEN: the refusal stops saying who is left out, and when').toMatch(
+      /removed is left out once the network shows their seat gone, and nobody else is/
     );
     expect(why).toMatch(/^this vault's payment journal is readable by 1 signer/);
   });

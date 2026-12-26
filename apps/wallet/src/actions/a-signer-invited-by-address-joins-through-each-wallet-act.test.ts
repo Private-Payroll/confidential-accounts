@@ -13,7 +13,6 @@ import { checkShieldedAddress } from 'midnight-identity/wallet/address-shape';
 import { pureCircuits } from 'vaults-contracts/account';
 import { fromHex, type Hex, signingPublicKeyOf, toHex, unwrapKey, wrapKey } from 'vaults-core/core/crypto.js';
 import {
-  acceptanceProofOf,
   invitationIdOf,
   invitationLink,
   openOffer,
@@ -43,6 +42,7 @@ import {
   ORIGIN,
   vaultStoreOf
 } from '../../../../src/server/a-company-of-two-seats.test-support.js';
+import { takenFromTheOwnWallet } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -60,8 +60,7 @@ import {
   LABEL,
   type Seat,
   sendAs,
-  theChain,
-  theInviteeTakesTheSeatHere
+  theChain
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import { ownCopyOpenerFor } from '../keyring/own-copy-opener.js';
 import { approveProposalAction } from './approve-proposal.js';
@@ -83,6 +82,7 @@ import { portOf } from 'vaults-core/testing/port-of.js';
 
 import { admitSignerAction } from './admit-signer.js';
 import { giveVaultKeysAction } from './give-vault-keys.js';
+import { ownWalletOver } from './own-wallet-double.test-support.js';
 import { seatInvitedAction } from './seat-invited.js';
 import { madeByTheWords, pinnedIn } from './seats-the-words-make.test-support.js';
 import { stepOverItsCall } from './step-views.test-support.js';
@@ -199,7 +199,8 @@ const chain: CompanyChain = {
   holders: async () => ({ ...(await acmeReads.holders()), adoptedVaults: [...VAULTS] }),
   callState: async () => ({ blockHash: 'b', accountState: acmeChain.head(), parameters: 'PP' }),
   roles: async (_a, _l, keys) => keys.map((key) => ({ key, value: null })),
-  indexer: { indexerUri: 'https://indexer.example', indexerWsUri: 'wss://indexer.example' }
+  indexer: { indexerUri: 'https://indexer.example', indexerWsUri: 'wss://indexer.example' },
+  ownWallet: () => ownWalletOver({ takes: takenFromTheOwnWallet }, [], { account: ADDRESS })
 };
 
 /* What the invitee's proof hands the chain, checked as the account checks it: the coin key of the address, the proposal its terms make, and the seat its material makes. */
@@ -229,6 +230,7 @@ const seatProofOf = async (input: InvitedSeatOnTheWire): Promise<string> => {
   published.set(leaf, invitee);
   return Buffer.from(
     JSON.stringify({
+      circuit: 'seatInvited',
       proposal: input.proposal,
       address,
       leaf,
@@ -280,51 +282,9 @@ const builderOf = (s: Seat | null): VaultBuilderClient =>
 /* ---- the page: it carries each ask to the service, and hands a proven transaction to the chain ---- */
 
 let vaultBase = '';
-const seatsSent: { path: string; acceptance: string }[] = [];
 const callAs =
   (person: string) =>
   async (method: 'GET' | 'PUT' | 'POST', path: string, body?: string): Promise<{ status: number; body: unknown }> => {
-    if (method === 'POST' && /^\/api\/invites\/[^/]+\/seat$/u.test(path)) {
-      const ask: unknown = JSON.parse(body!);
-      const acceptance = bodyString(ask, 'acceptance');
-      seatsSent.push({ path, acceptance });
-      const proof: unknown = JSON.parse(Buffer.from(bodyString(ask, 'tx'), 'base64').toString('utf8'));
-      const threshold = bodyString(proof, 'threshold');
-      try {
-        theInviteeTakesTheSeatHere(
-          bodyString(proof, 'proposal'),
-          { coinPublicKey: bodyString(proof, 'coinPublicKey'), addressSalt: bodyString(proof, 'addressSalt') },
-          bodyString(proof, 'leaf')
-        );
-      } catch (e) {
-        return { status: 409, body: { error: e instanceof Error ? e.message : String(e) } };
-      }
-      /* The account writes the threshold the invitation sets once the seat is taken, and the seat bar is never below it. */
-      if (threshold !== '0') {
-        const h = chains.get(CO)!;
-        chains.set(CO, { ...h, approvals: Number(threshold), seatBar: Math.max(h.seatBar, Number(threshold)) });
-      }
-      return { status: 200, body: { sent: true } };
-    }
-    if (method === 'POST' && path === `/api/accounts/${CO}/proven`) {
-      const move: unknown = JSON.parse(bodyString(JSON.parse(body!), 'tx'));
-      const held = bodyField(move, 'held');
-      const approvals = bodyField(held, 'approvals');
-      const signerRoot = bodyString(held, 'signerRoot');
-      if (typeof approvals !== 'number') throw new Error('the anchor call names no approvals');
-      try {
-        acmeChain.move(
-          bodyString(move, 'previous'),
-          bodyString(move, 'batch'),
-          { approvals, signerRoot },
-          bodyString(move, 'tag')
-        );
-      } catch (e) {
-        return { status: 409, body: { error: e instanceof Error ? e.message : String(e) } };
-      }
-      events.push('anchored');
-      return { status: 200, body: {} };
-    }
     /* The vault records, one by one or many in one read, are the vault service's. */
     if (
       /^\/api\/accounts\/[^/]+\/vaults\/[^/]+\/records\//u.test(path) ||
@@ -374,9 +334,6 @@ const ctxOf = (
     },
     at: { step, steps },
     signal: new AbortController().signal,
-    relay: async () => {
-      throw new Error('nothing in joining a signer is relayed by the page');
-    },
     call: callAs(w.person),
     tell: (o: Readonly<Record<string, string | number>>) => {
       Object.assign(told, o);
@@ -390,13 +347,12 @@ const ctxOf = (
       if (lines[0]?.key !== 'act.seat-invited.confirm.fingerprint')
         throw new Error('nothing else in joining a signer waits on a Confirm in the window');
     },
+    /* The person says yes when their own DUST is offered for a fee. */
+    confirmFee: async () => true,
     releaseReadKeys: () => {
       throw new Error('nothing in joining a signer hands a page read keys');
     },
     sentByTheWallet: () => {
-      /* The run counts these for the window's end; these acts end in the test. */
-    },
-    seenOnTheChain: () => {
       /* The run counts these for the window's end; these acts end in the test. */
     },
     keyring: {
@@ -546,10 +502,7 @@ beforeAll(async () => {
         {
           accountId: CO,
           vault,
-          deployedAt: `2026-10-01T00:00:0${at}.000Z`,
-          deployRef: `ref${at}`,
-          intended: { committee: [], threshold: 1 },
-          bornHeld: true
+          recordedAt: `2026-10-01T00:00:0${at}.000Z`
         },
         0
       )
@@ -684,8 +637,6 @@ describe(
         invite: { addressSalt: offer.invited.terms.invite!.salt }
       });
       expect(storedSignerLeaf(seatsProved.at(-1)!.material, MidnightCommitments).toLowerCase()).toBe(leaf);
-      /* RED WHEN: the seat is sent with an acceptance the link's token does not make. */
-      expect(seatsSent.at(-1)).toEqual({ path: `/api/invites/${ID}/seat`, acceptance: acceptanceProofOf(TOKEN) });
       /* RED WHEN: the chain does not hold the seat at the leaf the wallet's own seat makes, under the proposal. */
       expect(await acmeReads.invitedSeats([offer.invited.terms.proposal!])).toEqual({
         [offer.invited.terms.proposal!.toLowerCase()]: leaf

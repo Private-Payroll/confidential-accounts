@@ -24,7 +24,7 @@ vi.hoisted(() => {
 });
 const kr = vi.hoisted(() => ({
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   seat: null as unknown,
   filed: null as unknown,
   reads: 0
@@ -168,7 +168,7 @@ beforeEach(() => {
   kr.reads = 0;
   kr.seat = HERE;
   kr.filed = { versions: [], needed: 2, highest: 0 };
-  kr.ended = { of: 'done', steps: 4, relayed: 0, outcome: { state: 'waiting-for-signers', filed: 1, needed: 2 } };
+  kr.ended = { of: 'done', steps: 4, outcome: { state: 'waiting-for-signers', filed: 1, needed: 2 } };
 });
 afterEach(() => {
   cleanup();
@@ -271,7 +271,6 @@ describe('filing the choice', () => {
       of: 'stopped',
       step: 3,
       steps: 4,
-      relayed: 0,
       unconfirmed: 0,
       why: 'check-failed',
       refused: 'act.choose-company-service.why.role-may-not-file'

@@ -71,11 +71,11 @@ describe("A PROPOSAL IS FILED AND STEPPED THROUGH THE COMPANY'S VIEW", () => {
     const c = aCompany();
     expect((await c.service.sealedProposals!('acc_1')).map((p) => p.id)).toEqual(['prp_1']);
     await c.service.file!('acc_1', aProposalFilingBody());
-    await c.service.approve('prp_2', { tx: 'AA', filer: 'ff' });
+    await c.service.closed!('prp_2', { filer: 'ff' });
     /* RED WHEN: a filing or a step of a proposal goes around the view, unchecked, or to another route than the proposal's own. */
     expect(c.asked.filter((a) => a.startsWith('POST /api/accounts/acc_1/proposals'))).toEqual([
       'POST /api/accounts/acc_1/proposals',
-      'POST /api/accounts/acc_1/proposals/prp_2/approve'
+      'POST /api/accounts/acc_1/proposals/prp_2/closed'
     ]);
     expect(c.asked.filter((a) => a.endsWith('/directory')).length).toBeGreaterThanOrEqual(3);
     /* RED WHEN: the view keeps the proposals it read before its own filing, so the step reads a list without the proposal it filed. */

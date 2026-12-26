@@ -1,57 +1,41 @@
-/**
- * **THE COMPANY'S CHOICE OF SERVICE, FILED FROM THE PERSON'S OWN WALLET, BEHIND ONE PASSKEY.** The page names one of
- * three: our service, the company's own service at the secure site address it names, or none. The address is refused
- * before anything is read or filed, exactly as every reader refuses it (`serviceAddressRefusal`): https only, a site's
- * name and nothing more, never a number, this device, a sign-in or a path.
- *
- * The wallet reads the versions already filed as every act reads them (`companyServiceFiledHere`), and refuses to
- * file over a record it cannot read whole, except where filing the next version is what resolves it: the newest
- * version served was never entered, a version this seat cannot open stands below the bar, or the choice agreed is no
- * longer agreed by the signers seated now. It then files the next version, sealed to every signer it believes seated
- * now and once to the company's key it seals under now, signed by this seat, and enters it in the company's records;
- * the upkeep's last step anchors it. Nothing is filed while the company's keys seal nothing new (a removed signer's
- * key not yet changed). A version is only this seat asking: the choice is in force once as many different seated
- * signers as a change of policy needs have each filed it, unchanged, one version after another (`serviceInForce`).
- * Filing a different choice starts the count again from this seat and leaves the choice in force where it was until
- * the new one reaches the bar. Filing the same choice again counts this seat once. A signer seated after the choice was
- * filed reads it with the company's key, and nobody files it again for it.
- *
- * The page is told whether the choice this seat filed is in force, how many seats have filed it in a row, and how
- * many it needs. Nothing here moves money.
- */
+/** Files the company's choice of service from the person's wallet: ours, their own at an https address, or none. A
+ * version is one seat asking; it is in force once as many seated signers as a policy change needs filed it. */
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { canonical, signingPublicKeyOf, type Hex } from 'vaults-core/core/crypto.js';
+import { canonical, type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
   COMPANY_SERVICE_RECORD,
+  type CompanyService,
   companyServiceOf,
   openCompanyService,
   sealCompanyService,
   serviceAddressRefusal,
-  serviceAsked,
-  type CompanyService,
   type ServiceAsked,
+  serviceAsked,
   type ServiceOpener
 } from 'vaults-core/midnight/company-service-record.js';
 import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
-import { verifiedCompanyFiler, type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
-import { mayFileHere } from 'vaults-web-shared/may-file-here.js';
-import { readersIn, type DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
+import { type SealedCompanyRecord, verifiedCompanyFiler } from 'vaults-core/midnight/sealed-record-wire.js';
 import { CompanyKeyBeingChanged } from 'vaults-web-shared/company-key-here.js';
+import { mayFileHere } from 'vaults-web-shared/may-file-here.js';
+import { type DirectoryHere, readersIn } from 'vaults-web-shared/vault-page-doors.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
-import { companyReachFor, enteredFor, keptReach, type CompanyChain, type CompanyReach } from './company-reach.js';
-import { companyServiceFiledHere, type ServiceFiled, type ServiceUnread } from './company-service-read.js';
+
+import { enteredFor } from './company-doors-of-the-step.js';
+import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
+import { companyRecordFiledHere } from './company-record-filed.js';
+import { companyServiceFiledHere, type ServiceFiled } from './company-service-read.js';
 import {
-  codeOfError,
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
+  codeOfError,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
 import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
-import { companyRecordFiledHere } from './company-record-filed.js';
 
 /** What the wallet reads the company with: its own chain and builder, and its pause. */
 export interface ChooseCompanyServiceReach {
@@ -69,7 +53,6 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   key: `act.choose-company-service.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
-const said = (e: unknown): string => String((e as Error)?.message ?? e);
 
 /** The choice the page named, or why it names none a company can make; the address is judged as every reader judges it. */
 export const choiceOf = (intent: ActIntent): CompanyService | Words => {
@@ -104,14 +87,8 @@ const asks = (rec: SealedCompanyRecord, opener: ServiceOpener, choice: CompanySe
   }
 };
 
-/**
- * Files `choice` as the next version after every version served, sealed to every signer this device believes seated
- * now and to the company's key it seals under now, signed by this seat, and entered in the company's records. Refused
- * before anything is filed unless this seat is believed seated and its role files the company's policy records, since a
- * version no reader believes would leave the choice unread for every seat, and while the company's keys seal nothing new. When the newest version served is this seat's own asking the same choice and no entry
- * names it (its filing was not entered), it is entered again instead, so the version every seat stops at is the one
- * that resolves it. Returns what the newest versions ask once this one is counted.
- */
+/** Files `choice` as the next version, sealed to every signer believed seated and to the company's key. Refused first
+ * when this seat may not file it; its own version never entered is entered again. */
 async function filedHere(r: CompanyReach, choice: CompanyService, filed: ServiceFiled): Promise<ServiceAsked> {
   const read = r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   let once: Promise<DirectoryHere> | null = null;
@@ -129,7 +106,7 @@ async function filedHere(r: CompanyReach, choice: CompanyService, filed: Service
       await enteredFor(r).enter([companyRecordEntry(own)]);
     } catch (e) {
       if (e instanceof ActionStopped) throw e;
-      throw new StepRefused(why('not-entered', { says: said(e) }), codeOfError(e));
+      throw new StepRefused(why('not-entered', { says: messageOf(e) }), codeOfError(e));
     }
     return serviceAsked([...filed.versions, { version: own.version, filer, choice }], filed.needed)!;
   }
@@ -138,10 +115,7 @@ async function filedHere(r: CompanyReach, choice: CompanyService, filed: Service
     sealing = r.companyKeys.sealing();
   } catch (e) {
     if (e instanceof CompanyKeyBeingChanged)
-      throw new StepRefused(
-        why('key-being-changed', { says: said(e).replace(/\.\s*Nothing was sealed\..*$/su, '') }),
-        codeOfError(e)
-      );
+      throw new StepRefused(why('key-being-changed', { says: e.because.replace(/\.$/u, '') }), codeOfError(e));
     throw e;
   }
   const rec = sealCompanyService({ company: r.accountId, version: filed.highest + 1, sealing, choice, signers });
@@ -149,10 +123,8 @@ async function filedHere(r: CompanyReach, choice: CompanyService, filed: Service
   return serviceAsked([...filed.versions, { version: rec.version, filer, choice }], filed.needed)!;
 }
 
-/**
- * **CHOOSING THE COMPANY'S SERVICE, IN THE WALLET**: one window and one passkey. The wallet reads the company and this
- * seat, does what the company owes first (the upkeep), files this seat's choice and ends with the upkeep's anchor.
- */
+/** CHOOSING THE COMPANY'S SERVICE, IN THE WALLET: one window and one passkey. The wallet reads the company and this
+ * seat, does what the company owes first (the upkeep), files this seat's choice and ends with the upkeep's anchor. */
 export function chooseCompanyServiceAction(reach: ChooseCompanyServiceReach): ActionDefinition {
   return Object.freeze({
     headline: 'act.choose-company-service.headline',
@@ -192,8 +164,8 @@ export function chooseCompanyServiceAction(reach: ChooseCompanyServiceReach): Ac
           if ('key' in choice) throw new StepRefused(choice);
           const r = await read.at(ctx);
           const got = await companyServiceFiledHere(r);
-          const filed = 'unread' in got ? got.fileOver : got;
-          if (filed === undefined) throw new StepRefused(why('unread', { says: (got as ServiceUnread).unread }));
+          if ('unread' in got && got.fileOver === undefined) throw new StepRefused(why('unread', { says: got.unread }));
+          const filed = 'unread' in got ? got.fileOver! : got;
           const asked = await filedHere(r, choice, filed);
           ctx.tell({
             state: asked.by >= asked.needed ? CHOOSE_SERVICE_STATE.inForce : CHOOSE_SERVICE_STATE.waiting,

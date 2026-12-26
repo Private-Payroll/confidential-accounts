@@ -6,6 +6,7 @@ import express from 'express';
 import type { SealedAccount } from 'vaults-core/core/types.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { carriedEntryRefusal } from 'vaults-core/midnight/carried-entry.js';
+import type { ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
 import {
   assertCompanyRecordId,
   assertCompanyRecordKind,
@@ -20,9 +21,11 @@ import {
 import { FILING_REFUSAL } from 'vaults-core/midnight/seat-directory.js';
 import { z } from 'zod';
 
+import { NotEntered } from '../db/company-store/manifest.js';
 import type { CompanyOps, PostgresStore } from '../db/postgres-store.js';
 import type { CompanyRecordsFiledUnder, PostgresCompanyRecords } from '../db/vault-records.js';
 import { personSignedInOf } from './authed.js';
+import { NO_ENTRY_WITH_IT, notEnteredSaid } from './entered-with-its-filing.js';
 import { listAsked, READ_AT_ONCE, READ_BODY_LIMIT } from './read-at-once.js';
 import { readerAskedBeyondItsKinds } from './readers-route.js';
 import { companyScopeOf, scopeHere } from './request-scope.js';
@@ -45,7 +48,7 @@ export interface FilingAnswer {
 
 /** What filing a company record needs of the service. */
 export interface FilingDeps {
-  readonly records: Pick<CompanyRecordsFiledUnder, 'get' | 'put'>;
+  readonly records: Pick<CompanyRecordsFiledUnder, 'get' | 'file'>;
   /** What is written beside the record, in the transaction that files it. */
   readonly also?: (ops: CompanyOps) => Promise<void>;
   readonly accountOf: (accountId: string) => SealedAccount | null | Promise<SealedAccount | null>;
@@ -53,25 +56,29 @@ export interface FilingDeps {
   readonly directoryNow: () => Promise<DirectoryNow>;
 }
 
-/** The version a checked record is filed at: the next one, or refused with why. */
+/** The version a checked record is filed at, with its entry: the next one, or the newest sent again; or refused with why. */
 const fileTheNextVersion = async (
   deps: FilingDeps,
   n: { company: string; kind: CompanyRecordKind; id: string },
   rec: SealedCompanyRecord,
+  entry: ManifestEntry,
   digest: string
 ): Promise<FilingAnswer> => {
   const unreadable = (e: unknown): FilingAnswer => ({
     status: 502,
     body: { error: `the record could not be read: ${messageOf(e)}` }
   });
-  let next: number;
+  let newest: SealedCompanyRecord | null;
   try {
-    next = ((await deps.records.get(n.kind, n.id))?.version ?? 0) + 1;
+    newest = await deps.records.get(n.kind, n.id);
   } catch (e) {
     return unreadable(e);
   }
+  const next = (newest?.version ?? 0) + 1;
+  /* The answer to the first sending was lost: what is filed is this, and the store takes it as the one filing. */
+  const sentAgain = newest?.version === rec.version && toCompanyWire(newest).digest === digest;
   const taken = `version ${rec.version} of this record is already filed. Read it again and build the change on what it holds now.`;
-  if (rec.version < next)
+  if (rec.version < next && !sentAgain)
     return {
       status: 409,
       body: { refused: 'version-already-filed', kind: n.kind, id: n.id, version: rec.version, error: taken }
@@ -89,8 +96,9 @@ const fileTheNextVersion = async (
     };
   }
   try {
-    await deps.records.put(rec, deps.also);
+    await deps.records.file(rec, [entry], deps.also);
   } catch (e) {
+    if (e instanceof NotEntered) return { status: 409, body: { ...notEnteredSaid(e.refusal, 'Nothing was filed.') } };
     if (e instanceof Error && e.name === 'VaultPoolVersionAlreadyFiled') {
       return {
         status: 409,
@@ -137,7 +145,13 @@ export const fileCompanyRecord = async (
     };
   }
   /* Kept with the record and served with it, so any seat's device can enter a version whose entry never reached the records. */
-  const carried = rec.entry === undefined ? null : carriedEntryRefusal(rec);
+  const { entry } = rec;
+  if (entry === undefined)
+    return {
+      status: 422,
+      body: { refused: 'no-entry', error: `this record was not filed, because ${NO_ENTRY_WITH_IT}. Nothing was filed.` }
+    };
+  const carried = carriedEntryRefusal(rec);
   if (carried !== null) {
     return {
       status: 422,
@@ -165,7 +179,7 @@ export const fileCompanyRecord = async (
       body: { refused: seat, error: `this record was not filed, because ${FILING_REFUSAL[seat]}.${remedy}` }
     };
   }
-  return fileTheNextVersion(deps, n, rec, digest);
+  return fileTheNextVersion(deps, n, rec, entry, digest);
 };
 
 /** A version as the wire carries it, or `null` for a record never filed: how every read here answers one. */

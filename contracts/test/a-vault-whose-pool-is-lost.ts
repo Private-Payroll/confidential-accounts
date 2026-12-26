@@ -16,7 +16,7 @@ import {
 } from 'vaults-core/midnight/note-index.js';
 import type { buildPayoutTree, PayoutLeafInput } from 'vaults-core/midnight/payout-tree.js';
 import { changeCoinOf, type VaultCoin } from 'vaults-core/midnight/vault-coins.js';
-import { type Note, notesToSpend, paymentsFit, smallestNoteCovering } from 'vaults-core/midnight/vault-notes.js';
+import { type Note, notesToSpend, paymentsFitAnswer, smallestNoteCovering } from 'vaults-core/midnight/vault-notes.js';
 import { reconcileVaultPool } from 'vaults-core/midnight/vault-pool-reconciled.js';
 import { commitmentForNote, replayVault, type VaultEvent } from 'vaults-core/midnight/vault-recovery.js';
 import { noFurtherNote } from 'vaults-core/midnight/vault-step-notes.js';
@@ -370,7 +370,8 @@ export const rebuildWith = (
 
 /** What `payPrivately` does with a pool before its call: choose, then read the index from the chain. */
 export const theProductChooses = async (notes: readonly Note[], amount: bigint) => {
-  paymentsFit({ notes: [...notes] }, [{ token: toHex(TOKEN_BYTES), amount }]);
+  const fits = paymentsFitAnswer({ notes: [...notes] }, [{ token: toHex(TOKEN_BYTES), amount }]);
+  if (fits.of === 'does-not-fit') throw new Error(fits.why);
   const [chosen] = notesToSpend([...notes], toHex(TOKEN_BYTES), amount);
   if (chosen === undefined) throw new Error(`the product chose no note to pay ${amount} from`);
   const index = await indexForSpend(vaultAddr as Hex, chosen, theChain().events);

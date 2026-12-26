@@ -1,17 +1,25 @@
 /** A payment out of a vault while it is on its way: what this device keeps of it, its doors, its failures and when it can
  * still land. */
 import type { Hex } from 'vaults-core/core/crypto.js';
+import { mayLandUntil } from 'vaults-core/midnight/intent-lifetime.js';
 import type { Note } from 'vaults-core/midnight/vault-notes.js';
 
-import type { KeptOnThisDevice } from './in-flight-on-this-device.js';
+import type { HandOver } from './hand-over.js';
+import type { Kept, KeptOnThisDevice } from './in-flight-on-this-device.js';
+import { DEPOSIT_TIME_TO_LIVE_MS } from './private-deposit-in-flight.js';
 import type { NoteOnTheWire } from './vault-builder.js';
 import { type ChainHereDoors, type PoolDoors } from './vault-doors.js';
 import type { RebuildDoors } from './vault-notes-here.js';
-import { DEPOSIT_CLOCKS_MAY_DIFFER_MS, DEPOSIT_TIME_TO_LIVE_MS } from './vault-private-deposit.js';
 import { timeShown } from './vault-step-reads.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
 
 /* ------------------------------------------------------------ a payment out */
+
+/** One person's payment in one approved proposal, each as the chain names it. */
+export interface PaidByAPayment {
+  readonly proposal: string;
+  readonly leaf: string;
+}
 
 /** A private payment handed over to be sent and not yet in the vault's record, sealed on this device until it is. It keeps
  * what nothing else gives back: the change coin, or its transaction's identifiers, the only names a landed payment has. */
@@ -27,46 +35,62 @@ export interface PaymentInFlight {
   readonly merge?: true;
   /** When this was written, in milliseconds: after the payment was built and before it was sent. */
   readonly recordedAt: number;
-  readonly txRef: string;
-  readonly transactionHash: string | null;
-  /** Every identifier the chain knows the sent transaction by, read before the send, on a payment that keeps no change.
-   * Without them such a payment cannot name its transaction, so it is never recorded as landed. */
+  /** Whose payment it is: the approved proposal and the person's leaf in it. Absent on a merge, whose notes say it. */
+  readonly pays?: PaidByAPayment;
+  /** Every identifier the chain knows the transaction by, read before the send. This and what follows are absent only on a
+   * record from before they were kept. */
   readonly identifiers?: readonly string[];
-  /** The same transaction's earliest time to live, in milliseconds since the epoch: after it, it can no longer land. */
+  /** When the same transaction can no longer land, epoch ms, read from its bytes before any fee. */
   readonly timeToLive?: number;
-  /** The same transaction (base64), from which the worker reads its identifiers and its call to the vault again. */
+  /** The same transaction, finished (base64): the very bytes every press sends. */
   readonly transaction?: string;
+  /** When a fee a payer may have added to it can no longer land, epoch ms; absent while none can have been added. */
+  readonly feeUntil?: number;
+  /** When a payer that said no said it can pay again, epoch ms; absent when it named no time, or none was asked. */
+  readonly payerFreeAt?: number;
 }
 
 /** One payment in flight per vault on this device, changed or forgotten only under the claim it was kept with. */
 export type PaymentsInFlight = KeptOnThisDevice<PaymentInFlight>;
 
-export interface PayoutDoors extends PoolDoors {
+export interface PaymentSettlingDoors extends PoolDoors {
   readonly builder: VaultBuilderClient;
   readonly indexer: ChainHereDoors['indexer'];
-  readonly now?: () => Date;
   /** Where this device keeps a payment it has sent until the vault's record shows it. */
   readonly inFlight: PaymentsInFlight;
   /** This device's own seat as its believed directory holds it: a rebuild on the way to a payment files only what its role may file. */
   readonly seatHere: RebuildDoors['seatHere'];
 }
 
-/** An earlier payment out of this vault from this browser is not in its record yet and can still be, so no other note is
- * chosen. `unread`: held because the chain could not be read, so held until it can, whatever the time. */
+/** What a step out of a vault is sent with, beside what settles it. */
+export interface PayoutDoors extends PaymentSettlingDoors {
+  readonly now?: () => Date;
+  /** Where each finished call goes: from the person's own wallet, or through the service the company hosts itself. */
+  readonly handOver: HandOver;
+}
+
+/** A step kept on its way whose notes the chain still shows unspent, and the time of the block that shows it. */
+export interface StepOnItsWay {
+  readonly step: Kept<PaymentInFlight>;
+  readonly blockTime: number;
+}
+
+/** An earlier step out of this vault may still land, so no other note is chosen. `unread`: held until the chain can be read,
+ * whatever the time. `mayGoAgain`: the kept step, whose notes the chain shows unspent, so its very bytes may go again. */
 export class PaymentStillInFlight extends Error {
   readonly unread: boolean;
+  readonly mayGoAgain?: StepOnItsWay;
   constructor(
     readonly vault: Hex,
-    readonly txRef: string,
     readonly until: number,
     why?: string,
-    held: { readonly unread?: boolean } = {}
+    held: { readonly unread?: boolean; readonly mayGoAgain?: StepOnItsWay; readonly named?: string } = {}
   ) {
     const at = timeShown(until);
     super(
-      `an earlier payment out of this vault from this browser${txRef === '' ? '' : ` (${txRef})`} is not in the ` +
+      `${held.named ?? 'an earlier payment out of this vault from this browser'} is not in the ` +
         `vault's record yet${why === undefined ? '' : ` (${why})`}, so no other payment is made from here until it is. ` +
-        `Nothing new was prepared or sent. Try again in a minute: once the chain shows it, it is recorded first. ` +
+        'Nothing new was prepared or sent. Try again in a minute: once the chain shows it, it is recorded first. ' +
         (held.unread === true
           ? 'The chain could not be read just now. This payment stays held, and no other payment leaves this vault from ' +
             'here, until it can be.'
@@ -75,6 +99,7 @@ export class PaymentStillInFlight extends Error {
     );
     this.name = 'PaymentStillInFlight';
     this.unread = held.unread === true;
+    if (held.mayGoAgain !== undefined) this.mayGoAgain = held.mayGoAgain;
   }
 }
 
@@ -82,9 +107,9 @@ export class PaymentStillInFlight extends Error {
 export class PaymentStartedElsewhere extends Error {
   constructor(readonly vault: Hex) {
     super(
-      'another payment out of this vault started in another tab or window of this browser a moment ago, so this one ' +
-        'was not sent. No money moved. When the other one has finished, open the run again, and pay this person only if ' +
-        'it still shows them unpaid.'
+      'another payment out of this vault started in another tab or window of this browser a moment ago, so this ' +
+        'press sent nothing. When the other one has finished, open the run again, and pay this person only if it still ' +
+        'shows them unpaid.'
     );
     this.name = 'PaymentStartedElsewhere';
   }
@@ -95,14 +120,14 @@ export class PaymentStartedElsewhere extends Error {
 export class PaymentNotYetSeen extends Error {
   constructor(
     readonly vault: Hex,
-    readonly txRef: string,
     why?: string
   ) {
     super(
-      `the payment may have been sent${txRef === '' ? '' : ` (${txRef})`} and this device has not seen it land` +
-        `${why === undefined ? '' : ` (${why})`}, so it may still land. Do not pay this person again: open the run ` +
-        'later, and it shows them paid once the chain does. This browser keeps a locked record of the payment, and the ' +
-        'next payment out of this vault from here, or "Check my last deposit" on the vault, adds it to the vault\'s ' +
+      'the payment may have been sent and this device has not seen it land' +
+        `${why === undefined ? '' : ` (${why})`}, so it may still land. Open the run later, and it shows this person ` +
+        'paid once the chain does. Paying them again from this browser sends this same payment, never a second one; do ' +
+        'not pay them from anywhere else. This browser keeps a locked record of the payment, and the ' +
+        "next payment out of this vault from here adds it to the vault's " +
         'record once the chain shows it. Until then, no other payment leaves this vault from this browser.'
     );
     this.name = 'PaymentNotYetSeen';
@@ -120,7 +145,7 @@ export class PaymentLandedUnrecorded extends Error {
     super(
       `the payment landed${transactionHash === '' ? '' : ` (${transactionHash})`} and the vault's record could not ` +
         `be written (${why}). The person is paid: do not pay them again. This browser keeps a locked record of the ` +
-        'payment, and the next payment out of this vault from here, or "Check my last deposit" on the vault, writes ' +
+        'payment, and the next payment out of this vault from here writes ' +
         'the record.'
     );
     this.name = 'PaymentLandedUnrecorded';
@@ -183,11 +208,12 @@ export type PaymentSettled =
 /** The one circuit of the vault a payment out of it calls. */
 export const A_PAYOUT: readonly string[] = ['payout'];
 
-/** Until when a payment on its way can still land: never before the deposit time to live after it was kept, nor before its
- * own transaction's time to live, when kept, plus the margin for clocks that differ. */
-export const paymentLandsBy = (p: PaymentInFlight): number => {
-  const kept = p.recordedAt + DEPOSIT_TIME_TO_LIVE_MS;
-  return typeof p.timeToLive === 'number' && Number.isFinite(p.timeToLive)
-    ? Math.max(kept, p.timeToLive + DEPOSIT_CLOCKS_MAY_DIFFER_MS)
-    : kept;
-};
+/** The one circuit of the vault a merge of its notes calls. */
+export const A_MERGE_CALL = 'mergeNotes';
+
+/** When a payment on its way can no longer land, as a person is told it: its own transaction's end with the margin, or for a
+ * record that kept none, the longest any payment lives from when it was kept. */
+export const paymentLandsBy = (p: Pick<PaymentInFlight, 'recordedAt' | 'timeToLive'>): number =>
+  typeof p.timeToLive === 'number' && Number.isFinite(p.timeToLive)
+    ? mayLandUntil(p.timeToLive)
+    : p.recordedAt + DEPOSIT_TIME_TO_LIVE_MS;

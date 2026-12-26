@@ -12,12 +12,12 @@ vi.mock('./act-intents.js', () => ({
     /* The same action as one that asks the page to send what it finishes. */
     'move-between-vaults-sent': {
       fields: { company: 'company', account: 'account', vault: 'vault', seat: 'seat', amount: 'amount' },
-      calls: [{ method: 'POST', path: '/api/accounts/:record/vaults/:vault/move', sends: true }]
+      calls: [{ method: 'POST', path: '/api/accounts/:record/vaults/:vault/move' }]
     }
   })
 }));
 
-import { RequestError, parseAsk } from './request.js';
+import { parseAsk, RequestError } from './request.js';
 
 const NOW = 1_755_000_000_000;
 const ORIGIN = 'https://payroll-a.example';
@@ -99,7 +99,7 @@ describe('an action ask names the action and the ids and amounts it acts on, and
 
   it("a page cannot slip another kind's fields into an action", () => {
     /* RED WHEN: an action ask may carry a transaction for the wallet to pay for. */
-    expect(refusal(act({ transaction: 'AAAA' }))).toBe('balance-fields-on-another-kind');
+    expect(refusal(act({ transaction: 'AAAA' }))).toBe('a-transaction-or-vault-on-an-ask');
     /* RED WHEN: an action ask may carry a deploy or keys to insert, built by the page. */
     expect(refusal(act({ deploy: 'AAAA' }))).toBe('creation-fields-on-another-kind');
     /* RED WHEN: an action ask may carry a seat or an invitation the way a records-key ask does. */
@@ -111,19 +111,7 @@ describe('an action ask names the action and the ids and amounts it acts on, and
   });
 
   it('an action belongs to an action ask: another kind carrying one is refused', () => {
-    const balance = {
-      ...act(),
-      kind: 'balance',
-      intent: undefined,
-      company: LABEL,
-      account: ACCOUNT,
-      vault: VAULT,
-      transaction: 'AAAA'
-    };
-    delete (balance as Record<string, unknown>)['intent'];
-    expect(refusal(balance)).toBe('accepted');
-    /* RED WHEN: an intent is ignored on another kind, so a page can name an action behind a payment's screen. */
-    expect(refusal({ ...balance, intent: intent() })).toBe('act-fields-on-another-kind');
+    /* RED WHEN: an intent is ignored on another kind, so a page can name an action behind another ask's screen. */
     expect(refusal({ ...act(), kind: 'sign-in', intent: intent() })).toBe('act-fields-on-another-kind');
   });
 });

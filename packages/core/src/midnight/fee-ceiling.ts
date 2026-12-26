@@ -2,7 +2,7 @@
  * The most one transaction may spend from the fee payer's DUST, and the refusal above it: read off the balanced
  * transaction itself, before it is sent, so an amount that cannot be read is refused and never paid for.
  */
-import { NothingWasSent } from '../core/jobs.js';
+import { NothingWasSent } from '../core/nothing-was-sent.js';
 
 /** The most one transaction may spend from the fee payer's DUST, in SPECKs. */
 export interface FeeCeiling {

@@ -664,18 +664,12 @@ export interface PayrollRun {
 /** The two lists a company pays from: its employees, and its vendors (contractors among them). */
 export type RunList = 'employees' | 'vendors';
 
-/** A vault created from this company's page: that it was deployed here and its committee then, never who holds it now. */
+/** A vault a member's wallet made, as the service recorded it; whose it is and who holds it are read from the chain. */
 export interface CompanyVault {
   accountId: string;
   vault: Hex;
-  deployedAt: string;
-  deployRef: string;
-  /** The committee the vault's deploy carried, as this service's reader read it before paying for it. */
-  intended: { committee: { tag: string; value: string }[]; threshold: number };
-  /** Set only where the deploy was read as born held by exactly `intended`; a record without it takes no money. */
-  bornHeld?: true;
-  /** The vault's deploy as sent, base64; no longer written, though a record may still carry one. */
-  deploy?: string;
+  /** When the service recorded it, which is after it was made. */
+  recordedAt: string;
 }
 
 /**

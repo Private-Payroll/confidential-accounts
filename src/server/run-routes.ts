@@ -6,11 +6,14 @@ import express from 'express';
 import { isRunFiling } from 'vaults-core/core/filings-checked.js';
 import type { WiringName } from 'vaults-core/core/provenance.js';
 import { runFilingRefusal } from 'vaults-core/core/run-filing.js';
+import { runEntry } from 'vaults-core/midnight/record-manifest.js';
 import { FILING_REFUSAL } from 'vaults-core/midnight/seat-directory.js';
 import { z } from 'zod';
 
+import { NotEntered } from '../db/company-store/manifest.js';
 import { type PostgresStore, VersionMoved } from '../db/postgres-store.js';
 import { personSignedInOf } from './authed.js';
+import { entriesSentWith, notEnteredSaid } from './entered-with-its-filing.js';
 import { companyScopeOf } from './request-scope.js';
 import {
   CHAIN_UNREAD,
@@ -36,7 +39,7 @@ export const runRoutes = (deps: {
 
   /*
    * Keeps a run drawn on a device: a run of this company signed whole by the signed-in person's own seat, not held yet, and
-   * only drawn; the key epoch it names refuses nothing here.
+   * only drawn; the key epoch it names refuses nothing here. Its entry is written with it, or neither is.
    */
   router.post(
     '/api/accounts/:id/runs',
@@ -45,7 +48,7 @@ export const runRoutes = (deps: {
     express.json({ limit: '4mb' }),
     async (req, res) => {
       const b = z
-        .object({ run: z.unknown() })
+        .object({ run: z.unknown(), entries: z.unknown().optional() })
         .strict()
         .safeParse(req.body ?? {});
       const company = String(req.params.id);
@@ -92,9 +95,23 @@ export const runRoutes = (deps: {
         });
         return;
       }
+      const given = entriesSentWith(company, b.data.entries, [
+        (e) => ({ own: runEntry(company, run, e.version), filer: run.filedBy.publicKey })
+      ]);
+      if ('why' in given) {
+        res.status(422).json({ refused: 'no-entry', error: `this run is not kept: ${given.why}. Nothing was kept.` });
+        return;
+      }
       try {
-        await at.write((ops) => ops.putRun({ ...run, wiring: deps.wiring() }, 0));
+        await at.write(async (ops) => {
+          await ops.putRun({ ...run, wiring: deps.wiring() }, 0);
+          await ops.enterWithItsFiling(given.entries);
+        });
       } catch (e) {
+        if (e instanceof NotEntered) {
+          res.status(409).json(notEnteredSaid(e.refusal, 'Nothing was kept.'));
+          return;
+        }
         if (!(e instanceof VersionMoved)) throw e;
         res.status(409).json(ALREADY_KEPT);
         return;

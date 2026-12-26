@@ -309,7 +309,7 @@ export function firstSecretRunCarriedOf(
 /** The parts of the account's ledger a start reads. */
 export type AccountLedgerForAStart = Pick<
   Ledger,
-  'threshold' | 'vaults' | 'thresholds' | 'proposals' | 'approvalCounts' | 'removals'
+  'threshold' | 'vaults' | 'retiredAt' | 'thresholds' | 'proposals' | 'approvalCounts' | 'removals'
 >;
 
 /* The account's own set of adopted vaults, by the compiled ledger's field name; nothing here resolves a vault's name. */
@@ -347,6 +347,10 @@ export interface RoundMadeOf {
 /** How far one vault's start has got, as the two ledgers say. */
 export interface StartStanding {
   readonly adopted: boolean;
+  /** The account holds the vault among those it has ever retired, adopted again since or not. */
+  readonly retired: boolean;
+  /** A secret of the vault's was once written in full, every sealed copy of it: the vault has been started. */
+  readonly everStarted: boolean;
   readonly adoption: RoundStanding & RoundMadeOf;
   /** The removals and re-seats the account has counted, as the same block shows them. */
   readonly removals: number;
@@ -499,6 +503,8 @@ export function startStandingOf(
   const adopted = adoptedSetOf(a).member(v);
   const out: StartStanding = {
     adopted,
+    retired: a.retiredAt.member(v),
+    everStarted: input.vaultLedger.copiesWritten.some((b) => b !== 0),
     removals: Number(a.removals),
     adoption: {
       ...standingOf(a, adoption.proposal, a.threshold, mine, input.now),

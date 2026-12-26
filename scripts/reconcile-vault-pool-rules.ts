@@ -128,7 +128,7 @@ export const decideWhetherToWrite = (input: {
 };
 
 /** Refuses a pool write that would remove a signer's access; re-exported for the doors that import it from here. */
-export { assertNoSignerWouldLoseAccess } from 'vaults-core/midnight/vault-pool.js';
+export { assertNoSignerWouldLoseAccess } from 'vaults-core/midnight/vault-readers-kept.js';
 
 /**
  * A rebuild replaces the whole pool from one chain read, and two disagreeing beliefs about which notes exist have no

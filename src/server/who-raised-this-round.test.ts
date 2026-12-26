@@ -25,13 +25,12 @@ useOnlyTheseSettings({
 const ORIGIN = 'https://payroll.example';
 
 /* Driven over a test double, not evidence about a chain: what is tested is which seat the route hands down, before any ledger. */
-const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
+const { SimulatedLedger, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 handInWiring({
   name: 'simulated',
   commitments: SimulatedCommitments,
-  createLedger: () => new SimulatedLedger(SimulatedCommitments),
-  createProofSystem: () => new SimulatedProofSystem()
+  createLedger: () => new SimulatedLedger(SimulatedCommitments)
 });
 
 const { app } = await importTheServer();
@@ -153,10 +152,8 @@ describe("no door on the server has anywhere to put somebody else's seat", () =>
     'src/server/sign-in-routes.ts': 'walletService',
     'src/server/account-routes.ts': 'aCompanyCreatedOnTheLedger',
     'src/server/proposal-relay-steps.ts': 'actingSeat',
-    'src/server/proposal-approval-routes.ts': 'refuseSigningSecret',
     'src/server/proposal-withdrawal-routes.ts': 'noRaiseCanLand',
     'src/server/proposal-raise-routes.ts': 'runRaisedWith',
-    'src/server/proposal-chain-call-routes.ts': 'seatInvited',
     'src/server/proposal-closed-routes.ts': 'closedOnChain',
     'src/server/signer-routes.ts': 'fileRoster'
   };

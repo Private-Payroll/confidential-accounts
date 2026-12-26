@@ -181,6 +181,7 @@ export function notesOfARead(
     vault,
     onChain: true,
     state: read.state,
+    ...(read.blockTime === undefined ? {} : { blockTime: read.blockTime }),
     ...(read.notes === undefined ? {} : { notes: read.notes }),
     ...(read.nonceCommitment === undefined ? {} : { nonceCommitment: read.nonceCommitment }),
     ...(read.splitJournal === undefined ? {} : { splitJournal: read.splitJournal }),
@@ -238,6 +239,10 @@ export type VaultStandingHere =
       readonly circuits?: CircuitNotThisBuilds | null;
     };
 
+const RETIRED_FROM_THE_ACCOUNT =
+  "this vault has been retired from your company's account, as your own wallet read the chain, so nothing is put into " +
+  "or paid from it. Use another of your company's vaults.";
+
 export const CIRCUITS_UNSAID = (whose: string) =>
   `this device's read did not say whether ${whose} circuits are the ones this app was ` +
   'built with, so no money goes in or out of this vault.';
@@ -289,9 +294,18 @@ export async function vaultStandingHere(
           ? { says: RETIRED_UNSAID, refuses: RETIRED_UNSAID }
           : null;
   /* A read that cannot be relied on is judged before the wallet is asked whether the account adopted the vault. */
-  if (unread === null) await theVaultAsItsSignersHoldIt(doors, vault);
   /* A vault pays out on the approvals of the account it is pinned to; a state that names none is not a vault's. */
   const pinned = read.account !== null && read.account.toLowerCase() === String(doors.account).toLowerCase();
+  if (unread === null) {
+    try {
+      await theVaultAsItsSignersHoldIt(doors, vault);
+    } catch (e) {
+      /* Refused all the same: only what is said differs, for one of this company's own that says it was retired. */
+      if (e instanceof VaultNotTheCompanys && e.kind === 'not-adopted' && pinned && read.retired === true)
+        throw new VaultNotTheCompanys(vault, RETIRED_FROM_THE_ACCOUNT, 'retired');
+      throw e;
+    }
+  }
   return {
     onChain: true,
     view: notesOfARead(vault, read),

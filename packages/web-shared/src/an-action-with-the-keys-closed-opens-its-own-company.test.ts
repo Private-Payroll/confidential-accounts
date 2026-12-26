@@ -110,7 +110,6 @@ class Wallet implements Openable {
           ended: 'done',
           step: 1,
           steps: 1,
-          relayed: 0,
           unconfirmed: 0,
           keys: {
             seats: seatsOf(k),
@@ -155,7 +154,7 @@ const createVault = (wallet: Wallet) =>
     {},
     wallet
   );
-const finish = (wallet: Wallet) => creation.finishCompanyInTheWallet(OWN, WALLET, {}, wallet, US);
+const finish = (wallet: Wallet) => creation.finishCompanyInTheWallet(OWN, WALLET, {}, wallet);
 
 /** The act ask the page sent the wallet first. */
 const actAskOf = (wallet: Wallet): ActRequest => {
@@ -239,14 +238,16 @@ describe('A PRIVATE DEPOSIT IS ASKED OF THE WALLET AS ONE ACTION', () => {
     const wallet = new Wallet();
     const vault = 'd1'.repeat(32),
       token = '02'.repeat(32);
-    await keyring.privateDepositInTheWallet(
+    await keyring.depositInTheWallet(
       {
+        kind: 'private',
         record: OWN,
         company: LABEL,
         account: ACCOUNT,
         vault,
         token,
-        units: 12_345_678_901_234_567_890n
+        units: 12_345_678_901_234_567_890n,
+        called: 'Payroll'
       },
       WALLET,
       {},
@@ -255,7 +256,15 @@ describe('A PRIVATE DEPOSIT IS ASKED OF THE WALLET AS ONE ACTION', () => {
     const ask = actAskOf(wallet);
     expect(ask.intent).toEqual({
       name: 'private-deposit',
-      fields: { record: OWN, company: LABEL, account: ACCOUNT, vault, token, amount: '12345678901234567890' }
+      fields: {
+        record: OWN,
+        company: LABEL,
+        account: ACCOUNT,
+        vault,
+        token,
+        amount: '12345678901234567890',
+        called: 'Payroll'
+      }
     });
   });
 });

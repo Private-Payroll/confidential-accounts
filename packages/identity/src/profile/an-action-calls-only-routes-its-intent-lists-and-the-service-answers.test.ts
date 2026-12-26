@@ -1,6 +1,6 @@
 /**
  * Holds each action's intent `calls` list to the wallet's action files and the service's route files, read as text: an
- * action asks for exactly what it lists, every listed route is answered by a mounted router, and `sends` marks a route.
+ * action asks for exactly what it lists, every listed route is answered by a mounted router, and none hands a transaction to the chain.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { ACT_INTENTS, type CallRoute, FINISH_COMPANY_RELAYS } from './act-intents.js';
+import { ACT_INTENTS, type CallRoute } from './act-intents.js';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
 const ACTIONS = path.join(REPO, 'apps', 'wallet', 'src', 'actions');
@@ -122,7 +122,6 @@ const asked = (route: string): string => shapeOf(route.replace(/\$\{[^}]*\}/gu, 
 
 interface Intent {
   readonly calls?: readonly CallRoute[];
-  readonly relays?: readonly string[];
 }
 const INTENTS: Readonly<Record<string, Intent>> = ACT_INTENTS;
 const NAMES = Object.keys(INTENTS);
@@ -130,11 +129,8 @@ const NAMES = Object.keys(INTENTS);
 const key = (method: string, shape: string): string => `${method} ${shape}`;
 
 /** The intent's calls as distinct method and shape pairs; a route listed twice through a shared list counts once. */
-const listedBy = (name: string): Map<string, { sends: boolean }> => {
-  const found = new Map<string, { sends: boolean }>();
-  for (const c of INTENTS[name]?.calls ?? []) found.set(key(c.method, shapeOf(c.path)), { sends: c.sends === true });
-  return found;
-};
+const listedBy = (name: string): Set<string> =>
+  new Set((INTENTS[name]?.calls ?? []).map((c) => key(c.method, shapeOf(c.path))));
 
 const read = (file: string): string => codeOf(readFileSync(file, 'utf8'));
 
@@ -156,6 +152,7 @@ const sampled = (method: string, sent: string): string =>
 type NamedAsks = Record<string, (id: string, body: unknown) => Promise<unknown>>;
 interface RecordsSourceFile {
   readonly invitationSource: (call: ReturnType<typeof recorder>) => NamedAsks;
+  readonly creationRecordSource: (call: ReturnType<typeof recorder>) => NamedAsks;
   readonly serviceSource: (
     call: (sent: string, init?: { method?: string }) => Promise<unknown>,
     company: string
@@ -163,7 +160,8 @@ interface RecordsSourceFile {
 }
 const shared = (file: string): Promise<RecordsSourceFile> =>
   import(pathToFileURL(path.join(REPO, 'packages', 'web-shared', 'src', file)).href);
-const { invitationSource, serviceSource } = await shared('records-source.ts');
+const { serviceSource } = await shared('records-source.ts');
+const { invitationSource, creationRecordSource } = await shared('service-asks.ts');
 const RECORDS_SOURCE = readFileSync(path.join(REPO, 'packages', 'web-shared', 'src', 'records-source.ts'), 'utf8');
 
 /** The one route `run` sends through a stand-in call that records it; refused when it sends none, or more than one. */
@@ -182,10 +180,13 @@ const recorder = (seen: string[]) => (method: string, sent: string) => {
 const invitationAsk = (name: string): Promise<string> =>
   routeOfAsk(`invitationSource().${name}`, (seen) => invitationSource(recorder(seen))[name]!(SAMPLE, {}));
 
+const creationAsk = (name: string): Promise<string> =>
+  routeOfAsk(`creationRecordSource().${name}`, (seen) => creationRecordSource(recorder(seen))[name]!(SAMPLE, {}));
+
 /* Every ask an action makes over the step's call, by its name: a call written there, or a named ask the runner handed it (an invitation's call to take a seat names the send to the gate, and asks nothing). */
 /* Every form an action asks through: the call itself, a named ask, a record source or its call adapter, and the invitation asks handed on whole. */
 const ASKS =
-  /\bctx\.(?:call\b|invitations\.(?!seatCall\b)\w+\()|\bserviceSource\(|\bserviceCallOver\(|\bctx\.invitations\b(?!\.)|(?<!function )\bregistryWriteThrough\(/gu;
+  /\bctx\.(?:call\b|(?:invitations|creation)\.(?!seatCall\b)\w+\()|\bserviceSource\(|\bserviceCallOver\(|\bctx\.invitations\b(?!\.)|(?<!function )\bregistryWriteThrough\(/gu;
 
 /* A file that hands `ctx.invitations` on whole names here the function it hands them to, so its asks are read in that function. */
 const HANDED_ON_TO: Readonly<Record<string, { readonly file: string; readonly fn: string }>> = {
@@ -230,23 +231,14 @@ const WRITES = (): Record<string, unknown>[] => {
     { to: 'proposal-filed', body },
     ...unionOf('ProposalAct').map((act) => ({ to: 'proposal', id: SAMPLE, act, body })),
     { to: 'carried', id: SAMPLE, body },
-    { to: 'proven', tx: SAMPLE },
-    { to: 'vault-send', tx: SAMPLE, calls: [{ act: 'deploy' }] },
-    ...['handover', 'deposit', 'public-deposit', 'payout', 'merge', 'public-payout'].map((act) => ({
-      to: 'vault-send',
-      tx: SAMPLE,
-      calls: [{ act, vault: SAMPLE }]
-    })),
+    { to: 'vault-made', vault: SAMPLE },
     { to: 'invitation', body },
     { to: 'signer-withdrawn', signer: SAMPLE, body },
     ...['status', 'details', 'admit'].map((act) => ({ to: 'person', id: SAMPLE, act, body })),
     { to: 'run', body },
     { to: 'vendor-admitted', id: SAMPLE, body },
-    { to: 'fee', body },
-    { to: 'fee-done', body },
     { to: 'self-payee', body },
-    ...unionOf('VaultStartStep').map((step) => ({ to: 'vault-start', vault: SAMPLE, step, body })),
-    ...['signatures', 'send'].map((act) => ({ to: 'committee-change', act, body }))
+    { to: 'committee-change', body }
   ];
 };
 
@@ -267,8 +259,6 @@ const READS: Readonly<Record<string, readonly unknown[][]>> = {
   ]),
   standing: [[SAMPLE]],
   callState: [[]],
-  vaultChain: [[SAMPLE]],
-  payoutState: [[SAMPLE]],
   authority: [[]],
   committeeChange: [[]]
 };
@@ -316,13 +306,8 @@ const SOURCE_ROUTES: Readonly<Record<string, string>> = Object.freeze({
   'GET /api/accounts/:/runs': "the company's payment runs, read for the runs list",
   'GET /api/accounts/:/vault-keys/offers': 'the vault keys offered to the company, read to take them in',
   'GET /api/accounts/:/vaults': "the company's vaults, read for the vaults list",
-  'GET /api/accounts/:/vaults/:/chain': 'what the chain holds for one vault, read before a vault step',
-  'GET /api/accounts/:/vaults/:/payout-state': "where a vault's payout stands, read before paying",
-  'POST /api/accounts/:/committee-change/send': "the signed change of the account's committee, sent to the chain",
   'POST /api/accounts/:/committee-change/signatures':
     "a seat's signature on the change of the account's committee, filed",
-  'POST /api/accounts/:/fee': 'a fee the company sponsors, asked for',
-  'POST /api/accounts/:/fee/done': 'a sponsored fee, reported paid',
   'POST /api/accounts/:/handovers': 'what each person or vendor handed over, read in one batch',
   'POST /api/accounts/:/invites': 'an invitation to a seat or a payee, filed',
   'POST /api/accounts/:/manifest/entries': "entries of the company's records, filed",
@@ -330,7 +315,6 @@ const SOURCE_ROUTES: Readonly<Record<string, string>> = Object.freeze({
   'POST /api/accounts/:/manifest/tree/headers': "a header of the company's records, filed",
   'POST /api/accounts/:/manifest/tree/proofs': 'the proofs of records against an anchored root, read in one batch',
   'POST /api/accounts/:/proposals': 'a proposal, filed',
-  'POST /api/accounts/:/proven': 'a proven transaction, handed over to be sent',
   'POST /api/accounts/:/readers': 'the list of readers the signers granted, filed',
   'POST /api/accounts/:/records/read': "the company's records, read in one batch",
   'POST /api/accounts/:/roster': "the company's roster, filed",
@@ -339,27 +323,14 @@ const SOURCE_ROUTES: Readonly<Record<string, string>> = Object.freeze({
   'POST /api/accounts/:/signers/:/admit': "a signer's admission, filed",
   'POST /api/accounts/:/signers/:/withdraw': "a signer's withdrawal, filed",
   'POST /api/accounts/:/vault-records/read': "the vaults' records, read in one batch",
-  'POST /api/accounts/:/vaults': "a new vault's creation, sent",
-  'POST /api/accounts/:/vaults/:/deposit': 'a private deposit into a vault, sent',
-  'POST /api/accounts/:/vaults/:/handover': "a vault's handover to the company's keys, sent",
-  'POST /api/accounts/:/vaults/:/merge': "a merge of a vault's notes, sent",
-  'POST /api/accounts/:/vaults/:/payout': 'a private payout from a vault, sent',
-  'POST /api/accounts/:/vaults/:/public-deposit': 'a public deposit into a vault, sent',
-  'POST /api/accounts/:/vaults/:/public-payout': 'a public payout from a vault, sent',
-  'POST /api/accounts/:/vaults/:/start/account': 'the first step of starting a vault, sent',
-  'POST /api/accounts/:/vaults/:/start/copy': 'the copy step of starting a vault, sent',
-  'POST /api/accounts/:/vaults/:/start/secret': 'the secret step of starting a vault, sent',
+  'POST /api/accounts/:/vaults': 'a vault the chain shows, recorded',
   'POST /api/accounts/:/vendors/:/admit': "a vendor's admission, filed",
   'POST /api/accounts/:/employees/:/admit': "an employee's admission, filed",
   'POST /api/accounts/:/people/:/details': "a person's details, filed",
   'POST /api/accounts/:/people/:/status': "a person's status, filed",
-  'POST /api/accounts/:/proposals/:/approve': "a seat's approval of a proposal, sent",
-  'POST /api/accounts/:/proposals/:/cancel': "a proposal's withdrawal, sent",
+  'POST /api/accounts/:/proposals/:/cancel': "a proposal's withdrawal, filed",
   'POST /api/accounts/:/proposals/:/carried': 'a proposal carried out, reported',
-  'POST /api/accounts/:/proposals/:/carry': 'a proposal carried out, sent',
-  'POST /api/accounts/:/proposals/:/charge': "a run's charge, sent",
   'POST /api/accounts/:/proposals/:/closed': 'a proposal closed, reported',
-  'POST /api/accounts/:/proposals/:/send': "a proposal's raise, sent",
   'POST /api/accounts/:/proposals/:/standing': 'where a proposal stands, read',
   'PUT /api/accounts/:/directory/:': "a version of the company's directory, filed",
   'PUT /api/accounts/:/records/:/:/:': 'a version of a company record, filed',
@@ -387,16 +358,17 @@ const askedIn = async (
     key(m[1]!, asked(m[2]!))
   );
   const invited = [...code.matchAll(/\bctx\.invitations\.(?!seatCall\b)(\w+)\(/gu)].map((m) => invitationAsk(m[1]!));
+  const created = [...code.matchAll(/\bctx\.creation\.(\w+)\(/gu)].map((m) => creationAsk(m[1]!));
   const handedOnForms = (code.match(/\bctx\.invitations\b(?!\.)/gu) ?? []).length;
   const handedOn = handedOnForms > 0 ? await handedOnRoutes(file, code) : [];
   const sourceForms = (code.match(/\bserviceSource\(|\bserviceCallOver\(/gu) ?? []).length;
-  /* A registry entry written through the one fee path asks our sponsorship for its fee, and tells it done. */
+  /* A registry entry written through the one fee path asks our service for its fee. */
   const feeForms = (code.match(/(?<!function )\bregistryWriteThrough\(/gu) ?? []).length;
-  const fees = feeForms > 0 ? ['POST /api/accounts/:/fee', 'POST /api/accounts/:/fee/done'] : [];
+  const fees = feeForms > 0 ? ['POST /api/accounts/:/fee'] : [];
   return {
     literal,
-    all: [...literal, ...(await Promise.all(invited)), ...handedOn, ...fees],
-    forms: literal.length + invited.length + handedOnForms + sourceForms + feeForms
+    all: [...literal, ...(await Promise.all([...invited, ...created])), ...handedOn, ...fees],
+    forms: literal.length + invited.length + created.length + handedOnForms + sourceForms + feeForms
   };
 };
 
@@ -457,7 +429,7 @@ describe('an action asks the service only for the routes its intent lists', () =
   it('claims, joins, seats by invitation and finishing a company ask for exactly the routes they list, no more and no fewer', () => {
     /* RED WHEN: a wallet action asks the service for a route its list does not name, or its list names one it never asks. */
     for (const name of NAMED_IN_THE_ACTION) {
-      const listed = [...listedBy(name).keys()].sort();
+      const listed = [...listedBy(name)].sort();
       const calls = [...CALLED].filter(([file]) => ownerOf(file) === name).flatMap(([, routes]) => routes);
       expect(listed.length, `${name} lists no calls`).toBeGreaterThan(0);
       expect([...new Set(calls)].sort(), name).toEqual(listed);
@@ -479,7 +451,7 @@ describe('an action asks the service only for the routes its intent lists', () =
       .filter(([, code]) => /\bserviceSource\(|\bserviceCallOver\(/u.test(code))
       .map(([file]) => file)
       .sort();
-    expect(builders).toEqual(['run.ts', 'step-views.ts', 'upkeep-watched.ts']);
+    expect(builders).toEqual(['run.ts', 'step-views.ts']);
   });
 
   it('the routes the record source and its builders can ask are the routes listed for it, no more and no fewer', async () => {
@@ -531,7 +503,7 @@ describe('an action asks the service only for the routes its intent lists', () =
   it('every service path an action file names is a route some intent lists', () => {
     /* RED WHEN: an action file names a service path that no intent lists, so the wallet would refuse it while running. */
     const everyShape = new Set<string>();
-    for (const name of NAMES) for (const k of listedBy(name).keys()) everyShape.add(k.slice(k.indexOf(' ') + 1));
+    for (const name of NAMES) for (const k of listedBy(name)) everyShape.add(k.slice(k.indexOf(' ') + 1));
     const unlisted: string[] = [];
     for (const [file, code] of sources) {
       for (const m of code.matchAll(/(['"`])(\/api\/[^'"`]*)\1/gu)) {
@@ -602,28 +574,18 @@ const mounted = (file: string, seen: ReadonlySet<string> = new Set()): boolean =
   return false;
 };
 
-/* The relays `finish-company` makes are posts to the service: the creation, its later steps, and the founding seal. */
-const FINISH_ROUTE: Readonly<Record<string, string>> = {
-  creation: '/api/accounts/:/creation',
-  'creation-again': '/api/accounts/:/creation/again',
-  'creation-finish': '/api/accounts/:/creation/finish',
-  'pay-key-seal': '/api/accounts/:/creation/pay-key'
-};
-
 describe('every route an action may ask for is answered by the service and its router is mounted', () => {
-  const listed = new Map<string, { sends: boolean[]; by: string[] }>();
+  const listed = new Map<string, { by: string[] }>();
   for (const name of NAMES) {
-    for (const [k, v] of listedBy(name)) {
-      const was = listed.get(k) ?? { sends: [], by: [] };
-      was.sends.push(v.sends);
+    for (const k of listedBy(name)) {
+      const was = listed.get(k) ?? { by: [] };
       was.by.push(name);
       listed.set(k, was);
     }
   }
-  const relayed = [...new Set(NAMES.flatMap((n) => (INTENTS[n]?.relays ?? []).map((label) => `${n}:${label}`)))];
 
-  it('the service answers every listed route, and a relay label that maps to no route stops this check', () => {
-    /* RED WHEN: an intent lists a route the service no longer answers, or finish-company relays through a route it lacks. */
+  it('the service answers every listed route', () => {
+    /* RED WHEN: an intent lists a route the service no longer answers. */
     expect(answers.size, 'no route of the service could be read').toBeGreaterThan(50);
     expect(listed.size, 'no listed route could be read').toBeGreaterThan(0);
     const kinds = [
@@ -655,11 +617,6 @@ describe('every route an action may ask for is answered by the service and its r
         .map((k) => `${k} (listed for the record source)`)
     ];
     expect(missing).toEqual([]);
-    const lost = relayed.filter(
-      (r) => FINISH_ROUTE[r.split(':')[1]!] === undefined || !answers.has(key('POST', FINISH_ROUTE[r.split(':')[1]!]!))
-    );
-    expect(lost).toEqual([]);
-    expect(FINISH_COMPANY_RELAYS.length).toBeGreaterThan(0);
   });
 
   it('every file that answers a listed route is mounted by the service', () => {
@@ -667,28 +624,16 @@ describe('every route an action may ask for is answered by the service and its r
     const wanted = new Set<string>();
     for (const k of [...listed.keys(), ...Object.keys(SOURCE_ROUTES)])
       for (const a of answers.get(k) ?? []) wanted.add(a.file);
-    for (const r of relayed)
-      for (const a of answers.get(key('POST', FINISH_ROUTE[r.split(':')[1]!] ?? '')) ?? []) wanted.add(a.file);
     expect(LIVE.length).toBeGreaterThan(0);
     expect([...wanted].filter((f) => !mounted(f)).sort()).toEqual([]);
   });
 
-  it('a listed route is marked as sending exactly when its handler hands a transaction to the chain', () => {
-    /* RED WHEN: a route that sends a transaction is listed without `sends` (its sending goes uncounted), or one that does not send is marked as sending. */
-    /* A helper renamed to a name outside this list makes a `sends` route read as not sending. */
-    const HANDS_ON = /\brelay\(|\bsubmitProven\w*\(|\bawait send\(|\bsendStep\(|\bsendTheRaise\(/u;
-    const wrong: string[] = [];
-    for (const [k, v] of listed) {
-      const handlers = answers.get(k);
-      if (handlers === undefined) continue;
-      if (new Set(v.sends).size > 1) wrong.push(`${k}: listed as sending by one intent and not by another`);
-      const marked = v.sends.some((s) => s);
-      const sends = handlers.some((h) => HANDS_ON.test(h.handler));
-      if (marked !== sends)
-        wrong.push(
-          `${k}: ${marked ? 'marked' : 'not marked'} as sending, its handler ${sends ? 'hands' : 'does not hand'} a transaction to the chain (${handlers[0]!.file}:${handlers[0]!.line})`
-        );
-    }
-    expect(wrong).toEqual([]);
+  it('no route an action lists hands a transaction to the chain: the wallet sends its own', () => {
+    /* RED WHEN: an action can have our service send a transaction for it. */
+    const HANDS_ON = /\brelay\(|\bsubmitProven\w*\(|\bsendVault\b|\bawait send\(|\bsendStep\(|\bsendTheRaise\(/u;
+    const sending = [...listed.keys()].flatMap((k) =>
+      (answers.get(k) ?? []).filter((h) => HANDS_ON.test(h.handler)).map((h) => `${k} (${h.file}:${h.line})`)
+    );
+    expect(sending).toEqual([]);
   });
 });

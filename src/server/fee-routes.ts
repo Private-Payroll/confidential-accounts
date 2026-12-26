@@ -1,303 +1,225 @@
-/** Only the network fee, added to one call a device proved and handed back finished for whoever submits it. */
-import { randomUUID } from 'node:crypto';
-
-import type express from 'express';
+/** The one route that adds a network fee to a transaction a wallet finished, and hands it back for that wallet to send. */
+import express from 'express';
 import { toBase64 } from 'vaults-core/core/base64-bytes.js';
-import type { Hex } from 'vaults-core/core/crypto.js';
-import type { Ledger, VaultTxArrival } from 'vaults-core/core/ledger.js';
-import type { SealedAccount } from 'vaults-core/core/types.js';
+import { acceptsTheInvitation, INVITATION_REFUSAL, whyThisInvitationIsClosed } from 'vaults-core/core/invitation.js';
+import type { Ledger } from 'vaults-core/core/ledger.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import type { SubmittedTransaction } from 'vaults-core/midnight/account-deploy.js';
-import { feeAnswerCodeOf } from 'vaults-core/midnight/sponsor.js';
-import { refusalForProven, refusalUnlessOnlyACallTo } from 'vaults-core/wiring/proven-submission.js';
-import { isListedRegistry, REGISTRY_PUT, registryPutRefusal } from 'vaults-core/wiring/registry-call-checks.js';
-import { movesNothing, vaultCallRefusal } from 'vaults-core/wiring/vault-call-checks.js';
+import { FeeMayBeSetAside, FeeNotPaid } from 'vaults-core/midnight/sponsor.js';
+import { FEE_KINDS } from 'vaults-core/wiring/paid-for-kinds.js';
 import { z } from 'zod';
 
 import { personSignedInOf } from './authed.js';
-import { type CompanyVaultReads, fold, HEX64, VAULT_TX_LIMIT } from './company-vault-reads-and-sends.js';
-import { companyScopeOf } from './request-scope.js';
-import { answerHeld, claimed } from './send-claims.js';
-import type { vaultStartRoutes } from './vault-start-routes.js';
+import { type CompanyVaultReads, HEX64, VAULT_TX_LIMIT } from './company-vault-reads-and-sends.js';
+import { type Asked, feeKinds, type NotPaidFor } from './fee-kinds.js';
 
-/** How long a call handed back with only its fee holds its company's and its member's turn, unless said done sooner. */
-export const HANDED_BACK_HELD_MS = 4 * 60_000;
-
-/** The registry writes our sponsorship pays for per seat the company's account holds, each day. */
+/** The registry writes paid for per seat the company's account holds, each day. */
 export const REGISTRY_PUTS_A_SEAT = 2;
 
-/** The kinds of call the fee route pays for. */
-const FEE_KINDS = [
-  'account-call',
-  'registry-put',
-  'vault-secret',
-  'vault-copy',
-  'vault-retire',
-  'payout',
-  'merge',
-  'public-payout'
-] as const;
-type FeeKind = (typeof FEE_KINDS)[number];
+/** How long a person asking again is waited for while the chain catches up with their last fee, about two blocks. */
+const LAST_FEE_LOOKED_FOR = { times: 5, everyMs: 3_000 } as const;
 
-/** The fee route and its done route. */
-/** A ledger that adds a fee to a call another party proved. */
-type FeeLedger = Required<Pick<Ledger, 'feeAddedTo'>>;
+const FEE_ASKED = z
+  .object({
+    tx: z.string().min(1).max(VAULT_TX_LIMIT),
+    kind: z.enum(FEE_KINDS),
+    /** For a seat: the invitation and what accepts it, since the person is no member yet. */
+    invitation: z
+      .object({ id: z.string().min(1).max(256), acceptance: z.string().regex(HEX64) })
+      .strict()
+      .optional()
+  })
+  .strict();
+type FeeAsked = z.infer<typeof FEE_ASKED>;
+
+/** A fee a person asked for and whose transaction may still land: until when, and what the chain knows the call by. */
+interface OpenFee {
+  readonly until: number | null;
+  readonly identifiers: readonly string[];
+}
 
 /** Whether this deployment's ledger pays fees. */
-const paysFees = (ledger: Pick<Ledger, 'feeAddedTo'>): ledger is FeeLedger => typeof ledger.feeAddedTo === 'function';
+const paysFees = (ledger: Pick<Ledger, 'feeAddedTo'>): ledger is Required<Pick<Ledger, 'feeAddedTo'>> =>
+  typeof ledger.feeAddedTo === 'function';
 
-export function feeRoutes(
-  r: express.Router,
-  reads: CompanyVaultReads,
-  startStepMayGo: ReturnType<typeof vaultStartRoutes>['startStepMayGo']
-): void {
-  const { deps, now, guard, companyOf, accountOf, NO_COMPANY, whyNotFunded } = reads;
+/** Registry writes paid for per company and UTC day, counted in this process: twice the seats on the company's account. */
+const registryCount = (now: () => Date) => {
+  const paid = new Map<string, number>();
+  let day = '';
+  return {
+    /** Counts one more for the company, or answers false when its day is full; counted before it is paid, so two at once count as two. */
+    taken: (accountId: string, seats: number): boolean => {
+      const today = now().toISOString().slice(0, 10);
+      if (today !== day) paid.clear();
+      day = today;
+      const times = paid.get(accountId) ?? 0;
+      if (times >= REGISTRY_PUTS_A_SEAT * Math.max(1, seats)) return false;
+      paid.set(accountId, times + 1);
+      return true;
+    },
+    /** One counted and then not paid. */
+    givenBack: (accountId: string): void => {
+      paid.set(accountId, Math.max(0, (paid.get(accountId) ?? 0) - 1));
+    }
+  };
+};
 
-  /*
-   * A refusal by the call's own checks is marked `callRefused` and is final, so a wallet offers no other way to pay; a
-   * refusal to pay is not marked, and a wallet may offer the person's own DUST for it.
-   */
-  const callRefused = (res: express.Response, status: number, error: string): null => {
-    res.status(status).json({ nothingWasSent: true, callRefused: true, error });
+/** One open fee at a time per person, held in this process: a restart forgets it, which risks only a second open fee. */
+const openFees = (reads: CompanyVaultReads) => {
+  const { deps, now } = reads;
+  const open = new Map<string, OpenFee>();
+  const pause = (ms: number): Promise<void> => deps.pause?.(ms) ?? new Promise((resolve) => setTimeout(resolve, ms));
+  /* Looked for by the call itself, so one that landed with the person's own DUST frees them as well. */
+  const landed = async (fee: OpenFee): Promise<boolean> =>
+    (await deps.chain.landed?.(fee.identifiers).catch(() => {
+      /* An unread chain frees nobody: the fee's own deadline does. */
+      return false;
+    })) === true;
+  const over = (fee: OpenFee): boolean => fee.until !== null && fee.until <= now().getTime();
+  return {
+    /** Takes the person's one place for a call, or answers the fee of theirs that still stands. */
+    taken: async (person: string, identifiers: readonly string[]): Promise<OpenFee | null> => {
+      for (let look = 0; ; look += 1) {
+        const fee = open.get(person);
+        const gone = fee === undefined || over(fee) || (fee.until !== null && (await landed(fee)));
+        /* Judged and taken with nothing awaited between, so two requests never take one place. */
+        if (gone && open.get(person) === fee) {
+          for (const [other, theirs] of open) if (over(theirs)) open.delete(other);
+          open.set(person, { until: null, identifiers });
+          return null;
+        }
+        if (fee !== undefined && !gone && (fee.until === null || look >= LAST_FEE_LOOKED_FOR.times - 1)) return fee;
+        if (!gone) await pause(LAST_FEE_LOOKED_FOR.everyMs);
+      }
+    },
+    keep: (person: string, fee: OpenFee): void => {
+      open.set(person, fee);
+    },
+    free: (person: string): void => {
+      open.delete(person);
+    }
+  };
+};
+
+export function feeRoutes(r: express.Router, reads: CompanyVaultReads): void {
+  const { deps, now, companyOf, accountOf, superAdminOrMemberHere } = reads;
+  const refusalFor = feeKinds(reads);
+  const fees = openFees(reads);
+  const registry = registryCount(now);
+
+  /* A payer that cannot pay now, or is busy, answers 503 with the time it expects to; every other refusal is its own. */
+  const answer = (res: express.Response, status: number, error: string, until: number | null = null): void => {
+    res.status(status).json({ nothingWasSent: true, error, ...(until === null ? {} : { until }) });
+  };
+
+  const parsed = (req: express.Request, res: express.Response): FeeAsked | null => {
+    const body = FEE_ASKED.safeParse(req.body);
+    if (body.success && (body.data.kind === 'seat') === (body.data.invitation !== undefined)) return body.data;
+    answer(res, 400, 'this is not one transaction to pay the fee for and its kind. Nothing was sent.');
     return null;
   };
 
-  /* Why a registry call named this way is not one this service pays for, read before its transaction is. */
-  const registryCallRefusal = (contract: string, circuit: string): string | null => {
-    if (!isListedRegistry(deps.registries, contract)) {
-      return "this call is not to a registry this network lists, and only the company's own calls and a registry's write are paid for. Nothing was sent.";
-    }
-    return circuit === REGISTRY_PUT
-      ? null
-      : `a registry's only call paid for is its "${REGISTRY_PUT}". Nothing was sent.`;
-  };
-
-  /* What the call is held to by its kind, the same a route that sends it holds it to, or null with the refusal sent. */
-  const callFor = async (
-    res: express.Response,
-    asked: { readonly kind: FeeKind; readonly contract: string; readonly circuit: string },
-    account: SealedAccount,
-    company: { readonly address: Hex }
-  ): Promise<{
-    readonly check: (tx: SubmittedTransaction) => string | null;
-    readonly arrival: VaultTxArrival;
-  } | null> => {
-    const { kind, contract, circuit } = asked;
-    if (kind === 'registry-put') {
-      const refused = registryCallRefusal(contract, circuit);
-      if (refused !== null) return callRefused(res, 409, refused);
-      return { check: (tx) => registryPutRefusal(tx, contract), arrival: 'proven-moving-nothing' };
-    }
-    if (kind === 'account-call') {
-      if (contract !== fold(company.address)) {
-        return callRefused(
-          res,
-          409,
-          "this call is not to this company's account, and only the company's own calls are paid for. Nothing was sent."
-        );
-      }
-      return {
-        check: (tx) => refusalForProven(tx, company.address) ?? refusalUnlessOnlyACallTo(tx, circuit),
-        arrival: 'proven-moving-nothing'
-      };
-    }
-    const record = HEX64.test(contract)
-      ? await deps.store.at(companyScopeOf(res)).read((rows) => rows.getCompanyVault(contract))
-      : null;
-    if (!record || record.accountId !== account.id)
-      return callRefused(res, 404, 'this company has no vault at that address. Nothing was sent.');
+  /* A seat is taken by a person who is no member yet, let in by what accepts their invitation and nothing else. */
+  const invited = async (id: string, asked: NonNullable<FeeAsked['invitation']>): Promise<NotPaidFor | null> => {
+    const opened = await deps.store.openInvitation(asked.id);
+    const invite = opened?.invite;
     if (
-      (kind === 'vault-secret' || kind === 'vault-copy') &&
-      !(await startStepMayGo(record, account, kind, res, { callRefused: true }))
+      invite === undefined ||
+      invite.accountId !== id ||
+      !acceptsTheInvitation(asked.acceptance, invite.acceptanceHash)
     )
-      return null;
-    if (kind === 'payout' || kind === 'merge' || kind === 'public-payout') {
-      const unvouched = await whyNotFunded(
-        companyOf(res),
-        record.vault,
-        company.address,
-        undefined,
-        undefined,
-        'this service pays no fee for a payment out of this vault'
-      );
-      if (unvouched !== null) return callRefused(res, 409, unvouched.why);
+      return {
+        status: 422,
+        error: 'no invitation to a seat of this company answers to this acceptance. Nothing was sent.'
+      };
+    const closed = whyThisInvitationIsClosed(invite, ['signer'], now().getTime());
+    return closed === null ? null : { status: 409, error: INVITATION_REFUSAL[closed] };
+  };
+
+  /* Who may ask: a member; for a change of who holds a contract, a super admin too; for a seat, whoever was invited. */
+  const letIn: express.RequestHandler = (req, res, next) => {
+    const kind: unknown = typeof req.body === 'object' && req.body !== null ? Reflect.get(req.body, 'kind') : undefined;
+    if (kind === 'seat') next();
+    else if (kind === 'committee-change') superAdminOrMemberHere(req, res, next);
+    else deps.member(req, res, next);
+  };
+
+  /** What was asked, held to its kind; null once refused. */
+  const checked = async (req: express.Request, res: express.Response, body: FeeAsked): Promise<Asked | null> => {
+    const accountId = String(req.params.id);
+    if (body.invitation !== undefined) {
+      const why = await invited(accountId, body.invitation);
+      if (why !== null) return (answer(res, why.status, why.error), null);
     }
-    const vault = record.vault;
-    return {
-      check: (tx) => vaultCallRefusal(kind, tx, { vault, account: company.address }),
-      arrival: movesNothing(kind) ? 'proven-moving-nothing' : 'proven-moving-the-vaults-own-coins'
-    };
-  };
-
-  /*
-   * Registry writes paid for per company and UTC day: twice the seats on the company's account, counted in this process;
-   * past it the fee is refused as a payment, so the person may still pay from their own DUST.
-   */
-  const registryPaid = new Map<string, { readonly day: string; readonly paid: number }>();
-  const dayOf = (): string => now().toISOString().slice(0, 10);
-  const registryPutsLeft = (accountId: string, seats: number): boolean => {
-    const kept = registryPaid.get(accountId);
-    return kept === undefined || kept.day !== dayOf() || kept.paid < REGISTRY_PUTS_A_SEAT * Math.max(1, seats);
-  };
-  const registryPutPaid = (accountId: string): void => {
-    const kept = registryPaid.get(accountId);
-    registryPaid.set(accountId, { day: dayOf(), paid: kept === undefined || kept.day !== dayOf() ? 1 : kept.paid + 1 });
-  };
-
-  /*
-   * The calls handed back with only their fee, by name, each with its company's claim, until whoever was handed it says
-   * done or it could no longer be submitted. One per member is held here: a member's calls cross companies' rows.
-   */
-  const handedBack = new Map<
-    string,
-    { company: string; member: string; expires: number; done: () => Promise<void>; release: () => Promise<void> }
-  >();
-
-  /* The fee added to a checked call and the call handed back, held for its company and member until done. */
-  const payTheFee = async (
-    res: express.Response,
-    account: SealedAccount,
-    member: string,
-    call: NonNullable<Awaited<ReturnType<typeof callFor>>>,
-    registry: boolean,
-    txBase64: string,
-    ledger: FeeLedger,
-    release: () => Promise<void>
-  ): Promise<void> => {
-    /* Whether the call's own check refused it, as the fee payer read it: such a refusal is the call's, and final. */
-    let checkRefused = false;
-    const check = (tx: SubmittedTransaction): string | null => {
-      const refused = call.check(tx);
-      if (refused !== null) checkRefused = true;
-      return refused;
-    };
-    const handle = randomUUID();
-    handedBack.set(handle, {
-      company: account.id,
-      member,
-      expires: now().getTime() + HANDED_BACK_HELD_MS,
-      done: async () => undefined,
-      release
-    });
+    const seat = body.kind === 'seat';
+    const company = await deps.company(accountId);
+    let tx: SubmittedTransaction;
     try {
-      const added = await ledger.feeAddedTo(
-        account.id,
-        'a call whose fee alone is paid here',
-        call.arrival,
-        new Uint8Array(Buffer.from(txBase64, 'base64')),
-        check,
-        deps.readers.proven
-      );
-      handedBack.set(handle, {
-        company: account.id,
-        member,
-        expires: now().getTime() + HANDED_BACK_HELD_MS,
-        done: added.done ?? (async () => undefined),
-        release
-      });
-      if (registry) registryPutPaid(account.id);
-      res.json({ tx: toBase64(added.tx), transactionHash: added.transactionHash, booking: handle });
-    } catch (e: unknown) {
-      handedBack.delete(handle);
-      await release();
-      const code = feeAnswerCodeOf(e);
-      res.status(422).json({
-        nothingWasSent: true,
-        ...(checkRefused ? { callRefused: true } : {}),
-        error: messageOf(e),
-        ...(code ? { code } : {})
-      });
+      tx = await deps.readers.finished(new Uint8Array(Buffer.from(body.tx, 'base64')));
+    } catch {
+      return (answer(res, 422, 'this is not a finished transaction this service can read. Nothing was sent.'), null);
     }
+    const asked: Asked = {
+      tx,
+      company,
+      rows: seat ? null : companyOf(res),
+      account: seat ? null : await accountOf(res)
+    };
+    const why = await refusalFor(body.kind, asked);
+    if (why !== null) return (answer(res, why.status, why.error), null);
+    /* A call the chain holds already can never land again, so a fee for it would only set DUST aside. */
+    const there = await deps.chain.landed?.(tx.identifiers()).catch((e: unknown) => messageOf(e));
+    if (typeof there === 'string')
+      return (
+        answer(res, 503, `the chain could not be asked about this transaction (${there}). Nothing was sent.`),
+        null
+      );
+    if (there === true)
+      return (answer(res, 409, 'the chain holds this transaction already, so it needs no fee.'), null);
+    return asked;
   };
 
   /*
-   * Nothing is submitted here, so every refusal says nothing was sent. One call is held at a time per company and per
-   * member, until done or no longer submittable; a second is refused, never queued.
+   * Nothing is sent here and no record is kept. A refusal says what this service did, never that nothing was sent: the
+   * wallet reads that from the chain.
    */
-  r.post('/api/accounts/:id/fee', ...guard, async (req, res) => {
-    const body = z
-      .object({
-        tx: z.string().min(1).max(VAULT_TX_LIMIT),
-        kind: z.enum(FEE_KINDS),
-        contract: z.string().min(1).max(130),
-        circuit: z.string().min(1).max(128)
-      })
-      .strict()
-      .safeParse(req.body);
-    if (!body.success) {
-      callRefused(
+  r.post('/api/accounts/:id/fee', deps.signedIn, express.json({ limit: '4mb' }), letIn, async (req, res) => {
+    const body = parsed(req, res);
+    if (body === null) return;
+    const { ledger } = deps;
+    if (!paysFees(ledger)) return answer(res, 503, 'this deployment pays no fees. Nothing was sent.');
+    const asked = await checked(req, res, body);
+    if (asked === null) return;
+    const { person } = personSignedInOf(res);
+    const identifiers = asked.tx.identifiers();
+    const standing = await fees.taken(person, identifiers);
+    if (standing !== null) {
+      answer(
         res,
-        400,
-        'this is not one call to pay the fee for: a transaction, its kind, its contract and its circuit. Nothing was sent.'
+        503,
+        'the fee payer holds one open fee at a time for each person, and your last one is still on its way. Nothing was sent.',
+        standing.until
       );
       return;
     }
-    if (!paysFees(deps.ledger)) {
-      res
-        .status(503)
-        .json({ nothingWasSent: true, error: 'this deployment pays no fees, so no fee was added. Nothing was sent.' });
-      return;
+    const accountId = String(req.params.id);
+    const counted = body.kind === 'registry-put';
+    if (counted && !registry.taken(accountId, asked.company?.seats ?? 1)) {
+      fees.free(person);
+      const said = "as many registry entries as this company's seats need were paid for today. Nothing was sent.";
+      return answer(res, 429, said);
     }
-    const account = await accountOf(res);
-    const company = await deps.company(account.id);
-    if (company === null) {
-      callRefused(res, 409, `${NO_COMPANY} Nothing was sent.`);
-      return;
+    try {
+      const paid = await ledger.feeAddedTo(accountId, 'a transaction whose fee alone is paid here', asked.tx);
+      fees.keep(person, { until: paid.submitBy, identifiers });
+      res.json({ tx: toBase64(paid.tx), submitBy: paid.submitBy });
+    } catch (e: unknown) {
+      if (counted) registry.givenBack(accountId);
+      /* Only a payer that said no has set nothing aside: one that was late may yet, until the fee's own deadline. */
+      if (e instanceof FeeMayBeSetAside) fees.keep(person, { until: e.until, identifiers });
+      else fees.free(person);
+      if (e instanceof FeeNotPaid) answer(res, 503, messageOf(e), e.until);
+      else answer(res, 422, messageOf(e));
     }
-    const call = await callFor(
-      res,
-      { kind: body.data.kind, contract: fold(body.data.contract), circuit: body.data.circuit },
-      account,
-      company
-    );
-    if (call === null) return;
-    const registry = body.data.kind === 'registry-put';
-    if (registry && !registryPutsLeft(account.id, company.seats)) {
-      res.status(429).json({
-        nothingWasSent: true,
-        error:
-          'fee sponsorship has paid for as many registry entries for this company today as its seats need. Nothing was sent.'
-      });
-      return;
-    }
-    const member = personSignedInOf(res).person;
-    const holding = (whose: string) =>
-      `fee sponsorship is already holding a call handed back ${whose}, and holds one at a time. ` +
-      'Nothing was sent. Send this once that call has gone.';
-    if ([...handedBack.values()].some((h) => h.expires > now().getTime() && h.member === member)) {
-      res.status(503).json({ nothingWasSent: true, error: holding('to you') });
-      return;
-    }
-    const claim = await claimed(deps.store.at(companyScopeOf(res)), 'fee', HANDED_BACK_HELD_MS);
-    if (claim === null) {
-      answerHeld(res, holding('for this company'));
-      return;
-    }
-    await payTheFee(res, account, member, call, registry, body.data.tx, deps.ledger, claim.release);
-  });
-
-  /*
-   * **WHOEVER WAS HANDED A CALL SAYS IT IS DONE WITH IT**, submitted or not, which frees its company's and its
-   * member's turn. Nothing is released: the call may still land, and its DUST waits for the chain.
-   */
-  r.post('/api/accounts/:id/fee/done', ...guard, async (req, res) => {
-    const body: unknown = req.body;
-    const booking = typeof body === 'object' && body !== null && 'booking' in body ? body.booking : undefined;
-    const held = typeof booking === 'string' ? handedBack.get(booking) : undefined;
-    if (
-      typeof booking !== 'string' ||
-      held === undefined ||
-      held.company !== String(req.params.id) ||
-      held.member !== personSignedInOf(res).person
-    ) {
-      res.json({ done: false });
-      return;
-    }
-    handedBack.delete(booking);
-    await held.release();
-    await held.done().catch(() => {
-      /* a booking not told done is settled by what the chain shows or its deadline (`feeAddedTo`) */
-    });
-    res.json({ done: true });
   });
 }

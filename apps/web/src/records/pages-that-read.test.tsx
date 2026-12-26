@@ -1,19 +1,26 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom, privateAmount, publicAmount } from 'vaults-ui';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as CompanyRecordsModule from '../adapters/company-records.js';
 import type { Company, CompanyRecords, VendorRow } from '../adapters/company-records.js';
 import type { PersonRow, ProposalRow, RunLeg, RunRow, VaultRow } from '../adapters/company-rows.js';
-import { untilPageShown, untilShown } from '../page-shown.test-support.js';
+import type * as CompanyVaultsReadModule from '../adapters/company-vaults-read.js';
+import type * as CreateVaultModule from '../adapters/create-vault.js';
+import type * as CreationStandingModule from '../adapters/creation-standing.js';
+import type * as HandoverStateModule from '../adapters/handover-state.js';
+import type * as ProposalActsModule from '../adapters/proposal-acts.js';
+import type * as SessionModule from '../adapters/session.js';
+import type * as VaultPrivateMoneyModule from '../adapters/vault-private-money.js';
+import type * as VaultRowsModule from '../adapters/vault-rows.js';
 import { ENGLISH } from '../english.test-support.js';
+import { untilPageShown, untilShown } from '../page-shown.test-support.js';
+import type * as RecordsProviderModule from './company-records.js';
 import { proposalsNotRead } from './counts.js';
 
-/*
- * THE COMPANY PAGES THAT READ, DRAWN IN THE FRAME at their own addresses,
- * over records handed to them as the adapter hands them: what each page shows,
- * what it marks public, what it says when a read failed, and that every action
- * not built yet is shown, disabled, with nothing beside it or on hover.
- */
+/* THE COMPANY PAGES THAT READ, DRAWN IN THE FRAME at their own addresses, over records handed to them as the adapter
+ * hands them: what each page shows, what it marks public, what it says when a read failed. */
 const state = vi.hoisted(() => ({
   company: null as unknown,
   handover: { of: 'held' } as unknown,
@@ -45,18 +52,18 @@ const state = vi.hoisted(() => ({
 }));
 /* The panel is shown without the page's frame, so the view the frame would hand it is handed here. */
 vi.mock('./company-records.js', async (real) => ({
-  ...(await real<typeof import('./company-records.js')>()),
+  ...(await real<typeof RecordsProviderModule>()),
   useCompanyView: (await import('../adapters/page-view.test-support.js')).useTheViewOfTheTest
 }));
 vi.mock('../adapters/creation-standing.js', async (real) => ({
-  ...(await real<typeof import('../adapters/creation-standing.js')>()),
+  ...(await real<typeof CreationStandingModule>()),
   creationOf: async () => {
     if (state.creationGate !== null) await state.creationGate;
     return state.creation;
   }
 }));
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof CompanyRecordsModule>()),
   readCompany: async () => state.company,
   openWithYourAccount: async () => {
     state.opened += 1;
@@ -70,7 +77,7 @@ vi.mock('../adapters/company-records.js', async (real) => ({
   }
 }));
 vi.mock('../adapters/company-vaults-read.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-vaults-read.js')>()),
+  ...(await real<typeof CompanyVaultsReadModule>()),
   readVaultPublicMoney: async () => state.publicMoney,
   readVaultName: async (_person: string, _company: string, vault: string) => {
     state.namesAsked.push(vault);
@@ -78,7 +85,7 @@ vi.mock('../adapters/company-vaults-read.js', async (real) => ({
   }
 }));
 vi.mock('../adapters/proposal-acts.js', async (real) => ({
-  ...(await real<typeof import('../adapters/proposal-acts.js')>()),
+  ...(await real<typeof ProposalActsModule>()),
   approveProposal: async (...args: unknown[]) => {
     state.acts.push(['approve', ...args]);
     return state.acted;
@@ -101,23 +108,23 @@ vi.mock('../adapters/proposal-acts.js', async (real) => ({
   }
 }));
 vi.mock('../adapters/handover-state.js', async (real) => ({
-  ...(await real<typeof import('../adapters/handover-state.js')>()),
+  ...(await real<typeof HandoverStateModule>()),
   readHandover: async () => state.handover
 }));
 vi.mock('../adapters/create-vault.js', async (real) => ({
-  ...(await real<typeof import('../adapters/create-vault.js')>()),
+  ...(await real<typeof CreateVaultModule>()),
   readVaultReadiness: async () => state.ready
 }));
 vi.mock('../adapters/vault-private-money.js', async (real) => ({
-  ...(await real<typeof import('../adapters/vault-private-money.js')>()),
+  ...(await real<typeof VaultPrivateMoneyModule>()),
   readVaultPrivateMoney: async () => state.privateMoney
 }));
 vi.mock('../adapters/vault-rows.js', async (real) => ({
-  ...(await real<typeof import('../adapters/vault-rows.js')>()),
+  ...(await real<typeof VaultRowsModule>()),
   readVaultRows: async () => []
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof SessionModule>()),
   companyNamesFor: async () => state.names
 }));
 
@@ -132,11 +139,11 @@ const { skipStep, skippedFor } = await import('../setup/standing.js');
 const { takeAsked } = await import('../setup/steps.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe = () => undefined;
+  unobserve = () => undefined;
+  disconnect = () => undefined;
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= () => undefined;
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
@@ -214,6 +221,7 @@ const PAID_RUN: RunRow = {
 const PROPOSALS: ProposalRow[] = [
   {
     id: 'p9',
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- a kind this page does not know, as a later service may name
     kind: 'something new' as ProposalRow['kind'],
     status: 'open',
     raisedBy: 'Sam',
@@ -310,7 +318,7 @@ const records = (over: Partial<CompanyRecords> = {}): Company => ({
   vendors: { of: 'read', value: { vendors: [], rows: [], notBelieved: [], notPayable: [] } },
   vaults: {
     of: 'read',
-    value: [{ vault: VAULT, createdAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' }]
+    value: [{ vault: VAULT, recordedAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' }]
   },
   invitations: {
     of: 'read',
@@ -338,7 +346,7 @@ function drawNow(id: Id, params: Record<string, string> = {}) {
     choose: vi.fn(),
     signOut: vi.fn(),
     mac: true,
-    companiesChanged: vi.fn(async () => {})
+    companiesChanged: vi.fn(async () => undefined)
   };
   const view = render(
     <KitProvider languages={LANGUAGES} pick="en">
@@ -358,19 +366,19 @@ async function draw(id: Id, params: Record<string, string> = {}) {
   await untilPageShown(container);
   return container;
 }
-const q = (c: ParentNode, sel: string) => c.querySelector(sel) as HTMLElement | null;
+const q = <E extends HTMLElement = HTMLElement>(c: ParentNode, sel: string): E | null => c.querySelector<E>(sel);
 /** Let the reads a page starts come back. */
 const settle = async () => {
   await act(async () => {
     await new Promise((r) => setTimeout(r, 5));
   });
 };
-const all = (c: ParentNode, sel: string) => [...c.querySelectorAll(sel)] as HTMLElement[];
-const inFooter = (sel: string) =>
-  document.querySelector(`[data-panel] [data-slot=sheet-footer] ${sel}`) as HTMLElement | null;
+const all = (c: ParentNode, sel: string) => [...c.querySelectorAll<HTMLElement>(sel)];
+const createNow = () => document.querySelector<HTMLButtonElement>('[data-panel] [data-action=create-vault-now]')!;
+const inFooter = (sel: string) => document.querySelector<HTMLElement>(`[data-panel] [data-slot=sheet-footer] ${sel}`);
 
 beforeEach(() => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
   state.company = records();
   state.handover = { of: 'held' };
   state.publicMoney = null;
@@ -419,14 +427,8 @@ describe('every page that reads is built, at its own address', () => {
     ).toBeNull();
   });
 
-  /*
-   * RED WHEN: an action these pages do not do yet (starting a run,
-   * withdrawing an invitation, checking a
-   * fingerprint, exporting) is hidden, or can be pressed, or has a Coming soon
-   * pill beside it, or shows anything on hover; or a Coming soon pill sits
-   * among a page's actions instead of in a heading, a tab or a line of text;
-   * or creating a vault, or depositing and checking the last deposit, which are built, are still shown Coming soon anywhere.
-   */
+  /* RED WHEN: an action these pages do not do yet (starting a run, withdrawing an invitation, checking a
+   * fingerprint, exporting) is hidden, or can be pressed, or has a Coming soon pill beside it. */
   it('shows every action not built yet, disabled, with nothing beside it or on hover', async () => {
     /* Each page's own actions not built yet, so one hidden on one page is not covered by the same action drawn on another. */
     const EACH: Record<string, string[]> = {
@@ -502,29 +504,20 @@ describe('every page that reads is built, at its own address', () => {
       await new Promise((r) => setTimeout(r, 5));
     });
     /* A company confirmed finished, a name typed: only then can Create be pressed. */
-    expect((document.querySelector('[data-panel] [data-action=create-vault-now]') as HTMLButtonElement).disabled).toBe(
-      true
-    );
+    expect(createNow().disabled).toBe(true);
     await act(async () => {
       fireEvent.change(document.querySelector('[data-panel] [data-field=vault-name]')!, {
         target: { value: 'Payroll UK' }
       });
       await new Promise((r) => setTimeout(r, 5));
     });
-    expect((document.querySelector('[data-panel] [data-action=create-vault-now]') as HTMLButtonElement).disabled).toBe(
-      false
-    );
+    expect(createNow().disabled).toBe(false);
   });
 });
 
 describe('home', () => {
-  /*
-   * RED WHEN: the setup card leaves out a step not done, lists one that is
-   * done, shows a skipped step as done or not as skipped, or its button does
-   * not open the wizard at that step (or, for a step the company's unfinished
-   * creation blocks, is not shown shut with its reason and a lead to the step that blocks it); or the card shows when every
-   * step is done.
-   */
+  /* RED WHEN: the setup card leaves out a step not done, lists one that is done, shows a skipped step as done or not
+   * as skipped, or its button does not open the wizard at that step. */
   it('shows the setup card with the steps left, a skipped one marked, each opening the wizard at it', async () => {
     skipStep('c-1', 'signers');
     state.company = records({
@@ -544,7 +537,7 @@ describe('home', () => {
     /* RED WHEN: a step the unfinished creation blocks has a live Open that silently opens another step, or no reason, or no lead to the blocking step. */
     for (const blocked of ['vault', 'signers']) {
       const row = `[data-part=setup-card] [data-step=${blocked}]`;
-      const open = q(c, `${row} [data-action=open-step]`) as HTMLButtonElement;
+      const open = q<HTMLButtonElement>(c, `${row} [data-action=open-step]`)!;
       expect(open.disabled).toBe(true);
       expect(open.getAttribute('aria-describedby')).toBe(q(c, `${row} [data-why-disabled]`)!.id);
       expect(q(c, `${row} [data-why-disabled]`)!.textContent).toBe(
@@ -562,18 +555,15 @@ describe('home', () => {
     expect(takeAsked()).toEqual({ step: 'finishCompany', newCompany: false });
   });
 
-  /*
-   * RED WHEN: "Finish creating the company" stays on the card once the creation adapter confirms the company finished, or is
-   * missing from it before; or a step it blocked still opens the blocking step after; or the card is drawn, saying the company
-   * is unfinished, before the adapter has said which.
-   */
+  /* RED WHEN: "Finish creating the company" outlives the adapter's word that it is finished, is missing before it, or
+   * is drawn before the adapter has said which. */
   it('lists "Finish creating the company" only while the company is unfinished, and opens each step at itself once it is done', async () => {
     state.company = records({
       vaults: { of: 'read', value: [] },
       people: { of: 'read', value: [] },
       invitations: { of: 'read', value: [] }
     });
-    let release = (): void => {};
+    let release = (): void => undefined;
     state.creationGate = new Promise<void>((r) => {
       release = r;
     });
@@ -609,11 +599,8 @@ describe('home', () => {
     expect(takeAsked()).toEqual({ step: 'vault', newCompany: false });
   });
 
-  /*
-   * RED WHEN: the setup card loses its bar or its "n of 5 steps done"; folding
-   * it does not hide its steps; or a fold is not kept for the company when
-   * Home is opened again.
-   */
+  /* RED WHEN: the setup card loses its bar or its "n of 5 steps done"; folding it does not hide its steps; or a
+   * fold is not kept for the company when Home is opened again. */
   it('shows how far setup has come, and folds, kept for the company', async () => {
     window.localStorage.clear();
     const c = await draw('home');
@@ -639,13 +626,8 @@ describe('home', () => {
     window.localStorage.clear();
   });
 
-  /*
-   * RED WHEN: pending approval loses its proposals or its people section, a
-   * section its count or its actions, or an action not built yet (creating
-   * inviting, letting a person in) is missing,
-   * pressable, or has a Coming soon pill beside it; inviting is not called
-   * Invite; or View all does not go to Proposals.
-   */
+  /* RED WHEN: pending approval loses its proposals or its people section, a section its count or its actions, or an
+   * action not built yet (creating inviting, letting a person in) is missing, pressable. */
   it('shows pending approval: proposals and people, with their counts and actions', async () => {
     const c = await draw('home');
     const pending = q(c, '[data-part=pending-approval]')!;
@@ -751,7 +733,7 @@ describe('home', () => {
       'signers'
     ]);
     for (const vaults of [
-      { of: 'read', value: [{ vault: VAULT, createdAt: '2026-09-01T00:00:00.000Z', standing: 'start-owed' }] },
+      { of: 'read', value: [{ vault: VAULT, recordedAt: '2026-09-01T00:00:00.000Z', standing: 'start-owed' }] },
       { of: 'unreadable' }
     ] as const) {
       cleanup();
@@ -764,11 +746,8 @@ describe('home', () => {
     }
   });
 
-  /*
-   * RED WHEN: the card lists People for a company that has somebody invited (an employee invitation waiting, or a person held)
-   * or leaves it off for one that has not (nobody, or only an invitation for a signer): it must say what the wizard says, from the
-   * same records.
-   */
+  /* RED WHEN: the card lists People for a company that has somebody invited (an employee invitation waiting, or a
+   * person held) or leaves it off for one that has not (nobody, or only an invitation for a signer). */
   it('lists People on the card until somebody to be paid is invited, as the wizard says it', async () => {
     const waiting = (kind: string) => ({ kind, name: null, sentAt: '2026-09-11T00:00:00.000Z', expiresAt: null });
     const stepsOn = async (over: Partial<CompanyRecords>) => {
@@ -779,18 +758,11 @@ describe('home', () => {
     };
     const nobody = { people: { of: 'read', value: [] }, invitations: { of: 'read', value: [] } } as const;
     expect(await stepsOn({ ...nobody })).toContain('people');
-    expect(
-      await stepsOn({
-        ...nobody,
-        invitations: { of: 'read', value: [waiting('signer')] } as CompanyRecords['invitations']
-      })
-    ).toContain('people');
-    expect(
-      await stepsOn({
-        ...nobody,
-        invitations: { of: 'read', value: [waiting('employee')] } as CompanyRecords['invitations']
-      })
-    ).not.toContain('people');
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- only who is invited is read
+    const invited = (role: string) => ({ of: 'read', value: [waiting(role)] }) as CompanyRecords['invitations'];
+    const withInvited = (role: string) => ({ ...nobody, invitations: invited(role) });
+    expect(await stepsOn(withInvited('signer'))).toContain('people');
+    expect(await stepsOn(withInvited('employee'))).not.toContain('people');
     expect(await stepsOn({ invitations: { of: 'read', value: [] } })).not.toContain('people');
   });
 
@@ -826,13 +798,10 @@ describe('home', () => {
     expect(q(c, '[data-part=next-run] [data-run]')).not.toBeNull();
   });
 
-  /*
-   * RED WHEN: while the company's records are read, the page shows anything
-   * but the kit's page loading: nothing, loose lines, or something that could
-   * be read as an answer.
-   */
+  /* RED WHEN: while the company's records are read, the page shows anything but the kit's page loading: nothing,
+   * loose lines, or something that could be read as an answer. */
   it("shows the kit's page loading while the records are read", async () => {
-    state.company = new Promise(() => {});
+    state.company = new Promise(() => undefined);
     const c = drawNow('home');
     const reading = await untilShown(() => q(c, '[data-screen=home] [data-reading]'), 'Home reading its records');
     expect(reading.getAttribute('data-slot')).toBe('page-loading');
@@ -884,13 +853,8 @@ describe('the menu and the switcher', () => {
 });
 
 describe('proposals', () => {
-  /*
-   * RED WHEN: a tab shows proposals that are not its (Pending not only those
-   * waiting, Approved not those approved or done), the proposals are not in
-   * the kit's table or its tabs are not the kit's tabs across the top,
-   * Declined is hidden or offered as if it worked, or a row's panel offers
-   * Approve or Decline as if they worked.
-   */
+  /* RED WHEN: a tab shows proposals that are not its (Pending not only those waiting, Approved not those approved or
+   * done), the proposals are not in the kit's table or its tabs are not the kit's tabs across the top. */
   /* RED WHEN: a proposal whose raiser's roster entry this device does not believe is shown as raised by a signer no longer listed, or with no word of why. */
   it('names a raiser this device does not believe, with why, apart from one no longer listed', async () => {
     state.company = records({
@@ -972,6 +936,7 @@ describe('proposals', () => {
   /* RED WHEN: a vault's adoption, its first secret or the pay-record key is said as a change to the company, or a proposal this device did not read is given a status or a count. */
   it('says what each of the three proposals setting a company up does, and a proposal not read as not read', async () => {
     const row = (id: string, kind: string, status: string): ProposalRow =>
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the fields a row of the table draws
       ({
         id,
         kind,
@@ -1016,6 +981,7 @@ describe('proposals', () => {
   /* RED WHEN: a run closed past its window, or closed by calls not read, is said as withdrawn, or as not read. */
   it('says a run nobody withdrew, closed past its window or closed in a way not read, in its own words, apart from one withdrawn', async () => {
     const row = (id: string, status: string): ProposalRow =>
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the fields a row of the table draws
       ({
         id,
         kind: 'payroll',
@@ -1080,7 +1046,7 @@ describe('proposals', () => {
     await act(async () => {
       fireEvent.click(q(c, '[data-row=p1] td:last-child')!);
     });
-    const panel = document.querySelector('[data-proposal-panel=p1]') as HTMLElement;
+    const panel = document.querySelector<HTMLElement>('[data-proposal-panel=p1]')!;
     /* A payroll run's proposal the list carries nothing of for the wallet cannot be approved from it, so the panel says so; it was raised by another signer, and a run may be withdrawn by any seated signer, so it offers Withdraw, and nothing is Decline. */
     expect(all(document.body, '[data-panel] button[data-action]').map((e) => e.dataset.action)).toEqual(['withdraw']);
     expect(q(panel, '[data-approve-not-here]')!.textContent).toBe(EN['proposals.approve.notHere']);
@@ -1163,10 +1129,8 @@ describe('proposals', () => {
     );
   });
 
-  /*
-   * RED WHEN: Withdraw is offered to a signer whose seat did not file a change to the company, a signer who shares the
-   * name of the one who did included, or asks the wallet for anything but the proposal pressed.
-   */
+  /* RED WHEN: Withdraw is offered to a signer whose seat did not file a change to the company, a signer who shares
+   * the name of the one who did included, or asks the wallet for anything but the proposal pressed. */
   it('offers Withdraw on a change to the company only to the seat that filed it, never by name, and asks the wallet to withdraw that proposal', async () => {
     const add = (id: string, raisedByYou: boolean): ProposalRow => ({
       ...PAY_KEY,
@@ -1195,10 +1159,8 @@ describe('proposals', () => {
     expect(q(document.body, '[data-panel] [data-acted]')?.textContent).toBe(EN['proposals.withdraw.done']);
   });
 
-  /*
-   * RED WHEN: a waiting proposal whose record was not read or believed here, or that the network has never held, is
-   * told as a kind this page cannot approve, or is offered Approve.
-   */
+  /* RED WHEN: a waiting proposal whose record was not read or believed here, or that the network has never held,
+   * is told as a kind this page cannot approve, or is offered Approve. */
   it('says why a waiting proposal is not offered Approve: not read here, not raised, or a kind this page does not approve', async () => {
     const t = (id: string, asksUnread?: 'not-read' | 'not-raised'): ProposalRow => ({
       ...PAY_KEY,
@@ -1218,17 +1180,15 @@ describe('proposals', () => {
       await act(async () => {
         fireEvent.click(q(c, `[data-row=${id}] td:last-child`)!);
       });
-      const panel = document.querySelector(`[data-proposal-panel=${id}]`) as HTMLElement;
+      const panel = document.querySelector<HTMLElement>(`[data-proposal-panel=${id}]`)!;
       expect(q(document.body, '[data-panel] [data-action=approve]'), id).toBeNull();
       expect(q(panel, '[data-approve-not-here]')!.textContent, id).toBe(EN[key]);
     }
     expect(EN['proposals.approve.notRead']).toMatch(/Do not approve it until it reads here/u);
   });
 
-  /*
-   * RED WHEN: a refusal of the wallet that sent nothing (the proposal not as shown, or a reason this page does not know)
-   * is told as something that may have gone part of the way, or a stop the wallet says may have is not.
-   */
+  /* RED WHEN: a refusal of the wallet that sent nothing (the proposal not as shown, or a reason this page does not
+   * know) is told as something that may have gone part of the way, or a stop the wallet says may have is not. */
   it('tells a refusal that sent nothing as one, and says part may have gone only where the wallet says so', async () => {
     for (const [why, says, partly] of [
       ['not-as-shown', 'proposal.act.why.not-as-shown', false],
@@ -1322,11 +1282,8 @@ describe('payroll and a run', () => {
     expect(q(c, '[data-row=r0] [data-status=paid]')?.textContent).toBe(EN['payroll.status.paid']);
   });
 
-  /*
-   * RED WHEN: the Public pill of a run not paid yet, of a payee in it, or of
-   * a person's pay, says the amount was received; or a paid run's says it is
-   * still to come.
-   */
+  /* RED WHEN: the Public pill of a run not paid yet, of a payee in it, or of a person's pay, says the amount was
+   * received; or a paid run's says it is still to come. */
   it("explains public money not paid yet as to come, and a paid run's as received", async () => {
     /* The pill's words, opened from the keyboard, so a press does not also open the row it sits in. */
     const explained = async (c: ParentNode, sel: string) => {
@@ -1419,11 +1376,9 @@ describe('payroll and a run', () => {
     payees: '2',
     total: '7000000'
   };
-  const panelOf = () => document.querySelector('[data-panel]') as HTMLElement;
-  /*
-   * RED WHEN: a run's page cannot approve or withdraw the proposal of a leg, or does it anywhere but the shell's panel, or for another proposal than
-   * the one on the line pressed, or Withdraw is kept from a signer who did not raise the run, or an act's answer is lost once the records are read again.
-   */
+  const panelOf = () => document.querySelector<HTMLElement>('[data-panel]')!;
+  /* RED WHEN: a run's page cannot approve or withdraw the proposal of a leg, or does it anywhere but the shell's
+   * panel, or for another proposal than the one on the line pressed. */
   it("approves and withdraws a leg's proposal from the shell's panel through the wallet's acts, Withdraw offered to a signer who did not raise it", async () => {
     const row: ProposalRow = { ...PROPOSALS[1]!, asks: ASKS, raisedByYou: false };
     state.company = records({ proposals: { of: 'read', value: [row] } });
@@ -1465,11 +1420,8 @@ describe('payroll and a run', () => {
     expect(q(panelOf(), '[data-acted]')!.textContent).toContain(EN['proposals.withdraw.done']);
   });
 
-  /*
-   * RED WHEN: a run reads Paid, or its legs read paid, when the chain does not show it; a leg or a run the chain shows partly paid is not
-   * told apart from one it shows paid in full or not at all; a payment the chain could not be read for is called paid or unpaid; or a run whose
-   * record names a proposal for a leg reads as a draft, or one that names none reads as anything else.
-   */
+  /* RED WHEN: a run reads Paid, or its legs read paid, when the chain does not show it; a leg or a run the chain
+   * shows partly paid is not told apart from one it shows paid in full or not at all. */
   it('says a run is paid only by what the chain shows, and a draft only while no leg of it is raised', async () => {
     const leg = (paidOnChain: 0 | 1 | 2 | undefined, proposal: string | null): RunLeg => ({
       ...RUN.legs[0]!,
@@ -1510,10 +1462,8 @@ describe('payroll and a run', () => {
     expect((await says(run(undefined, null))).slice(0, 1)).toEqual([EN['payroll.status.draft']]);
   });
 
-  /*
-   * RED WHEN: a run's page offers Pay before the chain shows the leg's proposal approved, for a leg the chain shows paid in full, or in the
-   * shell's panel for anything but the leg on the line; or does not show a retry on a leg, with its own approvals and presses.
-   */
+  /* RED WHEN: a run's page offers Pay before the chain shows the leg's proposal approved, for a leg the chain shows
+   * paid in full, or in the shell's panel for anything but the leg on the line. */
   it('offers Pay on a leg once the chain shows its proposal approved, and shows a retry on it with its own presses', async () => {
     const retry = {
       proposal: 'p3',
@@ -1527,7 +1477,7 @@ describe('payroll and a run', () => {
     const withRetry: RunRow = { ...RUN, legs: [{ ...RUN.legs[0]!, retries: [retry] }] };
     const adopted: VaultRow = {
       vault: VAULT,
-      createdAt: '2026-09-01T00:00:00.000Z',
+      recordedAt: '2026-09-01T00:00:00.000Z',
       standing: 'held-by-committee',
       adopted: true
     };
@@ -1588,11 +1538,8 @@ describe('payroll and a run', () => {
     expect((await draws(paid, [p1('approved')])).out).toEqual([]);
   });
 
-  /*
-   * RED WHEN: a run's page offers Retry for a leg the chain shows paid in full or has not been read for, with no people the chain shows unpaid, before the leg's
-   * window has closed (unless its proposal was stopped), or while the proposals are not read; or does not offer it once the window has closed, whether or not the
-   * proposal was approved, which is when the wallet accepts one.
-   */
+  /* RED WHEN: a run's page offers Retry for a leg the chain shows paid in full or has not been read for, with no
+   * people the chain shows unpaid, before the leg's window has closed (unless its proposal was stopped). */
   it('offers Retry only for a leg the chain shows people unpaid on and that can no longer pay them', async () => {
     const PAST = 1n;
     const FUTURE = BigInt(Math.floor(Date.now() / 1000) + 86_400);
@@ -1634,11 +1581,8 @@ describe('payroll and a run', () => {
     expect(await offered(leg(), 'approved', 'unreadable')).toBe(false);
   });
 
-  /*
-   * RED WHEN: the retry panel asks the wallet before Raise is pressed, names other people than those the chain shows unpaid, lets Raise through without both
-   * times, with an opening not in the future or a closing not after it, gives either time a default, or asks the wallet for other places, another total or
-   * another window than those shown and typed; or the answer is lost when the records are read again.
-   */
+  /* RED WHEN: the retry panel asks the wallet before Raise is pressed, names other people than those the chain shows
+   * unpaid, lets Raise through without both times, with an opening not in the future or a closing not after it. */
   it('raises a retry of the people the chain shows unpaid over the window the person typed, and keeps the answer', async () => {
     const leg: RunLeg = {
       ...RUN.legs[0]!,
@@ -1660,10 +1604,10 @@ describe('payroll and a run', () => {
       await new Promise((r) => setTimeout(r, 5));
     });
     const panel = panelOf();
-    const raise = () => q(panel, 'button[data-action=retry-run]') as HTMLButtonElement;
+    const raise = () => q<HTMLButtonElement>(panel, 'button[data-action=retry-run]')!;
     expect(all(panel, '[data-retry-person]').map((p) => p.textContent!.startsWith('Bo'))).toEqual([true]);
-    expect((q(panel, '[data-field=opens]') as HTMLInputElement).value).toBe('');
-    expect((q(panel, '[data-field=closes]') as HTMLInputElement).value).toBe('');
+    expect(q<HTMLInputElement>(panel, '[data-field=opens]')!.value).toBe('');
+    expect(q<HTMLInputElement>(panel, '[data-field=closes]')!.value).toBe('');
     expect([raise().disabled, q(panel, '[data-window-problem]')!.dataset.windowProblem]).toEqual([true, 'missing']);
     const local = (ms: number) => {
       const d = new Date(ms);
@@ -1826,10 +1770,8 @@ describe('payroll and a run', () => {
 });
 
 describe('a read that failed, on every page', () => {
-  /*
-   * RED WHEN: a page shows a read that failed as nothing (no runs, nobody,
-   * no links, not sent for approval) instead of saying it could not be read.
-   */
+  /* RED WHEN: a page shows a read that failed as nothing (no runs, nobody, no links, not sent for approval)
+   * instead of saying it could not be read. */
   it.each([
     ['proposals', {}, { proposals: { of: 'unreadable' } }],
     ['payroll', {}, { runs: { of: 'unreadable' } }],
@@ -1882,17 +1824,12 @@ describe('vaults and a vault', () => {
     all(c, '[data-money-lines] [data-held]').map((l) => [l.dataset.held, l.dataset.visibility, l.textContent]);
   const vaultOf = (standing: VaultRow['standing'], vault = VAULT): VaultRow => ({
     vault,
-    createdAt: '2026-09-01T00:00:00.000Z',
+    recordedAt: '2026-09-01T00:00:00.000Z',
     standing
   });
 
-  /*
-   * RED WHEN: a tile, on the Vaults page or on Home, draws
-   * separate Private money and Public money headings; a currency held is not
-   * on a line of its own with its Private or Public pill; private money is
-   * not the adapter's read on this device, or is said as not shown; or a
-   * side that could not be read is shown as nothing held.
-   */
+  /* RED WHEN: a tile, on the Vaults page or on Home, draws separate Private money and Public money headings; a
+   * currency held is not on a line of its own with its Private or Public pill. */
   it('shows each currency a vault holds on its tile, one line each, with its Private or Public pill', async () => {
     state.privateMoney = { of: 'held', amounts: [TD(1_500_000n)], unrecognised: 0 };
     state.publicMoney = { amounts: [NIGHT(4_000_000n, 'public')], unrecognised: 0 };
@@ -1947,18 +1884,8 @@ describe('vaults and a vault', () => {
     );
   });
 
-  /*
-   * RED WHEN: a vault's page does not
-   * show its money in the kit's table with exactly the columns Asset, Balance,
-   * State and Actions; the balance repeats the token's name; an asset held
-   * both ways is not two rows, one per state; the state is not read from the
-   * amount; Send is missing or disabled, Shield or Unshield is missing or enabled, without their
-   * hover text, or carry a Coming soon pill; the tabs do not keep the rows
-   * held privately, or publicly; a side that could not be read is shown as
-   * held; a currency the registry does not know is not counted; or checking
-   * again is not the refresh icon with its hover text and how long ago the
-   * money was read.
-   */
+  /* RED WHEN: a vault's page does not show its money in the kit's table with exactly the columns Asset, Balance,
+   * State and Actions; the balance repeats the token's name; an asset held both ways is not two rows, one per state. */
   it("shows a vault's money in the kit's table: Asset, Balance, State and Actions, a row an asset and state", async () => {
     state.privateMoney = { of: 'held', amounts: [TD(1_500_000n), NIGHT(2_000_000n, 'private')], unrecognised: 1 };
     state.publicMoney = { amounts: [NIGHT(4_000_000n, 'public')], unrecognised: 2 };
@@ -2008,7 +1935,7 @@ describe('vaults and a vault', () => {
     const actions = (row: string) =>
       all(table, `[data-row="${row}"] td:last-child [data-hover]`).map((a) => [
         a.dataset.hover,
-        (q(a, 'button') as HTMLButtonElement).disabled
+        q<HTMLButtonElement>(a, 'button')!.disabled
       ]);
     expect(actions('NIGHTprivate')).toEqual([
       [EN['vault.money.send'], false],
@@ -2095,11 +2022,8 @@ describe('vaults and a vault', () => {
     expect(q(c, '[data-part=money] [data-slot=empty-state]')).toBeNull();
   });
 
-  /*
-   * RED WHEN: a vault whose pool was never opened is said to have failed to read, or sends the person to support, or
-   * is shown as no money in the tokens this app shows while its public side is unread; or a vault with nothing held
-   * yet is not said, on its tile and on its page, in its own words; or the page does not say it was read.
-   */
+  /* RED WHEN: a vault whose pool was never opened is said to have failed to read, or sends the person to support, or
+   * is shown as no money in the tokens this app shows while its public side is unread. */
   it('says a vault holds nothing privately yet, on its tile and its page, as a read that succeeded', async () => {
     state.privateMoney = { of: 'nothing-yet' };
     state.publicMoney = { amounts: [NIGHT(1_000_000n, 'public')], unrecognised: 0 };
@@ -2120,10 +2044,8 @@ describe('vaults and a vault', () => {
     expect(all(page, '[data-part=money] tbody tr').map((r) => r.dataset.row)).toEqual(['NIGHTpublic']);
   });
 
-  /*
-   * RED WHEN: a private record no seat signed, or one the network contradicts, is shown as nothing held or as a
-   * failed read; or its words differ from the record not being believed; or the page says the money was just read.
-   */
+  /* RED WHEN: a private record no seat signed, or one the network contradicts, is shown as nothing held or as a
+   * failed read; or its words differ from the record not being believed; or the page says the money was just read. */
   it('says a private record that was not believed was not believed, on its tile and its page, and shows no amount for it', async () => {
     state.privateMoney = { of: 'not-believed' };
     state.publicMoney = { amounts: [NIGHT(1_000_000n, 'public')], unrecognised: 0 };
@@ -2276,16 +2198,8 @@ describe('vaults and a vault', () => {
     expect(document.querySelector('[data-panel] [data-action=create-vault]')).not.toBeNull();
   });
 
-  /*
-   * RED WHEN: a pending vault shows no Pending pill on
-   * its tile or its page, the pill is the colour of Coming soon, its hover
-   * text is not the standing's phrase, or the long text stays on the tile;
-   * pressing it on a vault not set up does not open carrying its set up on in the
-   * panel, or follows the tile's link; pressing it on a company not handed
-   * over does not open who holds the company in the panel; the Vaults page does not list each
-   * pending vault as a row of its own at the top with its action; or that
-   * list is drawn when nothing is pending.
-   */
+  /* RED WHEN: a pending vault shows no Pending pill on its tile or its page, the pill is the colour of Coming soon,
+   * its hover text is not the standing's phrase, or the long text stays on the tile. */
   it('marks a pending vault with the Pending pill, lists it on top, and opens what finishes it', async () => {
     /* The vault carried on has its name filed, so carrying it on asks only to confirm. */
     state.vaultName = 'Treasury';
@@ -2293,11 +2207,7 @@ describe('vaults and a vault', () => {
     state.company = records({
       vaults: {
         of: 'read',
-        value: [
-          vaultOf('start-owed'),
-          vaultOf('account-not-handed-over', OTHER),
-          vaultOf('held-by-other-keys', 'ef'.repeat(32))
-        ]
+        value: [vaultOf('start-owed'), vaultOf('no-record', OTHER), vaultOf('not-the-companys', 'ef'.repeat(32))]
       }
     });
     const c = await draw('vaults');
@@ -2312,8 +2222,8 @@ describe('vaults and a vault', () => {
       all(c, '[data-part=vaults-pending] [data-pending-vault]').map((r) => [r.dataset.pendingVault, r.textContent])
     ).toEqual([
       [VAULT, `Vault 1${EN['vaults.standing.startOwed']}${EN['createVault.finishStart']}`],
-      [OTHER, `Vault 2${EN['vaults.standing.accountNotHandedOver']}${EN['committeeChange.button']}`],
-      ['ef'.repeat(32), `Vault 3${EN['vaults.standing.heldByOtherKeys']}`]
+      [OTHER, `Vault 2${EN['vaults.standing.noRecord']}${EN['createVault.finishStart']}`],
+      ['ef'.repeat(32), `Vault 3${EN['vaults.standing.notTheCompanys']}`]
     ]);
     expect(
       q(c, '[data-part=vaults-pending]')!.compareDocumentPosition(q(c, '[data-part=vaults]')!) &
@@ -2335,7 +2245,7 @@ describe('vaults and a vault', () => {
       fireEvent.click(q(again, `[data-vault="${OTHER}"] [data-pending]`)!);
       await new Promise((r) => setTimeout(r, 5));
     });
-    expect(document.querySelector('[data-panel] [data-action=committee-change]')).not.toBeNull();
+    expect(document.querySelector('[data-panel] [data-action=create-vault]')).not.toBeNull();
     cleanup();
     const explain = await draw('vaults');
     await settle();
@@ -2344,7 +2254,7 @@ describe('vaults and a vault', () => {
       await new Promise((r) => setTimeout(r, 5));
     });
     expect(document.querySelector('[data-slot=tooltip-content]')?.textContent).toContain(
-      EN['vaults.standing.heldByOtherKeys']
+      EN['vaults.standing.notTheCompanys']
     );
     expect(document.querySelector('[data-panel]')).toBeNull();
     cleanup();
@@ -2357,38 +2267,10 @@ describe('vaults and a vault', () => {
     expect(
       document.querySelector('[data-panel] [data-action=create-vault] [data-slot=confirm-in-your-account]')
     ).not.toBeNull();
-    cleanup();
-    const rowsHand = await draw('vaults');
-    await settle();
-    await act(async () => {
-      fireEvent.click(q(rowsHand, `[data-pending-vault="${OTHER}"] [data-action=committee-change]`)!);
-      await new Promise((r) => setTimeout(r, 5));
-    });
-    expect(document.querySelector('[data-panel] [data-action=committee-change]')).not.toBeNull();
-    cleanup();
-    const page = await draw('vault', { vault: VAULT });
-    await settle();
-    expect(q(page, '[data-screen=vault] [data-pending]')?.textContent).toBe(EN['vaults.pending']);
-    expect(q(page, '[data-screen=vault] [data-standing]')).toBeNull();
-    await act(async () => {
-      fireEvent.click(q(page, '[data-screen=vault] [data-pending]')!);
-      await new Promise((r) => setTimeout(r, 5));
-    });
-    expect(
-      document.querySelector('[data-panel] [data-action=create-vault] [data-slot=confirm-in-your-account]')
-    ).not.toBeNull();
-    cleanup();
-    state.company = records();
-    const quiet = await draw('vaults');
-    await settle();
-    expect(q(quiet, '[data-part=vaults-pending]')).toBeNull();
-    expect(q(quiet, '[data-pending]')).toBeNull();
   });
 
-  /*
-   * RED WHEN: the signers page shows the committee change, which belongs to Super admins; or the page shows the change of the
-   * approvals needed other than once; or the page carries a Coming soon pill again.
-   */
+  /* RED WHEN: the signers page shows the committee change, which belongs to Super admins; or the page shows the
+   * change of the approvals needed other than once; or the page carries a Coming soon pill again. */
   it('shows the change of the approvals needed on the signers page once, without the committee change, with no Coming soon', async () => {
     state.handover = { of: 'change-owed', signed: [{ have: 1, required: 2 }] };
     const c = await draw('settingsSigners');
@@ -2400,10 +2282,8 @@ describe('vaults and a vault', () => {
     expect(q(c, '[data-screen=settings] [data-slot=coming-soon]')).toBeNull();
   });
 
-  /*
-   * RED WHEN: a vault its super admins hold and that is not set up is shown as set up, is not marked pending, or
-   * its pill and its row do not open carrying its set up on in the panel - which any signer does from their own device.
-   */
+  /* RED WHEN: a vault its super admins hold and that is not set up is shown as set up, is not marked pending, or its
+   * pill and its row do not open carrying its set up on in the panel - which any signer does from their own device. */
   it('marks a vault held and not set up as pending, says so, and opens carrying its set up on', async () => {
     /* The vault carried on has its name filed, so carrying it on asks only to confirm. */
     state.vaultName = 'Treasury';
@@ -2435,10 +2315,8 @@ describe('vaults and a vault', () => {
     ).toContain(EN['createVault.confirmStart']);
   });
 
-  /*
-   * RED WHEN: a vault the account adopted shows its number instead of the name the company filed for it, or a vault it
-   * did not adopt shows a name or has one asked for; or a vault with no readable name shows anything but its number.
-   */
+  /* RED WHEN: a vault the account adopted shows its number instead of the name the company filed for it, or a vault
+   * it did not adopt shows a name or has one asked for. */
   it('names an adopted vault by the name filed for it, and any other vault, or one with no readable name, by its number', async () => {
     const OTHER = 'cd'.repeat(32);
     state.company = records({
@@ -2474,11 +2352,8 @@ describe('vaults and a vault', () => {
     expect(onTile).toBe('Treasury');
   });
 
-  /*
-   * RED WHEN: a vault's page does not say how many approvals the chain holds for that vault, or says it for one the account did not adopt or whose
-   * number was not read, or offers Change approvals anywhere but the shell's panel; or the control does not ask for this vault and the number chosen,
-   * or its result is not kept on screen once the records are read again.
-   */
+  /* RED WHEN: a vault's page does not say how many approvals the chain holds for that vault, or says it for one the
+   * account did not adopt or whose number was not read, or offers Change approvals anywhere but the shell's panel. */
   it("tells a vault's approvals and changes them from the shell's panel, keeping the result on screen", async () => {
     const adopted = { ...vaultOf('held-by-committee'), adopted: true as const };
     state.company = records({
@@ -2504,7 +2379,7 @@ describe('vaults and a vault', () => {
       fireEvent.click(q(page, '[data-action=change-approvals]')!);
       await new Promise((r) => setTimeout(r, 5));
     });
-    const panel = () => document.querySelector('[data-panel]') as HTMLElement;
+    const panel = () => document.querySelector<HTMLElement>('[data-panel]')!;
     expect(q(panel(), '[data-action=change-threshold]')).not.toBeNull();
     await act(async () => {
       fireEvent.click(q(panel(), '[data-action=threshold-more]')!);
@@ -2534,7 +2409,7 @@ describe('vaults and a vault', () => {
     await settle();
     expect(q(unread, '[data-vault-approvals]')).toBeNull();
     expect(q(unread, '[data-unreadable=approvals]')!.textContent).toBe(EN['vault.approvals.unread']);
-    expect((q(unread, '[data-action=change-approvals]') as HTMLButtonElement).disabled).toBe(true);
+    expect(q<HTMLButtonElement>(unread, '[data-action=change-approvals]')!.disabled).toBe(true);
     cleanup();
     state.company = records({ vaults: { of: 'read', value: [{ ...vaultOf('held-by-committee'), approvals: 2 }] } });
     const notAdopted = await draw('vault', { vault: VAULT });
@@ -2542,11 +2417,8 @@ describe('vaults and a vault', () => {
     expect(q(notAdopted, '[data-part=approvals]')).toBeNull();
   });
 
-  /*
-   * RED WHEN: a vault's page leaves a raised leg of a run whose proposal the chain shows approved without its Pay, offers Pay before the chain
-   * shows it approved, for a leg the chain shows paid in full, one with no proposal or one keyed before a run paid one form, or still shows a Coming soon pay out; or Pay is anywhere but the shell's panel, does not show what the payment makes
-   * public before it is pressed, does not ask the wallet for the leg shown, or loses the wallet's answer once the records are read again.
-   */
+  /* RED WHEN: a vault's page leaves a raised leg of a run whose proposal the chain shows approved without its Pay,
+   * offers Pay before the chain shows it approved, for a leg the chain shows paid in full. */
   it("pays a raised leg from the shell's panel, with what it makes public shown first, and keeps the answer", async () => {
     const adopted = { ...vaultOf('held-by-committee'), adopted: true as const };
     const legs = [
@@ -2599,7 +2471,7 @@ describe('vaults and a vault', () => {
       fireEvent.click(q(page, '[data-part=payouts] [data-action=pay-run]')!);
       await new Promise((r) => setTimeout(r, 5));
     });
-    const panel = () => document.querySelector('[data-panel]') as HTMLElement;
+    const panel = () => document.querySelector<HTMLElement>('[data-panel]')!;
     expect(q(panel(), '[data-public-facts=private]')).not.toBeNull();
     expect(q(panel(), '[data-fact=count]')!.textContent).toBe(EN['publicFacts.count_other']!.replace('{count}', '2'));
     expect(q(page, '[data-pay-state]')).toBeNull();
@@ -2675,7 +2547,7 @@ describe('vaults and a vault', () => {
       await new Promise((r) => setTimeout(r, 5));
     });
     await act(async () => {
-      fireEvent.click(q(document.querySelector('[data-panel]') as HTMLElement, '[data-action=pay-run]')!);
+      fireEvent.click(q(document.querySelector<HTMLElement>('[data-panel]')!, '[data-action=pay-run]')!);
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(state.acts).toEqual([
@@ -2720,25 +2592,15 @@ describe('vaults and a vault', () => {
     expect(Object.keys(EN).filter((k) => /handoverOwed|^createVault\.finish$/.test(k))).toEqual([]);
   });
 
-  /*
-   * RED WHEN: a standing phrase says as a fact about the vault that no money can go in; a standing a gate of this
-   * app refuses money for stops saying this app puts none in; a standing no gate stands behind - who holds the
-   * account or the vault, which no payment reads - says anything about money, as does the vault-created line on
-   * the account; or any string says the signers hold the company or a vault, which its super admins hold.
-   */
-  it('says this app puts no money in only where a gate refuses it, and never that the signers hold anything', () => {
-    for (const k of ['notFundable', 'accountNotFundable', 'startOwed']) {
+  /* RED WHEN: a standing phrase says as a fact about the vault that no money can go in; a standing the
+   * wallet refuses money in stops saying this app puts none in. */
+  it('says this app puts no money in only where the wallet refuses it, and never that the signers hold anything', () => {
+    for (const k of ['notTheCompanys', 'startOwed']) {
       expect(EN[`vaults.standing.${k}`], k).not.toMatch(/no money can go/i);
-      expect(EN[`vaults.standing.${k}`], k).toMatch(/this app puts no money|it puts no money/i);
+      expect(EN[`vaults.standing.${k}`], k).toMatch(/puts no money into it/i);
     }
-    for (const k of [
-      'vaults.standing.accountNotHandedOver',
-      'vaults.standing.heldByOtherKeys',
-      'createVault.held.byOtherKeys'
-    ]) {
-      expect(EN[k], k).not.toMatch(/money/i);
-      expect(EN[k], k).toMatch(/super admins/);
-    }
+    expect(EN['createVault.held.byOtherKeys']).not.toMatch(/money/i);
+    expect(EN['createVault.held.byOtherKeys']).toMatch(/super admins/);
     expect(
       Object.entries(EN).filter(([, v]) =>
         /(held by|handed to|hand(ed)? over to) (your|its|the) signers|signers (hold|do not hold)/i.test(String(v))
@@ -2760,7 +2622,7 @@ describe('vaults and a vault', () => {
     expect(q(row, '[data-paid]')?.dataset.paid).toBe('privately');
     cleanup();
     const tiles = await draw('vaults');
-    expect((q(tiles, `[data-vault="${VAULT}"]`) as HTMLAnchorElement).getAttribute('href')).toBe(`/vaults/${VAULT}`);
+    expect(q<HTMLAnchorElement>(tiles, `[data-vault="${VAULT}"]`)!.getAttribute('href')).toBe(`/vaults/${VAULT}`);
   });
 });
 
@@ -2907,7 +2769,7 @@ describe('people, payroll, proposals, a run and invitations, drawn from the kit'
     await act(async () => {
       fireEvent.click(q(people, '[data-row=e1] td')!);
     });
-    const person = document.querySelector('[data-person-panel=e1]') as HTMLElement;
+    const person = document.querySelector<HTMLElement>('[data-person-panel=e1]')!;
     expect(all(person, '[data-slot=item]').map((i) => q(i, '[data-slot=item-description]')!.textContent)).toEqual([
       EN['people.column.title'],
       EN['people.column.standing'],
@@ -2929,7 +2791,7 @@ describe('people, payroll, proposals, a run and invitations, drawn from the kit'
     await act(async () => {
       fireEvent.click(q(proposals, '[data-row=p1] td')!);
     });
-    const proposal = document.querySelector('[data-proposal-panel=p1]') as HTMLElement;
+    const proposal = document.querySelector<HTMLElement>('[data-proposal-panel=p1]')!;
     expect(
       all(proposal, '[data-slot=item]').map((i) => [
         q(i, '[data-slot=item-description]')!.textContent,

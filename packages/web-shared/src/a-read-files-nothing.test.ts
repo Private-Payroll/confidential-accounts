@@ -5,8 +5,10 @@ import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { describe, expect, it } from 'vitest';
 
 import { believeAll, NO_NOTES } from './company-view.test-support.js';
-import { HttpSealedPoolStore, ReadFilesNothing, type ThroughTheView } from './http-sealed-pool-store.js';
-import type { InvitationSend as WireSend } from './invitation-on-device.js';
+import { HttpSealedPoolStore } from './http-sealed-pool-store.js';
+import type { InvitationSend as WireSend } from './invitation-refusals.js';
+import type { ThroughTheView } from './sealed-store-reach.js';
+import { ReadFilesNothing } from './sealed-store-refusals.js';
 import { readRoutesOverSend } from './testing/service-routes-in-memory.js';
 import { storeReachOver } from './testing/writes-over-a-send.js';
 import { recordsReadHere } from './vault-page-doors.js';

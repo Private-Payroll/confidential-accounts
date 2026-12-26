@@ -1,29 +1,31 @@
-/**
- * The fee payer adds only DUST to a company's transaction, and the company's wallet balances only its own
- * shielded and unshielded coins. The wallet SDK balances every kind of token when a balance names none, so
- * each balance must name its kinds in the options the SDK reads, or the fee payer's public NIGHT pays for
- * the company's legs.
- */
-import { describe, it, expect } from 'vitest';
+/** The fee payer names the kinds it balances: the wallet SDK balances every kind when none is named, its NIGHT too. */
 import { Intent, Transaction } from '@midnightntwrk/ledger-v9';
-import { WalletFeeSponsor, type SponsorWallet } from './sponsor.js';
-import { SponsoredCustomerWallet, type BalancingWallet } from './wallet.js';
+import { describe, expect, it } from 'vitest';
+
+import { type SponsorWallet, WalletFeeSponsor } from './sponsor.js';
+
+/** A stand-in taken as the wallet SDK's own type, which only the SDK can build. */
+function asA<T>(standIn: unknown): T;
+function asA(standIn: unknown): unknown {
+  return standIn;
+}
 
 /** What a balance spent, by kind, as the wallet SDK decides it: every kind, unless the options name some. */
 const kindsBalanced = (options: unknown): string[] => {
-  const named = (options as { tokenKindsToBalance?: unknown } | undefined)?.tokenKindsToBalance;
-  return Array.isArray(named) ? [...named] : ['dust', 'shielded', 'unshielded'];
+  const named: unknown = Reflect.get(Object(options), 'tokenKindsToBalance');
+  return Array.isArray(named) ? named.map(String) : ['dust', 'shielded', 'unshielded'];
 };
 
 /** A finalised transaction with one intent and no DUST spends, which the fee ceiling reads as costing nothing. */
-const finalised = () => Transaction.fromParts('undeployed', undefined, undefined, Intent.new(new Date(Date.now() + 60_000))).bind();
+const finalised = () =>
+  Transaction.fromParts('undeployed', undefined, undefined, Intent.new(new Date(Date.now() + 60_000))).bind();
 
 const handle = { serialize: () => new Uint8Array([1]), stage: 'Finalized' };
 
 describe('who pays which leg of a company transaction', () => {
   it('the fee payer balances DUST only, so its public NIGHT never pays for a company', async () => {
     const spent: string[][] = [];
-    const wallet = {
+    const wallet = asA<SponsorWallet>({
       handleOf: () => handle,
       ledgerTransactionOf: (tx: unknown) => tx,
       balanceFinalizedTransaction: async (_tx: unknown, options: unknown) => {
@@ -31,44 +33,27 @@ describe('who pays which leg of a company transaction', () => {
         return { type: 'FINALIZED_TRANSACTION' };
       },
       finalizeRecipe: async () => finalised(),
-      submitTransaction: async () => 'tx',
-      revert: async () => {},
+      revert: async () => undefined,
       estimateFee: async () => 1n,
       paidFee: async () => 1n,
-      balances: async () => ({ dust: 10n, night: 10n }),
-    } as unknown as SponsorWallet;
-    await new WalletFeeSponsor(wallet, { perTransaction: 1_000n }).addFeeAndFinalise(finalised(), new Date());
+      balances: async () => ({ dust: 10n, night: 10n })
+    });
+    await new WalletFeeSponsor(wallet, { perTransaction: 1_000n }).addFeeToHandBack(finalised(), new Date());
     // RED WHEN the fee payer's balance stops naming its kinds where the SDK reads them, and so balances them all.
     expect(spent).toEqual([['dust']]);
-  });
-
-  it('the company balances its own shielded and unshielded coins, and never DUST', async () => {
-    const spent: string[][] = [];
-    const wallet = {
-      adoptTransaction: () => handle,
-      balanceUnboundTransaction: async (_tx: unknown, options: unknown) => {
-        spent.push(kindsBalanced(options));
-        return { type: 'UNBOUND_TRANSACTION' };
-      },
-      signRecipe: async (recipe: unknown) => recipe,
-      finalizeRecipe: async () => handle,
-      revert: async () => {},
-    } as unknown as BalancingWallet;
-    const company = new SponsoredCustomerWallet(wallet, async () => ({}) as never, { coinPublicKey: 'c', encryptionPublicKey: 'e' });
-    await company.balanceOwnLegs(finalised(), new Date());
-    // RED WHEN the company's balance stops naming its kinds where the SDK reads them, and so spends DUST it does not hold.
-    expect(spent).toEqual([['shielded', 'unshielded']]);
   });
 });
 
 describe('what the fee payer hands its wallet', () => {
   it('adopts a company transaction by its bytes, and refuses anything that is not one', async () => {
     const { finalisedHandleFor } = await import('./sponsor.js');
-    const adopted: Array<[number[], string]> = [];
-    const handleFor = finalisedHandleFor(((bytes: Uint8Array, stage: string) => {
-      adopted.push([[...bytes], stage]);
-      return { adopted: true };
-    }) as never);
+    const adopted: [number[], string][] = [];
+    const handleFor = finalisedHandleFor(
+      asA((bytes: Uint8Array, stage: string) => {
+        adopted.push([[...bytes], stage]);
+        return { adopted: true };
+      })
+    );
     expect(handleFor({ serialize: () => Uint8Array.of(7) })).toEqual({ adopted: true });
     // RED WHEN the transaction's bytes are not what the wallet is asked to adopt, or not as a finalised one.
     expect(adopted).toEqual([[[7], 'Finalized']]);

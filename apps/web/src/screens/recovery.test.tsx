@@ -22,7 +22,7 @@ vi.hoisted(() => {
 });
 const kr = vi.hoisted(() => ({
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   steps: [] as { step: number; steps: number }[],
   window: { of: 'read', inForce: null, waiting: null } as unknown,
   hold: null as Promise<void> | null,
@@ -188,14 +188,13 @@ const stopped = (refused?: string, over: Record<string, unknown> = {}) => ({
   of: 'stopped',
   step: 3,
   steps: 3,
-  relayed: 0,
   unconfirmed: 0,
   why: 'check-failed',
   ...(refused === undefined ? {} : { refused }),
   ...over
 });
 const raised = async () => {
-  kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: told() };
+  kr.ended = { of: 'done', steps: 3, outcome: told() };
   await press('[data-action=raise-recovery]');
   kr.acts = [];
 };
@@ -213,7 +212,7 @@ beforeEach(() => {
   kr.records = { of: 'unreadable' };
   kr.recordReads = 0;
   kr.round = { held: 'open', approvals: 1, needed: 2 };
-  kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: told() };
+  kr.ended = { of: 'done', steps: 3, outcome: told() };
   saved.blobs = [];
   saved.names = [];
   URL.createObjectURL = ((b: Blob) => {
@@ -278,7 +277,7 @@ describe('raising', () => {
   /* RED WHEN: the window's press does not ask the wallet to set the length chosen, or a change waiting is not shown with its signatures. */
   it('shows a change waiting with its signatures, and asks the wallet to sign it', async () => {
     kr.window = { of: 'read', inForce: null, waiting: { seconds: 6 * 86400, signed: 1, needed: 2 } };
-    kr.ended = { of: 'done', steps: 4, relayed: 0, outcome: { state: 'in-force', signed: 2, needed: 2 } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'in-force', signed: 2, needed: 2 } };
     await draw();
     expect(text('[data-window-waiting]')).toBe(
       words('recovery.window.waiting', { length: '6 days', signed: 1, needed: 2 })
@@ -356,7 +355,7 @@ describe('raising', () => {
     const first = kr.reads;
     await press('[data-action=raise-recovery]');
     expect(kr.reads).toBe(first);
-    kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: { state: 'carried-out', approvals: 2, needed: 2 } };
+    kr.ended = { of: 'done', steps: 3, outcome: { state: 'carried-out', approvals: 2, needed: 2 } };
     await press('[data-action=carry-out-recovery]');
     expect(kr.reads).toBeGreaterThan(first);
   });
@@ -370,7 +369,6 @@ describe('approving and carrying out', () => {
     kr.ended = {
       of: 'done',
       steps: 3,
-      relayed: 0,
       outcome: { state: 'waiting-for-approvals', approvals: 2, needed: 3 }
     };
     await press('[data-action=approve-recovery]');
@@ -387,7 +385,7 @@ describe('approving and carrying out', () => {
     expect(text('[data-acted=approve]')).toBe(
       `${words('recovery.done.approve')} ${words('proposal.act.counted', { approvals: 2, needed: 3 })}`
     );
-    kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: { state: 'carried-out', approvals: 3, needed: 3 } };
+    kr.ended = { of: 'done', steps: 3, outcome: { state: 'carried-out', approvals: 3, needed: 3 } };
     await press('[data-action=approve-recovery]');
     expect(text('[data-acted=approve]')).toContain(words('recovery.done.carried'));
   });
@@ -399,7 +397,6 @@ describe('approving and carrying out', () => {
     kr.ended = {
       of: 'done',
       steps: 2,
-      relayed: 0,
       outcome: { state: 'waiting-for-approvals', approvals: 1, needed: 2 }
     };
     await press('[data-action=carry-out-recovery]');
@@ -593,6 +590,13 @@ describe("the company's records, each state in its own words", () => {
     cleanup();
     await states({ stopped: { stop: 'dishonest', seq: 7, anchoredBy: null, why: 'x' } });
     expect(text('[data-stop=dishonest]')).toContain(words('recovery.records.stop.unsigned'));
+    cleanup();
+    await states({ stopped: { stop: 'unreadable', seq: 7, anchoredBy: 'ab'.repeat(32) } });
+    /* RED WHEN: a batch this device cannot read yet is shown as false, or as one to recover past. */
+    expect(text('[data-records-state=stopped]')).toBe(
+      words('recovery.records.stop.unreadable', { batch: 8 }) +
+        words('recovery.records.stop.signedBy', { seat: 'abababababab' })
+    );
   });
 
   /* RED WHEN: where the check began is not said for a device that began near the latest or at a run its approvers vouched for, or the run is not named. */

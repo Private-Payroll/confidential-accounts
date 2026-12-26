@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { privateAddressHere, publicAddressElsewhere, publicAddressHere } from '../addresses-here.test-support.js';
 import type { ProposalRow } from './company-rows.js';
+import type * as CompanyVaultsRead from './company-vaults-read.js';
 import type * as FilingJudge from './filing-judge.js';
 import { aViewOf } from './page-view.test-support.js';
 import type { ProposalActed } from './proposal-acts.js';
@@ -21,10 +22,15 @@ const LABEL = `co_${'c1'.repeat(32)}`;
 const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as Record<string, unknown>,
+  ended: { of: 'done', steps: 1 } as Record<string, unknown>,
   named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   calls: 0,
+  vaultName: null as string | null,
   throws: null as Error | null
+}));
+vi.mock('./company-vaults-read.js', async (real) => ({
+  ...(await real<typeof CompanyVaultsRead>()),
+  readVaultName: async () => kr.vaultName
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('./filing-judge.js', async (real) => ({
@@ -69,9 +75,8 @@ const stopped = (refused?: string) => ({
   of: 'stopped',
   step: 3,
   steps: 4,
-  relayed: 0,
   unconfirmed: 0,
-  why: refused === undefined ? 'relay-refused' : 'check-failed',
+  why: refused === undefined ? 'call-refused' : 'check-failed',
   ...(refused === undefined ? {} : { refused })
 });
 
@@ -128,7 +133,7 @@ describe('approving a proposal from the list', () => {
   it('asks the wallet to approve exactly the proposal pressed, by its id and kind', async () => {
     const m = await load();
     kr.acts.length = 0;
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'approved', approvals: 2, needed: 2 } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'approved', approvals: 2, needed: 2 } };
     expect(await m.approveProposal('u1', aViewOf('acc_Company00001'), row())).toEqual({
       of: m.PROPOSAL_ACTED.done,
       state: 'approved',
@@ -151,7 +156,7 @@ describe('approving a proposal from the list', () => {
   it('hands the wallet a count and an amount as whole numbers in decimal, and no field over the proposal or its kind', async () => {
     const m = await load();
     kr.acts.length = 0;
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'approved', approvals: 1, needed: 2 } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'approved', approvals: 1, needed: 2 } };
     await m.approveProposal(
       'u1',
       aViewOf('acc_Company00001'),
@@ -193,7 +198,7 @@ describe('approving a proposal from the list', () => {
       ['set-policy-bar', 'policy-bar']
     ] as const) {
       kr.acts.length = 0;
-      kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'approved', approvals: 1, needed: 2 } };
+      kr.ended = { of: 'done', steps: 4, outcome: { state: 'approved', approvals: 1, needed: 2 } };
       await m.approveProposal('u1', aViewOf('acc_Company00001'), row({ kind, asks }));
       expect(kr.acts, kind).toEqual([
         {
@@ -286,7 +291,7 @@ describe('withdrawing a proposal from the list', () => {
       ['set-policy-bar', 'policy-bar']
     ] as const) {
       kr.acts.length = 0;
-      kr.ended = { of: 'done', steps: 3, relayed: 1, outcome: { state: 'withdrawn', proposal: 'prop_0001' } };
+      kr.ended = { of: 'done', steps: 3, outcome: { state: 'withdrawn', proposal: 'prop_0001' } };
       expect(await m.withdrawProposal('u1', aViewOf('acc_Company00001'), row({ kind })), kind).toMatchObject({
         of: m.PROPOSAL_ACTED.done,
         state: 'withdrawn'
@@ -389,15 +394,14 @@ describe('before either act reaches the wallet', () => {
   });
 
   /* RED WHEN: a stop after the wallet handed transactions over is told as one that sent nothing. */
-  it('says a stop handed transactions over when any were sent or left unconfirmed', async () => {
+  it('says a stop handed transactions over when any were sent', async () => {
     const m = await load();
-    for (const [relayed, unconfirmed, handedOver] of [
-      [0, 0, false],
-      [1, 0, true],
-      [0, 1, true]
+    for (const [unconfirmed, handedOver] of [
+      [0, false],
+      [1, true]
     ] as const) {
-      kr.ended = { ...stopped('act.approve-proposal.why.not-approved'), relayed, unconfirmed };
-      expect(await m.approveProposal('u1', aViewOf('acc_Company00001'), row()), `${relayed}/${unconfirmed}`).toEqual({
+      kr.ended = { ...stopped('act.approve-proposal.why.not-approved'), unconfirmed };
+      expect(await m.approveProposal('u1', aViewOf('acc_Company00001'), row()), `${unconfirmed}`).toEqual({
         of: m.PROPOSAL_ACTED.stopped,
         act: m.PROPOSAL_ACT.approve,
         why: 'not-approved',
@@ -416,7 +420,7 @@ describe('changing the approvals the company needs', () => {
   it("asks the wallet to change the company's approvals to exactly the number chosen, as a whole number in decimal", async () => {
     const m = await load();
     kr.acts.length = 0;
-    kr.ended = { of: 'done', steps: 5, relayed: 2, outcome: { state: 'carried-out', approvals: 2, needed: 2 } };
+    kr.ended = { of: 'done', steps: 5, outcome: { state: 'carried-out', approvals: 2, needed: 2 } };
     expect(await m.changeThreshold('u1', aViewOf('acc_Company00001'), 3, known)).toEqual({
       of: m.PROPOSAL_ACTED.done,
       state: 'carried-out',
@@ -432,11 +436,28 @@ describe('changing the approvals the company needs', () => {
     const vault = 'ab'.repeat(32);
     kr.acts.length = 0;
     kr.calls = 0;
-    kr.ended = { of: 'done', steps: 5, relayed: 2, outcome: { state: 'carried-out', approvals: 2, needed: 2 } };
+    kr.ended = { of: 'done', steps: 5, outcome: { state: 'carried-out', approvals: 2, needed: 2 } };
     expect(
       await m.changeThreshold('u1', aViewOf('acc_Company00001'), 3, { now: 2, seated: 4 }, undefined, vault)
     ).toEqual({ of: m.PROPOSAL_ACTED.done, state: 'carried-out', approvals: 2, needed: 2 } satisfies ProposalActed);
     expect(kr.acts).toEqual([{ ...wallet, threshold: '3', vault }]);
+    /* RED WHEN: the wallet is not told what the company calls the vault, so its window can name it only by nothing. */
+    kr.vaultName = 'Payroll';
+    await m.changeThreshold('u1', aViewOf('acc_Company00001'), 3, { now: 2, seated: 4 }, undefined, vault);
+    await m.retireVault('u1', aViewOf('acc_Company00001'), vault);
+    expect(kr.acts.slice(1).map((a) => [a['vault'], a['called']])).toEqual([
+      [vault, 'Payroll'],
+      [vault, 'Payroll']
+    ]);
+    kr.acts.length = 0;
+    /* RED WHEN: a withdrawal, whose act takes no vault's name, is sent one, which the wallet refuses. */
+    await m.withdrawProposal(
+      'u1',
+      aViewOf('acc_Company00001'),
+      row({ kind: 'set-threshold', raisedByYou: true, asks: { vault } })
+    );
+    expect(kr.acts[0]).not.toHaveProperty('called');
+    kr.vaultName = null;
     kr.acts.length = 0;
     kr.calls = 0;
     const P = m.THRESHOLD_PROBLEM;
@@ -585,7 +606,6 @@ describe("paying an approved run's leg", () => {
     kr.ended = {
       of: 'done',
       steps: 5,
-      relayed: 2,
       outcome: { state: 'paid', paid: 2, owed: 0, unseen: 0, charge: 'none', approvals: 2, needed: 2 }
     };
     expect(await m.payRun('u1', aViewOf('acc_Company00001'), ask)).toEqual({
@@ -640,7 +660,7 @@ describe("paying an approved run's leg", () => {
         { state: 'awaiting-approvals', paid: null, owed: null, unseen: null }
       ]
     ] as const) {
-      kr.ended = { of: 'done', steps: 5, relayed: 0, outcome };
+      kr.ended = { of: 'done', steps: 5, outcome };
       expect(await m.payRun('u1', aViewOf('acc_Company00001'), ask), outcome.state).toEqual({ of: 'done', ...told });
     }
   });
@@ -684,7 +704,7 @@ describe("paying an approved run's leg", () => {
         unseen: 0
       });
     }
-    kr.ended = { ...stopped('act.pay-run.why.not-paid'), relayed: 1 };
+    kr.ended = { ...stopped('act.pay-run.why.not-paid'), unconfirmed: 1 };
     expect(await m.payRun('u1', aViewOf('acc_Company00001'), ask)).toEqual({
       of: 'stopped',
       why: W.notPaid,
@@ -729,7 +749,6 @@ describe("raising a retry of a run's people", () => {
     kr.ended = {
       of: 'done',
       steps: 5,
-      relayed: 1,
       outcome: { state: 'raised', run: 'run_1', proposal: 'prop_3', approvals: 1, needed: 2 }
     };
     expect(await m.retryRun('u1', aViewOf('acc_Company00001'), retry, undefined, NOW)).toEqual({
@@ -790,7 +809,6 @@ describe("raising a retry of a run's people", () => {
       of: 'stopped',
       step: 1,
       steps: 4,
-      relayed: 0,
       unconfirmed: 0,
       why: 'check-failed',
       refused: 'act.raise-run.why.not-as-shown'
@@ -800,7 +818,7 @@ describe("raising a retry of a run's people", () => {
       why: 'not-as-shown',
       handedOver: false
     });
-    kr.ended = { ...kr.ended, relayed: 1, refused: 'act.raise-run.why.raise-may-be-sent' };
+    kr.ended = { ...kr.ended, unconfirmed: 1, refused: 'act.raise-run.why.raise-may-be-sent' };
     expect(await m.retryRun('u1', aViewOf('acc_Company00001'), retry, undefined, NOW)).toEqual({
       of: 'stopped',
       why: 'may-be-sent',
@@ -841,7 +859,6 @@ describe('raising a run the wallet draws', () => {
     of: 'stopped',
     step: 1,
     steps: 4,
-    relayed: 0,
     unconfirmed: 0,
     why: 'check-failed',
     refused: `act.raise-run.why.${code}`
@@ -855,7 +872,6 @@ describe('raising a run the wallet draws', () => {
     kr.ended = {
       of: 'done',
       steps: 5,
-      relayed: 1,
       outcome: { state: 'raised', run: 'run_9', proposal: 'prop_9', approvals: 1, needed: 2 }
     };
     expect(await m.raiseRun('u1', aViewOf('acc_Company00001'), run, undefined, NOW)).toEqual({
@@ -900,7 +916,7 @@ describe('raising a run the wallet draws', () => {
       ).toEqual({ of: 'refused', why: ACT_REFUSAL.didNotFinish });
     }
     expect(kr.calls).toBe(0);
-    kr.ended = { of: 'done', steps: 5, relayed: 1, outcome: { state: 'raised' } };
+    kr.ended = { of: 'done', steps: 5, outcome: { state: 'raised' } };
     expect(await m.raiseRun('u1', aViewOf('acc_Company00001'), run, undefined, NOW)).toEqual({
       of: 'done',
       state: 'raised',
@@ -968,13 +984,13 @@ describe('raising a run the wallet draws', () => {
         handedOver: false
       });
     }
-    kr.ended = { ...refusing('raise-may-be-sent'), relayed: 1 };
+    kr.ended = { ...refusing('raise-may-be-sent'), unconfirmed: 1 };
     expect(await m.raiseRun('u1', aViewOf('acc_Company00001'), run, undefined, NOW)).toEqual({
       of: 'stopped',
       why: W.mayBeSent,
       handedOver: true
     });
-    kr.ended = { of: 'stopped', step: 2, steps: 4, relayed: 0, unconfirmed: 0, why: 'declined' };
+    kr.ended = { of: 'stopped', step: 2, steps: 4, unconfirmed: 0, why: 'declined' };
     expect(await m.raiseRun('u1', aViewOf('acc_Company00001'), run, undefined, NOW)).toEqual({
       of: 'stopped',
       why: W.stopped,
@@ -1012,7 +1028,6 @@ describe('raising a one-off payment', () => {
     of: 'stopped',
     step: 1,
     steps: 4,
-    relayed: 0,
     unconfirmed: 0,
     why: 'check-failed',
     refused: `act.one-off-payment.why.${code}`
@@ -1022,7 +1037,7 @@ describe('raising a one-off payment', () => {
   it('asks the wallet once with the vault, currency, amount in whole units, address and reason, and a name or vendor only when given', async () => {
     const m = await load();
     kr.acts = [];
-    kr.ended = { of: 'done', steps: 5, relayed: 1, outcome: { state: 'raised', approvals: 1, needed: 2 } };
+    kr.ended = { of: 'done', steps: 5, outcome: { state: 'raised', approvals: 1, needed: 2 } };
     expect(
       await m.raiseOneOff('u1', aViewOf('acc_Company00001'), { ...draft, payee: ` ${PUBLIC} `, reason: ' Chairs ' })
     ).toEqual({ of: 'done', state: 'raised', approvals: 1, needed: 2 });
@@ -1120,7 +1135,7 @@ describe('raising a one-off payment', () => {
         handedOver: false
       });
     }
-    kr.ended = { ...refusing('raise-may-be-sent'), relayed: 1 };
+    kr.ended = { ...refusing('raise-may-be-sent'), unconfirmed: 1 };
     expect(await m.raiseOneOff('u1', aViewOf('acc_Company00001'), draft)).toMatchObject({
       of: 'stopped',
       why: W.mayBeSent,

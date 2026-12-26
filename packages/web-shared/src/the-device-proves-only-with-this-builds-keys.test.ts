@@ -40,9 +40,6 @@ const fileFor = (url: string): string | null => {
   return null;
 };
 const HAS_KEYS = provingKeysHere();
-/* A deposit's warm-up also fetches the keys of the network's output circuit, which a deposit's coin is made with. */
-const HAS_NETWORK_KEYS =
-  existsSync(join(ROOT, NETWORK_KEYS, 'output.prover')) && existsSync(join(ROOT, NETWORK_KEYS, 'output.verifier'));
 
 /** A pretend service: the real files, except those a test has changed. */
 const aService = () => {
@@ -156,66 +153,6 @@ describe.skipIf(!HAS_KEYS)(
       if (isVerifierKeyProvider(accountZkConfig))
         await refused(accountZkConfig.getVerifierKey('adopt'), 'other-bytes-served');
       expect((await deps.vaultKeys.getVerifierKey('retire')).length).toBeGreaterThan(0);
-    }, 60_000);
-
-    it("the worker's own loader warms a deposit's keys through the checked source, so another build's key is refused", async () => {
-      /* In a run with keys, the network's output keys missing from the wallet are a failure, never a stand-down. */
-      if (!HAS_NETWORK_KEYS)
-        throw new Error(`${NETWORK_KEYS}/output.prover or .verifier is missing: \`npm run vendor-keys\` fetches them`);
-      /* RED WHEN: the files fetched right after sign-in are read through a source that does not check them against this build. */
-      const s = aService();
-      s.changed.add('/artefacts/vault/keys/deposit.prover');
-      // Each circuit answers with nothing, and only once every key the warm-up asked for has settled (the busy words
-      // after the asks number the keys fetched), so the changed key's refusal comes first on any machine.
-      let words = 0;
-      let asked: number | null = null;
-      let keysFetched = 0;
-      let released = false;
-      const held: (() => void)[] = [];
-      const releaseOnceTheKeysSettle = (): void => {
-        if (released || asked === null || keysFetched + held.length !== asked || words - asked !== keysFetched) return;
-        released = true;
-        setTimeout(() => {
-          for (const answer of held.splice(0)) answer();
-        }, 0);
-      };
-      const scope = {
-        indexedDB: noStore,
-        console: { warn: () => undefined },
-        postMessage: (word: { kind?: unknown }) => {
-          if (word?.kind !== 'vault-worker-busy') return;
-          words += 1;
-          releaseOnceTheKeysSettle();
-        },
-        fetch: async (input: RequestInfo | URL) => {
-          const url = String(input);
-          asked ??= words;
-          if (!url.includes('/zkir/')) {
-            keysFetched += 1;
-            return s.fetchImpl(url);
-          }
-          if (!released) {
-            await new Promise<void>((answer) => {
-              held.push(answer);
-              releaseOnceTheKeysSettle();
-            });
-          }
-          return new Response(null, { status: 404 });
-        }
-      };
-      const deps = await loadDeps(scope)();
-      words = 0;
-      asked = null;
-      keysFetched = 0;
-      const e = await deps.provingWarmed().then(
-        () => null,
-        (x: unknown) => x
-      );
-      expect(e).toBeInstanceOf(ProvingMaterialRefused);
-      expect(e instanceof ProvingMaterialRefused ? [e.kind, e.keyLocation] : e).toEqual([
-        'other-bytes-served',
-        'deposit'
-      ]);
     }, 60_000);
   }
 );

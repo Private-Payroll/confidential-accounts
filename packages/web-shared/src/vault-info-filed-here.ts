@@ -1,39 +1,34 @@
-/**
- * **A VAULT'S NAME AND DESCRIPTION, FILED FROM A SIGNER'S OWN DEVICE.**
- *
- * `fileVaultInfoHere` files the next version from a seat whose role may file
- * it (an admin, or the founding seat before roles are set), after the version
- * the caller last read; a version another admin filed meanwhile is refused
- * rather than written over. The record is sealed under the company's key for
- * vaults, so every signer reads it (`vaultInfoHere`, `vault-info-here.ts`).
- *
- * Creating a vault files its first version right after the deploy
- * (`createCompanyVault`); an edit screen calls `fileVaultInfoHere` itself.
- * Nothing that moves money reads either.
- */
-import { sealingWith, type KeysHeld } from 'vaults-core/core/company-key.js';
-import { keysByPurpose } from './keys-by-purpose.js';
+/** Files a vault's name and description from a signer's own device. A version another admin filed meanwhile is refused
+ * rather than written over. */
+import { type KeysHeld, sealingWith } from 'vaults-core/core/company-key.js';
 import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
-import { verifiedCompanyFiler, type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { RefusedBecause } from 'vaults-core/core/refused-because.js';
+import { nameOf } from 'vaults-core/core/what-was-thrown.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { type SealedCompanyRecord, verifiedCompanyFiler } from 'vaults-core/midnight/sealed-record-wire.js';
 import {
   openVaultInfo,
   sealVaultInfo,
   VAULT_INFO_KIND,
-  vaultInfoTidied,
+  type VaultInfo,
   VaultInfoRefused,
-  type VaultInfo
+  vaultInfoTidied
 } from 'vaults-core/midnight/vault-info-record.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
-import { FilingNotBelieved } from './http-sealed-pool-store.js';
+
+import { keysByPurpose } from './keys-by-purpose.js';
 import { seatThatMayFileHere } from './may-file-here.js';
-import { said, vaultOf, type VaultInfoDoors } from './vault-info-here.js';
+import { FilingNotBelieved } from './sealed-store-refusals.js';
+import { said, type VaultInfoDoors, vaultOf } from './vault-info-here.js';
 
 export { VaultInfoRefused };
 
-/** A vault's name was not filed. Nothing was filed, unless the sentence says otherwise. */
-export class VaultInfoNotFiled extends Error {
-  constructor(why: string, options?: { cause?: unknown }) {
-    super(why, options);
+/** A vault's name was not filed, and nothing was; `why` is the reason alone. */
+export class VaultInfoNotFiled extends RefusedBecause {
+  constructor(
+    readonly why: string,
+    options?: { cause?: unknown }
+  ) {
+    super(`This vault's name was not filed: ${why}`, 'Nothing was filed.', options);
     this.name = 'VaultInfoNotFiled';
   }
 }
@@ -49,12 +44,8 @@ export class VaultInfoChanged extends Error {
   }
 }
 
-/**
- * Why this device's own seat may not file a vault's name, or null when it may:
- * its seat is in the directory as this device believes it, and its role may
- * file the record (`MAY_FILE`: an admin, or the founding seat), as
- * `seatThatMayFileHere` judges every filing seat.
- */
+/** Why this device's own seat may not file a vault's name, or null when it may, judged as `seatThatMayFileHere`
+ * judges every filing seat: an admin's may, or the founding seat's. */
 async function whyThisSeatMayNotNameAVault(
   doors: Pick<VaultInfoDoors, 'signingSecret' | 'directory'>
 ): Promise<string | null> {
@@ -67,13 +58,18 @@ async function whyThisSeatMayNotNameAVault(
   return typeof seat === 'string' ? seat : null;
 }
 
-/**
- * Files `vault`'s name and description as the version after `over` (null for
- * a vault with none yet). Refuses text the check refuses, a seat that may not
- * file it, and a version filed after `over`; when the newest version already
- * says exactly this and was filed by this seat, it is entered in the company's
- * records again instead of filed twice.
- */
+const sameInfo = (rec: SealedCompanyRecord, keys: KeysHeld, info: VaultInfo): boolean => {
+  try {
+    const opened = openVaultInfo(rec, keysByPurpose(keys).at(rec.keyEpoch));
+    return opened.name === info.name && opened.description === info.description;
+  } catch {
+    /* A version this device cannot open is not this edit: it is never entered again, only filed over or refused as changed. */
+    return false;
+  }
+};
+
+/** Files the version after `over` (null for a vault with none yet). When the newest already says exactly this and this
+ * seat filed it, it is entered in the company's records again instead of filed twice. */
 export async function fileVaultInfoHere(
   doors: VaultInfoDoors,
   input: { readonly vault: string; readonly name: string; readonly description: string; readonly over: number | null }
@@ -81,7 +77,7 @@ export async function fileVaultInfoHere(
   const vault = vaultOf(input.vault);
   const info = vaultInfoTidied(input);
   const may = await whyThisSeatMayNotNameAVault(doors);
-  if (may !== null) throw new VaultInfoNotFiled(`This vault's name was not filed: ${may}. Nothing was filed.`);
+  if (may !== null) throw new VaultInfoNotFiled(`${may}.`);
   const sealing = sealingWith(doors.companyKeys, 0);
   let newest: SealedCompanyRecord | null;
   let newestVersion: number;
@@ -91,8 +87,7 @@ export async function fileVaultInfoHere(
   } catch (e) {
     if (!(e instanceof FilingNotBelieved)) {
       throw new VaultInfoNotFiled(
-        `This vault's name was not filed: the version it has now could not be read (${said(e)}), so ` +
-          'the next version is not known. Nothing was filed.',
+        `the version it has now could not be read (${said(e)}), so ` + 'the next version is not known.',
         { cause: e }
       );
     }
@@ -125,19 +120,8 @@ export async function fileVaultInfoHere(
   try {
     await doors.records.put(rec);
   } catch (e) {
-    if ((e as Error)?.name === 'VaultPoolVersionAlreadyFiled') throw new VaultInfoChanged(newestVersion + 1);
+    if (nameOf(e) === 'VaultPoolVersionAlreadyFiled') throw new VaultInfoChanged(newestVersion + 1);
     throw e;
   }
-  await doors.entered.enter([companyRecordEntry(rec)]);
   return { state: 'filed', version: rec.version };
 }
-
-const sameInfo = (rec: SealedCompanyRecord, keys: KeysHeld, info: VaultInfo): boolean => {
-  try {
-    const opened = openVaultInfo(rec, keysByPurpose(keys).at(rec.keyEpoch));
-    return opened.name === info.name && opened.description === info.description;
-  } catch {
-    /* A version this device cannot open is not this edit: it is never entered again, only filed over or refused as changed. */
-    return false;
-  }
-};

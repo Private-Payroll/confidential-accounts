@@ -139,12 +139,7 @@ export interface PaymentsAmong {
   paid: Hex[];
 }
 
-/** What a send hands the fee payer's lane: `started` is awaited as its write leaves the queue, before anything is sent. */
-export interface WriteStart {
-  readonly started?: () => Promise<void>;
-}
-
-/** An account on a ledger: its opening, its reads, and sending what its signers' devices built, on simulation and chain. */
+/** An account on a ledger: its opening, its reads, and the fee added to what a signer's wallet sends, on simulation and chain. */
 export interface Ledger {
   /** Brings the account into being. On Midnight, deploying the contract. */
   open(accountId: string, opening: AccountOpening): Promise<TxRef>;
@@ -170,9 +165,6 @@ export interface Ledger {
   /** Whether the account's signer set holds this leaf now, read from the chain; null when the account is not there. */
   holdsSigner?(accountId: string, leaf: Hex): Promise<boolean | null>;
 
-  /** True only on a ledger whose companies are sealed, signed and deployed on their founding signer's device. */
-  readonly takesCompaniesFromTheirFoundingSigner?: boolean;
-
   /** The state as sealed under `keyEpoch`. Null when there is none at that epoch. */
   fetch(accountId: string, keyEpoch: number): Promise<LedgerRecord | null>;
 
@@ -184,32 +176,8 @@ export interface Ledger {
    */
   writeInFlight?(): WriteInFlight | null;
 
-  /** Sends a transaction a signer's device already proved, paying its fee; a refusal before sending says nothing was sent. */
-  submitProven?(accountId: string, proven: Uint8Array): Promise<TxRef>;
-
-  /** Sends a proved transaction only when it is exactly one call to `circuit` on the company's contract. */
-  submitProvenCall?(accountId: string, proven: Uint8Array, circuit: string, sending?: WriteStart): Promise<TxRef>;
-
-  /** Sends a transaction a signer's device built for one of the company's vaults; `check` refuses it before anything is booked. */
-  sendVault?(
-    accountId: string,
-    what: string,
-    arrival: VaultTxArrival,
-    bytes: Uint8Array,
-    check: (tx: SubmittedTransaction) => string | null | Promise<string | null>,
-    read: (bytes: Uint8Array) => Promise<SubmittedTransaction>,
-    sending?: WriteStart
-  ): Promise<VaultTxSent>;
-
-  /** Adds only the network fee to a transaction a signer's device proved and hands it back, for its own sender to submit. */
-  feeAddedTo?(
-    accountId: string,
-    what: string,
-    arrival: VaultTxArrival,
-    bytes: Uint8Array,
-    check: (tx: SubmittedTransaction) => string | null | Promise<string | null>,
-    read: (bytes: Uint8Array) => Promise<SubmittedTransaction>
-  ): Promise<FeeAdded>;
+  /** Adds only the network fee to a transaction its owner's wallet finished, and hands it back for that wallet to send. */
+  feeAddedTo?(accountId: string, what: string, finished: SubmittedTransaction): Promise<FeeAdded>;
 
   /**
    * Which implementation is answering, as a closed word written onto records; `describe()` is prose and may change.
@@ -232,24 +200,9 @@ export interface WriteInFlight {
   readonly waiting: number;
 }
 
-/** What a paid vault transaction came to: the fee payer's reference and the hash of the transaction as sent. */
-export interface VaultTxSent extends TxRef {
-  readonly transactionHash: string | null;
-}
-
-/** A device's transaction with only the network fee added, ready for whoever submits it, and the hash it will land under. */
+/** A finished transaction with only the network fee added, and until when it can land. */
 export interface FeeAdded {
   readonly tx: Uint8Array;
-  readonly transactionHash: string | null;
-  /** Tells the fee payer whoever was handed it is done with it, submitted or not; nothing is released. */
-  readonly done?: () => Promise<void>;
+  /** The earliest deadline in the whole transaction, epoch ms, read from it and never taken from the payer's word. */
+  readonly submitBy: number;
 }
-
-/** How a transaction a device sends for a vault arrives. */
-export type VaultTxArrival =
-  /** Proven by the device and moving no coins: a vault's deploy, or its handover. */
-  | 'proven-moving-nothing'
-  /** Proven by the device and finished by the depositor's own wallet: a deposit. */
-  | 'finished-by-the-depositor'
-  /** Proven by the device, moving only a vault's own coins: a private payment out, bound where it is paid for. */
-  | 'proven-moving-the-vaults-own-coins';

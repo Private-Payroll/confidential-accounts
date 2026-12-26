@@ -166,7 +166,7 @@ describe('a vault pool wrapped per signer', () => {
 });
 
 /**
- * `VaultLedger.advancePool` files a write again only when `isALostPoolRace` answers true, so it is pinned against each
+ * A payment files its write again only when `isALostPoolRace` answers true, so it is pinned against each
  * refusal that means a lost race and against everything else.
  */
 describe('a write that lost a race is told apart from a write that failed', () => {
@@ -218,7 +218,7 @@ describe('a write that lost a race is told apart from a write that failed', () =
   });
 });
 
-describe('the pool VaultLedger actually uses', () => {
+describe('the pool a vault keeps', () => {
   const build = () => {
     const a = signer('sgn_a'),
       b = signer('sgn_b');
@@ -602,6 +602,28 @@ describe('A WRITE NEVER RE-SEALS A POOL NARROWER THAN IT FOUND IT', () => {
     const after = (await store.get(VAULT2))!;
     expect(after.version, 'RED WHEN: the refusal happens after the write rather than before it').toBe(before.version);
     expect(openPool(after, 'sgn_b', b.secret).notes, 'RED WHEN: sgn_b can no longer open the record').toEqual([]);
+  });
+
+  it('LEAVES OUT A SIGNER THE ACCOUNT HOLDS NO SEAT FOR ANY MORE, and still refuses to leave out one it does', async () => {
+    const [a, b, c] = [signer('sgn_a'), signer('sgn_b'), signer('sgn_c')] as const;
+    const gone: string[] = [];
+    const store = Object.assign(new MemorySealedPoolStore(), {
+      offTheAccount: async (ids: readonly string[]) => ids.filter((id) => gone.includes(id))
+    });
+    let to = [a.who, b.who, c.who];
+    const pool = new SealedNotePool(store, { signerId: 'sgn_a', wrappingSecret: a.secret }, async () => to);
+    await pool.create(VAULT2, POOL2);
+    const read = await pool.load(VAULT2);
+    to = [a.who];
+    gone.push('sgn_b');
+    /* RED WHEN: one removed signer lets a write leave out another who still holds a seat. */
+    await expect(pool.save(VAULT2, { notes: POOL2.notes }, read.readAt)).rejects.toThrow(/leave out \(sgn_c\)/u);
+    to = [a.who, c.who];
+    await pool.save(VAULT2, { notes: POOL2.notes }, read.readAt);
+    const after = (await store.get(VAULT2))!;
+    /* RED WHEN: a vault's record can never be written again once a signer it was sealed to was removed: no payment leaves it. */
+    expect(after.wrapped.map((w) => w.signerId)).toEqual(['sgn_a', 'sgn_c']);
+    expect(openPool(after, 'sgn_c', c.secret).notes).toEqual([]);
   });
 
   it('allows a save that adds a signer, and one that changes nobody', async () => {

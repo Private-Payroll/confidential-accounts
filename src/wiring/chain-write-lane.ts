@@ -1,15 +1,17 @@
-/** One write at a time per fee payer: the lane each write waits in, and the refusal for a write behind an overdue one. */
-import { WRITE_OVERDUE_AFTER_MS } from 'vaults-core/core/chain-write-bound.js';
-import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
+/** One fee at a time per fee payer: the lane each waits in, and the refusal for one behind a fee that takes too long. */
+import type { FeePayer } from 'vaults-core/midnight/ledger.js';
+import { OUR_PAYER_ANSWERS_WITHIN_MS } from 'vaults-core/midnight/payer-time.js';
+import { FeeNotPaid } from 'vaults-core/midnight/sponsor.js';
 
 /** The clock a lane is judged by; only a test passes another. */
 export interface LaneClock {
   readonly now: () => number;
   readonly overdueAfterMs: number;
 }
-export const REAL_CLOCK: LaneClock = { now: () => Date.now(), overdueAfterMs: WRITE_OVERDUE_AFTER_MS };
+/* Overdue when its person stops waiting for it: whoever is behind it would only wait as long in turn. */
+export const REAL_CLOCK: LaneClock = { now: () => Date.now(), overdueAfterMs: OUR_PAYER_ANSWERS_WITHIN_MS };
 
-/** The write a fee payer is busy with. */
+/** The fee a payer is busy with. */
 export interface Running {
   readonly what: string;
   readonly startedAt: number;
@@ -18,9 +20,8 @@ export interface Running {
   timer: ReturnType<typeof setTimeout> | undefined;
 }
 
-/** A write waiting its turn, and how to turn it away. */
+/** A fee waiting its turn, and how to turn it away. */
 export interface Queued {
-  readonly what: string;
   readonly refuse: (e: Error) => void;
   gaveUp: boolean;
 }
@@ -32,10 +33,10 @@ interface Lane {
   readonly queued: Set<Queued>;
 }
 
-/** The lane each fee payer's writes go through (`ChainLedger.write` says why); weak, so an unheld fee payer is not kept. */
-export const lanes = new WeakMap<FeeSponsor, Lane>();
+/** The lane each payer's fees go through (`ChainLedger.inItsTurn` says why); weak, so an unheld fee payer is not kept. */
+export const lanes = new WeakMap<FeePayer, Lane>();
 
-export const laneOf = (payer: FeeSponsor): Lane => {
+export const laneOf = (payer: FeePayer): Lane => {
   let lane = lanes.get(payer);
   if (!lane) {
     lane = { tail: Promise.resolve(), running: null, queued: new Set() };
@@ -48,23 +49,16 @@ export const isOverdue = (r: Running): boolean => r.overdue || r.clock.now() - r
 
 export const secondsOf = (r: Running): number => Math.max(0, Math.floor((r.clock.now() - r.startedAt) / 1000));
 
-// It reaches whoever made the later write, so it says their request did nothing, when to retry, and what would make it worse.
-export const refusalBehindOverdueWrite = (what: string, r: Running): string =>
-  `${what} was not started, and nothing was spent on it: this deployment's fee payer is still ` +
-  `busy with an earlier write (${r.what}, running since ${new Date(r.startedAt).toISOString()}, ` +
-  `${secondsOf(r)} seconds), longer than a write is expected to take. Nothing else is sent ` +
-  'through that wallet until it finishes, so that no fee is recorded against the wrong ' +
-  'company. Try this again once the health check no longer shows a write in flight - but if ' +
-  'the earlier write was yours, find out first whether it reached the chain, because if it did, ' +
-  'trying again does it a second time. Stopping the server does not undo a write that has ' +
-  'already been sent, and a company being opened would then reach the chain with no record ' +
-  'here, so whoever runs the server should find out whether it landed before stopping it.';
+/** Told to whoever asked for the later fee; it names no company, and nothing of theirs was started. */
+export const busyWithAnotherFee = (r: Running): string =>
+  `the fee payer is busy with another fee, asked for ${secondsOf(r)} seconds ago, longer than a fee should take. ` +
+  'No fee was paid and nothing was sent. Try again in a minute.';
 
-/** Turns away everything queued behind a write that has become overdue. */
+/** Turns away everything queued behind a fee that has become overdue. */
 export const refuseQueued = (lane: Lane, r: Running): void => {
   for (const q of lane.queued) {
     q.gaveUp = true;
-    q.refuse(new Error(refusalBehindOverdueWrite(q.what, r)));
+    q.refuse(new FeeNotPaid(busyWithAnotherFee(r)));
   }
   lane.queued.clear();
 };

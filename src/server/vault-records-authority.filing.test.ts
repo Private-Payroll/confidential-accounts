@@ -32,9 +32,7 @@ beforeAll(async () => {
   const kept = {
     accountId: 'acc_1',
     vault: VAULT as Hex,
-    deployedAt: 'now',
-    deployRef: 'tx',
-    intended: { committee: [], threshold: 1 }
+    recordedAt: 'now'
   };
   await db()
     .store.at(acc1)
@@ -82,13 +80,14 @@ describe("A FILING IS FROM THE KEY ITS FILER'S OWN SEAT ENTRY NAMES", () => {
 });
 
 describe('THE VAULT RECORD ROUTES READ THEIR OWN BODY LIMIT', () => {
-  it('the vault routes are mounted before the general one-megabyte parser', async () => {
+  it('the vault routes are mounted before the general parser', async () => {
     const { readFileSync } = await import('node:fs');
     const index = readFileSync(new URL('./index.ts', import.meta.url), 'utf8').replace(/\s+/gu, ' ');
     const mounted = index.indexOf('await mountRecordsAndChainRoutes(app, {');
     expect(mounted).toBeGreaterThan(-1);
     /* The routes that mount the vault records and vaults are mounted first. */
-    const general = index.indexOf("app.use(express.json({ limit: '1mb' }));");
+    const general = index.indexOf('app.use(express.json({ limit: MOST_SAVED_KEYS_BYTES }));');
+    expect(general).toBeGreaterThan(-1);
     expect(mounted).toBeLessThan(general);
     const routes = readFileSync(new URL('./records-and-chain-routes.ts', import.meta.url), 'utf8').replace(/\s+/gu, '');
     expect(routes).toContain('mountVaultRecords(app,{');

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, ConfirmInYourAccount, Section, SectionRow, useText } from 'vaults-ui';
-import { signChange, type Acted } from '../adapters/committee-change.js';
-import { HANDOVER, readHandover, type Handover } from '../adapters/handover-state.js';
-import { ACTED } from '../adapters/refusals.js';
+
 import { ActRefused } from '../act-refused.js';
-import { useSession } from '../session.js';
+import { type Acted, signChange } from '../adapters/committee-change.js';
+import { HANDOVER, type Handover, readHandover } from '../adapters/handover-state.js';
+import { ACTED } from '../adapters/refusals.js';
 import { useCompanyView } from '../records/company-records.js';
+import { useSession } from '../session.js';
+import { ChangeWent } from './change-went.js';
 
 /** What is said for each state the company can stand in when no change is owed to sign: what holds now, said plainly. */
 const HOLDS: Record<Exclude<Handover['of'], typeof HANDOVER.changeOwed>, (t: ReturnType<typeof useText>) => string> = {
@@ -18,15 +20,8 @@ const HOLDS: Record<Exclude<Handover['of'], typeof HANDOVER.changeOwed>, (t: Ret
   [HANDOVER.anotherPerson]: (t) => t('act.refused.anotherPerson')
 };
 
-/**
- * WHO HOLDS THE COMPANY: the super admins, whose committee holds the company
- * account and every vault. One component, shown in the panel a vault waiting
- * on its account opens and on the page where signers and approvals are set,
- * and nowhere else. It says what holds now. When the super admins have changed
- * and a vault is still held by those from before, it shows the signatures that
- * change has and needs, and offers to sign it in the person's own account.
- * Nothing of the signers is read or asked for here.
- */
+/** Who holds the company: the super admins, and whether a vault is still held by those from before, with the signatures
+ * that change has and needs and the press that signs it in the person's own account. */
 export function CommitteeChange({ onChanged }: { onChanged?: () => void }) {
   const t = useText();
   const { person, company } = useSession();
@@ -37,11 +32,18 @@ export function CommitteeChange({ onChanged }: { onChanged?: () => void }) {
   /** How the last signing ended, if the person has signed here. */
   const [result, setResult] = useState<Acted | null>(null);
 
-  const read = useCallback(async () => {
-    setState(company === null || view === null ? null : await readHandover(person.id, view));
-  }, [person.id, company, view]);
+  const read = useCallback(
+    async () => (company === null || view === null ? null : await readHandover(person.id, view)),
+    [person.id, company, view]
+  );
   useEffect(() => {
-    void read();
+    let alive = true;
+    void read().then((held) => {
+      if (alive) setState(held);
+    });
+    return () => {
+      alive = false;
+    };
   }, [read]);
 
   const sign = async (): Promise<void> => {
@@ -50,7 +52,7 @@ export function CommitteeChange({ onChanged }: { onChanged?: () => void }) {
     setAsking(false);
     setResult(null);
     setResult(await signChange(person.id, view));
-    await read();
+    setState(await read());
     setBusy(false);
     onChanged?.();
   };
@@ -109,7 +111,8 @@ export function CommitteeChange({ onChanged }: { onChanged?: () => void }) {
           ) : null}
         </div>
       )}
-      {result?.of === ACTED.done && state?.of !== HANDOVER.held ? (
+      {result?.of === ACTED.done && result.went !== null ? <ChangeWent went={result.went} /> : null}
+      {result?.of === ACTED.done && result.went === null && state?.of !== HANDOVER.held ? (
         <p className="text-sm" data-acted="sign-change">
           {t('committeeChange.done')}
         </p>

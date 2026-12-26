@@ -14,11 +14,12 @@ import { type JoinCode, signJoinCode } from 'midnight-identity/profile/join-code
 import type { SealedAnswer } from 'vaults-core/core/answer-opened.js';
 import { canonical } from 'vaults-core/core/crypto.js';
 import { openPerson, sealPerson } from 'vaults-core/core/person-record.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
-import { signCompanyFiling, toCompanyWire, verifiedCompanyFiler } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { toCompanyWire, verifiedCompanyFiler } from 'vaults-core/midnight/sealed-record-wire.js';
 import { payeeFor, unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
 import { addPayeeFromCodeHere } from 'vaults-web-shared/invitation-by-code.js';
-import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { type InvitingCompany } from 'vaults-web-shared/invitation-refusals.js';
 import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import {
   AdmissionNotRead,
@@ -126,7 +127,7 @@ describe('THE PEOPLE ARE READ AS THEIR SIGNED RECORDS, WITH NO KEY IN ANY REQUES
     );
     expect((await newestPerson(next.id))!.facts!.status).toBe('pending');
     /* Ada files the next version of that person from her own device, and the payroll is one she believes again. */
-    const refiled = signCompanyFiling(sealPerson({ ...dana.person, status: 'leaver' }, 3, 0, KEY), ADA.signingSecret);
+    const refiled = signedWithItsEntry(sealPerson({ ...dana.person, status: 'leaver' }, 3, 0, KEY), ADA.signingSecret);
     expect(
       (
         await fromAda(`/api/accounts/${CO}/people/${w.id}/status`, {
@@ -135,9 +136,7 @@ describe('THE PEOPLE ARE READ AS THEIR SIGNED RECORDS, WITH NO KEY IN ANY REQUES
         })
       ).status
     ).toBe(201);
-    /* RED WHEN: a version filed and never entered in the company's records is believed - its newest may have been withheld. */
-    expect((await readPeopleHere(adasDevice())).notBelieved).toEqual([w.id]);
-    await ADA.entered.enter([companyRecordEntry(refiled)]);
+    /* RED WHEN: a version is filed without the entry sent with it, so no device believes it. */
     expect((await readPeopleHere(adasDevice())).notBelieved).toEqual([]);
     /* RED WHEN: the read is served to somebody who is not a member. */
     expect((await sendAs('eve')(`/api/accounts/${CO}/people`, { method: 'GET' })).status).toBe(404);
@@ -343,7 +342,7 @@ describe('ADMITTING: THE DECISION THAT MAKES SOMEBODY PAYABLE, MADE ON THE ADMIT
     const w = await waiting(10, codeOf(50, addressOf(50)));
     const here = await hereOf(w.id);
     const wire = (status: 'active' | 'pending', signer = ADA.signingSecret) =>
-      toCompanyWire(signCompanyFiling(sealPerson({ ...here.person, status }, 2, 0, KEY), signer));
+      toCompanyWire(signedWithItsEntry(sealPerson({ ...here.person, status }, 2, 0, KEY), signer));
     const post = (who: string, body: unknown, company = CO) =>
       sendAs(who)(`/api/accounts/${company}/employees/${w.id}/admit`, {
         method: 'POST',
@@ -355,7 +354,7 @@ describe('ADMITTING: THE DECISION THAT MAKES SOMEBODY PAYABLE, MADE ON THE ADMIT
     /* RED WHEN: somebody who is not a member of the company reaches the person at all, or reaches them from another company. */
     expect(await post('eve', wire('active'))).toMatchObject({ status: 404, body: { error: 'account not found' } });
     expect(await post('eve', wire('active'), OTHER)).toMatchObject({ status: 404, body: { error: 'not found' } });
-    const admitted = signCompanyFiling(sealPerson({ ...here.person, status: 'active' }, 2, 0, KEY), ADA.signingSecret);
+    const admitted = signedWithItsEntry(sealPerson({ ...here.person, status: 'active' }, 2, 0, KEY), ADA.signingSecret);
     expect((await post('ada', toCompanyWire(admitted))).status).toBe(201);
     /* Entered in the company's records once kept, as a seat's device enters what it files. */
     await ADA.entered.enter([companyRecordEntry(admitted)]);
@@ -365,7 +364,7 @@ describe('ADMITTING: THE DECISION THAT MAKES SOMEBODY PAYABLE, MADE ON THE ADMIT
         await post(
           'ada',
           toCompanyWire(
-            signCompanyFiling(sealPerson({ ...here.person, status: 'active' }, 3, 0, KEY), ADA.signingSecret)
+            signedWithItsEntry(sealPerson({ ...here.person, status: 'active' }, 3, 0, KEY), ADA.signingSecret)
           )
         )
       ).body
@@ -421,7 +420,7 @@ describe('ADMITTING: THE DECISION THAT MAKES SOMEBODY PAYABLE, MADE ON THE ADMIT
         (await readPeopleHere(adasDevice())).people.find((p) => p.person.id === w.id)?.version ??
         (await readPeopleHere(adasDevice())).notPayable.find((x) => x.here.person.id === w.id)!.here.version;
       /* A seat files a status version with the payee's details changed inside the seal, and enters it; the service checks only the status and the version. */
-      const changed = signCompanyFiling(sealPerson(swapped, version + 1, 0, KEY), ADA.signingSecret);
+      const changed = signedWithItsEntry(sealPerson(swapped, version + 1, 0, KEY), ADA.signingSecret);
       const filed = await sendAs('ada')(`/api/accounts/${CO}/people/${w.id}/status`, {
         method: 'POST',
         body: JSON.stringify({ person: toCompanyWire(changed) })
@@ -436,7 +435,7 @@ describe('ADMITTING: THE DECISION THAT MAKES SOMEBODY PAYABLE, MADE ON THE ADMIT
       ).toBe(false);
       expect(read.notPayable.find((x) => x.here.person.id === w.id)?.why, what).toMatch(why);
       /* Put back as it was, signed and entered, for the next case. */
-      const asItWas = signCompanyFiling(sealPerson(now.person, version + 2, 0, KEY), ADA.signingSecret);
+      const asItWas = signedWithItsEntry(sealPerson(now.person, version + 2, 0, KEY), ADA.signingSecret);
       await sendAs('ada')(`/api/accounts/${CO}/people/${w.id}/status`, {
         method: 'POST',
         body: JSON.stringify({ person: toCompanyWire(asItWas) })
@@ -483,7 +482,7 @@ describe("A STATUS, CHANGED ON A SEAT'S DEVICE", () => {
     expect((await newestPerson(made.person!))!.facts!.status).toBe('leaver');
     /* RED WHEN: the status route files a version that makes a person anything but active or a leaver. */
     const pendingAgain = toCompanyWire(
-      signCompanyFiling(sealPerson({ ...here.person, status: 'pending' }, 3, 0, KEY), ADA.signingSecret)
+      signedWithItsEntry(sealPerson({ ...here.person, status: 'pending' }, 3, 0, KEY), ADA.signingSecret)
     );
     expect(
       (
@@ -537,7 +536,7 @@ describe('A SIGNER MAKES THEMSELVES PAYABLE FROM THEIR OWN DEVICE', () => {
           method: 'POST',
           body: JSON.stringify({
             person: toCompanyWire(
-              signCompanyFiling(sealPerson({ ...payable, status: 'active' }, 2, 0, KEY), ADA.signingSecret)
+              signedWithItsEntry(sealPerson({ ...payable, status: 'active' }, 2, 0, KEY), ADA.signingSecret)
             )
           })
         })

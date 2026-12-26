@@ -23,24 +23,21 @@ import {
   companyRecordEntry,
   entryIdOf,
   type ManifestEntry,
+  signedWithItsEntry,
   vaultRecordEntry
 } from 'vaults-core/midnight/record-manifest.js';
 import {
   type SealedCompanyRecord,
-  signCompanyFiling,
   signFiling,
   toCompanyWire,
   toWire
 } from 'vaults-core/midnight/sealed-record-wire.js';
 import { sealedOf, sealPool } from 'vaults-core/midnight/vault-pool.js';
-import {
-  FilingNotBelieved,
-  HttpCompanyRecordStore,
-  HttpSealedPoolStore,
-  RecordWithheld
-} from 'vaults-web-shared/http-sealed-pool-store.js';
-import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-on-device.js';
-import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
+import { HttpCompanyRecordStore } from 'vaults-web-shared/http-company-record-store.js';
+import { HttpSealedPoolStore } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-refusals.js';
+import { type InvitingCompany } from 'vaults-web-shared/invitation-refusals.js';
 import { type PeopleDevice, readPeopleHere, setStatusHere } from 'vaults-web-shared/people-on-device.js';
 import { type Anchored, anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
@@ -52,6 +49,7 @@ import {
   proposalsListedHere,
   runsListedHere
 } from 'vaults-web-shared/run-rebuilt-here.js';
+import { FilingNotBelieved, RecordWithheld } from 'vaults-web-shared/sealed-store-refusals.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
 import {
   anchoredOver,
@@ -60,6 +58,7 @@ import {
   heldEntering
 } from 'vaults-web-shared/testing/record-tree-double.js';
 import { readRoutesOverSend } from 'vaults-web-shared/testing/service-routes-in-memory.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import {
   foundingRecordsOver,
   listsOver,
@@ -114,13 +113,13 @@ const anchoredByAda = async (): Promise<Anchored> => {
     onChain: acmeChain.onChain,
     service: {
       callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
-      sendProven: async (_c, tx) => {
-        const { previous, batch, held, tag } = anchorCallOf(tx);
-        acmeChain.move(previous, batch, held, tag);
-      },
       sealedProposals: async (c) => await keptNow.at(c).read((r) => r.listProposals()),
       foundingRecords: foundingRecordsOver(apiAs('ada'), CO)
     },
+    handOver: theWalletSends(async (tx) => {
+      const { previous, batch, held, tag } = anchorCallOf(tx);
+      acmeChain.move(previous, batch, held, tag);
+    }),
     builder: { ...anchorFunctions, anchor: anchorSentInATest }
   };
   return anchorTheRecordsHere(throughAView(doors));
@@ -209,7 +208,7 @@ describe("THE COMPANY'S PEOPLE, READ THROUGH THE ANCHOR", () => {
     const [, , third] = await personVersions(pat);
     /* Ada's own seat signs a fourth version, and nobody enters it. */
     const { filedBy: _signature, ...unsigned } = third!;
-    const unentered = signCompanyFiling({ ...unsigned, version: 4 }, ADA.signingSecret as Hex);
+    const unentered = signedWithItsEntry({ ...unsigned, version: 4 }, ADA.signingSecret as Hex);
     /* RED WHEN: a record no entry names is believed - a filing the service kept and the company's records never saw. */
     expect((await readPeopleHere(peopleOn(ADA, serving(pat, unentered)))).notBelieved).toContain(pat);
   });
@@ -257,7 +256,7 @@ describe("THE COMPANY'S PEOPLE, READ THROUGH THE ANCHOR", () => {
     const versions = await personVersions(pat);
     const newest = versions[versions.length - 1]!;
     const { filedBy: _ada, ...unsigned } = newest;
-    const asBo = signCompanyFiling(unsigned, BO.signingSecret as Hex);
+    const asBo = signedWithItsEntry(unsigned, BO.signingSecret as Hex);
     /* RED WHEN: a record is believed because its bytes are anchored, whoever signs them - the anchor vouches for the entry's own filer only. */
     expect((await readPeopleHere(peopleOn(ADA, serving(pat, asBo)))).notBelieved).toContain(pat);
     expect(
@@ -498,7 +497,7 @@ describe("A COMPANY RECORD'S VERSIONS, ONE OF THEM NEVER ENTERED", () => {
   /** The next version of a proposal record Ada's device files, sealed to her seat. */
   const filedByAda = async (id: string) => {
     const version = (await (await recordsUnder()).versions('proposal', id)).length + 1;
-    const rec = signCompanyFiling(
+    const rec = signedWithItsEntry(
       {
         company: CO,
         kind: 'proposal',

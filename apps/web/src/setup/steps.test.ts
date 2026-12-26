@@ -1,19 +1,18 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import { describe, expect, it } from 'vitest';
-import { PAGES, isBuilt, type Page } from '../pages.js';
+
+import type { CompanyCreation } from '../adapters/creation-standing.js';
+import { isBuilt, type Page, PAGES } from '../pages.js';
+import { blockedBy, firstOpen, skippedFor, skipStep, someoneInvited, STANDING, standingOf } from './standing.js';
 import { STEP } from './step-ids.js';
 import { EVERY_STEP, isBuiltStep, SETUP_STEPS, type SetupStep } from './steps.js';
-import { blockedBy, firstOpen, skippedFor, skipStep, someoneInvited, STANDING, standingOf } from './standing.js';
-import type { CompanyCreation } from '../adapters/creation-standing.js';
 
-/*
- * THE ONE LIST OF SETUP STEPS, HELD TO WHAT IT PROMISES: every step is in it,
- * every entry is a step, a step and its page are one component, a step
- * skipped is never taken for done, and the step that must be finished before
- * the others is the one that says so.
- */
+/* The one list of setup steps, held to what it promises: every step is in it, every entry is a step, and a step and its
+ * page are one component. */
 const SRC = fileURLToPath(new URL('../', import.meta.url));
 const read = (p: string): string => readFileSync(SRC + p, 'utf8');
 const ACTIONS = 'actions';
@@ -46,11 +45,8 @@ const exportedNames = (text: string): string[] => [
   ),
   ...(/export\s+default\b/.test(text) ? ['default'] : [])
 ];
-/**
- * Every module a file names, by any way of naming one: an import or export
- * from it, in either quote, and an import() of a string written whole;
- * resolved against the file, without its extension.
- */
+/** Every module a file names, by an import, an export from it or an import() of a string written whole; resolved against
+ * the file, without its extension. */
 const modulesNamed = (file: string, text: string): string[] =>
   [...text.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(['"`])([^'"`$]+)\1/g)]
     .map((m) => m[2]!)
@@ -62,6 +58,7 @@ const ACTS_FOR: Record<string, string> = {
   'create-company.tsx': 'adapters/create-company.js',
   'finish-company.tsx': 'adapters/finish-company.js',
   'committee-change.tsx': 'adapters/committee-change.js',
+  'change-went.tsx': 'adapters/change-super-admins.js',
   'create-vault.tsx': 'adapters/create-vault.js',
   'start-again.tsx': 'adapters/start-again.js',
   'account-tokens.tsx': 'adapters/account-balances.js',
@@ -94,6 +91,7 @@ const ACTS_FOR: Record<string, string> = {
 };
 /** Files other than the action's own that may import its adapter, because they only read what it names: the invite adapter's role codes, kind names and approvals sentence are read by the signers component, and its amount reader `unitsOf` by the person acts, and its private-address check by the roles adapter, which holds a role change's typed address to it; the Vendors page reads its kind names to open the invite panel for a vendor, and the vendor panel its two kinds of terms; the proposals adapter's reason codes and result kinds are read by the shared proposal-act hook and display (`records/proposal-act.tsx`), and its can-approve and can-withdraw questions by the proposals page, which never calls its acts; the shared form fields (`fields/form-fields.tsx`) read its keypad, token list and kinds of terms, which they draw and never act on. */
 const ALSO_READ_BY: Record<string, string[]> = {
+  'adapters/change-super-admins.js': ['adapters/committee-change.ts', 'adapters/super-admins.ts'],
   'adapters/person-acts.js': ['records/parts.tsx'],
   'adapters/proposal-acts.js': ['records/proposal-act.tsx', 'screens/proposals.tsx'],
   'adapters/invite.js': [
@@ -107,7 +105,8 @@ const ALSO_READ_BY: Record<string, string[]> = {
 };
 /** The components in actions/ that are no step's: each with the only files that may show it, one component called from each, never a copy. */
 const NO_STEP: Record<string, string[]> = {
-  'committee-change.tsx': ['records/vault-pending', 'screens/super-admins'],
+  'committee-change.tsx': ['screens/super-admins'],
+  'change-went.tsx': ['actions/committee-change', 'screens/super-admins'],
   'start-again.tsx': ['actions/finish-company'],
   'account-tokens.tsx': ['actions/deposit', 'shell/account-menu'],
   'deposit.tsx': ['screens/vault'],
@@ -126,12 +125,8 @@ const NO_STEP: Record<string, string[]> = {
 };
 
 describe('every step is in the list, and every entry is a step', () => {
-  /*
-   * RED WHEN: the list's steps, their order, or which are built changes without
-   * this test saying so: a step dropped, a Coming soon step shown as built, or
-   * an everyday action (depositing, running payroll) made a setup step again.
-   * The design's five steps, written out by hand: there is no step for handing the company over.
-   */
+  /* RED WHEN: a step is dropped, a Coming soon step is shown as built, or an everyday action is made a setup step again.
+   * The design's five steps are written out by hand. */
   it("has the design's five steps, in order, and builds every one of them", () => {
     expect(EVERY_STEP.map((s) => s.id)).toEqual(['createCompany', 'finishCompany', 'signers', 'vault', 'people']);
     expect(EVERY_STEP.filter(isBuiltStep).map((s) => s.id)).toEqual([
@@ -151,24 +146,20 @@ describe('every step is in the list, and every entry is a step', () => {
     for (const f of actionFiles().filter((n) => NO_STEP[n] === undefined)) {
       const names = exportedNames(read(`${ACTIONS}/${f}`));
       expect(names, f).toHaveLength(1);
-      const mod = (await import(`../${ACTIONS}/${f.replace(/\.tsx?$/, '.js')}`)) as Record<string, unknown>;
-      exported.push(mod[names[0]!]);
+      const mod: unknown = await import(`../${ACTIONS}/${f.replace(/\.tsx?$/, '.js')}`);
+      exported.push(Reflect.get(Object(mod), names[0]!));
     }
-    const shown = EVERY_STEP.filter(isBuiltStep).map((s) => (s.shows as { action: unknown }).action);
+    const shown = EVERY_STEP.flatMap((s): unknown[] => ('action' in s.shows ? [s.shows.action] : []));
     expect(new Set(shown).size).toBe(shown.length);
     expect(shown.every((c) => exported.includes(c))).toBe(true);
     expect(exported.every((c) => shown.includes(c))).toBe(true);
   });
 
-  /*
-   * RED WHEN: the committee change is a step again, or is shown from any file but the vault panel and the super
-   * admins' page (a copy of it, or the signers component drawing it again); or the signers step and the signers page do not draw that one
-   * component, the page from its own screen and the step from the list; or the step or the page is Coming soon, in whole or in
-   * part, for choosing how many must approve again.
-   */
-  it("shows the committee change from the vault panel and the super admins' page only, and the signers component, which the step and the page both draw, without it", () => {
+  /* RED WHEN: the committee change is a step again or is shown from any other file; or the signers step and the signers page
+   * do not draw that one component; or either is Coming soon for choosing how many must approve. */
+  it("shows the committee change from the super admins' page only, and the signers component, which the step and the page both draw, without it", () => {
     /* Every one of them is a file in actions/, and no step shows it. */
-    const shown = EVERY_STEP.filter(isBuiltStep).map((st) => (st.shows as { action: { name: string } }).action.name);
+    const shown = EVERY_STEP.flatMap((st) => ('action' in st.shows ? [st.shows.action.name] : []));
     expect(Object.keys(NO_STEP).every((f) => actionFiles().includes(f))).toBe(true);
     expect(shown).not.toContain('CommitteeChange');
     for (const [file, mounts] of Object.entries(NO_STEP)) {
@@ -187,19 +178,14 @@ describe('every step is in the list, and every entry is a step', () => {
     expect(SETUP_STEPS[STEP.signers].page).toBe('settingsSigners');
     expect(PAGES.settingsSigners.shows).toHaveProperty('screen');
     expect(PAGES.settingsSigners.shows).not.toHaveProperty('comingSoon');
-    expect(
-      ((PAGES.settingsSigners as Page).shows as unknown as { screen: { screenName: string } }).screen.screenName
-    ).toBe('SignersBuilt');
+    expect(PAGES.settingsSigners.shows).toHaveProperty('screen.screenName', 'SignersBuilt');
     expect(read('screens/settings-sections.tsx')).toMatch(/export function SignersBuilt\b[\s\S]*<Signers \/>/);
     expect(read('screens/settings-sections.tsx')).not.toMatch(/CommitteeChange/);
     expect(read(`${ACTIONS}/signers.tsx`).match(/<CommitteeChange\b/g)).toBeNull();
   });
 
-  /*
-   * RED WHEN: the control that changes the approvals is drawn anywhere but once in the signers component, once in the Create menu and
-   * once on the vault's page, or any draws a copy of it, or the step or the Create menu says Coming soon for it; or the vault's page draws
-   * it under the page's records instead of in the shell's panel, where a records reload would empty it and its result.
-   */
+  /* RED WHEN: the control that changes the approvals is drawn anywhere else, or a copy of it is, or anything says Coming
+   * soon for it; or the vault's page draws it under the records, where a reload would empty its result. */
   it('draws the change-approvals control once in the signers component, once in the Create menu and once on the vault page (in the panel), and nowhere says it is Coming soon', () => {
     expect(read('screens/vault.tsx').match(/<ChangeThreshold\b/g)).toHaveLength(1);
     expect(read('screens/vault.tsx')).toMatch(/inPanel\([^\n]*<ChangeThreshold vault=\{vault\.vault\} \/>/);
@@ -223,13 +209,8 @@ describe('every step is in the list, and every entry is a step', () => {
 });
 
 describe('a step and its page are one component', () => {
-  /*
-   * RED WHEN: an action's adapter is imported anywhere but its action's own
-   * file, which is what a copy of a step, made into a page or another step,
-   * has to do to act; or an action has no adapter listed here; or an adapter two
-   * actions share is imported by any file but those two actions (and the files
-   * listed as reading what it names), so one of them is not the only way to act.
-   */
+  /* RED WHEN: an action's adapter is imported by a file other than its action's own, or those listed as sharing it, so one
+   * of them is not the only way to act; or an action has no adapter listed here. */
   it("lets only an action's own file reach the adapter that acts for it", () => {
     expect(Object.keys(ACTS_FOR).sort()).toEqual(actionFiles());
     for (const adapter of new Set(Object.values(ACTS_FOR))) {
@@ -242,12 +223,8 @@ describe('a step and its page are one component', () => {
     }
   });
 
-  /*
-   * RED WHEN: a file names a module by a name built at run time (an import()
-   * of a template with a value, of a name, or of a sum), which the check above
-   * cannot read, so a copy of a step could reach an action's adapter unseen.
-   * Every module is named whole, so the check above reads every one.
-   */
+  /* RED WHEN: a file names a module by a name built at run time, which the check above cannot read, so a copy of a step
+   * could reach an action's adapter unseen. */
   it('names every module whole, so the check above reads each', () => {
     const built = /\bimport\s*\(\s*(?!(['"])[^'"`$]*\1\s*\))/g;
     const breaches = everyFile().flatMap((p) => [...read(p).matchAll(built)].map(() => p));
@@ -259,10 +236,7 @@ describe('a step and its page are one component', () => {
     expect([...probe.matchAll(built)].length).toBe(3);
   });
 
-  /*
-   * RED WHEN: a built page named by a step shows something other than that
-   * step's component from actions/: a screen of its own, or a copy.
-   */
+  /* RED WHEN: a built page named by a step shows something other than that step's component: a screen of its own, or a copy. */
   it("shows, on every built page a step names, the step's own component", () => {
     const checked: string[] = [];
     for (const s of EVERY_STEP) {
@@ -271,7 +245,8 @@ describe('a step and its page are one component', () => {
       const page = PAGES[s.page] as Page;
       if (!isBuilt(page) || !isBuiltStep(s)) continue;
       /* A screen loaded on demand is found by the name the list gives it. */
-      const name = (page.shows.screen as { screenName?: string }).screenName ?? page.shows.screen.name;
+      const { screen: shown } = page.shows;
+      const name = 'screenName' in shown ? String(shown.screenName) : shown.name;
       const screen = everyFile().find(
         (p) => p.startsWith('screens/') && new RegExp(`export function ${name}\\b`).test(read(p))
       )!;
@@ -286,12 +261,8 @@ describe('a step and its page are one component', () => {
 });
 
 describe('each piece the forms and pages share has one home', () => {
-  /*
-   * RED WHEN: a piece the people's and vendors' pages, panels and the invite form share is written again in another file (a second
-   * `useAdmitBySays`, `BeliefLeftOut`, `TermsOf`, `PayField`, `TermsChoice`, `DayForm`, `DateField` or `CalendarDate`), the keypad an
-   * amount is typed on is set anywhere but the field that draws it, or a calendar day is written out beside the one that draws it:
-   * the copies drift, as the invite form's amount and the vendor panel's did. Each is found by what it is called and by what it does.
-   */
+  /* RED WHEN: a piece the people's and vendors' pages, panels and the invite form share is written again in another file,
+   * the amount keypad is set anywhere but its field, or a calendar day is written out beside the one that draws it. */
   it('defines each shared piece in one file and sets the amount keypad in one', () => {
     const files = everyFile();
     const definedIn = (name: string): string[] =>
@@ -351,19 +322,13 @@ describe('each piece the forms and pages share has one home', () => {
 });
 
 describe('the vault step', () => {
-  /*
-   * RED WHEN: a vault of a standing other than one the company's committee
-   * holds closes the vault step, which cannot be undone: one not finished,
-   * not yet on the chain, held by keys that are not the committee now, or of
-   * a standing not known; or one the committee holds does not.
-   */
+  /* RED WHEN: a vault of a standing other than one the company's committee holds closes the vault step, which cannot be
+   * undone; or one the committee holds does not. */
   it("is done only by a vault the company's committee holds", async () => {
     const { VAULT } = await import('../adapters/company-rows.js');
     const { wasHandedOver } = await import('../adapters/vault-rows.js');
     const held = Object.values(VAULT).filter((standing) => wasHandedOver({ standing }));
-    expect(held.sort()).toEqual(
-      [VAULT.accountNotFundable, VAULT.accountNotHandedOver, VAULT.held, VAULT.notFundable].sort()
-    );
+    expect(held.sort()).toEqual([VAULT.held, VAULT.noRecord].sort());
     const vault = EVERY_STEP.find((s) => s.id === STEP.vault)!;
     for (const standing of Object.values(VAULT)) {
       expect(vault.done({ company: 'c-1', vaults: [{ standing }], creation: null, invited: false }), standing).toBe(
@@ -476,30 +441,32 @@ describe('where a step stands', () => {
 });
 
 describe('the People step', () => {
-  const read = (value: unknown) => ({ of: 'read', value }) as never;
-  const unread = { of: 'unreadable' } as never;
-  const vendorsOf = (vendors: unknown[]) => read({ vendors, notBelieved: [], notPayable: [] });
+  type Asked = Parameters<typeof someoneInvited>[0];
+  const unread = { of: 'unreadable' } as const;
+  const held = (value: readonly object[]) => standIn<Asked['people']>({ of: 'read', value });
+  const waiting = (value: readonly object[]) => standIn<Asked['invitations']>({ of: 'read', value });
+  const vendorsOf = (vendors: readonly object[]) =>
+    standIn<Asked['vendors']>({ of: 'read', value: { vendors, notBelieved: [], notPayable: [] } });
   const person = { id: 'e1', name: 'Ana' };
   const invitation = (kind: string) => ({ kind, name: null, sentAt: '2026-09-11T00:00:00.000Z', expiresAt: null });
-  const nobody = { people: read([]), invitations: read([]), vendors: vendorsOf([]) };
+  const nobody = { people: held([]), invitations: waiting([]), vendors: vendorsOf([]) };
   const people = () => EVERY_STEP.find((s) => s.id === STEP.people)!;
 
-  /*
-   * RED WHEN: somebody invited to be paid (an invitation waiting for an employee or for a vendor, a person the company holds, a vendor) does
-   * not make the step done; or an invitation for a signer does; or a read that failed is counted as somebody, or as nobody
-   * when another read says there is somebody.
-   */
+  /* RED WHEN: somebody invited to be paid does not make the step done; or a signer's invitation does; or a read that failed
+   * is counted as somebody, or as nobody when another read says there is somebody. */
   it('says somebody is invited once an employee invitation waits, a person is held or a vendor is held, and not for a signer or for nothing read', () => {
     expect(someoneInvited(nobody)).toBe(false);
-    expect(someoneInvited({ ...nobody, invitations: read([invitation('employee')]) })).toBe(true);
-    expect(someoneInvited({ ...nobody, invitations: read([invitation('signer')]) })).toBe(false);
-    expect(someoneInvited({ ...nobody, invitations: read([invitation('vendor')]) })).toBe(true);
-    expect(someoneInvited({ ...nobody, people: read([person]) })).toBe(true);
+    expect(someoneInvited({ ...nobody, invitations: waiting([invitation('employee')]) })).toBe(true);
+    expect(someoneInvited({ ...nobody, invitations: waiting([invitation('signer')]) })).toBe(false);
+    expect(someoneInvited({ ...nobody, invitations: waiting([invitation('vendor')]) })).toBe(true);
+    expect(someoneInvited({ ...nobody, people: held([person]) })).toBe(true);
     expect(someoneInvited({ ...nobody, vendors: vendorsOf([{ id: 'v1' }]) })).toBe(true);
     expect(someoneInvited({ people: unread, invitations: unread, vendors: unread })).toBe(false);
-    expect(someoneInvited({ people: unread, invitations: read([invitation('employee')]), vendors: unread })).toBe(true);
-    expect(someoneInvited({ people: read([person]), invitations: unread, vendors: undefined })).toBe(true);
-    expect(someoneInvited({ people: read([]), invitations: read([]), vendors: undefined })).toBe(false);
+    expect(someoneInvited({ people: unread, invitations: waiting([invitation('employee')]), vendors: unread })).toBe(
+      true
+    );
+    expect(someoneInvited({ people: held([person]), invitations: unread, vendors: undefined })).toBe(true);
+    expect(someoneInvited({ people: held([]), invitations: waiting([]), vendors: undefined })).toBe(false);
   });
 
   /* RED WHEN: the step is done whatever the facts say (it once was never done), or is done without the fact, or the fact is ignored for a skipped step. */

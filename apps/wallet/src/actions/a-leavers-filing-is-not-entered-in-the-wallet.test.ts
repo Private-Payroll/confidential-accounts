@@ -49,7 +49,7 @@ vi.mock('vaults-web-shared/round-opened-here.js', async (real) => ({
 
 /* Loaded first, the change to the company reaches the opener above through its own imports, never half loaded. */
 await import('vaults-web-shared/company-change-on-device.js');
-const { enteredFor } = await import('./company-reach.js');
+const { enteredFor } = await import('./company-doors-of-the-step.js');
 const { leavingForTheAnchor } = await import('./leaving-read-in-the-wallet.js');
 const { FiledNotEntered } = await import('vaults-web-shared/record-entered-here.js');
 const { RosterNotBelieved } = await import('vaults-web-shared/roster-here.js');

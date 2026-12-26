@@ -1,10 +1,9 @@
-/** An ask naming a network this product does not run on, or a handover signed with a key of a kind the chain does not
- * sign with, is refused by name before anything is built or proved. */
-import * as L from '@midnightntwrk/ledger-v9';
+/** An ask naming a network this product does not run on, or a key of a kind the chain
+ * does not sign with, is refused by name before anything is built or proved. */
 import { describe, expect, it } from 'vitest';
 
 import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
-import { buildCommitteeHandover } from './vault-builder.js';
+import { ledgerSigningKey } from './vault-builder.js';
 import { answerVaultAsk } from './vault-worker-entry.js';
 
 const VAULT = 'cd'.repeat(32);
@@ -47,25 +46,11 @@ describe('an ask the chain could not take', () => {
     expect(asked).toEqual([]);
   });
 
-  it('SIGNED WITH A KEY OF A KIND THE CHAIN DOES NOT SIGN WITH, IS REFUSED BEFORE IT IS PROVED', async () => {
-    const proved: unknown[] = [];
-    const deps = {
-      ...workerDepsWith({
-        prove: async (unproven) => {
-          proved.push(unproven);
-          return { serialize: () => new Uint8Array([1]) };
-        }
-      }),
-      network: 'undeployed' as const
-    };
-    const input = { vault: VAULT, counter: 0n, to: { committee: [{ tag: 'schnorr', value: KEY }], threshold: 1 } };
-    /* RED WHEN: the key's kind reaches the ledger unread, which refuses it in words a signer cannot act on. */
-    await expect(
-      buildCommitteeHandover(deps, { ...input, temporaryKey: { tag: 'other', value: KEY } })
-    ).rejects.toThrow(/this key is not of a kind the chain signs with, so nothing was built/u);
-    expect(proved).toEqual([]);
-    const key = L.sampleSigningKey('schnorr');
-    await buildCommitteeHandover(deps, { ...input, temporaryKey: { tag: key.tag, value: key.value } });
-    expect(proved, 'the control: a schnorr key is signed with and proved').toHaveLength(1);
+  it('CARRYING A KEY OR A SIGNATURE OF A KIND THE CHAIN DOES NOT SIGN WITH, IS REFUSED BEFORE THE LEDGER READS IT', () => {
+    /* RED WHEN: the kind reaches the ledger unread, which refuses it in words a signer cannot act on. */
+    expect(() => ledgerSigningKey({ tag: 'other', value: KEY })).toThrow(
+      /this key is not of a kind the chain signs with, so nothing was built/u
+    );
+    expect(ledgerSigningKey({ tag: 'schnorr', value: KEY })).toEqual({ tag: 'schnorr', value: KEY });
   });
 });

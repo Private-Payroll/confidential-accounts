@@ -42,7 +42,7 @@ export class NotOnTheService extends Error {}
 /** The service refused a request, with its mark that nothing was sent when its body carries one; `code` is why a fee
  * was not paid, kept only from a 422 whose body says nothing was sent. */
 export class ServiceRefused extends Error {
-  readonly code: 'fee-not-paid' | 'network-refused' | undefined;
+  readonly code: 'fee-not-paid' | undefined;
   readonly nothingWasSent?: true;
   constructor(
     message: string,
@@ -51,10 +51,7 @@ export class ServiceRefused extends Error {
   ) {
     super(message);
     const named = body['code'];
-    this.code =
-      status === 422 && body['nothingWasSent'] === true && (named === 'fee-not-paid' || named === 'network-refused')
-        ? named
-        : undefined;
+    this.code = status === 422 && body['nothingWasSent'] === true && named === 'fee-not-paid' ? named : undefined;
     if (body['nothingWasSent'] === true) this.nothingWasSent = true;
   }
 }
@@ -132,7 +129,12 @@ export const serviceCall = api;
 /** A request as the quiet form sends it, and the status and body it was answered with. */
 export type PageSend = (
   path: string,
-  init: { readonly method: 'GET' | 'PUT' | 'POST'; readonly body?: string; readonly signal?: AbortSignal }
+  init: {
+    readonly method: 'GET' | 'PUT' | 'POST';
+    readonly body?: string;
+    readonly signal?: AbortSignal;
+    readonly headers?: Readonly<Record<string, string>>;
+  }
 ) => Promise<PageAnswer>;
 
 /** One request whose answer the caller reads itself, prepared for the person `signedInAs` names: any status comes back
@@ -145,7 +147,8 @@ export const serviceAnswered =
       {
         method: init.method,
         ...(init.body === undefined ? {} : { body: init.body }),
-        ...(init.signal === undefined ? {} : { signal: init.signal })
+        ...(init.signal === undefined ? {} : { signal: init.signal }),
+        ...(init.headers === undefined ? {} : { headers: init.headers })
       },
       signedInAs()
     );

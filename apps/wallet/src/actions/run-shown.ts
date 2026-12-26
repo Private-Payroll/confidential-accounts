@@ -7,6 +7,7 @@ import { canonicalPeriod, legEmployees, listOfRun } from 'vaults-core/core/run-l
 import type { Employee, PayrollRun, RunLeg, RunList } from 'vaults-core/core/types.js';
 
 import type { ShownLine, Words } from './definition.js';
+import { vaultCalled } from './vault-named.js';
 
 export const raiseRunWhy = (key: string, values?: Readonly<Record<string, string | number>>): Words => ({
   key: `act.raise-run.why.${key}`,
@@ -237,7 +238,7 @@ export const runShownLines = (
                 from: 'page' as const
               }
         ]),
-    { key: `${prefix}.vault`, values: { vault: f['vault'] ?? '' }, from: 'page' as const },
+    vaultCalled(intent),
     ...(FORMS[f['form'] ?? ''] === 'unshielded'
       ? [{ key: `${prefix}.public`, from: 'action' as const }]
       : FORMS[f['form'] ?? ''] === 'shielded'

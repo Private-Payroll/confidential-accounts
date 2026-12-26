@@ -23,7 +23,6 @@ import {
 } from 'vaults-core/midnight/vault-journal.js';
 import type { Note } from 'vaults-core/midnight/vault-notes.js';
 import {
-  assertNoSignerWouldLoseAccess,
   type FiledPoolVersion,
   openPool,
   type PassedOverVersion,
@@ -35,9 +34,10 @@ import {
   type SealedPoolStore,
   sealPool
 } from 'vaults-core/midnight/vault-pool.js';
+import { assertNoSeatLosesAccess } from 'vaults-core/midnight/vault-readers-kept.js';
 
-import { versionsAsFiledOf } from './http-sealed-pool-store.js';
 import { nonceSecretOpenerOf } from './own-copy-opened.js';
+import { versionsAsFiledOf } from './sealed-pool-read.js';
 
 /** The signer this device acts for, with what their device holds. */
 export interface DeviceSigner {
@@ -264,9 +264,10 @@ const refile = async <K extends SealedPageKind>(
 ): Promise<void> => {
   const to = await input.signers();
   if (believed !== null)
-    assertNoSignerWouldLoseAccess(
+    await assertNoSeatLosesAccess(
+      store,
       believed.wrapped.map((w) => w.signerId),
-      to.map((x) => x.id)
+      to
     );
   await store.put(input.vault, sealPool(input.vault, page, to, version, record));
 };

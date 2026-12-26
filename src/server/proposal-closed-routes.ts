@@ -1,10 +1,11 @@
 import type express from 'express';
 import type { Hex } from 'vaults-core/core/crypto.js';
-import { chainHoldsIt, standingOf } from 'vaults-core/core/proposal-standing.js';
+import { chainHoldsIt, type ProposalStanding, standingOf } from 'vaults-core/core/proposal-standing.js';
 import type { SealedProposal } from 'vaults-core/core/types.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { z } from 'zod';
 
+import type { ClosedOnChain } from './proposal-closed-on-chain.js';
 import { FILER, HEX64, type ProposalRelayDeps, type RelaySteps } from './proposal-relay-steps.js';
 import { companyScopeOf } from './request-scope.js';
 
@@ -22,10 +23,19 @@ const SECRET_RUN_PARTS = z
   })
   .strict();
 
-/** Mounts the routes that write a proposal down as carried out or withdrawn, from this service's own read of the chain, and send nothing. */
+/** Mounts the routes that write down where a proposal stands, from this service's own read of the chain, and send nothing. */
 export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, steps: RelaySteps): void {
   const { json, now, requireProposal, actingSeat, onTheNewest, parsed, readTheChain, written } = steps;
   const gate = steps.proposalGate;
+
+  /* Where a proposal stands on the chain now, read and written down: a device tells this service here that the chain moved. */
+  router.post('/api/accounts/:id/proposals/:proposal/standing', deps.signedIn, json, ...gate, async (req, res) => {
+    if (parsed(res, z.object({}).strict(), req.body, 'a question about a proposal') === null) return;
+    const { id, scope } = steps.proposalAsked(req, res);
+    const p = await requireProposal(scope, id);
+    const answer: ProposalStanding = standingOf(await written(scope, p.id, await readTheChain(scope)));
+    res.json(answer);
+  });
 
   /** A refusal answered with nothing sent. */
   const refusing = (res: express.Response) => (status: number, error: string) => {
@@ -162,17 +172,23 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
     const scope = companyScopeOf(res);
     const shown = shownOnTheChain(scope.company, p, b, vault, refuse);
     if (shown === undefined) return;
-    if ((p.status !== 'open' && p.status !== 'approved') || !p.raisedAt) {
+    if (p.status !== 'open' && p.status !== 'approved') {
       refuse(
         409,
-        p.raisedAt
-          ? `this ${what} is ${p.status} in the company's proposals, so it is not marked done. The vault is not affected`
-          : `the service has no record of this ${what} being raised, so it does not mark it done. The vault is not affected. Tell whoever runs this service`
+        `this ${what} is ${p.status} in the company's proposals, so it is not marked done. The vault is not affected`
       );
       return;
     }
-    const [status, seen] = await Promise.all([readTheChain(scope), shown()]);
-    if (status === null || seen === null) {
+    /* One this service never saw raised: the account's own history says whether this very proposal was carried out. */
+    const history = async (): Promise<ClosedOnChain> =>
+      p.raisedAt === undefined
+        ? ((await deps.closedOnChain?.(scope.company, p.chainId).catch(() => {
+            /* A history not read is unknown, which is refused below as a chain that did not answer. */
+            return undefined;
+          })) ?? 'unknown')
+        : 'carried';
+    const [status, seen, read] = await Promise.all([readTheChain(scope), shown(), history()]);
+    if (status === null || seen === null || read === 'unknown') {
       refuse(
         503,
         `the service could not read the chain, so it does not mark the ${what} done yet. The vault is not affected. Press again in a minute`
@@ -190,14 +206,18 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
       refuse(409, seen);
       return;
     }
+    if (read !== 'carried') {
+      refuse(
+        409,
+        `the chain does not show this very ${what} carried out, so it is not marked done. The vault is not affected`
+      );
+      return;
+    }
     /* Written on the version read before the chain was; one written since is read again, and carried only while still open. */
     const carried = await onTheNewest(
       scope,
       p.id,
-      (q) =>
-        (q.status === 'open' || q.status === 'approved') && q.raisedAt
-          ? { ...q, status: 'executed', executedAt: now() }
-          : q,
+      (q) => (q.status === 'open' || q.status === 'approved' ? { ...q, status: 'executed', executedAt: now() } : q),
       p
     );
     res.json(standingOf(carried));
@@ -251,14 +271,11 @@ export function closedRoutes(router: express.Router, deps: ProposalRelayDeps, st
     if (b.how !== undefined && b.how !== read) {
       refuse(
         409,
-        `the chain shows this proposal ${read === 'carried' ? 'carried out' : 'withdrawn'}, not as this request says, ` +
+        `the chain shows this proposal ${read === 'carried' ? 'carried out' : 'closed without being carried out'}, not as this request says, ` +
           'so it is not closed here. Nothing was closed. Read where it stands again'
       );
       return;
     }
-    const closed = await onTheNewest(scope, p.id, (latest) =>
-      read === 'carried' ? { ...latest, status: 'executed', executedAt: now() } : { ...latest, status: 'cancelled' }
-    );
-    res.json(standingOf(closed));
+    res.json(standingOf(await steps.closedAsRead(scope, p.id, read)));
   });
 }

@@ -29,6 +29,7 @@ import { heldFor, recordsHeldHere } from 'vaults-web-shared/records-held-here.js
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
 import { type AnchorDoorsBare, throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { foundingRecordsOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import {
   type CheckedHeads,
@@ -96,13 +97,13 @@ const doorsOf = (
   onChain: acmeChain.onChain,
   service: {
     callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
-    sendProven: async (_c, tx) => {
-      const { previous, batch, held, tag } = anchorCallOf(tx);
-      acmeChain.move(previous, batch, held, tag);
-    },
     sealedProposals: async (c) => await keptNow.at(c).read((r) => r.listProposals()),
     foundingRecords: foundingRecordsOver(apiAs(s.person), CO)
   },
+  handOver: theWalletSends(async (tx) => {
+    const { previous, batch, held, tag } = anchorCallOf(tx);
+    acmeChain.move(previous, batch, held, tag);
+  }),
   builder: { ...anchorFunctions, anchor: anchorSentInATest }
 });
 /** Acme's directory read through `tree`, keeping what it checked in `checked`. */

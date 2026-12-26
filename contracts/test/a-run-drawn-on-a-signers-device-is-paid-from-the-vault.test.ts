@@ -8,6 +8,7 @@ import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { readAccountAddress } from 'midnight-identity/profile/company-label';
 import { newStateBlinding, openAccount, sealState } from 'vaults-core/core/account.js';
 import { type Asset, StaticAssetRegistry } from 'vaults-core/core/assets.js';
+import { toBase64 } from 'vaults-core/core/base64-bytes.js';
 import { fromHex, type Hex, newWrappingKeypair, toHex } from 'vaults-core/core/crypto.js';
 import { signedFoundingState } from 'vaults-core/core/founding-state.js';
 import { newProposalId } from 'vaults-core/core/proposal-filing.js';
@@ -23,7 +24,6 @@ import { SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
 import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { payeeAddressFromKeys } from 'vaults-core/testing/payees.js';
 import { vaultDetails } from 'vaults-core/testing/vault-details.js';
-import { base64FromBytes } from 'vaults-wallet/chain/balance-for-page';
 import {
   accountFieldsIn,
   paymentsInAccountState,
@@ -71,6 +71,7 @@ import {
 } from './a-vault-paying-through-the-page.test-support.js';
 import { keysOnDisk, provingKeysHere } from './keys-on-disk.js';
 import { leafOfDevice, PAY_RECORD_KEY, raiseHeadOf, ZERO_32 } from './simulator.js';
+import { closedByTheNewestCall } from './the-calls-that-closed-a-proposal.js';
 import { callsTheProductBuilds, readFrom } from './the-calls-the-product-builds.js';
 
 /* Only a full compile makes the verifier keys, so the general checks skip this file by name and the key-building job runs it. */
@@ -92,6 +93,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       accountCompiled,
       service,
       pacing,
+      handOver,
       api,
       enteredThrough,
       records,
@@ -156,13 +158,16 @@ describe.skipIf(!KEYS_ON_DISK)(
       };
     };
     /* Where each proposal stands, as the wallet's indexer shows this file's chain to every device: each proposal the account holds, with its approvals. */
-    const watching = roundsOnATestChain(async () => {
-      const l = accountLedgerOf(chain.held(company));
-      return [...l.proposals].map(([id]) => ({
-        id: hex(id),
-        approvals: Number(l.approvalCounts.lookup(id).read())
-      }));
-    });
+    const watching = roundsOnATestChain(
+      async () => {
+        const l = accountLedgerOf(chain.held(company));
+        return [...l.proposals].map(([id]) => ({
+          id: hex(id),
+          approvals: Number(l.approvalCounts.lookup(id).read())
+        }));
+      },
+      closedByTheNewestCall(() => chain.applied)
+    );
     /** The company's records as the founding signer's device opens them: the directory, the people, the first state, the runs and proposals, and the wallet's read of the account. */
     const recordsHere = (
       people: readonly RosterEmployee[]
@@ -296,11 +301,12 @@ describe.skipIf(!KEYS_ON_DISK)(
             },
             keys.encryptionPublicKey
           );
-          return { tx: base64FromBytes(built.private.unprovenTx.serialize()) };
+          return { tx: toBase64(built.private.unprovenTx.serialize()) };
         }
       },
       material: { signingSecret: signing.secret as Hex, blinding: hex(founder.blinding) as Hex },
       accountId: ACCOUNT_ID,
+      handOver,
       records: here,
       holdings: { held: async () => ({ of: 'held', amount: 1n << 100n }), fits: async () => ({ of: 'fits' }) },
       filing: {
@@ -335,6 +341,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         const { vault } = await aFundedVault();
         const doors = {
           ...pacing,
+          handOver,
           service,
           me,
           myRecordsKey: recordsKeypairFrom(me.companyKey).publicKey,
@@ -345,7 +352,6 @@ describe.skipIf(!KEYS_ON_DISK)(
           builder: builder(),
           inFlight: paymentsInFlight(),
           seatHere: anAdminsSeat,
-          filer: signing.publicKey,
           paidYet: async () => null
         };
         /* The vault holds 1,000, 500 and 400: no two of them cover 1,600. */
@@ -483,14 +489,15 @@ describe.skipIf(!KEYS_ON_DISK)(
         callState: async () => ({
           account: company,
           blockHash: '00'.repeat(32),
-          accountState: base64FromBytes(chain.held(company).serialize()),
-          parameters: base64FromBytes(L.LedgerParameters.initialParameters().serialize())
+          accountState: toBase64(chain.held(company).serialize()),
+          parameters: toBase64(L.LedgerParameters.initialParameters().serialize())
         }),
         sealedProposals: async () => companyAt.read((r) => r.listProposals())
       },
       builder: builder(),
       material: { signingSecret: hex(founder.secretKey), blinding: hex(founder.blinding), scope: hex(founder.scope) },
       accountId: ACCOUNT_ID,
+      handOver,
       records: here,
       filing: {
         seat: hex(leafOfDevice(founder)),
@@ -508,6 +515,7 @@ describe.skipIf(!KEYS_ON_DISK)(
     /** A second device of the signer: its own worker, its own reads, its own store for a charge on its way, and the routes. */
     const aSecondDevice = () => ({
       ...pacing,
+      handOver,
       service,
       me,
       myRecordsKey: recordsKeypairFrom(me.companyKey).publicKey,
@@ -519,9 +527,6 @@ describe.skipIf(!KEYS_ON_DISK)(
       inFlight: paymentsInFlight(),
       seatHere: anAdminsSeat,
       paidYet: async () => null,
-      charge: (id: string, body: { tx: string; filer: string }) =>
-        governedCallServiceThrough(viewOver(api, ACCOUNT_ID)).charge!(id, body),
-      filer: signing.publicKey,
       chargesInFlight: sealedOnThisDevice<ChargeInFlight>(
         inFlightRecordsInMemory(),
         { signerId: 'ada', wrappingSecret: newWrappingKeypair().secret },

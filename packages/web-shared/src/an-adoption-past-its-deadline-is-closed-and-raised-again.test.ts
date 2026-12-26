@@ -7,6 +7,7 @@ import {
   builder,
   pacing,
   serviceFrom,
+  theWalletOver,
   VAULT,
   walletRead,
   walletReadsTheVault
@@ -33,6 +34,8 @@ const pressedOn = async (log: string[], outrun = false, expired = true) => {
     startStanding: async () => ({
       standing: {
         adopted: false,
+        retired: false,
+        everStarted: false,
         removals: 0,
         adoption: {
           proposal: 'a1'.repeat(32),
@@ -51,7 +54,7 @@ const pressedOn = async (log: string[], outrun = false, expired = true) => {
   };
   const service = serviceFrom([heldByThem], log, {
     startAccountCall: async (_v, body) => {
-      log.push(`sent ${body.step} ${body.call}`);
+      log.push(`sent ${body.call}`);
       if (body.call === 'closeDeadProposal') chain.open = false;
       return { txRef: 't' };
     },
@@ -59,8 +62,16 @@ const pressedOn = async (log: string[], outrun = false, expired = true) => {
     startCopy: async () => ({ txRef: 't' })
   });
   return createCompanyVault(
-    { ...pacing, ...walletReadsTheVault, ...a, account: ACCOUNT, service, builder: b },
-    VAULT
+    {
+      ...pacing,
+      ...walletReadsTheVault,
+      ...a,
+      account: ACCOUNT,
+      service,
+      handOver: theWalletOver(service, async () => undefined),
+      builder: b
+    },
+    { resume: VAULT }
   ).catch((x: unknown) => x);
 };
 
@@ -70,11 +81,7 @@ describe("a vault's adoption past its deadline", () => {
     await pressedOn(log);
     const steps = log.filter((l) => l.startsWith('built ') || l.startsWith('sent '));
     // RED WHEN: the expired adoption is approved, or raised again while the chain still holds it open.
-    expect(steps.slice(0, 3)).toEqual([
-      'built closeDeadProposal of a1a1',
-      'sent adoption closeDeadProposal',
-      'built propose'
-    ]);
+    expect(steps.slice(0, 3)).toEqual(['built closeDeadProposal of a1a1', 'sent closeDeadProposal', 'built propose']);
   });
 
   it('is closed and raised again also when a signer was removed since it was raised', async () => {
@@ -82,11 +89,7 @@ describe("a vault's adoption past its deadline", () => {
     const ended = await pressedOn(log, true);
     const steps = log.filter((l) => l.startsWith('built ') || l.startsWith('sent '));
     // RED WHEN: an adoption outrun by a removal is refused as outrun before its close, so it stays open for ever.
-    expect(steps.slice(0, 3)).toEqual([
-      'built closeDeadProposal of a1a1',
-      'sent adoption closeDeadProposal',
-      'built propose'
-    ]);
+    expect(steps.slice(0, 3)).toEqual(['built closeDeadProposal of a1a1', 'sent closeDeadProposal', 'built propose']);
     expect(ended instanceof Error ? ended.message : String(ended)).not.toMatch(/never carry that adoption out/u);
   });
 });
@@ -97,11 +100,7 @@ describe("a vault's adoption raised before a removal, inside its deadline", () =
     const ended = await pressedOn(log, true, false);
     const steps = log.filter((l) => l.startsWith('built ') || l.startsWith('sent '));
     // RED WHEN: an adoption the chain never carries out stops the press until its deadline instead of being closed.
-    expect(steps.slice(0, 3)).toEqual([
-      'built closeDeadProposal of a1a1',
-      'sent adoption closeDeadProposal',
-      'built propose'
-    ]);
+    expect(steps.slice(0, 3)).toEqual(['built closeDeadProposal of a1a1', 'sent closeDeadProposal', 'built propose']);
     expect(ended instanceof Error ? ended.message : String(ended)).not.toMatch(/never carry that adoption out/u);
   });
 });

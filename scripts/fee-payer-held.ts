@@ -1,43 +1,45 @@
 /**
- * THE FEE PAYER'S WALLET, HELD IN ONE PLACE AND BUILT AGAIN WHEN ITS DUST STOPS FOLLOWING THE CHAIN.
- *
- * The service pays fees from one wallet whose DUST part reads the chain in the background. When that reading fails in a
- * way the wallet does not retry, or the sponsor finds its view stuck behind the chain, every fee would be refused until
- * the service restarted. This holds the wallet behind one function: it watches the wallet's failures, builds the wallet
- * again in the background (from its last saved state, or from the chain itself when a second failure follows soon after
- * the first), and hands the new one over only between two payments, so no payment is balanced by one wallet and
- * finished by another. The wallet's own streams do not report a reading that has died, so its DUST height is also
- * read against the chain's, and a height left behind starts a rebuild. `feePayerHeldFrom` wires this to a wallet the
- * service brought up: how it is built again, where its state is saved, and where its DUST height is read. Nothing here
- * pays, signs or sends; it decides which wallet the sponsor reads.
+ * The fee payer's wallet held in one place, built again in the background when its DUST stops following the chain, and
+ * handed over only between two payments, so no payment is balanced by one wallet and finished by another.
  */
 import { rmSync } from 'node:fs';
 
-import { dustViewCovers } from 'vaults-core/midnight/sponsor.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { dustViewCovers } from 'vaults-core/midnight/fee-payer-view.js';
 import type { NetworkName } from 'vaults-core/midnight/network.js';
+
 import { dustCachePath, saveWalletState } from './dust-wallet.js';
 import { feePayerViewOf } from './funded-wallets.js';
 import type { LiveWallet } from './wallet-bringup.js';
 
+interface Stream {
+  subscribe(told: { next: () => void; error: (e: unknown) => void }): { unsubscribe(): void };
+}
+/** What of a facade says that its reading of the chain failed. */
+interface Watched {
+  state?(): Stream;
+  readonly dust?: { readonly state?: Stream };
+}
+
 /** The parts of a running wallet the sponsor uses: the provider, its facade, and its two balances. */
-export interface HeldParts {
-  readonly provider: any;
-  readonly facade: any;
+export interface HeldParts<Provider = unknown, Facade extends Watched = Watched> {
+  readonly provider: Provider;
+  readonly facade: Facade;
   dust(): bigint;
   night(): bigint;
   stop?(): void;
 }
 
-export interface FeePayerHolder {
+export interface FeePayerHolder<Parts extends HeldParts = HeldParts> {
   /** The wallet every payment is made with until the next hand-over. */
-  current(): HeldParts;
+  current(): Parts;
   /** Starts building the wallet again in the background, once; a second call while one is building does nothing. */
   recover(why: string): void;
   /**
    * Hands over a wallet built since the last payment, if there is one, and answers it; null when there was none.
    * Called only between two payments.
    */
-  settle(): HeldParts | null;
+  settle(): Parts | null;
   /** Saves the current wallet's state, so a restart of the service starts from it; never while a rebuild is under way. */
   save(): Promise<void>;
   /**
@@ -50,10 +52,10 @@ export interface FeePayerHolder {
   ): () => void;
 }
 
-export interface HolderDeps {
+export interface HolderDeps<Parts extends HeldParts = HeldParts> {
   /** Builds the wallet again; `fromTheChain` discards its saved state first. */
-  readonly rebuild: (fromTheChain: boolean) => Promise<HeldParts>;
-  readonly save: (parts: HeldParts) => Promise<unknown>;
+  readonly rebuild: (fromTheChain: boolean) => Promise<Parts>;
+  readonly save: (parts: Parts) => Promise<unknown>;
   readonly note: (line: string) => void;
   readonly now?: () => number;
 }
@@ -64,19 +66,19 @@ export const AGAIN_SOON_MS = 30 * 60_000;
 /** How long the wallet's DUST height may stay below the chain's, without moving, before the wallet is built again. */
 export const STUCK_MS = 5 * 60_000;
 
-const say = (e: unknown): string => String((e as Error)?.message ?? e).slice(0, 200);
+const say = (e: unknown): string => messageOf(e).slice(0, 200);
 
 /** Holds the fee payer's wallet; `first` is the wallet the service brought up. */
-export function feePayerHeld(first: HeldParts, deps: HolderDeps): FeePayerHolder {
+export function feePayerHeld<Parts extends HeldParts>(first: Parts, deps: HolderDeps<Parts>): FeePayerHolder<Parts> {
   const now = deps.now ?? Date.now;
   let current = first;
-  let built: HeldParts | null = null;
+  let built: Parts | null = null;
   let building: Promise<void> | null = null;
   let lastRebuiltAt: number | null = null;
   let saving: Promise<void> = Promise.resolve();
-  const watches: Array<{ unsubscribe(): void }> = [];
+  const watches: { unsubscribe(): void }[] = [];
 
-  const holder: FeePayerHolder = {
+  const holder: FeePayerHolder<Parts> = {
     current: () => current,
     recover: (why) => {
       if (building !== null || built !== null) return;
@@ -167,9 +169,9 @@ export function feePayerHeld(first: HeldParts, deps: HolderDeps): FeePayerHolder
     }
     const failed = (part: string) => (e: unknown) => holder.recover(`its ${part} failed (${say(e)})`);
     const facadeState = parts.facade?.state?.();
-    if (facadeState?.subscribe) watches.push(facadeState.subscribe({ next: () => {}, error: failed('wallet') }));
+    if (facadeState?.subscribe) watches.push(facadeState.subscribe({ next: () => undefined, error: failed('wallet') }));
     const dustState = parts.facade?.dust?.state;
-    if (dustState?.subscribe) watches.push(dustState.subscribe({ next: () => {}, error: failed('DUST part') }));
+    if (dustState?.subscribe) watches.push(dustState.subscribe({ next: () => undefined, error: failed('DUST part') }));
   }
   watch(current);
   return holder;
@@ -183,28 +185,28 @@ export interface HeldWalletStore {
 }
 
 /** The parts of a wallet the service brought up, as the holder keeps them; stopping them stops the wallet. */
-const heldPartsOf = (live: LiveWallet): HeldParts => ({
+type LiveHeld = HeldParts<LiveWallet['wallet'], LiveWallet['wallet']['wallet']>;
+const heldPartsOf = (live: LiveWallet): LiveHeld => ({
   provider: live.wallet,
   facade: live.wallet.wallet,
   dust: () => live.dust(),
   night: () => live.night(),
   stop: () => {
     live.stop();
-    void (live.wallet as any).stop?.().catch(() => undefined);
+    void live.wallet.stop().catch(() => undefined);
   }
 });
 
 /**
- * Holds the fee payer's wallet the service brought up (`first`): a rebuild brings it up again with `bringUp`, from the
- * chain itself by first dropping its saved DUST state; its state is saved where `store` names; and its DUST height is
- * read against the chain's from its own view.
+ * Holds the wallet the service brought up: a rebuild brings it up again with `bringUp`, from the chain itself by first
+ * dropping its saved DUST state; its state is saved where `store` names.
  */
 export function feePayerHeldFrom(
   first: LiveWallet,
   bringUp: () => Promise<LiveWallet>,
   store: HeldWalletStore,
   note: (line: string) => void
-): FeePayerHolder {
+): FeePayerHolder<LiveHeld> {
   const holder = feePayerHeld(heldPartsOf(first), {
     rebuild: async (fromTheChain) => {
       if (fromTheChain) rmSync(dustCachePath(store.root, store.network, store.seed), { force: true });

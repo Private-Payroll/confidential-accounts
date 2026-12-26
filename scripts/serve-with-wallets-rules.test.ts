@@ -10,7 +10,6 @@ import { PAIR_NETWORK } from 'vaults-core/midnight/network.js';
 import { describe, expect, it } from 'vitest';
 
 import { servedCircuits } from '../src/server/proving-parameters-needed.js';
-import { refuseIncompleteSetup } from './create-company-rules.js';
 import {
   PAGES_START_WITHIN_MS,
   type PagesSoFar,
@@ -29,7 +28,6 @@ import {
 const ROOT = join(import.meta.dirname, '..');
 const ALL_PRESENT = {
   fundedSeed: true,
-  maintenanceAuthority: true,
   compiledContract: true,
   proofServer: true
 };
@@ -102,13 +100,11 @@ describe('refusals before anything is brought up', () => {
     expect(refuseToServe({ network: PAIR_NETWORK, present: ALL_PRESENT, posture: postureFrom(DEV) })).toBeNull();
   });
 
-  /*
-   * RED WHEN: the launcher asks for a company wallet again. It brings none up,
-   * and the company creator still needs one.
-   */
-  it('does not ask for a company wallet, while the company creator still does', () => {
-    expect(refuseToServe({ network: PAIR_NETWORK, present: ALL_PRESENT, posture: postureFrom(DEV) })).toBeNull();
-    expect(refuseIncompleteSetup({ ...ALL_PRESENT, companySeed: false })).toMatch(/no wallet for the company itself/);
+  /* RED WHEN: the launcher asks this machine for a company's wallet, or for a key that can change a contract. */
+  it('needs nothing of any company, and no key to a contract', () => {
+    const launcher = readFileSync(join(ROOT, 'scripts', 'serve-with-wallets.ts'), 'utf8');
+    expect(launcher).not.toContain('maintenance-authority');
+    expect(Object.keys(ALL_PRESENT).sort()).toEqual(['compiledContract', 'fundedSeed', 'proofServer']);
   });
 
   /* RED WHEN: a copy that differs only in space, case or a leading 0x is taken for a second wallet. */
@@ -201,7 +197,7 @@ describe('the launcher hands the pair over before the server exists', () => {
     expect(ceiling, 'the launcher does not read the ceiling').toBeGreaterThan(-1);
     expect(ceiling, 'the launcher brings a wallet up before reading the ceiling').toBeLessThan(bringUp);
     expect(launcher, 'the launcher does not pass the ceiling to the fee payer').toMatch(
-      /(fundedPartiesOver|feePayerOver|feePayerHeldOver)\([\s\S]*?\bceiling,?\s*\)/
+      /(feePayerOver|feePayerHeldOver)\([\s\S]*?\bceiling,?\s*\)/
     );
   });
 
@@ -226,11 +222,10 @@ describe('the launcher hands the pair over before the server exists', () => {
    * RED WHEN: the launcher brings up a company wallet again, or hands the
    * product a company side that holds keys.
    */
-  it('brings up one wallet, the one that pays, and hands in a company side that holds nothing', () => {
+  it('brings up one wallet, the one that pays, and hands in nothing of any company', () => {
     expect(launcher.match(/bringUpWallet\(/g) ?? []).toHaveLength(1);
     expect(launcher).not.toContain('company.seed');
-    expect(launcher).not.toContain('fundedPartiesOver');
-    expect(launcher).toMatch(/customer: await coinlessCustomer\(\)/);
+    expect(launcher).not.toMatch(/customer/);
     expect(launcher.indexOf('handInFundedParties(')).toBeLessThan(launcher.indexOf('await startTheServer(ROOT)'));
   });
 });

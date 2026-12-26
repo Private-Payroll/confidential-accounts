@@ -14,19 +14,13 @@ import {
   CompanyChangedMeanwhile,
   type HoldersMove,
   holdersStandingOf,
+  SIGNERS_MOVED,
   VaultNotAdopted
 } from 'vaults-web-shared/company-view-probe.js';
 import { THE_STEP_SENT } from 'vaults-web-shared/company-view-written.js';
-import {
-  type AnsweredCall,
-  type RecordSource,
-  type RecordWrite,
-  type ServiceCall,
-  serviceCallOf,
-  serviceSource
-} from 'vaults-web-shared/records-source.js';
+import { type ServiceCall, serviceSource } from 'vaults-web-shared/records-source.js';
+import { type AnsweredCall, serviceCallOf } from 'vaults-web-shared/service-asks.js';
 
-import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
 import type { Words } from './definition.js';
 
 /** The company as this wallet reads it for a step. */
@@ -44,7 +38,10 @@ export { VaultNotAdopted };
 /** What the person is told when another signer changed the company while the step ran, before anything was handed over. */
 export const COMPANY_CHANGED: Words = Object.freeze({ key: 'act.reach.why.company-changed' });
 
-/** The same, once the action had already handed something over: what was sent stands, and nothing more was sent. */
+/** What the person is told when a signer joined or left while a call was made ready, before anything was handed over. */
+export const SIGNERS_CHANGED: Words = Object.freeze({ key: 'act.reach.why.signers-changed' });
+
+/** `COMPANY_CHANGED`, once the action had already handed something over: what was sent stands, and nothing more was sent. */
 export const COMPANY_CHANGED_AFTER_SENDING: Words = Object.freeze({
   key: 'act.reach.why.company-changed-after-sending'
 });
@@ -58,17 +55,15 @@ export interface StraightDoor {
   ready(): Promise<void>;
   /** Says the transaction was handed to the chain or to the company's own service. */
   handedOver(): void;
+  /** Whether an earlier transaction of this action went through. */
+  wentBefore?(): boolean;
 }
 
-/** Whether a call's answer says it sent nothing, so the step's views need not be read again after it. */
-export const answeredNothingSent = (out: unknown): boolean => {
-  const status = fieldOf(out, 'status');
-  return (
-    typeof status === 'number' &&
-    (status < 200 || status >= 300) &&
-    fieldOf(fieldOf(out, 'body'), 'nothingWasSent') === true
-  );
-};
+/**
+ * When the company is read again for a send of the wallet's own: as the send starts and again when it asks, or only when
+ * it asks, for a send that always asks before anybody is asked for a fee and before anything leaves.
+ */
+export type CompanyReadAgain = 'as-it-starts' | 'when-it-asks';
 
 /**
  * What a refusal at the gate makes of the action: its words (none when the check itself failed), and the marks on what
@@ -79,9 +74,11 @@ export const gateRefusal = (e: unknown, handedOver: number) => {
     e instanceof VaultNotAdopted
       ? VAULT_NOT_ADOPTED
       : e instanceof CompanyChangedMeanwhile
-        ? handedOver === 0
-          ? COMPANY_CHANGED
-          : COMPANY_CHANGED_AFTER_SENDING
+        ? handedOver > 0
+          ? COMPANY_CHANGED_AFTER_SENDING
+          : e.moved.includes(SIGNERS_MOVED)
+            ? SIGNERS_CHANGED
+            : COMPANY_CHANGED
         : null;
   return {
     words,
@@ -93,32 +90,10 @@ export const gateRefusal = (e: unknown, handedOver: number) => {
 export const serviceCallOver = (call: AnsweredCall): ServiceCall =>
   serviceCallOf((path, init) => call(init.method, path, init.body));
 
-/**
- * A send a step says moves who holds the company, named exactly: a proposal's step or a vault's start written through
- * the view, a call by its path, or a call sent straight to the chain.
- */
-export type MovingSend =
-  | { readonly proposal: string }
-  | { readonly start: string }
-  | { readonly path: string }
-  | { readonly circuit: string; readonly contract: string };
+/** A send a step says moves who holds the company, named exactly: the circuit and the contract of a call to the chain. */
+export type MovingSend = { readonly circuit: string; readonly contract: string };
 
-const keyOf = (s: MovingSend): string =>
-  'proposal' in s
-    ? `proposal ${s.proposal}`
-    : 'start' in s
-      ? `start ${s.start.toLowerCase()}`
-      : 'path' in s
-        ? `path ${s.path}`
-        : `chain ${s.circuit} ${s.contract.toLowerCase()}`;
-
-/* The declared send a write through the view is, when it is one: a proposal's step, or the account's call of a vault's start. */
-const movingWrite = (w: RecordWrite): MovingSend | undefined =>
-  w.to === 'proposal'
-    ? { proposal: w.id }
-    : w.to === 'vault-start' && w.step === 'account'
-      ? { start: w.vault }
-      : undefined;
+const keyOf = (s: MovingSend): string => `${s.circuit} ${s.contract.toLowerCase()}`;
 
 /** One view the step holds, with the holders its last read found and the standing its next opening starts from. */
 interface Held {
@@ -151,30 +126,13 @@ export class StepViews {
     const view = viewHeldOver((from) => {
       if (from !== undefined && at.movedTo !== null) from.moveHolders(at.movedTo);
       at.movedTo = null;
-      const opened = companyViewFor(this.sourceOf(company), read, held, from);
+      const opened = companyViewFor(serviceSource(this.calls.inTurn, company), read, held, from);
       this.opened.push(opened);
       return opened;
     });
     this.held.push({ company, view, at });
     return view;
   };
-
-  /* The source a view of `company` reads and writes through: a proposal's step or a vault's start it writes carries the move declared for it. */
-  private sourceOf(company: string): RecordSource {
-    const source = serviceSource(this.calls.inTurn, company);
-    return {
-      ...source,
-      write: async (w) => {
-        try {
-          return await source.write(w);
-        } catch (e) {
-          this.drop(movingWrite(w));
-          throw e;
-        }
-      },
-      movesOf: (w) => this.take(movingWrite(w)) ?? undefined
-    };
-  }
 
   /** The step's word that the first of `sends` to go moves who holds the company by `move` (`StepContext.movesWhoHolds`). */
   readonly movesWhoHolds = (sends: readonly MovingSend[], move: HoldersMove): void => {
@@ -205,11 +163,6 @@ export class StepViews {
     return this.opened.some((v) => v.endedAs === 'changed');
   }
 
-  /* Whether a view of the step refused a deposit into a vault the company does not adopt. */
-  private notAdopted(): boolean {
-    return this.opened.some((v) => v.endedAs === 'not-adopted');
-  }
-
   /** What the moves declared for `sends` do together, in order, without taking them: null when none was declared. */
   private movesFor(sends: readonly MovingSend[]): HoldersMove | null {
     const entries = [
@@ -225,7 +178,6 @@ export class StepViews {
    * so no call pays into a vault another call of it retires; a step that held views and has none left is refused.
    */
   async check(into: readonly { readonly vault: string }[] = [], sends: readonly MovingSend[] = []): Promise<void> {
-    if (this.notAdopted()) throw new VaultNotAdopted(into[0]?.vault ?? '');
     const moved = into.length === 0 ? null : this.movesFor(sends);
     let checked = 0;
     for (const { company, view, at } of this.held) {
@@ -266,15 +218,14 @@ export class StepViews {
 
   /**
    * `sends` went nowhere: the move declared for each is dropped from it, so no later send by that way takes it; a send
-   * by another way it was declared under (the chain behind a refused service) still takes it.
+   * by another way it was declared under still takes it.
    */
   notSent(sends: readonly MovingSend[] = []): void {
     for (const s of sends) this.drop(s);
   }
 
-  /** What stops the action once the step is over: a deposit a view refused, or another signer's change a view found. */
+  /** What stops the action once the step is over: another signer's change a view found. */
   stoppedWith(handedOver: number): Words | null {
-    if (this.notAdopted()) return VAULT_NOT_ADOPTED;
     return this.changed() ? (handedOver === 0 ? COMPANY_CHANGED : COMPANY_CHANGED_AFTER_SENDING) : null;
   }
 

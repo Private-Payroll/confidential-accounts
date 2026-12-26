@@ -153,6 +153,25 @@ describe("A SIGNER REMOVED, FROM EACH SIGNER'S OWN DEVICE", () => {
     expect(co.chain.has(BO.seat)).toBe(true);
   });
 
+  it('A REMOVAL WHOSE PROPOSAL IS CLOSED WHILE THE ACCOUNT STILL HOLDS THE SEAT IS NEVER SAID AS DONE, AND IS FINISHED ONCE THE SEAT IS GONE', async () => {
+    const co = aCompany();
+    expect((await co.deviceOf(ADA).remove(BO)).state).toBe('waiting-for-approvals');
+    co.seatStays(true);
+    const e: unknown = await co
+      .deviceOf(CY)
+      .remove(BO)
+      .catch((x: unknown) => x);
+    /* RED WHEN: a signer is said to be gone because their removal's proposal closed, though the account still holds their seat. */
+    expect(nameOf(e)).toBe('SeatStillHeld');
+    /* RED WHEN: a removal the chain took is said as not sent, so it is sent again. */
+    expect(e).toMatchObject({ nothingWasSent: false });
+    /* RED WHEN: a seat the account still holds is retired in the directory. */
+    expect(co.log.filter((l) => l.startsWith('file '))).toEqual([]);
+    co.chain.delete(BO.seat);
+    expect((await co.deviceOf(CY).remove(BO)).state).toBe('done');
+    expect(co.dir.seats.find((x) => x.seat === BO.seat)!.retired).toBe(true);
+  });
+
   it('A SECOND REMOVAL IS REFUSED WHILE ONE IS IN FLIGHT: A SEAT THE CHAIN REMOVED WHOSE RETIREMENT THE DIRECTORY DOES NOT HOLD YET', async () => {
     const co = aCompany({ seated: [ADA, BO, CY, DEE] });
     co.removalCarried(CY.seat, 'c7'.repeat(32));

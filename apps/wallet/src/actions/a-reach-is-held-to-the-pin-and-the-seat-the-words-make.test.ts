@@ -116,7 +116,6 @@ const world = (kept: Keyring, o: { restoring?: Held; entry?: boolean; served?: u
     held: { identity, secret: newSecret() },
     step: 1,
     steps: 1,
-    relay: async () => undefined,
     call: firstReadsAnswered(async () => ({
       status: 200,
       body: o.served ?? aServedAccount('acc_1', [], { companyLabel: LABEL, contractAddress: ACCOUNT })

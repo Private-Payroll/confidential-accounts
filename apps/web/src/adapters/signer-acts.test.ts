@@ -17,7 +17,7 @@ const LABEL = `co_${'c1'.repeat(32)}`;
 const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   calls: 0,
   throws: null as Error | null
@@ -65,9 +65,8 @@ const stopped = (refused?: string) => ({
   of: 'stopped',
   step: 3,
   steps: 4,
-  relayed: 0,
   unconfirmed: 0,
-  why: refused === undefined ? 'relay-refused' : 'check-failed',
+  why: refused === undefined ? 'call-refused' : 'check-failed',
   ...(refused === undefined ? {} : { refused })
 });
 
@@ -76,7 +75,7 @@ describe('approving a signer invited by address', () => {
   it('asks the wallet to approve exactly the proposal pressed, with what it invites', async () => {
     const m = await load();
     kr.acts.length = 0;
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { [m.OUTCOME.state]: 'approved' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { [m.OUTCOME.state]: 'approved' } };
     expect(await m.approveSigner('u1', aViewOf('acc_Company00001'), INVITED)).toEqual({
       of: m.SIGNER_ACTED.done,
       state: 'approved'
@@ -139,7 +138,7 @@ describe('finishing the addition of a signer', () => {
   it('asks the wallet to admit exactly the signer pressed', async () => {
     const m = await load();
     kr.acts.length = 0;
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'admitted' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'admitted' } };
     expect(await m.admitSigner('u1', aViewOf('acc_Company00001'), { id: 'sgn_2', name: 'Sam' })).toEqual({
       of: 'done',
       state: 'admitted'
@@ -159,7 +158,7 @@ describe('finishing the addition of a signer', () => {
   /* RED WHEN: an addition already finished is told as a failure, or a stop that left the company's records unnamed is told as nothing done. */
   it('tells an addition already finished, and a part-way stop that a second press finishes', async () => {
     const m = await load();
-    kr.ended = { of: 'done', steps: 4, relayed: 0, outcome: { state: 'already-admitted' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'already-admitted' } };
     expect(await m.admitSigner('u1', aViewOf('acc_Company00001'), { id: 'sgn_2', name: 'Sam' })).toMatchObject({
       of: 'done',
       state: 'already-admitted'
@@ -244,30 +243,26 @@ describe('before either act reaches the wallet', () => {
 });
 
 describe('a stop after the wallet handed over transactions', () => {
-  /* RED WHEN: a refusal that follows transactions the wallet handed the page (sent, or not confirmed as sent) is told as one that sent nothing, or a refusal that handed over none is told as one that did. */
-  it('says a stop handed transactions over when any were sent or left unconfirmed, whatever its reason, and none when none were', async () => {
+  /* RED WHEN: a refusal that follows transactions the wallet handed the page (which may land) is told as one that sent nothing, or a refusal that handed over none is told as one that did. */
+  it('says a stop handed transactions over when any were sent, whatever its reason, and none when none were', async () => {
     const m = await load();
-    for (const [relayed, unconfirmed, handedOver] of [
-      [0, 0, false],
-      [1, 0, true],
-      [0, 1, true],
-      [2, 1, true]
+    for (const [unconfirmed, handedOver] of [
+      [0, false],
+      [1, true],
+      [3, true]
     ] as const) {
-      kr.ended = { ...stopped('act.approve-proposal.why.not-approved'), relayed, unconfirmed };
-      expect(
-        await m.approveSigner('u1', aViewOf('acc_Company00001'), INVITED),
-        `approve ${relayed}/${unconfirmed}`
-      ).toEqual({
+      kr.ended = { ...stopped('act.approve-proposal.why.not-approved'), unconfirmed };
+      expect(await m.approveSigner('u1', aViewOf('acc_Company00001'), INVITED), `approve ${unconfirmed}`).toEqual({
         of: m.SIGNER_ACTED.stopped,
         act: m.SIGNER_ACT.approve,
         why: 'not-approved',
         partial: false,
         handedOver
       } satisfies SignerActed);
-      kr.ended = { ...stopped('act.admit-signer.why.not-admitted'), relayed, unconfirmed };
+      kr.ended = { ...stopped('act.admit-signer.why.not-admitted'), unconfirmed };
       expect(
         await m.admitSigner('u1', aViewOf('acc_Company00001'), { id: 'sgn_2', name: 'Sam' }),
-        `admit ${relayed}/${unconfirmed}`
+        `admit ${unconfirmed}`
       ).toEqual({
         of: m.SIGNER_ACTED.stopped,
         act: m.SIGNER_ACT.admit,

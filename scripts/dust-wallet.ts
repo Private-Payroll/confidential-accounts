@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path';
 
 import type { EnvironmentConfiguration, FluentWalletBuilder, MidnightWalletProvider } from '@midnightntwrk/testkit-js';
 import type { DefaultConfiguration } from '@midnightntwrk/wallet-sdk';
+import { dustViewCovers, dustViewHeight } from 'vaults-core/midnight/fee-payer-view.js';
 import { projectionsDustWallet } from 'vaults-core/midnight/projections-dust-wallet.js';
-import { dustViewCovers, dustViewHeight } from 'vaults-core/midnight/sponsor.js';
 
 import {
   appliedOverhead,

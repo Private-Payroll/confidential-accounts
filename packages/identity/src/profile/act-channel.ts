@@ -1,34 +1,30 @@
 import { ACT_INTENTS, type IntentShape } from './act-intents.js';
 import { isRecord } from './answer-reads.js';
-import type { ActCall, ActEnded, ActKeep, ActRelay } from './channel.js';
+import type { ActCall, ActEnded, ActKeep } from './channel.js';
 import {
   ACT_CALL_SCHEMA,
   ACT_ENDED_SCHEMA,
   ACT_KEEP_SCHEMA,
   ACT_REFUSED_CODE,
   ACT_REFUSED_KEY,
-  ACT_RELAY_SCHEMA,
   ACT_STOPS,
   MOST_ACT_CALL_BODY,
   MOST_ACT_CALLS,
-  MOST_ACT_RELAYS,
-  MOST_ACT_STEPS,
-  MOST_ACT_TRANSACTION
+  MOST_ACT_HANDED_OVER,
+  MOST_ACT_STEPS
 } from './channel.js';
 import { READER_KEYS_INTENT, readReleasedReadKeys } from './read-keys-release.js';
 import { readKeysRead, readSealedKeyring } from './unlock.js';
-export { routeOf, sendsIn } from './act-intents.js';
+export { routeOf } from './act-intents.js';
 export { intentShapeOf } from './act-shape.js';
 export { READER_KEYS_INTENT, readReleasedReadKeys } from './read-keys-release.js';
 
-/** What a page that relays an action reads of it: the wallet's messages while it runs and the answer it ends on, which the channel (`channel.ts`) also reads before it sends.
+/** What a page reads of an action the wallet runs: the wallet's messages while it runs and the answer it ends on, which the channel (`channel.ts`) also reads before it sends.
  * Apart from the channel's names so a page that only signs in does not load sealed-keys code or the action table. */
 
 /** A count from 1 up to `most`, as every step and hand-over of an action is numbered. */
 export const countFrom1 = (n: unknown, most: number): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= 1 && n <= most;
-
-const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/u;
 
 /** Reads saved keys an action hands back sealed, for the ask with this nonce; `null` for anything else. */
 export function readActKeep(raw: unknown, nonce: string): ActKeep | null {
@@ -36,7 +32,7 @@ export function readActKeep(raw: unknown, nonce: string): ActKeep | null {
   const m = raw;
   if (m['schema'] !== ACT_KEEP_SCHEMA || m['nonce'] !== nonce) return null;
   if (
-    !countFrom1(m['n'], MOST_ACT_RELAYS) ||
+    !countFrom1(m['n'], MOST_ACT_HANDED_OVER) ||
     !countFrom1(m['steps'], MOST_ACT_STEPS) ||
     !countFrom1(m['step'], m['steps'] as number)
   )
@@ -83,56 +79,6 @@ export function readActCall(raw: unknown, nonce: string): ActCall | null {
     method,
     path,
     ...(body === undefined ? {} : { body: body as string })
-  });
-}
-
-/** A relay's name: lower-case words joined by hyphens, as `act-intents.ts` lists them. */
-const RELAY_NAME = /^[a-z]+(?:-[a-z]+){0,5}$/u;
-
-const aTransaction = (t: unknown): t is string =>
-  typeof t === 'string' && t.length > 0 && t.length <= MOST_ACT_TRANSACTION && t.length % 4 === 0 && BASE64.test(t);
-
-/* A bound on what one relay may carry besides its own transaction, well above a creation's later steps. */
-const MOST_ALSO = 8;
-
-/** The later transactions a relay carries, at least one and at most `MOST_ALSO`; null for anything else. */
-function laterTransactions(raw: unknown): readonly string[] | null {
-  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MOST_ALSO) return null;
-  const items: readonly unknown[] = raw;
-  const all: string[] = [];
-  for (const t of items) {
-    if (!aTransaction(t)) return null;
-    all.push(t);
-  }
-  return Object.freeze(all);
-}
-
-/** Reads one transaction an action hands over, for the ask with this nonce; `null` for anything else. */
-export function readActRelay(raw: unknown, nonce: string): ActRelay | null {
-  if (!isRecord(raw)) return null;
-  const m = raw;
-  if (m['schema'] !== ACT_RELAY_SCHEMA || m['nonce'] !== nonce) return null;
-  if (
-    !countFrom1(m['n'], MOST_ACT_RELAYS) ||
-    !countFrom1(m['steps'], MOST_ACT_STEPS) ||
-    !countFrom1(m['step'], m['steps'] as number)
-  )
-    return null;
-  const transaction = m['transaction'];
-  if (!aTransaction(transaction)) return null;
-  const what = m['what'];
-  if (what !== undefined && (typeof what !== 'string' || !RELAY_NAME.test(what))) return null;
-  const also = m['also'] === undefined ? undefined : laterTransactions(m['also']);
-  if (also === null || (also !== undefined && what === undefined)) return null;
-  return Object.freeze({
-    schema: ACT_RELAY_SCHEMA,
-    nonce,
-    n: m['n'] as number,
-    step: m['step'] as number,
-    steps: m['steps'] as number,
-    transaction,
-    ...(what === undefined ? {} : { what: what as string }),
-    ...(also === undefined ? {} : { also })
   });
 }
 
@@ -190,15 +136,12 @@ export function readActEnded(
   if (m['schema'] !== ACT_ENDED_SCHEMA || m['nonce'] !== expecting.nonce || m['intent'] !== expecting.intent)
     return null;
   if (!countFrom1(m['steps'], MOST_ACT_STEPS) || !countFrom1(m['step'], m['steps'] as number)) return null;
-  const relayed = m['relayed'];
-  if (typeof relayed !== 'number' || !Number.isSafeInteger(relayed) || relayed < 0 || relayed > MOST_ACT_RELAYS)
-    return null;
   const unconfirmed = m['unconfirmed'];
   if (
     typeof unconfirmed !== 'number' ||
     !Number.isSafeInteger(unconfirmed) ||
     unconfirmed < 0 ||
-    relayed + unconfirmed > MOST_ACT_RELAYS
+    unconfirmed > MOST_ACT_HANDED_OVER
   )
     return null;
   const ended = m['ended'];
@@ -211,7 +154,6 @@ export function readActEnded(
       ended,
       step: m['step'] as number,
       steps: m['steps'] as number,
-      relayed,
       unconfirmed,
       ...told
     });
@@ -232,7 +174,6 @@ export function readActEnded(
     ended,
     step: m['step'] as number,
     steps: m['steps'] as number,
-    relayed,
     unconfirmed,
     why,
     ...said,

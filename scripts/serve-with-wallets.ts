@@ -7,7 +7,6 @@ import { join } from 'node:path';
 
 import { StaticProofServerContainer } from '@midnightntwrk/testkit-js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
-import { coinlessCustomer } from 'vaults-core/midnight/coinless-customer.js';
 import { FEE_CEILING_SETTING, feeCeilingFrom } from 'vaults-core/midnight/fee-ceiling.js';
 import { type NetworkName } from 'vaults-core/midnight/network.js';
 import { publicDataProviderAt } from 'vaults-core/midnight/providers.js';
@@ -94,7 +93,6 @@ async function checkWhatThisMachineHas() {
     posture,
     present: {
       fundedSeed: existsSync(SPONSOR_SEED_FILE),
-      maintenanceAuthority: existsSync(join(STATE_DIR, 'maintenance-authority.json')),
       compiledContract: existsSync(join(ARTIFACTS, 'keys')),
       proofServer: await proofServerAnswers(settingsFrom().MIDNIGHT_PROVER_PORT)
     }
@@ -113,7 +111,7 @@ async function checkWhatThisMachineHas() {
   const plan = pageStartsFor(posture, chosen.page);
   /* Already refused above when it cannot be started; this narrows the type. */
   if ('refusals' in plan) throw new Error(plan.refusals.join('; '));
-  good('the authority is recorded, the contract is compiled, the prover answers,');
+  good('the contract is compiled, the prover answers,');
   good('and the wallet that pays has a seed on this machine');
   /* Awaited here, not left to the server's own check at start, so the two never write into one folder at once. */
   let parametersInPlace = true;
@@ -179,9 +177,7 @@ async function handInTheFeePayer(
         void payer.save();
       },
       ceiling
-    ),
-    /* The company's side holds nothing; its money comes from its own signer's wallet. */
-    customer: await coinlessCustomer()
+    )
   });
   good("no company wallet is brought up: a company's money comes from its own signer's wallet");
   good(`every fee paid is recorded in ${FEE_RECORD}`);

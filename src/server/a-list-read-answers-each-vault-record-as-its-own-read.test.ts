@@ -83,6 +83,7 @@ const counted = (inner: SealedPoolStore): SealedPoolStore => ({
 const kept = (of: (record: WireRecord) => SealedPoolStore): VaultRecordsKept => ({
   under: () => ({
     of,
+    file: (record, vault, rec) => of(record).put(vault, rec),
     readEach: async (named) => {
       reads += 1;
       return readEachOf((r) => stores[r])(named);
@@ -126,9 +127,7 @@ beforeAll(async () => {
     const companyVault = {
       accountId: company,
       vault: vault as Hex,
-      deployedAt: 'now',
-      deployRef: 'tx',
-      intended: { committee: [], threshold: 1 }
+      recordedAt: 'now'
     };
     const scope = scopes.get(company);
     if (scope === undefined) throw new Error(`no company ${company} is made here`);

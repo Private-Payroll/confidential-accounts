@@ -225,15 +225,17 @@ describe('THE VAULT, READ ON THIS DEVICE', () => {
     vi.doMock('./public-data.js', async (original) => ({
       ...(await original<object>()),
       publicDataProviderFor: async () => ({
-        queryContractState: async (address: string) => {
-          asked.push(`state of ${address.slice(0, 4)}`);
-          return address === VAULT ? served : null;
-        },
-        queryDeployContractState: async (address: string) => {
-          asked.push(`deploy of ${address.slice(0, 4)}`);
+        queryContractState: async (address: string, at?: { readonly blockHash: string }) => {
+          asked.push(`state of ${address.slice(0, 4)}${at === undefined ? '' : ` at ${at.blockHash.slice(0, 4)}`}`);
           return address === VAULT ? served : null;
         }
       })
+    }));
+    vi.doMock('vaults-core/midnight/contract-deploy-block.js', () => ({
+      deployBlockOf: async (url: string, address: string) => {
+        asked.push(`deploy block of ${address.slice(0, 4)} at ${url}`);
+        return 'b5'.repeat(32);
+      }
     }));
     try {
       const { vaultChainSourceAt: sourceAt } = await import('./vault-on-chain-here.js');
@@ -249,12 +251,15 @@ describe('THE VAULT, READ ON THIS DEVICE', () => {
       expect(await source.deployState(ACCOUNT)).toBeNull();
       expect(asked).toEqual([
         `state of ${VAULT.slice(0, 4)}`,
-        `deploy of ${VAULT.slice(0, 4)}`,
+        `state of ${VAULT.slice(0, 4)}`,
+        `deploy block of ${VAULT.slice(0, 4)} at ${INDEXER.indexerWsUri}`,
+        `state of ${VAULT.slice(0, 4)} at b5b5`,
         `state of ${ACCOUNT.slice(0, 4)}`,
-        `deploy of ${ACCOUNT.slice(0, 4)}`
+        `state of ${ACCOUNT.slice(0, 4)}`
       ]);
     } finally {
       vi.doUnmock('./public-data.js');
+      vi.doUnmock('vaults-core/midnight/contract-deploy-block.js');
       vi.resetModules();
     }
   });

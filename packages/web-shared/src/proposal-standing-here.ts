@@ -1,5 +1,7 @@
 /** Where a proposal stands on the chain, and how the chain closed it, read here. */
 
+import { PROPOSAL_CLOSING_CIRCUITS } from 'vaults-core/midnight/account-calls-read.js';
+
 import type { CompanyRecordsHere } from './run-rebuilt-here.js';
 
 /** The calls that close a round without carrying it out: withdrawing it, and closing one nothing can carry any longer. */
@@ -7,16 +9,29 @@ const CLOSED_UNPAID = new Set(['cancel', 'closeDeadProposal']);
 
 /**
  * How the chain closed a proposal from its closing calls: `expired` when nothing could carry it out any longer, `closed`
- * when none was read or they were a mix, since then nobody can be said to have withdrawn it.
+ * when none was read, they were a mix or one is not known, since then it cannot be told whether it was carried out.
  */
 export type ClosedAs = 'executed' | 'cancelled' | 'expired' | 'closed';
 
 export function closedAs(closedBy: readonly string[]): ClosedAs {
-  if (closedBy.length === 0) return 'closed';
+  if (closedBy.length === 0 || !closedBy.every((c) => PROPOSAL_CLOSING_CIRCUITS.includes(c))) return 'closed';
   if (closedBy.every((c) => c === 'cancel')) return 'cancelled';
   if (closedBy.every((c) => c === 'closeDeadProposal')) return 'expired';
   return closedBy.some((c) => CLOSED_UNPAID.has(c)) ? 'closed' : 'executed';
 }
+
+/** The account's circuits that pay an approved run: the last payment they make closes its proposal. */
+const PAYING_CIRCUITS: ReadonlySet<string> = new Set(['recordBatchFromVault', 'recordPaymentFromVault']);
+
+/**
+ * How the chain closed a proposal that pays: paid whole, over (null) when every call that may have closed it is one that
+ * pays nobody, or unsaid. A run that is over may have paid some of its people before it was closed.
+ */
+export const closedAsPaid = (closedBy: readonly string[]): 'paid' | 'closed-unsaid' | null => {
+  if (closedBy.length === 0 || !closedBy.every((c) => PROPOSAL_CLOSING_CIRCUITS.includes(c))) return 'closed-unsaid';
+  if (closedBy.every((c) => PAYING_CIRCUITS.has(c))) return 'paid';
+  return closedBy.some((c) => PAYING_CIRCUITS.has(c)) ? 'closed-unsaid' : null;
+};
 
 /** A closed proposal's status: `executed` when it was carried out, and `cancelled` however else it closed (`closedAs`). */
 export const statusOfAClose = (closedBy: readonly string[]): 'executed' | 'cancelled' =>

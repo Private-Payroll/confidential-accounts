@@ -40,7 +40,8 @@ const key = (b: Uint8Array) => toHex(b);
 const accountLedger = (
   over: {
     threshold?: bigint;
-    vaults?: string[];
+    retired?: readonly string[];
+    readonly vaults?: string[];
     open?: Record<string, { approvals: bigint; needed: bigint; removals?: bigint }>;
     windows?: [string, { opensAt: bigint; closesAt: bigint }][];
     removals?: bigint;
@@ -60,6 +61,7 @@ const accountLedger = (
   return anAccountLedger({
     threshold: over.threshold ?? 1n,
     vaults: { member: (v) => (over.vaults ?? []).includes(key(v)) },
+    retiredAt: { member: (v) => (over.retired ?? []).includes(key(v)) },
     thresholds: { member: (v) => key(v) in (over.vaultBars ?? {}), lookup: (v) => over.vaultBars![key(v)]! },
     proposals: {
       member: (id) => ids.includes(key(id)),
@@ -312,6 +314,21 @@ describe("A VAULT'S START", () => {
     /* RED WHEN: a part that is not one is taken, and a run is made from it. */
     expect(() => firstSecretRunCarriedOf(circuits, VAULT, { ...parts, count: '-1' })).toThrow(/not the public parts/u);
     expect(() => firstSecretRunCarriedOf(circuits, VAULT, { ...parts, nonce: 'zz' })).toThrow(/not the public parts/u);
+  });
+
+  it('SAYS WHETHER THE COMPANY EVER RETIRED THE VAULT AND WHETHER IT WAS EVER STARTED, FROM THE LEDGERS ALONE', () => {
+    const commitment = new Uint8Array(fromHex(run.commitment));
+    const at = (account: AccountLedgerForAStart, ledger: VaultLedgerForAStart) => {
+      const read = startStandingOf(circuits, { vault: VAULT, account, vaultLedger: ledger, now: 1n });
+      return { retired: read.retired, everStarted: read.everStarted };
+    };
+    /* RED WHEN: a vault the company never retired, or whose secret was set with a copy still owed, is read as one in use. */
+    expect(at(accountLedger(), vaultLedger({ commitment }))).toEqual({ retired: false, everStarted: false });
+    /* RED WHEN: a retired vault, or one already started, is held to the super admins of the day it was made. */
+    expect(at(accountLedger({ retired: [VAULT] }), vaultLedger({ written: commitment }))).toEqual({
+      retired: true,
+      everStarted: true
+    });
   });
 
   it('READS THE SECRET SET, EACH COPY WRITTEN, AND THE VAULT STARTED ONLY WHEN THE LAST COPY CLOSED ITS LIST', () => {

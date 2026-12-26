@@ -22,8 +22,8 @@ import {
 } from './company-change-on-device.js';
 import type { OpenedRound } from './governed-call-builder.js';
 import { refusedBeforeSending } from './hand-over.js';
-import type { SignerByAddressDoors } from './invitation-on-device.js';
 import { invitationByAddressRefusal, NOT_APPROVED_SAID } from './invitation-signed-by-a-seat.js';
+import type { SignerByAddressDoors } from './invitation-signer-filed.js';
 import { ApprovalNotOwed } from './proposal-approved-on-device.js';
 import { type RosterDoors, rosterHere } from './roster-here.js';
 import { NotOpenedOnThisDevice } from './round-opened-here.js';

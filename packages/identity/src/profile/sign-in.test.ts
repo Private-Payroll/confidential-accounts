@@ -112,7 +112,6 @@ describe('§4 — A REQUEST DECLARES WHAT IT IS', () => {
       'unlock',
       'join',
       'keyring',
-      'balance',
       'committee',
       'records-key',
       'holders',

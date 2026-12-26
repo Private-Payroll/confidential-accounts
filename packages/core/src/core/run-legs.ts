@@ -12,8 +12,8 @@ import {
 } from './assets.js';
 import { canonicalPeriod } from './calendar-days.js';
 import type { Hex } from './crypto.js';
-import { NothingWasSent } from './jobs.js';
 import { payrollPayee } from './movement.js';
+import { NothingWasSent } from './nothing-was-sent.js';
 import { payeeKeysRefusal } from './payee-keys.js';
 import { openRecord, type RecordsKey, sealRecord } from './sealed-records.js';
 import type { Employee, PayrollRun, RosterEmployee, RunLeg, RunList, RunPayout, SealedRun } from './types.js';

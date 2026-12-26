@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import type * as ActIntentsModule from './act-intents.js';
+
 vi.mock('./act-intents.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./act-intents.js')>();
+  const actual = await importOriginal<typeof ActIntentsModule>();
   return {
     ...actual,
     ACT_INTENTS: Object.freeze({
@@ -10,7 +12,7 @@ vi.mock('./act-intents.js', async (importOriginal) => {
         optional: ['vault'],
         calls: [
           { method: 'GET', path: '/api/accounts/:company' },
-          { method: 'POST', path: '/api/accounts/:company/vaults', sends: true },
+          { method: 'POST', path: '/api/accounts/:company/vaults' },
           { method: 'GET', path: '/api/accounts/:company/headers', query: ['after', 'limit'] }
         ],
         outcome: { vault: 'vault', approvals: 'count', said: 'code' }
@@ -19,21 +21,28 @@ vi.mock('./act-intents.js', async (importOriginal) => {
   };
 });
 
-import { ACT_CALLED_SCHEMA, ACT_CALL_SCHEMA, listen } from './channel.js';
 import { readActCall, readActEnded } from './act-channel.js';
-import type { ActingChannel, CalledOver, ChannelWindow } from './channel.js';
-import { RequestError, parseAsk, routeOf } from './request.js';
 import { ACT_INTENTS, type IntentShape } from './act-intents.js';
+import type { ActingChannel, CalledOver, ChannelWindow } from './channel.js';
+import { ACT_CALL_SCHEMA, ACT_CALLED_SCHEMA, listen } from './channel.js';
+import { parseAsk, RequestError, routeOf } from './request.js';
 
-/*
- * **AN ACTION ASKS THE PAGE FOR A CALL TO THE SERVICE ONLY WHERE ITS ENTRY NAMES ONE, AND HEARS THE ANSWER ONLY FROM
- * THE PAGE THAT ASKED.** The answer is the page's word, carried as given; what the action may tell the page at its
- * end is only the public parts its entry lists.
- */
+/* An action asks the page for a call to the service only where its entry names one, and hears the answer only from the page
+ * that asked; at its end it tells the page only the public parts its entry lists. */
 
+const ENDED = {
+  schema: 'midnight-identity/act-ended/v1',
+  nonce: 'n1',
+  intent: 'an-action',
+  ended: 'done',
+  step: 1,
+  steps: 1,
+  unconfirmed: 0
+} as const;
 const NOW = 1_755_000_000_000;
 const PAGE = 'https://app.payroll.example';
-const SHAPE = (ACT_INTENTS as unknown as Record<string, IntentShape>)['name-a-vault']!;
+const SHAPES: Readonly<Record<string, IntentShape>> = ACT_INTENTS;
+const SHAPE = SHAPES['name-a-vault']!;
 const VAULT = 'c'.repeat(64);
 
 const act = (intent: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -74,8 +83,9 @@ describe("an action names a record and carries the page's words, and may leave o
     expect(refusal(act({ title: 'x'.repeat(2_001) }))).toBe('not-an-act');
     expect(refusal(act({ title: 'two\nlines' }))).toBe('accepted');
     /* RED WHEN: optional fields let a required one be left out. */
-    const missing = act();
-    delete (missing['intent'] as Record<string, unknown>)['company'];
+    const whole = act();
+    const { company: _left, ...intent } = Object(whole['intent']);
+    const missing = { ...whole, intent };
     expect(refusal(missing)).toBe('not-an-act');
   });
 });
@@ -84,7 +94,7 @@ describe('a call matches a route of its action, segment by segment, or nothing',
   it('matches the listed routes with one plain segment for each name', () => {
     /* RED WHEN: a listed route is not matched, so the action cannot read what it needs. */
     expect(routeOf(SHAPE, 'GET', '/api/accounts/acc_1')).toEqual({ method: 'GET', path: '/api/accounts/:company' });
-    expect(routeOf(SHAPE, 'POST', '/api/accounts/acc_1/vaults')?.sends).toBe(true);
+    expect(routeOf(SHAPE, 'POST', '/api/accounts/acc_1/vaults')?.path).toBe('/api/accounts/:company/vaults');
     /* RED WHEN: a route that names its query parameters cannot be read with them. */
     expect(routeOf(SHAPE, 'GET', '/api/accounts/acc_1/headers?after=3&limit=50')?.path).toBe(
       '/api/accounts/:company/headers'
@@ -132,7 +142,7 @@ const opened = () => {
     }
   };
   let handler: ((e: MessageEvent) => void) | null = null;
-  const view = {
+  const view: ChannelWindow = {
     opener,
     parent: null,
     addEventListener: (_t: string, h: (e: MessageEvent) => void) => {
@@ -141,13 +151,16 @@ const opened = () => {
     removeEventListener: () => {
       handler = null;
     }
-  } as unknown as ChannelWindow;
-  const from = (data: unknown, source: unknown = opener, origin = PAGE) =>
-    handler?.({ source, origin, data } as unknown as MessageEvent);
+  };
+  const from = (data: unknown, source: unknown = opener, origin = PAGE): void => {
+    const event = new MessageEvent('message', { data, origin });
+    Object.defineProperty(event, 'source', { value: source });
+    handler?.(event);
+  };
   const channel = listen(
     view,
     () => NOW,
-    () => {},
+    () => undefined,
     PAGE
   ) as ActingChannel;
   return { posted, from, channel };
@@ -187,7 +200,7 @@ describe('a call goes to the page that asked, numbered, and is answered only by 
     /* RED WHEN: the page reads the call without the body it carries, so a write reaches the service empty. */
     expect(readActCall(posted.at(-1), 'n1')?.body).toBe('{"tx":"AAAA"}');
     /* RED WHEN: another window, origin, ask or number can answer the call. */
-    from(called(1), { postMessage: () => {} });
+    from(called(1), { postMessage: () => undefined });
     from(called(1), undefined, 'https://evil.example');
     from(called(1, { nonce: 'another' }));
     from(called(2));
@@ -207,7 +220,7 @@ describe('a call goes to the page that asked, numbered, and is answered only by 
     from(called(1, { status: 42 }));
     expect(await one).toBe('refused');
     const two = channel.call({ step: 1, steps: 1 }, 'GET', '/api/accounts/acc_1');
-    channel.answer({ schema: 'midnight-identity/act-ended/v1' } as never);
+    channel.answer(ENDED);
     /* RED WHEN: a call still waiting is left waiting for ever once the action has ended. */
     expect(await two).toBe('unanswered');
   });
@@ -238,7 +251,6 @@ describe('the end of an action tells the page only the public parts its entry li
     ended: 'done',
     step: 2,
     steps: 2,
-    relayed: 1,
     unconfirmed: 0,
     ...(outcome === undefined ? {} : { outcome })
   });
@@ -273,7 +285,6 @@ describe('the end of an action tells the page only the public parts its entry li
     ended: 'stopped',
     step: 1,
     steps: 2,
-    relayed: 0,
     unconfirmed: 0,
     why,
     ...said

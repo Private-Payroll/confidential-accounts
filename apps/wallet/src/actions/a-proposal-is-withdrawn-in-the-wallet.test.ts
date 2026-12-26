@@ -1,13 +1,13 @@
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { type ActIntent, intentShapeOf, routeOf, sendsIn } from 'midnight-identity/profile/request';
+import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
 import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
 import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
 import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
-import { bodyField } from 'vaults-core/testing/answer-body.js';
 import type * as RoundOpenedHereModule from 'vaults-web-shared/round-opened-here.js';
 import { aOneSeatDirectory } from 'vaults-web-shared/testing/a-companys-records-read-here.js';
 import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { VaultAskFailed } from 'vaults-web-shared/vault-ask-failed.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -41,8 +41,8 @@ const t = vi.hoisted(() => ({
   tip: 0 as number | Error,
   /* What building the withdrawal throws, if anything. */
   buildFails: null as Error | null,
-  /* What the service's cancel throws once it has been handed the proven call, if anything. */
-  cancelFails: null as Error | null
+  /* What the person's own wallet throws once it has been handed the proven call, if anything. */
+  sendFails: null as Error | null
 }));
 vi.mock('vaults-web-shared/round-opened-here.js', async (real) => ({
   ...(await real<typeof RoundOpenedHereModule>()),
@@ -119,20 +119,24 @@ const reachOf = () =>
           return { tx: 'TX' };
         }
       }),
-      chain: aChainServing({ callState: async () => ({ blockHash: 'b', accountState: 'AS', parameters: 'PP' }) })
+      chain: aChainServing({ callState: async () => ({ blockHash: 'b', accountState: 'AS', parameters: 'PP' }) }),
+      /* The chain takes the withdrawal the person's own wallet sends, and no longer holds the proposal. */
+      handOver: theWalletSends((tx, call) => {
+        t.log.push(`own wallet sent ${call.circuit} ${tx} to ${call.contract}`);
+        if (t.sendFails !== null) throw t.sendFails;
+        t.chain[CHAIN_ID] = { held: 'closed', approvals: 0, raisedAt: 1, closedBy: ['cancel'] };
+      })
     }),
     api: async (path: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
       t.log.push(`${method} ${path}${init?.body === undefined ? '' : ` ${init.body}`}`);
       if (path === '/api/accounts/acc_1/proposals/prp_1/standing')
         return { id: 'prp_1', chainId: CHAIN_ID, status: 'open', ...t.served };
-      if (path === '/api/accounts/acc_1/proposals/prp_1/cancel') {
-        /* The chain takes a proven withdrawal and no longer holds the proposal; one with no call changes only the records. */
-        const proven = bodyField(JSON.parse(String(init?.body)), 'tx') !== undefined;
-        if (proven && t.cancelFails !== null) throw t.cancelFails;
-        if (proven) t.chain[CHAIN_ID] = { held: 'closed', approvals: 0, raisedAt: 1, closedBy: ['cancel'] };
+      if (
+        path === '/api/accounts/acc_1/proposals/prp_1/cancel' ||
+        path === '/api/accounts/acc_1/proposals/prp_1/closed'
+      )
         return { id: 'prp_1', chainId: CHAIN_ID, status: 'cancelled' };
-      }
       return [];
     }
   });
@@ -178,7 +182,15 @@ const refusedWith = async (kind: string): Promise<StepRefused['words']> => {
 };
 const refusalOf = async (kind: string): Promise<string> => (await refusedWith(kind)).key;
 const sent = () =>
-  t.log.filter((l) => l.startsWith('build') || l.startsWith('POST /api/accounts/acc_1/proposals/prp_1/cancel'));
+  t.log.filter((l) =>
+    /^(build |own wallet sent |POST \/api\/accounts\/acc_1\/proposals\/prp_1\/(cancel|closed) )/u.test(l)
+  );
+/* A withdrawal as it goes: built, sent by the person's own wallet, and the service told once the chain shows it. */
+const WITHDRAWN_BY_THE_WALLET = [
+  `build cancel ${CHAIN_ID}`,
+  `own wallet sent cancel TX to ${ACCOUNT}`,
+  `POST /api/accounts/acc_1/proposals/prp_1/closed {"filer":"${OWN}","how":"withdrawn"}`
+];
 const opened = (kind: string, over: Record<string, unknown> = {}) => ({
   chainId: CHAIN_ID,
   digest: '',
@@ -198,7 +210,7 @@ beforeEach(() => {
   t.asked.length = 0;
   t.tip = NOW_MS;
   t.buildFails = null;
-  t.cancelFails = null;
+  t.sendFails = null;
   retired = null;
 });
 
@@ -209,10 +221,7 @@ describe('A PROPOSAL IS WITHDRAWN FROM THE WALLET, AS THE CHAIN WOULD TAKE IT', 
     /* RED WHEN: the raiser of a change to the company cannot withdraw it from the wallet, or the outcome is not the chain's. */
     expect(await withdrawn('threshold')).toEqual([{ state: 'withdrawn', proposal: 'prp_1' }]);
     expect(t.log).toContain('open prp_1 for a withdrawal');
-    expect(sent()).toEqual([
-      `build cancel ${CHAIN_ID}`,
-      'POST /api/accounts/acc_1/proposals/prp_1/cancel {"tx":"TX","filer":"' + OWN + '"}'
-    ]);
+    expect(sent()).toEqual(WITHDRAWN_BY_THE_WALLET);
     /* RED WHEN: who raised it is read from the chain without this wallet's seat, so it is never said. */
     expect(t.asked.every((s) => s === SECRET)).toBe(true);
 
@@ -221,7 +230,7 @@ describe('A PROPOSAL IS WITHDRAWN FROM THE WALLET, AS THE CHAIN WOULD TAKE IT', 
     t.chain[CHAIN_ID] = held({ raisedHere: false, opensAt: NOW_MS / 1000 + 600 });
     /* RED WHEN: a run raised by another seat cannot be withdrawn before its window opens, as the chain allows. */
     expect(await withdrawn('payroll')).toEqual([{ state: 'withdrawn', proposal: 'prp_1' }]);
-    expect(sent()).toHaveLength(2);
+    expect(sent()).toEqual(WITHDRAWN_BY_THE_WALLET);
   });
 
   it("a vault's retire is withdrawn by the seat that raised it, so a retire nobody will approve does not stand open", async () => {
@@ -229,10 +238,7 @@ describe('A PROPOSAL IS WITHDRAWN FROM THE WALLET, AS THE CHAIN WOULD TAKE IT', 
     t.chain[CHAIN_ID] = held({ raisedHere: true });
     /* RED WHEN: a retire cannot be withdrawn from the wallet, or is withdrawn under another kind than its record names. */
     expect(await withdrawn('retire-vault')).toEqual([{ state: 'withdrawn', proposal: 'prp_1' }]);
-    expect(sent()).toEqual([
-      `build cancel ${CHAIN_ID}`,
-      'POST /api/accounts/acc_1/proposals/prp_1/cancel {"tx":"TX","filer":"' + OWN + '"}'
-    ]);
+    expect(sent()).toEqual(WITHDRAWN_BY_THE_WALLET);
   });
 
   it('a removal raised elsewhere can be withdrawn through the registered withdrawal', async () => {
@@ -302,7 +308,7 @@ describe('A PROPOSAL IS WITHDRAWN FROM THE WALLET, AS THE CHAIN WOULD TAKE IT', 
     );
     /* RED WHEN: a run the chain would still take a withdrawal of is told as started by the build's own clock. */
     expect(await refusalOf('payroll')).toBe('act.withdraw-proposal.why.clock-ahead');
-    expect(t.log.filter((l) => l.startsWith('POST /api/accounts/acc_1/proposals/prp_1/cancel'))).toEqual([]);
+    expect(sent().filter((l) => !l.startsWith('build'))).toEqual([]);
     expect(WORDS['act.withdraw-proposal.why.clock-ahead']).toMatch(/clock/u);
   });
 
@@ -330,20 +336,21 @@ describe('A PROPOSAL IS WITHDRAWN FROM THE WALLET, AS THE CHAIN WOULD TAKE IT', 
   it('a withdrawal that failed after the proven call was handed over says it may have been sent, and one that failed before says it was not', async () => {
     t.opened = opened('set-threshold');
     t.chain[CHAIN_ID] = held({ raisedHere: true });
-    t.cancelFails = new Error('the connection dropped.');
+    t.sendFails = new Error('the connection dropped.');
     /* RED WHEN: a withdrawal that failed after the proven call was handed over is told as not withdrawn, so the signer sends it again. */
     expect(await refusedWith('threshold')).toEqual({
       key: 'act.withdraw-proposal.why.may-be-sent',
       values: { says: 'the connection dropped' }
     });
-    t.cancelFails = null;
+    t.sendFails = null;
     t.buildFails = new Error('the device could not build it.');
     /* RED WHEN: a withdrawal that failed before anything was handed over is told as possibly sent, so the signer waits on nothing. */
     expect(await refusedWith('threshold')).toEqual({
       key: 'act.withdraw-proposal.why.not-withdrawn',
       values: { says: 'the device could not build it' }
     });
-    expect(t.log.filter((l) => l.startsWith('POST /api/accounts/acc_1/proposals/prp_1/cancel'))).toHaveLength(1);
+    /* The one send is the first press's: the second left nothing and told the service nothing. */
+    expect(sent().filter((l) => !l.startsWith('build'))).toEqual([`own wallet sent cancel TX to ${ACCOUNT}`]);
   });
 
   it('a removal whose leaving seat is already written down as retired is refused with its words', async () => {
@@ -383,10 +390,7 @@ describe("THE COMPANY'S PAY-RECORD KEY IS WITHDRAWN ONLY ONCE A REMOVAL HAS OUTR
     t.chain[CHAIN_ID] = held({ raisedHere: true, outrun: true });
     /* RED WHEN: a pay key a removal outran cannot be withdrawn, so the company can never raise it again and finish. */
     expect(await withdrawn('pay-key')).toEqual([{ state: 'withdrawn', proposal: 'prp_1' }]);
-    expect(sent()).toEqual([
-      `build cancel ${CHAIN_ID}`,
-      'POST /api/accounts/acc_1/proposals/prp_1/cancel {"tx":"TX","filer":"' + OWN + '"}'
-    ]);
+    expect(sent()).toEqual(WITHDRAWN_BY_THE_WALLET);
   });
 });
 
@@ -416,11 +420,11 @@ describe('THE KINDS THE WALLET NEVER WITHDRAWS, AND WHAT THE ACTION ASKS THE PAG
     }
   });
 
-  it('the withdrawal route is marked as sending only with a proven call, and every word the action uses is written', async () => {
-    const route = routeOf(intentShapeOf('withdraw-proposal')!, 'POST', '/api/accounts/acc_1/proposals/prp_1/cancel');
-    /* RED WHEN: a withdrawal carrying a proven call is not counted as a send, or one with none is. */
-    expect(route).toMatchObject({ sends: true, sendsWith: 'tx' });
-    expect([sendsIn(route!, '{"tx":"TX","filer":"f"}'), sendsIn(route!, '{"filer":"f"}')]).toEqual([true, false]);
+  it('the withdrawal route files a withdrawal of the records, and every word the action uses is written', async () => {
+    /* RED WHEN: the action may not write the withdrawal down. */
+    expect(
+      routeOf(intentShapeOf('withdraw-proposal')!, 'POST', '/api/accounts/acc_1/proposals/prp_1/cancel')
+    ).not.toBeNull();
     const def = withdrawProposalAction(reach());
     const keys = [
       def.headline,

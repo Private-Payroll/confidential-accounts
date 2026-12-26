@@ -3,6 +3,7 @@ import { gcm } from '@noble/ciphers/aes.js';
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js';
 
 import { fromHex, type Hex, toHex } from '../core/crypto.js';
+import { RefusedBecause } from '../core/refused-because.js';
 import {
   bytes32,
   bytesOfCells,
@@ -18,9 +19,9 @@ import {
 } from './on-chain-seal.js';
 
 /** Thrown when a sealed value cannot be opened; nothing is read from it. */
-export class SealUnopened extends Error {
+export class SealUnopened extends RefusedBecause {
   constructor(why: string, options?: ErrorOptions) {
-    super(`this sealed value could not be opened: ${why}. Nothing was read from it.`, options);
+    super(`this sealed value could not be opened: ${why}.`, 'Nothing was read from it.', options);
     this.name = 'SealUnopened';
   }
 }

@@ -1,7 +1,7 @@
 /* The last check before anything leaves this wallet for the page: a message whose serialised form holds a secret of the
  * saved keys opened for the ask, as hex, base64 or base64url, is refused and not sent. */
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
-import type { ActingChannel, PaymentFailure, Refusal } from 'midnight-identity/profile/channel';
+import type { ActingChannel } from 'midnight-identity/profile/channel';
 import type { Keyring, UnreadParts } from 'vaults-web-shared/keyring-blob.js';
 
 /** A message this wallet was about to hand the page held a secret, and was not sent. */
@@ -122,28 +122,16 @@ export function checkedChannel(channel: ActingChannel): ActingChannel {
     if (sent) forgetWatched();
     return sent;
   };
-  function refuse(reason: Refusal): boolean;
-  function refuse(reason: 'failed', why: PaymentFailure): boolean;
-  function refuse(reason: Refusal | 'failed', why?: PaymentFailure): boolean {
-    if (reason !== 'failed') return ended(channel.refuse(reason));
-    if (why === undefined) throw new Error('a payment that failed is refused with why it failed.');
-    return ended(channel.refuse(reason, why));
-  }
   const checked: ActingChannel = {
     answer: (answer) => {
       refuseIfItCarriesASecret(answer);
       return ended(channel.answer(answer));
     },
-    refuse,
-    progress: (stage) => channel.progress(stage),
+    refuse: (reason) => ended(channel.refuse(reason)),
     over: () => channel.over(),
     stop: () => channel.stop(),
     /* A step's place is two numbers and carries nothing; it is sent on a timer, where a throw would be heard by nobody. */
     step: (at) => channel.step(at),
-    relay: (at, transaction, label) => {
-      refuseIfItCarriesASecret({ at, transaction, label });
-      return channel.relay(at, transaction, label);
-    },
     keep: (at, sealed, ifVersion) => {
       refuseIfItCarriesASecret({ at, sealed, ifVersion });
       return channel.keep(at, sealed, ifVersion);

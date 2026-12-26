@@ -1,5 +1,5 @@
 /** A stand-in for the wallet facade the balancing press uses, for the tests of a page's deposit. */
-import type { FacadeForBalancing } from './balance-for-page.js';
+import type { FacadeForBalancing } from './deposit-paid-here.js';
 
 const FACADE_CALLS = [
   'state',

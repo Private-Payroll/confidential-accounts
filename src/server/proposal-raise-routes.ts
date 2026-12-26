@@ -1,98 +1,30 @@
 import type express from 'express';
 import { canonical } from 'vaults-core/core/crypto.js';
-import { DEVICE_RAISE_VERSION, reloadThePage } from 'vaults-core/core/device-raise.js';
 import { isProposalFiling, isRunFiling } from 'vaults-core/core/filings-checked.js';
-import { NothingWasSent } from 'vaults-core/core/jobs.js';
+import { NothingWasSent } from 'vaults-core/core/nothing-was-sent.js';
 import { proposalFilingRefusal, type SignedProposalFiling } from 'vaults-core/core/proposal-filing.js';
-import {
-  chainHoldsIt,
-  notSentBecauseItIs,
-  type ProposalStanding,
-  standingOf,
-  THE_CHAIN_ALREADY_HOLDS_IT
-} from 'vaults-core/core/proposal-standing.js';
-import { runFilingMessage, runFilingRefusal, type SignedRunFiling } from 'vaults-core/core/run-filing.js';
+import { standingOf } from 'vaults-core/core/proposal-standing.js';
+import { runFilingRefusal, sameRunFiling, type SignedRunFiling } from 'vaults-core/core/run-filing.js';
 import type { SealedProposal, SealedRun } from 'vaults-core/core/types.js';
+import { type ManifestEntry, proposalEntry, runEntry } from 'vaults-core/midnight/record-manifest.js';
 import { z } from 'zod';
 
+import { NotEntered } from '../db/company-store/manifest.js';
 import { type CompanyOps, versionOf } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
-import {
-  answerASend,
-  beforeSending,
-  FILER,
-  HEX64,
-  type ProposalRelayDeps,
-  type RelaySteps,
-  TX
-} from './proposal-relay-steps.js';
+import { entriesSentWith, notEnteredSaid } from './entered-with-its-filing.js';
+import { answerAChange, HEX64, type ProposalRelayDeps, type RelaySteps } from './proposal-relay-steps.js';
 
-/** Mounts the routes a proposal is written down and raised through, and the one that sends a raise written down already. */
+/** What a raise is written down with beside its proposal: the run it raises, or the vault of a one-off's, and the salt. */
+interface RaiseGiven {
+  readonly run?: SignedRunFiling;
+  readonly vault?: string;
+  readonly salt: string;
+}
+
+/** Mounts the route a proposal is written down through; its raise goes from the person's own wallet. */
 export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, steps: RelaySteps): void {
-  const { json, requireProposal, proposalIn, actingSeat, onTheNewest, held, parsed, relay, readTheChain, written } =
-    steps;
-  const gate = steps.proposalGate;
-
-  /* Sent only for a proposal written down, open and not seen on the chain; one a device already sent goes again only when the chain does not hold it. */
-  /** A proposal's raise, sent once the person is known to act for its company. */
-  const sendTheRaise = async (scope: CompanyWriteScopeOf, id: string, tx: string): Promise<ProposalStanding> => {
-    const claim = await beforeSending(async () => {
-      const p = await requireProposal(scope, id);
-      if (p.status !== 'open') throw new NothingWasSent(notSentBecauseItIs(p.status));
-      const h = p.raisedAt ? 'present' : p.txRef ? chainHoldsIt(p, await readTheChain(scope)) : 'absent';
-      if (h === 'present') throw new NothingWasSent(THE_CHAIN_ALREADY_HOLDS_IT);
-      if (h === 'unknown') {
-        throw new NothingWasSent(
-          `this proposal was already sent from a device, as ${p.txRef}, and the chain did not answer ` +
-            'whether it holds it. Sending it again now would be a guess. Nothing was sent. Try again once the chain answers.'
-        );
-      }
-      /* The last look, in the transaction the send is claimed in. */
-      return held(scope, `send ${id}`, 'this proposal', async (ops) => {
-        const now2 = await proposalIn(ops, id);
-        if (now2.status !== 'open' || now2.raisedAt || now2.txRef !== p.txRef) {
-          throw new NothingWasSent(
-            'this proposal changed while the chain was being asked about it, so it was not sent. Nothing ' +
-              'was sent. Reload the page and look at where it stands.'
-          );
-        }
-        return now2;
-      });
-    });
-    try {
-      const sent = await relay(scope.company, tx, 'propose', 'this proposal', claim.renewed);
-      await onTheNewest(scope, id, (fresh) => ({ ...fresh, txRef: sent.ref }));
-    } finally {
-      await claim.release();
-    }
-    return standingOf(await written(scope, id, await readTheChain(scope)));
-  };
-
-  router.post('/api/accounts/:id/proposals/:proposal/send', deps.signedIn, json, ...gate, async (req, res) => {
-    const b = parsed(
-      res,
-      z.object({ tx: TX, version: z.unknown().optional(), filer: FILER }).strict(),
-      req.body,
-      'a proposal to send'
-    );
-    if (b === null) return;
-    await answerASend(
-      req,
-      res,
-      async () => {
-        const asked = steps.proposalAsked(req, res);
-        const { id, scope } = asked;
-        await beforeSending(async () => {
-          if (b.version !== DEVICE_RAISE_VERSION)
-            throw new NothingWasSent(reloadThePage(b.version, 'Nothing was sent.'));
-          await requireProposal(scope, id);
-          await actingSeat(asked, b.filer);
-        });
-        return sendTheRaise(scope, id, b.tx);
-      },
-      deps.recordRefusal
-    );
-  });
+  const { json, requireProposal, actingSeat, parsed } = steps;
 
   /*
    * A run raised from a device is filed with its proposal or not at all: re-filed by the same seat, the company's run for the
@@ -102,14 +34,8 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
     ops: CompanyOps,
     company: string,
     filing: SignedProposalFiling,
-    given: unknown
+    run: SignedRunFiling
   ): Promise<{ run: SignedRunFiling; kept: SealedRun }> => {
-    if (!isRunFiling(company, given)) {
-      throw new NothingWasSent(
-        `this is not a run this company can keep: ${runFilingRefusal(company, given)}. Nothing was written down or sent.`
-      );
-    }
-    const run = given;
     if (run.filedBy.publicKey.toLowerCase() !== filing.filedBy.publicKey.toLowerCase()) {
       throw new NothingWasSent(
         'this run and its proposal are signed by two different keys. Nothing was written down or sent.'
@@ -154,7 +80,7 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
     ops: CompanyOps,
     company: string,
     filing: SignedProposalFiling,
-    b: { run?: unknown }
+    b: { run?: SignedRunFiling }
   ): Promise<void> => {
     const raised = b.run === undefined ? undefined : await runRaisedWith(ops, company, filing, b.run);
     const proposal: SealedProposal = {
@@ -186,11 +112,17 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
     }
   };
 
-  const runFilingOf = (company: string, r: SealedRun | SignedRunFiling): string =>
-    canonical({
-      run: runFilingMessage(company, r),
-      filedBy: { publicKey: r.filedBy?.publicKey, signature: r.filedBy?.signature }
-    });
+  /*
+   * The record of the same change, closed first when the chain already closed its proposal: a message lost after a change was
+   * carried out or withdrawn never stops the change from being raised again.
+   */
+  const closedIfTheChainClosedIt = async (scope: CompanyWriteScopeOf, filing: SignedProposalFiling): Promise<void> => {
+    const live = await deps.store.at(scope).read((ops) => ops.liveProposalForChange(filing.digest));
+    if (live === null || live === filing.id || deps.closedOnChain === undefined) return;
+    const { chainId } = await requireProposal(scope, live);
+    const read = await deps.closedOnChain(scope.company, chainId);
+    if (read === 'carried' || read === 'withdrawn') await steps.closedAsRead(scope, live, read);
+  };
 
   /** The parts of a filing a retry of it carries the same, as the proposal they were written down in keeps them. */
   const filingOf = (p: SignedProposalFiling | SealedProposal): string =>
@@ -210,12 +142,11 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
     ops: CompanyOps,
     company: string,
     filing: SignedProposalFiling,
-    given: unknown
+    given: SignedRunFiling | undefined
   ): Promise<boolean> => {
     if (given === undefined) return filing.pays === undefined;
-    if (!isRunFiling(company, given)) return false;
     const kept = await ops.getRun(given.id);
-    return kept !== null && runFilingOf(company, kept) === runFilingOf(company, given);
+    return kept !== null && sameRunFiling(company, kept, given);
   };
 
   /*
@@ -226,7 +157,7 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
     ops: CompanyOps,
     company: string,
     filing: SignedProposalFiling,
-    b: { readonly run?: unknown; readonly vault?: string; readonly salt: string }
+    b: RaiseGiven
   ): Promise<string> => {
     const same = await ops.getProposal(filing.id);
     if (same !== null) {
@@ -252,11 +183,6 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
      * A proposal filed with no run is a change to the company, or a one-payee run for the vault named; no run record is kept.
      * That vault is not signed: it shows the filing is consistent, never that the vault is this company's.
      */
-    if (b.run !== undefined && b.vault !== undefined) {
-      throw new NothingWasSent(
-        'a payroll proposal is written down with its run, and its vault is sealed in its records, never named beside it. Nothing was written down or sent.'
-      );
-    }
     if (
       b.run === undefined &&
       (filing.pays !== undefined ||
@@ -274,9 +200,45 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
     return filing.id;
   };
 
+  /** The entries of the run and the proposal a raise writes down, each signed by the proposal's own filer, or refused. */
+  const entriesOfTheRaise = (
+    company: string,
+    filing: SignedProposalFiling,
+    run: SignedRunFiling | undefined,
+    sent: unknown
+  ): readonly ManifestEntry[] => {
+    const filer = filing.filedBy.publicKey;
+    const given = entriesSentWith(company, sent, [
+      ...(run === undefined ? [] : [(e: ManifestEntry) => ({ own: runEntry(company, run, e.version), filer })]),
+      () => ({ own: proposalEntry(company, filing), filer })
+    ]);
+    if ('why' in given)
+      throw new NothingWasSent(`this proposal is not written down: ${given.why}. Nothing was written down or sent.`);
+    return given.entries;
+  };
+
+  /** The raise and its entries written in one transaction, so no run or proposal is kept that the company's records do not name. */
+  const writtenAndEntered = async (
+    scope: CompanyWriteScopeOf,
+    filing: SignedProposalFiling,
+    b: RaiseGiven,
+    sent: unknown
+  ): Promise<string> => {
+    try {
+      return await deps.store.at(scope).write(async (ops) => {
+        const written = await fileTheRaise(ops, scope.company, filing, b);
+        await ops.enterWithItsFiling(entriesOfTheRaise(scope.company, filing, b.run, sent));
+        return written;
+      });
+    } catch (e) {
+      if (!(e instanceof NotEntered)) throw e;
+      throw new NothingWasSent(notEnteredSaid(e.refusal, 'Nothing was written down or sent.').error);
+    }
+  };
+
   /*
    * Files a proposal a signer's device wrote down only when its filing key is the one the directory holds for the signed-in
-   * person's seat now, and sends its raise; a proposal already open for the same change is not filed beside it.
+   * person's seat now; a proposal already open for the same change is not filed beside it.
    */
   router.post('/api/accounts/:id/proposals', deps.signedIn, deps.member, json, async (req, res) => {
     const b = parsed(
@@ -284,48 +246,55 @@ export function raiseRoutes(router: express.Router, deps: ProposalRelayDeps, ste
       z
         .object({
           proposal: z.unknown(),
-          tx: TX.optional(),
-          version: z.unknown().optional(),
           /* The proposal's salt, holding a change's or a vault's secret run's chain identity to its vault (or none); a run's is not used here. */
           salt: z.string().regex(HEX64),
           /* A run's raise: the run re-filed with it and nothing it pays; a body naming its payments is refused like any unknown field. */
           run: z.unknown().optional(),
-          vault: z.string().regex(HEX64).optional()
+          vault: z.string().regex(HEX64).optional(),
+          /* The signed entry of the run, when there is one, then the proposal's: written with them, or nothing is. */
+          entries: z.unknown().optional()
         })
         .strict(),
       req.body,
       'a proposal to write down'
     );
     if (b === null) return;
-    await answerASend(
+    await answerAChange(
       req,
       res,
       async () => {
         const checked = steps.checkedOf(res);
         const { scope } = checked;
         const { company } = scope;
-        const id = await beforeSending(async () => {
-          if (b.tx !== undefined && b.version !== DEVICE_RAISE_VERSION)
-            throw new NothingWasSent(reloadThePage(b.version, 'Nothing was sent.'));
-          if (!isProposalFiling(company, b.proposal)) {
-            throw new NothingWasSent(
-              `this is not a proposal this company can write down: ${proposalFilingRefusal(company, b.proposal)}. Nothing was written down or sent.`
-            );
-          }
-          const filing = b.proposal;
-          /* The seat whose filing key signed the proposal, among every entry the signed-in person filed. */
-          await actingSeat(
-            checked,
-            filing.filedBy.publicKey,
-            "this proposal is signed by a key that is not your seat's in the company's directory. Nothing was written down or sent."
+        if (!isProposalFiling(company, b.proposal)) {
+          throw new NothingWasSent(
+            `this is not a proposal this company can write down: ${proposalFilingRefusal(company, b.proposal)}. Nothing was written down or sent.`
           );
-          if ((await deps.store.at(scope).read((r) => r.getAccount())) === null) {
-            throw new NothingWasSent('this service holds no company by that name. Nothing was written down or sent.');
-          }
-          return deps.store.at(scope).write((ops) => fileTheRaise(ops, company, filing, b));
-        });
-        if (b.tx === undefined) return standingOf(await requireProposal(scope, id));
-        return sendTheRaise(scope, id, b.tx);
+        }
+        const filing = b.proposal;
+        /* The seat whose filing key signed the proposal, among every entry the signed-in person filed. */
+        await actingSeat(
+          checked,
+          filing.filedBy.publicKey,
+          "this proposal is signed by a key that is not your seat's in the company's directory. Nothing was written down or sent."
+        );
+        if ((await deps.store.at(scope).read((r) => r.getAccount())) === null) {
+          throw new NothingWasSent('this service holds no company by that name. Nothing was written down or sent.');
+        }
+        const { run, entries: sent, ...rest } = b;
+        if (run !== undefined && rest.vault !== undefined) {
+          throw new NothingWasSent(
+            'a payroll proposal is written down with its run, and its vault is sealed in its records, never named beside it. Nothing was written down or sent.'
+          );
+        }
+        if (run !== undefined && !isRunFiling(company, run)) {
+          throw new NothingWasSent(
+            `this is not a run this company can keep: ${runFilingRefusal(company, run)}. Nothing was written down or sent.`
+          );
+        }
+        await closedIfTheChainClosedIt(scope, filing);
+        const id = await writtenAndEntered(scope, filing, { ...rest, ...(run === undefined ? {} : { run }) }, sent);
+        return standingOf(await requireProposal(scope, id));
       },
       deps.recordRefusal
     );

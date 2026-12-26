@@ -1,27 +1,26 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom } from 'vaults-ui';
-import { CurrentPageProvider } from '../router.js';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
-import { SessionProvider, type Session } from '../session.js';
-import { VIEWS } from '../pages.js';
-import { ENGLISH } from '../english.test-support.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * THE COMMITTEE CHANGE, DRAWN: the one component the vault panel and the
- * signers page both show. The adapter that signs and the read of where the
- * company stands are stood in for, so what it says and when it acts is read
- * from the screen.
- */
+import type * as HandoverStateModule from '../adapters/handover-state.js';
+import { ENGLISH } from '../english.test-support.js';
+import { VIEWS } from '../pages.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
+import type * as CompanyRecordsModule from '../records/company-records.js';
+import { CurrentPageProvider } from '../router.js';
+import { type Session, SessionProvider } from '../session.js';
+
+/* The component the vault panel and the signers page both show, drawn over a stood-in adapter: what it says and when it acts
+ * is read from the screen. */
 const state = vi.hoisted(() => ({
   handover: { of: 'held' } as Record<string, unknown>,
   acted: [] as string[],
-  signed: { of: 'done' } as Record<string, unknown>,
+  signed: { of: 'done', went: null } as Record<string, unknown>,
   reads: 0
 }));
 vi.mock('../adapters/handover-state.js', async (real) => ({
-  ...(await real<typeof import('../adapters/handover-state.js')>()),
+  ...(await real<typeof HandoverStateModule>()),
   readHandover: vi.fn(async () => {
     state.reads += 1;
     return state.handover;
@@ -35,7 +34,7 @@ vi.mock('../adapters/committee-change.js', () => ({
   })
 }));
 vi.mock('../records/company-records.js', async (real) => ({
-  ...(await real<typeof import('../records/company-records.js')>()),
+  ...(await real<typeof CompanyRecordsModule>()),
   useCompanyView: (await import('../adapters/page-view.test-support.js')).useTheViewOfTheTest
 }));
 
@@ -43,9 +42,15 @@ const { CommitteeChange } = await import('./committee-change.js');
 const { HANDOVER } = await import('../adapters/handover-state.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    /* nothing to do */
+  }
+  unobserve() {
+    /* nothing to do */
+  }
+  disconnect() {
+    /* nothing to do */
+  }
 };
 const EN = ENGLISH;
 const LANGUAGES = languagesFrom({ './locales/en.json': EN });
@@ -63,7 +68,7 @@ function sessionWith(over: Partial<Session> = {}): Session {
     choose: vi.fn(),
     signOut: vi.fn(),
     mac: true,
-    companiesChanged: vi.fn(async () => {}),
+    companiesChanged: vi.fn(async () => undefined),
     ...over
   };
 }
@@ -83,10 +88,10 @@ const confirmButton = (c: HTMLElement) =>
   [...c.querySelectorAll('button')].find((b) => b.textContent === EN['kit.confirm.confirm'])!;
 
 beforeEach(() => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
   state.handover = { of: 'held' };
   state.acted = [];
-  state.signed = { of: 'done' };
+  state.signed = { of: 'done', went: null };
   state.reads = 0;
 });
 afterEach(() => {
@@ -198,6 +203,23 @@ describe('signing a change owed', () => {
     expect(state.acted).toEqual([JSON.stringify(['sign-change', 'u1', 'c-1'])]);
     expect(q(container, '[data-acted]')!.textContent).toBe(EN['committeeChange.done']);
     expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  /* RED WHEN: a change this person's wallet sent is said as waiting for more signatures, or where it got to is not said. */
+  it('says where the change got to once it was sent', async () => {
+    state.handover = { of: 'change-owed', signed: [{ have: 1, required: 2 }] };
+    state.signed = { of: 'done', went: 'left' };
+    const { container } = await draw(<CommitteeChange />, sessionWith({ company: 'c-1' }));
+    await act(async () => {
+      fireEvent.click(q(container, '[data-action=sign-change]')!);
+      await settle();
+    });
+    await act(async () => {
+      fireEvent.click(confirmButton(container));
+      await settle();
+    });
+    expect(q(container, '[data-went=left]')!.textContent).toBe(EN['committeeChange.went.left']);
+    expect(q(container, '[data-acted]')).toBeNull();
   });
 
   /* RED WHEN: cancelling the confirmation signs anyway. */

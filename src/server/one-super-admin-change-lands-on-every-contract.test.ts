@@ -1,6 +1,6 @@
 /**
  * ONE CHANGE OF THE SUPER ADMINS, FROM A SUPER ADMIN'S DEVICE TO EVERY CONTRACT OF THE COMPANY.
- * Real device, wallets, routes and ledger bytes; only the chain and its indexer are doubled, and neither can read a signer, seat or directory.
+ * Real devices, wallets, routes and ledger bytes, the wallet's own send among them; only the chain and its indexer are doubled, and neither can read a signer, seat or directory.
  */
 
 import * as L from '@midnightntwrk/ledger-v9';
@@ -8,6 +8,7 @@ import express from 'express';
 import { identityFromWords, newWords } from 'midnight-identity';
 import { committeeKeyFor, committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
 import { type ChainRead, committeeJoinFor, committeeSignaturesFor } from 'midnight-identity/profile/committee-sign';
+import { readAccountAddress } from 'midnight-identity/profile/company-label';
 import {
   type CommitteeRequest,
   parseAsk,
@@ -15,8 +16,11 @@ import {
   type SuperAdminChangeOnTheWire
 } from 'midnight-identity/profile/request';
 import type { Hex } from 'vaults-core/core/crypto.js';
-import { NothingWasSent } from 'vaults-core/core/jobs.js';
+import { NothingWasSent } from 'vaults-core/core/nothing-was-sent.js';
 import type { SubmittedTransaction } from 'vaults-core/midnight/account-deploy.js';
+import { committeeChangeWith } from 'vaults-core/midnight/committee-change-proven.js';
+import { committeeSignaturesCounted } from 'vaults-core/midnight/company-authority.js';
+import { authorityWithItsShape } from 'vaults-core/midnight/contract-authority-read.js';
 import {
   SUPER_ADMIN_HEADER,
   superAdminHeaderFor,
@@ -24,6 +28,7 @@ import {
 } from 'vaults-core/midnight/super-admin-request.js';
 import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { portOf } from 'vaults-core/testing/port-of.js';
+import { refusalForCommitteeChange } from 'vaults-core/wiring/deploy-and-handover-submission.js';
 import { readProvenTransaction } from 'vaults-core/wiring/proven-submission.js';
 import { type AccountVaultsView, committeeReadsOf } from 'vaults-web-shared/committee-reads.js';
 import {
@@ -35,6 +40,7 @@ import {
   raiseFromTheChain,
   type SuperAdminDoors
 } from 'vaults-web-shared/governance-from-the-chain.js';
+import { superAdminChangeSent } from 'vaults-web-shared/super-admin-change-sent.js';
 import { superAdminLedgerOf } from 'vaults-web-shared/super-admin-ledger.js';
 import {
   keepApproval,
@@ -54,7 +60,6 @@ import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { type CompanyVaultDeps, companyVaultRoutes } from './company-vaults.js';
 import { account } from './company-vaults.test-support.js';
 import { companyCheck } from './readers-route.js';
-import { committeeChangeWith } from './vault-chain.js';
 
 type Key = L.SignatureVerifyingKey;
 interface Held {
@@ -318,7 +323,7 @@ const meet = (): Promise<void> =>
   });
 let base = '';
 let chain: Chain;
-/** Every update a device asked the service to send, and whether the account read current at the indexer when it asked. */
+/** Every update a wallet sent, and whether the account read current at the indexer when it went. */
 let asked: { address: string; accountReadCurrent: boolean }[] = [];
 
 /* A request names its person; one that names none is the company's member's, signed in with no super admin header. */
@@ -371,51 +376,92 @@ const accountReadsCurrent = (raisedAt: bigint) => {
   return sameHeld(h, TARGET) && h.counter > raisedAt;
 };
 
-/** The company's service, as a device reaches it: its send and its signatures handed back, over its own routes. */
-const serviceDoor = (raisedAt: () => bigint): NonNullable<SuperAdminDoors['service']> =>
+/** The company's service, as a device reaches it: its signatures handed back, over its own route. */
+const serviceDoor = (): NonNullable<SuperAdminDoors['service']> =>
   only('the service', {
-    send: async (update: Parameters<NonNullable<SuperAdminDoors['service']>['send']>[0]) => {
-      asked.push({ address: update.address, accountReadCurrent: accountReadsCurrent(raisedAt()) });
-      return call(`/api/accounts/${COMPANY_ID}/committee-change/send`, 'POST', update);
-    },
     collected: async () =>
       z
         .array(signatureShape)
         .parse((await call(`/api/accounts/${COMPANY_ID}/committee-change/signatures`, 'GET')).signatures)
   });
 
+/** The contracts as any wallet's own indexer shows them. */
+const chainReads = () =>
+  committeeReadsOf(
+    only('the readers', {
+      runtimeState: {
+        deserialize: (b: Uint8Array) => {
+          const state = stateAt(chain, hex(b));
+          if (state === null) throw new Error('the indexer holds no contract at that address');
+          return state;
+        }
+      },
+      accountLedger: (data: AccountVaultsView) => data
+    }),
+    only('the indexer', {
+      contractState: async (address: string) =>
+        chain.indexed(address) === undefined ? null : { serialize: () => bytes(address) }
+    })
+  );
+
+/** The change `file` sent by a super admin's own wallet, with the signatures the service keeps beside the file's; checked as the wallet checks it before anyone pays. */
+const sentFromAWallet = async (file: ProposalFile) => {
+  const theAccount = readAccountAddress(ACCOUNT);
+  if (theAccount === null) throw new Error('the account address is not one');
+  const raisedAt = BigInt(changeOf(file.change).contracts[0]!.counter);
+  const change = committeeChangeWith('undeployed');
+  return superAdminChangeSent(
+    {
+      chain: chainReads(),
+      ledger: superAdminLedgerOf(L),
+      /* Each wait for the chain is a block passing, so the indexer shows what landed in it. */
+      watch: {
+        everyMs: 1,
+        withinMs: 3,
+        sleep: async () => {
+          chain.block();
+        }
+      },
+      shown: async () => undefined,
+      build: async ({ authority, address, to, signatures }) => {
+        const { proven } = await change({
+          read: { state: 'read', address, authority: authorityWithItsShape(authority) },
+          to: { committee: [...to.committee], threshold: to.threshold },
+          signatures,
+          label: address
+        });
+        return proven === null ? null : Buffer.from(proven).toString('base64');
+      },
+      handOver: {
+        path: 'chain',
+        toChain: async (sent, asCall) => {
+          if (asCall.kind !== 'committee-change') throw new NothingWasSent('not a change of who holds a contract');
+          const tx = await readProvenTransaction(Uint8Array.from(Buffer.from(sent, 'base64')));
+          const why = refusalForCommitteeChange(tx, asCall.expect);
+          if (why !== null) throw new NothingWasSent(why);
+          asked.push({ address: asCall.contract, accountReadCurrent: accountReadsCurrent(raisedAt) });
+          chain.take(tx);
+        }
+      }
+    },
+    {
+      company: LABEL,
+      account: theAccount,
+      change: file,
+      signatures: [...(file.signatures ?? []), ...((await serviceDoor().collected?.()) ?? [])]
+    }
+  );
+};
+
 /** A super admin's device: their wallet, the chain at their wallet's indexer, the service. No seat, no records, no directory. */
-const deviceOf = (who: ReturnType<typeof person>, raisedAt: () => bigint): SuperAdminDoors =>
+const deviceOf = (who: ReturnType<typeof person>): SuperAdminDoors =>
   only("a super admin's device", {
-    chain: committeeReadsOf(
-      only('the readers', {
-        runtimeState: {
-          deserialize: (b: Uint8Array) => {
-            const state = stateAt(chain, hex(b));
-            if (state === null) throw new Error('the indexer holds no contract at that address');
-            return state;
-          }
-        },
-        accountLedger: (data: AccountVaultsView) => data
-      }),
-      only('the indexer', {
-        contractState: async (address: string) =>
-          chain.indexed(address) === undefined ? null : { serialize: () => bytes(address) }
-      })
-    ),
+    chain: chainReads(),
     ledger: superAdminLedgerOf(L),
     createdByTheCompany: [],
     seats: [],
     wallet: walletOf(chain, who),
-    service: serviceDoor(raisedAt),
-    /* Each wait for the chain is a block passing, so the indexer shows what landed in it. */
-    watch: {
-      everyMs: 1,
-      withinMs: 3,
-      sleep: async () => {
-        chain.block();
-      }
-    },
+    service: serviceDoor(),
     random: (n: number) => new Uint8Array(n).fill(7)
   });
 
@@ -441,29 +487,17 @@ beforeEach(async () => {
             },
             get vaultThresholds(): readonly { vault: Hex; threshold: number }[] {
               return notOffered('the company on the chain', 'vaultThresholds');
+            },
+            get retiredVaults(): readonly Hex[] {
+              return notOffered('the company on the chain', 'retiredVaults');
+            },
+            get openProposals(): readonly Hex[] {
+              return notOffered('the company on the chain', 'openProposals');
             }
           })
         : null,
-    ledger: only("the chain's door", {
-      sendVault: async (
-        _id: string,
-        _what: string,
-        _arrival: unknown,
-        proven: Uint8Array,
-        check: (tx: SubmittedTransaction) => string | null | Promise<string | null>,
-        read: (b: Uint8Array) => Promise<SubmittedTransaction>
-      ) => {
-        const tx = await read(proven);
-        const why = await check(tx);
-        if (why !== null) throw new NothingWasSent(why);
-        chain.take(tx);
-        return {
-          ref: `tx-${chain.landed.length}`,
-          at: new Date().toISOString(),
-          transactionHash: `hash-${chain.landed.length}`
-        };
-      }
-    }),
+    /* The service sends nothing of a change: a send it asked for would be reached here, and refused. */
+    ledger: only("the chain's door", {}),
     chain: only('the indexer', {
       contractState: async (address: string) => {
         if (pairUp) await meet();
@@ -479,7 +513,7 @@ beforeEach(async () => {
       proven: readProvenTransaction,
       finished: async () => notOffered('the readers', 'finished')
     }),
-    committeeChange: committeeChangeWith('undeployed'),
+    committeeChange: async (input) => committeeSignaturesCounted(L, input),
     now: undefined,
     get verifierKeys(): CompanyVaultDeps['verifierKeys'] {
       return notOffered("the service's doors", 'verifierKeys');
@@ -512,21 +546,17 @@ const BEFORE: readonly (readonly [string, bigint])[] = [
  * Alice raises the change, Carol signs it with her own key, and Bob's one press signs every contract's update.
  * His signatures for the account and the payroll vault go to the service; the reserve's stay in the file handed back to Alice.
  */
-async function raisedJoinedAndSignedByBob(): Promise<{ toAlice: ProposalFile; raisedAt: { at: bigint } }> {
-  const raisedAt = { at: -1n };
-  const at = () => raisedAt.at;
-  const raised = await raiseFromTheChain(deviceOf(alice, at), {
+async function raisedJoinedAndSignedByBob(): Promise<ProposalFile> {
+  const raised = await raiseFromTheChain(deviceOf(alice), {
     change: { kind: 'super-admins', committee: TARGET.committee, threshold: TARGET.threshold },
     company: LABEL,
     account: ACCOUNT,
     summary: 'Carol joins the super admins'
   });
-  const change = changeOf(raised.file.change);
-  raisedAt.at = BigInt(change.contracts[0]!.counter);
   if (raised.joining.length !== 1 || raised.joining[0]!.value !== C.value)
     throw new Error("the change was raised with other joining keys than Carol's");
-  const joined = await joinFromAFile(deviceOf(carol, at), proposalFileRead(proposalFileText(raised.file)));
-  const byBob = await approveFromAFile(deviceOf(bob, at), joined);
+  const joined = await joinFromAFile(deviceOf(carol), proposalFileRead(proposalFileText(raised.file)));
+  const byBob = await approveFromAFile(deviceOf(bob), joined);
   if (!byBob.asked || chain.landed.length !== 0)
     throw new Error("Bob's wallet was not asked, or something was sent on one signature of two");
   const his = byBob.file.signatures!;
@@ -543,21 +573,17 @@ async function raisedJoinedAndSignedByBob(): Promise<{ toAlice: ProposalFile; ra
       .some((r) => r.state !== 'kept')
   )
     throw new Error(`the service did not keep Bob's signatures: ${JSON.stringify(kept.results)}`);
-  return {
-    toAlice: proposalFileRead(proposalFileText({ ...joined, signatures: his.filter((s) => s.address === RESERVE) })),
-    raisedAt
-  };
+  return proposalFileRead(proposalFileText({ ...joined, signatures: his.filter((s) => s.address === RESERVE) }));
 }
 
 describe("ONE CHANGE OF THE SUPER ADMINS, FROM A SUPER ADMIN'S DEVICE TO EVERY CONTRACT", () => {
   it("a change raised on a super admin's device lands on the account and then on every vault, the one already at the new committee too", async () => {
-    const { toAlice, raisedAt } = await raisedJoinedAndSignedByBob();
-    /* Alice's press completes every contract, so her device sends: the account first, then each vault once the account reads current. */
-    const byAlice = await approveFromAFile(
-      deviceOf(alice, () => raisedAt.at),
-      toAlice
-    );
-    /* RED WHEN: a vault's update is asked for before the account reads the new committee at the indexer. */
+    const toAlice = await raisedJoinedAndSignedByBob();
+    /* Alice's press completes every contract, so her wallet sends: the account first, then each vault once the account reads current. */
+    const byAlice = await approveFromAFile(deviceOf(alice), toAlice);
+    expect.soft(byAlice.ready).toBe(true);
+    const sent = await sentFromAWallet(byAlice.file);
+    /* RED WHEN: a vault's update is sent before the account reads the new committee at the indexer. */
     expect.soft(asked.map((x) => [x.address, x.address === ACCOUNT || x.accountReadCurrent])).toEqual([
       [ACCOUNT, true],
       [PAYROLL, true],
@@ -571,31 +597,8 @@ describe("ONE CHANGE OF THE SUPER ADMINS, FROM A SUPER ADMIN'S DEVICE TO EVERY C
       expect.soft([address, sameHeld(chain.indexed(address)!, TARGET)]).toEqual([address, true]);
     }
     expect.soft(chain.landed.map((x) => x.address)).toEqual([ACCOUNT, PAYROLL, RESERVE]);
-    expect.soft(byAlice.done).toBe(true);
+    expect.soft(sent).toEqual({ changed: 3, left: [], notHeld: [] });
     /* RED WHEN: anything in the trace reads a signer, a seat, the signers' thresholds or the directory. */
-    expect.soft(reached).toEqual([]);
-  });
-
-  it("a vault's update asked for before the account reads the new committee is refused by the service and lands nowhere", async () => {
-    const { toAlice } = await raisedJoinedAndSignedByBob();
-    /* Alice's wallet signs, and her device is kept from sending, so the vault can be asked for first. */
-    const signed = await approveFromAFile({ ...deviceOf(alice, () => 3n), service: undefined }, toAlice);
-    const change = changeOf(signed.file.change);
-    const forPayroll = signed.file
-      .signatures!.filter((s) => s.address === PAYROLL)
-      .sort((a, b) => a.index - b.index)
-      .map((s) => ({ index: s.index, signature: s.signature }));
-    const early = call(`/api/accounts/${COMPANY_ID}/committee-change/send`, 'POST', {
-      address: PAYROLL,
-      counter: '1',
-      to: TARGET,
-      signatures: forPayroll,
-      change: { company: LABEL, salt: signed.file.salt, change, joined: signed.file.joined }
-    });
-    /* RED WHEN: the service sends a vault's update while the account does not yet read the committee the change installs. */
-    await expect.soft(early).rejects.toThrow(/account does not yet hold this committee/);
-    expect.soft(chain.landed).toEqual([]);
-    /* RED WHEN: the service reads a signer, a seat, the signers' thresholds or the directory to judge the request. */
     expect.soft(reached).toEqual([]);
   });
 });
@@ -652,20 +655,13 @@ const raisedBy = async (
   who: ReturnType<typeof person>,
   to: { committee: Key[]; threshold: number }
 ): Promise<ProposalFile> => {
-  const raised = await raiseFromTheChain(
-    deviceOf(who, () => 3n),
-    {
-      change: { kind: 'super-admins', committee: to.committee, threshold: to.threshold },
-      company: LABEL,
-      account: ACCOUNT,
-      summary: ''
-    }
-  );
-  await keepRaisedChange(
-    deviceOf(who, () => 3n),
-    serviceAs(who),
-    raised.file
-  );
+  const raised = await raiseFromTheChain(deviceOf(who), {
+    change: { kind: 'super-admins', committee: to.committee, threshold: to.threshold },
+    company: LABEL,
+    account: ACCOUNT,
+    summary: ''
+  });
+  await keepRaisedChange(deviceOf(who), serviceAs(who), raised.file);
   return raised.file;
 };
 const dave = person();
@@ -673,24 +669,24 @@ const D = keyOf(dave);
 
 describe('A CHANGE OF THE SUPER ADMINS CARRIED BY THE SERVICE, WITH NO FILE PASSED BY HAND', () => {
   it('raised by Alice, joined by Carol and approved by Bob and Alice, each reading it from the service, it lands on every contract', async () => {
-    const at = () => 3n;
     const raised = await raisedBy(alice, TARGET);
     const forCarol = await keptNow();
     expect.soft(forCarol.chainId).toBe(raised.chainId);
-    await keepJoin(serviceAs(carol), forCarol, await joinFromAFile(deviceOf(carol, at), forCarol), C);
+    await keepJoin(serviceAs(carol), forCarol, await joinFromAFile(deviceOf(carol), forCarol), C);
     const forBob = await keptNow();
     expect.soft(forBob.joined!.map((j) => j.key.value)).toEqual([C.value]);
-    const byBob = await approveFromAFile(deviceOf(bob, at), forBob);
+    const byBob = await approveFromAFile(deviceOf(bob), forBob);
     await keepApproval(serviceAs(bob), forBob, byBob.file);
     expect.soft(chain.landed).toEqual([]);
     /* RED WHEN: Bob's signatures do not reach Alice's device through the service: one signature of two never sends. */
-    const byAlice = await approveFromAFile(deviceOf(alice, at), await keptNow());
+    const byAlice = await approveFromAFile(deviceOf(alice), await keptNow());
+    const sent = await sentFromAWallet(byAlice.file);
     chain.block();
     for (const [address, counter] of BEFORE) {
       const h = chain.onChain.get(address)!;
       expect.soft([address, sameHeld(h, TARGET), h.counter]).toEqual([address, true, counter + 1n]);
     }
-    expect.soft(byAlice.done).toBe(true);
+    expect.soft(sent).toEqual({ changed: 3, left: [], notHeld: [] });
     expect.soft(reached).toEqual([]);
   });
 
@@ -707,45 +703,27 @@ describe('A CHANGE OF THE SUPER ADMINS CARRIED BY THE SERVICE, WITH NO FILE PASS
     ]);
     /* Bob's page approves the change he raised; Alice's page, a second one, finds it listed, approves it and sends it. */
     const forBob = await keptNow(later.chainId);
-    await keepApproval(
-      serviceAs(bob),
-      forBob,
-      (
-        await approveFromAFile(
-          deviceOf(bob, () => 3n),
-          forBob
-        )
-      ).file
-    );
+    await keepApproval(serviceAs(bob), forBob, (await approveFromAFile(deviceOf(bob), forBob)).file);
     const forAlice = await keptNow(later.chainId);
-    const byAlice = await approveFromAFile(
-      deviceOf(alice, () => 3n),
-      forAlice
-    );
+    const byAlice = await approveFromAFile(deviceOf(alice), forAlice);
+    const sent = await sentFromAWallet(byAlice.file);
     chain.block();
     for (const [address, counter] of BEFORE) {
       const h = chain.onChain.get(address)!;
       expect.soft([address, sameHeld(h, ONE_OF_TWO), h.counter]).toEqual([address, true, counter + 1n]);
     }
-    expect.soft(byAlice.done).toBe(true);
+    expect.soft(sent).toEqual({ changed: 3, left: [], notHeld: [] });
   });
 
   it("A RAISE SIGNED BY A KEY NOT ON THE CHAIN'S COMMITTEE KEEPS NOTHING", async () => {
-    const raised = await raiseFromTheChain(
-      deviceOf(alice, () => 3n),
-      {
-        change: { kind: 'super-admins', committee: TARGET.committee, threshold: TARGET.threshold },
-        company: LABEL,
-        account: ACCOUNT,
-        summary: ''
-      }
-    );
+    const raised = await raiseFromTheChain(deviceOf(alice), {
+      change: { kind: 'super-admins', committee: TARGET.committee, threshold: TARGET.threshold },
+      company: LABEL,
+      account: ACCOUNT,
+      summary: ''
+    });
     /* Carol's key is on the new committee, so her wallet signs the change; it is not on the account's committee now. */
-    const byCarol = keepRaisedChange(
-      deviceOf(carol, () => 3n),
-      serviceAs(carol),
-      raised.file
-    );
+    const byCarol = keepRaisedChange(deviceOf(carol), serviceAs(carol), raised.file);
     /* RED WHEN: the service keeps a change no super admin on the chain's committee signed. */
     await expect
       .soft(byCarol)
@@ -762,10 +740,7 @@ describe('A CHANGE OF THE SUPER ADMINS CARRIED BY THE SERVICE, WITH NO FILE PASS
     await keepJoin(
       serviceAs(carol),
       await keptNow(newer.chainId),
-      await joinFromAFile(
-        deviceOf(carol, () => 3n),
-        await keptNow(newer.chainId)
-      ),
+      await joinFromAFile(deviceOf(carol), await keptNow(newer.chainId)),
       C
     );
     const newerKept = (await member.kept()).find((c) => c.chainId === newer.chainId)!;
@@ -786,14 +761,8 @@ describe('A CHANGE OF THE SUPER ADMINS CARRIED BY THE SERVICE, WITH NO FILE PASS
     const both = await raisedBy(alice, { committee: [A, B, C, D], threshold: 2 });
     const file = await keptNow(both.chainId);
     const [byCarol, byDave] = await Promise.all([
-      joinFromAFile(
-        deviceOf(carol, () => 3n),
-        file
-      ),
-      joinFromAFile(
-        deviceOf(dave, () => 3n),
-        file
-      )
+      joinFromAFile(deviceOf(carol), file),
+      joinFromAFile(deviceOf(dave), file)
     ]);
     /* RED WHEN: one join written over another, read before either was kept, drops it. */
     pairUp = true;
@@ -811,10 +780,7 @@ describe('A CHANGE OF THE SUPER ADMINS CARRIED BY THE SERVICE, WITH NO FILE PASS
   it('A JOIN FROM A KEY THE KEPT CHANGE DOES NOT ADD KEEPS NOTHING', async () => {
     const raised = await raisedBy(alice, TARGET);
     const file = await keptNow(raised.chainId);
-    const joinedByCarol = await joinFromAFile(
-      deviceOf(carol, () => 3n),
-      file
-    );
+    const joinedByCarol = await joinFromAFile(deviceOf(carol), file);
     const signature = joinedByCarol.joined![0]!.signature;
     /* Bob stays on the committee, so the change does not add his key; a stranger's key is not in it at all. */
     const stranger = keyOf(person());
@@ -832,21 +798,14 @@ describe('A CHANGE OF THE SUPER ADMINS CARRIED BY THE SERVICE, WITH NO FILE PASS
   });
 
   it("a change that takes the raiser's own key off is refused on the raiser's device, saying another super admin raises it", async () => {
-    const raised = await raiseFromTheChain(
-      deviceOf(alice, () => 3n),
-      {
-        change: { kind: 'super-admins', committee: [B, C], threshold: 2 },
-        company: LABEL,
-        account: ACCOUNT,
-        summary: ''
-      }
-    );
+    const raised = await raiseFromTheChain(deviceOf(alice), {
+      change: { kind: 'super-admins', committee: [B, C], threshold: 2 },
+      company: LABEL,
+      account: ACCOUNT,
+      summary: ''
+    });
     /* RED WHEN: a raiser leaving the committee is asked to sign, or the refusal does not say what clears it. */
-    const refused = keepRaisedChange(
-      deviceOf(alice, () => 3n),
-      serviceAs(alice),
-      raised.file
-    );
+    const refused = keepRaisedChange(deviceOf(alice), serviceAs(alice), raised.file);
     await expect.soft(refused).rejects.toBeInstanceOf(RaiserLeaves);
     await expect.soft(refused).rejects.toThrow(/another super admin raises it/);
     expect.soft(await member.kept()).toEqual([]);

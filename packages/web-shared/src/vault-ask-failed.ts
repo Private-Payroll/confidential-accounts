@@ -14,11 +14,13 @@ export class VaultAskFailed extends Error {
   readonly workerName?: string;
   readonly kind?: string;
   readonly nothingWasSent?: true;
+  /** Why, without the sentence the refusal ended on, where the worker kept them apart. */
+  readonly because?: string;
   constructor(
     ask: string,
     reason: VaultAskFailure,
     message: string,
-    said: { name?: string; kind?: string; nothingWasSent?: true } = {}
+    said: { name?: string; kind?: string; nothingWasSent?: true; because?: string } = {}
   ) {
     super(message);
     this.ask = ask;
@@ -27,6 +29,7 @@ export class VaultAskFailed extends Error {
     if (said.name !== undefined) this.workerName = said.name;
     if (said.kind !== undefined) this.kind = said.kind;
     if (said.nothingWasSent === true) this.nothingWasSent = true;
+    if (said.because !== undefined) this.because = said.because;
   }
 }
 

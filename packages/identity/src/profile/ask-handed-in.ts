@@ -6,6 +6,7 @@ import { isRecord, PERSON } from './ask-common.js';
 import {
   type CopyHandedIn,
   type FoundingAsked,
+  type KeyCheckHandedIn,
   type PayKeyCopyHandedIn,
   RequestError,
   type ServedHandedIn,
@@ -26,6 +27,23 @@ const HEX_64 = /^[0-9a-f]{64}$/u;
 const WRAP_PART = SERVED_HEX(4096);
 const aWrapPart = (h: unknown): h is string => typeof h === 'string' && WRAP_PART.test(h);
 
+/** The most changes of a company's key whose checks an ask may hand in. */
+export const MOST_KEY_CHECKS = 64;
+
+/** The checks of a company's newer keys as handed in, read whole, or null for anything else. */
+const readKeyChecks = (value: unknown): readonly KeyCheckHandedIn[] | null => {
+  if (!Array.isArray(value) || value.length > MOST_KEY_CHECKS) return null;
+  const out: KeyCheckHandedIn[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || Object.keys(item).some((k) => k !== 'epoch' && k !== 'check')) return null;
+    const { epoch, check } = item;
+    if (typeof epoch !== 'number' || !Number.isSafeInteger(epoch) || epoch < 1) return null;
+    if (typeof check !== 'string' || !HEX_64.test(check)) return null;
+    out.push(Object.freeze({ epoch, check }));
+  }
+  return Object.freeze(out);
+};
+
 /** Served viewing keys as handed in, read whole, or null for anything else. */
 export function readServedHandedIn(value: unknown): readonly ServedHandedIn[] | null {
   if (!Array.isArray(value) || value.length > MOST_SERVED) return null;
@@ -33,7 +51,8 @@ export function readServedHandedIn(value: unknown): readonly ServedHandedIn[] | 
   for (const item of value) {
     if (!isRecord(item)) return null;
     const v = item;
-    if (Object.keys(v).some((k) => !['accountId', 'inboxPublicKey', 'wrappedKeys'].includes(k))) return null;
+    if (Object.keys(v).some((k) => !['accountId', 'inboxPublicKey', 'wrappedKeys', 'keyChecks'].includes(k)))
+      return null;
     const { accountId, inboxPublicKey, wrappedKeys } = v;
     if (typeof accountId !== 'string' || !SERVED_ID.test(accountId)) return null;
     if (typeof inboxPublicKey !== 'string' || !HEX_64.test(inboxPublicKey)) return null;
@@ -48,7 +67,16 @@ export function readServedHandedIn(value: unknown): readonly ServedHandedIn[] | 
       if (!aWrapPart(iv) || !aWrapPart(tag) || !aWrapPart(body) || !aWrapPart(ephemeral)) return null;
       wraps.push(Object.freeze({ signerId, iv, tag, body, ephemeral }));
     }
-    out.push(Object.freeze({ accountId, inboxPublicKey, wrappedKeys: Object.freeze(wraps) }));
+    const keyChecks = v['keyChecks'] === undefined ? undefined : readKeyChecks(v['keyChecks']);
+    if (keyChecks === null) return null;
+    out.push(
+      Object.freeze({
+        accountId,
+        inboxPublicKey,
+        wrappedKeys: Object.freeze(wraps),
+        ...(keyChecks === undefined ? {} : { keyChecks })
+      })
+    );
   }
   return Object.freeze(out);
 }

@@ -5,6 +5,7 @@
 import type { Ledger, pureCircuits, RunTerms } from 'vaults-contracts/account';
 import type { AccountPrivateState, PolicyOpening } from 'vaults-contracts/witnesses';
 import { fromHex, toHex } from 'vaults-core/core/crypto.js';
+import { RefusedBecause } from 'vaults-core/core/refused-because.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { SPENDS_NO_COIN } from 'vaults-core/midnight/contract-calls.js';
 import { HEX64 } from 'vaults-core/midnight/directory-change-shape.js';
@@ -74,9 +75,9 @@ interface PeriodTotalAskOnTheWire {
 }
 
 /** Why this device did not charge a run, or could not say what a period has been charged. Nothing was sent. */
-class ChargeNotBuilt extends Error {
+class ChargeNotBuilt extends RefusedBecause {
   constructor(why: string, options?: { cause?: unknown }) {
-    super(`${why.replace(/\.?\s*$/u, '.')} Nothing was proved or sent.`, options);
+    super(why.replace(/\.?\s*$/u, '.'), 'Nothing was proved or sent.', options);
     this.name = 'ChargeNotBuilt';
   }
 }

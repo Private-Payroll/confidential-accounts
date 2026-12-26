@@ -5,7 +5,7 @@ import { proposalFilingRefusal } from 'vaults-core/core/proposal-filing.js';
 import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
 import { companyRecordKey } from 'vaults-core/midnight/seat-directory.js';
 
-import type { FilingJudge } from './http-sealed-pool-store.js';
+import type { FilingJudge } from './sealed-store-reach.js';
 
 /**
  * Why this device does not believe `rec` is a proposal of `accountId`, or null: its signed filing covers it for this

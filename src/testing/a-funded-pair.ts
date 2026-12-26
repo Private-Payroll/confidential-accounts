@@ -1,18 +1,10 @@
-import type { FundedParties } from '../wiring/write-capability-for-deployment.js';
+import type { FundedParties } from '../wiring/handed-in-wallets.js';
 
-/** A funded pair with the members the write path calls; its fee payer answers its capacity with `mark`, to tell pairs apart. */
+/** A wallet that pays with the members a fee calls; it answers what it is handed beside `mark`, to tell two apart. */
 export const aFundedPair = (mark: bigint): FundedParties => ({
-  customer: {
-    coinPublicKey: () => 'not-a-secret: a test literal',
-    encryptionPublicKey: () => 'not-a-secret: a test literal',
-    balanceOwnLegs: async (tx) => tx,
-    release: async () => undefined
-  },
   sponsor: {
-    addFeeAndFinalise: async (tx: unknown) => tx,
-    submit: async () => ({ ref: 'tx', at: '' }),
+    addFeeToHandBack: async (tx: unknown) => ({ finalised: { tx, mark } }),
     release: async () => undefined,
-    payingFor: () => undefined,
-    capacity: async () => ({ dust: mark, night: mark })
+    payingFor: () => undefined
   }
 });

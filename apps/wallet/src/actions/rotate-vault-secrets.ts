@@ -15,6 +15,7 @@ import {
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 import { rotationDoorsIn } from './upkeep-rotation-doors.js';
 import type { VaultDoorsReach } from './vault-doors-here.js';
+import { vaultCalled } from './vault-named.js';
 import { stillOwed, toldOf, vaultSecretsChangedHere } from './vault-secrets-changed-here.js';
 
 // Changes a vault's secret that a removal still owes, for the vault the page names or every adopted vault; a run already
@@ -51,11 +52,7 @@ export function rotateVaultSecretsAction(reach: RotateVaultSecretsReach): Action
     shown: async (intent: ActIntent): Promise<readonly ShownLine[]> => [
       intent.fields['vault'] === undefined
         ? { key: 'act.rotate-vault-secrets.shown.every-vault', from: 'action' as const }
-        : {
-            key: 'act.rotate-vault-secrets.shown.vault',
-            values: { vault: intent.fields['vault'] },
-            from: 'page' as const
-          },
+        : vaultCalled(intent),
       { key: 'act.rotate-vault-secrets.shown.what', from: 'action' as const },
       { key: 'act.rotate-vault-secrets.shown.proofs', from: 'action' as const },
       ...upkeepShown(),

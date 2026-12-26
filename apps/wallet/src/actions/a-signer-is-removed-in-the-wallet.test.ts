@@ -38,7 +38,7 @@ import type { CompanyReach } from './company-reach.js';
 import { type StepContext, type Words } from './definition.js';
 import type { RemoveSignerReach } from './remove-signer.js';
 import type { MovingSend } from './step-views.js';
-import { stepOverItsCall } from './step-views.test-support.js';
+import { stepOverItsCall, throughTheGate } from './step-views.test-support.js';
 import type * as Upkeep from './upkeep.js';
 import type { VaultsChangedTold } from './vault-secrets-changed-here.js';
 
@@ -64,7 +64,10 @@ const t = vi.hoisted(() => ({
   /* The doors the shared code was last handed. */
   doors: null as null | RemovalAsked[0],
   /* The removals of the seat asked that the chain closed without carrying out, as the company's records read. */
-  withdrawn: [] as string[]
+  withdrawn: [] as string[],
+  /* The removal of the seat asked that the chain carried out, as the company's records read, and the seats whose removal was finished. */
+  executed: false,
+  finished: [] as string[]
 }));
 /* The company's four seats on the chain; the last is the one removed. */
 const { SEATS, LEAVER } = vi.hoisted(() => {
@@ -80,6 +83,7 @@ vi.mock('vaults-web-shared/seats-leaving-here.js', async (real) => ({
   /* The company's removals as its records list them: those withdrawn of the seat asked, one still open of it, and one withdrawn of another seat. */
   removalsOpenHere: async () => [
     ...t.withdrawn.map((id) => ({ id, leaf: LEAVER, status: 'cancelled' })),
+    ...(t.executed ? [{ id: 'prp_done', leaf: LEAVER, status: 'executed', opened: { chainId: 'dd'.repeat(32) } }] : []),
     { id: 'prp_open', leaf: LEAVER, status: 'open' },
     { id: 'prp_other', leaf: SEATS[2]!, status: 'cancelled' }
   ]
@@ -89,7 +93,17 @@ vi.mock('vaults-web-shared/signer-removed-on-device.js', async (real) => ({
   removeSignerOnDevice: async (...[doors, input]: RemovalAsked) => {
     t.onDevice.push({ input });
     t.doors = doors;
+    if (input.carryOnly)
+      await doors.handOver.toChain?.('CARRY', {
+        kind: 'account-call',
+        contract: ACCOUNT,
+        circuit: 'removeSignerAndSetThreshold'
+      });
     return t.outcome!(input);
+  },
+  carriedRemovalFinishedHere: async (_doors: unknown, _keys: unknown, leaf: string) => {
+    t.finished.push(leaf);
+    return { state: 'done', round: null, rotation: { state: 'rotated', epoch: 1, version: 5 } };
   }
 }));
 vi.mock('vaults-web-shared/round-opened-here.js', async (real) => ({
@@ -157,7 +171,7 @@ let company: {
   rights: (SeatRights | null | undefined)[];
   seats: string[];
 };
-const reachOf = (): CompanyReach =>
+const reachOf = (ctx?: StepContext): CompanyReach =>
   aCompanyReachServing({
     accountId: 'acc_1',
     label: LABEL,
@@ -217,7 +231,8 @@ const reachOf = (): CompanyReach =>
         return t.outrun;
       }
     }),
-    chain: aChainServing({ callState: async () => null })
+    chain: aChainServing({ callState: async () => null }),
+    ...(ctx === undefined ? {} : { handOver: throughTheGate(ctx) })
   });
 const neverInThisTest = (what: string) => (): never => {
   throw new Error(`a removal never ${what}`);
@@ -227,14 +242,13 @@ const ctxOf = (i: ActIntent) => {
   const showed: Words[] = [];
   /* What the window asked the person to confirm, with how much had reached the shared code by then. */
   const confirmed: { lines: readonly Words[]; handedBefore: number }[] = [];
-  /* Each send the step said moves who holds the company: whether it names the removal's carry, and the seats and threshold it leaves. */
-  const moves: { carry: boolean; chain: unknown[]; seats: readonly string[]; approvals: number }[] = [];
+  /* Each send the step said moves who holds the company: the calls it names, and the seats and threshold it leaves. */
+  const moves: { sends: readonly MovingSend[]; seats: readonly string[]; approvals: number }[] = [];
   const ctx: StepContext = stepOverItsCall({
     movesWhoHolds: (sends: readonly MovingSend[], move: HoldersMove) => {
       const left = move({ ...holdersAdopting([]), seats: [...SEATS], approvals: 9 });
       moves.push({
-        carry: sends.some((s) => 'proposal' in s && s.proposal === 'prp_1'),
-        chain: sends.flatMap((s) => ('circuit' in s ? [s.circuit] : [])),
+        sends,
         seats: left.seats,
         approvals: left.approvals
       });
@@ -245,9 +259,6 @@ const ctxOf = (i: ActIntent) => {
     held: HELD,
     at: { step: 3, steps: 5 },
     signal: new AbortController().signal,
-    relay: async () => {
-      throw new Error('a removal is sent through its calls, never a bare relay');
-    },
     call: async (method: string, path: string) => {
       t.called.push(`${method} ${path}`);
       return { status: 404, body: {} };
@@ -264,7 +275,6 @@ const ctxOf = (i: ActIntent) => {
     },
     releaseReadKeys: neverInThisTest('hands a page read keys'),
     sentByTheWallet: neverInThisTest('sends straight to the chain'),
-    seenOnTheChain: neverInThisTest('waits to be seen on the chain'),
     keyring: {
       open: () => ({
         read: () => ({ accounts: {} }),
@@ -292,7 +302,7 @@ const reach = (): RemoveSignerReach & ApproveProposalReach => ({
   now: () => 0,
   secrets: neverInThisTest("keeps a vault's secret"),
   commitments: async () => MidnightCommitments,
-  reachFor: async () => reachOf(),
+  reachFor: async (ctx) => reachOf(ctx),
   afterCarried: async (_c, _r, removed) => {
     after.push(removed);
     return NONE_CHANGED;
@@ -326,6 +336,8 @@ const sharedCode = (input: RemovalAsked[1]) => {
 
 beforeEach(() => {
   t.onDevice.length = 0;
+  t.executed = false;
+  t.finished.length = 0;
   t.called.length = 0;
   t.outcome = sharedCode;
   t.opened = null;
@@ -357,7 +369,13 @@ describe('A SIGNER IS REMOVED IN THE WALLET, AND THE REMOVAL CARRIED OUT AT ITS 
     const { ctx, told, confirmed, moves } = ctxOf(i);
     await run(removeSignerAction(reach()), i, ctx);
     /* RED WHEN: carrying the removal out does not say it takes the leaving seat, and only that seat, off the account at the threshold asked, or says it of another send. */
-    expect(moves).toEqual([{ carry: true, chain: [], seats: SEATS.filter((s) => s !== LEAVER), approvals: 2 }]);
+    expect(moves).toEqual([
+      {
+        sends: [{ circuit: 'removeSignerAndSetThreshold', contract: ACCOUNT }],
+        seats: SEATS.filter((s) => s !== LEAVER),
+        approvals: 2
+      }
+    ]);
     /* RED WHEN: the person raising is not shown whose seat it is, from the company's list of signers, before anything is handed over. */
     expect(confirmed).toEqual([
       {
@@ -385,6 +403,42 @@ describe('A SIGNER IS REMOVED IN THE WALLET, AND THE REMOVAL CARRIED OUT AT ITS 
     expect(t.onDevice[0]!.input.name).toBe('Dee');
     /* RED WHEN: the page is told the removal was carried out without the approvals and the bar the chain showed. */
     expect(told).toContainEqual({ state: 'carried-out', approvals: 1, needed: 1 });
+  });
+
+  it('a removal the chain carried out before anybody filed its retirement is finished by the same press, and removes nobody again', async () => {
+    company.seats = SEATS.filter((x) => x !== LEAVER);
+    t.executed = true;
+    after.length = 0;
+    const i = intent('remove-signer', { ...BASE, leaf: LEAVER, threshold: '0' });
+    const { ctx, told, confirmed } = ctxOf(i);
+    await run(removeSignerAction(reach()), i, ctx);
+    /* RED WHEN: the press is refused as there being nobody to remove, so the retirement is never filed. */
+    expect(t.finished).toEqual([LEAVER]);
+    expect(confirmed.flatMap((c) => c.lines.map((l) => l.key))).toContain('act.remove-signer.confirm.finishing');
+    /* RED WHEN: a removal is raised or carried out again for a seat the chain no longer holds. */
+    expect(t.onDevice).toEqual([]);
+    /* RED WHEN: the vault secrets the removed signer holds are left as they are, or the page is not told where it ended. */
+    expect(after).toEqual([{ leaf: LEAVER, round: { id: 'prp_done', chainId: CHAIN_ID } }]);
+    expect(told).toContainEqual({ state: 'carried-out' });
+  });
+
+  it('the first half of another act asks once, with the lines of both, and tells it of the yes before anything is handed over', async () => {
+    const i = intent('remove-signer', { ...BASE, leaf: LEAVER });
+    const { ctx, confirmed } = ctxOf(i);
+    const told: number[] = [];
+    const within = {
+      lines: () => [{ key: 'act.change-role.confirm.remove' }],
+      confirmed: async () => {
+        told.push(confirmed.length, t.onDevice.length);
+      }
+    };
+    await run(removeSignerAction(reach(), within), i, ctx);
+    /* RED WHEN: the two are asked apart, which the window refuses, or whose seat it is goes unsaid. */
+    expect(confirmed.map((c) => c.lines.map((l) => l.key).slice(0, 2))).toEqual([
+      ['act.change-role.confirm.remove', 'act.remove-signer.confirm.removing']
+    ]);
+    /* RED WHEN: the act is told before the person answered, or once something was handed over. */
+    expect(told).toEqual([1, 0]);
   });
 
   it('a seat whose entry this wallet does not believe is counted on no vault, and the company can still remove it', async () => {
@@ -846,9 +900,8 @@ describe("THE WALLET ASKS THE PAGE ONLY FOR THE CALLS THE ACT LISTS, IN WORDS IT
     for (const name of ['remove-signer', 'approve-proposal'] as const) {
       /* RED WHEN: an act still lists a route that hands the service a signature over a retirement. */
       expect(routeOf(intentShapeOf(name)!, 'POST', '/api/accounts/acc_1/proposals/prp_1/retirement'), name).toBeNull();
-      expect(routeOf(intentShapeOf(name)!, 'POST', '/api/accounts/acc_1/proposals/prp_1/carry')?.sends, name).toBe(
-        true
-      );
+      /* RED WHEN: an act that removes a signer cannot tell the service the removal is done. */
+      expect(routeOf(intentShapeOf(name)!, 'POST', '/api/accounts/acc_1/proposals/prp_1/closed'), name).not.toBeNull();
     }
     const source = readFileSync(new URL('./remove-signer.ts', import.meta.url), 'utf8');
     const keys = [...source.matchAll(/'(act\.remove-signer\.[a-z.-]+)'/gu)].map((m) => m[1]!);

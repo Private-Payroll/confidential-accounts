@@ -1,50 +1,45 @@
-/**
- * **A VAULT'S SPENDING POLICY, AND THE APPROVALS ANY POLICY CHANGE NEEDS, RAISED FROM THE PERSON'S OWN WALLET.** The
- * page names the change; this wallet checks it, raises it as a proposal with the person's seat, and carries it out once
- * the chain counts the approvals it needs, reading the chain before it says so. A spending policy is filed first as a
- * version of the policy's sealed record, signed by this seat, and your wallet will not file or raise one from a seat
- * whose role does not set spending policies, or for a vault the company's account on the chain has not adopted. A new
- * bar may be raised by any seat, as any proposal may. Every check the shared code makes is made again before each send:
- * the policy in force opens here, the vault keeps enough signers who may approve its runs, no signer on their way out
- * set it, and the bar is no more than the seats the chain holds.
- */
+/** A vault's spending policy, and the approvals any policy change needs, raised from the person's own wallet: checked, filed
+ * and raised with the person's seat, and carried out once the chain counts the approvals it needs. */
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { assets as theAssets, type Asset, type AssetId, type AssetRegistry } from 'vaults-core/core/assets.js';
-import { signingPublicKeyOf, type Hex } from 'vaults-core/core/crypto.js';
+import { type Asset, type AssetId, type AssetRegistry, assets as theAssets } from 'vaults-core/core/assets.js';
+import { type Hex, HEX64, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
   POLICY_BANDS,
+  type PolicyOpeningOnTheWire,
   policyTermsFromWire,
   policyTermsToWire,
-  SPENDING_POLICY_KIND,
-  type PolicyOpeningOnTheWire
+  SPENDING_POLICY_KIND
 } from 'vaults-core/midnight/spending-policy-record.js';
-import { nothingWasSentBy, withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
 import type { GovernedOutcome } from 'vaults-web-shared/company-change-on-device.js';
+import { nothingWasSentBy, withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
 import { mayFileHere } from 'vaults-web-shared/may-file-here.js';
 import { PolicyNotOpenedHere, setSpendingPolicyOnDevice } from 'vaults-web-shared/spending-policy-here.js';
-import { companyReachFor, keptReach, type CompanyChain, type CompanyReach } from './company-reach.js';
-import { type Handed } from './hand-over-in-the-wallet.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+
+import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import {
-  codeOfError,
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
+  codeOfError,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
+import { type Handed } from './hand-over-in-the-wallet.js';
 import {
   policyBarKind,
   policyBarOnDevice,
   policyDoorsFor,
+  type PolicyKindsReach,
   spendingPolicyKind,
-  termsShown,
-  type PolicyKindsReach
+  termsShown
 } from './policy-kinds.js';
 import { approving, onTheChain, type ProposalKind } from './proposal-kinds.js';
 import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
-import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+import { vaultCalled, vaultNameToConfirm } from './vault-named.js';
 
 /** What the two acts need of the wallet beyond the company: the chain, the worker, a pause between reads, the currencies it knows. */
 export interface SetPolicyReach extends PolicyKindsReach {
@@ -60,8 +55,7 @@ export type SetPolicyAct = 'set-spending-policy' | 'set-policy-bar';
 /** Where the change stands once raised: waiting for approvals, or at its bar for this wallet to carry out. */
 export const SET_POLICY_STATE = { waiting: 'waiting-for-approvals', atItsBar: 'ready-to-carry' } as const;
 
-const said = (e: unknown): string => String((e as Error)?.message ?? e);
-const HEX64 = /^[0-9a-f]{64}$/u;
+const said = messageOf;
 const WHOLE = /^[1-9][0-9]{0,8}$/u;
 const BAND = /^([0-9]{1,39}):([1-9][0-9]{0,8})$/u;
 const whyOf =
@@ -106,12 +100,8 @@ export const policyAskedOf = (intent: ActIntent, registry: AssetRegistry): Polic
 const barAskedOf = (intent: ActIntent): number | Words =>
   WHOLE.test(intent.fields['bar'] ?? '') ? Number(intent.fields['bar']) : whyOf('set-policy-bar')('not-a-bar');
 
-/**
- * Refuses a spending policy from a seat whose role does not set spending policies, or one the company's directory, as
- * this wallet reads it, does not hold or believe. Run first, before anything is filed, and its words say nothing was
- * filed or sent; run again before each send (`after`), once the policy's record may already be filed and, where
- * something was handed over, the proposal may already stand raised with this seat's approval, and its words say so.
- */
+/** Refuses a spending policy from a seat whose role may not set one, or that the company's directory does not hold or
+ * believe. Asked before anything is filed and again before each send, when `after` says what may already stand. */
 const mayRaiseAPolicyHere = async (r: CompanyReach, after?: Handed): Promise<void> => {
   const directory = r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   const no = await mayFileHere(directory, signingPublicKeyOf(r.seat.signingSecret as Hex), SPENDING_POLICY_KIND);
@@ -130,7 +120,7 @@ const mayRaiseAPolicyHere = async (r: CompanyReach, after?: Handed): Promise<voi
  */
 const refuseAVaultNotAdopted = async (r: CompanyReach, vault: string): Promise<void> => {
   const adopted = (await r.holders()).adoptedVaults.some((v) => v.toLowerCase() === vault);
-  if (!adopted) throw new StepRefused(whyOf('set-spending-policy')('not-adopted', { vault }));
+  if (!adopted) throw new StepRefused(whyOf('set-spending-policy')('not-adopted'));
 };
 
 /** A refusal of the shared code's, or one that stopped after something was handed over to be sent, in this act's words. */
@@ -154,12 +144,14 @@ const raisedHere = async (
 ): Promise<GovernedOutcome> => {
   const why = whyOf(act);
   if (act === 'set-policy-bar') {
-    const bar = barAskedOf(intent) as number;
+    const bar = barAskedOf(intent);
+    if (typeof bar !== 'number') throw new StepRefused(bar);
     const seats = (await r.holders()).seats.length;
     if (bar > seats) throw new StepRefused(why('too-many', { bar, seats }));
     return policyBarOnDevice(reach, ctx, r, bar, handed, { stopBeforeCarry: true });
   }
-  const a = policyAskedOf(intent, reach.assets ?? theAssets) as PolicyAsked;
+  const a = policyAskedOf(intent, reach.assets ?? theAssets);
+  if ('key' in a) throw new StepRefused(a);
   await mayRaiseAPolicyHere(r);
   await refuseAVaultNotAdopted(r, a.vault);
   return setSpendingPolicyOnDevice(
@@ -177,12 +169,8 @@ const raisedHere = async (
   );
 };
 
-/**
- * **ONE CHANGE OF POLICY, RAISED.** Steps: read the company and the seat, the owed upkeep, check and raise, carry out
- * once the chain counts the approvals, and the anchor. The carrying out is the approval's own (`spendingPolicyKind`,
- * `policyBarKind`): a spending policy is read back from the company's records after it is raised, and carried out with
- * exactly the terms read, at the seat bar the chain asks for.
- */
+/** One change of policy: read, the owed upkeep, checked and raised, carried out at its approvals as an approval carries it
+ * (`spendingPolicyKind`, `policyBarKind`) with the terms read back from the records, and the anchor. */
 export function setPolicyAction(reach: SetPolicyReach, act: SetPolicyAct): ActionDefinition {
   const why = whyOf(act);
   const asked = (intent: ActIntent): Words | null => {
@@ -211,7 +199,10 @@ export function setPolicyAction(reach: SetPolicyReach, act: SetPolicyAct): Actio
       const seat: ActionStep = {
         title: { key: `act.${act}.step.seat` },
         run: async (ctx) => {
-          await read.at(ctx);
+          const r = await read.at(ctx);
+          const { vault } = intent.fields;
+          const lines = vault === undefined ? [] : await vaultNameToConfirm(r, vault, intent);
+          if (lines.length > 0) await ctx.confirm(lines);
         }
       };
       const upkeep = upkeepSteps({ reach: read.at, renew: read.renew }, {});
@@ -287,7 +278,8 @@ function shownAsked(act: SetPolicyAct, intent: ActIntent, registry: AssetRegistr
   const a = policyAskedOf(intent, registry);
   if ('key' in a) return [{ key: 'act.set-spending-policy.shown.not-a-policy', from: 'page' }];
   return [
-    { key: 'act.set-spending-policy.shown.policy', values: { vault: a.vault, token: a.asset.symbol }, from: 'page' },
+    vaultCalled(intent, true),
+    { key: 'act.set-spending-policy.shown.policy', values: { token: a.asset.symbol }, from: 'page' },
     ...termsShown(a.terms, a.asset).map((l): ShownLine => ({ ...l, from: 'page' }))
   ];
 }

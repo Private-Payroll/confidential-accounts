@@ -1,63 +1,58 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { Badge, Button, Section, SectionRow, Tooltip, TooltipContent, TooltipTrigger, useText } from 'vaults-ui';
+
+import { CreateVault } from '../actions/create-vault.js';
 import { VAULT, type VaultRow, type VaultStanding } from '../adapters/company-rows.js';
-import { readVaultName } from '../adapters/company-vaults-read.js';
+import { firstHeldByOthers } from '../adapters/company-vaults-read.js';
 import { HOME } from '../pages.js';
-import { useCompanyRecords, useCompanyView } from './company-records.js';
 import { go } from '../router.js';
+import { useSession } from '../session.js';
 import { startSetupAt } from '../setup/asked.js';
 import type { StepId, StepProps } from '../setup/step-ids.js';
 import { usePanel } from '../shell/right-panel.js';
-import { useSession } from '../session.js';
-import { CreateVault } from '../actions/create-vault.js';
-import { CommitteeChange } from '../actions/committee-change.js';
+import { useCompanyRecords, useCompanyView } from './company-records.js';
+import { isSame } from './same-question.js';
+import { VaultName } from './vault-names.js';
 
-/*
- * A VAULT WAITING ON SOMETHING, AND THE ACTIONS THAT OPEN IN THE RIGHT-HAND
- * PANEL: creating a vault, carrying a vault's set up on, and seeing who holds
- * the company. Creating a vault opens the one component the setup wizard's
- * step shows too; seeing who holds the company opens the one component the
- * signers page shows too. Each opens in the panel and leaves the page where it was.
- */
+/* A vault waiting on something, and the actions that open in the right-hand panel and leave the page where it was:
+ * creating a vault, and carrying its set-up on. */
 
-/** What a pending vault's pill does when pressed: carry its set up on, show who holds the company, or nothing, and only say why. */
-const DOES = { start: 'start', committee: 'committee-change', explain: 'explain' } as const;
+/** What a pending vault's pill does when pressed: carry its set up on, or nothing, and only say why. */
+const DOES = { start: 'start', explain: 'explain' } as const;
 type Does = (typeof DOES)[keyof typeof DOES];
 
 /** The standings a vault is pending in, each with what its pill does. Any other standing is not pending. */
 const PENDING: Partial<Record<VaultStanding, Does>> = {
   /* Held by the super admins and not set up: any signer carries it on from their own device, approving what is theirs to approve. */
   [VAULT.startOwed]: DOES.start,
-  [VAULT.accountNotHandedOver]: DOES.committee,
-  [VAULT.notFundable]: DOES.explain,
-  [VAULT.accountNotFundable]: DOES.explain,
-  [VAULT.heldByOtherKeys]: DOES.explain
+  /* Carrying it on has the service record it. */
+  [VAULT.noRecord]: DOES.start,
+  [VAULT.notTheCompanys]: DOES.explain
 };
 
-/** Whether a vault in `standing` is pending. */
-export const isPending = (standing: VaultStanding): boolean => PENDING[standing] !== undefined;
+/** What a vault's pill does, or undefined for one not pending: a retired vault with no record is not carried on. */
+const doesFor = (v: Pick<VaultRow, 'standing' | 'retired'>): Does | undefined =>
+  v.retired === true && v.standing === VAULT.noRecord ? undefined : PENDING[v.standing];
+
+/** Whether a vault is pending. */
+export const isPending = (v: Pick<VaultRow, 'standing' | 'retired'>): boolean => doesFor(v) !== undefined;
 
 /** Where a vault stands, in words: for a pending vault, the explanation its pill shows. */
-export function useStandingSays(): (standing: VaultStanding) => string {
+export function useStandingSays(): (vault: Pick<VaultRow, 'standing' | 'retired'>) => string {
   const t = useText();
   const says: Record<VaultStanding, string> = {
     [VAULT.held]: t('vaults.standing.held'),
     [VAULT.startOwed]: t('vaults.standing.startOwed'),
-    [VAULT.notOnChain]: t('vaults.standing.notOnChain'),
-    [VAULT.notFundable]: t('vaults.standing.notFundable'),
-    [VAULT.accountNotHandedOver]: t('vaults.standing.accountNotHandedOver'),
-    [VAULT.accountNotFundable]: t('vaults.standing.accountNotFundable'),
-    [VAULT.heldByOtherKeys]: t('vaults.standing.heldByOtherKeys'),
-    [VAULT.unknown]: t('vaults.standing.unknown')
+    [VAULT.unknown]: t('vaults.standing.unknown'),
+    [VAULT.noRecord]: t('vaults.standing.noRecord'),
+    [VAULT.notTheCompanys]: t('vaults.standing.notTheCompanys')
   };
-  return (standing) => says[standing];
+  /* A retired vault takes nothing in and pays nothing out, however well it was once set up. */
+  return ({ standing, retired }) => (retired === true ? t('vaults.standing.retired') : says[standing]);
 }
 
-/**
- * THE ACTIONS A VAULT'S PAGE AND THE VAULTS PAGE OPEN IN THE RIGHT-HAND
- * PANEL. `inPanel` opens a component there, given the way to the step
- * that makes it possible and what to read again when it changes something.
- */
+/** The actions a vault's page and the vaults page open in the right-hand panel. `inPanel` opens a component there, given
+ * the way to the step that makes it possible and what to read again after it. */
 export function useVaultActions() {
   const t = useText();
   const panel = usePanel();
@@ -76,32 +71,47 @@ export function useVaultActions() {
       inPanel(t('createVault.finishStart'), (props) => <CreateVault {...props} starting={vault} />),
     /* A retired vault holding money, adopted again under the company's record of the retire that retired it. */
     adoptAgain: (vault: string, retired: string): void =>
-      inPanel(t('vault.adoptAgain'), (props) => <CreateVault {...props} starting={vault} retired={retired} />),
-    committeeChange: (): void =>
-      inPanel(t('committeeChange.name'), (props) => <CommitteeChange onChanged={props.onChanged} />)
+      inPanel(t('vault.adoptAgain'), (props) => <CreateVault {...props} starting={vault} retired={retired} />)
   };
 }
 
 /** What pressing a pending vault's pill, or its row's button, runs; null when it only says why. */
 function actionOf(does: Does, actions: ReturnType<typeof useVaultActions>, vault: string): (() => void) | null {
-  if (does === DOES.start) return () => actions.start(vault);
-  if (does === DOES.committee) return actions.committeeChange;
-  return null;
+  return does === DOES.start ? () => actions.start(vault) : null;
 }
 
-/**
- * THE PENDING PILL: on a pending vault's tile and on its page. Hovering or
- * focusing it says why the vault is pending. Pressing it carries the vault's set
- * up on, or shows who holds the company, when that is what it waits on;
- * otherwise pressing it shows why, for a touch screen. It is drawn inside the
- * tile's link, so pressing it does not follow the link.
- */
-export function PendingPill({ vault }: { vault: Pick<VaultRow, 'vault' | 'standing'> }) {
+/** The vaults as they are listed: one whose set-up is owed, and which other keys held first, is listed as
+ * one the company cannot use, never as one to finish. */
+function useAsFirstHeld<V extends Pick<VaultRow, 'vault' | 'standing' | 'retired'>>(rows: readonly V[]): readonly V[] {
+  const view = useCompanyView();
+  const [others, setOthers] = useState<{ of: readonly unknown[]; vaults: readonly string[] }>({ of: [], vaults: [] });
+  const owedNow = rows.flatMap((v) => (doesFor(v) === DOES.start ? [v.vault] : []));
+  /* The same list as the last drawing's stays the same value, so the chain is asked again only for another one. */
+  const [owed, setOwed] = useState(owedNow);
+  if (!isSame(owed, owedNow)) setOwed(owedNow);
+  useEffect(() => {
+    if (view === null || owed.length === 0) return undefined;
+    let alive = true;
+    void Promise.all(owed.map((vault) => firstHeldByOthers(view, vault))).then((held) => {
+      if (alive) setOthers({ of: [view, owed], vaults: owed.filter((_, i) => held[i]) });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [view, owed]);
+  if (!isSame(others.of, [view, owed])) return rows;
+  return rows.map((v) => (others.vaults.includes(v.vault) ? { ...v, standing: VAULT.notTheCompanys } : v));
+}
+
+/** The Pending pill: hovering or focusing it says why the vault waits; pressing it opens what the vault waits on, or shows
+ * why on a touch screen. It is drawn inside the tile's link, so pressing it does not follow the link. */
+export function PendingPill({ vault: listed }: { vault: Pick<VaultRow, 'vault' | 'standing' | 'retired'> }) {
+  const vault = useAsFirstHeld([listed])[0]!;
   const t = useText();
   const says = useStandingSays();
   const actions = useVaultActions();
   const [open, setOpen] = useState(false);
-  const does = PENDING[vault.standing];
+  const does = doesFor(vault);
   if (does === undefined) return null;
   const run = actionOf(does, actions, vault.vault);
   const press = (e: { preventDefault: () => void; stopPropagation: () => void }): void => {
@@ -119,61 +129,25 @@ export function PendingPill({ vault }: { vault: Pick<VaultRow, 'vault' | 'standi
           </button>
         </Badge>
       </TooltipTrigger>
-      <TooltipContent>{says(vault.standing)}</TooltipContent>
+      <TooltipContent>{says(vault)}</TooltipContent>
     </Tooltip>
   );
 }
 
-/**
- * A VAULT'S NAME: the name the company filed for a vault its account adopted,
- * read on this device, and its number (`number`, counted in the company's
- * list) for any other vault, for one filed with no name, and while the name is
- * being read. A name that cannot be read or believed is never guessed at.
- */
-export function VaultName({
-  company,
-  vault,
-  number
-}: {
-  company: string | null;
-  vault: Pick<VaultRow, 'vault' | 'adopted'>;
-  number: number;
-}) {
-  const t = useText();
-  const { person } = useSession();
-  const view = useCompanyView();
-  const [name, setName] = useState<string | null>(null);
-  const adopted = vault.adopted === true;
-  useEffect(() => {
-    let alive = true;
-    setName(null);
-    if (adopted && view !== null && view.company === company)
-      void readVaultName(person.id, view, vault.vault).then((n) => {
-        if (alive) setName(n);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [person.id, company, view, vault.vault, adopted]);
-  return <>{name ?? t('vaults.tile.name', { number })}</>;
-}
-
-/**
- * WHAT IS PENDING ON THE COMPANY'S VAULTS: a row for each pending vault,
- * with why, and the action that finishes it where there is one. Not drawn
- * when no vault is pending.
- */
-export function VaultsPending({ rows }: { rows: readonly VaultRow[] }) {
+/** What is pending on the company's vaults: a row for each, with why, and the action that finishes it where there is one.
+ * Not drawn when none is. */
+export function VaultsPending({ rows: listed }: { rows: readonly VaultRow[] }) {
+  const rows = useAsFirstHeld(listed);
   const t = useText();
   const says = useStandingSays();
   const actions = useVaultActions();
   const { company } = useSession();
-  const pending = rows.map((v, i) => ({ v, number: i + 1 })).filter(({ v }) => isPending(v.standing));
+  const pending = rows.map((v, i) => ({ v, number: i + 1 })).filter(({ v }) => isPending(v));
   if (pending.length === 0) return null;
   return (
     <Section title={t('vaults.pending')} count={pending.length} empty={null} data-part="vaults-pending">
       {pending.map(({ v, number }) => {
-        const does = PENDING[v.standing]!;
+        const does = doesFor(v)!;
         const run = actionOf(does, actions, v.vault);
         return (
           <SectionRow
@@ -181,13 +155,8 @@ export function VaultsPending({ rows }: { rows: readonly VaultRow[] }) {
             data-pending-vault={v.vault}
             actions={
               run === null ? undefined : (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={run}
-                  data-action={does === DOES.start ? 'finish-start' : 'committee-change'}
-                >
-                  {does === DOES.start ? t('createVault.finishStart') : t('committeeChange.button')}
+                <Button variant="outline" size="sm" onClick={run} data-action="finish-start">
+                  {t('createVault.finishStart')}
                 </Button>
               )
             }
@@ -195,7 +164,7 @@ export function VaultsPending({ rows }: { rows: readonly VaultRow[] }) {
             <span className="font-medium">
               <VaultName company={company} vault={v} number={number} />
             </span>
-            <span className="text-muted-foreground">{says(v.standing)}</span>
+            <span className="text-muted-foreground">{says(v)}</span>
           </SectionRow>
         );
       })}

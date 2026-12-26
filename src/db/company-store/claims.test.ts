@@ -25,7 +25,6 @@ const claimsOf = async () => {
   return {
     take: (key: string, bound: number) => at.write((ops) => ops.takeClaim(key, bound)),
     held: (key: string, bound: number) => at.read((reads) => reads.claimHeld(key, bound)),
-    renew: at.renewClaim.bind(at),
     release: at.releaseClaim.bind(at)
   };
 };
@@ -62,20 +61,6 @@ describe("a company's claims", () => {
     expect([await held(HOUR), await held(10)]).toEqual([true, false]);
     await claims.release('send prp_1', at ?? 0);
     expect(await held(HOUR)).toBe(false);
-  });
-
-  it('A CLAIM RENEWED LAPSES ITS BOUND AFTER THE RENEWAL, AND ONE TAKEN SINCE BY ANOTHER IS NOT RENEWED', async () => {
-    const claims = await claimsOf();
-    const held = (bound: number) => claims.held('send prp_1', bound);
-    const at = (await claims.take('send prp_1', HOUR)) ?? 0;
-    await new Promise((r) => setTimeout(r, 60));
-    expect(await claims.renew('send prp_1', at)).toBe(true);
-    // RED WHEN a renewed claim still lapses its bound after it was taken.
-    expect(await held(50)).toBe(true);
-    await new Promise((r) => setTimeout(r, 60));
-    expect(await claims.take('send prp_1', 50)).not.toBeNull();
-    // RED WHEN a holder whose claim lapsed renews it over the request that took it since.
-    expect(await claims.renew('send prp_1', at)).toBe(false);
   });
 
   it('TWO REQUESTS CLAIMING ONE KEY AT ONCE: ONE CLAIMS', async () => {

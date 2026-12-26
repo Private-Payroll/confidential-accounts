@@ -1,32 +1,26 @@
-import type { Identity } from 'midnight-identity/keys/derivation';
-import { readVaultAddress, type VaultAddress } from 'midnight-identity/profile/company-label';
+/** A private deposit, made whole in the wallet: built, proved, paid, sent, and recorded once the chain shows it. */
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { bare, fromHex, type Hex } from 'vaults-core/core/crypto.js';
+import { bare, fromHex, type Hex, HEX64 } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
-import type { DepositMoney } from 'vaults-core/midnight/deposits-on-the-chain.js';
+import { DEPOSIT_STATE, DEPOSIT_STOP } from 'vaults-web-shared/deposit-ends.js';
 import { DepositLineNotEnded } from 'vaults-web-shared/deposit-line-ended.js';
 import { VaultSecretBeingChanged } from 'vaults-web-shared/deposit-on-device.js';
-import { readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
-import { browserDepositsInFlight, browserInFlightRecords } from 'vaults-web-shared/in-flight-in-this-browser.js';
-import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
-import { type CoinsKeptHere, coinsKeptOnThisDevice } from 'vaults-web-shared/vault-coins-kept-here.js';
-import { deviceRecordsFor, deviceSignerFrom, readersIn } from 'vaults-web-shared/vault-page-doors.js';
 import {
-  type DepositDoors,
-  depositIntoCompanyVault,
   DepositLandedNotYetRecorded,
   DepositNotYetSeen,
-  type DepositsInFlight
-} from 'vaults-web-shared/vault-private-deposit.js';
-import { type VaultService } from 'vaults-web-shared/vault-service.js';
+  DepositRefusedOnChain,
+  DepositStillInFlight
+} from 'vaults-web-shared/private-deposit-in-flight.js';
+import { earlierDepositHere, settleDepositInFlight } from 'vaults-web-shared/private-deposit-settled.js';
+import { readsJoinedIn } from 'vaults-web-shared/sealed-store-reach.js';
+import { deviceSignerFrom, readersIn } from 'vaults-web-shared/vault-page-doors.js';
+import { type DepositDoors, depositIntoCompanyVault } from 'vaults-web-shared/vault-private-deposit.js';
+import { deviceRecordsFor } from 'vaults-web-shared/vault-records-filed-here.js';
 import { vaultServiceThrough } from 'vaults-web-shared/vault-service-through-the-view.js';
 import { timeShown } from 'vaults-web-shared/vault-step-reads.js';
-import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 
-import { payForThePage, readWhatThePageAsks } from '../chain/balance-for-page.js';
-import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
-import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
+import { type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import {
   type ActionDefinition,
   type ActionStep,
@@ -36,92 +30,48 @@ import {
   type Words
 } from './definition.js';
 import {
-  type DepositBalanceDoors,
-  depositSentFor,
+  askedOf,
+  couldNotMake,
+  type DepositAsked,
+  type DepositReach,
   type DepositWallet,
-  depositWalletFor
-} from './deposit-sent-by-the-wallet.js';
+  depositWalletFor,
+  keptInTheWallet,
+  mayArriveUntil,
+  ownFeeUnpaidIn,
+  paidFromThisWallet,
+  refusedWords,
+  whyNotAsked
+} from './deposit-in-the-wallet.js';
+import { askedBeforeADeposit } from './earlier-deposits-told.js';
+import { feesShownAs } from './hand-over-in-the-wallet.js';
 import { stopsFor } from './leaving-read-in-the-wallet.js';
 import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
-
-/*
- * A PRIVATE DEPOSIT, MADE WHOLE IN THE WALLET: the page names company, vault, token and amount, and the wallet reads
- * the chain itself, proves the deposit, hands one transaction to the page to send, and files the pool once it lands.
- */
-
-/** What a private deposit reaches beyond the action: the chain and the builder the wallet reads and proves with, its clock, and how it pays. */
-export interface PrivateDepositReach {
-  readonly chain: () => CompanyChain;
-  readonly builder: () => VaultBuilderClient;
-  readonly now: () => number;
-  readonly pause: (ms: number, signal: AbortSignal) => Promise<void>;
-  /** The wallet's own balancing for the person's account `account`: the coins it pays the deposit from. */
-  readonly balance: (identity: Identity, account: number) => DepositBalanceDoors;
-  /** Where the wallet keeps a deposit on its way and the coins it made, for the seat `opener`: its own storage, never the page's. */
-  readonly kept?: (opener: InFlightOpener) => { readonly inFlight: DepositsInFlight; readonly coins?: CoinsKeptHere };
-  /** The company and this seat as the wallet reads them; `companyReachFor` unless a test stands it in. */
-  readonly reachFor?: (ctx: StepContext) => Promise<CompanyReach>;
-}
+import { vaultCalled } from './vault-named.js';
 
 const why = (key: string, values?: Readonly<Record<string, string | number>>): Words => ({
   key: `act.private-deposit.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
 
-/** Where the deposit got to, as the action's outcome tells the page. */
-const STATE = {
-  recorded: 'recorded',
-  notYetSpendable: 'not-yet-spendable',
-  notYetSeen: 'not-yet-seen',
-  landedNotRecorded: 'landed-not-recorded'
-} as const;
-
-const HEX64 = /^[0-9a-f]{64}$/u;
-
-/** The wallet's own storage for a deposit on its way and the coins it made: this origin's, which no page can reach. */
-const keptInTheWallet = (opener: InFlightOpener) => ({
-  inFlight: browserDepositsInFlight(opener),
-  coins: coinsKeptOnThisDevice(browserInFlightRecords(), opener)
-});
-
-/** The money the action names: the private token and the amount, as the ask's fields carry them. */
-export const moneyOf = (intent: ActIntent): DepositMoney | null => {
-  const token = intent.fields['token'];
-  const amount = intent.fields['amount'];
-  if (token === undefined || !HEX64.test(token) || amount === undefined || !/^[1-9][0-9]*$/u.test(amount)) return null;
-  return { token: token as Hex, value: BigInt(amount) };
-};
-
-/**
- * **WHAT THE SHARED DEPOSIT STEP IS GIVEN IN THE WALLET**: the wallet's own chain reads, builder, records and storage,
- * a payment kept open until the service answers, and a send whose failure is never read as "nothing was sent".
- */
+/** What the shared deposit step is given in the wallet: its own chain reads, builder, records, storage, coins and send. */
 export function depositDoorsFor(
   ctx: StepContext,
   r: CompanyReach,
-  reach: PrivateDepositReach,
-  vault: VaultAddress,
-  money: DepositMoney,
-  /* Opened only by `pay`, which refuses first when no account was chosen. */
-  wallet: DepositWallet = depositWalletFor(reach.balance, ctx.held.identity, ctx.held.account ?? 0, reach.now)
+  reach: DepositReach,
+  asked: DepositAsked,
+  wallet: DepositWallet
 ): DepositDoors {
   if (ctx.person === null) throw new StepRefused(why('no-person'));
   const me = deviceSignerFrom(r.leaf, r.companyKey, r.ownCopy);
-  const opener = { signerId: me.signerId, wrappingSecret: me.wrappingSecret };
-  const kept = (reach.kept ?? keptInTheWallet)(opener);
+  const kept = (reach.kept ?? keptInTheWallet)({ signerId: me.signerId, wrappingSecret: me.wrappingSecret });
   const directory = r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   const judge = r.judges.filingJudgeFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
-  const base = vaultServiceThrough(r.stepView);
-  const service: VaultService = {
-    ...base,
-    deposit: depositSentFor(ctx, r, wallet, reach.now)
-  };
-  const account = ctx.held.account;
   return {
     sleep: (ms) => reach.pause(ms, ctx.signal),
     clock: reach.now,
-    service,
+    service: vaultServiceThrough(r.stepView),
     company: r.label,
     account: r.account,
     builder: r.builder,
@@ -133,134 +83,122 @@ export function depositDoorsFor(
     records: deviceRecordsFor(r.seat.signingSecret, judge, readsJoinedIn(r.stepView, stopsFor(r))),
     inFlight: kept.inFlight,
     ...(kept.coins === undefined ? {} : { kept: kept.coins }),
-    pay: async (ask) => {
-      if (ask.company !== r.label || ask.account !== r.account || ask.vault.toLowerCase() !== vault) {
-        throw new StepRefused(why('not-as-built'));
-      }
-      if (account === undefined) throw new StepRefused(why('no-account'));
-      wallet.paying();
-      const doors = wallet.doors();
-      const read = readWhatThePageAsks(await doors.ledger(), ask.transaction, vault, r.account);
-      const leaf = read.leaves[0];
-      /* Paid only for the one coin this wallet built: of the amount and the token the window showed, into this vault. */
-      if (
-        read.pays !== 'private' ||
-        read.leaves.length !== 1 ||
-        leaf === undefined ||
-        leaf.kind !== 'shielded' ||
-        bare(leaf.token) !== bare(money.token) ||
-        BigInt(leaf.amount) !== money.value
-      ) {
-        throw new StepRefused(why('not-as-built'));
-      }
-      const finished = await payForThePage(
-        doors,
-        read.tx,
-        { pays: 'private', leaves: read.leaves },
-        { stillWanted: () => !ctx.signal.aborted }
-      );
-      return { transaction: finished, leaves: read.leaves };
-    }
+    pay: paidFromThisWallet(ctx, r, wallet, { ...asked, kind: 'private' }, why),
+    handOver: r.handOver,
+    leaving: mayArriveUntil(ctx.tell)
   };
 }
 
-/**
- * A stop whose line in the deposit journal could not be marked as never sent: the stop's own words and code with the
- * line said after them; a stop of the action itself (`ActionStopped`) is thrown as it is.
- */
+/** A stop whose line in the deposit journal could not be marked as never sent: the stop's own words, the line said after. */
 const lineNotEnded = (stop: Words, code: string | undefined): StepRefused =>
   new StepRefused(
     why('line-not-ended', { ...(stop.values ?? {}), stop: stop.key }),
     code ?? stop.key.slice(stop.key.lastIndexOf('.') + 1)
   );
 
-/**
- * The deposit step's stop, as the person and the page read it: a wrapped stop is sorted as the stop it wraps, and a
- * refused deposit says when this device takes a new one into the vault.
- */
-function depositStopped(ctx: StepContext, thrown: unknown, wallet: DepositWallet): never {
+/** The words for what stopped a deposit, with the short code the page may be told; the state it is in goes to `tell`. */
+function saidOf(e: unknown, tell: StepContext['tell']): StepRefused {
+  if (e instanceof DepositNotYetSeen) {
+    mayArriveUntil(tell)(e.until);
+    const until = timeShown(e.until);
+    const unpaid = ownFeeUnpaidIn(e);
+    return unpaid === null
+      ? new StepRefused(why('not-yet-seen', { until }))
+      : new StepRefused(why(`held.${unpaid.why}`, { until, says: messageOf(unpaid) }), unpaid.why);
+  }
+  if (e instanceof DepositLandedNotYetRecorded) {
+    tell({ state: DEPOSIT_STATE.landedNotRecorded });
+    return new StepRefused(why('landed-not-recorded'));
+  }
+  if (e instanceof DepositRefusedOnChain) {
+    tell({ state: DEPOSIT_STATE.refused });
+    return new StepRefused(refusedWords(e, why), e.after.vault);
+  }
+  /* Every other stop is one before the deposit left, or of one that never did. */
+  tell({ state: DEPOSIT_STATE.notSent });
+  if (e instanceof VaultSecretBeingChanged) return new StepRefused(why('secret-being-changed'));
+  if (e instanceof StepRefused) return e;
+  return couldNotMake(e, why);
+}
+
+/** The deposit step's stop, as the person and the page read it; a stop of the action itself is thrown as it is. */
+function depositStopped(ctx: StepContext, thrown: unknown): never {
   const notEnded = thrown instanceof DepositLineNotEnded ? thrown : null;
   const e = notEnded === null ? thrown : notEnded.stopped;
   if (e instanceof ActionStopped) throw e;
-  if (e instanceof StepRefused) throw notEnded === null ? e : lineNotEnded(e.words, e.code);
-  if (e instanceof DepositNotYetSeen) {
-    ctx.tell({ state: STATE.notYetSeen });
-    const unsent = wallet.unsent();
-    if (unsent === null) throw new StepRefused(why('not-yet-seen'));
-    throw new StepRefused(
-      why(`held.${unsent.why}`, { until: timeShown(wallet.freesAt()), says: unsent.says }),
-      unsent.why
-    );
-  }
-  if (e instanceof VaultSecretBeingChanged) {
-    throw notEnded === null
-      ? new StepRefused(why('secret-being-changed'))
-      : lineNotEnded(why('secret-being-changed'), undefined);
-  }
-  if (e instanceof DepositLandedNotYetRecorded) {
-    ctx.tell({ state: STATE.landedNotRecorded });
-    throw new StepRefused(why('landed-not-recorded'));
-  }
-  /* A wallet that could not balance says which token it was short of and by how much, so the words name it. */
-  const tokenType = fieldOf(thrown, 'tokenType');
-  const amount = fieldOf(thrown, 'amount');
-  const ofWhat =
-    tokenType !== undefined
-      ? ` (short of token ${String(tokenType)}${amount === undefined ? '' : `, ${String(amount)} of its smallest unit needed`})`
-      : '';
-  throw new StepRefused(why('not-made', { says: `${messageOf(thrown)}${ofWhat}` }));
+  const said = saidOf(e, ctx.tell);
+  throw notEnded === null ? said : lineNotEnded(said.words, said.code);
 }
 
+const shownFor = (intent: ActIntent): readonly ShownLine[] => {
+  const line = (key: string): ShownLine => ({ key: `act.private-deposit.shown.${key}`, from: 'action' });
+  return [
+    {
+      key: 'act.private-deposit.shown.amount',
+      values: { amount: intent.fields['amount'] ?? '', token: intent.fields['token'] ?? '' },
+      from: 'page'
+    },
+    line('pays'),
+    { key: feesShownAs('act.private-deposit.shown.own-fee'), from: 'action' },
+    vaultCalled(intent, true),
+    line('vault-check'),
+    line('records'),
+    line('journal'),
+    line('pool'),
+    line('earlier'),
+    line('secret-again'),
+    line('manifest'),
+    ...upkeepShown({ ownEntry: true }),
+    line('nothing-else')
+  ];
+};
+
 /** The one private deposit an act asks for, run whole in the wallet. */
-export function privateDepositAction(reach: PrivateDepositReach): ActionDefinition {
+export function privateDepositAction(reach: DepositReach): ActionDefinition {
   return Object.freeze({
     headline: 'act.private-deposit.headline',
-    shown: async (intent: ActIntent): Promise<readonly ShownLine[]> => [
-      {
-        key: 'act.private-deposit.shown.amount',
-        values: { amount: intent.fields['amount'] ?? '', token: intent.fields['token'] ?? '' },
-        from: 'page' as const
-      },
-      { key: 'act.private-deposit.shown.pays', from: 'action' as const },
-      { key: 'act.private-deposit.shown.own-fee', from: 'action' as const },
-      {
-        key: 'act.private-deposit.shown.vault',
-        values: { vault: intent.fields['vault'] ?? '' },
-        from: 'page' as const
-      },
-      { key: 'act.private-deposit.shown.vault-check', from: 'action' as const },
-      { key: 'act.private-deposit.shown.records', from: 'action' as const },
-      { key: 'act.private-deposit.shown.journal', from: 'action' as const },
-      { key: 'act.private-deposit.shown.pool', from: 'action' as const },
-      { key: 'act.private-deposit.shown.earlier', from: 'action' as const },
-      { key: 'act.private-deposit.shown.secret-again', from: 'action' as const },
-      { key: 'act.private-deposit.shown.manifest', from: 'action' as const },
-      ...upkeepShown({ ownEntry: true }),
-      { key: 'act.private-deposit.shown.nothing-else', from: 'action' as const }
-    ],
+    shown: async (intent: ActIntent) => shownFor(intent),
     checks: [
       { key: 'act.private-deposit.check.seat' },
       { key: 'act.private-deposit.check.vault' },
+      { key: 'act.vault.check.name' },
+      { key: 'act.deposit.check.held-from-the-start' },
       { key: 'act.private-deposit.check.secret' },
       { key: 'act.private-deposit.check.built' },
       { key: 'act.private-deposit.check.one-on-its-way' },
       UPKEEP_CHECK
     ],
     check: async (intent, held) => {
-      if (intent.fields['record'] === undefined) return why('not-a-company');
-      if (readVaultAddress(intent.fields['vault']) === null) return why('not-a-vault');
-      if (moneyOf(intent) === null) return why('nothing');
-      if (held.account === undefined) return why('no-account');
-      return null;
+      const not = whyNotAsked(intent, held.account);
+      return not === null ? null : why(not);
     },
     steps: (intent) => {
       const read = keptReach(
         reach.reachFor ?? ((c: StepContext) => companyReachFor(c, reach.chain(), reach.builder(), (k) => why(k)))
       );
+      const keptFor = (r: CompanyReach) => {
+        const { signerId, wrappingSecret } = deviceSignerFrom(r.leaf, r.companyKey, r.ownCopy);
+        return (reach.kept ?? keptInTheWallet)({ signerId, wrappingSecret });
+      };
       const seat: ActionStep = {
         title: { key: 'act.private-deposit.step.seat' },
         run: async (ctx) => {
-          await read.at(ctx);
+          ctx.tell({ state: DEPOSIT_STATE.notSent });
+          const r = await read.at(ctx);
+          const asked = askedOf(intent, why);
+          const wallet = depositWalletFor(reach.balance, ctx.held.identity, ctx.held.account);
+          const doors = depositDoorsFor(ctx, r, reach, asked, wallet);
+          await askedBeforeADeposit(ctx, r, keptFor(r), asked, {
+            look: async () => {
+              const earlier = await earlierDepositHere(doors, asked.vault);
+              if (earlier?.now !== 'may-arrive') return earlier;
+              /* One still on its way refuses this deposit whatever the person answers, so nothing is asked first. */
+              ctx.tell({ vault: asked.vault });
+              const held = new DepositStillInFlight(asked.vault, earlier.until, earlier.unread);
+              throw new StepRefused(why('not-made', { says: messageOf(held) }), DEPOSIT_STOP.notMade);
+            },
+            record: () => settleDepositInFlight(doors, asked.vault)
+          });
         }
       };
       const upkeep = upkeepSteps(
@@ -272,34 +210,19 @@ export function privateDepositAction(reach: PrivateDepositReach): ActionDefiniti
         title: { key: 'act.private-deposit.step.deposit' },
         run: async (ctx) => {
           const r = await read.at(ctx);
-          const vault =
-            readVaultAddress(intent.fields['vault']) ??
-            (() => {
-              throw new StepRefused(why('not-a-vault'));
-            })();
-          const money =
-            moneyOf(intent) ??
-            (() => {
-              throw new StepRefused(why('nothing'));
-            })();
-          ctx.tell({ vault });
-          const wallet = depositWalletFor(reach.balance, ctx.held.identity, ctx.held.account ?? 0, reach.now);
+          const asked = askedOf(intent, why);
+          ctx.tell({ vault: asked.vault });
+          const wallet = depositWalletFor(reach.balance, ctx.held.identity, ctx.held.account);
           try {
-            const done = await depositIntoCompanyVault(
-              depositDoorsFor(ctx, r, reach, vault, money, wallet),
-              vault,
-              money
-            );
-            const created =
-              typeof done.note.createdIn === 'string' && HEX64.test(bare(done.note.createdIn))
-                ? bare(done.note.createdIn)
-                : null;
+            const doors = depositDoorsFor(ctx, r, reach, asked, wallet);
+            const done = await depositIntoCompanyVault(doors, asked.vault, asked.money);
+            const created = bare(done.note.createdIn ?? '');
             ctx.tell({
-              state: done.notYetSpendable === undefined ? STATE.recorded : STATE.notYetSpendable,
-              ...(created === null ? {} : { created })
+              state: done.notYetSpendable === undefined ? DEPOSIT_STATE.recorded : DEPOSIT_STATE.notYetSpendable,
+              ...(HEX64.test(created) ? { created } : {})
             });
           } catch (thrown) {
-            depositStopped(ctx, thrown, wallet);
+            depositStopped(ctx, thrown);
           } finally {
             await wallet.stop();
           }

@@ -38,7 +38,6 @@ export const CREATION_STANDINGS: Readonly<
   'deploy-expired': { owesTheChain: true, needsTheKeys: true, stage: STAGE.deploy },
   'finish-owed': { owesTheChain: true, needsTheKeys: false, stage: STAGE.finish },
   'finish-expired': { owesTheChain: true, needsTheKeys: true, stage: STAGE.finish },
-  'finish-sent': { owesTheChain: true, needsTheKeys: false, stage: STAGE.finish },
   'pay-key-owed': { owesTheChain: true, needsTheKeys: true, stage: STAGE.key },
   finished: { owesTheChain: false, needsTheKeys: true, stage: STAGE.shown },
   unknown: { owesTheChain: false, needsTheKeys: false, stage: STAGE.read }

@@ -2,7 +2,7 @@
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
-import { type ChainCall, NotHandedOver, ownSendOf } from 'vaults-web-shared/hand-over.js';
+import { type ChainCall, NotHandedOver } from 'vaults-web-shared/hand-over.js';
 import { type PayKeyWrap, payKeyWrappedHere } from 'vaults-web-shared/pay-key-wrapped-here.js';
 import { signerMaterialOf } from 'vaults-web-shared/private-state.js';
 
@@ -15,9 +15,9 @@ import type { watchedSteps } from './upkeep-watched.js';
 /** The person's own wallet's send of a call to the chain. @throws NotHandedOver when this wallet reaches none. */
 export const sentFromTheOwnWallet = (r: Pick<CompanyReach, 'handOver'>) => {
   const over = r.handOver;
-  const send = ownSendOf(over);
-  if (over?.refused !== undefined || send === undefined)
-    throw new NotHandedOver(over?.refused ?? 'this wallet reaches no way to send the call itself. Nothing was sent.');
+  const send = over.toChain;
+  if (over.refused !== undefined || send === undefined)
+    throw new NotHandedOver(over.refused ?? 'this wallet reaches no way to send the call itself. Nothing was sent.');
   return send;
 };
 

@@ -1,12 +1,27 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { KitProvider, languagesFrom, publicAmount } from 'vaults-ui';
-import type { Company } from '../adapters/company-records.js';
-import { untilPageShown, untilShown } from '../page-shown.test-support.js';
-import { ENGLISH } from '../english.test-support.js';
 import { StaticAssetRegistry } from 'vaults-core/core/assets.js';
+import { KitProvider, languagesFrom, publicAmount } from 'vaults-ui';
+import type * as KeyringModule from 'vaults-web-shared/keyring.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as AccountBalancesModule from '../adapters/account-balances.js';
 import { accountBalancesFrom } from '../adapters/account-balances.js';
+import type * as CompanyRecordsModule from '../adapters/company-records.js';
+import type { Company } from '../adapters/company-records.js';
+import type { ProposalRow, VaultRow } from '../adapters/company-rows.js';
+import type * as CompanyVaultsReadModule from '../adapters/company-vaults-read.js';
+import type * as CreationStandingModule from '../adapters/creation-standing.js';
+import type * as DepositModule from '../adapters/deposit.js';
+import type * as FilingJudgeModule from '../adapters/filing-judge.js';
+import type * as HandoverStateModule from '../adapters/handover-state.js';
+import type * as RetiredVaultOnChainModule from '../adapters/retired-vault-on-chain.js';
+import type * as SessionModule from '../adapters/session.js';
+import type * as VaultPrivateMoneyModule from '../adapters/vault-private-money.js';
+import type * as VaultRowsModule from '../adapters/vault-rows.js';
+import { ENGLISH } from '../english.test-support.js';
+import { untilPageShown, untilShown } from '../page-shown.test-support.js';
 
 /*
  * **A VAULT IS RETIRED, AND A RETIRED VAULT ADOPTED AGAIN, FROM ITS PAGE.** The company's records, the vault's money and
@@ -26,10 +41,10 @@ const state = vi.hoisted(() => ({
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof FilingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof KeyringModule>()),
   watchCompanyKeyReleased: (watch: (accountId: string) => void) => {
     state.released.add(watch);
     return () => {
@@ -51,7 +66,7 @@ const dp = vi.hoisted(() => ({
   }
 }));
 vi.mock('../adapters/creation-standing.js', async (real) => ({
-  ...(await real<typeof import('../adapters/creation-standing.js')>()),
+  ...(await real<typeof CreationStandingModule>()),
   creationOf: async () => ({
     company: 'c-1',
     standing: null,
@@ -62,14 +77,14 @@ vi.mock('../adapters/creation-standing.js', async (real) => ({
   })
 }));
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof CompanyRecordsModule>()),
   readCompany: async () => {
     state.companyReads += 1;
     return state.company;
   }
 }));
 vi.mock('../adapters/company-vaults-read.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-vaults-read.js')>()),
+  ...(await real<typeof CompanyVaultsReadModule>()),
   readVaultPublicMoney: async () => {
     state.publicReads += 1;
     return state.pub;
@@ -77,30 +92,30 @@ vi.mock('../adapters/company-vaults-read.js', async (real) => ({
   readVaultName: async () => null
 }));
 vi.mock('../adapters/handover-state.js', async (real) => ({
-  ...(await real<typeof import('../adapters/handover-state.js')>()),
+  ...(await real<typeof HandoverStateModule>()),
   readHandover: async () => ({ of: 'held' })
 }));
 vi.mock('../adapters/vault-private-money.js', async (real) => ({
-  ...(await real<typeof import('../adapters/vault-private-money.js')>()),
+  ...(await real<typeof VaultPrivateMoneyModule>()),
   readVaultPrivateMoney: async () => {
     state.privateReads += 1;
     return state.priv;
   }
 }));
 vi.mock('../adapters/retired-vault-on-chain.js', async (real) => ({
-  ...(await real<typeof import('../adapters/retired-vault-on-chain.js')>()),
-  readRetiredVaultOnChain: () => (state.chain === null ? new Promise(() => {}) : Promise.resolve(state.chain))
+  ...(await real<typeof RetiredVaultOnChainModule>()),
+  readRetiredVaultOnChain: () => (state.chain === null ? new Promise(() => undefined) : Promise.resolve(state.chain))
 }));
 vi.mock('../adapters/vault-rows.js', async (real) => ({
-  ...(await real<typeof import('../adapters/vault-rows.js')>()),
+  ...(await real<typeof VaultRowsModule>()),
   readVaultRows: async () => []
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof SessionModule>()),
   companyNamesFor: async () => new Map()
 }));
 vi.mock('../adapters/account-balances.js', async (real) => ({
-  ...(await real<typeof import('../adapters/account-balances.js')>()),
+  ...(await real<typeof AccountBalancesModule>()),
   askForAccountBalances: async () =>
     accountBalancesFrom(
       {
@@ -123,7 +138,7 @@ vi.mock('../adapters/account-balances.js', async (real) => ({
     )
 }));
 vi.mock('../adapters/deposit.js', async (real) => ({
-  ...(await real<typeof import('../adapters/deposit.js')>()),
+  ...(await real<typeof DepositModule>()),
   putMoneyIn: (...args: unknown[]) => {
     dp.put.push(args);
     return { of: 'vault-refused', standing: args[7] };
@@ -151,18 +166,26 @@ const { addressOf } = await import('../router.js');
 const { VIEWS } = await import('../pages.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    /* nothing to do */
+  }
+  unobserve() {
+    /* nothing to do */
+  }
+  disconnect() {
+    /* nothing to do */
+  }
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= function scrollIntoView() {
+  /* nothing to do */
+};
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
 const EN = ENGLISH;
 const LANGUAGES = languagesFrom({ './locales/en.json': EN });
 const VAULT = 'ab'.repeat(32);
-const RETIRE = {
+const RETIRE = standIn<ProposalRow>({
   id: 'prp_retire',
   kind: 'retire-vault',
   status: 'executed',
@@ -172,9 +195,9 @@ const RETIRE = {
   raisedAt: '2026-10-01T00:00:00.000Z',
   pays: null,
   asks: { kind: 'retire-vault', vault: VAULT }
-};
-const company = (row: Record<string, unknown>, proposals: unknown[] = []): Company =>
-  ({
+});
+const company = (row: Partial<VaultRow> & { readonly adopted?: boolean }, proposals: ProposalRow[] = []): Company =>
+  standIn<Company>({
     of: 'open',
     id: 'c-1',
     name: 'Northwind',
@@ -185,10 +208,10 @@ const company = (row: Record<string, unknown>, proposals: unknown[] = []): Compa
     people: { of: 'read', value: [] },
     vaults: {
       of: 'read',
-      value: [{ vault: VAULT, createdAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee', ...row }]
+      value: [{ vault: VAULT, recordedAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee', ...row }]
     },
     invitations: { of: 'read', value: [] }
-  }) as Company;
+  });
 
 async function draw(page: 'vault' | 'vaults' = 'vault') {
   window.history.replaceState(
@@ -207,7 +230,7 @@ async function draw(page: 'vault' | 'vaults' = 'vault') {
     choose: vi.fn(),
     signOut: vi.fn(),
     mac: true,
-    companiesChanged: vi.fn(async () => {})
+    companiesChanged: vi.fn(async () => undefined)
   };
   const view = render(
     <KitProvider languages={LANGUAGES} pick="en">
@@ -226,7 +249,7 @@ async function draw(page: 'vault' | 'vaults' = 'vault') {
 }
 const q = (c: ParentNode, sel: string) => c.querySelector<HTMLElement>(sel);
 const button = (c: ParentNode, action: string) =>
-  q(c, `[data-screen=vault] [data-action=${action}]`) as HTMLButtonElement;
+  c.querySelector<HTMLButtonElement>(`[data-screen=vault] [data-action=${action}]`)!;
 const settle = async () => {
   await act(async () => {
     await new Promise((r) => setTimeout(r, 5));
@@ -234,7 +257,7 @@ const settle = async () => {
 };
 
 beforeEach(() => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
   state.company = company({ adopted: true });
   state.publicReads = 0;
   state.companyReads = 0;
@@ -252,8 +275,6 @@ beforeEach(() => {
     of: 'checked',
     deposit: 'none',
     until: null,
-    notYetSpendable: false,
-    named: 0,
     unnamed: 0,
     toName: 0,
     forSupport: '',

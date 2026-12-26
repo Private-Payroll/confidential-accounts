@@ -1,34 +1,15 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
-import { x25519 } from '@noble/curves/ed25519.js';
-import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import { gcm } from '@noble/ciphers/aes.js';
+import { x25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { ASK_KINDS, RequestError, parseAsk, parseRequest } from './request.js';
-import type { JoinRequest } from './request.js';
-import { ACCEPTANCE_SCHEMA, InboxError, sealToInbox } from './inbox.js';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
+import { describe, expect, it } from 'vitest';
 
-/**
- * **ACCEPTING AN INVITATION IS AN ACTION THE WALLET APPROVES.**
- *
- * Two things are pinned here and they are different in kind.
- *
- * **THE PARSER'S HALF** is the shape of the fourth ask: a `join` carries a
- * `wants` list exactly as a disclosure does, and one field no other kind may
- * carry -- the key the acceptance is sealed to. Every refusal is by PRESENCE
- * and by NAME, which is the sentence `origin`, `wants` and `company` are
- * already refused in.
- *
- * **THE SEAL'S HALF IS A WIRE CONTRACT THIS REPOSITORY DOES NOT OWN**, and
- * that is why it is tested by round-tripping through an independent
- * implementation of the READER rather than by asserting what `sealToInbox`
- * returns. `unsealAsTheOtherSideDoes` below is written from the description of
- * the consuming code -- x25519, `sha256(shared)` as the AES key, AES-GCM, the
- * four hex fields -- and not from `inbox.ts`. **A test written from the
- * implementation would agree with a wrong implementation**, which is exactly
- * the failure the encoding note in `inbox.ts` exists to prevent: base64url is
- * this repository's habit and hex is what the reader decodes.
- */
+import { ACCEPTANCE_SCHEMA, InboxError, sealToInbox } from './inbox.js';
+import type { JoinRequest } from './request.js';
+import { ASK_KINDS, parseAsk, parseRequest, RequestError } from './request.js';
+
+/** Accepting an invitation: the shape of its ask, and what is sealed to the inviter, opened as the reader opens it. */
 
 const NOW = 1_755_000_000_000;
 const ORIGIN = 'https://payroll-a.example';
@@ -58,18 +39,14 @@ const refusal = (body: unknown, origin = ORIGIN): RequestError => {
   try {
     parseAsk(body, origin, NOW);
   } catch (e) {
-    return e as RequestError;
+    if (e instanceof RequestError) return e;
+    throw e;
   }
   throw new Error('that was accepted, and the point of the case is that it is refused');
 };
 
-/**
- * THE READER, REIMPLEMENTED FROM ITS DESCRIPTION AND NOT FROM `inbox.ts`.
- *
- * x25519 with the inbox secret and the envelope's `ephemeral`; the AES key is
- * the BYTES of `sha256(shared)`; AES-GCM over `body` with `iv`; **`tag` is
- * never read**, which is why this function never looks at it.
- */
+/* The reader, written from its description and not from `inbox.ts`: x25519, AES-GCM under `sha256(shared)`, and `tag`
+ * never read. */
 const unsealAsTheOtherSideDoes = (
   envelope: { ephemeral: string; iv: string; body: string },
   secret: Uint8Array
@@ -78,6 +55,12 @@ const unsealAsTheOtherSideDoes = (
   const key = sha256(shared);
   const opened = gcm(key, hexToBytes(envelope.iv)).decrypt(hexToBytes(envelope.body));
   return new TextDecoder().decode(opened);
+};
+
+/** A parsed ask, held to be an invitation. */
+const joinIn = (ask: ReturnType<typeof parseAsk>): JoinRequest => {
+  if (ask.kind !== 'join') throw new Error('this ask is of another kind');
+  return ask;
 };
 
 describe('a join is one of the kinds this wallet answers', () => {
@@ -90,39 +73,20 @@ describe('a join is one of the kinds this wallet answers', () => {
   });
 
   it('THE SENTENCE THAT LISTS THE KINDS STILL READS CORRECTLY WITH FIVE', () => {
-    /*
-     * **THE WHOLE SENTENCE, VERBATIM, AND NOT A `toContain` OF THE NEW NAME.**
-     * `request.ts`'s `namedKinds` builds it, and it was written for two, fixed
-     * for three, and is claimed to be right for any number. A `toContain` would
-     * pass on *'disclosure' and 'sign-in' and 'unlock' and 'join'* -- the exact
-     * shape removed earlier -- so this asserts the commas and the single final
-     * `and`. It is the assertion that goes red if a fifth kind is appended and
-     * this function is not read again.
-     */
+    /* The whole sentence word for word: a `toContain` would pass on a list joined by "and" throughout. */
     const said = refusal(join({ kind: 'approve' })).message;
-    /* **AND IT WENT RED WHEN THE FIFTH KIND WAS APPENDED**, which is what it is
-     * for: `namedKinds` was read again and produced the commas unchanged. */
-    /* **AND AGAIN WHEN THE SIXTH, `balance`, WAS APPENDED**, and the function
-     * produced the commas unchanged once more. */
-    /* **AND AGAIN WHEN THE SEVENTH, `committee`, WAS APPENDED**, and the eighth, `records-key`. */
-    /* **AND AGAIN WHEN `join-code` WAS APPENDED**, and the function produced the commas unchanged. */
-    /* **AND AGAIN WHEN THE NINTH, `holders`, WAS APPENDED**, and the commas held. */
-    /* **AND AGAIN WHEN THE TENTH, `creation`, WAS APPENDED**, and the commas held. */
-    /* **AND AGAIN WHEN THE TWELFTH, `addresses-and-balances`, WAS APPENDED**, and the commas held. */
-    /* **AND AGAIN WHEN THE THIRTEENTH, `act`, WAS APPENDED**, and the commas held. */
     expect(said).toContain(
-      "this wallet answers 'disclosure', 'sign-in', 'unlock', 'join', 'keyring', 'balance', 'committee', 'records-key', 'holders', 'creation', 'join-code', 'addresses-and-balances' and 'act', and that asks"
+      "this wallet answers 'disclosure', 'sign-in', 'unlock', 'join', 'keyring', 'committee', 'records-key', 'holders', 'creation', 'join-code', 'addresses-and-balances' and 'act', and that asks"
     );
     expect(said).not.toContain("'addresses-and-balances' and 'act' and");
   });
 
   it('a well-formed invitation parses, and the key is folded to one spelling', () => {
-    const ask = parseAsk(join({ inboxPublicKey: INBOX_KEY.toUpperCase() }), ORIGIN, NOW) as JoinRequest;
+    const ask = joinIn(parseAsk(join({ inboxPublicKey: INBOX_KEY.toUpperCase() }), ORIGIN, NOW));
     expect(ask.kind).toBe('join');
     expect(ask.inboxPublicKey).toBe(INBOX_KEY);
-    /* The folding argument, applied to a second hex field: one canonical form
-     * travels inward, so the screen shows one spelling and the seal is handed
-     * one. */
+    /* The folding argument, applied to a second hex field: one canonical form travels inward, so the screen shows
+     * one spelling and the seal is handed one. */
     expect(ask.inboxPublicKey).toBe(ask.inboxPublicKey.toLowerCase());
     expect(ask.wants.map((w) => w.attribute)).toEqual(['receiving-address', 'given-name']);
   });
@@ -134,9 +98,7 @@ describe('a join is one of the kinds this wallet answers', () => {
   });
 
   it('A JOIN THAT NAMES AN ADDRESS IS NOT SERVED THAT ADDRESS', () => {
-    /* The refusal is checked before the kind is read, so the fourth kind
-     * inherits it rather than needing its own arm. Pinned here because
-     * *inherits it* is a claim about a line's position. */
+    /* The refusal is checked before the kind is read, so an invitation inherits it. */
     expect(refusal(join({ address: 'mn_shield-addr_test1abc' })).code).toBe('proposes-an-address');
   });
 });
@@ -221,16 +183,7 @@ describe('THE KEY AN ACCEPTANCE IS SEALED TO IS REFUSED BY NAME AND BY PRESENCE'
   });
 
   it('AN INVITATION THAT NEVER ASKS WHERE TO PAY IS NOT AN INVITATION', () => {
-    /*
-     * **THE ONE REFUSAL THIS WALLET OWNS ABOUT WHAT A JOIN ASKS FOR.** §6.
-     *
-     * It is not the wallet fixing the company's list -- the company still
-     * chooses every attribute, and this adds none. It refuses a message whose
-     * shape contradicts its own kind, exactly as `not-an-inbox-key` and
-     * `company-on-a-join` do: accepting an invitation is handing over somewhere
-     * to be paid, and one that does not ask for that is asking for something
-     * else.
-     */
+    /* The one thing this wallet refuses about what an invitation asks for: a list that contradicts its own kind. */
     const said = refusal(
       join({
         wants: [{ attribute: 'given-name', required: true }]
@@ -245,11 +198,8 @@ describe('THE KEY AN ACCEPTANCE IS SEALED TO IS REFUSED BY NAME AND BY PRESENCE'
   });
 
   it('AND ASKING FOR IT OPTIONALLY IS THE SAME EMPTINESS ONE STEP REMOVED', () => {
-    /*
-     * `required` is what the approval screen reads to warn a person who
-     * declines the address. An invitation that marked it optional would make
-     * that warning unreachable while still calling itself an invitation.
-     */
+    /* `required` is what the approval screen reads to warn a person who declines the address. An invitation that
+     * marked it optional would make that warning unreachable while still calling itself an invitation. */
     expect(
       refusal(
         join({
@@ -263,21 +213,20 @@ describe('THE KEY AN ACCEPTANCE IS SEALED TO IS REFUSED BY NAME AND BY PRESENCE'
   });
 
   it('the company still chooses the rest of the list, and the order', () => {
-    /* **THE HALF THAT IS NOT REFUSED.** The wallet requires that ONE thing is
-     * asked for. Everything else about the list -- which attributes, how many,
-     * in what order, with what reasons -- is the company's, and is carried
-     * through untouched. */
-    const ask = parseAsk(
-      join({
-        wants: [
-          { attribute: 'email', required: false, reason: 'For your payslip.' },
-          { attribute: 'receiving-address', required: true },
-          { attribute: 'family-name', required: true }
-        ]
-      }),
-      ORIGIN,
-      NOW
-    ) as JoinRequest;
+    /* The rest of the list, its attributes, order and reasons, is the company's, and is carried through untouched. */
+    const ask = joinIn(
+      parseAsk(
+        join({
+          wants: [
+            { attribute: 'email', required: false, reason: 'For your payslip.' },
+            { attribute: 'receiving-address', required: true },
+            { attribute: 'family-name', required: true }
+          ]
+        }),
+        ORIGIN,
+        NOW
+      )
+    );
     expect(ask.wants.map((w) => w.attribute)).toEqual(['email', 'receiving-address', 'family-name']);
     expect(ask.wants[0]?.reason).toBe('For your payslip.');
   });
@@ -319,8 +268,8 @@ describe('THE FOURTH KIND LANDS ON THE SAME FAIL-CLOSED EDGE AS THE SECOND AND T
     try {
       parseRequest(join(), ORIGIN, NOW);
     } catch (e) {
-      expect((e as RequestError).code).toBe('not-a-disclosure');
-      expect((e as RequestError).message).toContain("that is a 'join'");
+      expect(e instanceof RequestError ? e.code : e).toBe('not-a-disclosure');
+      expect(e instanceof RequestError ? e.message : e).toContain("that is a 'join'");
     }
   });
 });
@@ -332,13 +281,7 @@ describe("THE SEAL IS THE READER'S SHAPE, NOT THIS REPOSITORY'S HABIT", () => {
   });
 
   it('EVERY FIELD IS LOWERCASE HEX, AND `tag` IS THE EMPTY STRING', () => {
-    /*
-     * **THE THREE PLACES THE INSTINCT IS WRONG**, asserted rather than
-     * commented. Base64url is this repository's convention for an X25519
-     * public key (`recovery/locks.ts`); the reader decodes with `fromHex`. And
-     * `tag` is `''` because the reader emits `''` and never reads it -- the
-     * authentication tag is the last sixteen bytes of `body`.
-     */
+    /* What the reader expects against habit: the key is hex, not base64url, and `tag` is empty and never read. */
     const sealed = sealToInbox('x', INBOX_KEY);
     expect(sealed.schema).toBe(ACCEPTANCE_SCHEMA);
     expect(sealed.tag).toBe('');
@@ -360,16 +303,15 @@ describe("THE SEAL IS THE READER'S SHAPE, NOT THIS REPOSITORY'S HABIT", () => {
   });
 
   it('THE DOOR CHECKS THE KEY ITSELF RATHER THAN TRUSTING ITS CALLER', () => {
-    /* A known shape: the parser checks it too, and the day something else
-     * calls this the check must be in the function and not in that caller's
-     * memory. */
+    /* A known shape: the parser checks it too, and the day something else calls this the check must be in the
+     * function and not in that caller's memory. */
     try {
       sealToInbox('x', 'not a key');
       throw new Error('that was sealed, and the point of the case is that it is not');
     } catch (e) {
       expect(e).toBeInstanceOf(InboxError);
-      expect((e as InboxError).code).toBe('not-an-inbox-key');
-      expect((e as InboxError).message).toContain('Nothing has been sealed');
+      expect(e instanceof InboxError ? e.code : e).toBe('not-an-inbox-key');
+      expect(e instanceof InboxError ? e.message : e).toContain('Nothing has been sealed');
     }
   });
 });

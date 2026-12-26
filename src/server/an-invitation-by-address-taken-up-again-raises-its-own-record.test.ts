@@ -9,7 +9,7 @@ import {
 } from 'vaults-core/core/invitation.js';
 import type { SignedProposalFiling } from 'vaults-core/core/proposal-filing.js';
 import { scopeOfRole } from 'vaults-core/core/seat-rights.js';
-import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
+import { proposalEntry, signManifestEntry } from 'vaults-core/midnight/record-manifest.js';
 import { raiseSeatInvitationOnDevice } from 'vaults-web-shared/seat-invited-on-device.js';
 import { describe, expect, it } from 'vitest';
 
@@ -94,7 +94,11 @@ describe('A SEAT TAKEN BY ADDRESS IS ADMITTED ONLY ON THE INVITATION ITS PROPOSA
         (
           await fromAda(`/api/accounts/${CO}/proposals`, {
             method: 'POST',
-            body: JSON.stringify({ proposal: first, salt: adas.proposalSalt })
+            body: JSON.stringify({
+              proposal: first,
+              salt: adas.proposalSalt,
+              entries: [signManifestEntry(CO, proposalEntry(CO, first), ADA.signingSecret as Hex)]
+            })
           })
         ).status
       ).toBe(200);

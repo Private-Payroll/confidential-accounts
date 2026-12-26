@@ -7,8 +7,14 @@ import { MemorySealedPoolStore, type SealedPool } from 'vaults-core/midnight/vau
 import { readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { assert, describe, expect, it } from 'vitest';
 
-import { checkWhatThisBrowserDeposited } from './check-what-this-browser-sent.js';
+import { checkTheDepositsFiled } from './check-what-this-browser-sent.js';
 import { DepositLineNotEnded } from './deposit-line-ended.js';
+import {
+  DEPOSIT_TIME_TO_LIVE_MS,
+  type DepositInFlight,
+  DepositMayOutliveItsWindow,
+  DepositNotYetSeen
+} from './private-deposit-in-flight.js';
 import {
   ACCOUNT,
   ADA,
@@ -20,19 +26,14 @@ import {
   nothingToCheck,
   pacing,
   serviceFrom,
+  theWalletOver,
   VAULT,
   view,
   walletReadsTheVault
 } from './vault-operation.test-support.js';
 import { type PaymentInFlight } from './vault-payment-in-flight.js';
 import { openCompanyVaultPool } from './vault-pool-opened.js';
-import {
-  DEPOSIT_TIME_TO_LIVE_MS,
-  type DepositInFlight,
-  depositIntoCompanyVault,
-  DepositMayOutliveItsWindow,
-  DepositNotYetSeen
-} from './vault-private-deposit.js';
+import { depositIntoCompanyVault } from './vault-private-deposit.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
 
 const wrapping = recordsKeypairFrom(new Uint8Array(32).fill(6));
@@ -108,8 +109,9 @@ const aCompany = async () => {
     payments: inFlightInMemory<PaymentInFlight>(),
     pay: async (ask: { transaction: string }) => {
       w.asked += 1;
-      return { transaction: `${ask.transaction}+coins`, leaves: [] };
-    }
+      return `${ask.transaction}+coins`;
+    },
+    handOver: theWalletOver(service)
   };
   await openCompanyVaultPool(doors, VAULT, nothingToCheck, async () => [readerOf(ADA)]);
   const reader = new DepositJournalInStore(
@@ -137,8 +139,8 @@ describe('A DEPOSIT STOPPED AFTER ITS COIN IS FILED AND BEFORE IT IS HANDED OVER
     await expect(depositIntoCompanyVault(doors, VAULT, MONEY)).rejects.toThrow(/the proof could not be made/u);
     /* RED WHEN: a deposit whose build failed after its coin was filed is left on its way in the vault's journal. */
     expect((await c.lines()).map((l) => l.ended)).toEqual([true]);
-    const found = await checkWhatThisBrowserDeposited(c.doors, VAULT, { files: false });
-    expect([found.deposit, found.alsoJournalled ?? []]).toEqual([{ state: 'none' }, []]);
+    const found = await checkTheDepositsFiled(c.doors, VAULT);
+    expect([found.deposit, found.alsoJournalled]).toEqual([{ state: 'none' }, []]);
     expect([c.w.asked, c.w.sent]).toEqual([0, 0]);
   });
 

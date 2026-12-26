@@ -94,6 +94,6 @@ describe("A REMOVAL RAISED AND NOT YET CARRIED, ON A DEVICE WHOSE CHECK OF THE C
     const here = { ...(await withheld.records!.directory()), records: read };
     /* RED WHEN: the records read drops the seats its leaving read could not judge, or refuses the whole read for them. */
     expect([read.stopped, [...(read.leftUnchecked ?? [])]]).toEqual([null, [cy]]);
-    expect(pastItsBoundaryHere(here, cy, 'policy:pol_filed_by_cy', 1)).toBe(RAISE_NOT_CHECKED);
+    expect(pastItsBoundaryHere(here, cy, 'policy:pol_filed_by_cy', 1)?.says).toBe(RAISE_NOT_CHECKED);
   }, 170_000);
 });

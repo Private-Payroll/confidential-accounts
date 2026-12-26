@@ -1,57 +1,22 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
 import type { Identity } from 'midnight-identity/keys/derivation';
-import type { FirstSecretShown, RecordsKeyRequest } from 'midnight-identity/profile/request';
 import type { Channel } from 'midnight-identity/profile/channel';
-import { RecordsKeyRefused, recordsKeyAnswerFor, recordsKeyFor } from 'midnight-identity/profile/records-key';
-import { CompanyOnChain, accountCarriesTheLabel, liveLabelReader, useCompanyCheck } from './company-on-chain.js';
-import type { LabelReader } from './company-on-chain.js';
 import type { AccountAddress, VaultAddress } from 'midnight-identity/profile/company-label';
-import { fromIndexerAt, vaultOnChain, type VaultOnChain } from '../chain/view-doors.js';
-import { INDEXER_HTTP_URL } from '../config.js';
+import { recordsKeyAnswerFor, recordsKeyFor, RecordsKeyRefused } from 'midnight-identity/profile/records-key';
+import type { FirstSecretShown, RecordsKeyRequest } from 'midnight-identity/profile/request';
+import type { ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Section } from 'vaults-ui';
-import { StatusAlert } from '../components/status.js';
-import { hrefOf } from '../routes.js';
-import { useAnswerAtOnce } from '../framing.js';
-import type { Consent } from '../framing.js';
 
-/**
- * THE SCREEN FOR A PAGE ASKING THIS WALLET TO SIGN THE PERSON'S RECORDS KEY
- * FOR THEIR SEAT ON A COMPANY'S ACCOUNT.
- *
- * A vault's secret is sealed to each signer's records key, so that each of
- * them can open it with nothing but their recovery words. Before a signer's
- * device approves the secret, it checks every key the secret is sealed to
- * against statements like the one this screen signs. So this screen says what
- * it signs: the company, the records key this wallet works out for it, and the
- * seat the page says this person holds on the company's account.
- *
- * **IT SIGNS NOTHING UNTIL IT HAS READ THE ACCOUNT ITSELF** (`company-on-chain.tsx`):
- * the account must carry the company's label, and must hold the seat the page
- * names now. The same read gives the answer who holds the account - its
- * committee, its threshold and every seat - which the page checks a vault's
- * secret against, and which no service handed over.
- *
- * **IT SIGNS ONLY FOR THE ACCOUNT THIS WALLET PINNED FOR THE COMPANY** (`pinned`).
- * The pin is kept in the person's saved keys, which an ask for this screen does
- * not carry, so with none handed in it signs nothing and says so; it never pins.
- *
- * **WHEN THE PAGE NAMES ONE OF THE COMPANY'S VAULTS, THIS WALLET READS THAT
- * VAULT TOO** (`vaultOnChain`): who holds it and which account it is pinned
- * to, over the same connection, and the answer carries what it read. A page
- * checks that the vault is held by the account's own committee against this
- * read, never against what a service says. Nothing is signed until the vault
- * is read, or when it is pinned to another account.
- *
- * **BEFORE A VAULT'S FIRST SECRET, IT SHOWS WHO WILL HOLD THAT SECRET**
- * (`FirstSecretToConfirm`): the vault and every key its secret will be sealed
- * to, each by the name the page gives. That is a confirmation shown to the
- * person, not a lock: the page proves the approval with the seat's own key it
- * holds, and the chain asks nothing of this wallet. The screen says so.
- *
- * **THE STATEMENT CANNOT CHANGE ANY OF THE COMPANY'S RULES.** It names only
- * the company, the records key and the seat, under a tag of its own.
- */
+import { fromIndexerAt, type VaultOnChain, vaultOnChain } from '../chain/view-doors.js';
+import { StatusAlert } from '../components/status.js';
+import { INDEXER_HTTP_URL } from '../config.js';
+import type { Consent } from '../framing.js';
+import { useAnswerAtOnce } from '../framing.js';
+import { hrefOf } from '../routes.js';
+import type { LabelReader } from './company-on-chain.js';
+import { accountCarriesTheLabel, CompanyOnChain, liveLabelReader, useCompanyCheck } from './company-on-chain.js';
+
+/** The screen for a page asking this wallet to sign the person's records key for their seat on a company's account. */
 
 type Stage = { of: 'ready' } | { of: 'refused'; says: string } | { of: 'sent'; at: number };
 
@@ -92,20 +57,10 @@ const COMPARE_WITH_THE_INVITER =
 const short = (hex: string): string => `${hex.slice(0, 12)}…${hex.slice(-8)}`;
 
 /**
- * The vault whose first secret is about to be raised or approved, and every
- * person it will be sealed to, as the page names them. Every name and key here
- * is the page's word: before the secret is set the chain names no reader, so
- * this wallet has nothing of its own to compare them with. It says plainly that
- * signing locks nothing on the chain, so the person never takes it for a check
- * the chain enforces.
+ * Everyone a vault's first secret will be sealed to, by the page's word: the chain names no reader before it is set.
+ * The vault's address is not shown, since private money sent to it other than by a deposit is lost.
  */
-export function FirstSecretToConfirm({
-  vault,
-  firstSecret
-}: {
-  readonly vault: VaultAddress;
-  readonly firstSecret: FirstSecretShown;
-}): ReactNode {
+export function FirstSecretToConfirm({ firstSecret }: { readonly firstSecret: FirstSecretShown }): ReactNode {
   return (
     <Section
       list={false}
@@ -115,10 +70,6 @@ export function FirstSecretToConfirm({
       description="The page is about to set up this vault's first secret. A copy is sealed to each key below, as the page names them."
       data-first-secret
     >
-      <p className="m-0 text-sm text-muted-foreground">The vault</p>
-      <p className="m-0 font-mono break-all text-sm" data-first-secret-vault>
-        {vault}
-      </p>
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
         {firstSecret.readers.map((r) => (
           <li key={r.key} data-first-secret-reader>
@@ -336,6 +287,78 @@ function SignButtons({
   );
 }
 
+function CompanyAsNamed({
+  request,
+  check
+}: {
+  readonly request: RecordsKeyRequest;
+  readonly check: ReturnType<typeof useCompanyCheck>;
+}): ReactNode {
+  return (
+    <Section
+      list={false}
+      box={false}
+      aria-label="The company, as the page names it"
+      title="The company, as the page names it"
+      description="This wallet signs with the key it holds for this company and no other."
+    >
+      <CompanyOnChain
+        label={request.company}
+        account={request.account}
+        check={check}
+        doing="signed"
+        compareWith={COMPARE_WITH_THE_INVITER}
+      />
+    </Section>
+  );
+}
+
+/** The press that signs, made without one where the person approved this ask before the passkey. */
+function useSigning(a: {
+  readonly request: RecordsKeyRequest;
+  readonly identity: Identity;
+  readonly channel: Channel | null;
+  readonly consent: Consent;
+  readonly now: () => number;
+  readonly pinned: AccountAddress | null;
+  readonly answerAtOnce: boolean;
+  readonly stage: Stage;
+  readonly setStage: (stage: Stage) => void;
+  readonly onChain: boolean;
+  readonly seats: AccountSeats | null;
+  readonly seated: boolean;
+  readonly vaultOk: boolean;
+  readonly vaultRead: VaultHolders | null;
+}): () => void {
+  const { request, identity, channel, consent, now, pinned, answerAtOnce, stage, setStage } = a;
+  const { onChain, seats, seated, vaultOk, vaultRead } = a;
+  const sign = useCallback((): void => {
+    if (!consent.ok || stage.of !== 'ready' || channel === null || !onChain || seats === null || !seated || !vaultOk)
+      return;
+    try {
+      const at = now();
+      /* With no account pinned, this refuses. */
+      channel.answer(recordsKeyAnswerFor(identity, request, seats, at, vaultRead ?? undefined, pinned));
+      setStage({ of: 'sent', at });
+    } catch (e) {
+      /* Only the wallet's own sentences reach the person; anything else is said plainly. */
+      setStage({
+        of: 'refused',
+        says:
+          e instanceof RecordsKeyRefused
+            ? e.message
+            : 'Nothing has been signed. Close this window and try again from the page.'
+      });
+    }
+  }, [consent, stage, channel, onChain, seats, seated, vaultOk, vaultRead, now, identity, request, pinned, setStage]);
+  useAnswerAtOnce(
+    answerAtOnce,
+    consent.ok && stage.of === 'ready' && channel !== null && onChain && seated && vaultOk && pinned !== null,
+    sign
+  );
+  return sign;
+}
+
 export function ApproveRecordsKey({
   request,
   identity,
@@ -375,30 +398,10 @@ export function ApproveRecordsKey({
   /* The key the press signs, shown before it is pressed. */
   const recordsKey = useMemo(() => recordsKeyFor(identity, request), [identity, request]);
 
-  const sign = useCallback((): void => {
-    if (!consent.ok || stage.of !== 'ready' || channel === null || !onChain || seats === null || !seated || !vaultOk)
-      return;
-    try {
-      const at = now();
-      /* With no account pinned, this refuses. */
-      channel.answer(recordsKeyAnswerFor(identity, request, seats, at, vaultRead ?? undefined, pinned));
-      setStage({ of: 'sent', at });
-    } catch (e) {
-      /* Only the wallet's own sentences reach the person; anything else is said plainly. */
-      setStage({
-        of: 'refused',
-        says:
-          e instanceof RecordsKeyRefused
-            ? e.message
-            : 'Nothing has been signed. Close this window and try again from the page.'
-      });
-    }
-  }, [consent, stage, channel, onChain, seats, seated, vaultOk, vaultRead, now, identity, request, pinned]);
-  useAnswerAtOnce(
-    answerAtOnce,
-    consent.ok && stage.of === 'ready' && channel !== null && onChain && seated && vaultOk && pinned !== null,
-    sign
-  );
+  const sign = useSigning({
+    ...{ request, identity, channel, consent, now, pinned, answerAtOnce, stage, setStage },
+    ...{ onChain, seats, seated, vaultOk, vaultRead }
+  });
 
   if (stage.of === 'sent') return <RecordsKeySent request={request} at={stage.at} />;
 
@@ -422,23 +425,9 @@ export function ApproveRecordsKey({
         vaultRead={vaultRead}
       />
       {request.vault !== undefined && request.firstSecret !== undefined && (
-        <FirstSecretToConfirm vault={request.vault} firstSecret={request.firstSecret} />
+        <FirstSecretToConfirm firstSecret={request.firstSecret} />
       )}
-      <Section
-        list={false}
-        box={false}
-        aria-label="The company, as the page names it"
-        title="The company, as the page names it"
-        description="This wallet signs with the key it holds for this company and no other."
-      >
-        <CompanyOnChain
-          label={request.company}
-          account={request.account}
-          check={check}
-          doing="signed"
-          compareWith={COMPARE_WITH_THE_INVITER}
-        />
-      </Section>
+      <CompanyAsNamed request={request} check={check} />
       {whoIsAsking}
       <SignButtons
         enabled={

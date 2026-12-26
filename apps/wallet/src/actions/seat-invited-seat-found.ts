@@ -5,7 +5,7 @@ import type { SeatOpening } from 'vaults-core/core/seat-opening.js';
 import type { RightsRecord } from 'vaults-core/core/seat-rights.js';
 import { storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
 import type { PendingSeat, SavedAccountKeys } from 'vaults-web-shared/keyring-blob.js';
-import type { Answered } from 'vaults-web-shared/records-source.js';
+import type { Answered } from 'vaults-web-shared/service-asks.js';
 
 import type { StepContext } from './definition.js';
 import { fieldOf, refuse } from './seat-invited-reach.js';

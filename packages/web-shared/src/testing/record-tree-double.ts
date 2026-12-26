@@ -69,6 +69,8 @@ import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import type { CheckedHeads, CheckedHeadsStore } from 'vaults-web-shared/tree-kept-here.js';
 import type { DirectoryBelieved, DirectoryHereDeps, RecordsHeldHere } from 'vaults-web-shared/vault-page-doors.js';
 
+import { enteringInto } from './records-entered.js';
+
 /** The account's own functions and signer tree, as a test's worker holds them. */
 const accountHere: Pick<GovernedCallDeps, 'accountPure' | 'accountTree'> = {
   accountPure: pureCircuits,
@@ -418,23 +420,21 @@ export const aCompanysRecords = (company: string, founded?: FoundedWith) => {
   const filed: FiledBy[] = [];
   const enteredBy = (signingSecret: Hex): RecordsEntered & { readonly filed: Filed[][] } => {
     const mine: Filed[][] = [];
-    return {
-      filed: mine,
-      enter: async (batch) => {
-        mine.push([...batch]);
-        for (const f of batch) {
-          const entry =
-            'run' in f
-              ? runEntry(
-                  company,
-                  f.run,
-                  filed.filter((x) => x.entry.store === 'run' && x.entry.id === f.run.id).length + 1
-                )
-              : f;
-          filed.push({ entry, signingSecret });
-        }
+    const enter = async (batch: readonly Filed[]): Promise<void> => {
+      mine.push([...batch]);
+      for (const f of batch) {
+        const entry =
+          'run' in f
+            ? runEntry(
+                company,
+                f.run,
+                filed.filter((x) => x.entry.store === 'run' && x.entry.id === f.run.id).length + 1
+              )
+            : f;
+        filed.push({ entry, signingSecret });
       }
     };
+    return { filed: mine, ...enteringInto(enter, { accountId: company, signingSecret }) };
   };
   const after = {
     batches: [] as AnchoredAfter['batches'][number][],
@@ -701,7 +701,9 @@ export const anchorSentInATest = async ({
   batch: string;
   held: Pick<BatchHolders, 'approvals' | 'signerRoot'>;
 }): Promise<{ tx: string }> => ({
-  tx: JSON.stringify({ previous, batch, held, tag: anchorTagIn(accountHere, account, material) })
+  tx: Buffer.from(
+    JSON.stringify({ circuit: 'anchor', previous, batch, held, tag: anchorTagIn(accountHere, account, material) })
+  ).toString('base64')
 });
 
 /** Company records filed by the seats whose signing secrets are `secrets`, each entered by its own filer; nothing anchored but what `founded` founded the company with. */

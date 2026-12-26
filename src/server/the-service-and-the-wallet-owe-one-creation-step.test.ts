@@ -17,7 +17,6 @@ const { owedStepIn } = creationChecks({
     stateOf: notAsked("the deploy's state"),
     firstKeys: notAsked("the first step's keys"),
     allKeys: async () => KEYS,
-    foundingSealed: notAsked('the founding seal'),
     insertDataToSign: notAsked("a step's signed bytes"),
     verifier: notAsked('a signature check')
   }

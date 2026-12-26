@@ -6,7 +6,7 @@ import type { ContractAuthority } from 'midnight-identity/profile/contract-autho
 import { whyNotInstallable } from 'midnight-identity/profile/request';
 import { HEX64 } from 'vaults-core/core/crypto.js';
 import type { DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
-import { sameCommittee } from 'vaults-core/midnight/vault-committee.js';
+import { sameCommittee, sameCommitteeKey } from 'vaults-core/midnight/vault-committee.js';
 
 import type { CommitteeReads } from './committee-reads.js';
 
@@ -136,11 +136,6 @@ export interface SuperAdminShown {
   readonly mine: boolean;
 }
 
-const sameKey = (
-  a: { readonly tag: string; readonly value: string },
-  b: { readonly tag: string; readonly value: string }
-): boolean => a.tag === b.tag && a.value.toLowerCase() === b.value.toLowerCase();
-
 /** Each committee key in the chain's order, beside the seat whose opening proves it where one does (for display only), and
  * whether this device is a super admin: exactly when its own wallet key is on the committee. */
 export function superAdminsShown(
@@ -149,11 +144,11 @@ export function superAdminsShown(
   ownWalletKey: { readonly tag: string; readonly value: string } | null
 ): { readonly shown: readonly SuperAdminShown[]; readonly iAmOne: boolean } {
   const shown = superAdmins.committee.map((key) => {
-    const proved = seats.find((x) => x.committeeKey !== undefined && sameKey(x.committeeKey, key));
+    const proved = seats.find((x) => x.committeeKey !== undefined && sameCommitteeKey(x.committeeKey, key));
     return {
       key: { tag: key.tag, value: key.value },
       seat: proved === undefined ? null : { seat: proved.seat, person: proved.person },
-      mine: ownWalletKey !== null && sameKey(ownWalletKey, key)
+      mine: ownWalletKey !== null && sameCommitteeKey(ownWalletKey, key)
     };
   });
   return { shown, iAmOne: shown.some((x) => x.mine) };

@@ -32,7 +32,7 @@ import type { EventOnTheWire, NoteOnTheWire, PaymentConfirmation, TransactionRea
 import type { StepOnTheWire, VaultRebuildAsked, VaultRebuilt } from './vault-rebuild-wire.js';
 import type { RetireAsk } from './vault-retire-built.js';
 import type { SecretRunOnTheWire } from './vault-secret-built.js';
-import { askOver, type ProofInProgress, type Reached, reachOver, type VaultWorkerLike } from './vault-worker-ask.js';
+import { askOver, type Reached, reachOver, type VaultWorkerLike } from './vault-worker-ask.js';
 import type { StartStandingOnTheWire } from './vault-worker-start.js';
 
 export type * from './vault-worker-wire.js';
@@ -48,7 +48,6 @@ import type {
   PayoutChainOnTheWire,
   SealToSeatOnTheWire,
   SeatOpeningsAnswer,
-  SigningKeyOnTheWire,
   SpendingPolicyKeysAsked,
   SpendingPolicyKeysMade,
   VaultAsk,
@@ -59,27 +58,23 @@ export { VaultAskFailed };
 /** What the page needs from wherever vault transactions are built. */
 export interface VaultBuilderClient {
   /** The proofs the worker is working out now, each with how long it has run, read off the worker's own word. */
-  readonly proofsInProgress: () => readonly ProofInProgress[];
-  deploy(account: string): Promise<{ vault: string; temporaryKey: SigningKeyOnTheWire; tx: string }>;
-  /** A vault deployed held by the company's committee at its threshold from its first transaction, proved. */
-  bornHeldVault?(input: { account: string; holders: Committee }): Promise<{ vault: string; tx: string }>;
+  /** A vault deployed held by the company's committee at its threshold from its first transaction, proved, and until
+   * when it can land, epoch ms. */
+  bornHeldVault?(input: {
+    account: string;
+    holders: Committee;
+  }): Promise<{ vault: string; tx: string; landsBy: number }>;
   /**
-   * The vault as its deploy made it, read in the worker at the wallet's indexer: null when born held by `holders`, pinned to
-   * `account`, with this build's circuits; else why not. With `again`, read off its state today.
+   * Null when the vault's deploy made it held by `holders`, pinned to `account`, with this build's circuits; else why not.
+   * `again` reads its state today; `at-its-deploy` holds it to the super admins of its own time and any published circuits.
    */
   vaultAsDeployed?(input: {
     vault: string;
     account: string;
-    holders: Committee;
+    holders: Committee | 'at-its-deploy';
     again?: boolean;
     indexer: { indexerUri: string; indexerWsUri: string };
   }): Promise<{ refusal: string | null }>;
-  handover(input: {
-    vault: string;
-    counter: bigint;
-    temporaryKey: SigningKeyOnTheWire;
-    to: Committee;
-  }): Promise<{ tx: string }>;
   /** A new deposit's coin made against the vault's deposit key at the block `chain` was read at, with its sender scalar. */
   depositCoin(input: {
     vault: string;
@@ -114,10 +109,11 @@ export interface VaultBuilderClient {
    * journal; with `copyFor`, this signer's sealed copy of the vault's secret read off `state`.
    */
   vaultRebuilt?(input: VaultRebuildAsked): Promise<VaultRebuilt>;
-  /** The vault as the chain holds it, read in this worker at the wallet's indexer only; with `account`, whether its circuits are this app's. */
+  /** The vault as the chain holds it, read in this worker at the wallet's indexer only; with `account`, whether its circuits are this app's; with `atABlock`, as the newest block holds it, and that block's time. */
   vaultOnChain(input: {
     vault: string;
     account?: string;
+    atABlock?: true;
     indexer: { indexerUri: string; indexerWsUri: string };
   }): Promise<VaultOnChainOnTheWire>;
   /**
@@ -159,8 +155,8 @@ export interface VaultBuilderClient {
     transaction: string;
     indexer: { indexerUri: string; indexerWsUri: string };
   }): Promise<VaultCallOnChain>;
-  /** What a transaction (base64, finished or not yet bound) says of itself: its identifiers, its earliest time to live, its calls, the private coins it creates for contracts and the public tokens its calls take in (`readTransaction`). Null for bytes that are no transaction. */
-  readTransaction?(input: { transaction: string }): Promise<TransactionRead | null>;
+  /** What a transaction (base64, finished or not yet bound) says of itself: its identifiers, its earliest time to live, its calls, the private coins it creates for contracts and the public tokens its calls take in (`readTransaction`); with `finish`, also its finished bytes. Null for bytes that are no transaction. */
+  readTransaction?(input: { transaction: string; finish?: true }): Promise<TransactionRead | null>;
   /**
    * **A CHANGE OF THE SUPER ADMINS' READS AND LEDGER**, each asked of this worker: who holds each contract and which
    * vaults the account lists, at the indexer the wallet names, and an update's bytes and each signature's check.
@@ -400,7 +396,7 @@ export interface VaultBuilderClient {
   sealToSeat(input: SealToSeatOnTheWire): Promise<string>;
   /**
    * One batch folded into the head this device read, built and proved with this signer's own material, naming who held
-   * the account as the batch was judged; the account refuses it unless they still do.
+   * the account as the batch was judged; the account refuses it unless they still do. `placement` is where the call lands.
    */
   anchor(input: {
     account: string;
@@ -409,7 +405,7 @@ export interface VaultBuilderClient {
     previous: string;
     batch: string;
     held: Pick<BatchHolders, 'approvals' | 'signerRoot'>;
-  }): Promise<{ tx: string }>;
+  }): Promise<{ tx: string; placement?: AnchorPlacement }>;
   /**
    * A recovery of the record anchor built and proved here, resuming from the head its quorum approved; refused unless that
    * proposal is approved and the holders named still hold the account. `placement` is where the call lands.
@@ -474,8 +470,6 @@ export interface VaultBuilderClient {
   }): Promise<{ tx: string }>;
   /** The vault retired under the proposal its signers approved and that proposal's salt, built against one block's view of both contracts. */
   retire?(input: Omit<RetireAsk, 'id' | 'network' | 'ask'>): Promise<{ tx: string }>;
-  /** Fetches and checks the public parameters every circuit this app proves needs, ahead of any proof. */
-  provingWarmed?(): Promise<void>;
 }
 
 interface WorkerLike {
@@ -510,7 +504,7 @@ export function vaultBuilderOver(
       /* a worker this client did not start is not its to stop */
     }
   };
-  const { ask, proofsInProgress } = askOver(
+  const { ask } = askOver(
     async (hear) => {
       hearNow = hear;
       return reached;
@@ -518,7 +512,7 @@ export function vaultBuilderOver(
     network,
     now
   );
-  return clientFrom(ask, proofsInProgress);
+  return clientFrom(ask);
 }
 
 /** A client that starts its own workers with `start`, and starts a new one after a worker fails. */
@@ -527,8 +521,8 @@ export function vaultBuilderOnWorkers(
   network: string,
   now: () => number = Date.now
 ): VaultBuilderClient {
-  const { ask, proofsInProgress } = askOver(reachOver(start), network, now);
-  return clientFrom(ask, proofsInProgress);
+  const { ask } = askOver(reachOver(start), network, now);
+  return clientFrom(ask);
 }
 
 /** The name the wallet gives its own vault builder's worker, in which the page's builder does not start itself. */
@@ -538,8 +532,8 @@ export const WALLET_VAULT_BUILDER = 'wallet-vault-builder';
 export function startVaultBuilder(network: string): Promise<VaultBuilderClient> {
   const start = () =>
     new Worker(new URL('./vault-worker-entry.js', import.meta.url), { type: 'module', name: 'vault-builder' });
-  const { ask, proofsInProgress, opened } = askOver(reachOver(start), network, Date.now);
-  return opened().then(() => clientFrom(ask, proofsInProgress));
+  const { ask, opened } = askOver(reachOver(start), network, Date.now);
+  return opened().then(() => clientFrom(ask));
 }
 
 type Ask = ReturnType<typeof askOver>['ask'];
@@ -557,29 +551,13 @@ const keysEachOf = (
 };
 
 /** Every ask of the client, each through the one `ask`. */
-function clientFrom(ask: Ask, proofsInProgress: () => readonly ProofInProgress[]): VaultBuilderClient {
+function clientFrom(ask: Ask): VaultBuilderClient {
   return {
-    proofsInProgress,
-    deploy: async (account) => {
-      const a = await ask({ ask: 'deploy', account });
-      return { vault: a.vault, temporaryKey: a.temporaryKey, tx: a.tx };
-    },
     bornHeldVault: async (input) => {
       const a = await ask({ ask: 'born-held-vault', ...input });
-      return { vault: a.vault, tx: a.tx };
+      return { vault: a.vault, tx: a.tx, landsBy: a.landsBy };
     },
     vaultAsDeployed: async (input) => ({ refusal: (await ask({ ask: 'vault-as-deployed', ...input })).refusal }),
-    handover: async (input) => ({
-      tx: (
-        await ask({
-          ask: 'handover',
-          vault: input.vault,
-          counter: input.counter.toString(),
-          temporaryKey: input.temporaryKey,
-          to: input.to
-        })
-      ).tx
-    }),
     depositCoin: async (input) => {
       const a = await ask({ ask: 'deposit-coin', ...input });
       return { coin: a.coin, sender: a.sender, secretMadeAt: a.secretMadeAt, removals: a.removals };
@@ -654,7 +632,10 @@ function clientFrom(ask: Ask, proofsInProgress: () => readonly ProofInProgress[]
     invitedSeats: async (input) => (await ask({ ask: 'invited-seats', ...input })).seats,
     seatInvited: async (input) => (await ask({ ask: 'seat-invited', ...input })).tx,
     sealToSeat: async (input) => (await ask({ ask: 'seal-to-seat', ...input })).tx,
-    anchor: async (input) => ({ tx: (await ask({ ask: 'anchor', ...input })).tx }),
+    anchor: async (input) => {
+      const a = await ask({ ask: 'anchor', ...input });
+      return { tx: a.tx, placement: a.placement };
+    },
     recoverAnchor: async (input) => {
       const a = await ask({ ask: 'recover-anchor', ...input });
       return { tx: a.tx, placement: a.placement };
@@ -690,9 +671,6 @@ function clientFrom(ask: Ask, proofsInProgress: () => readonly ProofInProgress[]
     },
     setNonceSecret: async (input) => ({ tx: (await ask({ ask: 'set-nonce-secret', ...input })).tx }),
     writeSecretCopy: async (input) => ({ tx: (await ask({ ask: 'write-secret-copy', ...input })).tx }),
-    retire: async (input) => ({ tx: (await ask({ ask: 'retire', ...input })).tx }),
-    provingWarmed: async () => {
-      await ask({ ask: 'warm-proving' });
-    }
+    retire: async (input) => ({ tx: (await ask({ ask: 'retire', ...input })).tx })
   };
 }

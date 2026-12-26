@@ -5,13 +5,13 @@ import type { ReaderRefusalCode } from 'vaults-core/midnight/secret-readers.js';
 export class VaultNotTheCompanys extends Error {
   readonly nothingWasSent = true as const;
   /**
-   * `'not-adopted'`: the wallet read the account and the vault is not among the vaults it adopted. `'wallet-silent'`: the
-   * wallet could not say who holds the company, so nothing is known. `'other'`: a vault that was not set up as the company's.
+   * `'not-adopted'`: not among the vaults the wallet read the account as adopting; `'retired'`: that, and the vault says it
+   * was retired. `'wallet-silent'`: nobody said who holds the company. `'other'`: not set up as the company's.
    */
   constructor(
     readonly vault: Hex,
     why: string,
-    readonly kind: 'not-adopted' | 'wallet-silent' | 'other' = 'other'
+    readonly kind: 'not-adopted' | 'retired' | 'wallet-silent' | 'other' = 'other'
   ) {
     super(`${why} Nothing was sent.`);
     this.name = 'VaultNotTheCompanys';
@@ -37,10 +37,6 @@ export interface CircuitNotThisBuilds {
   readonly circuit: string | null;
   readonly why: string;
 }
-
-/** Whether a stop says outright that nothing was sent. */
-export const sentNothing = (e: unknown): boolean =>
-  typeof e === 'object' && e !== null && 'nothingWasSent' in e && e.nothingWasSent === true;
 
 /** Where the press ended: the vault started, or a round of its start waiting for other signers' approvals. */
 export type VaultCreated = (
@@ -68,7 +64,9 @@ export type VaultCreated = (
 export const SAID = {
   proposalNotWrittenDown: 'proposal-not-written-down',
   nameNotFiled: 'vault-name-not-filed',
-  nameGivenBefore: 'vault-name-given-before'
+  nameGivenBefore: 'vault-name-given-before',
+  notListed: 'vault-not-listed',
+  carriedOn: 'earlier-vault-carried-on'
 } as const;
 export type SaidCode = (typeof SAID)[keyof typeof SAID];
 
@@ -79,9 +77,23 @@ export const NOT_BUILT = {
   seatMayNotRaise: 'seat-may-not-raise',
   committeeUnread: 'committee-unread',
   committeeNotInstallable: 'committee-not-installable',
-  pageOutOfDate: 'page-out-of-date'
+  pageOutOfDate: 'page-out-of-date',
+  notKeptHere: 'not-kept-here',
+  madeElsewhere: 'made-elsewhere',
+  neverLanded: 'never-landed'
 } as const;
 export type NotBuiltCode = (typeof NOT_BUILT)[keyof typeof NOT_BUILT];
+
+/** No vault was built and nothing was sent, for a press refused before building: its `code` is the kind of refusal. */
+export class VaultNotBuilt extends Error {
+  constructor(
+    readonly code: NotBuiltCode,
+    why: string
+  ) {
+    super(why);
+    this.name = 'VaultNotBuilt';
+  }
+}
 
 /**
  * **THE KINDS OF STOP A START CAN MAKE BESIDE THE CHECK OF WHO ITS SECRET IS SEALED TO.**
@@ -93,7 +105,9 @@ export const START_STOP = {
   anotherSecret: 'another-secret',
   readersCannotOpen: 'readers-cannot-open',
   readBackOnly: 'read-back-only',
-  walletNotAnswered: 'wallet-not-answered'
+  walletNotAnswered: 'wallet-not-answered',
+  leftUnfinished: 'left-unfinished',
+  othersNotRead: 'others-not-read'
 } as const;
 export type StartStopCode = ReaderRefusalCode | (typeof START_STOP)[keyof typeof START_STOP];
 
@@ -101,6 +115,55 @@ export type StartStopCode = ReaderRefusalCode | (typeof START_STOP)[keyof typeof
  * can clear either; the stop names the read, never what was read. */
 export const START_READ_STOP = { chainUnread: 'chain-unread', standingUnread: 'standing-unread' } as const;
 export type StartReadStopCode = (typeof START_READ_STOP)[keyof typeof START_READ_STOP];
+
+/** A vault of the company is not finished and another was asked for: nothing is made until the person says which. */
+export class VaultLeftUnfinished extends Error {
+  readonly nothingWasSent = true as const;
+  readonly stoppedAt = START_STOP.leftUnfinished;
+  /** Those with a name, as a person tells one from another. */
+  readonly names: readonly string[];
+  constructor(
+    readonly vault: Hex,
+    /** The name it was given, or null. */
+    readonly called: string | null,
+    /** Every other vault of the company not finished, by its name, or null for one with none. */
+    readonly also: readonly (string | null)[] = [],
+    alsoAt: readonly Hex[] = []
+  ) {
+    const all = [{ at: vault, name: called }, ...also.map((name, i) => ({ at: alsoAt[i], name }))];
+    /* Two of one name are told apart by how their addresses end, which is all that differs to a person. */
+    const names = all.flatMap(({ at, name }) => {
+      if (name === null) return [];
+      const alone = at === undefined || all.filter((v) => v.name === name).length === 1;
+      return [alone ? `"${name}"` : `"${name}" (its address ends in ${at.slice(-6)})`];
+    });
+    const unnamed = Array.from({ length: all.length - names.length }, () => 'one without a name');
+    const named = [...names, ...unnamed].join(', ');
+    super(
+      `Your company has ${also.length === 0 ? 'a vault' : 'vaults'} not finished: ${named}. ` +
+        'Finish setting it up, or make the new one as well. Nothing was sent.'
+    );
+    this.name = 'VaultLeftUnfinished';
+    this.names = names;
+  }
+}
+
+/** Whether another vault of the company waits could not be told: nothing is made until the person says to go on without it. */
+export class VaultsNotLookedAt extends Error {
+  readonly nothingWasSent = true as const;
+  readonly stoppedAt = START_STOP.othersNotRead;
+  constructor(
+    /** The company's account: what the person names to go on without the look. */
+    readonly account: Hex,
+    readonly why: string
+  ) {
+    super(
+      `this wallet could not tell whether your company has a vault that is not finished (${why.replace(/\.$/u, '')}). ` +
+        'If it has one, a new vault is made beside it, and that one stays unused until somebody finishes it. Nothing was sent.'
+    );
+    this.name = 'VaultsNotLookedAt';
+  }
+}
 
 /** Said once the adoption a removal outran has been closed on the chain: the vault's setter raises it again. */
 export const ADOPTION_CLOSED =

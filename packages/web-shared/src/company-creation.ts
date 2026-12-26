@@ -4,8 +4,13 @@ import type { StepAt } from 'midnight-identity/profile/channel';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { readAccountAddress } from 'midnight-identity/profile/company-label';
 import type { KeysRead, SealedKeyring } from 'midnight-identity/profile/unlock';
-import { COMPANY_CREATION_STATES, type CompanyCreationState } from 'vaults-core/core/company-founding.js';
+import {
+  COMPANY_CREATION_STATES,
+  type CompanyCreationState,
+  DEPLOY_LANDED
+} from 'vaults-core/core/company-founding.js';
 import type { SignerRole } from 'vaults-core/core/types.js';
+import { canNoLongerLand, mayLandUntil } from 'vaults-core/midnight/intent-lifetime.js';
 import { z } from 'zod';
 
 import { creationOnPage, walletCallsOnPage } from './asks-on-page.js';
@@ -18,7 +23,9 @@ import {
   firstKeysMaySaveFromHere,
   keepWhatTheWalletSealed,
   keptKeyring,
+  keptKeyringVersion,
   openKeysOnceOpen,
+  openKeysWithWallet,
   savedKeysForTheWallet,
   schnorrKeyOf,
   servedForTheAction,
@@ -26,7 +33,7 @@ import {
   takeWhatTheActionLeft,
   tidyOwed
 } from './keyring.js';
-import { type SavedCreation } from './keyring-blob.js';
+import { accountOfCreation, type SavedCreation } from './keyring-blob.js';
 import { NotOnTheService, sessionIsLive } from './service-transport.js';
 import type { AccountPresenceOnTheWire } from './vault-worker-client.js';
 import { actInTheWallet, type ActOutcome } from './wallet-act.js';
@@ -81,7 +88,7 @@ interface Founded {
 const finishedHere = new Set<string>();
 /** Creations set aside whose deploy this tab saw land: offered to finish again here; the wallet takes them up. */
 const takenUpHere = new Set<string>();
-/** Creations this tab sent to the service, so a later relay does not send them again. */
+/** Creations this tab sent to the service, so a later press does not send them again. */
 const sentHere = new Set<string>();
 
 /** This person's creation of the company as the wallet last read it, less what this tab asked to drop or saw finished;
@@ -200,27 +207,25 @@ function refuseWhenNotTheStarter(c: SavedCreation): void {
   if (c.person !== undefined && !signedInAs(c.person)) throw new CompanyStartedBySomebodyElse(STARTED_BY_SOMEBODY_ELSE);
 }
 
-/**
- * Drops what was kept of a creation: one finished is no longer offered here (the wallet drops it from the saved keys
- * when it finishes it); one whose deploy was never built is asked of the wallet in this tab's next ask (`tidyOwed`).
- */
-async function forgetCreation(accountId: string): Promise<void> {
-  const kept = keptKeyring().creations?.[accountId];
-  if (kept !== undefined) refuseWhenNotTheStarter(kept);
-  if (kept?.setAside === true) return;
-  if (kept !== undefined && kept.signed === null && !kept.recorded) tidyOwed.set(accountId, 'forget');
-  else finishedHere.add(accountId);
-}
-
-/**
- * Sets one creation aside: asked of the wallet in this tab's next ask (`tidyOwed`), which keeps all of it under its own
- * company id, marked `setAside`, so it is not lost and no other creation is touched. This tab reads it as set aside at once.
- */
-async function setCreationAside(accountId: string): Promise<void> {
-  const kept = theCreation(accountId);
-  if (kept === undefined) return;
-  refuseWhenNotTheStarter(kept);
-  tidyOwed.set(accountId, 'aside');
+/** Has the wallet write one change to a creation into the saved keys, over version `version` of them and no other; false
+ * when it is not written there, and then the creation is offered here as it was. */
+async function writtenByTheWallet(
+  accountId: string,
+  what: 'aside' | 'forget',
+  version: number,
+  at: { readonly walletOrigin: string; readonly view: Openable | undefined; readonly atOrigin: string | undefined }
+): Promise<boolean> {
+  tidyOwed.set(accountId, { what, version });
+  try {
+    await openKeysWithWallet(at.walletOrigin, at.view, at.atOrigin);
+    const now = keptKeyring().creations?.[accountId];
+    if (!tidyOwed.has(accountId) && (what === 'aside' ? now?.setAside === true : now === undefined)) return true;
+  } catch {
+    /* A wallet closed, or a service that did not answer, wrote nothing this page knows of: it is said as unsure. */
+  }
+  tidyOwed.delete(accountId);
+  takenUpHere.add(accountId);
+  return false;
 }
 
 /** Takes up a creation set aside because its account turned up on the chain: offered here to finish again, the wallet
@@ -228,12 +233,6 @@ async function setCreationAside(accountId: string): Promise<void> {
 export async function takeUpACreationSetAside(accountId: string): Promise<boolean> {
   const aside = keptKeyring().creations?.[accountId];
   if (aside === undefined) return false;
-  if (tidyOwed.get(accountId) === 'aside') {
-    /* Set aside here and not yet in the saved keys: the change is no longer asked of the wallet. */
-    refuseWhenNotTheStarter(aside);
-    tidyOwed.delete(accountId);
-    return true;
-  }
   if (aside.setAside !== true || takenUpHere.has(accountId)) return false;
   refuseWhenNotTheStarter(aside);
   takenUpHere.add(accountId);
@@ -280,7 +279,7 @@ export const companyAwaitingItsSecondPress = (
   accountId: string
 ): { accountId: string; account: AccountAddress | null } | null => {
   const saved = theCreation(accountId) ?? null;
-  return saved !== null ? { accountId: saved.accountId, account: saved.deploy?.account ?? null } : null;
+  return saved !== null ? { accountId: saved.accountId, account: accountOfCreation(saved) } : null;
 };
 
 /** Every company this person is creating on a chain, each kept on its own, in the order they were started. A creation set aside is not among them. */
@@ -318,19 +317,6 @@ export async function startCompanyHeldFromTheStart(
   return { accountId: founded.accountId, label: founded.label };
 }
 
-/** Drops a kept creation from which nothing reached the chain; refuses when none is kept or anything was signed or
- * sent, which carries on. The company's keys stay kept, since the service may already list it. */
-export async function forgetAnUnsentCreation(accountId: string): Promise<void> {
-  const saved = theCreation(accountId);
-  if (saved === undefined) throw new Error('this browser keeps no creation for this company.');
-  if (saved.signed !== null || saved.recorded) {
-    throw new Error(
-      "this company's later steps were signed or sent, so it is carried on, not started again. Nothing was dropped."
-    );
-  }
-  await forgetCreation(accountId);
-}
-
 /** What starting a kept creation again came to. */
 export type StartedAgain =
   /** What was kept of it is dropped; the first press can make a company again. */
@@ -342,10 +328,7 @@ export type StartedAgain =
   /** The chain could not be read well enough to say nothing landed. */
   | { readonly of: 'not-confirmed' };
 
-/** The service's own margin past a transaction's time to live before it counts it as run out. */
-const THE_SERVICES_MARGIN_MS = 5 * 60_000;
-
-/** Every copy of a creation this tab handed on for the wallet, by company, which may be newer than the kept one: a
+/** Every copy of a creation the wallet handed this tab to record, by company, which may be newer than the kept one: a
  * creation is never set aside while any can still land. Kept for the life of the tab and sent nowhere. */
 const CREATIONS_HANDED_ON = new Map<string, string[]>();
 
@@ -356,35 +339,36 @@ const DEPLOY_NOT_LANDED: ReadonlySet<CompanyCreationState> = new Set<CompanyCrea
   'deploy-expired'
 ]);
 
-/** The service's creation standings in which the account's deploy has landed. */
-const DEPLOY_LANDED: ReadonlySet<CompanyCreationState> = new Set<CompanyCreationState>([
-  'finish-owed',
-  'finish-expired',
-  'finish-sent',
-  'pay-key-owed',
-  'finished'
-]);
-
-/** Starts a kept creation again for its starter: one never signed is dropped; one signed or sent is set aside only when
- * the chain, read at the wallet's indexer, shows no account and nothing sent can still land; anything unsure keeps it. */
-export async function startAnUnfinishedCreationAgain(
+/** This person's creation of the company as the newest saved keys hold it, and their version: the copy another tab or
+ * browser had built since is in them alone. Null when they could not be read, or no longer hold it to be finished. */
+async function newestKeptCreation(
   accountId: string,
   walletOrigin: string,
-  builder: AccountCreationBuilder | null,
-  view?: Openable,
-  atOrigin?: string
-): Promise<StartedAgain> {
-  const saved = theCreation(accountId);
-  if (saved === undefined) throw new NoCreationKeptHere('this browser keeps no creation for this company.');
-  refuseWhenNotTheStarter(saved);
-  if (saved.signed === null && !saved.recorded) {
-    await forgetAnUnsentCreation(accountId);
-    return { of: 'dropped' };
+  view: Openable | undefined,
+  atOrigin: string | undefined
+): Promise<{ readonly saved: SavedCreation; readonly version: number } | null> {
+  try {
+    if ((await savedKeysForTheWallet()).version !== keptKeyringVersion())
+      await openKeysWithWallet(walletOrigin, view, atOrigin);
+  } catch {
+    /* Keys not read again may hold a newer copy, so nothing is judged by the ones held here. */
+    return null;
   }
-  const standing = (await companyCreationStanding(accountId)).state;
-  if (DEPLOY_LANDED.has(standing)) return { of: 'on-the-chain' };
-  if (!DEPLOY_NOT_LANDED.has(standing) || saved.deploy === null) return { of: 'not-confirmed' };
-  const account = saved.deploy.account;
+  const version = keptKeyringVersion();
+  const saved = theCreation(accountId);
+  return version === null || saved === undefined ? null : { saved, version };
+}
+
+/** What the chain, read at the indexer the wallet names, shows of every copy of a signed creation this device knows:
+ * `past` only when no account is there and a block is past the end of the newest copy. */
+async function creationOnTheChain(
+  saved: SavedCreation,
+  account: AccountAddress,
+  walletOrigin: string,
+  builder: AccountCreationBuilder | null,
+  view: Openable | undefined,
+  atOrigin: string | undefined
+): Promise<Exclude<StartedAgain, { readonly of: 'dropped' }> | { readonly of: 'past' }> {
   try {
     await accountReadByTheWallet(walletOrigin, { company: saved.label, account }, view, atOrigin);
     return { of: 'on-the-chain' };
@@ -392,7 +376,7 @@ export async function startAnUnfinishedCreationAgain(
     if (!(e instanceof WalletClosed && e.refusal.of === 'unreadable')) return { of: 'not-confirmed' };
   }
   const indexer = walletsIndexerNamed();
-  if (indexer === null || builder === null || builder.accountPresence === undefined) return { of: 'not-confirmed' };
+  if (indexer === null || builder?.accountPresence === undefined) return { of: 'not-confirmed' };
   let seen: AccountPresenceOnTheWire;
   try {
     seen = await builder.accountPresence({
@@ -400,30 +384,60 @@ export async function startAnUnfinishedCreationAgain(
       indexer,
       transactions: [
         ...new Set([
-          saved.deploy.tx,
+          ...(saved.deploy === null ? [] : [saved.deploy.tx]),
           ...(saved.signed ?? []).map((one) => one.tx),
-          ...(CREATIONS_HANDED_ON.get(accountId) ?? [])
+          ...(CREATIONS_HANDED_ON.get(saved.accountId) ?? [])
         ])
       ]
     });
   } catch {
+    /* An indexer that did not answer says nothing of the account. */
     return { of: 'not-confirmed' };
   }
   if (seen.held) return { of: 'on-the-chain' };
+  /* One set aside before was past its end then, and nothing was built for it since. */
+  if (saved.deploy === null && !CREATIONS_HANDED_ON.has(saved.accountId)) return { of: 'past' };
   if (seen.ttl === null || !Number.isFinite(seen.ttl) || !Number.isFinite(seen.blockTime))
     return { of: 'not-confirmed' };
-  const endsAt = seen.ttl + THE_SERVICES_MARGIN_MS;
-  if (seen.blockTime < endsAt)
-    return { of: 'may-still-land', minutes: Math.max(1, Math.ceil((endsAt - seen.blockTime) / 60_000)) };
-  /* A copy the wallet built again in another tab is not read here; the service holds it, and says whether it can still be sent. */
-  if (standing === 'deploy-sent') return { of: 'not-confirmed' };
-  const now = theCreation(accountId);
-  if (now === undefined) return { of: 'dropped' };
-  /* Carried again while the chain was read: what was read is not what is kept now. */
-  const signedTxs = (c: SavedCreation): string => (c.signed ?? []).map((one) => one.tx).join(' ');
-  if (now.deploy?.tx !== saved.deploy.tx || signedTxs(now) !== signedTxs(saved)) return { of: 'not-confirmed' };
-  await setCreationAside(accountId);
-  return { of: 'dropped' };
+  if (canNoLongerLand(seen.ttl, seen.blockTime)) return { of: 'past' };
+  const left = mayLandUntil(seen.ttl) - seen.blockTime;
+  return { of: 'may-still-land', minutes: Math.max(1, Math.ceil(left / 60_000)) };
+}
+
+/** Starts a kept creation again for its starter, judged by the newest saved keys and written over them before it is said:
+ * one never signed is dropped, one sent is set aside once the chain shows it never can land, and anything unsure is kept. */
+export async function startAnUnfinishedCreationAgain(
+  accountId: string,
+  walletOrigin: string,
+  builder: AccountCreationBuilder | null,
+  view?: Openable,
+  atOrigin?: string
+): Promise<StartedAgain> {
+  const held = theCreation(accountId);
+  if (held === undefined) throw new NoCreationKeptHere('this browser keeps no creation for this company.');
+  refuseWhenNotTheStarter(held);
+  const newest = await newestKeptCreation(accountId, walletOrigin, view, atOrigin);
+  if (newest === null) return { of: 'not-confirmed' };
+  const { saved, version } = newest;
+  refuseWhenNotTheStarter(saved);
+  const written = async (what: 'aside' | 'forget'): Promise<StartedAgain> => {
+    if (what === 'aside' && keptKeyring().creations?.[accountId]?.setAside === true) {
+      takenUpHere.delete(accountId);
+      return { of: 'dropped' };
+    }
+    return (await writtenByTheWallet(accountId, what, version, { walletOrigin, view, atOrigin }))
+      ? { of: 'dropped' }
+      : { of: 'not-confirmed' };
+  };
+  const account = accountOfCreation(saved);
+  if (saved.signed === null && !saved.recorded && account === null) return written('forget');
+  const standing = (await companyCreationStanding(accountId)).state;
+  if (DEPLOY_LANDED.has(standing)) return { of: 'on-the-chain' };
+  if (!DEPLOY_NOT_LANDED.has(standing) || account === null) return { of: 'not-confirmed' };
+  const seen = await creationOnTheChain(saved, account, walletOrigin, builder, view, atOrigin);
+  if (seen.of !== 'past') return seen;
+  /* The service holds a copy it says can still be sent, which this device may never have seen. */
+  return standing === 'deploy-sent' ? { of: 'not-confirmed' } : written('aside');
 }
 
 export { walletShowsFoundingSealed };
@@ -438,8 +452,9 @@ export async function keptCreationShowsItsFoundingSealed(
 ): Promise<boolean | null> {
   const saved = theCreation(accountId);
   if (saved === undefined) return null;
-  if (saved.deploy === null) return false;
-  return await walletShowsFoundingSealed(walletOrigin, saved.label, saved.deploy.account, view, atOrigin);
+  const account = accountOfCreation(saved);
+  if (account === null) return false;
+  return await walletShowsFoundingSealed(walletOrigin, saved.label, account, view, atOrigin);
 }
 
 /** Drops what was kept to carry a finished creation on, only once the wallet itself shows the founding seat sealed
@@ -457,18 +472,34 @@ export async function forgetAFinishedCreation(
     );
   }
   if (theCreation(accountId) === undefined) return false;
-  await forgetCreation(accountId);
+  finishedHere.add(accountId);
   return true;
 }
 
+const HANDED_TO_RECORD = z.object({ deploy: z.string(), inserts: z.array(z.string()) });
+
+/** Remembers every copy the wallet hands on to record, since it sends it next, and tells the service of the company first
+ * if it was not told. A service that fails is answered for by its own answer, never by a refusal, which stops the wallet. */
+async function beforeItIsRecorded(accountId: string, body: string | undefined): Promise<void> {
+  const handed = HANDED_TO_RECORD.safeParse(JSON.parse(body ?? 'null'));
+  if (handed.success) {
+    const { deploy, inserts } = handed.data;
+    CREATIONS_HANDED_ON.set(accountId, [...(CREATIONS_HANDED_ON.get(accountId) ?? []), deploy, ...inserts]);
+  }
+  const saved = theCreation(accountId);
+  if (saved === undefined) return;
+  await sendTheCompany(saved).catch(() => {
+    /* The service then refuses the record in its own words, which the wallet reads. */
+  });
+}
+
 /** The second press: the wallet builds, sends and finishes the account and seals its pay-record key as one action; this
- * page relays each transaction where the wallet says and makes only the calls it asks for this company. */
+ * page makes only the calls it asks for this company: its creation recorded, and each fee. */
 export async function finishCompanyInTheWallet(
   accountId: string,
   walletOrigin: string,
   opts: { readonly onStep?: (at: StepAt) => void } = {},
-  view: Openable = walletInThisPage(window),
-  _atOrigin: string = window.location.origin
+  view: Openable = walletInThisPage(window)
 ): Promise<ActOutcome> {
   const me = currentUser();
   if (!sessionIsLive() || me === null) throw new Error('not signed in');
@@ -488,13 +519,13 @@ export async function finishCompanyInTheWallet(
       walletOrigin,
       {
         intent: { name: 'finish-company', company: label },
-        relay: (transaction, at) => relayForTheCreation(accountId, transaction, at),
         call: async (request) => {
           if (!signedInAs(person))
             throw new Error('the person signed in changed, so nothing more is sent for this action.');
           /* Only for the company this press finishes: the wallet names the company by its label, this page by its record. */
-          if (!creationOnPage.isItsOwn(accountId, request.path))
-            throw new Error('finishing this company calls the service for this company alone.');
+          const asked = creationOnPage.itsOwn(accountId, request.path);
+          if (asked === null) throw new Error('finishing this company calls the service for this company alone.');
+          if (asked === 'record') await beforeItIsRecorded(accountId, request.body);
           return send(request);
         },
         savedKeys: {
@@ -525,58 +556,13 @@ export async function finishCompanyInTheWallet(
     readsAreStale({ company: accountId, why: STALE.actedInTheWallet, signedIn: true });
   }
 }
-/* The standings in which the service has already been handed every later step of the account, so none is owed again. */
-const LATER_STEPS_HANDED: ReadonlySet<CompanyCreationState> = new Set<CompanyCreationState>([
-  'finish-sent',
-  'pay-key-owed',
-  'finished'
-]);
-
-/** Hands each transaction of finishing a company to where the wallet says it goes; true once the service has taken it,
- * false for any step this page does not know, which stops the action there. */
-export async function relayForTheCreation(
-  accountId: string,
-  transaction: string,
-  at: { readonly what?: string; readonly also?: readonly string[] }
-): Promise<boolean> {
-  const handed = async (asked: Promise<unknown>): Promise<boolean> => {
-    await asked;
-    return true;
-  };
-  switch (at.what) {
-    case 'creation':
-    case 'creation-again': {
-      if (at.also === undefined) return false;
-      /* Kept before it is handed on: a copy the service may have sent can land whatever its answer was. */
-      CREATIONS_HANDED_ON.set(accountId, [...(CREATIONS_HANDED_ON.get(accountId) ?? []), transaction, ...at.also]);
-      /* The service records the account against the company it was told was founded; tell it first if it was not. */
-      const saved = theCreation(accountId);
-      if (saved !== undefined) await sendTheCompany(saved);
-      /* Where it goes is what the service holds, not what the wallet did: a replaceable deploy is replaced by the one
-       * carried again; anything else goes to the creation, which records a first deploy or sends the recorded one again. */
-      const held = await companyCreationStanding(accountId);
-      const replaces = held.state !== 'not-created' && held.replaceable === true;
-      return handed(creationOnPage.handedOn(accountId, { deploy: transaction, inserts: at.also }, replaces));
-    }
-    case 'creation-finish': {
-      /* Handed again after a stop: already with the service, so nothing more is sent and the wallet carries on. */
-      if (LATER_STEPS_HANDED.has((await companyCreationStanding(accountId)).state)) return true;
-      return handed(creationOnPage.finished(accountId, { insert: transaction }));
-    }
-    case 'pay-key-seal':
-      return handed(creationOnPage.payKey(accountId, { call: 'sealToSeat', tx: transaction }));
-    default:
-      return false;
-  }
-}
-
 /** A state the service named, or `unknown` for anything this page does not know. */
 const creationStateOf = (s: unknown): CompanyCreationState => COMPANY_CREATION_STATES.find((k) => k === s) ?? 'unknown';
 
 /** **WHETHER A COMPANY IS FINISHED**, as the service reads its record and the chain. */
 export async function companyCreationStanding(
   accountId: string
-): Promise<{ account: AccountAddress | null; state: CompanyCreationState; replaceable?: boolean }> {
+): Promise<{ account: AccountAddress | null; state: CompanyCreationState }> {
   let answer: unknown;
   try {
     answer = await creationOnPage.standing(accountId);
@@ -589,7 +575,5 @@ export async function companyCreationStanding(
   const fields = z.record(z.string(), z.unknown()).safeParse(answer);
   if (!fields.success) throw new Error("the service's answer on this company's creation is not one this page reads.");
   const state = creationStateOf(fields.data['state']);
-  const replaceable = fields.data['replaceable'];
-  const account = readAccountAddress(fields.data['account']);
-  return typeof replaceable === 'boolean' ? { account, state, replaceable } : { account, state };
+  return { account: readAccountAddress(fields.data['account']), state };
 }

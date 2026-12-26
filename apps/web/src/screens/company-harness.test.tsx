@@ -30,8 +30,8 @@ const TILE_READS = [
   'indexer vaultOnChain',
   'indexer vaultsOnChain'
 ];
-/* What the People screen reads, measured at three people, two vendors, two vaults and one proposal and at twice each: every
- * route once for the opening, the wallet asked once, and the builder asked nothing about seats or proposals. */
+/* What the People screen reads, at the first size and at twice it: every route once, the wallet once, and every vault in
+ * one ask for where it stands. */
 const PEOPLE = {
   routes: {
     [`GET ${R}`]: 1,
@@ -51,7 +51,8 @@ const PEOPLE = {
   asks: {
     'indexer invitedSeats': 1,
     'onChain anchorsOnChain': 1,
-    'indexer roundsOnChain': 1
+    'indexer roundsOnChain': 1,
+    'indexer vaultsOnChain': 1
   }
 };
 /* The Vaults screen and the home page counted, opened twice at each size: each draws a tile for every adopted vault with its money. */

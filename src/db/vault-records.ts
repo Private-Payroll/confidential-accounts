@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import postgres, { type Sql } from 'postgres';
 import { HEX64 } from 'vaults-core/core/crypto.js';
 import { ROSTER_ID } from 'vaults-core/core/roster-record.js';
-import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { messageOf, nameOf } from 'vaults-core/core/what-was-thrown.js';
+import type { ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
 import {
   type CompanyRecordAsked,
   type CompanyRecordKind,
@@ -29,6 +30,7 @@ import { namesRecordedFor, parseVaultRegistry } from 'vaults-core/midnight/vault
 
 import { CompanyNotKept, type CompanyScope, CompanyStore, type CompanyWrite } from './company-store.js';
 import { getAccount, partVersionsOf, profileOf, writePart } from './company-store/account-parts.js';
+import { enterWithItsFiling, NotEntered } from './company-store/manifest.js';
 import { type CompanyOps, opsIn } from './company-store/operations.js';
 import { RowTaken } from './company-store/row-taken.js';
 import {
@@ -141,6 +143,20 @@ export const refuseVaultsTheOperatorToolsKeep =
 const isASealedPool = (parsed: unknown, vault: string): parsed is SealedPool =>
   whyThisIsNotASealedPool(parsed, vault) === null;
 
+/** Files `body`, or finds the newest version filed already holding exactly it: the same filing sent again. */
+const filedOrThere = async (
+  body: string,
+  file: () => Promise<void>,
+  newest: () => Promise<FiledRow[]>
+): Promise<void> => {
+  try {
+    await file();
+  } catch (e) {
+    if (!(e instanceof OwnRefusal && nameOf(e.error) === 'VaultPoolVersionAlreadyFiled')) throw e;
+    if ((await newest())[0]?.body !== body) throw e;
+  }
+};
+
 /** One of a vault's three records, as a `SealedPoolStore`, kept under the company of `scope`. */
 class RecordInTheDatabase implements SealedPoolStore {
   constructor(
@@ -201,7 +217,23 @@ class RecordInTheDatabase implements SealedPoolStore {
     return rows.map((row) => ({ version: Number(row.version), sealed: this.validated(vault, row) }));
   }
 
-  async put(vault: string, rec: SealedPool): Promise<void> {
+  put(vault: string, rec: SealedPool): Promise<void> {
+    return this.filed(vault, rec, (_s, _key, _body, file) => file());
+  }
+
+  /** Files `rec` and enters `entries` in one write, or neither; the newest version sent again as it is stays one version. */
+  putEntered(vault: string, rec: SealedPool, entries: readonly ManifestEntry[]): Promise<void> {
+    return this.filed(vault, rec, async (s, key, body, file) => {
+      await filedOrThere(body, file, () => vaultRows(s, key, this.record, 'newest'));
+      await enterWithItsFiling(s, entries);
+    });
+  }
+
+  private async filed(
+    vault: string,
+    rec: SealedPool,
+    write: (s: CompanyWrite, key: Buffer, body: string, file: () => Promise<void>) => Promise<void>
+  ): Promise<void> {
     const unusable = whyThisIsNotASealedPool(rec, vault);
     if (unusable !== null) {
       throw new VaultRecordRefused(`this is not a sealed record for this vault (${unusable}), so nothing is filed.`);
@@ -222,10 +254,11 @@ class RecordInTheDatabase implements SealedPoolStore {
             )
           );
         }
-        await fileVaultRecord(s, vault, key, this.record, rec.version, body, digestOf(body));
+        await write(s, key, body, () => fileVaultRecord(s, vault, key, this.record, rec.version, body, digestOf(body)));
       });
     } catch (cause) {
       if (cause instanceof OwnRefusal) throw cause.error;
+      if (cause instanceof NotEntered) throw cause;
       if (cause instanceof CompanyNotKept) throw new VaultRecordRefused(cause.message);
       if (cause instanceof postgres.PostgresError && cause.code === '23514') {
         /* A check on the table refused the row, and will refuse it every time. */
@@ -267,6 +300,7 @@ export class PostgresVaultRecords {
     const of = (record: VaultRecord) => new RecordInTheDatabase(this.store, scope, record, this.refuseToCreate);
     return {
       of,
+      file: (record, vault, rec, entries) => of(record).putEntered(vault, rec, entries),
       readEach: async (asked) => {
         const keyed = asked.map((a) => ({ ...a, key: vaultKeyOf(theOneSpelling(a.vault)) }));
         const rows = await this.store.readIn(scope, (s) => vaultRowsAsked(s, keyed));
@@ -334,7 +368,7 @@ const dropTheAccountsRosterCopy = async (s: CompanyWrite): Promise<void> => {
   await writePart(s, 'profile', profileOf(rest), partVersionsOf(kept).profile);
 };
 
-const fileInScope = async (s: CompanyWrite, rec: SealedCompanyRecord): Promise<void> => {
+const fileInScope = async (s: CompanyWrite, rec: SealedCompanyRecord, sentAgain = false): Promise<void> => {
   const unusable = whyThisIsNotACompanyRecord(rec, rec);
   if (unusable !== null)
     throw new OwnRefusal(
@@ -345,7 +379,8 @@ const fileInScope = async (s: CompanyWrite, rec: SealedCompanyRecord): Promise<v
       new VaultRecordRefused(`this record is company ${rec.company}'s, not ${s.company}'s, so nothing is filed.`)
     );
   const body = JSON.stringify(rec);
-  await fileCompanyRecord(s, rec, body, digestOf(body));
+  const file = () => fileCompanyRecord(s, rec, body, digestOf(body));
+  await (sentAgain ? filedOrThere(body, file, () => companyRows(s, rec.kind, rec.id, 'newest')) : file());
   if (rec.kind === 'roster' && rec.id === ROSTER_ID) await dropTheAccountsRosterCopy(s);
 };
 
@@ -363,7 +398,7 @@ export const fileCompanyRecordIn = async (s: CompanyWrite, rec: SealedCompanyRec
 
 /** What a filing of a company record was refused by, named as the store names it; a write that may have happened says so. */
 const filingRefused = (rec: SealedCompanyRecord, cause: unknown): unknown => {
-  if (cause instanceof VersionMoved || cause instanceof RowTaken) return cause;
+  if (cause instanceof VersionMoved || cause instanceof RowTaken || cause instanceof NotEntered) return cause;
   if (cause instanceof OwnRefusal) return cause.error;
   if (cause instanceof CompanyNotKept) return new VaultRecordRefused(cause.message);
   return new Error(
@@ -374,17 +409,18 @@ const filingRefused = (rec: SealedCompanyRecord, cause: unknown): unknown => {
 };
 
 /**
- * Files the next version of a company's record and what `also` writes beside it, in the one write `inScope` opens.
- * @throws the record's refusals by name; a refusal `also` throws (VersionMoved, RowTaken) as it was thrown.
+ * Files the next version of a company's record with what `also` writes, in one write; with `sentAgain`, the newest version
+ * sent again as it is stays one version. @throws the record's refusals by name, and what `also` throws as it was thrown.
  */
 const fileCompanyRecordWith = async (
   rec: SealedCompanyRecord,
   also: (s: CompanyWrite) => Promise<void>,
-  inScope: (fn: (s: CompanyWrite) => Promise<void>) => Promise<void>
+  inScope: (fn: (s: CompanyWrite) => Promise<void>) => Promise<void>,
+  sentAgain = false
 ): Promise<void> => {
   try {
     await inScope(async (s) => {
-      await fileInScope(s, rec);
+      await fileInScope(s, rec, sentAgain);
       await also(s);
     });
   } catch (cause) {
@@ -414,7 +450,16 @@ export type CompanyRecordsRead = Pick<CompanyRecordsUnder, 'get' | 'versions' | 
 
 /** A company's records under a check's scope, each filing written with what `also` writes beside it, in one transaction. */
 export interface CompanyRecordsFiledUnder extends CompanyRecordsUnder {
-  put(rec: SealedCompanyRecord, also?: (ops: CompanyOps) => Promise<void>): Promise<void>;
+  put(rec: SealedCompanyRecord): Promise<void>;
+  /**
+   * Files the next version with its filer's `entries` and what `also` writes, all or none; the newest version sent
+   * again as it is answers as filed. @throws NotEntered when an entry is refused, and nothing is then kept.
+   */
+  file(
+    rec: SealedCompanyRecord,
+    entries: readonly ManifestEntry[],
+    also?: (ops: CompanyOps) => Promise<void>
+  ): Promise<void>;
 }
 
 /** A company's own sealed records, kept as a vault's are, over the pool's one company store. */
@@ -428,19 +473,23 @@ export class PostgresCompanyRecords {
   /** The records of the company a check made `scope` for, each read and filing one transaction in it. */
   under(scope: CompanyWriteScopeOf): CompanyRecordsFiledUnder {
     const read = <T>(fn: (s: CompanyScope) => Promise<T>): Promise<T> => this.store.readIn(scope, fn);
+    const write = (fn: (s: CompanyWrite) => Promise<void>): Promise<void> => this.store.writeIn(scope, fn);
     return {
       get: async (kind, id) => (await read((s) => companyRecordsIn(s, kind, id, 'newest')))[0] ?? null,
       at: async (kind, id, version) => (await read((s) => companyRecordsIn(s, kind, id, version)))[0] ?? null,
       versions: (kind, id) => read((s) => companyRecordsIn(s, kind, id, 'all')),
       readEach: (asked) => read((s) => eachAskedIn(s, asked)),
       peopleOf: () => read(peopleIn),
-      put: (rec, also) =>
+      put: (rec) => fileCompanyRecordWith(rec, async () => undefined, write),
+      file: (rec, entries, also) =>
         fileCompanyRecordWith(
           rec,
           async (s) => {
+            await enterWithItsFiling(s, entries);
             if (also !== undefined) await also(opsIn(s));
           },
-          (fn) => this.store.writeIn(scope, fn)
+          write,
+          true
         )
     };
   }

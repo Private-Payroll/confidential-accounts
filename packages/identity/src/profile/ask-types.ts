@@ -19,7 +19,6 @@ export const ASK_KINDS = [
   'unlock',
   'join',
   'keyring',
-  'balance',
   'committee',
   'records-key',
   'holders',
@@ -147,6 +146,14 @@ export interface ServedHandedIn {
   readonly accountId: string;
   readonly inboxPublicKey: string;
   readonly wrappedKeys: readonly WrappedKeyHandedIn[];
+  /** The checks of the keys the company changed to since, for a seat whose copy is of a newer key than the inbox names. */
+  readonly keyChecks?: readonly KeyCheckHandedIn[];
+}
+
+/** What names a company's key of one epoch without showing it, as the change that made the key published it. */
+export interface KeyCheckHandedIn {
+  readonly epoch: number;
+  readonly check: string;
 }
 
 /** A company's viewing key wrapped to one seat's wrapping key, every part hex. */
@@ -172,20 +179,6 @@ export const SIGNER_ROLES = Object.freeze(['admin', 'approver', 'initiator'] as 
 export interface FoundingAsked {
   readonly name: string;
   readonly signer: { readonly name: string; readonly role: (typeof SIGNER_ROLES)[number] };
-}
-
-/** Asking this wallet to pay the coin legs of a transaction a page built, from the person's own balance; never the fee,
- * never DUST. All claimed: what leaves is read from the transaction itself. */
-export interface BalanceRequest extends Asking {
-  readonly kind: 'balance';
-  /** The company's label. Claimed; shown. */
-  readonly company: CompanyLabel;
-  /** The account that carries the label. Claimed; read off the chain before anything is paid. */
-  readonly account: AccountAddress;
-  /** The contract the transaction calls, canonical lower case. Claimed; checked against the transaction. */
-  readonly vault: VaultAddress;
-  /** Base64 of a proven transaction that is not yet bound. */
-  readonly transaction: string;
 }
 
 /** A committee key as it travels on this wire: the tag the ledger names, and thirty-two bytes of lower-case hex. */
@@ -455,7 +448,6 @@ export type Ask =
   | UnlockRequest
   | JoinRequest
   | KeyringRequest
-  | BalanceRequest
   | CommitteeAsk
   | RecordsKeyRequest
   | HoldersRequest
@@ -508,13 +500,9 @@ export type RequestFailure =
   /* A person or a signed-in address on any kind but a keyring ask. One code,
    * and its sentence names the kind it arrived on. */
   | 'keyring-fields-on-another-kind'
-  /** A request to balance a transaction: its transaction and vault, what it may not carry, and its fields on another
-   * kind. */
-  | 'not-a-transaction'
+  /** A vault a records-key ask names that is none, and a transaction, or a vault on any other kind: no ask carries one. */
   | 'not-a-vault-address'
-  | 'attributes-on-a-balance'
-  | 'inbox-key-on-a-balance'
-  | 'balance-fields-on-another-kind'
+  | 'a-transaction-or-vault-on-an-ask'
   /** A request to sign a change to a company's committee: the change, what it may not carry, and its fields on another
    * kind. */
   | 'not-a-committee-change'

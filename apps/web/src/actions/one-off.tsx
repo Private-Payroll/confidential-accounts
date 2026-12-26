@@ -16,49 +16,37 @@ import {
   SelectValue,
   useText
 } from 'vaults-ui';
+
+import { type OneOffRow, payableVendors } from '../adapters/company-records.js';
+import { mayPayOut } from '../adapters/company-rows.js';
 import {
   ONE_OFF_FIELD,
   ONE_OFF_NAME_MOST,
   ONE_OFF_PROBLEM,
   ONE_OFF_REASON_MOST,
+  type OneOffDraft,
+  type OneOffField,
   oneOffLeg,
+  type OneOffProblem,
   oneOffProblem,
   PROPOSAL_ACTED,
   raiseOneOff,
   runCurrencies,
-  type OneOffDraft,
-  type OneOffField,
-  type OneOffProblem
+  WHY
 } from '../adapters/proposal-acts.js';
 import { OPENED, READ } from '../adapters/reads.js';
-import { payableVendors, type OneOffRow } from '../adapters/company-records.js';
-import { ActedSays, useProposalAct } from '../records/proposal-act.js';
-import { PanelFooter } from '../shell/right-panel.js';
 import { useCompanyRecords } from '../records/company-records.js';
+import { ActedSays, useProposalAct } from '../records/proposal-act.js';
 import { PublicFacts } from '../records/public-facts.js';
+import { useVaultCalled } from '../records/vault-names.js';
+import { PanelFooter } from '../shell/right-panel.js';
 import { Approve } from './approve.js';
 
 /** The payee select's choice for an address typed in, which no vendor entry can be called. */
 const TYPED = '*';
 
-/** The vault's name as the vaults list numbers it, or null when the vaults were not read or do not hold it. */
-function useVaultName(vault: string): string | null {
-  const t = useText();
-  const { company } = useCompanyRecords();
-  const vaults = company?.of === OPENED.open && company.vaults.of === READ.read ? company.vaults.value : null;
-  const at = vaults === null ? -1 : vaults.findIndex((v) => v.vault.toLowerCase() === vault.toLowerCase());
-  return at < 0 ? null : t('vaults.tile.name', { number: at + 1 });
-}
-
-/**
- * PAYING SOMEONE FROM A VAULT, in the shell's right-hand panel (which keeps the answer when the company's records are read again after
- * the wallet acts, as a result drawn on the page would not). With a `pay` it is the approval of a one-off payment the chain holds open,
- * or the paying of one it holds approved and shows not yet paid: what it pays and to whom, what making it public means, and the Approve
- * every proposal uses, which carries the payment out once the vault has the approvals it needs. Without one it raises a one-off payment from `vault`, or from the vault the person chooses
- * when none is given (the company's only vault is chosen for them): the payee is chosen from the vendor list (`vendor` presets it) or
- * typed as an address, and the amount, reason and currency are whatever the person types. The page refuses an amount or address
- * it cannot use in words before the wallet opens; the wallet checks everything again.
- */
+/** Pays someone from a vault, in the panel, which keeps the answer while the records are read again. With `pay` it approves
+ * or carries on that payment; without, it raises one from `vault`, or from the vault chosen, to `vendor` or an address. */
 export function OneOffPayment({
   vault,
   symbol,
@@ -82,7 +70,7 @@ export function OneOffPayment({
 
 function Approving({ pay, vault }: { pay: OneOffRow; vault: string }) {
   const t = useText();
-  const vaultName = useVaultName(vault) ?? t('oneOff.vault.unnamed');
+  const vaultName = useVaultCalled()(vault) ?? t('oneOff.vault.unnamed');
   const approved = pay.proposal.status === 'approved';
   return (
     <div className="flex flex-col gap-4 text-sm" data-action="one-off-approve-panel" data-one-off={pay.id}>
@@ -115,6 +103,12 @@ function Approving({ pay, vault }: { pay: OneOffRow; vault: string }) {
   );
 }
 
+function Answered({ act, done }: { act: ReturnType<typeof useProposalAct>; done: string }) {
+  const t = useText();
+  const own = { [WHY.notRaised]: t('oneOff.why.not-raised') };
+  return <ActedSays phase={act.phase} result={act.result} done={done} own={own} />;
+}
+
 function Raise({ vault: fixed, symbol, vendor: preset }: { vault?: string; symbol?: string; vendor?: string }) {
   const t = useText();
   const ids = {
@@ -135,12 +129,13 @@ function Raise({ vault: fixed, symbol, vendor: preset }: { vault?: string; symbo
   const vendors = payableVendors(vendorsRead?.of === READ.read ? vendorsRead.value.rows : []);
   const [token, setToken] = useState(currencies.find((c) => c.symbol === symbol)?.code ?? currencies[0]?.code ?? '');
   const [amount, setAmount] = useState('');
-  const vaultRows = open?.vaults.of === READ.read ? open.vaults.value : [];
+  const vaultRows = open?.vaults.of === READ.read ? open.vaults.value.filter(mayPayOut) : [];
   const [vaultChosen, setVaultChosen] = useState('');
   const vault =
     fixed ??
     (vaultRows.some((v) => v.vault === vaultChosen) ? vaultChosen : vaultRows.length === 1 ? vaultRows[0]!.vault : '');
-  const vaultName = useVaultName(vault) ?? t('oneOff.vault.unnamed');
+  const vaultCalled = useVaultCalled();
+  const vaultName = vaultCalled(vault) ?? t('oneOff.vault.unnamed');
   const [chosen, setChosen] = useState(preset ?? TYPED);
   const [typed, setTyped] = useState('');
   const [name, setName] = useState('');
@@ -158,8 +153,7 @@ function Raise({ vault: fixed, symbol, vendor: preset }: { vault?: string; symbo
   };
   const leg = oneOffLeg(draft);
   const wrong = tried ? oneOffProblem(draft) : null;
-  const busy = act.phase !== null;
-  const locked = busy || act.done;
+  const locked = act.phase !== null || act.done;
   const problems: Record<OneOffProblem, string> = {
     [ONE_OFF_PROBLEM.noAsset]: t('oneOff.problem.no-asset'),
     [ONE_OFF_PROBLEM.noAmount]: t('oneOff.problem.no-amount'),
@@ -205,9 +199,9 @@ function Raise({ vault: fixed, symbol, vendor: preset }: { vault?: string; symbo
               <SelectValue placeholder={t('oneOff.vault.choose')} />
             </SelectTrigger>
             <SelectContent>
-              {vaultRows.map((v, i) => (
+              {vaultRows.map((v) => (
                 <SelectItem key={v.vault} value={v.vault}>
-                  {t('vaults.tile.name', { number: i + 1 })}
+                  {vaultCalled(v.vault)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -321,7 +315,7 @@ function Raise({ vault: fixed, symbol, vendor: preset }: { vault?: string; symbo
               {t('oneOff.raise')}
             </Button>
           </div>
-          <ActedSays phase={act.phase} result={act.result} done={done} />
+          <Answered act={act} done={done} />
         </div>
       </PanelFooter>
     </form>

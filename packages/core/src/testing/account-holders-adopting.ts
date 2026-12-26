@@ -10,6 +10,7 @@ export const holdersAdopting = (adoptedVaults: readonly string[]): AccountHolder
   policyBar: null,
   seatBar: 1,
   adoptedVaults,
+  retiredVaults: [],
   founding: '',
   foundingCommittee: []
 });

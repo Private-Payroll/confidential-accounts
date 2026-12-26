@@ -1,11 +1,15 @@
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import type * as CommitteeHereModule from 'vaults-web-shared/committee-here.js';
+import type * as ServiceTransportModule from 'vaults-web-shared/service-transport.js';
+import type * as SuperAdminChangeModule from 'vaults-web-shared/super-admin-change.js';
+import type * as SuperAdminsOnTheServiceModule from 'vaults-web-shared/super-admins-on-the-service.js';
+import type * as WalletAsksModule from 'vaults-web-shared/wallet-asks.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * THE SUPER ADMINS' ADAPTER: what it reads (the chain only, never a seat or a record), what it refuses before the wallet
- * is asked, and what it hands the service after each press. The doors, the wallet and the service are stood in for;
- * the trace through the real doors, wallet presses and service routes is in
- * src/server/one-super-admin-change-lands-on-every-contract.test.ts.
- */
+import type { SuperAdminReach } from './super-admin-doors.js';
+
+/* The super admins' adapter over stood-in doors, wallet and service: what it reads (the chain only), what it refuses before
+ * the wallet is asked, and what it hands the service after each press. */
 const st = vi.hoisted(() => ({
   chainHeld: null as unknown,
   seenWith: [] as unknown[],
@@ -17,6 +21,10 @@ const st = vi.hoisted(() => ({
   noIndexer: false,
   keptThrows: null as unknown,
   held: null as string | null,
+  ready: true,
+  notHeld: [] as string[],
+  sends: [] as unknown[],
+  ended: null as unknown,
   rows: [] as unknown[],
   asked: [] as string[],
   walletAsked: 0,
@@ -46,10 +54,16 @@ vi.mock('./super-admin-doors.js', () => ({
     }
   })
 }));
-vi.mock('vaults-web-shared/super-admin-ask.js', () => ({ superAdminSigned: async () => ({ key: A, headers: {} }) }));
+vi.mock('vaults-web-shared/super-admin-ask.js', () => ({
+  superAdminSigned: async () => ({ key: A, headers: {} }),
+  changeSuperAdminsInTheWallet: async (company: unknown, _origin: string, asked: unknown) => {
+    st.sends.push({ company, asked });
+    return st.ended;
+  }
+}));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof ServiceTransportModule>()),
     api: async (path: string) => {
       st.asked.push(path);
       if (path === '/api/accounts/c-1')
@@ -60,7 +74,7 @@ vi.mock('vaults-web-shared/service-transport.js', async (real) =>
 );
 /* Who holds the company, as the signer's own wallet reads it for the view: asked once for the screen's opening. */
 vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/wallet-asks.js')>()),
+  ...(await real<typeof WalletAsksModule>()),
   holdersFromTheWallet: async () => ({
     holders: {
       committee: [],
@@ -75,7 +89,7 @@ vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
   })
 }));
 vi.mock('vaults-web-shared/committee-here.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/committee-here.js')>()),
+  ...(await real<typeof CommitteeHereModule>()),
   authorityHere: async () => st.chainHeld,
   superAdminsSeenHere: async (...args: unknown[]) => {
     st.seenWith.push(args[1]);
@@ -83,7 +97,7 @@ vi.mock('vaults-web-shared/committee-here.js', async (real) => ({
   }
 }));
 vi.mock('vaults-web-shared/super-admin-change.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/super-admin-change.js')>()),
+  ...(await real<typeof SuperAdminChangeModule>()),
   raiseSuperAdminChange: async (_d: unknown, input: unknown) => {
     st.raised.push(input);
     return { file: { chainId: 'f' } };
@@ -91,15 +105,17 @@ vi.mock('vaults-web-shared/super-admin-change.js', async (real) => ({
   approveSuperAdminChange: async (_d: unknown, file: unknown) => {
     st.approvals.push(file);
     return {
-      file: { ...(file as object), signatures: [1] },
-      done: st.held === null,
+      file: { ...Object(file), signatures: [1] },
+      ready: st.held === null && st.ready,
+      done: st.held === null && !st.ready,
       held: st.held,
-      contracts: [approveState ?? (st.held === null ? 'sent' : 'moved')].flat().map((state) => ({ state }))
+      notHeld: st.notHeld,
+      contracts: [approveState ?? (st.held === null ? 'ready' : 'moved')].flat().map((state) => ({ state }))
     };
   }
 }));
 vi.mock('vaults-web-shared/super-admins-on-the-service.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/super-admins-on-the-service.js')>()),
+  ...(await real<typeof SuperAdminsOnTheServiceModule>()),
   keepRaisedChange: async (...args: unknown[]) => {
     if (st.raiseThrows !== null) throw st.raiseThrows;
     st.keptRaise.push(args[2]);
@@ -114,10 +130,14 @@ const { approveChange, notYetAdopted, raiseChange, readSuperAdmins, SUPER_ADMIN_
 const { RaiserLeaves } = await import('vaults-web-shared/super-admins-on-the-service.js');
 const { aViewOf } = await import('./page-view.test-support.js');
 
-const REACH = {
-  company: { accountId: 'c-1', label: `co_${'c0'.repeat(32)}`, account: 'b2'.repeat(32) },
+const REACH: SuperAdminReach = {
+  company: {
+    accountId: 'c-1',
+    label: companyLabelFrom(`co_${'c0'.repeat(32)}`),
+    account: accountAddressFrom('b2'.repeat(32))
+  },
   asSuperAdmin: true
-} as never;
+};
 const NOW = { committee: [A, B], threshold: 2 };
 const keptAt = (counter: string, over: Record<string, unknown> = {}) => ({
   chainId: `${counter}`.padStart(64, '0'),
@@ -141,6 +161,10 @@ beforeEach(() => {
     noIndexer: false,
     keptThrows: null,
     held: null,
+    ready: true,
+    notHeld: [],
+    sends: [],
+    ended: { of: 'done', steps: 1, outcome: { state: 'changed' } },
     seenWith: [],
     kept: [],
     raised: [],
@@ -189,7 +213,7 @@ describe('READING WHO THE SUPER ADMINS ARE', () => {
     ]);
   });
 
-  it('counts as joining a key the account holds but a vault still to move does not', async () => {
+  it('counts as joining a key the account holds but a vault these super admins hold does not, and none for a vault other keys hold', async () => {
     st.superAdmins = {
       superAdmins: { committee: [A, B], threshold: 2, counter: 3n },
       shown: [
@@ -199,7 +223,8 @@ describe('READING WHO THE SUPER ADMINS ARE', () => {
       iAmOne: true,
       contracts: [
         { address: 'b2'.repeat(32), authority: { committee: [A, B], threshold: 2, counter: 3n } },
-        { address: 'd1'.repeat(32), authority: { committee: [A, C], threshold: 2, counter: 1n } }
+        { address: 'd1'.repeat(32), authority: { committee: [A], threshold: 1, counter: 1n } },
+        { address: 'd3'.repeat(32), authority: { committee: [C], threshold: 1, counter: 1n } }
       ]
     };
     st.kept = [
@@ -214,7 +239,7 @@ describe('READING WHO THE SUPER ADMINS ARE', () => {
       })
     ];
     const read = await readSuperAdmins(REACH);
-    /* RED WHEN: Approve is offered while a key the change puts on a vault has not signed, which the device then refuses. */
+    /* RED WHEN: Approve is offered while a key the change puts on a vault has not signed, or waits on every super admin for a vault it will never move. */
     expect(read.of === 'read' && read.changes[0]!.joining.map((j) => j.key.value)).toEqual([B.value]);
   });
 });
@@ -262,9 +287,8 @@ describe('RAISING A CHANGE', () => {
   it('a super admin with no seat raises a change from the page, and the service keeps it', async () => {
     expect(await raiseChange(REACH, { committee: [A, B, C], threshold: 2 }, NOW)).toEqual({
       of: 'done',
-      sent: false,
-      held: null,
-      sentAny: false
+      went: null,
+      held: null
     });
     expect(st.raised.at(-1)).toMatchObject({ change: { kind: 'super-admins', committee: [A, B, C], threshold: 2 } });
     /* RED WHEN: a raised change is not handed to the service, so no other super admin finds it. */
@@ -300,10 +324,14 @@ describe('APPROVING A CHANGE', () => {
 
   it('approves the kept change and hands its new signatures to the service for the next super admin', async () => {
     st.kept = [keptAt('3', { joined: [{ key: C, signature: 'cd'.repeat(64) }] })];
-    expect(await approveChange(REACH, shown(true))).toEqual({ of: 'done', sent: true, held: null, sentAny: true });
+    expect(await approveChange(REACH, shown(true))).toEqual({ of: 'done', went: 'changed', held: null });
+    /* RED WHEN: the last signature needed leaves nobody's wallet sending the change, or the wallet is not told which change, or goes without the super admin's signed request. */
+    expect(st.sends).toEqual([
+      { company: (REACH as { company: unknown }).company, asked: { change: '3'.padStart(64, '0'), asSuperAdmin: true } }
+    ]);
     /* RED WHEN: an approval's signatures stay on this device, so the next super admin's device never counts them. */
     expect(st.keptApprovals).toHaveLength(1);
-    expect((st.keptApprovals[0] as [{ chainId: string }, { signatures: unknown[] }])[1].signatures).toEqual([1]);
+    expect(st.keptApprovals[0]).toMatchObject([{}, { signatures: [1] }]);
   });
 });
 
@@ -321,7 +349,7 @@ describe('WHAT AN APPROVAL LEFT UNFINISHED', () => {
       joining: [{ key: C, signed: true, mine: false }]
     };
     /* RED WHEN: a change spent, unsent or left for another device is told as waiting for signatures. */
-    expect(await approveChange(REACH, shown)).toEqual({ of: 'done', sent: false, held: st.held, sentAny: false });
+    expect(await approveChange(REACH, shown)).toEqual({ of: 'done', went: null, held: st.held });
   });
 
   it('says nothing more than that it waits, when the change is only short of signatures', async () => {
@@ -337,13 +365,13 @@ describe('WHAT AN APPROVAL LEFT UNFINISHED', () => {
       joining: [{ key: C, signed: true, mine: false }]
     };
     approveState = 'waiting';
-    expect(await approveChange(REACH, shown)).toEqual({ of: 'done', sent: false, held: null, sentAny: false });
+    expect(await approveChange(REACH, shown)).toEqual({ of: 'done', went: null, held: null });
     approveState = null;
   });
 
-  it('says the change was sent to a contract when the account moved and a vault still waits for signatures', async () => {
-    st.kept = [keptAt('3', { joined: [{ key: C, signature: 'cd'.repeat(64) }] })];
-    st.held = "not every contract still to move has enough of its super admins' signatures, so nothing is sent yet";
+  it('names a vault other keys hold once every other contract is changed, and opens no wallet for it', async () => {
+    st.kept = [keptAt('3')];
+    st.ready = false;
     const shown = {
       chainId: '3'.padStart(64, '0'),
       committee: [A, B, C],
@@ -351,12 +379,52 @@ describe('WHAT AN APPROVAL LEFT UNFINISHED', () => {
       warning: null,
       raisedBy: A,
       raisedByMine: true,
-      joining: [{ key: C, signed: true, mine: false }]
+      joining: []
     };
-    approveState = ['sent', 'waiting'];
-    /* RED WHEN: an approval that sent the account's update is told as sending nothing, so the page keeps reading who held the company before it. */
-    expect(await approveChange(REACH, shown)).toEqual({ of: 'done', sent: false, held: null, sentAny: true });
-    approveState = null;
+    expect(await approveChange(REACH, shown)).toEqual({ of: 'done', went: 'changed', held: null });
+    st.notHeld = ['d1'.repeat(32)];
+    /* RED WHEN: a change that left a vault with other keys is said to be done with nothing left. */
+    expect(await approveChange(REACH, shown)).toEqual({ of: 'done', went: 'others-hold', held: null });
+    expect(st.sends).toEqual([]);
+  });
+});
+
+describe('A CHANGE THE ACCOUNT TOOK AND A VAULT HAS NOT', () => {
+  const VAULT = 'd1'.repeat(32);
+  const landedOnTheAccount = (vault: { committee: unknown[]; threshold: number }) => {
+    const now = { committee: [A, B, C], threshold: 2, counter: 4n };
+    st.superAdmins = {
+      superAdmins: now,
+      shown: [{ key: A, mine: true }],
+      iAmOne: true,
+      contracts: [
+        { address: 'b2'.repeat(32), authority: now },
+        { address: VAULT, authority: { ...vault, counter: 1n } }
+      ]
+    };
+    st.kept = [keptAt('3')];
+  };
+  const listed = async () => {
+    const read = await readSuperAdmins(REACH);
+    return read.of === 'read' ? read.changes.map((c) => [c.chainId, c.joining.length]) : read;
+  };
+
+  it('is still offered until every vault these super admins hold has it, and not for a vault other keys hold', async () => {
+    landedOnTheAccount(NOW);
+    /* RED WHEN: a change stopped half way vanishes from the page, so nobody can finish it. */
+    expect(await listed()).toEqual([['3'.padStart(64, '0'), 1]]);
+    landedOnTheAccount({ committee: [C], threshold: 1 });
+    /* RED WHEN: a vault other keys hold keeps a finished change on the page for ever. */
+    expect(await listed()).toEqual([]);
+    landedOnTheAccount({ committee: [A, B, C], threshold: 2 });
+    expect(await listed()).toEqual([]);
+  });
+
+  it('is not offered once the account holds another committee', async () => {
+    landedOnTheAccount(NOW);
+    st.superAdmins = { ...Object(st.superAdmins), superAdmins: { committee: [A, C], threshold: 2, counter: 4n } };
+    /* RED WHEN: any change one counter back is offered, though the account took another in its place. */
+    expect(await listed()).toEqual([]);
   });
 });
 
@@ -372,7 +440,7 @@ describe('A VAULT THE COMPANY CREATED THAT THE ACCOUNT DOES NOT LIST YET', () =>
 
   it('reads the contracts the account lists from the chain, to compare against', async () => {
     st.superAdmins = {
-      ...(st.superAdmins as object),
+      ...Object(st.superAdmins),
       contracts: [
         { address: 'b2'.repeat(32), authority: null },
         { address: 'd1'.repeat(32), authority: null }

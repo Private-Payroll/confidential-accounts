@@ -21,7 +21,6 @@
     "src/server/seat-directory-route.ts",
     "src/server/signed-in-request.ts",
     "src/server/vault-artefacts.ts",
-    "src/server/vault-chain.ts",
     "src/server/vault-records-authority.ts",
     "src/server/web-console-log.ts",
     "src/testing/a-governance-proposal-written-down-here.ts",
@@ -31,8 +30,7 @@
     "src/testing/payslips-of-a-run-drawn-here.ts",
     "src/testing/scopes-through-their-checks.ts",
     "src/testing/signed-in-here.ts",
-    "src/wiring/chain.ts",
-    "src/wiring/deposit-submission.ts"
+    "src/wiring/chain.ts"
   ],
   "tests": {
     "apps/wallet/src/actions/a-change-to-who-is-seated-is-raised-while-a-payment-is-open.test.ts": [
@@ -137,7 +135,6 @@
       "src/testing/fresh-store.ts",
       "src/testing/payslips-of-a-run-drawn-here.ts"
     ],
-    "contracts/test/a-public-token-is-put-into-the-vault-from-the-page.test.ts": ["src/wiring/deposit-submission.ts"],
     "contracts/test/a-run-on-the-signers-devices.test-support.ts": [
       "src/db/postgres-store.ts",
       "src/db/vault-records.ts",
@@ -184,7 +181,6 @@
       "src/server/readers-route.ts",
       "src/server/record-manifest-route.ts",
       "src/server/seat-directory-route.ts",
-      "src/server/vault-chain.ts",
       "src/server/vault-records-authority.ts",
       "src/testing/fresh-store.ts",
       "src/testing/kept-now.ts",
@@ -204,7 +200,6 @@
     "packages/web-shared/src/a-company-is-created-held-from-the-browser.test.ts": [
       "src/server/company-made-on-the-device.ts"
     ],
-    "packages/web-shared/src/a-deposit-built-on-the-device.test.ts": ["src/wiring/deposit-submission.ts"],
     "packages/web-shared/src/a-key-swapped-in-the-inbox-is-not-seated.test.ts": [
       "src/core/account-service.ts",
       "src/testing/a-governance-proposal-written-down-here.ts",

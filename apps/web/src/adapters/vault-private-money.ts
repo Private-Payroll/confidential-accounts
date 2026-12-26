@@ -8,11 +8,6 @@ import { type PrivateAmount, privateAmount } from 'vaults-ui';
 import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import type { DeviceRecords, DeviceSigner } from 'vaults-web-shared/deposit-on-device.js';
 import { deviceVaultHoldings } from 'vaults-web-shared/device-vault-holdings.js';
-import {
-  FilingNotBelieved,
-  type FreshJudge,
-  type ReadsThroughTheView
-} from 'vaults-web-shared/http-sealed-pool-store.js';
 import { browserInFlightRecords } from 'vaults-web-shared/in-flight-in-this-browser.js';
 import {
   companyKeyReleasedFor,
@@ -21,6 +16,8 @@ import {
   seatShownHere
 } from 'vaults-web-shared/keyring.js';
 import type { VaultRecordAsked } from 'vaults-web-shared/records-source.js';
+import type { FreshJudge, ReadsThroughTheView } from 'vaults-web-shared/sealed-store-reach.js';
+import { FilingNotBelieved } from 'vaults-web-shared/sealed-store-refusals.js';
 import { coinsKeptOnThisDevice } from 'vaults-web-shared/vault-coins-kept-here.js';
 import { unnamedKeptIn, vaultNotesHere } from 'vaults-web-shared/vault-notes-here.js';
 import {
@@ -36,9 +33,11 @@ import type { VaultsReadOnce } from 'vaults-web-shared/vaults-read-in-the-view.j
 import { FAULT, Fault } from '../faults.js';
 import {
   companyKeysFor,
+  companyKeysQuietlyFor,
   directoryHereFor,
   filingJudgeFor,
   openedHere,
+  openedQuietly,
   type PageView,
   sealedIn,
   storeReachIn,
@@ -105,7 +104,9 @@ const WALLET_DID_NOT_ANSWER: ReadonlySet<ActRefusal> = new Set([
 /** What a failure the read ran into means for the screen, told by its kind: a record no seat signed, a wallet that did not answer, or something else. */
 function readFailed(e: unknown): VaultPrivateMoney {
   if (e instanceof FilingNotBelieved) return { of: PRIVATE_MONEY.notBelieved };
-  return unreadable(WALLET_DID_NOT_ANSWER.has(refusalOf(e)) ? COULD_NOT_READ.walletRefused : COULD_NOT_READ.other);
+  const why = refusalOf(e);
+  if (why === ACT_REFUSAL.notOpenedYet) return unreadable(COULD_NOT_READ.noKeys);
+  return unreadable(WALLET_DID_NOT_ANSWER.has(why) ? COULD_NOT_READ.walletRefused : COULD_NOT_READ.other);
 }
 
 /** What a signer's seat on this device gives a read of a vault's private money: the company, its key, the seat, its
@@ -158,14 +159,19 @@ export async function seatAndRecordsHere(
   const sealed = await sealedIn(view);
   const shown = await seatShownHere(companyId);
   if (shown === null) return ACT_REFUSAL.noKeysHere;
-  const opened = await openedHere(view, sealed);
+  /* A read made as a page loads never opens the wallet's window: only a press hands in `release`. */
+  const opened = await (release === undefined ? openedQuietly : openedHere)(view, sealed);
   if (opened === null) return ACT_REFUSAL.didNotFinish;
   const builder = await theVaultBuilder();
   const company = (sealed.companyLabel ?? null) as CompanyLabel | null;
   const account = readAccountAddress(sealed.contractAddress);
   if (company === null || account === null) return ACT_REFUSAL.didNotFinish;
   /* Believed only when a seat the directory names filed it, checked against a fresh read by this person's own wallet. */
-  const viewingKey = await companyKeysFor(view, sealed, shown);
+  const viewingKey: CompanyKeyHere = await (release === undefined ? companyKeysQuietlyFor : companyKeysFor)(
+    view,
+    sealed,
+    shown
+  );
   const judge = filingJudgeFor(view, company, account, viewingKey, async () => opened);
   const directory = directoryHereFor(view, company, account, viewingKey, async () => opened);
   /* This signer's seat: the one the directory names for their public key, the only seat a vault's records are wrapped to them under. */
@@ -334,6 +340,8 @@ export async function readVaultPrivateMoney(
       here: { builder, account: address, mine, readers },
       records
     } = read;
+    /* A vault the account has not adopted is in no joined read: its pool is named now, so the others' read proves it too. */
+    view.declare({ records: [{ store: MONEY_READ.store, kind: LEDGER.pool, id: vault.toLowerCase() }] });
     const poolStore = records(LEDGER.pool);
     const pool = new SealedNotePool(
       poolStore,

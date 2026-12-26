@@ -1,38 +1,43 @@
-/**
- * Every action the chain has taken on one contract, asked of Midnight's indexer in two questions: the newest action
- * over HTTP, which names the transaction the list has to reach, then every action from the start of the chain over
- * the indexer's subscription, the one query that lists a contract's actions rather than answering for one block.
- * A list that stopped before that newest transaction is refused, never handed back short, because a short list could
- * leave out exactly the step a reader needed. A vault's transaction list and a contract's history both read through
- * here; each names the fields it asks for, what it keeps from each action, and how its refusals read.
- */
+/** Every action the chain has taken on one contract, from its start, and the newest one, asked of Midnight's indexer. A
+ * list that stopped short is refused, never handed back: it could leave out exactly the step a reader needed. */
+import { HEX64 } from '../core/crypto.js';
 import { shownAddress } from '../core/networks.js';
 import {
-  bare, everyThingSaid, theQuestionCannotBeAsked, NoteIndexUnaskable, NoteIndexUnreadable, type IndexerSocket,
+  bare,
+  everyThingSaid,
+  type IndexerSocket,
+  NoteIndexUnaskable,
+  NoteIndexUnreadable,
+  theQuestionCannotBeAsked
 } from './note-index.js';
 
-const HEX_HASH = /^[0-9a-f]{64}$/;
-
 /** One action as the indexer serves it, every field unchecked until a reader checks it. */
-export type ServedAction = {
-  readonly __typename?: unknown;
-  readonly state?: unknown;
-  /** The block the state is dated at: the action's own, or a later ledger hard fork's that translated it. */
-  readonly stateAt?: { readonly height?: unknown };
-  readonly entryPoint?: unknown;
-  readonly transaction?: {
-    readonly hash?: unknown;
-    readonly raw?: unknown;
-    readonly block?: { readonly height?: unknown; readonly timestamp?: unknown };
-    readonly transactionResult?: { readonly status?: unknown };
-  };
-} | null | undefined;
+export type ServedAction =
+  | {
+      readonly __typename?: unknown;
+      readonly state?: unknown;
+      /** The block the state is dated at: the action's own, or a later ledger hard fork's that translated it. */
+      readonly stateAt?: { readonly height?: unknown };
+      readonly entryPoint?: unknown;
+      readonly transaction?: {
+        readonly hash?: unknown;
+        readonly raw?: unknown;
+        readonly block?: { readonly height?: unknown; readonly timestamp?: unknown };
+        readonly transactionResult?: { readonly status?: unknown };
+      };
+    }
+  | null
+  | undefined;
 
 /** An HTTP answer to the question for the newest action. */
-type LatestAnswer = { errors?: unknown; data?: { contractAction?: { transaction?: { hash?: unknown } } | null } } | undefined;
+type LatestAnswer =
+  { errors?: unknown; data?: { contractAction?: { transaction?: { hash?: unknown } } | null } } | undefined;
 
 /** One message on the indexer's subscription. */
-type Frame = { type?: unknown; payload?: { errors?: unknown; data?: { contractActions?: ServedAction } } | unknown[] } | null;
+type Frame = {
+  type?: unknown;
+  payload?: { errors?: unknown; data?: { contractActions?: ServedAction } } | unknown[];
+} | null;
 
 /** How each refusal reads for one kind of reader: the vault's list or a contract's history. */
 export interface ActionsWording {
@@ -56,16 +61,16 @@ export interface ActionsWording {
   readonly listRefused: (said: string) => string;
 }
 
-/**
- * The hash of the newest transaction that acted on `address`, as the indexer names it. Refuses when the indexer
- * cannot be reached, refuses the question, holds no action for the contract, or names one without a hash of
- * sixty-four hex characters: without that hash nothing can tell a complete list from a short one.
- */
+/** The part of the wording a read of the list alone says. */
+export type ListWording = Pick<ActionsWording, 'stoppedShort' | 'cannotOpen' | 'listUnaskable' | 'listRefused'>;
+
+/** The hash of the newest transaction that acted on `address`: what tells a complete list from a short one.
+ * @throws when the indexer cannot be reached, refuses, holds no action for it, or names one with no readable hash */
 export async function latestActionOf(
   post: typeof fetch,
   indexerUrl: string,
   address: string,
-  say: ActionsWording,
+  say: ActionsWording
 ): Promise<string> {
   let body: LatestAnswer;
   try {
@@ -74,9 +79,9 @@ export async function latestActionOf(
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         query: 'query ($a: HexEncoded!) { contractAction(address: $a) { transaction { hash } } }',
-        variables: { a: bare(address) },
+        variables: { a: bare(address) }
       }),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(30_000)
     });
     if (!res.ok) throw new Error(`the indexer answered HTTP ${res.status}`);
     body = await res.json();
@@ -93,7 +98,7 @@ export async function latestActionOf(
   const action = body?.data?.contractAction;
   if (action == null) throw new NoteIndexUnreadable(say.noneHeld);
   const hash = bare(String(action.transaction?.hash ?? ''));
-  if (!HEX_HASH.test(hash)) throw new NoteIndexUnreadable(say.latestUnhashed);
+  if (!HEX64.test(hash)) throw new NoteIndexUnreadable(say.latestUnhashed);
   return hash;
 }
 
@@ -109,33 +114,34 @@ export interface ActionStep<T> {
   settleAfter(ms: number): void;
 }
 
-/**
- * Every action on `address` from the start of the chain, as `keep` reads each one. The subscription asks for
- * `fields` on each action; `keep` is handed the action as served and decides what is kept and when the list is
- * complete. Refuses when the socket cannot be opened, fails, closes, or ends, when an answer is not JSON, when the
- * indexer refuses the question, and when `timeoutMs` passes first.
- */
+/** Every action on `address` from the start of the chain, `keep` deciding what is kept and when the list is complete.
+ * @throws when the socket fails or ends, an answer cannot be read, the question is refused, or `timeoutMs` passes first */
 export function everyActionOf<T>(
   open: (url: string, protocol: string) => IndexerSocket,
   indexerWsUrl: string,
   address: string,
   fields: string,
   timeoutMs: number,
-  say: ActionsWording,
-  keep: (action: ServedAction, step: ActionStep<T>) => void,
+  say: ListWording,
+  keep: (action: ServedAction, step: ActionStep<T>) => void
 ): Promise<T[]> {
   return new Promise<T[]>((resolve, reject) => {
     const seen: T[] = [];
     let done = false;
-    let settle: ReturnType<typeof setTimeout> | undefined;
+    const clocks: { whole?: ReturnType<typeof setTimeout>; settle?: ReturnType<typeof setTimeout> } = {};
     let socket: IndexerSocket;
     const finish = (outcome: { list: T[] } | { error: Error }) => {
       if (done) return;
       done = true;
-      clearTimeout(timer);
-      clearTimeout(settle);
-      try { socket.close(); } catch { /* the answer is already decided */ }
-      if ('list' in outcome) resolve(outcome.list); else reject(outcome.error);
+      clearTimeout(clocks.whole);
+      clearTimeout(clocks.settle);
+      try {
+        socket.close();
+      } catch {
+        /* the answer is already decided */
+      }
+      if ('list' in outcome) resolve(outcome.list);
+      else reject(outcome.error);
     };
     const short = (why: string) => finish({ error: new NoteIndexUnreadable(say.stoppedShort(why, seen.length)) });
     const step: ActionStep<T> = {
@@ -143,15 +149,15 @@ export function everyActionOf<T>(
       short,
       finish: (list) => finish({ list }),
       settleAfter: (ms) => {
-        clearTimeout(settle);
-        settle = setTimeout(() => finish({ list: [...seen] }), ms);
-      },
+        clearTimeout(clocks.settle);
+        clocks.settle = setTimeout(() => finish({ list: [...seen] }), ms);
+      }
     };
-    const timer = setTimeout(() => short(`no answer within ${Math.round(timeoutMs / 1000)}s`), timeoutMs);
+    clocks.whole = setTimeout(() => short(`no answer within ${Math.round(timeoutMs / 1000)}s`), timeoutMs);
     try {
       socket = open(indexerWsUrl, 'graphql-transport-ws');
     } catch (cause) {
-      clearTimeout(timer);
+      clearTimeout(clocks.whole);
       done = true;
       reject(new NoteIndexUnreadable(say.cannotOpen(shownAddress(indexerWsUrl), cause), { cause }));
       return;
@@ -161,28 +167,35 @@ export function everyActionOf<T>(
     socket.onclose = () => short('the indexer closed the connection');
     socket.onmessage = (ev) => {
       let m: Frame;
-      try { m = JSON.parse(String(ev.data)); } catch { short('an answer that is not JSON'); return; }
+      try {
+        m = JSON.parse(String(ev.data));
+      } catch {
+        short('an answer that is not JSON');
+        return;
+      }
       if (m?.type === 'connection_ack') {
-        socket.send(JSON.stringify({
-          id: '1',
-          type: 'subscribe',
-          payload: {
-            query: `subscription ($a: HexEncoded!, $o: BlockOffset) { contractActions(address: $a, offset: $o) ${fields} }`,
-            variables: { a: bare(address), o: { height: 0 } },
-          },
-        }));
+        socket.send(
+          JSON.stringify({
+            id: '1',
+            type: 'subscribe',
+            payload: {
+              query: `subscription ($a: HexEncoded!, $o: BlockOffset) { contractActions(address: $a, offset: $o) ${fields} }`,
+              variables: { a: bare(address), o: { height: 0 } }
+            }
+          })
+        );
         return;
       }
       const payload = m?.payload;
       const served = Array.isArray(payload) ? undefined : payload;
       if (m?.type === 'error' || (m?.type === 'next' && Array.isArray(served?.errors) && served.errors.length > 0)) {
         const listed = served?.errors;
-        const errors: unknown[] = Array.isArray(payload) ? payload : (Array.isArray(listed) ? listed : []);
+        const errors: unknown[] = Array.isArray(payload) ? payload : Array.isArray(listed) ? listed : [];
         const said = everyThingSaid(errors);
         finish({
           error: theQuestionCannotBeAsked(errors)
             ? new NoteIndexUnaskable(say.listUnaskable(said))
-            : new NoteIndexUnreadable(say.listRefused(said)),
+            : new NoteIndexUnreadable(say.listRefused(said))
         });
         return;
       }

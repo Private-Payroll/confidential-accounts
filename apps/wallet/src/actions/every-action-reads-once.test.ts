@@ -31,6 +31,10 @@ const NOT_RUN: Readonly<Record<string, string>> = Object.freeze(
       "this harness's vaults are filed as records only, so its chain holds no vault secret's commitment and the deposit stops at that check; its builder makes no deposit transaction for the wallet to read and pay for, and its chain takes no deposit and shows no note a vault holds"
     ],
     [
+      'public-deposit',
+      "this harness's vaults are filed as records only, so none is one its chain shows held by the company from its first transaction, and its builder makes no deposit transaction for the wallet to read and pay for"
+    ],
+    [
       'pay-run',
       "this harness's service mounts neither the public payout route nor the fee route, and a payout that route does not answer is read as one that may have been sent, so the wallet never sends it itself; its chain records no payment, so a run approved and open is not paid here"
     ],
@@ -171,21 +175,25 @@ describe('EVERY WALLET ACTION THAT READS A COMPANY READS THE SAME AT EVERY SIZE 
       `step ${write!.step}, call ${unread.indexOf(write!) + 2}: PUT ${write!.route} writes record ${kind} ${id} again with no read of it since its own write of it`
     ]);
     /*
-     * An entries post and a headers post of the run sent again at once after themselves: each is a write of the entries
-     * it names, and the headers post of its header too, so sending one again with nothing read between is found.
+     * A headers post of the run, and a repair's post of the written record's entry in its place, each sent again at once
+     * after itself: each writes the entries it names, and the headers post its header too, so either sent again is found.
      */
-    for (const posted of ['/manifest/entries', '/manifest/tree/headers']) {
-      const post = real.log.find((c) => c.method === 'POST' && c.path.split('?')[0]!.endsWith(posted));
-      /* RED WHEN: the run makes no such post, so there is none to send again. */
-      expect(post, posted).toBeDefined();
-      const twice = [
-        ...real.log.slice(0, real.log.indexOf(post!) + 1),
-        post!,
-        ...real.log.slice(real.log.indexOf(post!) + 1)
-      ];
+    const headers = real.log.find(
+      (c) => c.method === 'POST' && c.path.split('?')[0]!.endsWith('/manifest/tree/headers')
+    );
+    /* RED WHEN: the run posts no header, so there is none to send again. */
+    expect(headers).toBeDefined();
+    const entries = {
+      ...headers!,
+      path: headers!.path.replace('/tree/headers', '/entries'),
+      body: JSON.stringify({ entries: [{ store: 'company', kind, id }] })
+    };
+    for (const post of [headers!, entries]) {
+      const i = real.log.indexOf(headers!);
+      const twice = [...real.log.slice(0, i), post, post, ...real.log.slice(i + 1)];
       /* RED WHEN: an entries or headers post sent again with nothing read between is not found. */
-      expect(writesOverAnOldRead(twice).length, posted).toBe(readsAndWritesOf(post!).writes.length);
-      expect(readsAndWritesOf(post!).writes.length, posted).toBeGreaterThan(0);
+      expect(writesOverAnOldRead(twice).length, post.path).toBe(readsAndWritesOf(post).writes.length);
+      expect(readsAndWritesOf(post).writes.length, post.path).toBeGreaterThan(0);
     }
   });
 });

@@ -1,20 +1,19 @@
 /**
- * **A VERSION OF THE COMPANY'S CHOICE OF SERVICE FILED BY A SEAT WHOSE ROLE MAY NOT FILE IT IS PASSED OVER BY THE
- * READER, AND THE LAST VERSION A SEAT THAT MAY FILE IT FILED IS READ.** The reader is the real one
- * (`serviceVersionsFrom`, `serviceFromVersions`); the judge is a stand-in that gives the real check's own refusal for
- * a role that may not file (`FILING_REFUSAL`), as `judgeIn` gives it, and believes the other seats.
+ * A version of the company's choice of service filed by a seat whose role may not file it is passed over by the real reader
+ * (`serviceVersionsFrom`, `serviceFromVersions`), and the last one a seat that may file it filed is read.
  */
-import { describe, it, expect } from 'vitest';
-import { newSigningKeypair, unwrapKey, type Hex } from 'vaults-core/core/crypto.js';
+import { type Hex, newSigningKeypair, unwrapKey } from 'vaults-core/core/crypto.js';
 import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
 import {
-  OUR_SERVICE,
+  type CompanyService,
   openedWithTheCompanyKey,
-  sealCompanyService,
-  type CompanyService
+  OUR_SERVICE,
+  sealCompanyService
 } from 'vaults-core/midnight/company-service-record.js';
+import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
 import { FILING_REFUSAL } from 'vaults-core/midnight/seat-directory.js';
-import { signCompanyFiling, type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { describe, expect, it } from 'vitest';
+
 import { serviceFromVersions, serviceVersionsFrom } from './company-service-read.js';
 
 const COMPANY = 'acc_choice';
@@ -39,15 +38,15 @@ const filed = (version: number, by: { secret: string }, choice: CompanyService):
     sealCompanyService({ company: COMPANY, version, sealing: { key: KEY0, epoch: 0 }, choice, signers }),
     by.secret as Hex
   );
-const judge = (filer: Hex | null): string | null => {
-  if (filer === CYD.publicKey) return FILING_REFUSAL['role-may-not-file'];
+const refusal = (filer: Hex | null): { code: string; says: string } | null => {
+  if (filer === CYD.publicKey) return { code: 'role-may-not-file', says: FILING_REFUSAL['role-may-not-file'] };
   return filer !== null && (filer === ADA.publicKey || filer === BEA.publicKey)
     ? null
-    : 'not a seat this device believes';
+    : { code: 'other', says: 'not a seat this device believes' };
 };
 const doors = (served: SealedCompanyRecord[]) => ({
   company: COMPANY,
-  judge,
+  refusal,
   needed: 2,
   me,
   named: served.map((r) => r.version),

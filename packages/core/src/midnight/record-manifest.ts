@@ -208,7 +208,10 @@ export const signManifestEntry = (company: string, e: ManifestEntryBody, signing
 
 /** A company record signed by the seat filing it, carrying its signed entry for this version, so any seat's device can
  * enter it should the entry never reach the company's records (`carriedEntryRefusal`). */
-export const signedWithItsEntry = (rec: SealedCompanyRecord, signingSecret: Hex): SealedCompanyRecord => {
+export const signedWithItsEntry = (
+  rec: SealedCompanyRecord,
+  signingSecret: Hex
+): SealedCompanyRecord & { readonly entry: ManifestEntry } => {
   const signed = signCompanyFiling(rec, signingSecret);
   return { ...signed, entry: signManifestEntry(signed.company, companyRecordEntry(signed), signingSecret) };
 };

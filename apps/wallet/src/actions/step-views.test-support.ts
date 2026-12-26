@@ -7,12 +7,9 @@ import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { type CompanyView, companyViewFor, type ViewHeld, viewHeldOver } from 'vaults-web-shared/company-view.js';
 import type { OwnChainReads } from 'vaults-web-shared/company-view-doors.js';
-import {
-  type AnsweredCall,
-  invitationSource,
-  type ServiceCall,
-  serviceSource
-} from 'vaults-web-shared/records-source.js';
+import { type ServiceCall, serviceSource } from 'vaults-web-shared/records-source.js';
+import { type AnsweredCall, feeSource, invitationSource } from 'vaults-web-shared/service-asks.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
 
 import { ownChainReadsOf } from '../chain/view-doors.js';
@@ -33,19 +30,26 @@ export const callOf = (step: object): AnsweredCall => {
 /** The views, the gate and the asks of one hand-made step, over the runner's calls for it (`call`). */
 export const viewsOfTheStep = (
   call: AnsweredCall
-): Pick<StepContext, 'viewFor' | 'sendStraight' | 'movesWhoHolds' | 'invitations'> => {
+): Pick<StepContext, 'viewFor' | 'sendStraight' | 'movesWhoHolds' | 'invitations' | 'fees'> => {
   const views = new StepViews({ inTurn: serviceCallOver(call), direct: serviceCallOver(call) });
   return {
     viewFor: views.viewFor,
     movesWhoHolds: views.movesWhoHolds,
     invitations: invitationSource(call),
-    sendStraight: async (send, into, calls = []) => {
-      await views.check(into, calls);
+    fees: feeSource(call),
+    sendStraight: async (send, into, calls = [], readAgain = 'as-it-starts') => {
       let handed = false;
+      let passed = false;
+      const ready = async (): Promise<void> => {
+        await views.check(into, calls);
+        passed = true;
+      };
+      if (readAgain === 'as-it-starts') await ready();
       try {
         return await send({
-          ready: () => views.check(into, calls),
+          ready,
           handedOver: () => {
+            if (!passed) throw new Error('this wallet sends nothing before it has read the company again');
             handed = true;
           }
         });
@@ -83,8 +87,6 @@ const nothingRead = (): never => {
 /** A view's reads of the company on the chain, for a test that makes none: each throws. */
 export const NO_OWN_CHAIN_READS: OwnChainReads = Object.freeze({
   callState: async () => nothingRead(),
-  vaultChain: async () => nothingRead(),
-  payoutState: async () => nothingRead(),
   authority: async () => nothingRead(),
   committeeChange: async () => nothingRead()
 });
@@ -233,4 +235,16 @@ export const viewOverHolders = (
       chain: NO_OWN_CHAIN_READS
     },
     notRead('held records')
+  );
+
+/** The person's own wallet for one step: each call leaves through the runner's gate, where the step's declared moves are read. */
+export const throughTheGate = (ctx: Pick<StepContext, 'sendStraight'>) =>
+  theWalletSends((_tx, call) =>
+    ctx.sendStraight(
+      async (door) => {
+        door.handedOver();
+      },
+      [],
+      [call]
+    )
   );

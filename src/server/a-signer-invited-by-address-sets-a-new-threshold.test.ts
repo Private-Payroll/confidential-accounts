@@ -9,7 +9,8 @@ import { signSeatInvitation } from 'vaults-core/core/invitation.js';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import { InvitationNotBound } from 'vaults-web-shared/company-change-on-device.js';
 import { identityOfAChange } from 'vaults-web-shared/governed-call-builder.js';
-import { inviteHere, type KeptSeatInvitation } from 'vaults-web-shared/invitation-on-device.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { type KeptSeatInvitation } from 'vaults-web-shared/invitation-refusals.js';
 import { openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import {
   approveSeatInvitationOnDevice,

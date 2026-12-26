@@ -80,13 +80,6 @@ const SETTINGS = z.object({
     secret: true,
     says: ["The backup login's url. It is never the service's to hold."]
   }),
-  MIDNIGHT_PROVER_URL: text({
-    required: true,
-    says: [
-      "The address of Midnight's proof server, such as http://localhost:6300. There is no default: a wrong guess would",
-      'start and then fail at the first proof. The release to run is PROOF_SERVER_IMAGE in .github/checks/toolchain.mjs.'
-    ]
-  }),
   MIDNIGHT_NETWORK_ID: text({
     toFillIn: true,
     says: [
@@ -121,18 +114,11 @@ const SETTINGS = z.object({
   }),
   [FEE_PAYER_URL_SETTING]: text({
     says: [
-      "The fee payer that pays the network fee of the service's writes; without one the service only reads.",
+      "The fee payer that adds the network fee to what a company's own wallets send; without one those wallets pay their own.",
       `https, or http on this machine. Set it with ${FEE_PAYER_SECRET_SETTING} or leave both unset.`
     ]
   }),
   [FEE_PAYER_SECRET_SETTING]: text({ secret: true, says: ['The secret the fee payer was started with.'] }),
-  MIDNIGHT_PRIVATE_STATE_PASSWORD: text({
-    secret: true,
-    says: [
-      'What encrypts the private state a write opens. A service that only reads does not need it.',
-      'The service does not start with one the store would refuse as too weak, and says why.'
-    ]
-  }),
   MIDNIGHT_PARAMS_DIR: z
     .string()
     .default('.midnight/params')
@@ -187,33 +173,27 @@ const SETTINGS = z.object({
   })
 });
 
-/* Fetched when it is used and never kept, so it is left out of what a process holds. */
-const HELD = SETTINGS.omit({ MIDNIGHT_PRIVATE_STATE_PASSWORD: true });
-
 /** The settings, parsed: each default filled in, a port a number and a switch true or false. */
-export type Settings = z.output<typeof HELD>;
+export type Settings = z.output<typeof SETTINGS>;
 
 /* A blank value is an unset one, so a line copied from the example and left empty changes nothing. */
 const given = (environment: Environment, name: string): string | undefined =>
   (environment[name]?.trim() ?? '') === '' ? undefined : environment[name];
 
 /**
- * The settings `environment` holds, but for the private state password.
+ * The settings `environment` holds.
  * @param environment this process's own by default, as it is when this is called
  * @throws when a port is not one, naming its setting
  */
 export function settingsFrom(environment: Environment = process.env): Settings {
-  const read = HELD.safeParse(
-    Object.fromEntries(Object.keys(HELD.shape).map((name) => [name, given(environment, name)]))
+  const read = SETTINGS.safeParse(
+    Object.fromEntries(Object.keys(SETTINGS.shape).map((name) => [name, given(environment, name)]))
   );
   if (read.success) return read.data;
   /* A port is the only setting with a value that is refused here. */
   const names = [...new Set(read.error.issues.map((issue) => String(issue.path[0])))];
   throw new Error(`${names.join(' and ')} must be a port: a whole number from 0 to 65535. Nothing was started.`);
 }
-
-/** The private state password as this process's environment holds it now. */
-export const privateStatePassword = (): string | undefined => given(process.env, 'MIDNIGHT_PRIVATE_STATE_PASSWORD');
 
 /** The setting `environment` holds under a name only a network's record gives; this process's own by default. */
 export const settingNamed = (name: string, environment: Environment = process.env): string | undefined =>

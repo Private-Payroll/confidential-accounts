@@ -15,6 +15,7 @@ import { companyRecordKey, type DirectorySeat } from 'vaults-core/midnight/seat-
 import { seatsWithAnotherRecordsKey } from 'vaults-core/midnight/seat-records-keys.js';
 
 import { foundingRecordRefusalHere } from './founding-seat-here.js';
+import type { FilingRefusal } from './record-refused-here.js';
 import { attestedIn, type DirectoryHere, type directoryHere, judgeIn, newerNamedRefusal } from './vault-page-doors.js';
 
 /** The seats this device believes whose entry it opened: only those carry a wallet key to witness a roster entry with. */
@@ -54,15 +55,18 @@ const firstRosterRefusal = (
   roster: SealedCompanyRecord,
   accountId: string,
   own: { readonly signingPublicKey: string } | null
-): string | null => {
+): FilingRefusal | null => {
+  /* A founding record's own reasons carry no code, but for a read that stopped before the founding. */
+  const named = (says: string | null): FilingRefusal | null =>
+    says === null ? null : { code: here.records.stopped === null ? 'other' : 'past-a-stop', says };
   const filer = verifiedCompanyFiler(roster);
   const read = { ...companyRecordEntry(roster), version: roster.version };
   const nothingAnchored = here.records.reached.seq < 0 && here.records.stopped === null;
   if (nothingAnchored && filer !== null && own !== null && filer.toLowerCase() === own.signingPublicKey.toLowerCase()) {
-    return foundingRosterRefusal(roster, accountId, own.signingPublicKey) ?? newerNamedRefusal(here, read);
+    return named(foundingRosterRefusal(roster, accountId, own.signingPublicKey)) ?? newerNamedRefusal(here, read);
   }
   return (
-    foundingRecordRefusalHere(here, roster, (key) => foundingRosterRefusal(roster, accountId, key)) ??
+    named(foundingRecordRefusalHere(here, roster, (key) => foundingRosterRefusal(roster, accountId, key))) ??
     newerNamedRefusal(here, read)
   );
 };
@@ -90,7 +94,7 @@ export function rosterFilerJudged(
   readonly refused: ReturnType<typeof believedSigners>['refused'];
   readonly attesting: Signer[];
   readonly here: RosterDirectoryRead & { readonly another: ReadonlySet<string> };
-  readonly why: string | null;
+  readonly why: FilingRefusal | null;
 } {
   const witnesses: RosterWitnesses = {
     accountId: d.accountId,
@@ -109,7 +113,7 @@ export function rosterFilerJudged(
   const why =
     roster.version === 1
       ? firstRosterRefusal(here, roster, d.accountId, d.own ?? null)
-      : judgeIn(here)(
+      : judgeIn(here).refusal(
           verifiedCompanyFiler(roster),
           'roster',
           companyRecordKey('roster', ROSTER_ID),

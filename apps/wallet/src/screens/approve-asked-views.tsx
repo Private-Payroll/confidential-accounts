@@ -1,30 +1,29 @@
 /*
- * The screens for the asks that hand off to a screen of their own: an action, a committee change, a records key, a retired company creation, a join code, addresses and balances, and a balance.
+ * The screens for the asks that hand off to a screen of their own: an action, a committee change, a records key, a retired company creation, a join code, and addresses and balances.
  * Each passes the screen's channel, consent and wallet choice on.
  */
-import type { ReactNode } from 'react';
+import { NETWORK } from 'midnight-identity/network';
+import type { Profile } from 'midnight-identity/profile/model';
 import type { Ask } from 'midnight-identity/profile/request';
-import { ApproveBalance } from './approve-balance.js';
-import { recordAsk } from '../lib/ask-record.js';
-import { ApproveCommittee } from './approve-committee.js';
-import { ApproveRecordsKey } from './approve-records-key.js';
-import { ApproveJoinCode } from './approve-join-code.js';
-import { ownJoinKeysOf } from './join-code-reader-key.js';
-import { ApproveAddressesAndBalances } from './approve-addresses-and-balances.js';
-import { actionFor } from '../actions/registry.js';
-import { ActionRunner } from '../actions/runner-screen.js';
+import type { ReactNode } from 'react';
+
 /* This wallet's own receiving addresses, which a join code's screen is given:
  * `../accounts/derived.ts`. */
 import { receivingAddressesOf } from '../accounts/derived.js';
-import { NETWORK } from 'midnight-identity/network';
-import { StatusAlert } from '../components/status.js';
-import { FINGERPRINT_TEXT } from './approve-text.js';
-import { isPayingAsk, paysCoins } from './approve-slot.js';
 import { alsoUsedBy, chooseSlot } from '../accounts/slot-choice.js';
-import type { Profile } from 'midnight-identity/profile/model';
-import { PaysFromAccount, PaysWhenPicked } from './approve-pays-from.js';
+import { actionFor } from '../actions/registry.js';
+import { ActionRunner } from '../actions/runner-screen.js';
+import { StatusAlert } from '../components/status.js';
+import { ApproveAddressesAndBalances } from './approve-addresses-and-balances.js';
+import { ApproveCommittee } from './approve-committee.js';
+import { ApproveJoinCode } from './approve-join-code.js';
 import type { PickedHow } from './approve-pays-from.js';
+import { PaysFromAccount, PaysWhenPicked } from './approve-pays-from.js';
+import { ApproveRecordsKey } from './approve-records-key.js';
 import type { AskedScreen } from './approve-shape.js';
+import { isPayingAsk, paysCoins } from './approve-slot.js';
+import { FINGERPRINT_TEXT } from './approve-text.js';
+import { ownJoinKeysOf } from './join-code-reader-key.js';
 
 /** For an ask that pays: the account picked before the passkey, checked against the wallet open now. Null for any other ask. */
 
@@ -162,9 +161,7 @@ export function recordsKeyView(v: AskedScreen<Extract<Ask, { kind: 'records-key'
 
 export function creationView(v: AskedScreen<Extract<Ask, { kind: 'creation' }>>): ReactNode {
   const { say } = v;
-  /* **A PAGE-BUILT DEPLOY IS NOT SIGNED HERE ANY MORE.** Finishing a company is one action this wallet runs whole,
-   * building the deploy and its second step itself (`actions/finish-company.ts`); an old page that still sends the
-   * deploy it built is refused, and nothing is signed. */
+  /* A page-built deploy is not signed here: this wallet builds a company whole itself (`actions/finish-company.ts`). */
   return (
     <StatusAlert tone="danger" title={say('ask.creation.retired-title')}>
       <p className="m-0" data-creation-retired>
@@ -232,63 +229,6 @@ export function addressesView(v: AskedScreen<Extract<Ask, { kind: 'addresses-and
       onBusy={setWalletLocked}
       now={now}
       answerAtOnce={atOnce && slotQuiet}
-    />
-  );
-}
-
-export function balanceView(v: AskedScreen<Extract<Ask, { kind: 'balance' }>>): ReactNode {
-  const { secret, setChannelState, thisWallet, payingChannel, request } = v;
-  /* A payment pays from the account picked for it, in the wallet picked, and from nothing else. */
-  const decline = (): void => {
-    payingChannel?.refuse('declined');
-    setChannelState({ of: 'waiting' });
-  };
-  return (
-    <PaysWhenPicked
-      request={request}
-      thisWallet={thisWallet}
-      secret={secret}
-      onDecline={decline}
-      offered={null}
-      render={(account, how) => balanceFrom(v, account, how)}
-    />
-  );
-}
-
-function balanceFrom(v: AskedScreen<Extract<Ask, { kind: 'balance' }>>, account: number, how: PickedHow): ReactNode {
-  const {
-    identity,
-    secret,
-    now,
-    readLabel,
-    setChannelState,
-    profile,
-    portNow,
-    payingChannel,
-    setWalletLocked,
-    request,
-    consent,
-    atOnce,
-    whoIsAsking
-  } = v;
-  const shared = sharedWith(profile, account, request);
-  return (
-    <ApproveBalance
-      request={request}
-      identity={identity}
-      account={account}
-      channel={payingChannel}
-      consent={consent}
-      whoIsAsking={whoIsAsking}
-      whichWallet={<PaysFromAccount request={request} how={how} secret={secret} account={account} shared={shared} />}
-      onDecline={(why) => {
-        payingChannel?.refuse(why ?? 'declined');
-        setChannelState({ of: 'waiting' });
-      }}
-      onStage={(shown) => recordAsk(portNow.current, 'shown', shown, now())}
-      onBusy={setWalletLocked}
-      readLabel={readLabel}
-      answerAtOnce={atOnce && profile !== null && shared.length === 0}
     />
   );
 }

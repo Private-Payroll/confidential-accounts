@@ -25,6 +25,7 @@ import {
   chains,
   committee,
   CURRENT_CHAIN,
+  deploysGoTo,
   filedAlready,
   held,
   LABEL,
@@ -35,6 +36,7 @@ import {
   serviceFrom,
   standIn,
   startDoors,
+  type StepsTaken,
   type TestView,
   theServiceNeverAsked,
   VAULT,
@@ -53,14 +55,25 @@ import { type VaultBuilderClient, type VaultOnChainOnTheWire } from './vault-wor
 describe('CREATING A VAULT', () => {
   const create = (
     doors: Awaited<ReturnType<typeof filedAlready>> | ReturnType<typeof startDoors>,
-    service: VaultService,
+    service: VaultService & Partial<StepsTaken>,
     log: string[],
     over: Partial<Parameters<typeof createCompanyVault>[0]> = {},
-    resume?: string
+    asked: Parameters<typeof createCompanyVault>[1] = {}
   ) =>
     createCompanyVault(
-      { ...pacing, ...walletReadsTheVault, ...doors, account: ACCOUNT, service, builder: builder(log), ...over },
-      resume
+      {
+        ...pacing,
+        ...walletReadsTheVault,
+        ...doors,
+        ...(service.vaultDeploy === undefined
+          ? {}
+          : { handOver: deploysGoTo(doors.handOver, { vaultDeploy: service.vaultDeploy }) }),
+        account: ACCOUNT,
+        service,
+        builder: builder(log),
+        ...over
+      },
+      asked
     );
 
   it("IS BUILT HELD BY THE COMPANY'S COMMITTEE, SENT, READ AS IT WAS BORN, AND STARTED - WITH NO TEMPORARY KEY AND NO HAND-OVER", async () => {
@@ -76,27 +89,12 @@ describe('CREATING A VAULT', () => {
       `build vault held by ${walletKey(0x11).slice(0, 2)} at 1`,
       'sent deploy',
       "read the deploy at the wallet's indexer against 1 key(s)",
+      'recorded the vault',
       /* The start reads both contracts at one block here: before the adoption, for the seats' sealing keys, and with the secret read back. */
       'read the block here',
       'read the block here',
       'read the block here'
     ]);
-  });
-
-  /* RED WHEN: the vault carried on is whatever address the service answers the deploy with. */
-  it('A DEPLOY ANSWERED WITH ANOTHER VAULT THAN THE ONE SENT IS NOT CARRIED ON WITH', async () => {
-    const log: string[] = [];
-    const service = serviceFrom([held], log, {
-      deploy: async () => {
-        log.push('sent deploy');
-        return { vault: 'ef'.repeat(32), txRef: 'd' };
-      }
-    });
-    const e = await create(await filedAlready(), service, log).catch((x) => x);
-    expect(e).toBeInstanceOf(VaultStartOwed);
-    expect(e.vault).toBe(VAULT);
-    expect(e.message).toMatch(/answered with another vault than the one this device sent/);
-    expect(log.filter((l) => l.startsWith('read'))).toEqual([]);
   });
 
   it("A NEW VAULT IS BORN HELD BY THE ACCOUNT'S COMMITTEE AS THE SIGNER'S OWN WALLET READS IT, A KEY NO ROSTER ENTRY NAMES WITH IT, WHATEVER THE SERVICE REPORTS", async () => {
@@ -143,8 +141,8 @@ describe('CREATING A VAULT', () => {
 
   it('A DEPLOY THAT MAY HAVE LANDED IS A FAILURE NAMING THE VAULT', async () => {
     const log: string[] = [];
-    const service = serviceFrom([], log, {
-      deploy: async () => {
+    const service = serviceFrom([view({ onChain: false })], log, {
+      vaultDeploy: async () => {
         throw new Error('the node did not answer');
       }
     });
@@ -157,8 +155,8 @@ describe('CREATING A VAULT', () => {
 
   it('A DEPLOY REFUSED BEFORE IT WAS SENT SAYS WHY, AND NOTHING ELSE HAPPENS', async () => {
     const log: string[] = [];
-    const service = serviceFrom([], log, {
-      deploy: async () => {
+    const service = serviceFrom([view({ onChain: false })], log, {
+      vaultDeploy: async () => {
         throw Object.assign(new Error('refused. Nothing was sent.'), { nothingWasSent: true });
       }
     });
@@ -192,7 +190,7 @@ describe('CREATING A VAULT', () => {
     const notBorn = {
       ...builder(log),
       vaultAsDeployed: async () => ({
-        refusal: 'this is not a vault this company can use: held by other keys. Nothing was sent.'
+        refusal: 'this is not a vault this company can use: held by other keys.'
       })
     };
     /* RED WHEN: this device adopts or sets up a vault without reading it as it was born, or past what that read refused. */
@@ -205,7 +203,7 @@ describe('CREATING A VAULT', () => {
         service: serviceFrom([held], log),
         builder: notBorn
       },
-      VAULT
+      { resume: VAULT }
     ).catch((x) => x);
     expect(e).toBeInstanceOf(VaultNotTheCompanys);
     expect(e.message).toBe(
@@ -223,14 +221,18 @@ describe('CREATING A VAULT', () => {
         service: serviceFrom([held], log),
         builder: cannotRead
       },
-      VAULT
+      { resume: VAULT }
     ).catch((x) => x);
     expect(none).toBeInstanceOf(VaultNotTheCompanys);
     expect(none.message).toMatch(/cannot read how this vault was created/);
     /* RED WHEN: the deploy is read somewhere other than the indexer the person's own wallet names, or anywhere when it names none. */
-    const noIndexer = await create(doors, serviceFrom([held], log), log, { indexer: async () => null }, VAULT).catch(
-      (x) => x
-    );
+    const noIndexer = await create(
+      doors,
+      serviceFrom([held], log),
+      log,
+      { indexer: async () => null },
+      { resume: VAULT }
+    ).catch((x) => x);
     expect(noIndexer).toBeInstanceOf(VaultStartOwed);
     expect(noIndexer.message).toMatch(/did not say which indexer it reads the chain through/);
     expect(log.filter((l) => l === 'read the block here' || l.startsWith('read the deploy'))).toEqual([]);
@@ -249,7 +251,7 @@ describe('CREATING A VAULT', () => {
       serviceFrom([held], log),
       log,
       { builder: seenThenSilent, indexer },
-      VAULT
+      { resume: VAULT }
     ).catch((x) => x);
     expect(silent).toBeInstanceOf(VaultStartOwed);
     expect(silent.message).toMatch(
@@ -260,12 +262,13 @@ describe('CREATING A VAULT', () => {
 
   it('a resume for a vault the chain shows started reads it as it was born and finishes without building anything', async () => {
     const log: string[] = [];
-    await expect(create(await filedAlready(), serviceFrom([held], log), log, {}, VAULT)).resolves.toEqual({
+    await expect(create(await filedAlready(), serviceFrom([held], log), log, {}, { resume: VAULT })).resolves.toEqual({
       vault: VAULT,
       state: 'started'
     });
     expect(log).toEqual([
       "read the deploy at the wallet's indexer against 1 key(s)",
+      'recorded the vault',
       'read the block here',
       'read the block here',
       'read the block here'
@@ -307,7 +310,7 @@ describe('CREATING A VAULT', () => {
         aServiceThatLies(serviceFrom([held], log), asked),
         log,
         { builder: judging },
-        VAULT
+        { resume: VAULT }
       );
       expect(done).toEqual({ vault: VAULT, state: 'started' });
       /* RED WHEN: the start asks the company's service for its block, which may be another chain's or a made-up one. */
@@ -324,7 +327,7 @@ describe('CREATING A VAULT', () => {
         aServiceThatLies(serviceFrom([held], log), asked),
         log,
         { builder: lagging(log, 2) },
-        VAULT
+        { resume: VAULT }
       );
       /* RED WHEN: an indexer behind the service stops the start at once, as a read that failed. */
       expect(done).toEqual({ vault: VAULT, state: 'started' });
@@ -358,7 +361,7 @@ describe('CREATING A VAULT', () => {
         aServiceThatLies(serviceFrom([held], log), asked),
         log,
         { indexer, builder: reading },
-        VAULT
+        { resume: VAULT }
       ).catch((x) => x);
       /* RED WHEN: a wallet that names no indexer is waited on as an indexer that is behind, or is taken as any indexer. */
       expect(e).toBeInstanceOf(VaultStartOwed);
@@ -386,7 +389,7 @@ describe('CREATING A VAULT', () => {
         aServiceThatLies(serviceFrom([held], log), asked),
         log,
         { builder: failing },
-        VAULT
+        { resume: VAULT }
       ).catch((x) => x);
       /* RED WHEN: a read that fails is waited on as an indexer that is behind, or its reason is lost. */
       expect(e).toBeInstanceOf(VaultStartOwed);
@@ -438,7 +441,7 @@ describe('CREATING A VAULT', () => {
         aServiceThatLies(serviceFrom([held], log), asked),
         log,
         { ...pace, builder: once },
-        VAULT
+        { resume: VAULT }
       );
       /* RED WHEN: a read that ran out of time stops the start as a read that failed, naming twenty seconds. */
       expect(done).toEqual({ vault: VAULT, state: 'started' });
@@ -466,7 +469,7 @@ describe('CREATING A VAULT', () => {
         aServiceThatLies(serviceFrom([held], log), asked),
         log,
         { ...pace, builder: never },
-        VAULT
+        { resume: VAULT }
       ).catch((x) => x);
       /* RED WHEN: a wait that runs out escapes as a read that failed, rather than a start to finish that names the vault. */
       expect(e).toBeInstanceOf(VaultStartOwed);
@@ -511,7 +514,7 @@ describe('CREATING A VAULT', () => {
         serviceFrom([held], log),
         log,
         { ...aRealPace().pace, builder: once },
-        VAULT
+        { resume: VAULT }
       );
       /* RED WHEN: a read of the vault as it was born that ran out of time stops the start at once, as a read that failed. */
       expect(done).toEqual({ vault: VAULT, state: 'started' });
@@ -527,7 +530,7 @@ describe('CREATING A VAULT', () => {
         serviceFrom([held], log),
         log,
         { ...aRealPace().pace, builder: once },
-        VAULT
+        { resume: VAULT }
       );
       /* RED WHEN: a read of the vault's circuits that ran out of time stops the start at once, as a read that failed. */
       expect(done).toEqual({ vault: VAULT, state: 'started' });
@@ -562,7 +565,7 @@ describe('CREATING A VAULT', () => {
         serviceFrom([held], log),
         log,
         { ...aRealPace().pace, builder: once },
-        VAULT
+        { resume: VAULT }
       );
       /* RED WHEN: a read of how the vault was deployed that ran out of time stops the start at once, rather than being asked again. */
       expect(done).toEqual({ vault: VAULT, state: 'started' });
@@ -580,7 +583,7 @@ describe('CREATING A VAULT', () => {
         aServiceThatLies(serviceFrom([held], log), asked),
         log,
         { ...pace, builder: never },
-        VAULT
+        { resume: VAULT }
       ).catch((x) => x);
       expect(e).toBeInstanceOf(VaultStartOwed);
       expect(e.vault).toBe(VAULT);
@@ -602,9 +605,13 @@ describe('CREATING A VAULT', () => {
           throw new Error("the account's state could not be read");
         }
       };
-      const e = await create(await filedAlready(), serviceFrom([held], log), log, { builder: broken }, VAULT).catch(
-        (x) => x
-      );
+      const e = await create(
+        await filedAlready(),
+        serviceFrom([held], log),
+        log,
+        { builder: broken },
+        { resume: VAULT }
+      ).catch((x) => x);
       /* RED WHEN: the worker's failure reaches the page as a plain refusal that loses which vault was sent. */
       expect(e).toBeInstanceOf(VaultStartOwed);
       expect(e.vault).toBe(VAULT);
@@ -623,7 +630,7 @@ describe('CREATING A VAULT', () => {
         aServiceThatLies(serviceFrom([held], log), asked),
         log,
         { builder: lagging(log, 99) },
-        VAULT
+        { resume: VAULT }
       ).catch((x) => x);
       /* RED WHEN: a wait that runs out escapes as a read that failed, rather than a start to finish that names the vault. */
       expect(e).toBeInstanceOf(VaultStartOwed);
@@ -660,7 +667,9 @@ describe('CREATING A VAULT', () => {
     });
     const starting = (log: string[], said: Said) =>
       filedAlready().then((doors) =>
-        create(doors, serviceFrom([held], log), log, { builder: readingCircuits(log, said) }, VAULT).catch((x) => x)
+        create(doors, serviceFrom([held], log), log, { builder: readingCircuits(log, said) }, { resume: VAULT }).catch(
+          (x) => x
+        )
       );
 
     it("A VAULT WHOSE CIRCUITS ARE NOT THIS APP'S, OR WHOSE READ DOES NOT SAY, IS NOT STARTED", async () => {
@@ -692,6 +701,8 @@ describe('CREATING A VAULT', () => {
         startStanding: async () => ({
           standing: {
             adopted: false,
+            retired: false,
+            everStarted: false,
             removals: 0,
             adoption: {
               proposal: 'a1'.repeat(32),
@@ -711,9 +722,13 @@ describe('CREATING A VAULT', () => {
           throw new Error('stop here');
         }
       };
-      const e = await create(await filedAlready(), serviceFrom([held], log), log, { builder: notAdopted }, VAULT).catch(
-        (x) => x
-      );
+      const e = await create(
+        await filedAlready(),
+        serviceFrom([held], log),
+        log,
+        { builder: notAdopted },
+        { resume: VAULT }
+      ).catch((x) => x);
       /* RED WHEN: the adoption is raised, approved or carried out for a vault on an account this app cannot prove for. */
       expect(e).toBeInstanceOf(VaultStartOwed);
       expect(e.message).toMatch(
@@ -767,7 +782,7 @@ describe('CREATING A VAULT', () => {
     };
     const e = await createCompanyVault(
       { ...pacing, ...unadopted, ...doors, account: ACCOUNT, service: serviceFrom([held], log), builder: builder(log) },
-      VAULT
+      { resume: VAULT }
     ).catch((x: Error) => x);
     /* RED WHEN: a start opens the pool or sets a secret for a vault the service's rows say was adopted and the account's own set does not hold. */
     expect(e).toBeInstanceOf(VaultStartOwed);
@@ -790,7 +805,7 @@ describe('CREATING A VAULT', () => {
           service: serviceFrom([held], log),
           builder: b
         },
-        VAULT
+        { resume: VAULT }
       )
     ).resolves.toEqual({ vault: VAULT, state: 'started' });
     /* RED WHEN: a start ends with the records' newest secret one the vault does not hold, so every deposit and payment after it refuses. */
@@ -829,7 +844,7 @@ describe('CREATING A VAULT', () => {
           builder: b,
           secretKeptHere: kept
         },
-        VAULT
+        { resume: VAULT }
       )
     ).resolves.toEqual({ vault: VAULT, state: 'started' });
     expect(newestSecretIn((await doors.records('nonce-secret').get(VAULT))!)).toBe(theVaults);
@@ -844,7 +859,7 @@ describe('CREATING A VAULT', () => {
         service: serviceFrom([setOnChain], log),
         builder: b
       },
-      VAULT
+      { resume: VAULT }
     ).catch((x) => x);
     expect(e).toBeInstanceOf(VaultStartOwed);
     expect(messageOf(e)).toMatch(/already holds a secret[^]*on the device whose wallet made it/);
@@ -873,7 +888,7 @@ describe('CREATING A VAULT', () => {
         service,
         builder: { ...builder(log), sealingKeys: sealingKeysOf(ADA, another) }
       },
-      VAULT
+      { resume: VAULT }
     ).catch((x) => x);
     expect(e.name).toBe('VaultStartOwed');
     expect(e.vault).toBe(VAULT);
@@ -898,6 +913,8 @@ describe('CREATING A VAULT', () => {
         startStanding: async (i) => ({
           standing: {
             adopted: true,
+            retired: false,
+            everStarted: false,
             removals: 0,
             adoption: {
               proposal: 'a1'.repeat(32),
@@ -974,7 +991,7 @@ describe('CREATING A VAULT', () => {
           builder: { ...unset(copiesOf(ADA.seat, secret))(log), sealingKeys: sealingKeysOf(ADA, another) },
           secretReaders: over.secretReaders ?? believed
         },
-        VAULT
+        { resume: VAULT }
       ).catch((x) => x);
       return { e, log };
     };
@@ -1101,7 +1118,7 @@ describe('CREATING A VAULT', () => {
             service,
             builder: unset([])(log)
           },
-          VAULT
+          { resume: VAULT }
         ).catch((x) => x);
         return { e, log, filed: await doors.records('nonce-secret').get(VAULT), mine };
       };
@@ -1156,6 +1173,11 @@ describe("A NEW VAULT'S NAME AND DESCRIPTION, FILED ONCE THIS DEVICE HAS READ IT
       standIn<DirectoryHere>({ ...(await kept.doors.directory()), another: new Set(), holders: { seats: ['ada'] } });
     return {
       ...doors,
+      handOver: deploysGoTo(doors.handOver, {
+        vaultDeploy: async () => {
+          log.push('sent deploy');
+        }
+      }),
       proposals: { ...kept.doors, directory },
       ...(records === undefined ? {} : { vaultInfo: records }),
       log: kept.log
@@ -1166,19 +1188,20 @@ describe("A NEW VAULT'S NAME AND DESCRIPTION, FILED ONCE THIS DEVICE HAS READ IT
     log: string[],
     resume?: Hex,
     info?: { name: string; description: string }
-  ) =>
-    createCompanyVault(
+  ) => {
+    const service = serviceFrom([held], log);
+    return createCompanyVault(
       {
         ...pacing,
         ...walletReadsTheVault,
         ...doors,
         account: ACCOUNT,
-        service: serviceFrom([held], log),
+        service,
         builder: builder(log)
       },
-      resume,
-      info
+      { resume, info }
     );
+  };
 
   it("IS FILED ONCE THIS DEVICE HAS READ THE NEW VAULT AS THE COMPANY'S, BY THE SEAT THAT CREATES IT, AND EVERY SIGNER OPENS IT", async () => {
     const log: string[] = [];
@@ -1191,15 +1214,15 @@ describe("A NEW VAULT'S NAME AND DESCRIPTION, FILED ONCE THIS DEVICE HAS READ IT
      * RED WHEN: the name is filed before the vault is sent or before this device has read it as born held by the company,
      * or after the start rather than right after that read.
      */
-    expect(log.slice(0, 4)).toEqual([
+    expect(log.slice(0, 5)).toEqual([
       expect.stringMatching(/^build vault/u),
       'sent deploy',
       expect.stringMatching(/^read the deploy/u),
+      'recorded the vault',
       "filed the vault's name v1"
     ]);
-    /* RED WHEN: the version filed is not under the vault's address, or is not entered in the company's records. */
+    /* RED WHEN: the version filed is not under the vault's address. */
     expect(info.kept[0]!.id).toBe(VAULT);
-    expect(doors.log).toContain(`entered ${VAULT}`);
     /* RED WHEN: the record is sealed to anything but the company's key every seat holds. */
     expect(openVaultInfo(info.kept[0]!, COMPANY_KEY)).toEqual({
       name: 'Payroll UK',
@@ -1214,7 +1237,7 @@ describe("A NEW VAULT'S NAME AND DESCRIPTION, FILED ONCE THIS DEVICE HAS READ IT
     const notBorn = {
       ...builder(log),
       vaultAsDeployed: async () => ({
-        refusal: 'this is not a vault this company can use: held by other keys. Nothing was sent.'
+        refusal: 'this is not a vault this company can use: held by other keys.'
       })
     };
     const e = await createCompanyVault(
@@ -1226,8 +1249,7 @@ describe("A NEW VAULT'S NAME AND DESCRIPTION, FILED ONCE THIS DEVICE HAS READ IT
         service: serviceFrom([held], log),
         builder: notBorn
       },
-      undefined,
-      { name: 'Payroll UK', description: '' }
+      { info: { name: 'Payroll UK', description: '' } }
     ).catch((x) => x);
     expect(e).toBeInstanceOf(VaultNotTheCompanys);
     /* RED WHEN: a vault this device does not believe is the company's is given a name in the company's records. */
@@ -1245,8 +1267,7 @@ describe("A NEW VAULT'S NAME AND DESCRIPTION, FILED ONCE THIS DEVICE HAS READ IT
         service: serviceFrom([view({ onChain: false })], unseen),
         builder: builder(unseen)
       },
-      undefined,
-      { name: 'Payroll UK', description: '' }
+      { info: { name: 'Payroll UK', description: '' } }
     ).catch((x) => x);
     expect(owed).toBeInstanceOf(VaultStartOwed);
     /* RED WHEN: a vault the chain has not shown yet is named before this device has read it. */
@@ -1261,6 +1282,8 @@ describe("A NEW VAULT'S NAME AND DESCRIPTION, FILED ONCE THIS DEVICE HAS READ IT
         ...pacing,
         ...walletReadsTheVault,
         ...doors,
+        /* Each press is another device's: none finds a vault the one before it made. */
+        making: startDoors().making,
         account: ACCOUNT,
         service: serviceFrom([held], log),
         builder: builder(log),
@@ -1290,7 +1313,8 @@ describe("A NEW VAULT'S NAME AND DESCRIPTION, FILED ONCE THIS DEVICE HAS READ IT
     const quiet = await press({
       onChain: async (v: string) => {
         reads += 1;
-        if (reads > 1) throw new Error('the wallet is closed');
+        /* Before the send the account is read twice: for the vaults not finished, and for who is to hold this one. */
+        if (reads > 2) throw new Error('the wallet is closed');
         return onChain(v);
       }
     });
@@ -1323,6 +1347,11 @@ describe("A NEW VAULT'S NAME AND DESCRIPTION, FILED ONCE THIS DEVICE HAS READ IT
       expect(after, why).toBeInstanceOf(VaultStartOwed);
       expect(after, why).toMatchObject({ vault: VAULT });
       expect(log, why).toContain('sent deploy');
+      /* RED WHEN: a vault whose making could not be read is not said to be one to try again, as a deposit into it is. */
+      if (why === 'the worker failed')
+        expect(messageOf(after)).toMatch(
+          /could not be read on this device \(the worker failed\)\. Try again in a minute\./u
+        );
     }
   });
 

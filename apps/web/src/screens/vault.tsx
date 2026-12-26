@@ -1,5 +1,3 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react';
 import {
   Invoice01Icon,
   RefreshIcon,
@@ -8,6 +6,8 @@ import {
   Shield01Icon,
   ShieldOffIcon
 } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react';
+import { type ReactNode, useEffect, useState } from 'react';
 import {
   Amount,
   AMOUNT_KIND,
@@ -17,64 +17,61 @@ import {
   EmptyState,
   formatTimeAgo,
   PageHeader,
+  type PrivateAmount,
+  type PublicAmount,
   Section,
   SectionRow,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
   useLanguage,
-  useText,
-  type PrivateAmount,
-  type PublicAmount
+  useText
 } from 'vaults-ui';
 import { COLUMN_SIZE, DataTable, type DataTableColumn, type DataTableFilter } from 'vaults-ui/data-table';
-import { isPending, PendingPill, useStandingSays, useVaultActions, VaultName } from '../records/vault-pending.js';
-import {
-  canPay,
-  legOfRetry,
-  openOneOffsOf,
-  retiredBy,
-  type CompanyRecords,
-  type OneOffRow
-} from '../adapters/company-records.js';
-import { type VaultRow } from '../adapters/company-rows.js';
+
 import { ChangeThreshold } from '../actions/change-threshold.js';
+import { DepositActions, DepositStrip } from '../actions/deposit.js';
 import { OneOffPayment } from '../actions/one-off.js';
 import { PayRun } from '../actions/pay-run.js';
-import { DepositActions, DepositStrip } from '../actions/deposit.js';
+import { RetireVault } from '../actions/retire-vault.js';
+import {
+  canPay,
+  type CompanyRecords,
+  legOfRetry,
+  type OneOffRow,
+  openOneOffsOf,
+  retiredBy
+} from '../adapters/company-records.js';
+import { type VaultRow } from '../adapters/company-rows.js';
+import { READ } from '../adapters/reads.js';
 import { PRIVATE_MONEY } from '../adapters/vault-private-money.js';
 import { PAGE } from '../pages.js';
-import { PageLink, useCurrentPage } from '../router.js';
+import { PaidWords, PrivateMoneyUnshown, ReadOf, useDay, useMonth, WithRecords } from '../records/parts.js';
+import { RetiredMayHold, retiredVaultShown, useRetiredVaultOnChain } from '../records/retired-vault.js';
 import {
   holdsMoney,
   MONEY,
-  PaidWords,
-  PrivateMoneyUnshown,
-  ReadOf,
-  useDay,
-  useMonth,
+  privateSideRead,
+  publicSideRead,
   useVaultMoney,
-  WithRecords,
+  useVaultMoneyRead,
   type VaultMoney
-} from '../records/parts.js';
-import { RetireVault } from '../actions/retire-vault.js';
-import { RetiredMayHold, retiredVaultShown, useRetiredVaultOnChain } from '../records/retired-vault.js';
-import { READ } from '../adapters/reads.js';
+} from '../records/vault-money.js';
+import { VaultName } from '../records/vault-names.js';
+import { isPending, PendingPill, useStandingSays, useVaultActions } from '../records/vault-pending.js';
+import { PageLink, useCurrentPage } from '../router.js';
 
-/**
- * A VAULT'S OWN PAGE: its name, with the Pending pill when it waits on
- * something and where it stands when it does not; the money it holds, in the
- * kit's table; its payouts; and depositing and checking the last deposit,
- * which open the right-hand panel, as does paying someone from the vault
- * (a one-off payment, raised from Send on a row or from Pay someone) and
- * approving one the vault's signers have raised and the chain holds open.
- * Paying a vault's money out in other ways is not built yet.
- *
- * ITS MONEY IS READ WHEN THE PAGE IS SHOWN, and can be read again: privately
- * on this device, with this signer's own keys, and publicly from the
- * company's service. A row an asset and state, private and public never
- * added together.
- */
+/** The company's record of the newest retire of `vault` the records hold carried out, by its name; null when there is none. */
+const retireOf = (records: CompanyRecords, vault: string): string | null => {
+  if (records.proposals.of !== READ.read) return null;
+  const carried = records.proposals.value
+    .filter((p) => retiredBy(p) === vault.toLowerCase())
+    .sort((a, b) => b.raisedAt.localeCompare(a.raisedAt));
+  return carried[0]?.id ?? null;
+};
+
+/** A vault's own page: its name and standing, the money it holds, its payouts, and what is done with it, each opening in
+ * the right-hand panel. */
 export function Vault() {
   const t = useText();
   const { params } = useCurrentPage();
@@ -99,11 +96,8 @@ export function Vault() {
   );
 }
 
-/**
- * THE VAULT THE PAGE SHOWS: its name, its two actions, a deposit that runs or has ended, its money and its payouts. A
- * deposit that finishes makes the money below be read again. A vault retired shows neither action; one adopted again
- * after a retire the records hold carried out pays out and offers no deposit, which the vault itself refuses once retired.
- */
+/** The vault the page shows. A deposit that finishes makes the money be read again. One retired shows neither action; one
+ * adopted again after a retire pays out and offers no deposit, which the vault itself refuses. */
 function VaultBody({ records, vault, number }: { records: CompanyRecords; vault: VaultRow; number: number }) {
   const t = useText();
   const day = useDay();
@@ -121,26 +115,21 @@ function VaultBody({ records, vault, number }: { records: CompanyRecords; vault:
             <PendingPill vault={vault} />
           </span>
         }
-        description={t('vaults.tile.created', { date: day(vault.createdAt) })}
+        description={vault.recordedAt === null ? undefined : t('vaults.tile.recorded', { date: day(vault.recordedAt) })}
         actions={
           <>
             {vault.retired === true ? null : <PaySomeone vault={vault.vault} />}
             {vault.retired === true || retireOf(records, vault.vault) !== null ? null : (
-              <DepositActions company={company} vault={vault.vault} standing={vault.standing} />
+              <DepositActions company={company} vault={vault.vault} />
             )}
             <RetireOrAdoptAgain records={records} vault={vault} />
           </>
         }
       />
-      <DepositStrip
-        company={company}
-        vault={vault.vault}
-        standing={vault.standing}
-        onDone={() => setDeposited((n) => n + 1)}
-      />
-      {isPending(vault.standing) ? null : (
+      <DepositStrip company={company} vault={vault.vault} onDone={() => setDeposited((n) => n + 1)} />
+      {isPending(vault) ? null : (
         <p className="text-sm" data-standing={vault.standing}>
-          {says(vault.standing)}
+          {says(vault)}
         </p>
       )}
       <Approvals vault={vault} />
@@ -151,11 +140,8 @@ function VaultBody({ records, vault, number }: { records: CompanyRecords; vault:
   );
 }
 
-/**
- * A vault the company's account holds is retired from here; one it retired is adopted again from here while it still
- * holds money, under the newest retire the company's records hold carried out for it. Both are asked of the wallet,
- * which reads the chain itself and refuses a vault still holding money, or a retire the chain does not show carried out.
- */
+/** Retires a vault the company's account holds, or adopts again one it retired that still holds money, under the newest
+ * retire carried out for it. The wallet reads the chain itself and refuses what it does not show. */
 function RetireOrAdoptAgain({ records, vault }: { records: CompanyRecords; vault: VaultRow }) {
   const t = useText();
   const { inPanel } = useVaultActions();
@@ -193,15 +179,6 @@ function AdoptAgain({ company, vault, retired }: { company: string; vault: strin
   );
 }
 
-/** The company's record of the newest retire of `vault` the records hold carried out, by its name; null when there is none. */
-const retireOf = (records: CompanyRecords, vault: string): string | null => {
-  if (records.proposals.of !== READ.read) return null;
-  const carried = records.proposals.value
-    .filter((p) => retiredBy(p) === vault.toLowerCase())
-    .sort((a, b) => b.raisedAt.localeCompare(a.raisedAt));
-  return carried[0]?.id ?? null;
-};
-
 /** Paying someone from this vault, from the page's title line: opens the one-off payment in the shell's panel, where its answer survives the records being read again. */
 function PaySomeone({ vault }: { vault: string }) {
   const t = useText();
@@ -217,11 +194,8 @@ function PaySomeone({ vault }: { vault: string }) {
   );
 }
 
-/**
- * THE APPROVALS THIS VAULT ASKS FOR, as the chain holds them, and the control to change them. Only a vault the account adopted
- * has a number. The control opens in the shell's panel, never here: this page stands under the company's records, which a
- * change reads again, emptying everything drawn under them, and a result drawn here would go with them.
- */
+/** The approvals this vault asks for, as the chain holds them, and the control to change them. It opens in the shell's
+ * panel, since a change reads the records again and empties everything drawn under them. */
 function Approvals({ vault }: { vault: VaultRow }) {
   const t = useText();
   const { inPanel } = useVaultActions();
@@ -281,11 +255,8 @@ function heldRows(money: VaultMoney): HeldRow[] {
   ];
 }
 
-/**
- * AN ACTION DRAWN AS AN ICON, named by its hover text. A disabled one keeps
- * its hover text and its name: what holds the button can be reached with the
- * keyboard and says it is disabled, which a disabled button cannot.
- */
+/** An action drawn as an icon, named by its hover text. A disabled one keeps both, on a holder the keyboard reaches, which
+ * a disabled button does not give. */
 function IconAction({
   icon,
   label,
@@ -320,39 +291,19 @@ function IconAction({
   );
 }
 
-/**
- * THE MONEY THE VAULT HOLDS, in the kit's table: a row an asset and state,
- * with its balance, whether it is private or public, and sending it, which
- * opens a one-off payment in that currency in the shell's panel, and shielding
- * or unshielding it, not built yet and so disabled. Tabs show
- * every row, those held privately or those held publicly. Checking again is
- * on the title line, with how long ago it was read. Under the table, a side
- * that could not be read says so, and for the private side says why; a
- * vault that holds nothing privately yet and a private record that was not
- * believed each say that; a currency the registry does not know is counted.
- */
+/** The money the vault holds: a row an asset and state, with what can be done with it, and under the table what each side
+ * that has no amount says instead. */
 function MoneyHeld({ company, vault, deposited }: { company: string; vault: string; deposited: number }) {
   const t = useText();
   const { inPanel } = useVaultActions();
   const language = useLanguage();
   const [asked, setAsked] = useState(0);
-  const money = useVaultMoney(company, vault, asked + deposited);
+  const { money, readAt } = useVaultMoneyRead(company, vault, asked + deposited);
   const reading = money.private === MONEY.reading || money.public === MONEY.reading;
-  const [readAt, setReadAt] = useState<Date | null>(null);
-  const [now, setNow] = useState(() => new Date());
-  /* How long ago is said of the last read that read both sides, a vault with nothing held yet counting as read; a read that failed, or a record not believed, does not make the page look fresher. */
-  const privateRead =
-    money.private !== MONEY.reading &&
-    (money.private.of === PRIVATE_MONEY.held || money.private.of === PRIVATE_MONEY.nothingYet);
-  const publicRead = typeof money.public !== 'string';
+  const privateRead = privateSideRead(money);
+  const publicRead = publicSideRead(money);
   const bothRead = privateRead && publicRead;
-  useEffect(() => {
-    if (bothRead) {
-      const at = new Date();
-      setReadAt(at);
-      setNow(at);
-    }
-  }, [bothRead, money]);
+  const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), TICK_MS);
     return () => clearInterval(timer);
@@ -409,7 +360,7 @@ function MoneyHeld({ company, vault, deposited }: { company: string; vault: stri
     <span className="flex items-center gap-2">
       {readAt === null ? null : (
         <span className="text-sm text-muted-foreground" data-updated>
-          {t('vault.money.updated', { ago: formatTimeAgo(readAt, now, language) })}
+          {t('vault.money.updated', { ago: formatTimeAgo(readAt, now < readAt ? readAt : now, language) })}
         </span>
       )}
       <IconAction
@@ -466,12 +417,8 @@ function MoneyHeld({ company, vault, deposited }: { company: string; vault: stri
   );
 }
 
-/**
- * What the company's runs pay out of this vault, one row a currency of a run. Pay opens in the shell's panel, which keeps the
- * result when the records are read again after a payment, which a result drawn here would not. It is offered for a leg of a run
- * (or a retry on it, from its own proposal) only when the chain shows that proposal approved and the leg not paid in full; the
- * wallet decides again on the window and on what the chain holds before it pays.
- */
+/** What the company's runs pay out of this vault, one row a currency of a run. Pay opens in the shell's panel, which keeps
+ * the result when the records are read again, and is offered only as `canPay` says. */
 function Payouts({ records, vault, number }: { records: CompanyRecords; vault: string; number: number }) {
   const t = useText();
   const month = useMonth();
@@ -536,13 +483,8 @@ function Payouts({ records, vault, number }: { records: CompanyRecords; vault: s
   );
 }
 
-/**
- * The one-off payments the vault's signers have raised that wait on a signer, one row each: who is paid, how much, why, and how many
- * approvals it has of those it needs; nothing is drawn while none waits. Those the chain holds open are listed for approval, Approve
- * and pay; those it holds approved and shows not yet paid are listed apart, with Pay, since paying does not take them off the chain.
- * Either opens the payment in the shell's panel, because the records are read again after the wallet acts and a result drawn here
- * would go with them. A payment shown paid, or whose payment was not read, is not listed.
- */
+/** The vault's one-off payments that wait on a signer: those held open to approve and pay, and, apart, those held approved
+ * and shown not paid. Either opens in the shell's panel, which keeps the result when the records are read again. */
 function OneOffs({ records, vault }: { records: CompanyRecords; vault: string }) {
   const t = useText();
   const { inPanel } = useVaultActions();

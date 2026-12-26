@@ -10,6 +10,7 @@ import {
   openStateRecord,
   stateRecordId
 } from 'vaults-core/core/founding-state.js';
+import { RefusedBecause } from 'vaults-core/core/refused-because.js';
 import { runFilingRefusal } from 'vaults-core/core/run-filing.js';
 import {
   assetOfLeg,
@@ -39,6 +40,7 @@ import { FOUNDING_ASKED, foundingRecordRefusalHere } from './founding-seat-here.
 import type { RoundOnChain } from './governed-call-builder.js';
 import { keysByPurpose } from './keys-by-purpose.js';
 import { type OneOffsHere, oneOffsHere } from './one-off-here.js';
+import { type OwnRunsEntered, runsListedEntering, type RunsRead } from './own-run-unentered.js';
 import { payKeyMadeWith } from './pay-key-made-with.js';
 import { knownEntriesOf, paymentEntriesOf } from './payment-entries.js';
 import { paymentsReadFor } from './payments-read-here.js';
@@ -77,6 +79,8 @@ export interface CompanyRecordsHere {
   readonly state: (id: string) => Promise<SealedCompanyRecord | null>;
   /** The company's runs, sealed as they are stored. */
   readonly runs: () => Promise<readonly SealedRun[]>;
+  /** What this seat enters again a run it raised with, when its entry was lost; a page has no seat key and is given none. */
+  readonly ownRuns?: OwnRunsEntered;
   /** The company's proposals, sealed as they are stored. Read where a raise or a retry is made here. */
   readonly proposals?: () => Promise<readonly SealedProposal[]>;
   /** Where each proposal stands on the chain, read only at the indexer the person's own wallet names. */
@@ -115,11 +119,12 @@ export interface CompanyRecordsHere {
  * The company's runs as the service lists them, refused as withheld when one the records name is left out (`listedHere`);
  * a run sealed under a key older than the one in force at its entry is left out by name.
  */
-export async function runsListedHere(
-  records: Pick<CompanyRecordsHere, 'runs' | 'directory'>
-): Promise<Listed<SealedRun>> {
-  const [runs, here] = await Promise.all([records.runs(), records.directory(kindAsked('run'))]);
-  return listedHere(here, 'run', runs, 'payroll run');
+export function runsListedHere(records: RunsRead): Promise<Listed<SealedRun>> {
+  const { proposals, roundsOnChain, directory } = records;
+  return runsListedEntering(
+    records,
+    proposals === undefined ? undefined : () => proposalsListedHere({ proposals, roundsOnChain, directory })
+  );
 }
 
 /**
@@ -141,9 +146,9 @@ export async function proposalsListedHere(
 }
 
 /** Why this device could not read a run from the company's records. Nothing is built without it. */
-export class RunNotReadHere extends Error {
+export class RunNotReadHere extends RefusedBecause {
   constructor(why: string, options?: { cause?: unknown }) {
-    super(`${why} Nothing was built or sent.`, options);
+    super(why, 'Nothing was built or sent.', options);
     this.name = 'RunNotReadHere';
   }
 }
@@ -163,8 +168,7 @@ export async function signedStateHere(
   readonly assetBlinding: string;
 }> {
   const rec = await records.state(stateRecordId(FOUNDING_KEY_EPOCH));
-  if (rec === null)
-    throw new RunNotReadHere(CREATED_BEFORE_SIGNED_STATE.replace(/ Nothing was approved or sent\./u, ''));
+  if (rec === null) throw new RunNotReadHere(CREATED_BEFORE_SIGNED_STATE);
   const refused = foundingRecordRefusalHere(await records.directory(FOUNDING_ASKED), rec, (key) =>
     foundingStateRefusal(rec, accountId, key)
   );

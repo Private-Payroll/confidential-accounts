@@ -26,7 +26,7 @@ import { proveSeatKeys } from 'vaults-core/core/seat-invite-proof.js';
 import { rightsRecordFor } from 'vaults-core/core/seat-rights.js';
 import type { PendingSignerPayload } from 'vaults-core/core/types.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
-import { handedOver } from 'vaults-web-shared/hand-over.js';
+import { handedOver, RECORDED_ALREADY } from 'vaults-web-shared/hand-over.js';
 import {
   type Keyring,
   type PendingSeat,
@@ -42,7 +42,7 @@ import { seatAt } from '../keyring/seat-at.js';
 import { heldAt } from './claim-by-address.js';
 import { pinnedFor } from './company-pin.js';
 import { type ActionDefinition, type ActionStep, type StepContext, StepRefused, type Words } from './definition.js';
-import { handOverFor, handOverMarked } from './hand-over-in-the-wallet.js';
+import { handOverMarked, handOverOfAStep } from './hand-over-in-the-wallet.js';
 import { seated } from './holders-moved-here.js';
 import { pinnedAndOwedHere } from './seat-invited-pinned.js';
 import { fieldOf, isSealed, refuse, type SeatInvitedReach, why } from './seat-invited-reach.js';
@@ -70,6 +70,21 @@ const coinSecretKeyOf = (seed: Parameters<typeof ZswapSecretKeys.fromSeed>[0]): 
     /* the keys are dropped either way */
   }
   return coinSecretKey;
+};
+
+/** A kept seat as this action holds one, or null for one kept with too little to take it up again. */
+const seatKept = (p: PendingSeat, scheme: Parameters<typeof leafOfKept>[1]): Seat | null => {
+  if (typeof p.seat !== 'number' || p.opening === undefined) return null;
+  return {
+    n: p.seat,
+    signingSecret: p.signingSecret,
+    wrappingSecret: p.wrappingSecret,
+    blinding: p.blinding,
+    scope: p.scope,
+    ...(p.rights === undefined ? {} : { rights: p.rights }),
+    opening: p.opening,
+    leaf: leafOfKept(p, scheme) as Hex
+  };
 };
 
 /** Whether the chain's read of the roles came back as a refusal rather than the entries asked for. */
@@ -247,19 +262,6 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
         const { leafAtAll: _all, ...s } = d;
         return s;
       };
-      const fromKept = (p: PendingSeat): Seat | null => {
-        if (typeof p.seat !== 'number' || p.opening === undefined) return null;
-        return {
-          n: p.seat,
-          signingSecret: p.signingSecret,
-          wrappingSecret: p.wrappingSecret,
-          blinding: p.blinding,
-          scope: p.scope,
-          ...(p.rights === undefined ? {} : { rights: p.rights }),
-          opening: p.opening,
-          leaf: leafOfKept(p, scheme) as Hex
-        };
-      };
 
       if (took !== null) {
         const t = took.toLowerCase();
@@ -274,7 +276,7 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
       }
 
       if (keptForThis !== null) {
-        const kept = fromKept(keptForThis);
+        const kept = seatKept(keptForThis, scheme);
         if (kept !== null && kept.scope === scope) {
           seat = kept;
           return seat;
@@ -405,34 +407,23 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
           } catch (e) {
             return refuse('not-built', { says: messageOf(e) });
           }
-          const viaService = async (): Promise<void> => {
-            const sent = await ctx.invitations.seat(o.invitation, { acceptance: o.acceptance, tx });
-            if (sent.status !== 200) {
-              const said = fieldOf(sent.body, 'error');
-              refuse('not-sent', { says: typeof said === 'string' ? said : `the service answered ${sent.status}` });
-            }
-          };
           const handed = { over: false };
-          ctx.movesWhoHolds(
-            [ctx.invitations.seatCall(o.invitation), { circuit: 'seatInvited', contract: String(account) }],
-            seated(s.leaf, Number(threshold))
-          );
-          const over = handOverMarked(handOverFor(ctx, reach.chain()), handed);
+          ctx.movesWhoHolds([{ circuit: 'seatInvited', contract: String(account) }], seated(s.leaf, Number(threshold)));
+          const step = { company, chain: reach.chain(), invitation: { id: o.invitation, acceptance: o.acceptance } };
+          const over = handOverMarked(handOverOfAStep(ctx, step), handed);
           try {
             await handedOver(over, {
               tx,
               call: { kind: 'account-call', contract: account, circuit: 'seatInvited' },
-              viaService,
-              after: async () => undefined
+              before: RECORDED_ALREADY
             });
           } catch (e) {
             /*
-             * Once this wallet handed the seat to the chain itself, on any path, the seat may be taken, and the step
-             * says so. Otherwise, on the chain path, the person's own wallet's refusal, in this step's words.
+             * Once this wallet handed the seat over, the seat may be taken, and the step says so. Otherwise it is the
+             * person's own wallet's refusal, in this step's words.
              */
             if (e instanceof StepRefused) throw e;
             if (handed.over) refuse('may-be-sent', { says: messageOf(e) });
-            if (over.path === 'service') throw e;
             refuse('not-sent', { says: messageOf(e) });
           }
         }

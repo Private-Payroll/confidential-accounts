@@ -22,13 +22,8 @@ import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.j
 
 import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
 import { approversHere, runsOutrunHere } from './approvers-here.js';
-import {
-  type CompanyChain,
-  type CompanyReach,
-  companyReachFor,
-  governanceDoorsFor,
-  keptReach
-} from './company-reach.js';
+import { governanceDoorsFor } from './company-doors-of-the-step.js';
+import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import {
   type ActionDefinition,
   type ActionStep,
@@ -51,6 +46,7 @@ import {
 import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 import { anchorDirectoryDoorIn } from './upkeep-anchor-doors.js';
+import { vaultCalled } from './vault-named.js';
 
 /** What the wallet reads: the company's chain and builder, its pause, and how long it waits for the chain. */
 export interface ChangeThresholdReach {
@@ -232,6 +228,7 @@ export function thresholdKind(
         values: { proposal: intent.fields['proposal'] ?? '' },
         from: 'page'
       },
+      ...(which === 'threshold' ? [] : [vaultCalled(intent)]),
       which === 'threshold'
         ? {
             key: 'act.change-threshold.shown.threshold',
@@ -240,7 +237,7 @@ export function thresholdKind(
           }
         : {
             key: 'act.change-threshold.shown.vault-threshold',
-            values: { threshold: intent.fields['threshold'] ?? '', vault: intent.fields['vault'] ?? '' },
+            values: { threshold: intent.fields['threshold'] ?? '' },
             from: 'page'
           },
       ...consequencesOf(intent, which),
@@ -317,6 +314,7 @@ export function changeThresholdAction(reach: ChangeThresholdReach): ActionDefini
   return Object.freeze({
     headline: 'act.change-threshold.headline',
     shown: async (intent: ActIntent): Promise<readonly ShownLine[]> => [
+      ...(intent.fields['vault'] === undefined ? [] : [vaultCalled(intent)]),
       intent.fields['vault'] === undefined
         ? {
             key: 'act.change-threshold.shown.threshold',
@@ -325,7 +323,7 @@ export function changeThresholdAction(reach: ChangeThresholdReach): ActionDefini
           }
         : {
             key: 'act.change-threshold.shown.vault-threshold',
-            values: { threshold: intent.fields['threshold'] ?? '', vault: intent.fields['vault'] },
+            values: { threshold: intent.fields['threshold'] ?? '' },
             from: 'page' as const
           },
       ...consequencesOf(intent, intent.fields['vault'] === undefined ? 'threshold' : 'vault-threshold'),

@@ -1,11 +1,9 @@
-/**
- * **THE CHAIN, READ IN THE VAULT WORKER AT THE INDEXER THE PERSON'S OWN WALLET NAMES**: a vault as deployed and as
- * it stands, what a call is built on at one block, whether the account is on the chain, a transaction's events and
- * the transaction that created a note. Never read by the page or the company's service.
- */
-import { newestTimeToLive, type VaultBuilderDeps } from './vault-builder.js';
+/* What the chain holds, read in the vault worker at the indexer the person's own wallet names, never by the page or the
+ * company's service: a vault, an account, what a call is built on, and what a transaction did. */
 import { fromBase64 } from 'vaults-core/core/base64-bytes.js';
+
 import { vaultAsDeployed } from './vault-as-deployed.js';
+import { newestTimeToLive, type VaultBuilderDeps } from './vault-builder.js';
 import type { VaultAnswer, VaultAsk } from './vault-worker-client.js';
 import type { WorkerDeps } from './vault-worker-deps.js';
 
@@ -51,13 +49,16 @@ export const chainReadsAnswered = async (
        * The vault as the chain holds it, and with `account` that account's circuits, from the indexer the wallet names,
        * read here and never by the page or the service.
        */
-      const { readVaultOnChain, vaultChainSourceAt } = await import('./vault-on-chain-here.js');
+      const { readVaultAtABlock, readVaultOnChain, vaultChainSourceAt } = await import('./vault-on-chain-here.js');
       const source = (d.chainSourceAt ?? vaultChainSourceAt)(ask.indexer);
       return {
         id: ask.id,
         ok: true,
         ask: 'vault-on-chain',
-        read: await readVaultOnChain(d, source, ask.vault, ask.account)
+        read:
+          ask.atABlock === true
+            ? await readVaultAtABlock(d, source, ask.vault)
+            : await readVaultOnChain(d, source, ask.vault, ask.account)
       };
     }
     case 'vaults-on-chain': {

@@ -9,13 +9,12 @@ import { contractCallsOf } from 'vaults-core/midnight/contract-call-built.js';
 import type { ContractHistory } from 'vaults-core/midnight/contract-history.js';
 import type { indexerTransactionsByIdentifier } from 'vaults-core/midnight/note-index.js';
 import { detailsOfKind } from 'vaults-core/midnight/vault-details.js';
-import { keyLocationOf, ZKIR_ENGINES } from 'vaults-core/midnight/wasm-proving.js';
 
 import { once } from './company-view-doors.js';
 import type { GovernedCallDeps } from './governed-call-builder.js';
 import { type IDBFactoryLike, IndexedDbArtefactCache } from './key-material.js';
 import { toldOfEachCall, toldThePage } from './proving-told-to-the-page.js';
-import { checkedAccountKeys, provingWarmed, thisBuildsSources } from './this-builds-proving-material.js';
+import { checkedAccountKeys, thisBuildsSources } from './this-builds-proving-material.js';
 import type { VaultBuilderDeps } from './vault-builder.js';
 import type { VaultChainSource } from './vault-on-chain-here.js';
 import { proofProviderOnWorkers, provedTransaction } from './vault-proof-workers.js';
@@ -50,8 +49,6 @@ export type WorkerDeps = Omit<VaultBuilderDeps, 'network' | 'ledger'> & {
     accountExpectedVk?: Readonly<Record<string, string>>;
     /** Every vault circuit's verifying key, checked the same way against the compiled vault's own digests. */
     vaultKeys: CheckedVerifierKeys;
-    /** Fetches and checks the public parameters every circuit this app proves needs, and a deposit's keys, ahead of any proof. */
-    provingWarmed: () => Promise<void>;
     /** Where a vault is read from, at the indexer the wallet names; absent, the indexer itself. A test hands its own. */
     chainSourceAt?: (indexer: { indexerUri: string; indexerWsUri: string }) => VaultChainSource;
     /** Where an account's history is read from, at the indexer the wallet names; absent, the indexer itself. A test hands its own. */
@@ -62,16 +59,6 @@ export type WorkerDeps = Omit<VaultBuilderDeps, 'network' | 'ledger'> & {
       indexerWsUri: string;
     }) => ReturnType<typeof indexerTransactionsByIdentifier>;
   };
-
-/**
- * The size of public parameters a circuit file needs, read with the prover package its name says it is for: a
- * contract's circuit with the contract prover, one of the network's own with the network's.
- */
-const sizeOfCircuit = async (circuit: Uint8Array, location: string): Promise<number> => {
-  const kind = keyLocationOf(location)?.kind;
-  if (kind === undefined) throw new Error(`"${location}" names no circuit this app proves, so its size was not read.`);
-  return (await ZKIR_ENGINES[kind]()).Zkir.deserialize(circuit).getK();
-};
 
 /** The modules the worker builds with: WebAssembly or large, so imported only when first needed. */
 const modulesBuiltWith = () =>
@@ -159,7 +146,6 @@ export const loadDeps = (scope: LoaderScope): (() => Promise<WorkerDeps>) =>
       accountZkConfig: zkConfigOver(source, byCircuitName, accountRuntime),
       accountPure: account.pureCircuits,
       accountExpectedVk: account.expectedVk,
-      provingWarmed: () => provingWarmed(source, sizeOfCircuit),
       vaultKeys: checkedAccountKeys((c) => vaultFolder.artefact('verifier', c), vault.expectedVk, sha256, 'the vault'),
       accountLedger: account.ledger,
       /* The vault's two details circuits, paired once: what a payee's leaf is made with when a run is rebuilt here. */

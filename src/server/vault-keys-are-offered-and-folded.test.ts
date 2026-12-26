@@ -10,8 +10,8 @@ import { type Hex, toHex } from 'vaults-core/core/crypto.js';
 import { sealRoster, signedFoundingRoster } from 'vaults-core/core/roster-record.js';
 import type { VaultKeysOffer } from 'vaults-core/core/vault-keys.js';
 import { openVaultKeysOffer, rosterVaultKeys, signVaultKeys, vaultKeyIndexOf } from 'vaults-core/core/vault-keys.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
-import { type SealedCompanyRecord, signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { type SealedCompanyRecord, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { type ChainHolders, directoryEntryMade } from 'vaults-core/midnight/seat-directory.js';
 import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
 import { bodyField, bodyList, bodyString } from 'vaults-core/testing/answer-body.js';
@@ -307,8 +307,8 @@ describe('OFFERS, FOLDED BY A SEAT THE COMPANY BELIEVES', () => {
       const kept = under.call(this, scope);
       return {
         ...kept,
-        put: (rec, also) =>
-          kept.put(rec, async (ops) => {
+        file: (rec, entries, also) =>
+          kept.file(rec, entries, async (ops) => {
             await also?.({ ...ops, putVaultKeyIndex: () => Promise.reject(new Error('the index write failed')) });
           })
       };
@@ -480,7 +480,7 @@ describe('OFFERS, FOLDED BY A SEAT THE COMPANY BELIEVES', () => {
     const now = await rosterNow();
     const file = async (index: ReturnType<typeof vaultKeyIndexOf>) => {
       const version = (await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version + 1;
-      const rec = signCompanyFiling(
+      const rec = signedWithItsEntry(
         sealRoster(CO, { name: 'Acme', signers: now.account.signers }, version, 0, KEY),
         ADA.signingSecret as Hex
       );
@@ -579,7 +579,10 @@ describe('OFFERS, FOLDED BY A SEAT THE COMPANY BELIEVES', () => {
     const honestBo = now.account.signers.find((x) => x.id === ID.bo)!;
     const version = (await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version + 1;
     const signers = now.account.signers.map((x) => (x.id === ID.bo ? { ...x, userId: 'mallory' } : x));
-    const rec = signCompanyFiling(sealRoster(CO, { name: 'Acme', signers }, version, 0, KEY), ADA.signingSecret as Hex);
+    const rec = signedWithItsEntry(
+      sealRoster(CO, { name: 'Acme', signers }, version, 0, KEY),
+      ADA.signingSecret as Hex
+    );
     expect((await rosterFiledByAda(rec, { folded: [], index: vaultKeyIndexOf({ id: CO, signers }) })).status).toBe(201);
     await offer(BO);
     const folded = await foldOffersHere(deviceOf(ADA));
@@ -610,7 +613,7 @@ describe('OFFERS, FOLDED BY A SEAT THE COMPANY BELIEVES', () => {
         : x
     );
     const v2 = version + 2;
-    const rec2 = signCompanyFiling(
+    const rec2 = signedWithItsEntry(
       sealRoster(CO, { name: 'Acme', signers: rewritten }, v2, 0, KEY),
       ADA.signingSecret as Hex
     );
@@ -642,7 +645,10 @@ describe('OFFERS, FOLDED BY A SEAT THE COMPANY BELIEVES', () => {
     };
     const signers = [...now.account.signers, deeEntry];
     const version = (await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version + 1;
-    const rec = signCompanyFiling(sealRoster(CO, { name: 'Acme', signers }, version, 0, KEY), ADA.signingSecret as Hex);
+    const rec = signedWithItsEntry(
+      sealRoster(CO, { name: 'Acme', signers }, version, 0, KEY),
+      ADA.signingSecret as Hex
+    );
     chains.set(CO, seated([ADA, BO, DEE]));
     try {
       expect((await rosterFiledByAda(rec, { folded: [], index: vaultKeyIndexOf({ id: CO, signers }) })).status).toBe(
@@ -766,7 +772,7 @@ describe('VAULT KEYS ARE KEPT FOR ANY ENTRY THE PERSON FILED FOR THE SEAT, NEVER
     const version = (await keptNow.at(CO).read((reads) => reads.newestRoster()))!.version + 1;
     const index = vaultKeyIndexOf({ id: CO, signers: now.account.signers });
     const rosterNamed = (name: string) =>
-      signCompanyFiling(
+      signedWithItsEntry(
         sealRoster(CO, { name, signers: now.account.signers }, version, 0, KEY),
         ADA.signingSecret as Hex
       );

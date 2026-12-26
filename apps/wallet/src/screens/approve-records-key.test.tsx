@@ -1,47 +1,47 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
-import { act, cleanup, fireEvent, render } from '../testing/render.js';
-import { Buffer as PolyfillBuffer } from 'buffer/';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
+import { Buffer as PolyfillBuffer } from 'buffer/';
 import { identityFromSecret, identityFromWords } from 'midnight-identity/keys/derivation';
-import { parseAsk } from 'midnight-identity/profile/request';
-import type { RecordsKeyRequest } from 'midnight-identity/profile/request';
+import { secretFromWords } from 'midnight-identity/keys/derivation';
 import type { Channel } from 'midnight-identity/profile/channel';
+import type { ChannelWindow } from 'midnight-identity/profile/channel';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
+import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import {
+  type RecordsKeyAnswer,
   recordsKeySignedBy,
   seatBlinding,
-  signDirectoryEntry,
-  type RecordsKeyAnswer,
-  type SeatOpening
+  type SeatOpening,
+  signDirectoryEntry
 } from 'midnight-identity/profile/records-key';
+import type { RecordsKeyRequest } from 'midnight-identity/profile/request';
+import { parseAsk } from 'midnight-identity/profile/request';
 import { load } from 'midnight-identity/profile/store';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import type { LabelReader } from './company-on-chain.js';
-import { ApproveRecordsKey, type VaultReader } from './approve-records-key.js';
-import { liveLeafReader } from '../chain/seat-leaf.js';
-import { Approve } from './approve.js';
-import { secretFromWords } from 'midnight-identity/keys/derivation';
-import type { ChannelWindow } from 'midnight-identity/profile/channel';
-import { watchedStore } from '../testing/settled-store.js';
-import { watchedOpener } from '../testing/settled-channel.js';
+import type { ComponentProps } from 'react';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { afterEach, describe, expect, it } from 'vitest';
 
-/*
- * The screen a person sees when a company's page asks this wallet to sign their
- * records key for their seat: what is signed, the seat and whether the account
- * holds it now, one press, and an answer only after the press, carrying who
- * holds the account as this wallet read it.
- */
+import { liveLeafReader } from '../chain/seat-leaf.js';
+import { recordingChannel } from '../testing/recording-channel.js';
+import { act, cleanup, fireEvent, render } from '../testing/render.js';
+import { watchedOpener } from '../testing/settled-channel.js';
+import { watchedStore } from '../testing/settled-store.js';
+import { Approve } from './approve.js';
+import { ApproveRecordsKey, type VaultReader } from './approve-records-key.js';
+import type { LabelReader } from './company-on-chain.js';
+
+/* The screen that signs a person's records key for their seat: what is signed, whether the account holds the seat now,
+ * one press, and an answer only after it. */
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
 const NOW = 1_755_000_000_000;
 const identity = identityFromWords(TEST_MNEMONIC);
 const ORIGIN = 'https://payroll-a.example';
-const CO = 'co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071' as CompanyLabel;
-const OTHER = 'co_54ef954a25aefff8e1675af10a852ef29d5de5c63a51b64b978bf7bd0eaeca4e' as CompanyLabel;
-const ACCOUNT = 'dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8' as AccountAddress;
+const CO = companyLabelFrom('co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071');
+const OTHER = companyLabelFrom('co_54ef954a25aefff8e1675af10a852ef29d5de5c63a51b64b978bf7bd0eaeca4e');
+const ACCOUNT = accountAddressFrom('dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8');
 const SEAT = '5a'.repeat(32);
-const mine = committeeKeyFor(identity, CO) as { tag: string; value: string };
+const mine = committeeKeyFor(identity, CO);
 const SEATS = { committee: [mine], threshold: 1, seats: ['6b'.repeat(32), SEAT] };
 /* The chain, as this wallet reads it: the account carries the label, and its seats in the same read. */
 const chain =
@@ -49,8 +49,8 @@ const chain =
   async (account) =>
     account === ACCOUNT ? { of: 'carries', label, seats: { ...SEATS, ...over } } : { of: 'no-account' };
 
-const ask = (over: Record<string, unknown> = {}) =>
-  parseAsk(
+const ask = (over: Record<string, unknown> = {}): RecordsKeyRequest => {
+  const read = parseAsk(
     {
       schema: 'midnight-identity/disclosure-request/v1',
       kind: 'records-key',
@@ -65,7 +65,16 @@ const ask = (over: Record<string, unknown> = {}) =>
     },
     ORIGIN,
     NOW
-  ) as RecordsKeyRequest;
+  );
+  if (read.kind !== 'records-key') throw new Error('this ask is of another kind');
+  return read;
+};
+/** The answer this window gave, held to be a signed records key. */
+const theAnswer = ([first]: readonly unknown[]): RecordsKeyAnswer => {
+  const isAnswer = (x: unknown): x is RecordsKeyAnswer => typeof x === 'object' && x !== null && 'statement' in x;
+  if (!isAnswer(first)) throw new Error('this window gave no signed records key');
+  return first;
+};
 /* A seat made for `key` as a seating device makes one; its leaf is the account's own `signerLeaf`, run as this wallet runs it. */
 const seatMadeFor = async (
   key: { tag: 'schnorr'; value: string },
@@ -82,19 +91,17 @@ const seatMadeFor = async (
 };
 /* The signer who invited this person: their wallet key, and their seat on the account. */
 const inviter = identityFromSecret(new Uint8Array(32).fill(9));
-const inviterKey = committeeKeyFor(inviter, CO) as { tag: 'schnorr'; value: string };
+const inviterKey = { tag: 'schnorr' as const, value: committeeKeyFor(inviter, CO).value };
 const { seat: INVITER_SEAT, opening: inviterOpening } = await seatMadeFor(inviterKey, '7c'.repeat(32));
-const channelFor = (answers: unknown[]): Channel =>
-  ({
-    answer: (a) => {
-      answers.push(a);
-    },
-    refuse: (r) => {
-      answers.push({ refused: r });
-    },
-    stop: () => {}
-  }) as Channel;
-const consented = { ok: true } as never;
+const channelFor = (answers: unknown[]): Channel => recordingChannel(answers);
+/** A message as the browser delivers it: from the page's own window, at its origin. */
+const aMessageFrom = (source: object, data: unknown): MessageEvent => {
+  const event = new MessageEvent('message', { origin: ORIGIN, data });
+  Object.defineProperty(event, 'source', { value: source });
+  return event;
+};
+type Consent = ComponentProps<typeof ApproveRecordsKey>['consent'];
+const consented: Consent = { ok: true };
 const settle = async () => {
   await act(async () => {
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
@@ -111,7 +118,7 @@ const vaultChain =
 const draw = async (
   answers: unknown[],
   readLabel: LabelReader,
-  consent = consented,
+  consent: Consent = consented,
   vault?: { readVault: VaultReader },
   pinned: AccountAddress | null = ACCOUNT
 ) => {
@@ -132,7 +139,7 @@ const draw = async (
   await settle();
   return r;
 };
-const button = (c: HTMLElement) => c.querySelector('[data-sign-records-key]') as HTMLButtonElement;
+const button = (c: HTMLElement) => c.querySelector<HTMLButtonElement>('[data-sign-records-key]')!;
 
 afterEach(() => {
   cleanup();
@@ -155,7 +162,7 @@ describe('THE SCREEN FOR SIGNING A RECORDS KEY FOR A SEAT', () => {
       fireEvent.click(button(container));
     });
     expect(answers).toHaveLength(1);
-    const answer = answers[0] as RecordsKeyAnswer;
+    const answer = theAnswer(answers);
     /* RED WHEN: the answer is not signed for this seat by this person's committee key, or drops who holds the account. */
     expect(answer.statement.seat).toBe(SEAT);
     /* RED WHEN: the records key signed is not the one the screen showed before the press. */
@@ -167,7 +174,7 @@ describe('THE SCREEN FOR SIGNING A RECORDS KEY FOR A SEAT', () => {
 
   it('NOTHING IS SIGNED FOR AN ACCOUNT OTHER THAN THE ONE THIS WALLET KEPT FOR THE COMPANY', async () => {
     const answers: unknown[] = [];
-    const { container } = await draw(answers, chain(), consented, undefined, 'a8'.repeat(32) as AccountAddress);
+    const { container } = await draw(answers, chain(), consented, undefined, accountAddressFrom('a8'.repeat(32)));
     await act(async () => {
       fireEvent.click(button(container));
     });
@@ -199,7 +206,7 @@ describe('THE SCREEN FOR SIGNING A RECORDS KEY FOR A SEAT', () => {
 
   it('WITHOUT CONSENT NOTHING IS SIGNED: the button stays held and nothing is answered', async () => {
     const answers: unknown[] = [];
-    const { container } = await draw(answers, chain(), { ok: false, says: 'not consented' } as never);
+    const { container } = await draw(answers, chain(), { ok: false, says: 'not consented' });
     /* RED WHEN: the wallet signs on a page the person has not consented to answering. */
     expect(button(container).disabled).toBe(true);
     fireEvent.click(button(container));
@@ -210,7 +217,7 @@ describe('THE SCREEN FOR SIGNING A RECORDS KEY FOR A SEAT', () => {
     const answers: unknown[] = [];
     const { container } = await draw(
       answers,
-      async () => ({ of: 'unreadable', why: 'the indexer did not answer.' }) as never
+      async () => ({ of: 'unreadable', why: 'the indexer did not answer.' }) as const
     );
     /* RED WHEN: a read that failed is shown as one still under way, or the wallet offers to sign without seats. */
     expect(container.querySelector('[data-seat-checking]')).toBeNull();
@@ -228,7 +235,7 @@ describe('THE SCREEN FOR SIGNING A RECORDS KEY FOR A SEAT', () => {
       fireEvent.click(button(container));
     });
     /* RED WHEN: the answer drops the vault, or carries anything but what this wallet read off it. */
-    expect((answers[0] as RecordsKeyAnswer).vault).toEqual(HOLDERS);
+    expect(theAnswer(answers).vault).toEqual(HOLDERS);
     /* RED WHEN: a vault this wallet could not read is signed for anyway. */
     const unread: unknown[] = [];
     cleanup();
@@ -251,7 +258,7 @@ describe('THE SCREEN FOR SIGNING A RECORDS KEY FOR A SEAT', () => {
         channel={channelFor(answers)}
         consent={consented}
         whoIsAsking={<p>asker</p>}
-        onDecline={() => {}}
+        onDecline={() => undefined}
         now={() => NOW}
         readLabel={chain()}
         pinned={ACCOUNT}
@@ -259,8 +266,8 @@ describe('THE SCREEN FOR SIGNING A RECORDS KEY FOR A SEAT', () => {
       />
     );
     await settle();
-    /* RED WHEN: the vault whose secret this is for is not shown to the person. */
-    expect(container.querySelector('[data-first-secret-vault]')?.textContent).toBe(VAULT);
+    /* RED WHEN: the person is shown the vault's raw address, where private money sent by hand is lost for good. */
+    expect(container.querySelector('[data-first-secret]')?.textContent).not.toContain(VAULT);
     /* RED WHEN: a reader is left off the screen, or shown by another name or key than the page sent. */
     const shown = [...container.querySelectorAll('[data-first-secret-reader]')];
     expect(shown.map((r) => r.querySelector('[data-first-secret-reader-name]')?.textContent)).toEqual([
@@ -279,7 +286,7 @@ describe('THE SCREEN FOR SIGNING A RECORDS KEY FOR A SEAT', () => {
     await act(async () => {
       fireEvent.click(button(container));
     });
-    expect((answers[0] as RecordsKeyAnswer).vault).toEqual(HOLDERS);
+    expect(theAnswer(answers).vault).toEqual(HOLDERS);
     cleanup();
     /* RED WHEN: an ask that is not for a first secret shows who would hold one. */
     const plain = await draw([], chain(), consented, { readVault: vaultChain() });
@@ -306,7 +313,7 @@ describe('THE SCREEN FOR SIGNING A RECORDS KEY FOR A SEAT', () => {
       statement: signDirectoryEntry(inviter, CO, ACCOUNT, new Uint8Array(32).fill(6), '2b'.repeat(32), INVITER_SEAT)
     };
     const joined = chain({ committee: [mine], seats: ['6b'.repeat(32), SEAT, INVITER_SEAT] });
-    const sign = (c: HTMLElement) => c.querySelector('[data-sign-records-key]') as HTMLButtonElement;
+    const sign = (c: HTMLElement) => c.querySelector<HTMLButtonElement>('[data-sign-records-key]')!;
 
     it('offers no account to keep, whatever invitation is handed over, holds the button and says where vault keys are given', async () => {
       const answers: unknown[] = [];
@@ -342,7 +349,7 @@ describe('THE SCREEN FOR SIGNING A RECORDS KEY FOR A SEAT', () => {
         addEventListener: (_t, h) => {
           handlers.push(h);
         },
-        removeEventListener: () => {}
+        removeEventListener: () => undefined
       };
       const port = watchedStore();
       const { container } = render(
@@ -369,7 +376,7 @@ describe('THE SCREEN FOR SIGNING A RECORDS KEY FOR A SEAT', () => {
         invitedBy
       };
       await act(async () => {
-        for (const h of handlers) h({ source: opener, origin: ORIGIN, data: wire } as unknown as MessageEvent);
+        for (const h of handlers) h(aMessageFrom(opener, wire));
       });
       await settle();
       /* RED WHEN: the approval screen hands the window a pin it read from anywhere but the saved keys, or offers to keep one. */
@@ -396,7 +403,7 @@ describe('THE SCREEN FOR SIGNING A RECORDS KEY FOR A SEAT', () => {
       addEventListener: (_t, h) => {
         handlers.push(h);
       },
-      removeEventListener: () => {}
+      removeEventListener: () => undefined
     };
     const { container } = render(
       <Approve
@@ -421,7 +428,7 @@ describe('THE SCREEN FOR SIGNING A RECORDS KEY FOR A SEAT', () => {
       seat: SEAT
     };
     await act(async () => {
-      for (const h of handlers) h({ source: opener, origin: ORIGIN, data: wire } as unknown as MessageEvent);
+      for (const h of handlers) h(aMessageFrom(opener, wire));
     });
     await settle();
     expect(container.querySelector('[data-sign-records-key]')).not.toBeNull();
@@ -449,7 +456,7 @@ describe('a records key approved before the passkey', () => {
     await settle();
     /* RED WHEN: a records key approved before the passkey waits for the screen's own press once the wallet is open. */
     expect(answers).toHaveLength(1);
-    expect((answers[0] as RecordsKeyAnswer).statement.seat).toBe(SEAT);
+    expect(theAnswer(answers).statement.seat).toBe(SEAT);
   });
 
   it('signs nothing with no account kept, though the person approved before the passkey', async () => {

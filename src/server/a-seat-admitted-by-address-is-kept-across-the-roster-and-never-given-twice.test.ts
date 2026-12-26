@@ -2,13 +2,18 @@
  * A seat taken by address and admitted: a wallet the roster records as seated gets no second seat, a fold and a follow
  * keep each seat's coin key, and a lost entry is entered again.
  */
-import { type Hex } from 'vaults-core/core/crypto.js';
-import { sealRoster } from 'vaults-core/core/roster-record.js';
+import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
+import { signDirectoryEntry } from 'midnight-identity/profile/records-key';
+import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
+import { type Hex, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
+import { ROSTER_ID, sealRoster } from 'vaults-core/core/roster-record.js';
+import { seatBlinding } from 'vaults-core/core/seat-opening.js';
 import { vaultKeyIndexOf } from 'vaults-core/core/vault-keys.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
-import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { directoryEntryMade } from 'vaults-core/midnight/seat-directory.js';
 import { InvitationNotBound } from 'vaults-web-shared/company-change-on-device.js';
-import { FiledNotEntered } from 'vaults-web-shared/record-entered-here.js';
 import {
   admitSignerHere,
   fileTheRosterFollowedHere,
@@ -23,17 +28,21 @@ import {
 import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
+import { fileDatabaseOwner, keptNow, readCompany } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
+  ADDRESS,
   api,
   BO,
+  chains,
   CO,
   companyNow,
   CY,
   events,
   ID,
   KEY,
+  LABEL,
   rosterDoorsOf,
   sendAs,
   walletOf as releasedBy
@@ -50,14 +59,16 @@ import {
   seated,
   seatingDevice,
   seatTaken,
+  walletOf,
   withCommitments
 } from './a-signer-invited-by-address.test-support.js';
 aCompanyWhoseSignersChange();
 
 describe('A SEAT ADMITTED BY ADDRESS IS KEPT ACROSS THE ROSTER AND NEVER GIVEN TWICE', () => {
+  let fays: Awaited<ReturnType<typeof seated>>;
   beforeAll(async () => {
     await seated(EVE);
-    await seated(FAY);
+    fays = await seated(FAY);
   }, 120_000);
 
   it(
@@ -106,7 +117,7 @@ describe('A SEAT ADMITTED BY ADDRESS IS KEPT ACROSS THE ROSTER AND NEVER GIVEN T
       name: now.carried.name,
       signers: now.carried.signers.filter((x) => x.status === 'active' && x.id !== ID[CY.person])
     };
-    const rec = signCompanyFiling(sealRoster(CO, next, now.version + 1, 0, KEY as Hex), ADA.signingSecret as Hex);
+    const rec = signedWithItsEntry(sealRoster(CO, next, now.version + 1, 0, KEY as Hex), ADA.signingSecret as Hex);
     const filed = await sendAs(ADA.person)(`/api/accounts/${CO}/roster`, {
       method: 'POST',
       body: JSON.stringify({
@@ -116,7 +127,6 @@ describe('A SEAT ADMITTED BY ADDRESS IS KEPT ACROSS THE ROSTER AND NEVER GIVEN T
       })
     });
     expect(filed.status).toBe(201);
-    await ADA.entered.enter([companyRecordEntry(rec)]);
     expect(await fileTheRosterFollowedHere(rosterDoorsOf(BO))).toBe(now.version + 2);
     /* RED WHEN: a roster filed to follow a refused one drops the coin key an admitted seat records. */
     expect(await coinOf(EVE.name)).toBe(coinKeyAt(addressOf(EVE.fill)));
@@ -131,14 +141,9 @@ describe('A SEAT ADMITTED BY ADDRESS IS KEPT ACROSS THE ROSTER AND NEVER GIVEN T
       const gus = await invited(GUS);
       await approveSeatInvitationOnDevice(seatingDevice(BO), { viewingKey: KEY, shown: gus.shown }, inviteAddressOf);
       const signerId = await seatTaken(GUS, gus);
-      const lost = {
-        enter: async () => {
-          throw new FiledNotEntered('the connection dropped');
-        }
-      };
-      await expect(
-        admitSignerHere({ ...withCommitments(ADA), entered: lost }, { signerId, readOut: '', name: GUS.name })
-      ).rejects.toThrow(FiledNotEntered);
+      await admitSignerHere(withCommitments(ADA), { signerId, readOut: '', name: GUS.name });
+      const { version } = (await keptNow.at(CO).read((r) => r.newestRoster()))!;
+      await fileDatabaseOwner()`DELETE FROM manifest_entries WHERE company = ${CO} AND record_key = ${`company:roster:${ROSTER_ID}`} AND version = ${version}`;
       /* The service holds the admission and the entry Bo's seat signed with it; the records name nothing of it yet. */
       expect((await companyNow()).signers.find((x) => x.name === GUS.name)?.status).toBe('active');
       /* RED WHEN: only the seat that filed the admission can enter it again, so every other device refuses the roster until that seat acts. */
@@ -169,6 +174,74 @@ describe('A SEAT ADMITTED BY ADDRESS IS KEPT ACROSS THE ROSTER AND NEVER GIVEN T
         /already holds a seat on this company, so nobody is seated from it/u
       );
       expect((await companyNow()).signers.filter((x) => x.name === EVE.name && x.status === 'active')).toHaveLength(1);
+      /* Eve's first seat is taken off the account, as a removal or a change of role does. */
+      const first = (await companyNow()).signers.find((x) => x.name === EVE.name && x.status === 'active')!;
+      const now = chains.get(CO)!;
+      const left = now.seats.seats.filter((x) => x.toLowerCase() !== first.leafCommitment!.toLowerCase());
+      expect(left).toHaveLength(now.seats.seats.length - 1);
+      chains.set(CO, { ...now, seats: { ...now.seats, seats: left } });
+      /* RED WHEN: a wallet whose seat is gone is kept out by the entry it left in the roster, so nobody's role can be changed. */
+      await admitSignerHere(withCommitments(ADA), { signerId, readOut: '', name: EVE.name });
+      const eve = (await rosterHere(rosterDoorsOf(ADA))).opened.signers.find((x) => x.id === signerId);
+      expect(eve?.status).toBe('active');
     }
   );
+
+  it('a person whose former seat nobody retired is not admitted again until it is', { timeout: 120_000 }, async () => {
+    const wallet = walletOf(FAY.fill);
+    const key = committeeKeyFor(wallet, LABEL);
+    const keys = seatKeysFor(wallet, LABEL, 0);
+    const signingSecret: Hex = toHex(keys.signingSecret);
+    const salt = toHex(keys.salt);
+    const walletKey = { tag: 'schnorr' as const, value: key.value.toLowerCase() };
+    const scope = fays.offer.invited.terms.invite!.scope;
+    const former = (await companyNow()).signers.find(
+      (x) => x.name === FAY.name && x.status === 'active'
+    )!.leafCommitment!;
+    const entry = directoryEntryMade({
+      company: CO,
+      person: FAY.name,
+      committeeKey: walletKey,
+      signed: signDirectoryEntry(
+        wallet,
+        LABEL,
+        ADDRESS,
+        new Uint8Array(32).fill(FAY.fill + 100),
+        signingPublicKeyOf(signingSecret),
+        former
+      ),
+      opening: {
+        publicKey: MidnightCommitments.signerPublicKey(signingSecret).toLowerCase(),
+        scope,
+        blinding: seatBlinding(walletKey, salt),
+        walletKey,
+        salt
+      },
+      signingSecret,
+      viewingKey: KEY,
+      invited: fays.offer.invited
+    });
+    const version = (await readCompany((x) => x.directoryFilingsOf())).length + 1;
+    const filed = await sendAs(FAY.name)(`/api/accounts/${CO}/directory/${version}`, {
+      method: 'POST',
+      body: JSON.stringify({ company: CO, version, change: { kind: 'claim', entry } })
+    });
+    expect(filed.status, JSON.stringify(filed.body)).toBe(201);
+    const again = await invited(FAY, { unchecked: true });
+    await raiseSeatInvitationOnDevice(seatingDevice(BO), {
+      viewingKey: KEY,
+      invited: again.offer.invited,
+      proposalSalt: again.offer.byAddress!.proposalSalt,
+      name: FAY.name
+    });
+    const signerId = await seatTaken(FAY, again, { n: 1, person: 'fay-again' });
+    const now = chains.get(CO)!;
+    const left = now.seats.seats.filter((x) => x.toLowerCase() !== former.toLowerCase());
+    chains.set(CO, { ...now, seats: { ...now.seats, seats: left } });
+    /* RED WHEN: the person is admitted while the directory holds their former seat, so no device believes the seat they take. */
+    await expect(admitSignerHere(withCommitments(ADA), { signerId, readOut: '', name: FAY.name })).rejects.toThrow(
+      /removal of the seat this person held before is not finished/u
+    );
+    expect((await companyNow()).signers.find((x) => x.id === signerId)?.status).not.toBe('active');
+  });
 });

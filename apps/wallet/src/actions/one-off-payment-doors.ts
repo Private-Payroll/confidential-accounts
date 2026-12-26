@@ -1,14 +1,14 @@
-import { fromHex, type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { fromHex, type Hex } from 'vaults-core/core/crypto.js';
 import { newProposalId } from 'vaults-core/core/proposal-filing.js';
 import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
-import { SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
 import { deviceVaultHoldings } from 'vaults-web-shared/device-vault-holdings.js';
 import { type GovernedCallDoors } from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
-import { HttpCompanyRecordStore, readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { HttpCompanyRecordStore } from 'vaults-web-shared/http-company-record-store.js';
 import {
   browserChargesInFlight,
   browserInFlightRecords,
+  browserOneOffsRaised,
   browserPaymentsInFlight
 } from 'vaults-web-shared/in-flight-in-this-browser.js';
 import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
@@ -16,16 +16,22 @@ import { type OneOffRaiseDoors } from 'vaults-web-shared/one-off-raised-here.js'
 import { signerMaterialOf } from 'vaults-web-shared/private-state.js';
 import { type ChargeDoors } from 'vaults-web-shared/run-charged-here.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
+import { readsJoinedIn } from 'vaults-web-shared/sealed-store-reach.js';
 import { coinsKeptOnThisDevice } from 'vaults-web-shared/vault-coins-kept-here.js';
 import { seatHereIn, vaultNotesHere } from 'vaults-web-shared/vault-notes-here.js';
-import { deviceRecordsFor, deviceSignerFrom, readersIn } from 'vaults-web-shared/vault-page-doors.js';
+import { deviceSignerFrom, readersIn } from 'vaults-web-shared/vault-page-doors.js';
 import { type PayoutDoors, wireOf } from 'vaults-web-shared/vault-payment-in-flight.js';
+import { settlePaymentInFlight } from 'vaults-web-shared/vault-payment-settled.js';
+import { poolOf } from 'vaults-web-shared/vault-record-opened.js';
+import { deviceRecordsFor } from 'vaults-web-shared/vault-records-filed-here.js';
 import { vaultServiceThrough } from 'vaults-web-shared/vault-service-through-the-view.js';
 
-import { type CompanyReach, enteredFor } from './company-reach.js';
+import { chainTimeOf } from './chain-time.js';
+import { enteredFor } from './company-doors-of-the-step.js';
+import { type CompanyReach } from './company-reach.js';
 import { type CompanyRecordsInTheWallet, type PureCircuits } from './company-records-in-the-wallet.js';
 import { type StepContext, StepRefused } from './definition.js';
-import { handOverMarked } from './hand-over-in-the-wallet.js';
+import { type Handed, handOverMarked } from './hand-over-in-the-wallet.js';
 import { stopsFor } from './leaving-read-in-the-wallet.js';
 import type { OneOffPaymentReach } from './one-off-payment.js';
 import { rebuildDoorsIn } from './upkeep.js';
@@ -36,6 +42,7 @@ import { anchorDoorsIn, anchoredAtTheEnd } from './upkeep-anchor-doors.js';
 export const keptInTheWallet = (opener: InFlightOpener) => ({
   payments: browserPaymentsInFlight(opener),
   charges: browserChargesInFlight(opener),
+  oneOffs: browserOneOffsRaised(opener),
   coins: coinsKeptOnThisDevice(browserInFlightRecords(), opener)
 });
 
@@ -59,24 +66,9 @@ export function payDoorsFor(
   const kept = (reach.kept ?? keptInTheWallet)(opener);
   const directory = r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   const judge = r.judges.filingJudgeFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
-  const base = vaultServiceThrough(r.stepView);
   return {
     sleep: (ms) => reach.pause(ms, ctx.signal),
-    service: {
-      ...base,
-      payout: (vault, tx) => {
-        handed.over = true;
-        return base.payout(vault, tx);
-      },
-      payoutPublicly: (vault, tx) => {
-        handed.over = true;
-        return base.payoutPublicly(vault, tx);
-      },
-      merge: (vault, tx) => {
-        handed.over = true;
-        return base.merge(vault, tx);
-      }
-    },
+    service: vaultServiceThrough(r.stepView),
     account: r.account,
     onChain: async () => ({ holders: await r.holders() }),
     builder: r.builder,
@@ -90,25 +82,28 @@ export function payDoorsFor(
     inFlight: kept.payments,
     seatHere: () => seatHereIn(directory, r.seat.signingSecret),
     now: () => new Date(reach.now()),
-    charge: (id, body) => {
-      handed.over = true;
-      return governedCallServiceThrough(r.stepView).charge!(id, body);
-    },
-    filer: signingPublicKeyOf(r.seat.signingSecret).toLowerCase() as Hex,
     chargesInFlight: kept.charges,
     paidYet: async () => null,
     handOver: handOverMarked(r.handOver, handed)
   };
 }
 
-/** Whether a step has handed a transaction to the page to send: a stop after that is never told as nothing sent. */
-export interface Handed {
-  over: boolean;
+/** Settles a payment out of `vault` this wallet still keeps, by what the chain shows, where a press finds its payment made
+ * already: a window that closed as the payment landed left it kept, and nothing else is sent. */
+export async function keptPaymentSettled(
+  ctx: StepContext,
+  r: CompanyReach,
+  reach: OneOffPaymentReach,
+  vault: Hex
+): Promise<void> {
+  await settlePaymentInFlight(payDoorsFor(ctx, r, reach), vault).catch(() => {
+    /* It stays kept: the vault's next payment or its retire settles it, and this press still says the payment was made. */
+  });
 }
 
 /**
- * The governed-call doors of this seat: the service's calls (each that hands a transaction over marks `handed`), this
- * wallet's builder, the chain read at one block by this wallet, and where each finished call goes (`handOverFor`).
+ * The governed-call doors of this seat: the service's calls, this wallet's builder, the chain read at one block by this
+ * wallet, and where each finished call goes (`handOverFor`), marking `handed` once it hands one over.
  */
 export const governedDoorsFor = (
   ctx: StepContext,
@@ -117,23 +112,8 @@ export const governedDoorsFor = (
   records: CompanyRecordsHere,
   handed: Handed = { over: false }
 ): GovernedCallDoors => {
-  const service = governedCallServiceThrough(r.stepView);
   return {
-    service: {
-      ...service,
-      file: (accountId, body) => {
-        if (body.tx !== undefined) handed.over = true;
-        return service.file!(accountId, body);
-      },
-      approve: (id, body) => {
-        handed.over = true;
-        return service.approve(id, body);
-      },
-      send: (id, body) => {
-        handed.over = true;
-        return service.send(id, body);
-      }
-    },
+    service: governedCallServiceThrough(r.stepView),
     builder: r.builder,
     material: signerMaterialOf(r.seat),
     accountId: r.accountId,
@@ -159,13 +139,15 @@ export function raiseDoorsFor(
   handed: Handed = { over: false }
 ): OneOffRaiseDoors {
   const pay = payDoorsFor(ctx, r, reach);
+  const kept = (reach.kept ?? keptInTheWallet)({ signerId: pay.me.signerId, wrappingSecret: pay.me.wrappingSecret });
   const judge = r.judges.filingJudgeFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
-  const filing = new HttpCompanyRecordStore(r.accountId, readsJoinedIn(r.stepView), r.seat.signingSecret as Hex, judge);
-  const pool = new SealedNotePool(
-    pay.records('pool'),
-    { signerId: pay.me.signerId, wrappingSecret: pay.me.wrappingSecret },
-    pay.signers
+  const filing = new HttpCompanyRecordStore(
+    r.accountId,
+    readsJoinedIn(r.stepView, stopsFor(r)),
+    r.seat.signingSecret as Hex,
+    judge
   );
+  const pool = poolOf(pay);
   return {
     ...governedDoorsFor(ctx, r, reach, records, handed),
     records,
@@ -198,6 +180,8 @@ export function raiseDoorsFor(
       noVault: pure.account.noVault
     },
     recorded: { entered: enteredFor(r), anchor: async () => anchoredAtTheEnd(await anchorDoorsIn(r)) },
-    now: () => new Date(reach.now())
+    now: () => new Date(reach.now()),
+    chainTime: chainTimeOf(r),
+    raised: kept.oneOffs
   };
 }

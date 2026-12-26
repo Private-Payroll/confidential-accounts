@@ -17,7 +17,7 @@ const ACCOUNT = 'c0'.repeat(32);
 const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   throws: null as Error | null,
   rounds: {} as Record<string, unknown>,
@@ -67,8 +67,8 @@ vi.mock('./keyring-person.js', async (real) => ({
 vi.mock('./filing-judge.js', async (real) => ({
   ...(await real<typeof FilingJudgeModule>()),
   walletIndexerIn: async () => kr.indexer,
-  openedHere: async () => rs.opened,
-  companyKeysFor: async () => ({ current: 'key' }),
+  openedQuietly: async () => rs.opened,
+  companyKeysQuietlyFor: async () => ({ current: 'key' }),
   directoryWithItsRecordsFor:
     (...args: unknown[]) =>
     async (asked: unknown) => {
@@ -121,14 +121,13 @@ const stopped = (refused?: string, over: Record<string, unknown> = {}) => ({
   of: 'stopped',
   step: 3,
   steps: 3,
-  relayed: 0,
   unconfirmed: 0,
-  why: refused === undefined ? 'relay-refused' : 'check-failed',
+  why: refused === undefined ? 'call-refused' : 'check-failed',
   ...(refused === undefined ? {} : { refused }),
   ...over
 });
 const here = async (m: Awaited<ReturnType<typeof load>>) => {
-  kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: told() };
+  kr.ended = { of: 'done', steps: 3, outcome: told() };
   const raised = await m.raiseRecovery('u1', aViewOf('c-1'), 'day', undefined, () => NOW);
   if (raised.of !== 'done' || raised.held === null) throw new Error('the raise did not give a recovery');
   kr.acts = [];
@@ -142,7 +141,7 @@ describe('raising a recovery', () => {
    */
   it('asks the wallet for the company, the raise step and a moment after now by the choice made', async () => {
     const m = await load();
-    kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: told() };
+    kr.ended = { of: 'done', steps: 3, outcome: told() };
     await m.raiseRecovery('u1', aViewOf('c-1'), 'three-days', undefined, () => NOW);
     expect(kr.acts).toEqual([
       {
@@ -166,7 +165,7 @@ describe('raising a recovery', () => {
   /* RED WHEN: a raise that finished does not give back the recovery with the time it may be carried out and the name its file is saved under, or gives back parts the wallet did not tell. */
   it('gives back the recovery from the parts the wallet told', async () => {
     const m = await load();
-    kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: told() };
+    kr.ended = { of: 'done', steps: 3, outcome: told() };
     const raised = await m.raiseRecovery('u1', aViewOf('c-1'), 'day', undefined, () => NOW);
     expect(raised).toMatchObject({ of: 'done', act: 'raise', state: 'waiting-for-approvals', approvals: 1, needed: 2 });
     const held = raised.of === 'done' ? raised.held : undefined;
@@ -208,7 +207,7 @@ describe('raising a recovery', () => {
       string,
       string | number
     >[]) {
-      kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: told(bad) };
+      kr.ended = { of: 'done', steps: 3, outcome: told(bad) };
       expect(
         await m.raiseRecovery('u1', aViewOf('c-1'), 'day', undefined, () => NOW),
         JSON.stringify(bad)
@@ -237,7 +236,7 @@ describe('approving and carrying out', () => {
   it('asks the wallet to approve under the recovery kind, with every part of the file', async () => {
     const m = await load();
     const held = await here(m);
-    kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: { state: 'carried-out', approvals: 2, needed: 2 } };
+    kr.ended = { of: 'done', steps: 3, outcome: { state: 'carried-out', approvals: 2, needed: 2 } };
     expect(await m.approveRecovery('u1', aViewOf('c-1'), held)).toMatchObject({
       of: 'done',
       act: 'approve',
@@ -273,7 +272,6 @@ describe('approving and carrying out', () => {
     kr.ended = {
       of: 'done',
       steps: 2,
-      relayed: 0,
       outcome: { state: 'waiting-for-approvals', approvals: 1, needed: 2 }
     };
     expect(await m.carryOutRecovery('u1', aViewOf('c-1'), held)).toMatchObject({

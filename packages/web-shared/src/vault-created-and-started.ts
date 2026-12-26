@@ -1,19 +1,18 @@
 /** Creating a company's vault from a signer's own device: built held by the company's committee, read as it was
  * born, then started on the chain one step at a time, each step passed over once the chain shows it. */
-import type { AccountHolders } from 'midnight-identity/profile/records-key';
-import { whyNotInstallable } from 'midnight-identity/profile/request';
 import { NO_ASSET } from 'vaults-core/core/assets.js';
 import type { Hex } from 'vaults-core/core/crypto.js';
+import { becauseOf } from 'vaults-core/core/refused-because.js';
 import { refuseLeavingAVaultShort } from 'vaults-core/core/vault-approvers.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
-import type { Committee } from 'vaults-core/midnight/vault-committee.js';
 import { vaultInfoTidied } from 'vaults-core/midnight/vault-info-record.js';
 
 import type { OpenedRound } from './governed-call-builder.js';
 import { refusedBeforeSending } from './hand-over.js';
-import { ReadRanOutOfTime } from './read-bound.js';
-import { type CreateVaultDoors, type VaultChainView } from './vault-doors.js';
-import { fileVaultInfoHere, VaultInfoChanged, VaultInfoRefused } from './vault-info-filed-here.js';
+import { ranOutOfTime, whyNotBornHeldHere } from './vault-born-held-here.js';
+import { type CreateVaultDoors } from './vault-doors.js';
+import { fileVaultInfoHere, VaultInfoChanged, VaultInfoNotFiled, VaultInfoRefused } from './vault-info-filed-here.js';
+import { letGoOnceTheChainHoldsIt, toldItCannotBeUsed, vaultToStart } from './vault-made-here.js';
 import { circuitsOfARead, NO_VAULT_YET, readHere } from './vault-read-here.js';
 import { secretStartedHere } from './vault-secret-run.js';
 import {
@@ -25,9 +24,8 @@ import {
   NOT_READ_IN_TIME,
   nothingMoves,
   proposedAndWrittenDown,
+  raisedAndShown,
   RAN_OUT,
-  type SeatRefusal,
-  seatRefusalIn,
   standingNow,
   type StartRound,
   type StartStanding,
@@ -36,11 +34,8 @@ import {
   ZERO_HEX
 } from './vault-start-steps.js';
 import {
-  NOT_BUILT,
-  type NotBuiltCode,
   SAID,
   type SaidCode,
-  sentNothing,
   START_READ_STOP,
   START_STOP,
   type VaultCreated,
@@ -56,48 +51,27 @@ export interface VaultInfoGiven {
   readonly description: string;
 }
 
-/**
- * **NO VAULT WAS BUILT, AND NOTHING WAS SENT.** Thrown by `createCompanyVault`
- * for a press it refuses before building: its `code` is the kind of refusal.
- */
-export class VaultNotBuilt extends Error {
-  constructor(
-    readonly code: NotBuiltCode,
-    why: string
-  ) {
-    super(why);
-    this.name = 'VaultNotBuilt';
-  }
+/** What one press leaves unsaid in the company's records, each thing once, in the order it was found. */
+interface LeftOut {
+  readonly says: string;
+  readonly code: SaidCode;
 }
 
-/**
- * The committee a new vault is born held by: the one holding the company's account, at its threshold, as this signer's
- * own wallet reads it; refused only when no contract may be held by it.
- */
-async function theCommitteeAVaultIsBornHeldBy(doors: CreateVaultDoors): Promise<Committee> {
-  let holders: AccountHolders;
-  try {
-    /* Read before the vault exists, so the wallet is asked about the account the vault will be pinned to. */
-    holders = (await doors.onChain(doors.account as string as Hex)).holders;
-  } catch (e) {
-    throw new VaultNotBuilt(
-      NOT_BUILT.committeeUnread,
-      `your wallet could not say who holds your company's account (${messageOf(e)}), so no vault was built.`
-    );
-  }
-  const committee: Committee = {
-    committee: holders.committee.map((k) => ({ tag: k.tag, value: k.value })),
-    threshold: holders.threshold
-  };
-  const notInstallable = whyNotInstallable(committee);
-  if (notInstallable !== null)
-    throw new VaultNotBuilt(NOT_BUILT.committeeNotInstallable, `no vault was built: ${notInstallable}`);
-  return committee;
-}
+const CARRIED_ON: LeftOut = {
+  says: 'This wallet had already made this vault in an earlier press. It carried on with it and made no second one.',
+  code: SAID.carriedOn
+};
 
-/** A read that did not answer within SERVICE_READ_BOUND_MS, on its own or as the cause of a vault not read here. */
-const ranOutOfTime = (e: unknown): boolean =>
-  e instanceof ReadRanOutOfTime || (e instanceof VaultNotReadHere && e.cause instanceof ReadRanOutOfTime);
+/** What a press is asked for beside a new vault. */
+interface VaultAsked {
+  /** The vault to carry on instead of making one. */
+  readonly resume?: Hex | undefined;
+  /** What to call a new vault, or one carried on that has no name of its own. */
+  readonly info?: VaultInfoGiven | undefined;
+  /** The unfinished vault the person was told of and chose to make another one beside; or the account's own address, where
+   * the look for one could not be finished and they chose to go on. */
+  readonly beside?: Hex | undefined;
+}
 
 /**
  * The vault as it was born, read here before its start: deployed held by the company's committee at counter 0, on this
@@ -105,150 +79,87 @@ const ranOutOfTime = (e: unknown): boolean =>
  */
 async function readBornHeld(doors: CreateVaultDoors, vault: Hex): Promise<void> {
   doors.progress?.('waiting for the chain');
-  let deployedWith: BornHeldReadWith | undefined;
-  const asDeployed = await untilReadHere(doors, async () => {
-    let v: VaultChainView;
-    try {
-      v = await notesAsThisDeviceReadsThem(doors, vault);
-    } catch (e) {
-      if (ranOutOfTime(e)) return RAN_OUT;
-      throw new VaultStartOwed(
-        vault,
-        `the chain could not be read for it on this device (${messageOf(e)}).`,
-        START_READ_STOP.chainUnread
-      );
-    }
-    if (!v.onChain) return null;
-    deployedWith ??= await bornHeldReadWith(doors, vault);
-    try {
-      return await doors.builder.vaultAsDeployed!({
-        vault,
-        account: doors.account,
-        ...deployedWith,
-        ...(doors.again === undefined ? {} : { again: true })
-      });
-    } catch (e) {
-      if (ranOutOfTime(e)) return RAN_OUT;
-      throw e;
-    }
+  const why = await whyNotBornHeldHere(doors, vault, {
+    again: doors.again !== undefined,
+    shown: async () => (await notesAsThisDeviceReadsThem(doors, vault)).onChain
   });
-  if (asDeployed === RAN_OUT)
-    throw new VaultStartOwed(vault, `it was sent, and ${NOT_READ_IN_TIME}`, START_READ_STOP.chainUnread);
-  if (asDeployed === null) throw new VaultStartOwed(vault, 'it was sent and the chain has not shown it yet.');
-  if (asDeployed.refusal !== null) {
-    const why = asDeployed.refusal.replace(/ Nothing was sent\.$/u, '');
-    throw new VaultNotTheCompanys(
-      vault,
-      doors.again !== undefined
-        ? why
-        : `${why} This vault is not set up and no money is put into it; create a new vault.`
-    );
-  }
+  if (why === null) return;
+  await toldItCannotBeUsed(doors, vault);
+  throw new VaultNotTheCompanys(
+    vault,
+    doors.again !== undefined ? why : `${why} This vault is not set up and no money is put into it; create a new vault.`
+  );
 }
 
-type BornHeldReadWith = {
-  readonly indexer: { readonly indexerUri: string; readonly indexerWsUri: string };
-  readonly holders: Committee;
-};
-
-/** The indexer and committee a vault's deploy is read against, once the chain shows the vault; refuses before any read of the deploy when this device has no reader for it, or the indexer or the committee cannot be named. */
-async function bornHeldReadWith(doors: CreateVaultDoors, vault: Hex): Promise<BornHeldReadWith> {
-  if (doors.builder.vaultAsDeployed === undefined) {
-    throw new VaultNotTheCompanys(
-      vault,
-      'this device cannot read how this vault was created, so it is not set up from here and ' +
-        'no money is put into it. Reload the page and try again; if it still cannot be read, create a new vault.'
-    );
-  }
-  const indexer = await doors.indexer();
-  if (indexer === null) {
-    throw new VaultStartOwed(
-      vault,
-      'your wallet did not say which indexer it reads the chain through, so this device cannot ' +
-        'read how the vault was created.'
-    );
-  }
-  const holders = await theCommitteeAVaultIsBornHeldBy(doors).catch((e: unknown) => {
-    if (e instanceof VaultNotBuilt) {
-      throw new VaultStartOwed(
-        vault,
-        "your wallet could not say which committee holds your company's account, so this device cannot " +
-          'read how the vault was created.'
-      );
-    }
-    throw e;
-  });
-  return { indexer, holders };
+/** Has our service record the vault, asked again where it did not: nothing on the chain waits for its answer. */
+function recordedWithTheService(doors: CreateVaultDoors, vault: Hex) {
+  let why: string | null = 'it was not asked';
+  return {
+    ask: async (): Promise<void> => {
+      if (why === null) return;
+      try {
+        await doors.service.made(vault);
+        why = null;
+      } catch (e) {
+        why = messageOf(e);
+      }
+    },
+    leftOut: (): readonly LeftOut[] =>
+      why === null
+        ? []
+        : [
+            {
+              says: `The service did not record this vault (${why.replace(/\.$/u, '')}). Pressing again asks it again.`,
+              code: SAID.notListed
+            }
+          ]
+  };
 }
 
 /**
- * Creates a vault born held by the company's committee, reads it as born and starts it; `resume` carries on one already
- * sent, and `info` is checked first and filed only once the vault is read as the company's.
- * @throws VaultNotBuilt before anything is sent, VaultStartOwed or VaultNotTheCompanys naming the vault after.
+ * Creates a vault born held by the company's committee, reads it as born and starts it, or carries on the one asked for
+ * or left unfinished here; a name is checked first and filed only once the vault is read as the company's.
+ * @throws VaultNotBuilt or VaultLeftUnfinished before anything is sent, VaultStartOwed or VaultNotTheCompanys after.
  */
-export async function createCompanyVault(
-  doors: CreateVaultDoors,
-  resume?: Hex,
-  info?: VaultInfoGiven
-): Promise<VaultCreated> {
+export async function createCompanyVault(doors: CreateVaultDoors, asked: VaultAsked = {}): Promise<VaultCreated> {
   let tidied: VaultInfoGiven | undefined;
-  if (info !== undefined) {
+  if (asked.info !== undefined) {
     try {
-      tidied = vaultInfoTidied(info);
+      tidied = vaultInfoTidied(asked.info);
     } catch (e) {
       throw refusedBeforeSending(
         new VaultInfoRefused(`No vault was built: ${messageOf(e)} Nothing was sent.`, { cause: e })
       );
     }
   }
-  let vault = resume;
-  if (vault === undefined) {
-    doors.progress?.('checking the committee');
-    /* Refused before the deploy, so a seat that could not raise the vault's adoption spends no fee on a vault it cannot start. */
-    const may = await seatMayRaise(doors);
-    if (may !== null)
-      throw refusedBeforeSending(new VaultNotBuilt(may.code, `No vault was built: ${may.says} Nothing was sent.`));
-    const holders = await theCommitteeAVaultIsBornHeldBy(doors);
-    if (doors.builder.bornHeldVault === undefined) {
-      throw new VaultNotBuilt(
-        NOT_BUILT.pageOutOfDate,
-        'this page cannot build a vault held by the company from the start. Reload it to get the current version.'
-      );
-    }
-    doors.progress?.('building the vault');
-    const built = await doors.builder.bornHeldVault({ account: doors.account, holders });
-    doors.progress?.('sending the vault');
-    try {
-      vault = (await doors.service.deploy(built.tx)).vault;
-    } catch (e) {
-      if (sentNothing(e)) throw e;
-      throw new VaultStartOwed(built.vault as Hex, `the vault may have been sent (${messageOf(e)}).`);
-    }
-    /* The vault carried on is the one this device built and sent, never another address the service answers with. */
-    if (String(vault).toLowerCase() !== String(built.vault).toLowerCase()) {
-      throw new VaultStartOwed(
-        built.vault as Hex,
-        'the service answered with another vault than the one this device sent, so ' +
-          'nothing is carried on with that one.'
-      );
-    }
-  }
-  const sentVault: Hex = vault;
+  const { vault, info, madeBefore } = await vaultToStart(doors, {
+    info: tidied,
+    finishing: asked.resume,
+    beside: asked.beside
+  });
   try {
-    await readBornHeld(doors, sentVault);
-    if (tidied !== undefined) doors.progress?.('filing the name');
-    const notNamed = tidied === undefined ? null : await vaultInfoFiledOnceItIsTheCompanys(doors, sentVault, tidied);
-    const done = await startCompanyVault(doors, sentVault);
-    if (notNamed === null) return done;
+    await readBornHeld(doors, vault);
+    const service = recordedWithTheService(doors, vault);
+    await service.ask();
+    if (info !== undefined) doors.progress?.('filing the name');
+    const notNamed = info === undefined ? null : await vaultInfoFiledOnceItIsTheCompanys(doors, vault, info);
+    const done = await startCompanyVault(doors, vault, service.ask);
+    const left: readonly LeftOut[] = [
+      ...(madeBefore && asked.resume === undefined ? [CARRIED_ON] : []),
+      ...service.leftOut(),
+      /* A vault carried on under its own name may have had it filed by the press before. */
+      ...(notNamed === null || (notNamed.code === SAID.nameGivenBefore && info !== tidied) ? [] : [notNamed])
+    ];
+    if (left.length === 0) return done;
     return {
       ...done,
-      said: [notNamed.says, ...(done.said ?? [])],
-      saidCodes: [notNamed.code, ...(done.saidCodes ?? []).filter((c) => c !== notNamed.code)]
+      said: [...left.map((l) => l.says), ...(done.said ?? [])],
+      saidCodes: [...new Set([...left.map((l) => l.code), ...(done.saidCodes ?? [])])]
     };
   } catch (e) {
     /* The vault exists from here on: whatever else fails names it, so the page offers to carry it on and never to create another. */
     if (e instanceof VaultStartOwed || e instanceof VaultNotTheCompanys) throw e;
-    throw new VaultStartOwed(sentVault, messageOf(e));
+    throw new VaultStartOwed(vault, messageOf(e));
   }
 }
 
@@ -257,8 +168,8 @@ async function vaultInfoFiledOnceItIsTheCompanys(
   doors: CreateVaultDoors,
   vault: Hex,
   info: VaultInfoGiven
-): Promise<{ readonly says: string; readonly code: SaidCode } | null> {
-  const notFiled = (why: string): { readonly says: string; readonly code: SaidCode } => ({
+): Promise<LeftOut | null> {
+  const notFiled = (why: string): LeftOut => ({
     says: `This vault was created without its name and description: ${why} An admin names it later.`,
     code: SAID.nameNotFiled
   });
@@ -285,18 +196,9 @@ async function vaultInfoFiledOnceItIsTheCompanys(
         code: SAID.nameGivenBefore
       };
     }
-    const why = messageOf(e)
-      .replace(/^This vault's name was not filed: /u, '')
-      .replace(/\s*Nothing was filed\.\s*$/u, '')
-      .replace(/([^.])$/u, '$1.');
+    const why = (e instanceof VaultInfoNotFiled ? e.why : becauseOf(e)).replace(/([^.])$/u, '$1.');
     return notFiled(why);
   }
-}
-
-/** Why this seat may not raise a proposal of the company's, or null: a seat this device believes with a role that may file. */
-async function seatMayRaise(doors: CreateVaultDoors): Promise<SeatRefusal | null> {
-  const here = await doors.proposals.directory();
-  return seatRefusalIn(doors.proposals, here);
 }
 
 /**
@@ -323,8 +225,13 @@ async function refuseCircuitsNotThisBuilds(doors: CreateVaultDoors, vault: Hex):
   if (circuits !== null) throw refusedBeforeSending(new VaultStartOwed(vault, `${circuits.why} Nothing was sent.`));
 }
 
-/** The vault started from what the chain shows: each step raised once the chain shows the one before, so a press resumes. */
-async function startCompanyVault(doors: CreateVaultDoors, vault: Hex): Promise<VaultCreated> {
+/** The vault started from what the chain shows: each step raised once the chain shows the one before, so a press resumes.
+ * `recorded` asks our service for the vault's record again, which the secret's own records are filed under. */
+async function startCompanyVault(
+  doors: CreateVaultDoors,
+  vault: Hex,
+  recorded: () => Promise<void>
+): Promise<VaultCreated> {
   /* ---- a. the company's account adopts the vault ---- */
   doors.progress?.('adopting the vault');
   await refuseCircuitsNotThisBuilds(doors, vault);
@@ -336,6 +243,7 @@ async function startCompanyVault(doors: CreateVaultDoors, vault: Hex): Promise<V
   const saying = (): { readonly said?: readonly string[]; readonly saidCodes?: readonly SaidCode[] } =>
     said.length === 0 ? {} : { said: [...said], saidCodes: [SAID.proposalNotWrittenDown] };
   const waiting = await adoptedHere(doors, vault, sayIt);
+  await recorded();
   if (waiting !== null) return { vault, state: 'awaiting-approvals', awaiting: waiting, ...saying() };
 
   /* ---- b to d. the pool, the nonce secret, its first run set and every sealed copy written ---- */
@@ -357,7 +265,8 @@ async function adoptedHere(
   const adoption = adoptionRound(doors, vault, at.standing.adoption, 'Add a new vault to the company');
   /* Whatever the chain shows, the adoption it holds is written down and entered. */
   if (at.standing.adopted || at.standing.adoption.open) sayIt(await proposedAndWrittenDown(doors, vault, adoption));
-  if (!at.standing.adopted) {
+  if (at.standing.adopted) await letGoOnceTheChainHoldsIt(doors, vault);
+  else {
     const a = at.standing.adoption;
     const governance = { kind: 'adopt-vault', vault } as const;
     const opened: OpenedRound = {
@@ -380,14 +289,11 @@ async function adoptedHere(
       refuseLeavingAVaultShort(await doors.approvers(), { kind: 'adopt', vault }, doors.vaultName);
     } catch (e) {
       throw refusedBeforeSending(
-        new VaultStartOwed(
-          vault,
-          `${messageOf(e).replace(/ Nothing was approved\.$/u, '')} Nothing was sent.`,
-          START_STOP.tooFewApprovers
-        )
+        new VaultStartOwed(vault, `${becauseOf(e)} Nothing was sent.`, START_STOP.tooFewApprovers)
       );
     }
     at = await raisedUnlessOpen(doors, vault, at, adoption, opened, sayIt);
+    await letGoOnceTheChainHoldsIt(doors, vault);
     /* The raise counted as its raiser's approval when the raiser may approve, so this seat approves only when the chain does not count it yet. */
     if (
       !at.standing.adopted &&
@@ -398,7 +304,6 @@ async function adoptedHere(
         doors,
         vault,
         at.chain,
-        'adoption',
         { circuit: 'approve', proposal: a.proposal, of: { governance, proposalSalt: a.salt } },
         opened,
         'approving its adoption'
@@ -420,7 +325,6 @@ async function adoptedHere(
         doors,
         vault,
         at.chain,
-        'adoption',
         { circuit: 'adopt', vault, proposal: a.proposal, proposalSalt: a.salt },
         opened,
         'adopting it'
@@ -446,8 +350,11 @@ async function raisedUnlessOpen(
   const governance = { kind: 'adopt-vault', vault } as const;
   let now = at;
   if (!a.open) {
-    sayIt(
-      await proposedAndWrittenDown(doors, vault, adoption, {
+    const raised = await raisedAndShown(
+      doors,
+      vault,
+      adoption,
+      {
         order: {
           circuit: 'propose',
           adoption: governance,
@@ -459,14 +366,12 @@ async function raisedUnlessOpen(
           const n = await standingNow(doors, vault);
           return n.standing.adopted || n.standing.adoption.open;
         }
-      })
+      },
+      () =>
+        untilTheChainShows(doors, vault, 'raising its adoption', (n) => n.standing.adoption.open || n.standing.adopted)
     );
-    now = await untilTheChainShows(
-      doors,
-      vault,
-      'raising its adoption',
-      (n) => n.standing.adoption.open || n.standing.adopted
-    );
+    sayIt(raised.said);
+    now = raised.at;
   }
   return now;
 }

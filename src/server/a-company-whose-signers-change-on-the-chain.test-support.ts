@@ -13,7 +13,6 @@ import type { SealedAnswer } from 'vaults-core/core/answer-opened.js';
 import { type AssetId, assetIdHex } from 'vaults-core/core/assets.js';
 import { servedAccountOf, servedProposalsOf } from 'vaults-core/core/company-records-served.js';
 import { fromHex, type Hex, newBlinding, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
-import { NothingWasSent } from 'vaults-core/core/jobs.js';
 import type { LedgerStatus } from 'vaults-core/core/ledger.js';
 import { newProposalId } from 'vaults-core/core/proposal-filing.js';
 import { signedFoundingRoster } from 'vaults-core/core/roster-record.js';
@@ -21,7 +20,6 @@ import { openSealedRun } from 'vaults-core/core/run-legs.js';
 import type { Account, SealedRun } from 'vaults-core/core/types.js';
 import { approverRosterFrom, EVERY_RIGHT } from 'vaults-core/core/vault-approvers.js';
 import { signVaultKeys } from 'vaults-core/core/vault-keys.js';
-import { VAULT as VAULT_STANDING } from 'vaults-core/core/vault-standing.js';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import { asThisRuntimeReadsIt } from 'vaults-core/midnight/contract-state-at.js';
 import { GRANTS_RECORD } from 'vaults-core/midnight/grants-record.js';
@@ -29,10 +27,10 @@ import { cellsOf, SEALING_KEY_BYTES, sealPayKeyTo } from 'vaults-core/midnight/o
 import { openOneOff } from 'vaults-core/midnight/one-off-record.js';
 import { payKeyCircuitsHere, payKeyCommitmentOf } from 'vaults-core/midnight/pay-key-commitment.js';
 import { buildOneOffRun } from 'vaults-core/midnight/payout-tree.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
 import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
 import { payRecordNonceOf } from 'vaults-core/midnight/run-keys.js';
-import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import type { ChainHolders, CommitteeKey } from 'vaults-core/midnight/seat-directory.js';
 import { policyBarKey } from 'vaults-core/midnight/spending-policy.js';
 import {
@@ -58,12 +56,14 @@ import { keyFileAround, operationHolding } from 'vaults-core/testing/an-operatio
 import { aVaultHolding, registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import { payKeysReadOff } from 'vaults-core/testing/pay-keys-a-wallet-reads-off-the-chain.js';
 import { vaultDetails } from 'vaults-core/testing/vault-details.js';
+import type { VaultDeployExpectations } from 'vaults-core/wiring/deploy-and-handover-submission.js';
 import { directoryChangeFiledHere } from 'vaults-web-shared/anchored-on-the-way-in.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
-import { HttpCompanyRecordStore } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { HttpCompanyRecordStore } from 'vaults-web-shared/http-company-record-store.js';
 import { keysByPurpose } from 'vaults-web-shared/keys-by-purpose.js';
 import type { OneOffsHere } from 'vaults-web-shared/one-off-here.js';
 import type { OneOffRaiseDoors } from 'vaults-web-shared/one-off-raised-here.js';
+import type { OneOffRaisedHere, OneOffsRaised } from 'vaults-web-shared/one-off-under-way.js';
 import { grantsHere, policyReadersIn, revokedAtHere } from 'vaults-web-shared/purpose-wraps.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { recordsHeldHere } from 'vaults-web-shared/records-held-here.js';
@@ -85,12 +85,15 @@ import {
   anchorSentInATest,
   roundsOnATestChain
 } from 'vaults-web-shared/testing/record-tree-double.js';
+import { theWalletSends, theWalletSendsTo } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import {
   foundingRecordsOver,
   storeReachOver,
   viewOpenedEachTime,
   viewOver
 } from 'vaults-web-shared/testing/writes-over-a-send.js';
+import { LEDGER_PARAMETERS_HEADER } from 'vaults-web-shared/vault-deposit-chain.js';
+import { inFlightInMemory } from 'vaults-web-shared/vault-operation.test-support.js';
 import {
   attestedIn,
   type DirectoryHere,
@@ -99,7 +102,6 @@ import {
   judgeIn,
   leaversStatementIn
 } from 'vaults-web-shared/vault-page-doors.js';
-import { LEDGER_PARAMETERS_HEADER } from 'vaults-web-shared/vault-private-deposit.js';
 import { secretRunToWire, standingToWire } from 'vaults-web-shared/vault-worker-start.js';
 import { beforeAll, expect } from 'vitest';
 import { z } from 'zod';
@@ -119,9 +121,11 @@ import {
   CO,
   everyRowHeld,
   FIRST_PAY_KEY,
+  type HoldersInATest,
   keptNow,
   KEY,
   LABEL,
+  policyBarHeld,
   readCompany,
   recordsUnder,
   retiredOnTheChain,
@@ -135,6 +139,7 @@ import {
   store
 } from './a-company-of-two-seats.test-support.js';
 import { companyVaultRoutes } from './company-vaults.js';
+import { closingOf } from './proposal-closed-on-chain.js';
 import { proposalRelayRoutes } from './proposal-relays.js';
 import { companyScopeOf } from './request-scope.js';
 import { runRoutes } from './run-routes.js';
@@ -188,6 +193,7 @@ const open = new Map<
   {
     change: 'add' | 'remove' | 'run' | 'pay-key' | 'other';
     leaf: string | null;
+    adopts?: string;
     approvedBy: Set<string>;
     raisedBy: string;
     head: string;
@@ -217,6 +223,9 @@ export const vaultsAdoptedOnTheChain = (): readonly Hex[] => [...adoptedVaults] 
 /** The proposals the chain holds open, by their identity there, each with what it changes: a run's and a one-off payment's are a `run`. */
 export const openOnTheChain = (): readonly { readonly id: string; readonly change: string }[] =>
   [...open].map(([id, o]) => ({ id, change: o.change }));
+/** The adoptions the chain holds open, each by its proposal's identity there and with its vault. */
+export const adoptionsOpenOnTheChain = (): readonly { readonly id: string; readonly vault: string }[] =>
+  [...open].flatMap(([id, o]) => (o.adopts === undefined ? [] : [{ id, vault: o.adopts }]));
 /** What reached the service and the chain, in order: each directory version filed (`directory 5 retire`), each anchor
  * landed (`anchored`), and each call the chain took (`chain removeSignerAndSetThreshold removing <leaf>`). */
 export const events: string[] = [];
@@ -229,7 +238,7 @@ export const sentToTheChain: string[] = [];
 /** The committee key the chain seats each new leaf with, as the joining wallet gives it. */
 export const committeeKeyOfLeaf = new Map<string, CommitteeKey>();
 
-const holdingNow = (): ChainHolders => chains.get(CO)!;
+const holdingNow = (): HoldersInATest => chains.get(CO)!;
 /** The test's chain holds `seats`, at `approvals` and with `seatBar` the bar for a change of who is seated. */
 export const holdingOf = (
   seats: readonly { seat: string; committeeKey: CommitteeKey }[],
@@ -240,6 +249,11 @@ export const holdingOf = (
   approvals,
   seatBar
 });
+/** The account at a new threshold: the approvals a policy change needs stay as held, and the seat bar is the higher of the two. */
+export const atTheThreshold = (h: HoldersInATest, threshold: number): HoldersInATest => {
+  const policyBar = policyBarHeld(h);
+  return { ...h, approvals: threshold, policyBar, seatBar: Math.max(threshold, policyBar ?? 0) };
+};
 /** The seats the test's chain holds now. */
 export const seatsOnTheChain = (): readonly string[] => holdingNow().seats.seats;
 
@@ -256,7 +270,7 @@ const status = async (accountId: string): Promise<LedgerStatus | null> => {
     })),
     threshold: h.approvals,
     signerCount: h.seats.seats.length,
-    vaultThresholds: h.seatBar > h.approvals ? [{ vault: policyBarKey(), threshold: h.seatBar }] : [],
+    vaultThresholds: policyBarHeld(h) === null ? [] : [{ vault: policyBarKey(), threshold: policyBarHeld(h)! }],
     movementCount: 0,
     retiredVaults: []
   };
@@ -354,6 +368,7 @@ const submitProvenCall = async (_accountId: string, bytes: Uint8Array, circuit: 
     open.set(proposal, {
       change: 'other',
       leaf: order.adoption.vault.toLowerCase(),
+      adopts: order.adoption.vault.toLowerCase(),
       approvedBy: new Set([signer]),
       raisedBy: signer,
       head: acmeChain.head().toLowerCase()
@@ -418,7 +433,7 @@ const submitProvenCall = async (_accountId: string, bytes: Uint8Array, circuit: 
     const o = open.get(proposal);
     if (o === undefined) throw new Error('there is no open proposal with that id');
     if (o.approvedBy.size < h.approvals) throw new Error('not enough approvals');
-    chains.set(CO, { ...h, approvals: Number(order.threshold), seatBar: Math.max(h.seatBar, Number(order.threshold)) });
+    chains.set(CO, atTheThreshold(h, Number(order.threshold)));
     open.delete(proposal);
     closedWith.set(proposal, 'setThreshold');
   } else if (order.circuit === 'clearRun') {
@@ -443,6 +458,10 @@ const submitProvenCall = async (_accountId: string, bytes: Uint8Array, circuit: 
       throw new Error('the commitment is not the one the policy makes');
     policyOnChain.set(keys.onKey.toLowerCase(), '01');
     policyOnChain.set(keys.policyKey.toLowerCase(), keys.commitment.toLowerCase());
+    /* The account raises the approvals a policy change needs to the policy's highest band, and never lowers them. */
+    const most = Math.max(...policyOpeningFromWire(order.policy).terms.bands.map((b) => Number(b.approvals)));
+    const policyBar = Math.max(policyBarHeld(h) ?? 0, most);
+    chains.set(CO, { ...h, policyBar, seatBar: Math.max(h.approvals, policyBar) });
     open.delete(proposal);
     closedWith.set(proposal, 'setPolicy');
   } else if (order.circuit === 'rotateCompanyKeys') {
@@ -474,6 +493,8 @@ const submitProvenCall = async (_accountId: string, bytes: Uint8Array, circuit: 
   );
   return { ref: `ref-${events.length}`, at: new Date().toISOString() };
 };
+/** Each call a device here finishes, sent from its person's own wallet to the test's chain. */
+export const takenByTheChain = theWalletSendsTo(CO, submitProvenCall);
 
 /** The head the account's latest recovery carried out wrote: its `lastRecovery`, all zeroes until one is carried out. */
 let lastRecovered = '00'.repeat(32);
@@ -494,9 +515,9 @@ const RECOVERY = z.looseObject({
 });
 type RecoveryOnTheWire = z.infer<typeof RECOVERY>;
 
-/** A call a signer's own wallet sends straight to the chain: a governed call through the one door, or a recovery of the
- * record anchor carried out at the seat bar while the latest recovery's head is still the one it names; no proof checked. */
-export const takenFromTheOwnWallet = async (tx: string): Promise<void> => {
+/** A governed call, or a recovery of the record anchor, as the test's chain takes it from a signer's own wallet; a recovery at the
+ * seat bar, while the latest recovery's head is still the one it names, no proof checked. */
+export const governedCallOrRecoveryTaken = async (tx: string): Promise<void> => {
   const bytes = Buffer.from(tx, 'base64');
   const sent: unknown = JSON.parse(bytes.toString('utf8'));
   if (typeof sent === 'object' && sent !== null && 'order' in sent) {
@@ -552,7 +573,7 @@ export const recoveryBuiltBy = (s: Pick<Seat, 'seat'>) => ({
 
 /* ── a vault deployed, adopted and started on the test's chain ────────────── */
 
-/** The vaults deployed on the test's chain through the service's deploy route, each with the account and committee it was born held by. */
+/** The vaults deployed on the test's chain, each with the account and committee it was born held by. */
 const deployed = new Map<
   string,
   { readonly account: string; readonly committee: readonly CommitteeKey[]; readonly threshold: number }
@@ -609,7 +630,7 @@ const DEPLOY = z.looseObject({
 });
 type DeployOnTheWire = z.infer<typeof DEPLOY>;
 /** A step of a vault's start as a seat's worker builds it here: the vault's first secret set, or one sealed copy of it written. */
-const VAULT_CALL = z.discriminatedUnion('vaultCall', [
+export const VAULT_CALL = z.discriminatedUnion('vaultCall', [
   z.looseObject({
     vaultCall: z.literal('setNonceSecret'),
     vault: z.string(),
@@ -637,7 +658,7 @@ const vaultRouteTxOf = (bytes: Uint8Array) => {
 };
 /* A transaction as the ledger reads it: a deploy is the vault's own deploy the worker built; a governed call or a sealed
    copy is one call; a vault's secret set asks the account's approval beside the vault's own call. */
-const txRead = (bytes: Uint8Array): Unproven => {
+export const txRead = (bytes: Uint8Array): Unproven => {
   const t = vaultRouteTxOf(bytes);
   if (t.kind === 'call') return callsIn([[ADDRESS, t.call.order.circuit]]);
   if (t.kind === 'step') {
@@ -653,7 +674,7 @@ const txRead = (bytes: Uint8Array): Unproven => {
 
 /* A step of a vault's start as the test's chain takes it: the secret set under an open run holding its approvals, or
    one sealed copy written, the copies counted written once all are; no circuit runs and no proof is checked. */
-const vaultCallTaken = (c: VaultCallOnTheWire): void => {
+export const vaultCallTaken = (c: VaultCallOnTheWire): void => {
   const v = vaultLedgers.get(c.vault.toLowerCase());
   if (v === undefined) throw new Error('the chain holds no vault at this address');
   if (c.vaultCall === 'setNonceSecret') {
@@ -704,8 +725,31 @@ const vaultLedgerForAStart = (vault: string) => {
   };
 };
 
-/* The service's vault routes over the test's chain: the account read as born held by the chain's committee; a deploy the
-   route accepts lands on the chain, and a start step reaches the account's door or the vault's own. */
+/** A vault's deploy a wallet sent, taken onto the test's chain: held by whom it was born held by, its ledger empty. */
+export const vaultDeployTaken = (tx: string): void => {
+  const t = vaultRouteTxOf(new Uint8Array(Buffer.from(tx, 'base64')));
+  if (t.kind !== 'deploy') throw new Error("this is no vault's deploy");
+  const vault = t.deploy.vault.toLowerCase();
+  if (deployed.has(vault)) throw new Error('the chain already holds a contract at this address');
+  deployed.set(vault, { ...t.deploy, account: t.deploy.account.toLowerCase() });
+  const empty = new Uint8Array(32);
+  vaultLedgers.set(vault, { nonceCommitment: empty, copiesWritten: empty, roots: new Map(), copies: new Set() });
+  events.push('chain deploy');
+};
+
+/** What a wallet here holds a new vault's deploy to: this chain's circuits, its state read through the vault's own ledger. */
+export const vaultDeployExpectedHere = async (
+  of: Pick<VaultDeployExpectations, 'account' | 'holders'>
+): Promise<VaultDeployExpectations> => ({
+  ...of,
+  verifierKeys: keysOf(VAULT_CIRCUITS),
+  startingLedgerOf: (state) => {
+    if (!(state instanceof ContractState)) throw new Error("this is no contract's state");
+    return startingLedgerFrom(vaultLedgerOf(asThisRuntimeReadsIt(state).data));
+  }
+});
+
+/* The service's vault routes over the test's chain: the account read as born held by the chain's committee. */
 const vaultRoutes = (deps: { signedIn: express.RequestHandler; member: express.RequestHandler }): express.Router =>
   companyVaultRoutes({
     signedIn: deps.signedIn,
@@ -717,37 +761,12 @@ const vaultRoutes = (deps: { signedIn: express.RequestHandler; member: express.R
             address: ADDRESS as Hex,
             threshold: holdingNow().approvals,
             seats: holdingNow().seats.seats.length,
-            vaultThresholds: []
+            vaultThresholds: [],
+            retiredVaults: [],
+            openProposals: []
           }
         : null,
-    ledger: {
-      sendVault: async (_accountId, _what, _arrival, bytes, check, read) => {
-        const tx = await read(bytes);
-        const refused = await check(tx);
-        if (refused !== null) throw new NothingWasSent(refused);
-        const t = vaultRouteTxOf(bytes);
-        if (t.kind === 'call') {
-          await submitProvenCall(CO, bytes, t.call.order.circuit);
-        } else if (t.kind === 'step') {
-          vaultCallTaken(t.step);
-        } else {
-          const d = t.deploy;
-          deployed.set(d.vault.toLowerCase(), {
-            account: d.account.toLowerCase(),
-            committee: d.committee,
-            threshold: d.threshold
-          });
-          vaultLedgers.set(d.vault.toLowerCase(), {
-            nonceCommitment: new Uint8Array(32),
-            copiesWritten: new Uint8Array(32),
-            roots: new Map(),
-            copies: new Set()
-          });
-          events.push('chain deploy');
-        }
-        return { ref: `ref-${events.length}`, at: new Date().toISOString(), transactionHash: toHex(sha256(bytes)) };
-      }
-    },
+    ledger: {},
     chain: {
       contractState: async (address) => {
         if (String(address).toLowerCase() === String(ADDRESS).toLowerCase()) {
@@ -760,8 +779,7 @@ const vaultRoutes = (deps: { signedIn: express.RequestHandler; member: express.R
           ? null
           : new StateOnTheTestChain(v.committee, v.threshold, 0n, VAULT_CIRCUITS, { account: v.account }, vault);
       },
-      serialize: (s) => heldHere(s).serialize(),
-      notesOf: () => [],
+      accountVaults: async () => vaultsAdoptedOnTheChain(),
       startingLedgerOf: (s) => {
         /* A deploy's own state is the ledger's, read as the service reads one; a state this chain served is its own. */
         if (s instanceof ContractState) return startingLedgerFrom(vaultLedgerOf(asThisRuntimeReadsIt(s).data));
@@ -785,8 +803,7 @@ const vaultRoutes = (deps: { signedIn: express.RequestHandler; member: express.R
           converterSet: false,
           started: v.started
         };
-      },
-      everCreated: async () => new Set()
+      }
     },
     verifierKeys: async () => keysOf(VAULT_CIRCUITS),
     account: { circuits: ACCOUNT_CIRCUITS, verifierKeys: async () => keysOf(ACCOUNT_CIRCUITS) },
@@ -826,6 +843,8 @@ const accountForAStart = (sealingKeyOf: (leaf: string) => Uint8Array | null): Ac
         return cellsOf(key, SEALING_KEY_BYTES);
       }
     },
+    /* No vault is retired on the test's chain. */
+    retiredAt: { member: () => false },
     removals: 0n
   });
 };
@@ -902,19 +921,25 @@ export const vaultBuiltBy = (s: Pick<Seat, 'seat'>, sealingKeyOf: (leaf: string)
       threshold: input.holders.threshold,
       transaction: toHex(transaction.serialize())
     };
-    return { vault, tx: Buffer.from(JSON.stringify(wire)).toString('base64') };
+    return {
+      vault,
+      tx: Buffer.from(JSON.stringify(wire)).toString('base64'),
+      landsBy: Date.now() + 30 * 60_000
+    };
   },
   vaultAsDeployed: async (input: {
     vault: string;
     account: string;
-    holders: { committee: readonly CommitteeKey[]; threshold: number };
+    holders: { committee: readonly CommitteeKey[]; threshold: number } | 'at-its-deploy';
   }) => {
     const v = deployed.get(input.vault.toLowerCase());
     if (v === undefined) return { refusal: 'the chain holds no vault at this address. Nothing was sent.' };
     const same =
       v.account === input.account.toLowerCase() &&
-      v.threshold === input.holders.threshold &&
-      JSON.stringify(v.committee) === JSON.stringify(input.holders.committee);
+      /* This company's super admins never change here, so who held it when a vault was made is who the vault names. */
+      (input.holders === 'at-its-deploy' ||
+        (v.threshold === input.holders.threshold &&
+          JSON.stringify(v.committee) === JSON.stringify(input.holders.committee)));
     return { refusal: same ? null : "this vault was not created held by the company's committee. Nothing was sent." };
   },
   chainAtOneBlock: async (input: { vault: string }) =>
@@ -1150,15 +1175,15 @@ export const anchorDoorsOf = (s: Pick<Seat, 'person' | 'signingSecret' | 'entere
   onChain: acmeChain.onChain,
   service: {
     callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
-    sendProven: async (_c, tx) => {
-      sentToTheChain.push(tx);
-      const { previous, batch, held, tag } = anchorCallOf(tx);
-      acmeChain.move(previous, batch, held, tag);
-      events.push('anchored');
-    },
     sealedProposals: (c) => readCompany((r) => r.listProposals(), c),
     foundingRecords: foundingRecordsOver(api(s.person), CO)
   },
+  handOver: theWalletSends(async (tx) => {
+    sentToTheChain.push(Buffer.from(tx, 'base64').toString('utf8'));
+    const { previous, batch, held, tag } = anchorCallOf(tx);
+    acmeChain.move(previous, batch, held, tag);
+    events.push('anchored');
+  }),
   builder: { ...anchorFunctions, anchor: anchorSentInATest }
 });
 
@@ -1260,6 +1285,7 @@ export const deviceOf = (
     },
     material: { signingSecret: s.signingSecret as Hex, blinding: '22'.repeat(32), scope: '33'.repeat(32) },
     accountId: CO,
+    handOver: takenByTheChain,
     records: recordsOf(s),
     filing: { seat: s.seat, keyEpoch: 0, salt: () => newBlinding(), newId: () => newProposalId(), entered: s.entered },
     approvers: async () =>
@@ -1295,10 +1321,6 @@ export function aCompanyWhoseSignersChange(
   for (const s of after) ID[s.person] = `sgn_${s.person}`;
   aCompanyOfTwoSeats(
     (app: express.Express, deps) => {
-      const refuseSigningSecret: express.RequestHandler = (req, res, next) =>
-        req.body && typeof req.body === 'object' && 'signingSecret' in req.body
-          ? res.status(400).json({ code: 'signing-secret-refused' })
-          : next();
       app.get('/api/accounts/:id', deps.signedIn, deps.member, async (_req, res) => {
         res.json(
           await store()
@@ -1323,16 +1345,13 @@ export function aCompanyWhoseSignersChange(
                 .read((r) => r.listCompanyVaults())
             ).map((v) => ({
               vault: v.vault,
-              deployedAt: v.deployedAt,
-              state: VAULT_STANDING.held,
-              why: null
+              recordedAt: v.recordedAt
             }))
           });
         });
       }
       const vaults = vaultRoutes(deps);
       app.post('/api/accounts/:id/vaults', vaults);
-      app.post('/api/accounts/:id/vaults/:vault/start/:step', vaults);
       app.use(
         signerRoutes({
           signedIn: deps.signedIn,
@@ -1356,9 +1375,8 @@ export function aCompanyWhoseSignersChange(
         proposalRelayRoutes({
           signedIn: deps.signedIn,
           member: deps.member,
-          refuseSigningSecret,
           store: store(),
-          ledger: { wiring: 'simulated', status, submitProvenCall: submitProvenCall },
+          ledger: { wiring: 'simulated', status },
           wiring: () => 'simulated',
           directoryOf: deps.directoryOf,
           recordRefusal: () => undefined,
@@ -1374,7 +1392,8 @@ export function aCompanyWhoseSignersChange(
               commitment: toHex(v.nonceCommitment),
               started: v.started
             };
-          }
+          },
+          closedOnChain: async (_company, chainId) => closingOf((await theChain([chainId]))[chainId.toLowerCase()])
         })
       );
     },
@@ -1519,7 +1538,7 @@ export const aPolicyFiledBy = async (
   const keys = await policyKeys(records, opening, asset);
   const version = (await (await recordsUnder()).versions('spending-policy', keys.policyKey)).length + 1;
   const here = await directoryOf(by)();
-  const rec = signCompanyFiling(
+  const rec = signedWithItsEntry(
     sealSpendingPolicy({
       company: CO,
       id: keys.policyKey as Hex,
@@ -1635,6 +1654,13 @@ export const oneOffRecordsOf = (
     }
   };
 };
+/** What each seat's browser keeps of the one-offs it raised, kept from one page opened to the next. */
+const raisedOn = new Map<string, OneOffsRaised>();
+const raisedBy = (seat: string): OneOffsRaised => {
+  const kept = raisedOn.get(seat) ?? inFlightInMemory<OneOffRaisedHere>();
+  raisedOn.set(seat, kept);
+  return kept;
+};
 /** What `s`'s device raises a one-off payment from the vault with, against the test's chain and the service's routes. */
 export const oneOffRaiseDoorsOf = (s: Seat): OneOffRaiseDoors => {
   const device = deviceOf(s);
@@ -1644,6 +1670,7 @@ export const oneOffRaiseDoorsOf = (s: Seat): OneOffRaiseDoors => {
     builder: device.builder,
     material: device.material,
     accountId: CO,
+    handOver: takenByTheChain,
     records: oneOffRecordsOf(s),
     holdings: aVaultHolding(),
     assets: registryWithTestPrivateForms(),
@@ -1655,6 +1682,11 @@ export const oneOffRaiseDoorsOf = (s: Seat): OneOffRaiseDoors => {
       retrySaltOf: (...a) => pureCircuits.retrySaltOf(...a),
       noVault: () => pureCircuits.noVault()
     },
-    recorded: { entered: s.entered, anchor: () => anchorTheRecordsHere(throughAView(anchorDoorsOf(s))) }
+    recorded: { entered: s.entered, anchor: () => anchorTheRecordsHere(throughAView(anchorDoorsOf(s))) },
+    chainTime: async () => Date.now(),
+    raised: raisedBy(s.seat)
   };
 };
+
+export { fileDatabaseOwner } from './a-company-of-two-seats.test-support.js';
+export { takenFromTheOwnWallet, vaultStepRead } from './a-wallets-call-on-the-test-companys-chain.test-support.js';

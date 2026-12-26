@@ -22,7 +22,6 @@ import {
   type VaultCreated
 } from '../adapters/create-vault.js';
 import { HANDOVER, type Handover, readHandover } from '../adapters/handover-state.js';
-import { proofsRunning } from '../adapters/proofs-running.js';
 import { ACTED, type ActRefusal } from '../adapters/refusals.js';
 import { stageTimeNoter, VAULT_USUAL_SECONDS } from '../adapters/usual-times.js';
 import { PAGE } from '../pages.js';
@@ -35,7 +34,7 @@ import { usePanel } from '../shell/right-panel.js';
 import { secondsSince, StageProgress, useStageSince, useTicker } from '../stage-progress.js';
 
 /** What resolves a set-up that stopped before its secret was approved, in the person's own words. */
-function useStoppedSays(): (stopped: StartStopped) => string {
+function useStoppedSays(): (owed: Extract<VaultCreated, { of: typeof STARTING.owed }>) => string {
   const t = useText();
   const says: Record<StartStopped, string> = {
     [STOPPED.wallet]: t('createVault.stopped.wallet'),
@@ -46,9 +45,20 @@ function useStoppedSays(): (stopped: StartStopped) => string {
     [STOPPED.tooFewApprovers]: t('createVault.stopped.tooFewApprovers'),
     [STOPPED.readersCannotOpen]: t('createVault.stopped.readersCannotOpen'),
     [STOPPED.anotherSecret]: t('createVault.stopped.anotherSecret'),
-    [STOPPED.readBackOnly]: t('createVault.stopped.readBackOnly')
+    [STOPPED.readBackOnly]: t('createVault.stopped.readBackOnly'),
+    [STOPPED.earlierVault]: t('createVault.stopped.earlierVault'),
+    [STOPPED.othersNotRead]: t('createVault.stopped.othersNotRead')
   };
-  return (stopped) => says[stopped];
+  return ({ stopped, vault, called, unfinished, unseen }) => {
+    if (stopped === undefined) return unseen === true ? t('createVault.startOwed.unseen') : t('createVault.startOwed');
+    const said =
+      stopped === STOPPED.earlierVault && called !== undefined
+        ? t('createVault.stopped.earlierVaultNamed', { name: called })
+        : says[stopped];
+    return unfinished === undefined
+      ? said
+      : t('createVault.stopped.moreUnfinished', { said, count: unfinished, end: vault.slice(-6) });
+  };
 }
 
 /* Every stage of creating a vault has its usual time, or null, in the usual times. */
@@ -56,7 +66,8 @@ VAULT_USUAL_SECONDS satisfies Record<Creating, number | null>;
 
 /** What the person is being asked to confirm, if anything: creating a vault, or carrying on setting up the one named. */
 const ASKING = { create: 'create', start: 'start' } as const;
-type Asking = { of: typeof ASKING.create } | { of: typeof ASKING.start; vault: string };
+type Asking =
+  { of: typeof ASKING.create; beside?: string } | { of: typeof ASKING.start; vault: string; ownName?: true };
 
 /** What each thing a press left out of the company's records is said as, in the person's words. */
 function useSaidSays(): Record<SaidCode, string> {
@@ -64,7 +75,9 @@ function useSaidSays(): Record<SaidCode, string> {
   return {
     [SAID.proposalNotWrittenDown]: t('createVault.said.proposalNotWrittenDown'),
     [SAID.nameNotFiled]: t('createVault.said.nameNotFiled'),
-    [SAID.nameGivenBefore]: t('createVault.said.nameGivenBefore')
+    [SAID.nameGivenBefore]: t('createVault.said.nameGivenBefore'),
+    [SAID.notListed]: t('createVault.said.notListed'),
+    [SAID.carriedOn]: t('createVault.said.carriedOn')
   };
 }
 
@@ -113,7 +126,7 @@ function HeldNotice({ of }: { of: NonNullable<(typeof HELD_NOTICE)[Handover['of'
 }
 
 /**
- * The one action that resolves a stopped set-up: finish setting it up.
+ * What resolves a stopped set-up: finish setting it up, or for an earlier vault found unfinished, make the new one as well.
  * Offered nothing where pressing again would stop the same way (signers' keys that do not match).
  */
 function StopResolvedBy({
@@ -128,16 +141,30 @@ function StopResolvedBy({
   const t = useText();
   const stopped = result.of === STARTING.owed ? result.stopped : undefined;
   if (!pressingAgainCanClear(stopped)) return null;
+  const earlier = stopped === STOPPED.earlierVault;
+  const notRead = stopped === STOPPED.othersNotRead;
   return (
-    <div>
-      <Button
-        variant="outline"
-        disabled={disabled}
-        onClick={() => ask({ of: ASKING.start, vault: result.vault })}
-        data-action="finish-start"
-      >
-        {t('createVault.finishStart')}
-      </Button>
+    <div className="flex flex-wrap gap-3">
+      {notRead ? null : (
+        <Button
+          variant="outline"
+          disabled={disabled}
+          onClick={() => ask({ of: ASKING.start, vault: result.vault, ...(earlier ? { ownName: true as const } : {}) })}
+          data-action="finish-start"
+        >
+          {t('createVault.finishStart')}
+        </Button>
+      )}
+      {earlier || notRead ? (
+        <Button
+          variant="outline"
+          disabled={disabled}
+          onClick={() => ask({ of: ASKING.create, beside: result.vault })}
+          data-action="make-as-well"
+        >
+          {notRead ? t('createVault.makeAllTheSame') : t('createVault.makeAsWell')}
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -171,6 +198,25 @@ function useVaultReadiness(
     if (r !== null) setReady(r);
   };
   return [ready, read];
+}
+
+/** Notes how long each stage of a creation took on this device, and nothing once the panel is left. */
+function useStageTimeNoted(stage: Creating | null, since: number): void {
+  const noteStageTime = useRef(stageTimeNoter());
+  const timedStage = stage === null || stage === CREATING.done ? null : stage;
+  useEffect(() => {
+    noteStageTime.current(
+      timedStage === null ? null : [timedStage],
+      since,
+      timedStage === null ? null : VAULT_USUAL_SECONDS[timedStage]
+    );
+  }, [timedStage, since]);
+  useEffect(
+    () => () => {
+      noteStageTime.current(null, 0, null);
+    },
+    []
+  );
 }
 
 export function CreateVault({
@@ -240,6 +286,9 @@ export function CreateVault({
   }, [asking, person.id, view]);
 
   const busy = stage !== null;
+  const typed = { name: name.trim(), description: description.trim() };
+  const nameGiven = (vault: string, own?: boolean) =>
+    own !== true && nameOwed === vault && typed.name !== '' ? typed : undefined;
   const act = async (asked: Asking): Promise<void> => {
     if (view === null) return;
     setAsking(null);
@@ -247,18 +296,10 @@ export function CreateVault({
     setStage(CREATING.checking);
     const r =
       asked.of === ASKING.create
-        ? await createVault(person.id, view, setStage, { name: name.trim(), description: description.trim() })
+        ? await createVault(person.id, view, setStage, typed, asked.beside)
         : retired !== undefined
           ? await adoptAgain(person.id, view, asked.vault, retired, setStage)
-          : await finishStarting(
-              person.id,
-              view,
-              asked.vault,
-              setStage,
-              nameOwed === asked.vault && name.trim() !== ''
-                ? { name: name.trim(), description: description.trim() }
-                : undefined
-            );
+          : await finishStarting(person.id, view, asked.vault, setStage, nameGiven(asked.vault, asked.ownName));
     const handover = r.of === ACTED.done ? await readHandover(person.id, view) : null;
     /* Any read of who holds the company but "held" is said under the outcome: a vault created does not make the company's account held. */
     setHeld(handover === null ? null : handover.of);
@@ -290,7 +331,8 @@ export function CreateVault({
     !creation.confirmedFinished &&
     !(creation.standing === 'finished' && ready?.of === READY.locked);
   const named = name.trim() !== '';
-  const askingTheName = asking?.of === ASKING.start && nameOwed === asking.vault;
+  /* A vault the wallet made earlier keeps the name it was given then, which the wallet files: the one typed here is another's. */
+  const askingTheName = asking?.of === ASKING.start && asking.ownName !== true && nameOwed === asking.vault;
   /* Creating a vault gives this person's own vault keys first, in the same action, so their keys still to give do not hold it back. */
   /* Keys not open here hold nothing back either: the action in the wallet reads them itself and checks the vault can be created. */
   const canCreate =
@@ -318,23 +360,9 @@ export function CreateVault({
                   : !named
                     ? t('createVault.why.nameFirst')
                     : null;
-  const { now, proofStartedAt } = useTicker(proofsRunning);
-  const stageSince = useStageSince(stage ?? null);
-  const noteStageTime = useRef(stageTimeNoter());
-  const timedStage = stage === null || stage === CREATING.done ? null : stage;
-  useEffect(() => {
-    noteStageTime.current(
-      timedStage === null ? null : [timedStage],
-      proofStartedAt ?? stageSince,
-      timedStage === null ? null : VAULT_USUAL_SECONDS[timedStage]
-    );
-  }, [timedStage, proofStartedAt, stageSince]);
-  useEffect(
-    () => () => {
-      noteStageTime.current(null, 0, null);
-    },
-    []
-  );
+  const now = useTicker();
+  const stageSince = useStageSince(now, stage ?? null);
+  useStageTimeNoted(stage, stageSince);
   const STAGE_SAYS: Record<Creating, string> = {
     [CREATING.checking]: t('createVault.stage.checking'),
     [CREATING.building]: t('createVault.stage.building'),
@@ -437,7 +465,9 @@ export function CreateVault({
             </Button>
           ) : null}
         </div>
-      ) : asking.of === ASKING.start && nameReadFor !== asking.vault ? null : asking.of === ASKING.start &&
+      ) : asking.of === ASKING.start && asking.ownName !== true && nameReadFor !== asking.vault ? null : asking.of ===
+          ASKING.start &&
+        asking.ownName !== true &&
         nameUnreadFor === asking.vault ? (
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-sm" data-name-unread>
@@ -474,7 +504,7 @@ export function CreateVault({
       {stage === null || stage === CREATING.done ? null : (
         <StageProgress
           stage={stage}
-          elapsedSeconds={secondsSince(now, proofStartedAt ?? stageSince)}
+          elapsedSeconds={secondsSince(now, stageSince)}
           usualSeconds={VAULT_USUAL_SECONDS[stage]}
         />
       )}
@@ -507,9 +537,7 @@ export function CreateVault({
           >
             <p className="text-sm" data-says>
               {result.of === STARTING.owed
-                ? result.stopped === undefined
-                  ? t('createVault.startOwed')
-                  : stoppedSays(result.stopped)
+                ? stoppedSays(result)
                 : result.round === 'adoption'
                   ? t('createVault.awaiting.adoption', { approvals: result.approvals, needed: result.needed })
                   : t('createVault.awaiting.firstSecret', { approvals: result.approvals, needed: result.needed })}

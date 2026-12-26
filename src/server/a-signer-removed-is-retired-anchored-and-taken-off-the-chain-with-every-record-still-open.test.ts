@@ -7,7 +7,7 @@ import { rosterHere } from 'vaults-web-shared/roster-here.js';
 import { seatsLeavingHere } from 'vaults-web-shared/seats-leaving-here.js';
 import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device.js';
 import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
-import { attestedIn } from 'vaults-web-shared/vault-page-doors.js';
+import { attestedIn, judgeIn } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
 import { aRecordFiledBy, keptNow } from './a-company-of-two-seats.test-support.js';
@@ -99,6 +99,10 @@ describe("A SIGNER REMOVED FROM THE SIGNERS' OWN DEVICES, TRACED TO THE CHAIN", 
     ]);
     /* RED WHEN: the chain call is not relayed, or the chain keeps the leaf. */
     expect(seatsOnTheChain()).toEqual([ADA.seat, BO.seat]);
+    /* RED WHEN: a device cannot tell the removed seat from one that still sits, so no record sealed to it is written again. */
+    expect(judgeIn(await directoryOf(BO)()).offTheAccount?.([ADA.seat, BO.seat, CY.seat])).toEqual([CY.seat]);
+    /* RED WHEN: a seat that is only missing from this device's reading is taken for a removed one. */
+    expect(judgeIn(await directoryOf(BO)()).offTheAccount?.(['ab'.repeat(32)])).toEqual([]);
 
     /* The directory, as each staying device believes it: Cy retired at the seat bar, keeping the policy version Cy filed, with Cy's own statement. */
     const filed = (await keptNow.at(CO).read((r) => r.directoryFilingsOf())).at(-1)!;

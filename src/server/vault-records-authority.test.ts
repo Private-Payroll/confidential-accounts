@@ -39,9 +39,7 @@ const claims = async (company: string, vault: string): Promise<void> => {
   const v = {
     accountId: company,
     vault: vault as Hex,
-    deployedAt: 'now',
-    deployRef: 'tx',
-    intended: { committee: [], threshold: 1 }
+    recordedAt: 'now'
   };
   await db()
     .store.at(scope[company]!)

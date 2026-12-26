@@ -123,6 +123,17 @@ const callOnTheAccount = (call: ContractCall<Proofish>): CallOnTheAccount => {
   return { entryPoint: entryPointOf(call), opened, closed, seated, unseated, marked };
 };
 
+/** The calls to the account in one transaction the ledger read already, in segment order. */
+export const callsOnTheAccountOf = (tx: TransactionRead, account: string): CallOnTheAccount[] =>
+  [...(tx.intents ?? [])]
+    .sort(([a], [b]) => a - b)
+    .flatMap(([, intent]) => intent.actions)
+    .filter(
+      (a): a is ContractCall<Proofish> =>
+        'entryPoint' in a && String(a.address).toLowerCase() === account.toLowerCase().replace(/^0x/u, '')
+    )
+    .map(callOnTheAccount);
+
 /**
  * The calls to the account in one transaction, read from its bytes as the chain holds them, in segment order; refused
  * when the bytes are not such a transaction or it holds no parts.
@@ -148,11 +159,7 @@ export function callsOnTheAccountIn(
   }
   if (tx.intents === undefined)
     throw new Error("a transaction in the account's history holds no parts this device can read. Read again");
-  return [...tx.intents]
-    .sort(([a], [b]) => a - b)
-    .flatMap(([, intent]) => intent.actions)
-    .filter((a): a is ContractCall<Proofish> => 'entryPoint' in a && String(a.address).toLowerCase() === here)
-    .map(callOnTheAccount);
+  return callsOnTheAccountOf(tx, here);
 }
 
 /**

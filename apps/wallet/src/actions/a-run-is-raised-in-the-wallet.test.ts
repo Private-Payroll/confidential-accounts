@@ -25,13 +25,11 @@ import type * as PeopleRead from 'vaults-web-shared/people-read-here.js';
 import type * as Approved from 'vaults-web-shared/proposal-approved-on-device.js';
 import type * as RecordEntered from 'vaults-web-shared/record-entered-here.js';
 import type * as RoundOpened from 'vaults-web-shared/round-opened-here.js';
-import type { ChargeInFlight } from 'vaults-web-shared/run-charged-here.js';
 import type * as RunDrawn from 'vaults-web-shared/run-drawn-here.js';
 import type * as RunRebuilt from 'vaults-web-shared/run-rebuilt-here.js';
 import { aOneSeatDirectory } from 'vaults-web-shared/testing/a-companys-records-read-here.js';
 import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import { inFlightInMemory } from 'vaults-web-shared/vault-operation.test-support.js';
-import type { PaymentInFlight } from 'vaults-web-shared/vault-payment-in-flight.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -44,6 +42,7 @@ import {
   HELD,
   intent as anIntent,
   judgesServing,
+  keptInMemory,
   nothingElse,
   refusedAs,
   setFirst,
@@ -103,14 +102,15 @@ vi.mock('vaults-web-shared/payroll-run-on-device.js', async (real) => {
   /* The raise as the chain answers it: refused when the test says so, or dropped after the proposal was handed over. */
   const handed = async (
     name: string,
-    service: SentWith[0]['service'],
+    handOver: SentWith[0]['handOver'],
     filing: RaisedWith[0]['filing'] | null,
     id: string
   ): Promise<RoundOnThePage> => {
     t.calls.push(name);
     if (t.refusal !== null) throw t.refusal;
     if (t.dropAfterHanding && filing !== null) {
-      await service.send(filing.newId(), { tx: 'T', version: 1, filer: 'f' });
+      filing.newId();
+      await handOver.toChain?.('T', { kind: 'account-call', contract: 'c0'.repeat(32), circuit: 'propose' });
       throw new Error('the node dropped the connection');
     }
     return { id, chainId: 'ab'.repeat(32), status: 'open', raisedAt: 'now' };
@@ -119,19 +119,19 @@ vi.mock('vaults-web-shared/payroll-run-on-device.js', async (real) => {
     ...(await real<typeof RunOnDevice>()),
     raiseRunOnDevice: async (...a: RaisedWith) => {
       t.asked.raise.push(a);
-      return handed('raise', a[0].service, a[0].filing, 'prp_raised');
+      return handed('raise', a[0].handOver, a[0].filing, 'prp_raised');
     },
     raiseRetryOnDevice: async (...a: RetriedWith) => {
       t.asked.raiseRetry.push(a);
-      return handed('raise-retry', a[0].service, a[0].filing, 'prp_raised');
+      return handed('raise-retry', a[0].handOver, a[0].filing, 'prp_raised');
     },
     sendRaiseFromDevice: async (...a: SentWith) => {
       t.asked.sendRaise.push(a);
-      return handed('send-raise', a[0].service, null, 'prp_raised');
+      return handed('send-raise', a[0].handOver, null, 'prp_raised');
     },
     sendRetryFromDevice: async (...a: ResentWith) => {
       t.asked.sendRetry.push(a);
-      return handed('send-retry', a[0].service, null, a[1].proposalId);
+      return handed('send-retry', a[0].handOver, null, a[1].proposalId);
     }
   };
 });
@@ -207,6 +207,10 @@ vi.mock('vaults-web-shared/record-entered-here.js', async (real) => ({
   ...(await real<typeof RecordEntered>()),
   recordsEnteredFor: () => ({
     enter: async () => {
+      t.calls.push('entered');
+    },
+    signed: async () => [],
+    kept: () => {
       t.calls.push('entered');
     }
   })
@@ -427,6 +431,7 @@ const reachOf = () =>
       builder: aWorkerAnswering({
         roundsOnChain: async ({ chainIds }) => Object.fromEntries(chainIds.map((id) => [id, t.standing]))
       }),
+      handOver: theWalletSends(() => undefined),
       chain: aChainServing({
         indexer: { indexerUri: 'https://indexer.wallet.example', indexerWsUri: 'wss://indexer.wallet.example' },
         callState: async () => ({ blockHash: 'b'.repeat(64), accountState: 'AS', parameters: 'PP' }),
@@ -463,7 +468,7 @@ const reach: RaiseRunReach = {
   network: NET,
   waitMs: 3,
   everyMs: 1,
-  kept: () => ({ payments: inFlightInMemory<PaymentInFlight>(), charges: inFlightInMemory<ChargeInFlight>() })
+  kept: keptInMemory
 };
 const action = () => raiseRunAction(reach);
 const run = async (i: ActIntent) => {
@@ -499,8 +504,9 @@ describe('THE WINDOW SHOWS THE RUN AS THE PAGE GAVE IT, AND WHAT ITS FORM MAKES 
   it("names the page's words as the page's, and says what the wallet does after the passkey", async () => {
     const keys = (await action().shown(intent())).map((l) => [l.key, l.from]);
     /* RED WHEN: the month, people, total, vault or window is shown as something the wallet read itself. */
-    for (const k of ['run', 'list-employees', 'period', 'payees', 'total', 'vault', 'window'])
+    for (const k of ['run', 'list-employees', 'period', 'payees', 'total', 'window'])
       expect(keys, k).toContainEqual([`act.raise-run.shown.${k}`, 'page']);
+    expect(keys).toContainEqual(['act.vault.shown.not-called', 'page']);
     /* RED WHEN: a vendors' run is shown as paying the employees, or a raise sent again hides its window. */
     expect((await action().shown(intent({ list: 'vendors' }))).map((l) => l.key)).toContain(
       'act.raise-run.shown.list-vendors'
@@ -775,7 +781,7 @@ describe('A RUN THE PAGE DOES NOT NAME IS DRAWN, SHOWN WITH ITS NUMBERS, AND FIL
       values: { shown: formatAmount(300n, asset), symbol: asset.symbol }
     });
     expect(lines).toContainEqual({ key: 'act.raise-run.confirm.period', values: { period: '2027-01' } });
-    expect(lines).toContainEqual({ key: 'act.raise-run.confirm.vault', values: { vault: VAULT } });
+    expect(lines).toContainEqual({ key: 'act.vault.shown.not-called', from: 'page' });
     expect(lines).toContainEqual({ key: 'act.raise-run.confirm.list-employees' });
     expect(lines).toContainEqual({ key: 'act.raise-run.confirm.token-private', values: { symbol: asset.symbol } });
     /* RED WHEN: a run that also pays people in another leg is confirmed as if this leg were all of it. */
@@ -909,10 +915,6 @@ describe('OVER THE REAL RUNNER, A DRAW ASKS ITS CONFIRM BEFORE ANYTHING IS HANDE
       const ended: unknown[] = [];
       const channel: ActingChannel = {
         step: () => true,
-        relay: async () => {
-          posted.push('relay');
-          return 'relayed';
-        },
         call: async (_at, method, path, body) => {
           posted.push(`${method} ${path}`);
           /* The service as a view reads it first: no directory filed yet, and no record entered. */
@@ -931,7 +933,6 @@ describe('OVER THE REAL RUNNER, A DRAW ASKS ITS CONFIRM BEFORE ANYTHING IS HANDE
         },
         keep: nothingElse('keeping the saved keys through the page'),
         refuse: nothingElse('refusing the page'),
-        progress: nothingElse("telling the page what it's doing"),
         over: nothingElse('asking whether the page is gone'),
         stop: nothingElse('stopping the page')
       };
@@ -1041,8 +1042,9 @@ describe('A PAYROLL RUN IS APPROVED THROUGH THE ONE APPROVAL, AND ONLY WHEN IT I
       }
     ];
     const shown = (await approver().shown(approve())).map((l) => [l.key, l.from]);
-    for (const k of ['period', 'payees', 'total', 'vault'])
+    for (const k of ['period', 'payees', 'total'])
       expect(shown, k).toContainEqual([`act.raise-run.shown.${k}`, 'page']);
+    expect(shown).toContainEqual(['act.vault.shown.not-called', 'page']);
     expect(shown).toContainEqual(['act.approve-proposal.shown.run-matched', 'action']);
     expect(await approver().check(approve(), HELD)).toBeNull();
     const told = await steps(approve());
@@ -1111,20 +1113,16 @@ describe('A PAYROLL RUN IS APPROVED THROUGH THE ONE APPROVAL, AND ONLY WHEN IT I
 });
 
 describe('EVERY CALL THE RAISE MAKES IS ONE ITS ENTRY LISTS', () => {
-  it('lists the run filing, the proposal filing and the send again, and marks as sending only what reaches the chain', () => {
+  it('lists the run filing and the proposal filing, and marks neither as a send: the raise goes from the wallet', () => {
     const shape = intentShapeOf('raise-run')!;
     for (const [m, p] of [
       ['POST', '/api/accounts/acc_1/runs'],
       ['GET', '/api/accounts/acc_1/people'],
       ['POST', '/api/accounts/acc_1/proposals'],
-      ['POST', '/api/accounts/acc_1/proposals/prp_1/send'],
       ['GET', '/api/accounts/acc_1/vendors/ven_1/handover'],
       ['GET', `/api/accounts/acc_1/vaults/${VAULT}/records/pool`]
     ] as const) {
       expect(routeOf(shape, m, p), `${m} ${p}`).not.toBeNull();
     }
-    /* RED WHEN: filing a draft run is counted as a send, or the proposal's filing with its transaction is not. */
-    expect(routeOf(shape, 'POST', '/api/accounts/acc_1/runs')!.sends).toBeUndefined();
-    expect(routeOf(shape, 'POST', '/api/accounts/acc_1/proposals')!.sends).toBe(true);
   });
 });

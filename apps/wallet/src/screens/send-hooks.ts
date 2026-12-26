@@ -1,29 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
 import type { Identity, Secret } from 'midnight-identity';
-import { NETWORK } from '../config.js';
+import { useEffect, useMemo, useState } from 'react';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+
 import { ownedAddressFor } from '../accounts/owned-address.js';
 import { loadSubwallets } from '../accounts/storage.js';
-import { MAIN_ACCOUNT, isWalletAccount } from '../accounts/subwallets.js';
+import { isWalletAccount, MAIN_ACCOUNT } from '../accounts/subwallets.js';
+import { pendingGuardFor } from '../chain/pending.js';
 import type { RehearsalScenario } from '../chain/rehearsal.js';
-import type { SendWiring } from '../chain/send-context.js';
-import { pendingGuardFor, transactionStatusOnChain } from '../chain/pending.js';
-import { parseRecipient, starsFromNight } from '../chain/send.js';
 import type { Recipient } from '../chain/send.js';
+import { parseRecipient, starsFromNight } from '../chain/send.js';
+import type { SendWiring } from '../chain/send-context.js';
+import { liveChain } from '../chain/the-live-chain.js';
+import { NETWORK } from '../config.js';
 
 /**
- * THE SCREEN WAKE LOCK, AND ITS ABSENCE IS A STATE RATHER THAN AN ERROR.
- *
- * THE RULE: *"a browser that refuses it still proves, and the screen
- * then says keep this awake yourself rather than pretending it has been
- * handled. Never let a rejected lock take the send down."*
- *
- * The API is not in this project's TypeScript lib and it is declared narrowly
- * here rather than widened globally, because this file uses exactly two
- * members of it. Two different facts reach the same sentence: `request`
- * REJECTS when a browser refuses (a hidden document, a policy, a battery
- * saver), and `navigator.wakeLock` is simply ABSENT where the API was never
- * implemented. They read the same to a person, who can do nothing different
- * about either, so they say the same thing.
+ * The two members of the browser's wake lock this file uses, which the project's types do not carry. A browser that
+ * refuses it still proves: the person is then told to keep the screen awake themselves.
  */
 interface WakeSentinel {
   readonly release: () => Promise<void>;
@@ -36,28 +28,18 @@ const wakeLockApi = (): WakeLockApi | null => {
   return holder.wakeLock ?? null;
 };
 
-/** `idle` before and after; `held` while the browser is keeping the screen
- * on; `unheld` when it refused or never had the API. */
+/** `idle` before and after; `held` while the browser keeps the screen on; `unheld` when it refused or has no such API. */
 export type WakeState = 'idle' | 'held' | 'unheld';
 
 /** Holds the screen awake while `proving` is true, and says whether the browser agreed. */
 export function useWakeLock(proving: boolean): WakeState {
   const [wake, setWake] = useState<WakeState>('idle');
   useEffect(() => {
-    if (!proving) {
-      setWake('idle');
-      return undefined;
-    }
-    const api = wakeLockApi();
-    if (api === null) {
-      setWake('unheld');
-      return undefined;
-    }
+    const api = proving ? wakeLockApi() : null;
+    if (api === null) return undefined;
     let sentinel: WakeSentinel | null = null;
     let gone = false;
-    /* A REJECTION IS A STATE. It is caught here and never reaches the engine,
-     * so a browser that refuses the lock still proves and still sends — the
-     * screen simply asks the person to do what the browser would not. */
+    /* A refusal is a state, caught here: the send still proves, and the screen asks the person instead. */
     void api.request('screen').then(
       (granted) => {
         if (gone) {
@@ -77,12 +59,14 @@ export function useWakeLock(proving: boolean): WakeState {
      * failure, or the screen going away under it. */
     return () => {
       gone = true;
+      setWake('idle');
       void sentinel?.release().catch(() => {
         /* the browser took it back */
       });
     };
   }, [proving]);
-  return wake;
+  if (!proving) return 'idle';
+  return wakeLockApi() === null ? 'unheld' : wake;
 }
 
 /** The wallet this screen pays from: the account last used on the home screen, and the address it owns. */
@@ -93,9 +77,7 @@ export function usePayingWallet(
   readonly account: number;
   readonly owned: ReturnType<typeof ownedAddressFor>;
 } {
-  /* The PAYING wallet is the one open on the home screen — same storage,
-   * same guard. Switching wallets stays on home, where switching is
-   * unmistakable; this screen only ever pays from the wallet it names. */
+  /* The paying wallet is the one open on the home screen: this screen pays only from the wallet it names. */
   const [{ names, account }] = useState(() => {
     const stored = loadSubwallets(secret);
     return {
@@ -119,14 +101,11 @@ export function useSendDoors(
   const doors = useMemo(
     () =>
       mode === 'live' && wiring.live
-        ? /* The LIVE doors gain the two pending doors here, where the secret is:
-           * the written-down middle (pending.ts, this account's store) and the
-           * chain-by-identifier question the engine watches with. The rehearsal
-           * doors carry their own throwaway versions. */
+        ? /* The live doors take their pending record here, where the secret is, and the chain the send is watched on. */
           {
             ...wiring.live.doorsFor(identity, account),
             pending: pendingGuardFor(secret, account),
-            transactionStatus: transactionStatusOnChain
+            chain: liveChain
           }
         : wiring.rehearsalDoorsFor(identity, account, scenario),
     [wiring, mode, identity, secret, account, scenario]
@@ -139,7 +118,7 @@ const tryParse = <T>(parse: () => T): Parsed<T> => {
   try {
     return { ok: true, value: parse() };
   } catch (e) {
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, error: messageOf(e) };
   }
 };
 
@@ -148,9 +127,7 @@ export function useSendForm() {
   const [recipientText, setRecipientText] = useState('');
   const [amountText, setAmountText] = useState('');
 
-  /* Live, per-keystroke honesty: the kind said back in words the moment an
-   * address parses; the exact STARs the moment an amount does; the refusal
-   * verbatim the moment either fails. */
+  /* Read back at each keystroke: the kind of address, the exact amount, or the refusal in its own words. */
   const recipientInfo: Parsed<Recipient> | null = useMemo(
     () => (recipientText.trim() ? tryParse(() => parseRecipient(recipientText, NETWORK)) : null),
     [recipientText]

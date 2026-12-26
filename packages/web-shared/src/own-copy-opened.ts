@@ -83,13 +83,15 @@ export function releasedPayKeyOpener(
 
 /**
  * This seat's pay key from its copy in a change of the company's key, opened by the wallet for this page, which is
- * asked only where `ask` is given; null when the wallet does not open it.
+ * asked only where `ask` is given; null when the wallet does not open it, now or when it was handed it before.
  * @throws CompanyKeyNotOpened when it was not opened here and the wallet may not be asked
  */
 export async function payKeyReleasedHere(
   copy: PayKeyCopy,
   doors: {
     readonly held: () => OwnPayKeyOpener | undefined;
+    /** Whether the wallet was handed this very copy on this visit: one it did not open then is not asked again. */
+    readonly asked?: (sealed: string) => boolean;
     readonly ask: ((copies: readonly PayKeyCopyHandedIn[]) => Promise<unknown>) | null;
   }
 ): Promise<Hex | null> {
@@ -99,6 +101,7 @@ export async function payKeyReleasedHere(
   };
   const held = await opened();
   if (held !== null) return held;
+  if (doors.asked?.(copy.sealed) === true) return null;
   if (doors.ask === null) throw new CompanyKeyNotOpened();
   await doors.ask([{ seat: copy.seat, sealed: copy.sealed }]);
   return opened();
@@ -123,11 +126,18 @@ export const copiesAskedOf = (company: CopiesAsked): CopiesAsked => ({
 export function releasedOpeners(
   asked: CopiesAsked,
   got: Pick<KeysRead, 'copies' | 'payKeys'>
-): { readonly ownCopy?: OwnCopyOpener; readonly ownPayKey?: OwnPayKeyOpener } {
+): {
+  readonly ownCopy?: OwnCopyOpener;
+  readonly ownPayKey?: OwnPayKeyOpener;
+  /** The copies of pay keys asked, opened or not. */
+  readonly payKeysAsked?: ReadonlySet<string>;
+} {
   const ownCopy = releasedCopyOpener(asked.copies ?? [], got.copies ?? {});
   const ownPayKey = releasedPayKeyOpener(asked.payKeyCopies ?? [], got.payKeys ?? {});
   return {
     ...(asked.copies === undefined ? {} : { ownCopy }),
-    ...(asked.payKeyCopies === undefined ? {} : { ownPayKey })
+    ...(asked.payKeyCopies === undefined
+      ? {}
+      : { ownPayKey, payKeysAsked: new Set(asked.payKeyCopies.map((c) => c.sealed.toLowerCase())) })
   };
 }

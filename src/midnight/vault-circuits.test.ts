@@ -111,6 +111,19 @@ describe("a new vault's ledger, read off every one of its fields", () => {
   });
 });
 
+describe('a vault an earlier build made, judged for the money it may take', () => {
+  it('passes on any circuits this product published, and on no others', () => {
+    const older = { ...deployed, operation: () => operationHolding(keyFileAround('a circuit of an earlier release')) };
+    /* RED WHEN: a vault made before this release takes no more money. */
+    expect(vaultBornHeldRefusal(older, { ...expecting(fresh), published: () => null }, WHAT)).toBeNull();
+    /* RED WHEN: circuits this product never published take money because the caller allows earlier ones. */
+    expect(vaultBornHeldRefusal(older, { ...expecting(fresh), published: () => 'none of ours' }, WHAT)).toMatch(
+      /circuit is not the one this service's build compiled/
+    );
+    expect(vaultBornHeldRefusal(older, expecting(fresh), WHAT)).toMatch(/circuit is not the one/);
+  });
+});
+
 describe('a vault circuit that hides a second key in its other slot', () => {
   const HIDDEN = keyFileAround('a key nobody compiled', 'older');
   const hiding = (circuit: string) => ({

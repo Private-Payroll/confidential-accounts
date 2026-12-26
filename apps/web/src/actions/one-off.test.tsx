@@ -27,9 +27,10 @@ vi.hoisted(() => {
 });
 const kr = vi.hoisted(() => ({
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   hold: null as Promise<void> | null,
   company: null as unknown,
+  names: {} as Record<string, string>,
   reads: 0,
   user: { id: 'u1' } as { id: string } | null,
   released: new Set<(accountId: string) => void>()
@@ -82,7 +83,7 @@ vi.mock('../adapters/company-records.js', async (real) => ({
 vi.mock('../adapters/company-vaults-read.js', async (real) => ({
   ...(await real<typeof companyVaultsReadModule>()),
   readVaultPublicMoney: async () => ({ amounts: [publicAmount(4_000_000n, 6, 'NIGHT')], unrecognised: 0 }),
-  readVaultName: async () => null
+  readVaultName: async (_person: string, _view: unknown, vault: string) => kr.names[vault] ?? null
 }));
 vi.mock('../adapters/handover-state.js', async (real) => ({
   ...(await real<typeof handoverStateModule>()),
@@ -184,7 +185,7 @@ const company = (over: Partial<CompanyRecords> = {}): Company => ({
   people: { of: 'read', value: [] },
   vaults: {
     of: 'read',
-    value: [{ vault: VAULT, createdAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' }]
+    value: [{ vault: VAULT, recordedAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee', adopted: true }]
   },
   invitations: { of: 'read', value: [] },
   vendorsBelief: { of: 'read', value: { vendors: [vendor()], notBelieved: [], notPayable: [], rows: [vendor()] } },
@@ -246,12 +247,11 @@ const fill = async (over: { payee?: string; amount?: string; reason?: string; na
   await type('[data-field=reason]', over.reason ?? 'Office chairs');
   if (over.name !== undefined) await type('[data-field=payee-name]', over.name);
 };
-const raised = { of: 'done', steps: 5, relayed: 1, outcome: { state: 'raised', approvals: 1, needed: 2 } };
+const raised = { of: 'done', steps: 5, outcome: { state: 'raised', approvals: 1, needed: 2 } };
 const stopped = (refused?: string, over: Record<string, unknown> = {}) => ({
   of: 'stopped',
   step: 2,
   steps: 4,
-  relayed: 0,
   unconfirmed: 0,
   why: refused === undefined ? 'declined' : 'check-failed',
   ...(refused === undefined ? {} : { refused }),
@@ -261,6 +261,7 @@ const stopped = (refused?: string, over: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   kr.acts = [];
+  kr.names = {};
   kr.hold = null;
   kr.reads = 0;
   kr.user = { id: 'u1' };
@@ -471,7 +472,7 @@ describe("paying someone from a vault's page", () => {
 
   /* RED WHEN: a payment the wallet carried out as well is told as only proposed. */
   it('says the payment was made when the wallet also paid it', async () => {
-    kr.ended = { of: 'done', steps: 8, relayed: 3, outcome: { state: 'paid' } };
+    kr.ended = { of: 'done', steps: 8, outcome: { state: 'paid' } };
     await draw();
     await openPaySomeone();
     await fill();
@@ -494,7 +495,9 @@ describe("paying someone from a vault's page", () => {
       await openPaySomeone();
       await fill();
       await press('[data-panel] [data-action=raise-one-off]');
-      expect(panel(`[data-proposal-stopped=${why}]`)!.textContent, code).toContain(EN[`proposal.act.why.${why}`]);
+      /* RED WHEN: a payment refused before it was proposed, for too little money say, is told as one the network is late to show. */
+      const says = why === 'not-raised' ? EN['oneOff.why.not-raised'] : EN[`proposal.act.why.${why}`];
+      expect(panel(`[data-proposal-stopped=${why}]`)!.textContent, code).toContain(says);
       expect(button('[data-panel] [data-action=raise-one-off]')!.disabled, code).toBe(false);
     }
     kr.user = null;
@@ -547,7 +550,7 @@ describe('a one-off payment waiting for approval on the vault page', () => {
   /* RED WHEN: Approve and pay asks the wallet before the person presses Approve, asks it for anything but the one approve act with the fields the proposal carries, or more than once. */
   it('approves and pays an open one-off through the wallet once, with the fields the proposal carries', async () => {
     kr.company = company(waiting());
-    kr.ended = { of: 'done', steps: 9, relayed: 3, outcome: { state: 'paid', approvals: 2, needed: 2 } };
+    kr.ended = { of: 'done', steps: 9, outcome: { state: 'paid', approvals: 2, needed: 2 } };
     await draw();
     await press('[data-screen=vault] [data-action=approve-one-off]');
     expect(panel('[data-action=one-off-approve-panel]')).not.toBeNull();
@@ -578,7 +581,7 @@ describe('a one-off payment waiting for approval on the vault page', () => {
   /* RED WHEN: the answer to an approval is lost when the records are read again and the payment leaves the list. */
   it("keeps the approval's answer on screen after the records are read again and the payment has left the list", async () => {
     kr.company = company(waiting());
-    kr.ended = { of: 'done', steps: 9, relayed: 3, outcome: { state: 'paid', approvals: 2, needed: 2 } };
+    kr.ended = { of: 'done', steps: 9, outcome: { state: 'paid', approvals: 2, needed: 2 } };
     await draw();
     await press('[data-screen=vault] [data-action=approve-one-off]');
     const before = kr.reads;
@@ -607,7 +610,7 @@ describe('a one-off payment waiting for approval on the vault page', () => {
         ]
       }
     });
-    kr.ended = { of: 'done', steps: 9, relayed: 3, outcome: { state: 'paid', approvals: 2, needed: 2 } };
+    kr.ended = { of: 'done', steps: 9, outcome: { state: 'paid', approvals: 2, needed: 2 } };
     await draw();
     expect(q('[data-screen=vault] [data-part=one-offs]')).toBeNull();
     const rows = Array.from(
@@ -647,8 +650,8 @@ describe('paying a vendor from the vendor list', () => {
     vaults: {
       of: 'read',
       value: [
-        { vault: VAULT, createdAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' },
-        { vault: VAULT_2, createdAt: '2026-09-02T00:00:00.000Z', standing: 'held-by-committee' }
+        { vault: VAULT, recordedAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee', adopted: true },
+        { vault: VAULT_2, recordedAt: '2026-09-02T00:00:00.000Z', standing: 'held-by-committee', adopted: true }
       ]
     }
   });
@@ -728,5 +731,31 @@ describe('paying a vendor from the vendor list', () => {
     await press('[data-panel] [data-action=raise-one-off]');
     expect(kr.acts).toHaveLength(1);
     expect(kr.acts[0]).toMatchObject({ vault: VAULT_2, vendor: 'ven_aa' });
+  });
+
+  it('offers only the vaults that can pay, each by the name its own page shows, else by its number in the whole list', async () => {
+    const row = { recordedAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee', adopted: true } as const;
+    const [unfinished, retired, third, fourth] = ['c1', 'c2', 'c3', 'c4'].map((b) => b.repeat(32));
+    kr.names = { [third!]: 'Payroll' };
+    kr.company = withRows({
+      vaults: {
+        of: 'read',
+        value: [
+          { ...row, vault: unfinished!, standing: 'start-owed' },
+          { ...row, vault: retired!, retired: true },
+          { ...row, vault: third! },
+          { ...row, vault: fourth! }
+        ]
+      }
+    });
+    await draw('vendors');
+    await press('[data-screen=vendors] [data-action=pay-vendor]');
+    fireEvent.pointerDown(panel('[data-field=vault]')!, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+    await settle();
+    /* RED WHEN: a vault not set up, or a retired one, is offered to pay from, or a vault is called by a number where its page shows a name. */
+    expect(Array.from(document.body.querySelectorAll('[role=option]')).map((o) => o.textContent)).toEqual([
+      'Payroll',
+      words('vaults.tile.name', { number: 4 })
+    ]);
   });
 });

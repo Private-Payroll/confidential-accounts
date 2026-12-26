@@ -13,7 +13,7 @@ import {
   type VaultCannotPayThisProposal
 } from 'vaults-core/core/vault-holdings.js';
 import { poolAgainstChain } from 'vaults-core/midnight/pool-against-chain.js';
-import { paymentsFit, paymentsFitAnswer } from 'vaults-core/midnight/vault-notes.js';
+import { paymentsFitAnswer } from 'vaults-core/midnight/vault-notes.js';
 import { commitmentForNote } from 'vaults-core/midnight/vault-recovery.js';
 import { OTHER_TEST_TOKEN, registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import { productFiles } from 'vaults-core/testing/product-files.js';
@@ -34,6 +34,7 @@ import { recordsHereServing, serviceServing } from './testing/a-device-reads-onl
 import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { everyRoundHeldOpen } from './testing/record-tree-double.js';
 import { opensAs } from './testing/sealed-records.js';
+import { theWalletSends } from './testing/the-persons-wallet-sends.js';
 import { paymentsFitNotes } from './vault-builder.js';
 import { answerVaultAsk } from './vault-worker-entry.js';
 
@@ -221,34 +222,23 @@ describe('1. THE DEVICE ANSWERS WHAT A VAULT HOLDS FROM ITS RECORD AND THE CHAIN
 
   it('no file compares a record of notes with the chain but the one that decides it', () => {
     /* RED WHEN: a reader counts or matches the chain's notes itself again rather than asking `poolAgainstChain`. */
-    for (const f of [
-      'packages/core/src/midnight/vault-chain-reads.ts',
-      'packages/web-shared/src/device-vault-holdings.ts'
-    ]) {
-      const text = readFileSync(f, 'utf8');
-      expect(text, f).toMatch(/poolAgainstChain\(/u);
-      expect(text, f).not.toMatch(
-        /\.size\s*(!==|===)\s*(notes\.length|held)\b|missing\.push\(|notes\.filter\(\(n\)\s*=>\s*!onChain/u
-      );
-    }
+    const text = readFileSync('packages/web-shared/src/device-vault-holdings.ts', 'utf8');
+    expect(text).toMatch(/poolAgainstChain\(/u);
+    expect(text).not.toMatch(
+      /\.size\s*(!==|===)\s*(notes\.length|held)\b|missing\.push\(|notes\.filter\(\(n\)\s*=>\s*!onChain/u
+    );
   });
 });
 
 describe('2. A SHORTFALL IS "DOES NOT FIT" BY ITS TYPE, WHATEVER ITS WORDS', () => {
   const pool = [coin(1, 40n), coin(2, 40n), coin(3, 40n)];
 
-  it('the walk answers a real shortfall with its type, and the refusal a payment gives keeps its words', () => {
+  it('the walk answers a real shortfall with its type', () => {
     const answer = paymentsFitAnswer(
       { notes: pool.map((c) => ({ ...c, index: 0n, createdIn: 'ee'.repeat(32) as Hex })) },
       [{ token: PAY, amount: 100n }]
     );
     expect(answer).toMatchObject({ of: 'does-not-fit', payment: 1, payments: 1 });
-    /* RED WHEN: the payment path's own sentence changes while this answer is read - the two are written by one function. */
-    expect(() =>
-      paymentsFit({ notes: pool.map((c) => ({ ...c, index: 0n, createdIn: 'ee'.repeat(32) as Hex })) }, [
-        { token: PAY, amount: 100n }
-      ])
-    ).toThrow(whyOf(answer));
   });
 
   it('the device reads the answer, not the sentence', async () => {
@@ -333,10 +323,6 @@ const aSender = (order: RaiseOrderOnTheWire) => {
       log.push('call-state');
       return { account: 'ac'.repeat(32), blockHash: 'b', accountState: 'AS', parameters: 'PP' };
     },
-    send: async () => {
-      log.push('send');
-      return { id: 'prp_1', chainId: 'cc'.repeat(32), status: 'open', raisedAt: 'now' };
-    },
     standing: async () => ({ id: 'prp_1', chainId: 'cc'.repeat(32), status: 'open', raisedAt: 'now' })
   });
   const pool = [coin(1, 1_000n)];
@@ -354,6 +340,9 @@ const aSender = (order: RaiseOrderOnTheWire) => {
     },
     material: { signingSecret: '11'.repeat(32), blinding: '22'.repeat(32), scope: '33'.repeat(32) },
     accountId: 'acc_1',
+    handOver: theWalletSends(() => {
+      log.push('send');
+    }),
     sleep: async () => undefined,
     waitMs: 2,
     everyMs: 1

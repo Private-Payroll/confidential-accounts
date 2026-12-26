@@ -11,8 +11,8 @@ import { describe, expect, it } from 'vitest';
 import type { FeePayerHolder } from './fee-payer-held.js';
 import {
   feePayerHeldOver,
+  feePayerOver,
   feePayerViewOf,
-  fundedPartiesOver,
   indexerHttpOf,
   type LiveWalletParts,
   newestBlockTimeAt,
@@ -86,75 +86,34 @@ describe('the fee payer handed to the server', () => {
   /* RED WHEN: the fee payer's balancing widens past DUST or leaves the kinds to the default, or touches the company. */
   it('asks the paying wallet to balance dust and nothing else', async () => {
     const calls: Call[] = [];
-    const parties = fundedPartiesOver(
-      live(calls, 'payer'),
-      live(calls, 'company'),
-      nothingPaid,
-      sink([]),
-      unheard,
-      CEILING
-    );
-    await parties.sponsor.addFeeAndFinalise(companyTx, new Date(Date.now() + 60_000));
+    const payer = feePayerOver(live(calls, 'payer'), nothingPaid, sink([]), unheard, CEILING);
+    await payer.addFeeToHandBack(companyTx, new Date(Date.now() + 60_000));
     const balance = calls.filter((c) => c.method === 'payer.balanceFinalizedTransaction').map((c) => c.args[1]);
     expect(balance).toMatchObject([{ tokenKindsToBalance: ['dust'] }]);
     expect(calls.filter((c) => c.method.startsWith('company.'))).toEqual([]);
-  });
-
-  /* RED WHEN: the record is not passed through, or the company, the estimate or the chain's figure is lost. */
-  it('files one row per payment with the company, the estimate and the actual', async () => {
-    const records: SponsoredFee[] = [];
-    const parties = fundedPartiesOver(
-      live([], 'payer'),
-      live([], 'company'),
-      () => Promise.resolve(650n),
-      sink(records),
-      unheard,
-      CEILING
-    );
-    parties.sponsor.payingFor('acc_demo');
-    await parties.sponsor.submit(await parties.sponsor.addFeeAndFinalise(companyTx, new Date(Date.now() + 60_000)));
-    expect(records).toEqual([
-      { at: expect.any(String), company: 'acc_demo', estimated: 700n, actual: 650n, ref: 'ref-1' }
-    ]);
   });
 
   /* RED WHEN: the refusal for a missing record is removed. */
   it('refuses to build a fee payer with nowhere to record what it pays', () => {
     const nowhere = { record: undefined };
     expect(() =>
-      fundedPartiesOver(
-        live([], 'payer'),
-        live([], 'company'),
-        nothingPaid,
-        Object.assign(sink([]), nowhere),
-        unheard,
-        CEILING
-      )
+      feePayerOver(live([], 'payer'), nothingPaid, Object.assign(sink([]), nowhere), unheard, CEILING)
     ).toThrow(/nowhere to record what it pays/);
   });
 
-  /* RED WHEN: the company half is built over the paying wallet, the only one with spend authority. */
-  it("the company half carries the company wallet's keys", () => {
-    const parties = fundedPartiesOver(live([], 'payer'), live([], 'company'), nothingPaid, sink([]), unheard, CEILING);
-    expect([parties.customer.coinPublicKey(), parties.customer.encryptionPublicKey()]).toEqual([
-      'company-coin',
-      'company-enc'
-    ]);
-  });
-
-  /* RED WHEN: the ceiling is not passed through, so the pair a server is handed pays whatever it is given. */
+  /* RED WHEN: the ceiling is not passed through, so the payer a server is handed pays whatever it is given. */
   it('the fee payer it builds refuses above the ceiling it was given, and is not built without one', async () => {
     const calls: Call[] = [];
-    const parties = fundedPartiesOver(live(calls, 'payer'), live(calls, 'company'), nothingPaid, sink([]), unheard, {
+    const payer = feePayerOver(live(calls, 'payer'), nothingPaid, sink([]), unheard, {
       perTransaction: 699n
     });
-    await expect(parties.sponsor.addFeeAndFinalise(companyTx, new Date(Date.now() + 60_000))).rejects.toThrow(
+    await expect(payer.addFeeToHandBack(companyTx, new Date(Date.now() + 60_000))).rejects.toThrow(
       /expected to cost 700 SPECKs/
     );
     expect(calls.filter((c) => c.method === 'payer.balanceFinalizedTransaction')).toEqual([]);
-    expect(() =>
-      fundedPartiesOver(live([], 'payer'), live([], 'company'), nothingPaid, sink([]), unheard, { perTransaction: 0n })
-    ).toThrow(/no ceiling/);
+    expect(() => feePayerOver(live([], 'payer'), nothingPaid, sink([]), unheard, { perTransaction: 0n })).toThrow(
+      /no ceiling/
+    );
   });
 });
 
@@ -164,7 +123,7 @@ describe('the fee payer over a held wallet', () => {
     let current = first;
     let waiting: LiveWalletParts | null = null;
     const recovered: string[] = [];
-    const holder: FeePayerHolder = {
+    const holder: FeePayerHolder<LiveWalletParts> = {
       current: () => current,
       recover: (why) => {
         recovered.push(why);
@@ -192,9 +151,9 @@ describe('the fee payer over a held wallet', () => {
     const calls: Call[] = [];
     const { holder, rebuilt } = holderOf(live(calls, 'old'), live(calls, 'new'));
     const sponsor = feePayerHeldOver(holder, nothingPaid, sink([]), unheard, CEILING);
-    await sponsor.submit(await sponsor.addFeeAndFinalise(companyTx, new Date(Date.now() + 60_000)));
+    await sponsor.addFeeToHandBack(companyTx, new Date(Date.now() + 60_000));
     rebuilt();
-    await sponsor.addFeeAndFinalise(companyTx, new Date(Date.now() + 60_000));
+    await sponsor.addFeeToHandBack(companyTx, new Date(Date.now() + 60_000));
     expect(calls.filter((c) => c.method.endsWith('.balanceFinalizedTransaction')).map((c) => c.method)).toEqual([
       'old.balanceFinalizedTransaction',
       'new.balanceFinalizedTransaction'
@@ -211,7 +170,7 @@ describe('the fee payer over a held wallet', () => {
     const { holder, rebuilt } = holderOf(old, live(calls, 'new'));
     const sponsor = feePayerHeldOver(holder, nothingPaid, sink([]), unheard, CEILING);
     rebuilt();
-    await sponsor.addFeeAndFinalise(companyTx, new Date(Date.now() + 60_000));
+    await sponsor.addFeeToHandBack(companyTx, new Date(Date.now() + 60_000));
     expect(calls.filter((c) => c.method.endsWith('.balanceFinalizedTransaction')).map((c) => c.method)).toEqual([
       'old.balanceFinalizedTransaction'
     ]);
@@ -223,7 +182,7 @@ describe('the fee payer over a held wallet', () => {
     const old = live([], 'old', { balanceFinalizedTransaction: () => Promise.reject(cannotDate) });
     const { holder, recovered } = holderOf(old, live([], 'new'));
     const sponsor = feePayerHeldOver(holder, nothingPaid, sink([]), unheard, CEILING);
-    await expect(sponsor.addFeeAndFinalise(companyTx, new Date(Date.now() + 60_000))).rejects.toBe(cannotDate);
+    await expect(sponsor.addFeeToHandBack(companyTx, new Date(Date.now() + 60_000))).rejects.toBe(cannotDate);
     expect(recovered).toEqual(['its DUST could not date a spend']);
   });
 });

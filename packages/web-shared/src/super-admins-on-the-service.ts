@@ -1,18 +1,12 @@
-/**
- * **A CHANGE OF THE SUPER ADMINS, CARRIED BY THE COMPANY'S SERVICE RATHER THAN BY A FILE.**
- *
- * The super admin who raises a change signs its bytes with the key the chain lists on the account's committee, and the
- * service keeps the change with that signature; each joining key signs it with its own key and the service keeps that
- * too; every super admin's device reads the change from the service, checks it against the chain itself
- * (`governance-from-the-chain.ts`) and posts the update signatures its wallet makes. Nothing here is believed for
- * being on the service: a change read back is checked again like any other.
- */
+/** A change of the super admins, carried by the company's service rather than by a file. Nothing is believed for being on
+ * the service: a change read back is checked against the chain again like any other. */
 import { superAdminChangeBytes } from 'midnight-identity/profile/committee-sign';
 import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { SuperAdminChangeOnTheWire } from 'midnight-identity/profile/request';
+import { sameCommitteeKey } from 'vaults-core/midnight/vault-committee.js';
+
 import { PROPOSAL_FILE_FORMAT, type ProposalFile, type SuperAdminSignature } from './proposal-file.js';
 import type { SuperAdminDoors } from './super-admin-change.js';
-import { sameCommitteeKey } from 'vaults-core/midnight/vault-committee.js';
 
 type Key = { readonly tag: string; readonly value: string };
 
@@ -23,8 +17,23 @@ export interface KeptChange {
   readonly salt: string;
   readonly change: SuperAdminChangeOnTheWire;
   readonly raisedBy: { readonly key: Key; readonly signature: string };
-  readonly joined: ReadonlyArray<{ readonly key: Key; readonly signature: string }>;
+  readonly joined: readonly { readonly key: Key; readonly signature: string }[];
 }
+
+/** Whether the service's answer names a change at all: everything in it is checked where the file it makes is read. */
+export const isKeptChange = (v: unknown): v is KeptChange => {
+  if (typeof v !== 'object' || v === null) return false;
+  const [chainId, company, salt, change, joined] = ['chainId', 'company', 'salt', 'change', 'joined'].map(
+    (part): unknown => Reflect.get(v, part)
+  );
+  return (
+    [chainId, company, salt].every((part) => typeof part === 'string') &&
+    typeof change === 'object' &&
+    change !== null &&
+    Array.isArray(joined) &&
+    joined.every((j: unknown) => typeof j === 'object' && j !== null && typeof Reflect.get(j, 'key') === 'object')
+  );
+};
 
 /** What a device asks of the company's service about a change of the super admins. */
 export interface SuperAdminService {
@@ -65,17 +74,21 @@ export const keptChangeFile = (kept: KeptChange, account: string): ProposalFile 
   joined: kept.joined.map((j) => ({ key: { tag: j.key.tag, value: j.key.value }, signature: j.signature }))
 });
 
-/**
- * **THE RAISER SIGNS ITS CHANGE AND THE SERVICE KEEPS IT.** The raiser's wallet signs the change's bytes with its key
- * for the company, through the press a key on the new committee signs a change with. A change that takes the raiser's
- * own key off is refused here: that key could not sign it, and another super admin raises it.
- */
+/** The change a file carries, which here is always one of the super admins. */
+function superAdminChangeIn(file: ProposalFile): SuperAdminChangeOnTheWire {
+  if (file.change.kind !== 'super-admins')
+    throw new Error('this is not a change of the super admins. Nothing was kept');
+  return file.change;
+}
+
+/** The raiser's wallet signs its change with its key for the company and the service keeps it. A change that takes the
+ * raiser's own key off is refused here: that key could not sign it, so another super admin raises it. */
 export async function keepRaisedChange(
   doors: SuperAdminDoors,
   service: SuperAdminService,
   file: ProposalFile
 ): Promise<void> {
-  const change = file.change as SuperAdminChangeOnTheWire;
+  const change = superAdminChangeIn(file);
   const company = readCompanyLabel(file.company);
   const account = readAccountAddress(file.account);
   if (company === null || account === null)
@@ -125,6 +138,6 @@ export async function keepApproval(
   const had = new Set((before.signatures ?? []).map((s) => `${s.address}/${s.counter}/${s.index}`));
   const added = (after.signatures ?? []).filter((s) => !had.has(`${s.address}/${s.counter}/${s.index}`));
   if (added.length === 0) return;
-  const change = after.change as SuperAdminChangeOnTheWire;
+  const change = superAdminChangeIn(after);
   await service.keepSignatures({ to: { committee: change.committee, threshold: change.threshold }, signatures: added });
 }

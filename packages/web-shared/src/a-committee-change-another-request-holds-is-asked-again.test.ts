@@ -1,6 +1,6 @@
-// A committee change's signatures or send that another request holds are asked again, never handed on as a failure.
+// A committee change's signatures that another request holds are asked again, never handed on as a failure.
 import { ANOTHER_REQUEST_HOLDS_IT } from 'vaults-core/core/another-request-holds-it.js';
-import { WRITE_OVERDUE_AFTER_MS } from 'vaults-core/core/chain-write-bound.js';
+import { A_CLAIM_LAPSES_AFTER_MS } from 'vaults-core/core/claim-time.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type ServiceCall, superAdminAsks } from './records-source.js';
@@ -46,10 +46,10 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('A COMMITTEE CHANGE ANOTHER REQUEST HOLDS IS ASKED AGAIN', () => {
-  it('a send answered as held is sent again, and its answer handed on', async () => {
-    const { call, asked } = answering(refusedAs(HELD), () => ({ sent: true }));
-    /* RED WHEN: a send held by another request is handed to the person as a failure. */
-    expect(await settled(asksOver(call).send({ address: A }, {}))).toEqual({ sent: true });
+  it('signatures answered as held are given again, and the answer handed on', async () => {
+    const { call, asked } = answering(refusedAs(HELD), () => ({ kept: true }));
+    /* RED WHEN: signatures held by another request is handed to the person as a failure. */
+    expect(await settled(asksOver(call).keep(BODY, {}))).toEqual({ kept: true });
     expect(asked).toHaveLength(2);
   });
 
@@ -77,11 +77,11 @@ describe('A COMMITTEE CHANGE ANOTHER REQUEST HOLDS IS ASKED AGAIN', () => {
   it('a refusal that is not held is handed on at once, and one still held is handed on after the last ask', async () => {
     const other = answering(refusedAs({ nothingWasSent: true, error: 'the chain could not be asked.' }));
     /* RED WHEN: a refusal other than held is asked again. */
-    await expect(settled(asksOver(other.call).send({}, {}))).rejects.toThrow('refused');
+    await expect(settled(asksOver(other.call).keep({}, {}))).rejects.toThrow('refused');
     expect(other.asked).toHaveLength(1);
     const held = answering(refusedAs(HELD));
     /* RED WHEN: a write held for good is asked without end. */
-    await expect(settled(asksOver(held.call).send({}, {}))).rejects.toThrow('refused');
+    await expect(settled(asksOver(held.call).keep({}, {}))).rejects.toThrow('refused');
     expect(held.asked.length).toBeGreaterThan(1);
   });
 
@@ -94,10 +94,10 @@ describe('A COMMITTEE CHANGE ANOTHER REQUEST HOLDS IS ASKED AGAIN', () => {
         Object.assign(new Error('refused'), { status: 409, body: { ...HELD, retryAfterSeconds: 10 } })
       );
     };
-    await expect(settled(asksOver(call).send({}, {}))).rejects.toThrow('refused');
+    await expect(settled(asksOver(call).keep({}, {}))).rejects.toThrow('refused');
     /* RED WHEN: the pause is not the answer's, or the asks stop before the claim could have lapsed or go on past it. */
     expect(times.slice(1).map((t, i) => t - times[i]!)).toEqual(times.slice(1).map(() => 10_000));
-    expect(times.at(-2)).toBeLessThan(WRITE_OVERDUE_AFTER_MS);
-    expect(times.at(-1)).toBeGreaterThanOrEqual(WRITE_OVERDUE_AFTER_MS);
+    expect(times.at(-2)).toBeLessThan(A_CLAIM_LAPSES_AFTER_MS);
+    expect(times.at(-1)).toBeGreaterThanOrEqual(A_CLAIM_LAPSES_AFTER_MS);
   });
 });

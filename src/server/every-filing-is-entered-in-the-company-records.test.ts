@@ -23,7 +23,8 @@ import {
 import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { payeeFor } from 'vaults-core/testing/payees.js';
 import { recordEnteredHere } from 'vaults-web-shared/carried-entries-entered.js';
-import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { type InvitingCompany } from 'vaults-web-shared/invitation-refusals.js';
 import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import { admitHere, type PeopleDevice, readPeopleHere, setStatusHere } from 'vaults-web-shared/people-on-device.js';
 import { FiledNotEntered } from 'vaults-web-shared/record-entered-here.js';
@@ -45,6 +46,7 @@ import {
   BO,
   CO,
   entriesHeld,
+  fileDatabaseOwner,
   fromAda,
   KEY,
   LABEL,
@@ -312,14 +314,8 @@ describe('EVERY FILING CARRIES THE ENTRY ITS FILER SIGNED', () => {
     });
     const accepted = await acceptAsPayeeHere(await openInvitationHere(made.link, sendAs(null)), code, sendAs('usr_65'));
     const here = (await readPeopleHere(peopleOn(ADA))).people.find((p) => p.person.id === id)!;
-    const lost = {
-      enter: async () => {
-        throw new FiledNotEntered('the service did not keep it');
-      }
-    };
-    await expect(admitHere({ ...peopleOn(ADA), entered: lost }, here, accepted.fingerprint)).rejects.toBeInstanceOf(
-      FiledNotEntered
-    );
+    await admitHere(peopleOn(ADA), here, accepted.fingerprint);
+    await fileDatabaseOwner()`DELETE FROM manifest_entries WHERE company = ${CO} AND record_key = ${`company:person:${id}`} AND version = ${2}`;
     expect((await readPeopleHere(peopleOn(BO))).notBelieved).toContain(id);
     const source = serviceSource(apiAs('bo'), CO);
     /* Bo's step's view, as a stand-in: the record's versions and entries through the company's source, the records held as the directory reads them. */

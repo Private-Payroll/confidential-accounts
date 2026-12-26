@@ -1,5 +1,5 @@
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import type { ActEnded, KeptOver, Relayed } from 'midnight-identity/profile/channel';
+import type { ActEnded, KeptOver } from 'midnight-identity/profile/channel';
 import type { ActRequest } from 'midnight-identity/profile/request';
 import type { SealedKeyring } from 'midnight-identity/profile/unlock';
 import { toHex, unseal } from 'vaults-core/core/crypto.js';
@@ -64,10 +64,6 @@ const aPage = (keeps: (n: number) => KeptOver) => {
     call: async () => {
       throw new Error("this test's page is never asked for a call");
     },
-    relay: async (_at, tx): Promise<Relayed> => {
-      order.push(`relay ${tx}`);
-      return 'relayed';
-    },
     keep: async (_at, sealed, ifVersion): Promise<KeptOver> => {
       order.push('keep');
       kept.push({ sealed, ifVersion });
@@ -85,30 +81,36 @@ const actionOf = (steps: readonly ActionStep[]): ActionDefinition => ({
   check: async () => null,
   steps: () => steps
 });
-const seatThenSend: ActionStep = {
+/** A transaction this wallet sends itself, written into `order`. */
+const sends = (c: Parameters<ActionStep['run']>[0], order: string[]) =>
+  c.sendStraight(async (door) => {
+    door.handedOver();
+    order.push('sent');
+  });
+const seatThenSend = (order: string[]): ActionStep => ({
   title: { key: 'x' },
   run: async (c) => {
     c.keyring!.open();
     await c.keyring!.keep((k) => withNewSeat(k, 'acc_A', SEAT));
-    await c.relay('AAAA');
+    await sends(c, order);
   }
-};
+});
 
 describe('an action keeps the saved keys it changes', () => {
   it('keeps them before the transaction that needs them, one write on, over the version handed in, and counts them once kept', async () => {
     const page = aPage(() => ({ of: 'kept', version: 6 }));
     const m = marks();
     const end = await runAction({
-      definition: actionOf([seatThenSend]),
+      definition: actionOf([seatThenSend(page.order)]),
       request: request(2),
       channel: page.channel,
       held,
       stop: new AbortController().signal,
       marks: m
     });
-    expect(end.ended).toMatchObject({ ended: 'done', relayed: 1 });
-    /* RED WHEN: a transaction that needs the changed saved keys reaches the page before they are kept. */
-    expect(page.order).toEqual(['keep', 'relay AAAA']);
+    expect(end.ended).toMatchObject({ ended: 'done' });
+    /* RED WHEN: a transaction that needs the changed saved keys is sent before they are kept. */
+    expect(page.order).toEqual(['keep', 'sent']);
     expect(page.kept[0]!.ifVersion).toBe(5);
     const inside = JSON.parse(unseal(page.kept[0]!.sealed, KEY));
     expect(inside.counter).toBe(3);
@@ -127,15 +129,15 @@ describe('an action keeps the saved keys it changes', () => {
     const page = aPage(() => 'refused');
     const m = marks();
     const end = await runAction({
-      definition: actionOf([seatThenSend]),
+      definition: actionOf([seatThenSend(page.order)]),
       request: request(2),
       channel: page.channel,
       held,
       stop: new AbortController().signal,
       marks: m
     });
-    /* RED WHEN: a transaction that needs saved keys the service did not keep is still handed over. */
-    expect(end.ended).toMatchObject({ ended: 'stopped', why: 'keep-refused', step: 1, relayed: 0 });
+    /* RED WHEN: a transaction that needs saved keys the service did not keep is still sent. */
+    expect(end.ended).toMatchObject({ ended: 'stopped', why: 'keep-refused', step: 1, unconfirmed: 0 });
     expect(page.order).toEqual(['keep']);
     /* RED WHEN: saved keys the page did not keep are counted as the newest, so the copy the service still holds is refused. */
     expect(m.count('usr_a')).toBe(2);
@@ -144,7 +146,7 @@ describe('an action keeps the saved keys it changes', () => {
   it('stops when the page does not say whether they were kept', async () => {
     const page = aPage(() => 'unanswered');
     const end = await runAction({
-      definition: actionOf([seatThenSend]),
+      definition: actionOf([seatThenSend(page.order)]),
       request: request(2),
       channel: page.channel,
       held,
@@ -158,7 +160,7 @@ describe('an action keeps the saved keys it changes', () => {
   it('stops before building anything on an older copy of the saved keys', async () => {
     const page = aPage(() => ({ of: 'kept', version: 6 }));
     const end = await runAction({
-      definition: actionOf([seatThenSend]),
+      definition: actionOf([seatThenSend(page.order)]),
       request: request(2),
       channel: page.channel,
       held,
@@ -178,7 +180,7 @@ describe('an action keeps the saved keys it changes', () => {
           title: { key: 'x' },
           run: async (c) => {
             c.keyring!.open();
-            await c.relay('AAAA');
+            await sends(c, page.order);
           }
         }
       ]),
@@ -190,7 +192,7 @@ describe('an action keeps the saved keys it changes', () => {
     });
     /* RED WHEN: an older copy stops an action that saves nothing, or its end does not say the keys are read only. */
     expect(end.ended).toMatchObject({ ended: 'done' });
-    expect(page.order).toEqual(['relay AAAA']);
+    expect(page.order).toEqual(['sent']);
     expect(page.ended.at(-1)?.keys?.readOnly).toBe(true);
   });
 

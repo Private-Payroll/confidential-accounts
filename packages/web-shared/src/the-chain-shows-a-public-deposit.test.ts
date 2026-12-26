@@ -126,7 +126,9 @@ describe('THE WORKER FINDS A VAULT CALL ONLY AS THE TRANSACTION THE WALLET SIGNE
                 segments: [
                   { id: 0, success: true },
                   { id: 7, success: false }
-                ]
+                ],
+                /* The indexer lists no call of a part that failed. */
+                calls: []
               })
             ]
           },
@@ -135,10 +137,9 @@ describe('THE WORKER FINDS A VAULT CALL ONLY AS THE TRANSACTION THE WALLET SIGNE
         )
       ).seen
     ).toEqual({ of: 'refused', transactionHash: HASH });
-    expect((await look({ [MINE]: [deposit({ status: 'FAILURE' })] })).seen).toEqual({
-      of: 'refused',
-      transactionHash: HASH
-    });
+    /* RED WHEN: a copy that failed whole, and so changed nothing, is read as the end of a deposit another copy may still make. */
+    expect((await look({ [MINE]: [deposit({ status: 'FAILURE', calls: [] })] })).seen).toEqual({ of: 'not-seen' });
+    expect((await look({ [MINE]: [deposit({ status: 'FAILURE' })] })).seen).toEqual({ of: 'not-seen' });
     /* RED WHEN: a deposit the chain applied is read as refused because another part of the transaction failed, and the person puts the money in again. */
     expect(
       (
@@ -200,6 +201,11 @@ describe('THE WORKER FINDS A VAULT CALL ONLY AS THE TRANSACTION THE WALLET SIGNE
           ]
         }),
         [theCall({ g: true, f: true })]
+      ],
+      [
+        'the part applied, its call not listed',
+        deposit({ status: 'PARTIAL_SUCCESS', segments: [{ id: 0, success: true }], calls: [] }),
+        [theCall()]
       ],
       ['two such calls in the signed bytes', deposit(), [theCall(), theCall()]],
       ['no such call in the signed bytes', deposit(), []]

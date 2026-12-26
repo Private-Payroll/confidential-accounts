@@ -1,7 +1,8 @@
 /** Counts on a signer's device whether a change leaves a vault fewer signers who may approve its runs than its runs
  * need: each seat's rights are private to its leaf, so the chain cannot count this itself. */
 import { bare, type Hex } from './crypto.js';
-import { NothingWasSent } from './jobs.js';
+import { NothingWasSent } from './nothing-was-sent.js';
+import { RefusedBecause } from './refused-because.js';
 import { mayFile, type Role } from './roles.js';
 
 /** Whether `n` could be a threshold at all: a whole number of at least one that is counted exactly. The chain further refuses one above the signers seated. */
@@ -249,7 +250,7 @@ export const refuseLeavingAVaultShort = (
 ): void => {
   const short = vaultsLeftShort(roster, change);
   if (short.length === 0) return;
-  throw new Error(`${leftShortSaid(short, nameOf, roster)} Nothing was approved.`);
+  throw new RefusedBecause(leftShortSaid(short, nameOf, roster), 'Nothing was approved.');
 };
 
 /** One spending policy in force on a vault, for one currency: the most approvals any of its bands asks for. */

@@ -140,6 +140,8 @@ export const chainBuilder =
       return {
         standing: {
           adopted: chain.staleAdoption !== true && chain.unadopted !== true,
+          retired: false,
+          everStarted: false,
           removals: 0,
           adoption: {
             proposal: 'a1'.repeat(32),
@@ -237,7 +239,7 @@ export const press = async (
       service,
       builder: chainBuilder(log, chain)()
     },
-    VAULT
+    { resume: VAULT }
   ).catch((x) => x);
 };
 export const newest = async (a: ReturnType<typeof ada>) => {

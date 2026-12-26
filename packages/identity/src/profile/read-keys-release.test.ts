@@ -2,8 +2,9 @@
  * **THE READ KEYS A READER'S WALLET HANDS A PAGE ARE READ IN ONE CLOSED SHAPE, AND ONLY AT THE END OF THE READER'S ACT.**
  */
 import { describe, expect, it } from 'vitest';
-import { ACT_ENDED_SCHEMA } from './channel.js';
+
 import { readActEnded } from './act-channel.js';
+import { ACT_ENDED_SCHEMA } from './channel.js';
 import { MOST_RELEASED_EPOCHS, readReleasedReadKeys } from './read-keys-release.js';
 
 const KEY = 'ab'.repeat(32);
@@ -15,7 +16,6 @@ const ended = (intent: string, over: Record<string, unknown> = {}) => ({
   ended: 'done',
   step: 1,
   steps: 1,
-  relayed: 0,
   unconfirmed: 0,
   readKeys: RELEASE,
   ...over

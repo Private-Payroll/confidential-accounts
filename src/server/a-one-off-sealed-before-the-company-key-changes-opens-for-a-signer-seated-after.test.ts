@@ -18,7 +18,7 @@ import { payeeFor } from 'vaults-core/testing/payees.js';
 import { type NewSeatKeys, newSeatKeys } from 'vaults-web-shared/accept-seat.js';
 import { companyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
-import { HttpCompanyRecordStore } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { HttpCompanyRecordStore } from 'vaults-web-shared/http-company-record-store.js';
 import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
 import { acceptAsSignerHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import type { PendingSeat } from 'vaults-web-shared/keyring.js';

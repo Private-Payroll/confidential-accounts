@@ -1,29 +1,26 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
-import type { ComponentProps, ReactNode } from 'react';
 import { sha256 } from '@noble/hashes/sha2.js';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { companyFingerprint } from 'midnight-identity/profile/fingerprint';
-import { parseAsk } from 'midnight-identity/profile/request';
-import type { BalanceRequest } from 'midnight-identity/profile/request';
 import type { ReleasedVersion } from 'midnight-identity/wallet/released-versions';
+import type { ReactNode } from 'react';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
 import { publishedBuildAt, publishedBuildOfState } from '../chain/published-build.js';
-import { ADOPT_V2, ADOPT_V3, STRANGER_V2, keyFile, stateHex } from '../chain/registry-entries.test-support.js';
-import { act, cleanup, render } from '../testing/render.js';
+import { ADOPT_V2, ADOPT_V3, keyFile, stateHex, STRANGER_V2 } from '../chain/registry-entries.test-support.js';
 import EN from '../locales/en.json' with { type: 'json' };
-import { BalanceAsk } from './approve-balance-views.js';
-import { KeysReaderContext, liveKeysReader } from './build-stamp.js';
+import { act, cleanup, render } from '../testing/render.js';
 import type { KeysReader } from './build-stamp.js';
-import { recordingChannel } from '../testing/recording-channel.js';
-import { CompanyOnChain, accountCarriesTheLabel } from './company-on-chain.js';
+import { BuildStamp, KeysReaderContext, liveKeysReader } from './build-stamp.js';
 import type { CompanyCheck } from './company-on-chain.js';
+import { accountCarriesTheLabel, CompanyOnChain } from './company-on-chain.js';
 
 /*
  * The line under a company and under a vault says which published build the contract is, and only that. It changes
  * no fingerprint, no check and no press, and a read that did not come back is never read as either answer.
  */
-const CO = 'co_7a1e2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8' as CompanyLabel;
-const A = 'a1'.repeat(32) as AccountAddress;
+const CO = companyLabelFrom('co_7a1e2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8');
+const A = accountAddressFrom('a1'.repeat(32));
 const VAULT = '54ef954a25aefff8e1675af10a852ef29d5de5c63a51b64b978bf7bd0eaeca4e';
 const DEPOSIT = keyFile('v3', 19);
 const hexOf = (b: Uint8Array): string => Buffer.from(b).toString('hex');
@@ -194,10 +191,10 @@ describe('a company shows which published build its account is', () => {
     rerender(company(once));
     await settle();
     expect(asked).toBe(1);
-    const other = 'b2'.repeat(32) as AccountAddress;
+    const other = accountAddressFrom('b2'.repeat(32));
     rerender(
       under(
-        () => new Promise(() => {}),
+        () => new Promise(() => undefined),
         <CompanyOnChain label={CO} account={other} check={carries} doing="signed" compareWith="x" />
       )
     );
@@ -206,54 +203,21 @@ describe('a company shows which published build its account is', () => {
   });
 });
 
-const ask = parseAsk(
-  {
-    schema: 'midnight-identity/disclosure-request/v1',
-    kind: 'balance',
-    requester: { name: 'Payroll A', rdns: 'example.payroll-a' },
-    purpose: 'Put money into your company vault.',
-    nonce: 'b1',
-    expiresAt: 1_755_000_600_000,
-    company: CO,
-    account: A,
-    vault: VAULT,
-    transaction: 'AAECAw=='
-  },
-  'https://payroll-a.example',
-  1_755_000_000_000
-) as BalanceRequest;
-
-const READY: Extract<ComponentProps<typeof BalanceAsk>['stage'], { of: 'ready' }> = {
-  of: 'ready',
-  tx: { imbalances: () => new Map(), serialize: () => new Uint8Array() },
-  leaves: [],
-  pays: 'private'
-};
-const vaultWindow = (readKeys: KeysReader, o: { onChain?: boolean; ready?: boolean } = {}) =>
+/** A vault's stamp, beside the stamp of the account it is pinned to. */
+const vaultAndAccount = (readKeys: KeysReader) =>
   under(
     readKeys,
-    <BalanceAsk
-      stage={o.ready === true ? READY : { of: 'reading' }}
-      request={ask}
-      check={carries}
-      consent={{ ok: true }}
-      channel={o.ready === true ? recordingChannel([]) : null}
-      busy={false}
-      held={false}
-      onChain={o.onChain ?? true}
-      whoIsAsking={null}
-      whichWallet={null}
-      pay={() => {}}
-      close={() => {}}
-      decline={() => {}}
-    />
+    <>
+      <BuildStamp address={VAULT} contract="vault" />
+      <BuildStamp address={A} contract="account" />
+    </>
   );
 
-describe('the vault window shows which published build the vault is', () => {
+describe("a vault's stamp says which published build the vault is", () => {
   it('SHOWS THE VERSION FOR THE VAULT AND FOR THE ACCOUNT, EACH READ AS ITS OWN CONTRACT', async () => {
     const byAddress: KeysReader = (address, contract) =>
       publishedBuildAt(() => Promise.resolve(address === VAULT ? THE_VAULT : THE_BUILD), address, contract, VERSIONS);
-    const { container } = render(vaultWindow(byAddress));
+    const { container } = render(vaultAndAccount(byAddress));
     await settle();
     /* RED WHEN the vault is matched as an account (or the reverse): one of the two shows "Not a published version". */
     expect(stampIn(container, 'vault').textContent).toBe(words('stamp.published', 'vault'));
@@ -261,48 +225,15 @@ describe('the vault window shows which published build the vault is', () => {
   });
 
   it('SAYS "NOT A PUBLISHED VERSION" FOR A VAULT WITH A KEY HIDDEN IN THE OTHER SLOT', async () => {
-    const { container } = render(vaultWindow(answering(A_HIDDEN_KEY_IN_THE_VAULT)));
+    const { container } = render(vaultAndAccount(answering(A_HIDDEN_KEY_IN_THE_VAULT)));
     await settle();
     expect(stampIn(container, 'vault').getAttribute('data-build-stamp')).toBe('not-published');
   });
 
   it('SAYS IT COULD NOT CHECK THE VAULT WHEN THE READ DOES NOT COME BACK', async () => {
-    const { container } = render(vaultWindow(reading(() => Promise.reject(new Error('down')))));
+    const { container } = render(vaultAndAccount(reading(() => Promise.reject(new Error('down')))));
     await settle();
     expect(stampIn(container, 'vault').textContent).toBe(words('stamp.unchecked', 'vault'));
-  });
-
-  it('LEAVES THE FINGERPRINT AS THE CHECKS LEFT IT, WHATEVER THE STAMP SAYS', async () => {
-    const shown: string[] = [];
-    for (const readKeys of [answering(THE_VAULT), answering(A_HIDDEN_KEY_IN_THE_VAULT), answering(null)]) {
-      const { container, unmount } = render(vaultWindow(readKeys));
-      await settle();
-      /* RED WHEN the stamp changes the fingerprint. */
-      shown.push(container.querySelector('[data-company-fingerprint]')!.textContent!);
-      unmount();
-    }
-    expect(new Set(shown)).toEqual(new Set([companyFingerprint(CO, A)]));
-  });
-
-  it('A PAYABLE WINDOW KEEPS ITS PAY BUTTON ENABLED UNDER EVERY STAMP ANSWER, AND AN UNPAYABLE ONE KEEPS IT HELD', async () => {
-    const answers: [string, KeysReader][] = [
-      ['published', answering(THE_VAULT)],
-      ['not published', answering(A_HIDDEN_KEY_IN_THE_VAULT)],
-      ['could not check', answering(null)],
-      ['still reading', () => new Promise(() => {})]
-    ];
-    for (const [what, readKeys] of answers) {
-      const open = render(vaultWindow(readKeys, { ready: true }));
-      await settle();
-      /* RED WHEN a stamp answer disables a window the old checks let pay. */
-      expect((open.container.querySelector('[data-pay]') as HTMLButtonElement).disabled, what).toBe(false);
-      open.unmount();
-      const held = render(vaultWindow(readKeys, { ready: true, onChain: false }));
-      await settle();
-      /* RED WHEN a stamp answer enables a window the old checks hold. */
-      expect((held.container.querySelector('[data-pay]') as HTMLButtonElement).disabled, what).toBe(true);
-      held.unmount();
-    }
   });
 });
 
@@ -313,7 +244,7 @@ describe('the stamp reads through the context the screen sits in', () => {
       calls.push(`${contract}:${address}`);
       return { of: 'published', version: 7 };
     };
-    const { container } = render(vaultWindow(counting));
+    const { container } = render(vaultAndAccount(counting));
     await settle();
     /* RED WHEN the screen does not read through the context it sits in. */
     expect(calls.sort()).toEqual([`account:${A}`, `vault:${VAULT}`]);
@@ -323,17 +254,17 @@ describe('the stamp reads through the context the screen sits in', () => {
   it('THE LIVE READER ASKS THE INDEXER, JUDGES THE STATE, AND SAYS IT COULD NOT CHECK A REFUSED READ OR A FALSE ADDRESS', async () => {
     const real = globalThis.fetch;
     const bodies: string[] = [];
-    globalThis.fetch = (async (_url: string, init: { body: string }) => {
-      bodies.push(init.body);
-      return { ok: true, json: async () => ({ data: { contract: { state: THE_BUILD } } }) };
-    }) as unknown as typeof fetch;
+    globalThis.fetch = vi.fn<typeof fetch>(async (_url, init) => {
+      bodies.push(String(init?.body));
+      return Response.json({ data: { contract: { state: THE_BUILD } } });
+    });
     try {
       /* The live reader judges against the released list, which holds no test version: a real state is "not published". */
       expect(await liveKeysReader(A, 'account')).toEqual({ of: 'not-published' });
       expect(JSON.parse(bodies[0]!).variables).toEqual({ address: A });
       expect(await liveKeysReader('not an address', 'account')).toEqual({ of: 'unchecked' });
       expect(bodies).toHaveLength(1);
-      globalThis.fetch = (async () => ({ ok: false, status: 503 })) as unknown as typeof fetch;
+      globalThis.fetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 503 }));
       expect(await liveKeysReader(A, 'account')).toEqual({ of: 'unchecked' });
     } finally {
       globalThis.fetch = real;

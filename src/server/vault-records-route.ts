@@ -3,6 +3,7 @@
 import express from 'express';
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { messageOf, nameOf } from 'vaults-core/core/what-was-thrown.js';
+import { vaultRecordEntry } from 'vaults-core/midnight/record-manifest.js';
 import {
   assertWireRecord,
   assertWireVault,
@@ -20,8 +21,10 @@ import {
 import { sealedOf, type SealedPool } from 'vaults-core/midnight/vault-pool.js';
 import { z } from 'zod';
 
+import { NotEntered } from '../db/company-store/manifest.js';
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
 import { personSignedInOf } from './authed.js';
+import { entriesSentWith, notEnteredSaid } from './entered-with-its-filing.js';
 import { listAsked, READ_AT_ONCE, READ_BODY_LIMIT } from './read-at-once.js';
 import { companyScopeOf } from './request-scope.js';
 
@@ -60,6 +63,10 @@ const vaultRecordsAsked = (body: unknown): readonly VaultRecordAsked[] | string 
 export interface VaultRecordsKept {
   under(scope: CompanyWriteScopeOf): VaultRecordsUnder;
 }
+
+/** Said to a member when the vault is not kept here as their company's: which vault is never said by its address. */
+const NOT_RECORDED =
+  'our service has not recorded this vault as one of this company\x27s yet. If it is still being set up, press Finish on it, and it is recorded then.';
 
 export const vaultRecordsRoutes = (deps: {
   readonly records: VaultRecordsKept;
@@ -105,10 +112,16 @@ export const vaultRecordsRoutes = (deps: {
       return null;
     }
     if (!may) {
-      res.status(403).json({ error: `this person may not ${act} this vault\x27s ${record}` });
+      res.status(403).json({
+        error:
+          act === 'read'
+            ? NOT_RECORDED
+            : `${NOT_RECORDED} Or this seat may not file this vault\x27s ${record}. Nothing was filed.`
+      });
       return null;
     }
-    return { vault, record, store: deps.records.under(scope).of(record) };
+    const records = deps.records.under(scope);
+    return { vault, record, records, store: records.of(record) };
   };
 
   const unreadable = (res: express.Response, e: unknown) =>
@@ -172,7 +185,7 @@ export const vaultRecordsRoutes = (deps: {
     if (typeof asked === 'string') {
       res.status(400).json({
         refused: 'not-a-list',
-        error: `${asked}. Name one to ${READ_AT_ONCE} records of the company's vaults, each by its vault and record. Nothing was read.`
+        error: `${asked}. Name one to ${READ_AT_ONCE} records of the company's vaults, each by its vault and record.`
       });
       return;
     }
@@ -190,17 +203,13 @@ export const vaultRecordsRoutes = (deps: {
       );
     } catch (e) {
       res.status(503).json({
-        error: `who may read these vaults\x27 records could not be decided: ${messageOf(e)}. Nothing was read.`
+        error: `who may read these vaults\x27 records could not be decided: ${messageOf(e)}. Try again in a minute.`
       });
       return;
     }
     const refused = touched.find((_, i) => may[i] !== true);
     if (refused !== undefined) {
-      res.status(403).json({
-        error:
-          `this person may not read vault ${refused[0]}\x27s ${[...refused[1]].join(', ')} under this company\x27s account, so nothing was read. ` +
-          'Ask only for the records of this company\x27s own vaults, as one of its members.'
-      });
+      res.status(403).json({ error: NOT_RECORDED });
       return;
     }
     try {
@@ -222,6 +231,7 @@ export const vaultRecordsRoutes = (deps: {
     let version = 0;
     let sealed: ReturnType<typeof fromWire>['sealed'] | undefined;
     let digest = '';
+    let signedBy: Hex | null = null;
     const g = await gate(req, res, 'file', (vault, record) => {
       try {
         version = assertWireVersionNumber(req.params.version);
@@ -241,19 +251,33 @@ export const vaultRecordsRoutes = (deps: {
         });
         return null;
       }
+      signedBy = filer;
       return filer;
     });
     if (!g || sealed === undefined) return;
+    /* The entry goes in the write that files the record: a filing kept without it stops every payment of its vault. */
+    const sent: unknown =
+      typeof req.body === 'object' && req.body !== null ? Reflect.get(req.body, 'entries') : undefined;
+    const own = vaultRecordEntry(g.record, sealed);
+    const given = entriesSentWith(String(req.params.id), sent, [() => ({ own, filer: signedBy })]);
+    if ('why' in given) {
+      const refusal: WireRefusal = { refused: 'not-filed', record: g.record, version, why: given.why };
+      res.status(422).json(refusal);
+      return;
+    }
     /* The version this filing may take, from the newest filed: the store decides again, atomically, when it files; this answers
        the two ordinary refusals in the words both ends share before anything is sent to it. */
-    let next: number;
+    let newest: SealedPool | null;
     try {
-      next = ((await g.store.get(g.vault))?.version ?? 0) + 1;
+      newest = await g.store.get(g.vault);
     } catch (e) {
       unreadable(res, e);
       return;
     }
-    if (version < next) {
+    const next = (newest?.version ?? 0) + 1;
+    /* Sent again after its answer was lost: what is filed is this, and the store takes it as the one filing. */
+    const sentAgain = newest?.version === version && toWire(g.record, newest).digest === digest;
+    if (version < next && !sentAgain) {
       const refusal: WireRefusal = { refused: 'version-already-filed', record: g.record, version };
       res.status(409).json(refusal);
       return;
@@ -269,8 +293,14 @@ export const vaultRecordsRoutes = (deps: {
       return;
     }
     try {
-      await g.store.put(g.vault, sealed);
+      await g.records.file(g.record, g.vault, sealed, given.entries);
     } catch (e) {
+      if (e instanceof NotEntered) {
+        const { error } = notEnteredSaid(e.refusal, 'Nothing was filed.');
+        const refusal: WireRefusal = { refused: 'not-filed', record: g.record, version, why: error };
+        res.status(422).json(refusal);
+        return;
+      }
       if (nameOf(e) === 'VaultPoolVersionAlreadyFiled') {
         const refusal: WireRefusal = { refused: 'version-already-filed', record: g.record, version };
         res.status(409).json(refusal);

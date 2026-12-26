@@ -2,6 +2,7 @@
  * Pays an approved payroll run's leg or retry from the company's vault in one wallet window, through the one payment path
  * (`payAnApprovedLeg`); paying again pays only the people the chain does not yet show paid.
  */
+import { readVaultAddress } from 'midnight-identity/profile/company-label';
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { assets as theAssets } from 'vaults-core/core/assets.js';
 import type { Hex } from 'vaults-core/core/crypto.js';
@@ -24,9 +25,11 @@ import {
   PaymentLandedUnrecorded,
   PaymentNotAsBuilt,
   PaymentNotYetSeen,
+  PaymentRefusedOnChain,
   PaymentStillInFlight
 } from 'vaults-web-shared/vault-payment-in-flight.js';
 import { PublicPaymentNotYetSeen } from 'vaults-web-shared/vault-public-payout.js';
+import { StepOvertaken } from 'vaults-web-shared/vault-step-out-refused.js';
 
 import { walletHoldsTheMergeKey } from '../chain/key-material.js';
 import { type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
@@ -40,8 +43,9 @@ import {
   type Words
 } from './definition.js';
 import { type Handed } from './hand-over-in-the-wallet.js';
-import { payDoorsFor } from './one-off-payment-doors.js';
-import { atTheBar, onTheChain, type ReadCompany } from './proposal-kinds.js';
+import { keptPaymentSettled, payDoorsFor } from './one-off-payment-doors.js';
+import { paidMeanwhile } from './paid-meanwhile.js';
+import { atTheBar, onTheChain, type ReadCompany, stopOfAClose } from './proposal-kinds.js';
 import { payrollKind, type RaiseRunReach } from './raise-run.js';
 import { ActionStopped } from './run.js';
 import { runShownLines, runShownOf } from './run-shown.js';
@@ -74,6 +78,8 @@ export const PAY_RUN_CHARGE = { charged: 'charged', none: 'none' } as const;
 interface Paying {
   round: { readonly id: string; readonly chainId: string } | null;
   short: boolean;
+  /** Set when the chain closed the run by its last payment: nothing is left to pay. */
+  paid: boolean;
 }
 
 /**
@@ -105,7 +111,15 @@ const refusalOf = (e: unknown, handed: Handed): Words => {
   if (e instanceof PaymentLandedUnrecorded) return why('payment-not-recorded', { says: said(e) });
   if (e instanceof PaymentStillInFlight) return why('payment-on-its-way', { says: said(e) });
   if (e instanceof PaymentNotAsBuilt) return why('payment-not-as-built', { says: said(e) });
+  /* Over, whatever was handed over: the chain refused it, or another step spent its note first. */
+  if (e instanceof PaymentRefusedOnChain || e instanceof StepOvertaken) return why('not-paid', { says: said(e) });
   return why(!handed.over || nothingWasSentBy(e) ? 'not-paid' : 'may-be-sent', { says: said(e) });
+};
+
+/** Says the run is paid and nothing was sent now. */
+const toldAsPaid = (ctx: StepContext): void => {
+  ctx.show({ key: 'act.pay-run.already-paid' });
+  ctx.tell({ state: PAY_RUN_STATE.alreadyPaid, paid: 0, owed: 0, charge: PAY_RUN_CHARGE.none });
 };
 
 /** Opens the run's proposal through the payroll kind, and reads from the chain whether it may be paid now. */
@@ -127,8 +141,15 @@ function checkStep(reach: PayRunReach, read: ReadCompany, intent: ActIntent, her
       here.round = { id: named.id, chainId: named.chainId.toLowerCase() };
       const now = await onTheChain(r, here.round.chainId);
       if (now === undefined || now.held === 'never') throw new StepRefused(why('not-raised'));
-      if (now.held === 'closed')
-        throw new StepRefused(why((now.closedBy ?? []).includes('cancel') ? 'withdrawn' : 'closed'));
+      if (now.held === 'closed') {
+        const stop = stopOfAClose(kind, now);
+        if (stop !== 'paid') throw new StepRefused(why(stop === 'expired' ? 'window-closed' : stop));
+        here.paid = true;
+        const vault = readVaultAddress(intent.fields['vault']);
+        if (vault !== null) await keptPaymentSettled(ctx, r, reach, vault);
+        toldAsPaid(ctx);
+        return;
+      }
       const needed = kind.needed(now, await r.holders(), intent);
       ctx.tell({ approvals: now.approvals, ...(needed === null ? {} : { needed }) });
       if (!atTheBar(now, needed)) {
@@ -161,9 +182,10 @@ function stoppedPartWay(ctx: StepContext, e: LegStopped): StepRefused {
 function payStep(reach: PayRunReach, read: ReadCompany, here: Paying): ActionStep {
   return {
     title: { key: 'act.pay-run.step.pay' },
-    notNeeded: (told) => told['state'] === PAY_RUN_STATE.awaitingApprovals,
+    notNeeded: (told) =>
+      told['state'] === PAY_RUN_STATE.awaitingApprovals || told['state'] === PAY_RUN_STATE.alreadyPaid,
     run: async (ctx) => {
-      if (here.round === null || here.short) return;
+      if (here.round === null || here.short || here.paid) return;
       const r: CompanyReach = await read.at(ctx);
       const pure = await pureCircuits();
       const records = companyRecordsFor(r, reach, pure);
@@ -177,6 +199,7 @@ function payStep(reach: PayRunReach, read: ReadCompany, here: Paying): ActionSte
       };
       const handed: Handed = { over: false };
       const named = here.round.id;
+      let vault: Hex | null = null;
       try {
         const round = payrollRoundsHere(await proposalsListedHere(records), r.accountId, r.companyKeys, {
           identity: records.roundIdentity,
@@ -191,13 +214,15 @@ function payStep(reach: PayRunReach, read: ReadCompany, here: Paying): ActionSte
         const leg = legOf(run, legChoiceOf(which), registry);
         const retry = run.proposalIds?.[leg] === named ? undefined : named;
         const { order } = await legToPayHere(records, r.accountId, round.runId, r.companyKeys, deps, which, retry);
+        vault = order.vault;
         const nowS = BigInt(Math.floor(reach.now() / 1000));
         if (nowS < BigInt(order.opensAt)) {
           throw new StepRefused(why('not-open-yet', { opensAt: new Date(Number(order.opensAt) * 1000).toISOString() }));
         }
         if (nowS >= BigInt(order.closesAt)) throw new StepRefused(why('window-closed'));
         if (order.payments.every((p) => p.paid === true)) {
-          ctx.tell({ state: PAY_RUN_STATE.alreadyPaid, paid: 0, owed: 0, charge: PAY_RUN_CHARGE.none });
+          await keptPaymentSettled(ctx, r, reach, order.vault);
+          toldAsPaid(ctx);
           return;
         }
         const pay = payDoorsFor(ctx, r, reach, handed);
@@ -233,7 +258,13 @@ function payStep(reach: PayRunReach, read: ReadCompany, here: Paying): ActionSte
           ctx.tell({ state: PAY_RUN_STATE.awaitingApprovals });
           return;
         }
-        throw new StepRefused(refusalOf(e, handed));
+        /* Another window may have paid it since it was read above, and then there is nothing left to charge. */
+        const since =
+          e instanceof RunNotChargedHere && vault !== null
+            ? await paidMeanwhile(ctx, r, reach, { proposal: here.round.chainId, vault })
+            : null;
+        if (since === 'paid') return toldAsPaid(ctx);
+        throw new StepRefused(refusalOf(since ?? e, handed));
       }
     }
   };
@@ -280,7 +311,7 @@ export function payRunAction(reach: PayRunReach): ActionDefinition {
       const read = keptReach(
         reach.reachFor ?? ((c: StepContext) => companyReachFor(c, reach.chain(), reach.builder(), (k) => why(k)))
       );
-      const here: Paying = { round: null, short: false };
+      const here: Paying = { round: null, short: false, paid: false };
       const seat: ActionStep = {
         title: { key: 'act.pay-run.step.seat' },
         run: async (ctx) => {

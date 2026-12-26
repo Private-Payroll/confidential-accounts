@@ -15,12 +15,14 @@ import {
   startNonceSecret,
   startNonceSecretAgain
 } from 'vaults-core/midnight/company-nonce-secret.js';
+import { INTENT_LIFETIME_MS } from 'vaults-core/midnight/intent-lifetime.js';
 import { vaultNoteCommitment } from 'vaults-core/midnight/note-index.js';
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire
 } from 'vaults-core/midnight/private-payment-wire.js';
 import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import type { Committee } from 'vaults-core/midnight/vault-committee.js';
 import { PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
 import type { Note } from 'vaults-core/midnight/vault-notes.js';
 import { MemorySealedPoolStore, SealedNotePool, type SealedPool } from 'vaults-core/midnight/vault-pool.js';
@@ -33,11 +35,13 @@ import type { Kept, KeptOnThisDevice } from './in-flight-on-this-device.js';
 import type { LegDoors } from './leg-paid-here.js';
 import { aWorkerAnswering } from './testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { seatOpenedFor } from './testing/directory-seats.js';
+import { theWalletSends } from './testing/the-persons-wallet-sends.js';
+import { makingInMemory } from './testing/vaults-made-in-memory.js';
 import { confirmPayment, type EventOnTheWire, notesForPayment, poolAfterPayment } from './vault-builder.js';
 import type { SecretReaderSources, VaultChainView } from './vault-doors.js';
 import type { PaymentInFlight, PaymentsInFlight } from './vault-payment-in-flight.js';
 import type { SecretRunOnTheWire } from './vault-secret-built.js';
-import type { ServedVaultChain, VaultService } from './vault-service.js';
+import type { VaultService } from './vault-service.js';
 import type { VaultBuilderClient, VaultOnChainOnTheWire } from './vault-worker-client.js';
 import { creatingTransactionOfNote } from './vault-worker-entry.js';
 
@@ -61,7 +65,29 @@ export const wireOfCoin = (c: { nonce: string; token: string; value: bigint }) =
   value: c.value.toString()
 });
 /** A vault as a test's chain holds it: `started` is the worker stand-in's knob, and `retired` is false unless set. */
-export type TestView = VaultChainView & ServedVaultChain & { readonly started?: boolean; readonly retired?: boolean };
+/** What a test's chain shows of one vault, beside what the page reads of it. */
+export interface ShownOfAVault {
+  readonly vault: Hex;
+  readonly onChain: boolean;
+  readonly state?: string;
+  readonly notes?: readonly Hex[];
+  readonly everCreated?: readonly string[];
+  readonly authority?: {
+    readonly committee: readonly { tag: string; value: string }[];
+    readonly threshold: number;
+    readonly counter: string;
+    readonly shape: string;
+  } | null;
+  readonly committee?: Committee | null;
+  readonly heldByCommittee?: boolean;
+  readonly deployed?: string | null;
+  readonly started?: boolean;
+  readonly notesFromThisBuild?: boolean;
+  readonly notesWhy?: string;
+}
+/** A test's service, carrying the vault its stand-in indexer shows; the product's own service answers no read of one. */
+export type StandInService = VaultService & { chain(vault: string): Promise<TestView> };
+export type TestView = VaultChainView & ShownOfAVault & { readonly started?: boolean; readonly retired?: boolean };
 
 /** Wallet key `n`: the x-only public key of a secret made of one repeated byte, a key the chain builds a committee with. */
 export const walletKey = (n: number): string =>
@@ -76,6 +102,12 @@ export const inFlightInMemory = <T>(kept = new Map<string, Kept<T>>()): KeptOnTh
   get: async (v) => kept.get(v) ?? null,
   claim: async (v, d) => {
     if (kept.has(v)) return null;
+    claims += 1;
+    kept.set(v, { ...d, claim: `claim-${claims}` });
+    return `claim-${claims}`;
+  },
+  reclaim: async (v, c, d) => {
+    if (kept.get(v)?.claim !== c) return null;
     claims += 1;
     kept.set(v, { ...d, claim: `claim-${claims}` });
     return `claim-${claims}`;
@@ -147,7 +179,8 @@ export const walletReadsTheVault = {
       vaultThresholds: [],
       policyBar: null,
       seatBar: seatBarOf(1, null),
-      adoptedVaults: [v],
+      /* Asked of the account itself, before a vault is made: it holds none yet. */
+      adoptedVaults: v === ACCOUNT ? [] : [v],
       founding: '4a'.repeat(32),
       foundingCommittee: [{ tag: 'schnorr', value: walletKey(0x11) }]
     }
@@ -192,7 +225,7 @@ export const nothingBehind = (uri: string): ChainBehind => {
   };
   return { payoutState: none, events: none, createdBy: none };
 };
-export const indexerOf = (service: VaultService) => {
+export const indexerOf = (service: StandInService) => {
   const uri = `https://indexer-${chains.size + 1}.example/api/v3/graphql`;
   chains.set(uri, (v) => service.chain(v));
   behind.set(uri, behindOf.get(service) ?? nothingBehind(uri));
@@ -201,7 +234,7 @@ export const indexerOf = (service: VaultService) => {
 export const behindAt = (i: { indexerUri: string }): ChainBehind =>
   behind.get(i.indexerUri) ?? nothingBehind(i.indexerUri);
 /** A service, and the indexer door that names its chain. */
-export const hereAndThere = (service: VaultService) => ({ service, indexer: indexerOf(service) });
+export const hereAndThere = (service: StandInService) => ({ service, indexer: indexerOf(service) });
 /** The same doors with the service's own answer about the vault refused, and every time it is asked counted. */
 export const theServiceNeverAsked = <D extends { service: VaultService }>(d: D, asked: { n: number }): D => ({
   ...d,
@@ -213,6 +246,10 @@ export const theServiceNeverAsked = <D extends { service: VaultService }>(d: D, 
     }
   }
 });
+/** The time of the block a stand-in read made at one block is of, unless its view names another. */
+export const THE_CHAINS_TIME = 1_800_000_000_000;
+/** The same views, each dated by a block at `ms`. */
+export const datedAt = (ms: number, ...views: TestView[]): TestView[] => views.map((v) => ({ ...v, blockTime: ms }));
 export const wireOf = (v: TestView): VaultOnChainOnTheWire =>
   !v.onChain
     ? { onChain: false }
@@ -233,11 +270,14 @@ export const wireOf = (v: TestView): VaultOnChainOnTheWire =>
       };
 export const readOnTheDevice = async (i: {
   vault: string;
+  atABlock?: true;
   indexer: { indexerUri: string };
 }): Promise<VaultOnChainOnTheWire> => {
   const chain = chains.get(i.indexer.indexerUri);
   if (chain === undefined) throw new Error(`the stand-in has no chain behind ${i.indexer.indexerUri}`);
-  return wireOf(await chain(i.vault));
+  const at = await chain(i.vault);
+  const read = wireOf(at);
+  return read.onChain && i.atABlock === true ? { ...read, blockTime: at.blockTime ?? THE_CHAINS_TIME } : read;
 };
 /* A pool opened outside a vault's start, where nobody is approved: there are no readers to check. */
 export const nothingToCheck = async (): Promise<void> => undefined;
@@ -284,7 +324,6 @@ const aRunOfOneCopy = (): SecretRunOnTheWire => ({
 /** How many coins the stand-in chain has named, across every stand-in builder. */
 let coinsNamed = 0;
 export const builder = (log: string[]): VaultBuilderClient => ({
-  proofsInProgress: () => [],
   /* What a governance proposal is called, and the value a company-wide run names: no vault operation asks either. */
   proposalIdentity: async () => {
     throw new Error('a vault operation never names a governance proposal');
@@ -366,20 +405,11 @@ export const builder = (log: string[]): VaultBuilderClient => ({
   anchor: async () => {
     throw new Error("a vault operation never anchors the company's records");
   },
-  /* The old temporary-key deploy and hand-over: creating a vault never asks for either. */
-  deploy: async () => {
-    log.push('build deploy');
-    return { vault: VAULT, temporaryKey: { tag: 'schnorr', value: walletKey(0x77) }, tx: 'D' };
-  },
-  handover: async (i) => {
-    log.push(`build handover at ${i.counter}`);
-    return { tx: 'H' };
-  },
   bornHeldVault: async (i) => {
     log.push(
       `build vault held by ${i.holders.committee.map((k) => k.value.slice(0, 2)).join(',')} at ${i.holders.threshold}`
     );
-    return { vault: VAULT, tx: 'D' };
+    return { vault: VAULT, tx: 'D', landsBy: THE_CHAINS_TIME + INTENT_LIFETIME_MS };
   },
   /* The stand-in reads every deploy as born held; a test about one that was not hands its own. */
   vaultAsDeployed: async (i) => {
@@ -389,7 +419,8 @@ export const builder = (log: string[]): VaultBuilderClient => ({
         : i.indexer.indexerUri === CURRENT_CHAIN
           ? "the wallet's indexer"
           : i.indexer.indexerUri;
-    log.push(`read the deploy at ${at} against ${i.holders.committee.length} key(s)`);
+    if (i.holders !== 'at-its-deploy')
+      log.push(`read the deploy at ${at} against ${i.holders.committee.length} key(s)`);
     return { refusal: null };
   },
   /* Each ask names a new coin, as a fresh sender does, in a vault with no signer removed; a test about another count hands its own. */
@@ -407,14 +438,15 @@ export const builder = (log: string[]): VaultBuilderClient => ({
     log.push(`build deposit with ${i.chain.parameters}`);
     return { tx: 'P' };
   },
-  /*
-   * A built transaction names itself after its bytes, ends at the start of time, calls this vault's payout once and
-   * creates the one coin a deposit builds; a test about its end, or one that names nothing, hands its own.
-   */
+  /* A built transaction names itself after its bytes and calls this vault's payout once (a merge, `M`, its merge). A step
+   * out, whose finished bytes are asked for, lives as long as one is built to; a deposit ends at the start of time. */
   readTransaction: async (i) => ({
     identifiers: [`${i.transaction} named`],
-    timeToLive: 0,
-    ...asTheLedgerReads([{ address: VAULT, entryPoint: 'payout', segments: [1] }]),
+    timeToLive: i.finish === true ? THE_CHAINS_TIME + INTENT_LIFETIME_MS : 0,
+    ...(i.finish === true ? { finished: i.transaction } : {}),
+    ...asTheLedgerReads([
+      { address: VAULT, entryPoint: i.transaction === 'M' ? 'mergeNotes' : 'payout', segments: [1] }
+    ]),
     coinsForContracts: [{ contract: VAULT, commitment: 'aa'.repeat(32) }],
     publicTakes: []
   }),
@@ -431,6 +463,7 @@ export const builder = (log: string[]): VaultBuilderClient => ({
   secretIsTheVaults: async () => true,
   /* The vault's secret set by a run raised before any removal the chain counts. */
   secretSetAt: async () => 0,
+  accountPresence: async () => ({ held: true, blockHeight: 1, blockTime: THE_CHAINS_TIME, ttl: null }),
   vaultOnChain: readOnTheDevice,
   vaultsOnChain: async (i) => Promise.all(i.vaults.map((vault) => readOnTheDevice({ ...i, vault }))),
   chainAtOneBlock: async (i) => {
@@ -507,6 +540,8 @@ export const builder = (log: string[]): VaultBuilderClient => ({
   startStanding: async (i) => ({
     standing: {
       adopted: true,
+      retired: false,
+      everStarted: true,
       removals: 0,
       adoption: {
         proposal: 'a1'.repeat(32),
@@ -554,8 +589,80 @@ export const walletRead = (
   seats,
   vault: { vault: VAULT, account: ACCOUNT, committee: vaultHeldBy, threshold: 1 }
 });
+/** What a test's chain does with each call on a vault, or on the account for one, that the person's own wallet sends it. */
+export interface VaultCallsTaken {
+  vaultDeploy(vault: Hex, tx: string): Promise<unknown>;
+  payout(vault: Hex, tx: string): Promise<unknown>;
+  merge(vault: Hex, tx: string): Promise<unknown>;
+  payoutPublicly(vault: Hex, tx: string): Promise<unknown>;
+  deposit(vault: Hex, tx: string): Promise<unknown>;
+  depositPublicly(vault: Hex, tx: string): Promise<unknown>;
+  startAccountCall(vault: Hex, body: { readonly tx: string; readonly call: string }): Promise<unknown>;
+  startSecret(vault: Hex, tx: string): Promise<unknown>;
+  startCopy(vault: Hex, tx: string, place: number): Promise<unknown>;
+}
+
+/** The steps into and out of a vault, which the person's own wallet sends to a test's chain and no service is asked for. */
+export type StepsTaken = Pick<VaultCallsTaken, 'vaultDeploy' | 'payout' | 'merge' | 'payoutPublicly' | 'deposit'>;
+
+/**
+ * The person's own wallet over a test's chain: each call goes to the one of `taken` it is, a raise of a proposal to
+ * `raises`; a call the test names nothing for is refused as one nobody expected.
+ */
+export const theWalletOver = (
+  taken: Partial<VaultCallsTaken>,
+  raises?: (tx: string) => Promise<void>
+): ReturnType<typeof theWalletSends> => {
+  let copies = 0;
+  return theWalletSends(async (tx, call) => {
+    const at = call.contract as Hex;
+    const unexpected = (): never => {
+      throw new Error(`this test's chain expects no ${call.circuit}`);
+    };
+    switch (call.kind) {
+      case 'payout':
+        return (taken.payout ?? unexpected)(at, tx);
+      case 'merge':
+        return (taken.merge ?? unexpected)(at, tx);
+      case 'public-payout':
+        return (taken.payoutPublicly ?? unexpected)(at, tx);
+      case 'deposit':
+        return (taken.deposit ?? unexpected)(at, tx);
+      case 'public-deposit':
+        return (taken.depositPublicly ?? unexpected)(at, tx);
+      case 'vault-secret':
+        return (taken.startSecret ?? unexpected)(at, tx);
+      case 'vault-copy':
+        return (taken.startCopy ?? unexpected)(at, tx, copies++);
+      case 'vault-deploy':
+        return (taken.vaultDeploy ?? unexpected)(at, tx);
+      default:
+        return call.circuit === 'propose' && raises !== undefined
+          ? raises(tx)
+          : (taken.startAccountCall ?? unexpected)(VAULT as Hex, { tx, call: call.circuit });
+    }
+  });
+};
+
+/* Nothing here reads a vault by its ledger: the stand-in worker says how it was born. */
+const unreadHere = (): never => {
+  throw new Error('no vault is read by its ledger here');
+};
+
+/** A wallet's hand-over with a new vault's deploy sent to the test's own chain. */
+export const deploysGoTo = (
+  over: ReturnType<typeof theWalletSends>,
+  taken: Pick<VaultCallsTaken, 'vaultDeploy'>
+): ReturnType<typeof theWalletSends> => ({
+  ...over,
+  toChain: async (tx, call, kept) => {
+    await (call.kind === 'vault-deploy' ? taken.vaultDeploy(call.contract as Hex, tx) : over.toChain(tx, call, kept));
+  }
+});
+
 /** What creating a vault is handed to start it: this signer, their records and their own three. */
 export const startDoors = () => {
+  const proposals = proposalsKeptInATest({ signingSecret: '11'.repeat(32) as Hex });
   const wrapping = recordsKeypairFrom(new Uint8Array(32).fill(4));
   const s = new Map<WireRecord, MemorySealedPoolStore>();
   return {
@@ -570,7 +677,9 @@ export const startDoors = () => {
     signers: async () => [{ id: ADA.seat, wrappingPublicKey: wrapping.publicKey }],
     material: { signingSecret: '11'.repeat(32), blinding: '22'.repeat(32), scope: '33'.repeat(32) },
     /* The company's proposals the vault's adoption and first secret run are written down in, Ada's seat an admin's. */
-    proposals: proposalsKeptInATest({ signingSecret: '11'.repeat(32) as Hex }).doors,
+    proposals: proposals.doors,
+    handOver: theWalletOver({}, proposals.takesRaise),
+    making: makingInMemory({ account: () => ACCOUNT, startingLedgerOf: unreadHere }),
     /* Ada's wallet reads her seat as the account's only one, and the vault as the company's. A test of other seats hands its own. */
     secretReaders: {
       company: LABEL,
@@ -609,12 +718,12 @@ export const filedAlready = async () => {
 export const serviceFrom = (
   views: TestView[],
   log: string[],
-  over: Partial<VaultService> & Partial<ChainBehind> = {}
-): VaultService => {
+  over: Partial<StandInService> & Partial<VaultCallsTaken> & Partial<ChainBehind> = {}
+): StandInService & StepsTaken => {
   let i = 0;
   /* The stand-in chain is what this service would have said; the device reads it there, never by asking the service. */
   chains.set(CURRENT_CHAIN, async () => views[Math.min(i++, views.length - 1)]!);
-  const { events: eventsBehind, createdBy: createdByBehind, ...forTheService } = over;
+  const { events: eventsBehind, createdBy: createdByBehind, payoutState: _blockBehind, ...forTheService } = over;
   const chainBehind: ChainBehind = {
     payoutState:
       over.payoutState ??
@@ -654,36 +763,25 @@ export const serviceFrom = (
       })
   };
   behind.set(CURRENT_CHAIN, chainBehind);
-  const service: VaultService = {
-    deploy: async () => {
-      log.push('sent deploy');
-      return { vault: VAULT, txRef: 'd' };
+  const service: StandInService & StepsTaken = {
+    made: async () => {
+      log.push('recorded the vault');
     },
-    handover: async () => {
-      log.push('sent handover');
-      return { txRef: 'h' };
+    vaultDeploy: async () => {
+      log.push('sent deploy');
     },
     chain: async () => views[Math.min(i++, views.length - 1)]!,
     deposit: async () => {
       log.push('sent deposit');
-      return { txRef: 'p', transactionHash: 'ee'.repeat(32) };
-    },
-    /* Nothing on the page asks the service for its block; a test that asks whether it was asked counts it. */
-    payoutState: async (v) => {
-      log.push('read the block');
-      return chainBehind.payoutState(v);
     },
     payout: async () => {
       log.push('sent payout');
-      return { txRef: 'o', transactionHash: 'dd'.repeat(32) };
     },
     merge: async () => {
       log.push('sent merge');
-      return { txRef: 'm', transactionHash: 'dc'.repeat(32) };
     },
     payoutPublicly: async () => {
       log.push('sent public payout');
-      return { txRef: 'u', transactionHash: 'de'.repeat(32) };
     },
     ...forTheService
   };
@@ -696,14 +794,7 @@ const neverSent = (what: string) => async (): Promise<never> => {
 
 /** The company's service for its vaults, answering with `over` and refusing every other route by name. */
 export const aVaultServiceServing = (over: Partial<VaultService> = {}): VaultService => ({
-  deploy: neverSent('a deploy'),
-  handover: neverSent('a handover'),
-  chain: neverSent("a read of a vault's chain"),
-  deposit: neverSent('a deposit'),
-  payoutState: neverSent("a read of a vault's block"),
-  payout: neverSent('a payout'),
-  merge: neverSent('a merge'),
-  payoutPublicly: neverSent('a public payout'),
+  made: neverSent('a vault to record'),
   ...over
 });
 
@@ -718,17 +809,20 @@ export const legDoorsServing = (
   builder: aWorkerAnswering({}),
   indexer: neverSent('the indexer'),
   myRecordsKey: '00'.repeat(32),
-  filer: '00'.repeat(32),
+  handOver: theWalletOver({}),
   inFlight: inFlightInMemory<PaymentInFlight>(),
   seatHere: neverSent("this seat's place in the directory"),
   ...over
 });
 
 /**
- * A service that would serve a lie about the block, counted every time it is asked: a step that asks it either builds
- * on the lie or is seen asking. It has no events or history to ask; each test's log of device reads shows those.
+ * A service that would still serve a lie about the block, which the product's own service type has no way to ask for: a
+ * step given a way to ask again either builds on the lie or is seen asking.
  */
-export const aServiceThatLies = (service: VaultService, asked: string[]): VaultService => ({
+export const aServiceThatLies = <S extends VaultService>(
+  service: S,
+  asked: string[]
+): S & { payoutState(): Promise<unknown> } => ({
   ...service,
   payoutState: async () => {
     asked.push('the block');
@@ -770,6 +864,15 @@ export const oneKey = view({
 });
 export const held = view({ heldByCommittee: true });
 
+/** A builder whose output commitments are the ledger's own, so the vault's history can be searched by them. */
+export const withRealOutputs = (b: VaultBuilderClient): VaultBuilderClient => ({
+  ...b,
+  commitments: async (i) => ({
+    output: await vaultNoteCommitment({ nonce: i.coin.nonce, token: i.coin.token, value: BigInt(i.coin.value) }, VAULT),
+    held: `h${i.coin.nonce.slice(1)}`
+  })
+});
+
 /** A private payment out of the vault: one signer, one covered note the chain holds, an order, and the doors over them. */
 export const aPrivatePaymentOut = () => {
   const wrapping = recordsKeypairFrom(new Uint8Array(32).fill(3));
@@ -789,7 +892,7 @@ export const aPrivatePaymentOut = () => {
   };
   const TOKEN = NOTE.token;
   const CHANGE = { nonce: 'cc'.repeat(32), token: NOTE.token, value: 300n };
-  const NOW = new Date(1_800_000_000_000);
+  const NOW = new Date(THE_CHAINS_TIME);
   const order = (
     over: Partial<PrivatePaymentOrderOnTheWire> = {},
     pay: Partial<PrivatePaymentOnTheWire> = {}
@@ -844,7 +947,10 @@ export const aPrivatePaymentOut = () => {
     const heldHere = view({ heldByCommittee: true, started: true, notes: chainNotes });
     const kept = new Map<string, Kept<PaymentInFlight>>();
     const inFlight: PaymentsInFlight = inFlightInMemory<PaymentInFlight>(kept);
-    const doors = (over: Partial<VaultService> & Partial<ChainBehind> = {}, views = [heldHere]) => {
+    const doors = (
+      over: Partial<StandInService> & Partial<VaultCallsTaken> & Partial<ChainBehind> = {},
+      views = [heldHere]
+    ) => {
       const service = serviceFrom(views, log, over);
       return {
         ...pacing,
@@ -855,8 +961,10 @@ export const aPrivatePaymentOut = () => {
         records,
         signers,
         service,
+        handOver: theWalletOver(service),
         indexer: indexerOf(service),
-        builder: builder(log),
+        /* A send names no transaction: a step is found in the vault's history by the coin it keeps. */
+        builder: withRealOutputs(builder(log)),
         inFlight,
         /* This device's seat, an admin's: a rebuild on the way to a payment may file the vault's records. */
         seatHere: async () => ({ role: 'admin' as const, retired: null })
@@ -876,12 +984,11 @@ export const aPrivatePaymentOut = () => {
       ).attempts;
     return { log, doors, notesNow, journal, pool, kept };
   };
-  /** The payment's own events appear once it has been sent, and, for one that keeps no change, its own transaction. */
-  const landsWhenSent = (change: typeof CHANGE | null = CHANGE): Partial<VaultService> => ({
+  /** The payment's own events and its own transaction appear once it has been sent. */
+  const landsWhenSent = (change: typeof CHANGE | null = CHANGE): Pick<VaultCallsTaken, 'payout'> => ({
     payout: async () => {
       paymentEvents.set(PAID_IN, await eventsOfAPayment(PAID_IN, change));
-      if (change === null) ownOnChain.set('O', { of: 'landed', transactionHash: PAID_IN });
-      return { txRef: 'o', transactionHash: PAID_IN };
+      ownOnChain.set('O', { of: 'landed', transactionHash: PAID_IN });
     }
   });
   return { wrapping, me, signers, TOKEN, PAID_IN, NOTE, CHANGE, NOW, order, setUp, landsWhenSent };

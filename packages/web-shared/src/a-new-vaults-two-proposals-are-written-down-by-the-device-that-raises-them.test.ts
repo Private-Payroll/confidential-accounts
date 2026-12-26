@@ -24,6 +24,7 @@ import {
   builder,
   pacing,
   serviceFrom,
+  theWalletOver,
   VAULT,
   walletRead,
   walletReadsTheVault
@@ -152,6 +153,8 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
         startStanding: async (i) => ({
           standing: {
             adopted: chain.adopted,
+            retired: false,
+            everStarted: false,
             removals: 0,
             adoption: {
               ...ADOPTION,
@@ -208,10 +211,11 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
             ...a,
             account: ACCOUNT,
             service,
+            handOver: theWalletOver(service, kept.takesRaise),
             builder: b,
             ...chainTime
           },
-          resume ?? undefined
+          { resume: resume ?? undefined }
         ).then(
           (r) => {
             came = r;
@@ -241,9 +245,16 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
     it("a new vault's adoption is written down by the device that raises it, in the same request as its raise", async () => {
       const t = adoptionPress();
       await t.press();
-      /* RED WHEN: the adoption is raised with nothing written down. */
+      /* RED WHEN: the adoption is raised with nothing written down, or the service is not told the chain holds the raise, so
+       * in a company of one approval it never writes the adoption down as carried out. */
       /* RED WHEN: the adoption the chain carried out is left open in the company's proposals, with no approvals, on every screen. */
-      expect(t.kept.log).toEqual(['file and raise', `entered ${t.kept.kept[0]!.id}`, `carried ${t.kept.kept[0]!.id}`]);
+      expect(t.kept.log).toEqual([
+        'file',
+        `entered ${t.kept.kept[0]!.id}`,
+        `raise ${t.kept.kept[0]!.id}`,
+        `told ${t.kept.kept[0]!.id}`,
+        `carried ${t.kept.kept[0]!.id}`
+      ]);
       expect(t.kept.kept[0]!.status).toBe('executed');
       expect(t.kept.raised.get(t.kept.kept[0]!.id)).toBe('T-propose');
       expect(t.kept.kept[0]).toMatchObject({
@@ -288,7 +299,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       const e = await first.press();
       const id = first.kept.kept[0]!.id;
       /* RED WHEN: a service that will not write the adoption down stops the vault's start, though the chain carried it out. */
-      expect(first.kept.log).toEqual(['file and raise', `entered ${id}`, `not carried ${id}`]);
+      expect(first.kept.log).toEqual(['file', `entered ${id}`, `raise ${id}`, `told ${id}`, `not carried ${id}`]);
       expect(e.message).not.toMatch(/carried out on the chain/);
       expect(first.chain.adopted).toBe(true);
       const again = adoptionPress({ kept: first.kept.kept, adopted: true });
@@ -340,14 +351,15 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       const first = adoptionPress({ failSend: true });
       const e = await first.press();
       expect(e.message).toMatch(/raising its adoption was not sent/);
-      expect(first.kept.log).toEqual(['file and raise']);
+      expect(first.kept.log).toEqual(['file', `entered ${first.kept.kept[0]!.id}`]);
       const again = adoptionPress({ kept: first.kept.kept });
       await again.press();
       /* RED WHEN: the next press writes a second record of the same proposal instead of sending the one there. */
       expect(again.kept.kept).toHaveLength(1);
       expect(again.kept.log).toEqual([
-        `send ${first.kept.kept[0]!.id}`,
+        `raise ${first.kept.kept[0]!.id}`,
         `entered ${first.kept.kept[0]!.id}`,
+        `told ${first.kept.kept[0]!.id}`,
         `carried ${first.kept.kept[0]!.id}`
       ]);
       expect(again.chain.adopted).toBe(true);
@@ -367,8 +379,10 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       /* RED WHEN: the new record is written down while the old one is still open, so the company holds two proposals for one adoption. */
       expect(t.kept.log).toEqual([
         `withdrawn ${old.id}`,
-        'file and raise',
+        'file',
         `entered ${fresh!.id}`,
+        `raise ${fresh!.id}`,
+        `told ${fresh!.id}`,
         `carried ${fresh!.id}`
       ]);
       expect(t.kept.kept[0]!.status).toBe('cancelled');
@@ -383,7 +397,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       const t = adoptionPress({ kept: [old], chainTime: Date.now() + DAY });
       await t.press();
       /* RED WHEN: a raise that may still land is withdrawn and a second one filed beside it; or judged by the chain's time alone, against this device's clock. */
-      expect(t.kept.log).toEqual([`send ${old.id}`, `entered ${old.id}`, `carried ${old.id}`]);
+      expect(t.kept.log).toEqual([`raise ${old.id}`, `entered ${old.id}`, `told ${old.id}`, `carried ${old.id}`]);
       expect(t.kept.kept).toHaveLength(1);
       expect(t.raisedBy).toEqual([raiseByOf(old.createdAt, 'governance')]);
       expect(t.chain.adopted).toBe(true);
@@ -444,13 +458,15 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       expect(t.log.filter((l) => l.startsWith('built') || l.startsWith('sent '))).toEqual([]);
     });
 
-    it('a raise relayed and not entered is entered on the next press, once the chain holds it, without being sent again', async () => {
-      const first = adoptionPress({ failEnter: 1 });
+    it('a record left unentered is entered on the next press, once the chain holds it, without being sent again', async () => {
+      const first = adoptionPress();
       await first.press();
       const id = first.kept.kept[0]!.id;
+      const refused = adoptionPress({ kept: first.kept.kept, adopted: true, failEnter: 1 });
+      await refused.press();
       /* RED WHEN: a record written down and raised whose entry is refused stops the vault's start. */
-      expect(first.kept.log).toEqual(['file and raise', `not entered ${id}`, `carried ${id}`]);
-      expect(first.chain.adopted).toBe(true);
+      expect(refused.kept.log).toEqual([`not entered ${id}`]);
+      expect(refused.chain.adopted).toBe(true);
       const again = adoptionPress({ kept: first.kept.kept, adopted: true });
       await again.press();
       /* RED WHEN: the record is looked for only while the chain does not hold the proposal yet. */
@@ -461,6 +477,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
     it("a raise written down by a seat this device does not believe filed it is not sent under that record: its deadline is not the service's to set", async () => {
       const theirs = proposalsKeptInATest({ signingSecret: '55'.repeat(32) as Hex });
       const sealedBy = await theirs.doors.service.file('acc_1', {
+        entries: [],
         proposal: signProposalFiling(
           'acc_1',
           {
@@ -575,6 +592,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       expect(refused.log.filter((l) => l.startsWith('sent '))).toEqual(['sent approve']);
       const theirs = proposalsKeptInATest({ signingSecret: '55'.repeat(32) as Hex });
       await theirs.doors.service.file('acc_1', {
+        entries: [],
         proposal: signProposalFiling(
           'acc_1',
           {
@@ -625,7 +643,6 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       over: {
         counted?: boolean;
         needed?: number;
-        straight?: true;
         records?: SealedProposal[];
         onTimeRead?: (chain: {
           run: boolean;
@@ -742,24 +759,9 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
           return { txRef: 't' };
         }
       });
-      /* The person's own wallet, sending each call straight to the chain: the chain takes it as it takes one relayed. */
-      const handOver =
-        over.straight === undefined
-          ? {}
-          : {
-              handOver: {
-                path: 'chain' as const,
-                toChain: async (_tx: string, call: { kind: string; circuit: string; contract: string }) => {
-                  log.push(`to the chain ${call.kind} ${call.circuit} on ${call.contract}`);
-                  if (call.kind === 'vault-secret') chain.set = true;
-                  if (call.kind === 'vault-copy') chain.copied = true;
-                  if (call.circuit === 'approve') {
-                    chain.approvals += 1;
-                    chain.mine = true;
-                  }
-                }
-              }
-            };
+      const wallet = theWalletOver(service, kept.takesRaise);
+      /* Each call as the wallet was handed it, before this test's chain takes it. */
+      const handed: string[] = [];
       let came: VaultCreated | undefined;
       await createCompanyVault(
         {
@@ -768,14 +770,20 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
           ...a,
           account: ACCOUNT,
           service,
+          handOver: {
+            ...wallet,
+            toChain: async (tx, call) => {
+              handed.push(`${call.kind} ${call.circuit} on ${call.contract}`);
+              await wallet.toChain(tx, call);
+            }
+          },
           builder: b,
-          ...handOver,
           chainTime: async () => {
             over.onTimeRead?.(chain);
             return Date.now();
           }
         },
-        VAULT
+        { resume: VAULT }
       ).then(
         (r) => {
           came = r;
@@ -785,6 +793,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       return {
         log,
         kept,
+        handed,
         raisedBy,
         sent: log.filter((l) => l.startsWith('sent ') && l !== 'sent copy'),
         came: () => came
@@ -925,10 +934,11 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
           ...a,
           account: ACCOUNT,
           service,
+          handOver: theWalletOver(service, kept.takesRaise),
           builder: b,
           chainTime: async () => Date.now()
         },
-        VAULT
+        { resume: VAULT }
       ).catch(() => undefined);
       return { log: log.filter((l) => l.startsWith('built ')), r1, r2 };
     };
@@ -946,9 +956,9 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       const t = await secretPress({ records: [old] });
       /* RED WHEN: a press raises a run over a new window while the one written down before may still land, so two runs set up one vault. */
       expect(runsOf(t).map((r) => r.id)).toEqual([old.id]);
-      expect(
-        t.kept.log.filter((l) => l.startsWith('file and raise') || l.startsWith('send ') || l.startsWith('withdrawn'))
-      ).toEqual([`send ${old.id}`]);
+      expect(t.kept.log.filter((l) => l.startsWith('raise ') || l.startsWith('withdrawn'))).toEqual([
+        `raise ${old.id}`
+      ]);
       expect(t.raisedBy).toEqual([raiseByOf(old.createdAt, 'run')]);
       expect(t.sent).toEqual(['sent secret']);
       expect(runsOf(t)[0]!.status).toBe('executed');
@@ -967,9 +977,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       });
       /* RED WHEN: a run that landed between the start's read of the chain and its read of the chain's time is withdrawn and a second run raised beside it. */
       expect(runsOf(t).map((r) => [r.id, r.status])).toEqual([[old.id, 'open']]);
-      expect(
-        t.kept.log.filter((l) => l.startsWith('withdrawn') || l.startsWith('file and raise') || l.startsWith('send '))
-      ).toEqual([]);
+      expect(t.kept.log.filter((l) => l.startsWith('withdrawn') || l.startsWith('raise '))).toEqual([]);
       expect(t.log).not.toContain('built propose');
     });
 
@@ -990,17 +998,21 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       expect(t.sent).toEqual(['sent secret']);
     });
 
-    it("sent straight to the chain, the raise, the approval, the secret and its sealed copy go from the person's wallet and the service relays none", async () => {
-      const t = await secretPress({ counted: false, straight: true });
-      /* RED WHEN: on the chain path the service still relays a step of the vault's start, so it is sent twice. */
-      expect(t.log.filter((l) => l.startsWith('sent '))).toEqual([]);
-      expect(t.kept.log.filter((l) => l.startsWith('file'))).not.toContain('file and raise');
-      /* RED WHEN: the secret is sent as anything but the vault's own call checked as the service checks it, or the copy is not sent. */
-      expect(t.log.filter((l) => l.startsWith('to the chain'))).toEqual([
-        `to the chain account-call propose on ${ACCOUNT}`,
-        `to the chain account-call approve on ${ACCOUNT}`,
-        `to the chain vault-secret setNonceSecret on ${VAULT}`,
-        `to the chain vault-copy writeSecretCopy on ${VAULT}`
+    it("the raise, the approval, the secret and its sealed copy each go from the person's wallet, the raise under a record filed before it", async () => {
+      const t = await secretPress({ counted: false });
+      /* RED WHEN: a step of the vault's start is sent as anything but the call it is, or the copy is not sent. */
+      expect(t.handed).toEqual([
+        `account-call propose on ${ACCOUNT}`,
+        `account-call approve on ${ACCOUNT}`,
+        `vault-secret setNonceSecret on ${VAULT}`,
+        `vault-copy writeSecretCopy on ${VAULT}`
+      ]);
+      const raised = t.kept.kept.at(-1)!.id;
+      /* RED WHEN: the raise leaves the wallet before its record is filed, so a raise that lands names nothing the company holds. */
+      expect(t.kept.log.slice(t.kept.log.lastIndexOf('file'), t.kept.log.lastIndexOf('file') + 3)).toEqual([
+        'file',
+        `entered ${raised}`,
+        `raise ${raised}`
       ]);
     });
 
@@ -1063,11 +1075,11 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       };
       await createCompanyVault(
         { ...pacing, ...walletReadsTheVault, ...a, account: ACCOUNT, service, builder: b },
-        VAULT
+        { resume: VAULT }
       ).catch((x) => x);
       const secret = (await newest(a)).secret;
-      /* The adoption the chain already holds is written down first; then the run, with its raise. */
-      expect(kept.log.filter((l) => l.startsWith('file'))).toEqual(['file', 'file and raise']);
+      /* The adoption the chain already holds is written down first; then the run, before its raise leaves. */
+      expect(kept.log.filter((l) => l.startsWith('file'))).toEqual(['file', 'file']);
       const rec = kept.kept[1]!;
       expect(rec).toMatchObject({ chainId: 'b7'.repeat(32), digest: 'b8'.repeat(32) });
       /* The run's identity names the vault it is for, which the service holds to the signed identity. */

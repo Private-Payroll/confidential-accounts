@@ -61,6 +61,7 @@ import { governanceIdentityOfTheContract } from './testing/invitation-approved.j
 import { enteredHere } from './testing/records-entered.js';
 import { aSeatRoundFiledBound, seatRoundBound } from './testing/seat-round-bound.js';
 import { readRoutesOver } from './testing/service-routes-in-memory.js';
+import { theWalletSends } from './testing/the-persons-wallet-sends.js';
 import { viewOver } from './testing/writes-over-a-send.js';
 import { directoryHere } from './vault-page-doors.js';
 
@@ -257,8 +258,7 @@ const service = (built: unknown[] = []): GovernedCallService =>
       status: 'open',
       approvalCount: built.length ? 1 : 0
     }),
-    callState: async () => ({ account: 'ac'.repeat(32), blockHash: 'b', accountState: 'AS', parameters: 'PP' }),
-    approve: async () => ({ id: seatRound.id, chainId: seatRound.chainId, status: 'open', approvalCount: 1 })
+    callState: async () => ({ account: 'ac'.repeat(32), blockHash: 'b', accountState: 'AS', parameters: 'PP' })
   });
 
 /** One signer's device. Whatever it builds - and so proves - is written down. */
@@ -273,6 +273,7 @@ const aDevice = (built: { order: GovernedCallOrder; opened: OpenedRound }[]): Go
   },
   material: { signingSecret: '11'.repeat(32), blinding: '22'.repeat(32), scope: '33'.repeat(32) },
   accountId: company,
+  handOver: theWalletSends(() => undefined),
   sleep: async () => undefined,
   waitMs: 2,
   everyMs: 1,

@@ -7,7 +7,8 @@ import { newStateBlinding } from 'vaults-core/core/founding-parts.js';
 import { foundingStateRefusal, signedFoundingState, stateRecordId } from 'vaults-core/core/founding-state.js';
 import { openRoster } from 'vaults-core/core/roster-record.js';
 import { accountStartOf, assetBlindingOf } from 'vaults-core/midnight/commitments.js';
-import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it } from 'vitest';
 
@@ -34,7 +35,7 @@ const founded = () => {
 
 const resigned = (rec: SealedCompanyRecord, edit: Partial<SealedCompanyRecord>, secret: Hex): SealedCompanyRecord => {
   const { filedBy: _was, ...unsigned } = rec;
-  return signCompanyFiling({ ...unsigned, ...edit }, secret);
+  return signedWithItsEntry({ ...unsigned, ...edit }, secret);
 };
 
 describe('THE FIRST STATE, AS ITS FOUNDING SEAT SIGNED IT', () => {

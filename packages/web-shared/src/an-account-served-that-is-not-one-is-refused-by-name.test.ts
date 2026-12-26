@@ -49,7 +49,7 @@ describe("A COMPANY'S ACCOUNT SERVED AS SOMETHING ELSE", () => {
       label: companyLabelFrom(`co_${'a7'.repeat(32)}`),
       account: accountAddressFrom('ef'.repeat(32)),
       reads: { filings: notAsked, holders: notAsked, anchored: notAsked, leaves: notAsked, retiredOnChain: notAsked },
-      entered: { enter: notAsked },
+      entered: { enter: notAsked, signed: notAsked, kept: () => undefined },
       view: { current: () => view }
     }).catch((e: unknown) => e);
     expect(refused).toBeInstanceOf(AccountNotServed);

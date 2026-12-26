@@ -6,7 +6,6 @@ import type { ZKConfigProvider } from '@midnightntwrk/midnight-js-types';
 import type { ImpureCircuits, Witnesses } from 'vaults-contracts/vault';
 import { type Hex, HEX64 } from 'vaults-core/core/crypto.js';
 import { type ContractCalls, SPENDS_NO_COIN } from 'vaults-core/midnight/contract-calls.js';
-import { INTENT_LIFETIME_MS } from 'vaults-core/midnight/intent-lifetime.js';
 import type { NetworkName } from 'vaults-core/midnight/network.js';
 import type { PayoutChain } from 'vaults-core/midnight/one-block-read.js';
 import {
@@ -15,7 +14,6 @@ import {
   readPublicDepositCall
 } from 'vaults-core/midnight/public-deposit-call.js';
 import { isSignatureKind } from 'vaults-core/midnight/signature-kind.js';
-import { type Committee, committeeReplacement } from 'vaults-core/midnight/vault-committee.js';
 import { type PaymentsFitAnswer, paymentsFitAnswer } from 'vaults-core/midnight/vault-notes.js';
 
 import { DIGITS, noteFromWire, type NoteOnTheWire } from './vault-notes-wire.js';
@@ -84,56 +82,6 @@ export const throwawayKeys = (deps: Pick<VaultBuilderDeps, 'ledger' | 'random'>)
   }
   return out;
 };
-
-/** The vault's deploy, held until its handover by a fresh BIP-340 key made here, which the page is given only to sign
- * that handover. */
-export async function buildVaultDeploy(
-  deps: VaultBuilderDeps,
-  input: { readonly account: string }
-): Promise<{ vault: string; temporaryKey: SigningKeyLike; proven: Uint8Array }> {
-  const account = input.account.toLowerCase();
-  if (!HEX64.test(account)) throw new Error("a vault is pinned to its company's account address, and this is not one.");
-  const random = deps.random ?? ((n: number) => crypto.getRandomValues(new Uint8Array(n)));
-  const secret = random(32);
-  const temporaryKey = deps.ledger.signingKeyFromBip340(secret);
-  secret.fill(0);
-  const keys = throwawayKeys(deps);
-  const built = await deps.contracts.buildDeploy(
-    deps.zkConfig,
-    keys.coinPublicKey,
-    { compiledContract: deps.compiled, args: [{ bytes: fromHex(account) }], signingKey: temporaryKey },
-    keys.encryptionPublicKey,
-    deps.network
-  );
-  const vault = String(built.public.contractAddress).toLowerCase();
-  const proven = await deps.prove(built.private.unprovenTx);
-  return { vault, temporaryKey: { tag: temporaryKey.tag, value: temporaryKey.value }, proven: proven.serialize() };
-}
-
-/** The vault's handover to the company's committee, signed by the temporary key alone; `counter` is the vault's
- * counter as the chain reports it, read just before. */
-export async function buildCommitteeHandover(
-  deps: VaultBuilderDeps,
-  input: {
-    readonly vault: string;
-    readonly counter: bigint;
-    readonly temporaryKey: SigningKeyLike;
-    readonly to: Committee;
-  }
-): Promise<{ proven: Uint8Array }> {
-  const L = deps.ledger;
-  let update = committeeReplacement(L, { vault: input.vault, counter: input.counter, to: input.to });
-  update = update.addSignature(0n, L.signData(ledgerSigningKey(input.temporaryKey), update.dataToSign));
-  const ttl = new Date((deps.now ?? Date.now)() + INTENT_LIFETIME_MS);
-  const unproven = L.Transaction.fromParts(
-    deps.network,
-    undefined,
-    undefined,
-    L.Intent.new(ttl).addMaintenanceUpdate(update)
-  );
-  const proven = await deps.prove(unproven);
-  return { proven: proven.serialize() };
-}
 
 /** A deposit of the coin the device chose and filed, made with `sender` and the payer's placed `reference`, built on the
  * vault and the company's account as one block saw them, since the vault asks the account whether a signer has left. */

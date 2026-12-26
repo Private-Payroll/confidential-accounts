@@ -69,10 +69,11 @@ describe('a private deposit is one act, by intent', () => {
     }
   });
 
-  it("may ask the page only for the company's records, the vault's records and the one deposit it sends", () => {
+  it("may ask the page only for the company's records, the vault's records and the fee, and never to send the deposit", () => {
     const shape = intentShapeOf('private-deposit')!;
-    /* RED WHEN: the deposit's one transaction is not counted as sent, so a refused relay shows as nothing out. */
-    expect(routeOf(shape, 'POST', `/api/accounts/acc_1/vaults/${VAULT}/deposit`)?.sends).toBe(true);
+    /* RED WHEN: the deposit cannot ask our service for its fee, or a page can be handed the deposit to send. */
+    expect(routeOf(shape, 'POST', '/api/accounts/acc_1/fee')).not.toBeNull();
+    expect(routeOf(shape, 'POST', `/api/accounts/acc_1/vaults/${VAULT}/deposit`)).toBeNull();
     expect(routeOf(shape, 'PUT', `/api/accounts/acc_1/vaults/${VAULT}/records/pool/2`)).not.toBeNull();
     expect(
       routeOf(shape, 'GET', `/api/accounts/acc_1/vaults/${VAULT}/records/deposit-journal/versions`)
@@ -102,7 +103,6 @@ describe('a private deposit is one act, by intent', () => {
           ended: 'done',
           step: 2,
           steps: 2,
-          relayed: 1,
           unconfirmed: 0,
           outcome
         },

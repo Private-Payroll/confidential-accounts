@@ -32,7 +32,9 @@ export class FilingNotBelieved extends Error {
   constructor(
     readonly record: string,
     readonly version: number,
-    readonly why: string
+    readonly why: string,
+    /** The code of the reason (`FilingRefusal`), `other` where none is named. */
+    readonly code = 'other'
   ) {
     super(
       `version ${version} of this ${record} is not believed, because ${why}. Nothing is built on it. ` +

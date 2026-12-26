@@ -7,9 +7,6 @@ const notAsked = (ask: string) => async (): Promise<never> => {
 
 /** A worker that answers each ask `answers` holds, and refuses every other ask of the worker by name. */
 export const aWorkerAnswering = (answers: Partial<VaultBuilderClient>): VaultBuilderClient => ({
-  proofsInProgress: () => [],
-  deploy: notAsked('deploy'),
-  handover: notAsked('handover'),
   depositCoin: notAsked('depositCoin'),
   deposit: notAsked('deposit'),
   commitments: notAsked('commitments'),

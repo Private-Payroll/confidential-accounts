@@ -15,6 +15,9 @@ export const ANOTHER_SIGNER_CHANGED =
 /** Why a view the check found changed was ended: a step that sees its view ended for this stops, whatever caught the refusal. */
 export const ENDED_BY_ANOTHER_SIGNER = 'another signer changed the company';
 
+/** What the check says moved when a signer joined or left since the company was read. */
+export const SIGNERS_MOVED = "the company's signers";
+
 /** What the check compares of who holds the company: seats, approvals, adopted vaults, the committee and every bar. */
 export interface HoldersStanding {
   readonly seats: readonly string[];
@@ -39,6 +42,12 @@ export const holdersStandingOf = (held: HoldersStanding): string =>
     asSet(held.vaultThresholds.map((v) => `${v.vault}:${v.threshold}`)),
     held.policyBar
   ]);
+
+/** The seats a standing written by `holdersStandingOf` names. */
+const seatsIn = (standing: string): string => {
+  const parts: unknown = JSON.parse(standing);
+  return JSON.stringify(Array.isArray(parts) ? parts[0] : null);
+};
 
 /** How a send moves who holds the company: the holders it leaves, from the holders read just before it. */
 export type HoldersMove = <H extends HoldersStanding>(before: H) => H;
@@ -82,6 +91,10 @@ export const GRANTS_NAME: RecordName = Object.freeze({
 /** The newest version of the directory: its newest filing's version, or 0 for none. */
 export const directoryVersionOf = (filings: readonly DirectoryFiling[]): number =>
   filings.reduce((n, f) => Math.max(n, f.version), 0);
+
+/** The entries a write puts in the company's records: its own list, or the ones that go with what it files. */
+export const enteredBy = (w: RecordWrite): readonly ManifestEntry[] =>
+  (w.to === 'entries' || w.to === 'header' ? w.entries : w.entering) ?? [];
 
 /** What the view read, as the check compares it: the directory's version, who holds the company and the read grants'. */
 export class Baseline {
@@ -162,10 +175,9 @@ export class Baseline {
   acknowledged(w: RecordWrite, filer: string | null = null): void {
     if (w.to === 'directory' && this.directory !== null && w.filing.version === this.directory + 1)
       this.directory = w.filing.version;
-    if (w.to !== 'entries' && w.to !== 'header') return;
     const own = (e: ManifestEntry): boolean =>
-      w.to === 'entries' || (filer !== null && e.filedBy.publicKey.toLowerCase() === filer.toLowerCase());
-    for (const e of [...(w.entries ?? [])].filter(own).sort((a, b) => a.version - b.version)) {
+      w.to !== 'header' || (filer !== null && e.filedBy.publicKey.toLowerCase() === filer.toLowerCase());
+    for (const e of [...enteredBy(w)].filter(own).sort((a, b) => a.version - b.version)) {
       const there = this.records.get(recordKeyOf(e));
       if (there === undefined || e.version <= there.version) continue;
       const read = e.store === 'directory' && this.directory !== null && e.version <= this.directory;
@@ -282,7 +294,12 @@ export async function probe<H extends HoldersStanding>(reads: ProbeReads<H>, bas
   const [filings, newest, facts] = waited ? await readNow(reads, names, served) : first;
   const moved: string[] = [];
   if (base.directory !== directoryVersionOf(filings)) moved.push("the company's directory");
-  if (base.holders !== holdersStandingOf(holders)) moved.push('who holds the company on the chain');
+  if (base.holders !== holdersStandingOf(holders))
+    moved.push(
+      seatsIn(base.holders) === seatsIn(holdersStandingOf(holders))
+        ? 'who holds the company on the chain'
+        : SIGNERS_MOVED
+    );
   names.forEach((name, i) => {
     const was = base.versionOf(name);
     if (was !== undefined && was !== newest[i]) moved.push(`${name.kind} ${name.id}`);

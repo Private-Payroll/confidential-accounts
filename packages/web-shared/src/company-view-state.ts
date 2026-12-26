@@ -27,7 +27,7 @@ import {
 } from './records-source.js';
 
 /** Why a view ended: this side's own send, another signer's change found, a write refused or not known, or any other end. */
-export type ViewEndedAs = 'sent' | 'changed' | 'refused' | 'not-adopted' | 'ended';
+export type ViewEndedAs = 'sent' | 'changed' | 'refused' | 'ended';
 
 const kindKey = (k: KindAsked): string => `${k.store}:${k.kind}`;
 
@@ -54,12 +54,9 @@ export const countedSource = (source: RecordSource, tally: Tally): RecordSource 
     list: counted('list', source.list),
     standing: counted('standing', source.standing),
     callState: counted('callState', source.callState),
-    vaultChain: counted('vaultChain', source.vaultChain),
-    payoutState: counted('payoutState', source.payoutState),
     write: counted('write', source.write),
     authority: counted('authority', source.authority),
-    committeeChange: counted('committeeChange', source.committeeChange),
-    ...(source.movesOf === undefined ? {} : { movesOf: source.movesOf })
+    committeeChange: counted('committeeChange', source.committeeChange)
   });
 };
 

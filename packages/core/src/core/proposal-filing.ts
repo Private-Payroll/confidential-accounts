@@ -70,6 +70,9 @@ export const GOVERNANCE_LIFE_SECONDS = 604_800;
 /** How far past its raise, in seconds, the account lets a run's payment window close; the contract's `runWindowCap()`. */
 export const RUN_WINDOW_CAP_SECONDS = 2_419_200;
 
+/** The longest window a one-off payment is raised with, from when it is written down: a week. */
+export const ONE_OFF_WINDOW_CAP_SECONDS = 604_800;
+
 /**
  * How far, in seconds, a filer's clock may run ahead of the newest block an indexer shows and its record still hold what
  * it names: the chain's time trails the filer's clock by a block and the indexer's lag.

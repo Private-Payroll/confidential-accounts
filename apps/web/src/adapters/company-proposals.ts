@@ -1,37 +1,34 @@
-import type { Account, Proposal, ProposalStatus, SealedAccount, SealedProposal } from 'vaults-core/core/types.js';
-import { filingJudgeFor, rosterReadsIn, storeReachIn, walletIndexerIn, type PageView } from './filing-judge.js';
-import type { RoundOnChain } from 'vaults-web-shared/governed-call-builder.js';
-import { shownStatus, statusOnChain, type ClosingRead, type ProposalStanding } from './proposal-standing-on-chain.js';
-import type { DirectoryRead } from 'vaults-web-shared/vault-page-doors.js';
-import type { CompanyKeys } from 'vaults-core/core/company-key.js';
-import { theVaultBuilder } from './vault-builder.js';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
+import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
-import { alone, READ, type Read } from './reads.js';
-import { seatsTakenAsked } from 'vaults-web-shared/seat-not-read-on-the-chain.js';
-import { Fault, FAULT } from '../faults.js';
-import { openProposal } from './runs-and-proposals-opened.js';
-import { HttpCompanyRecordStore } from 'vaults-web-shared/http-sealed-pool-store.js';
+import type { CompanyKeys } from 'vaults-core/core/company-key.js';
+import type { Account, Proposal, ProposalStatus, SealedAccount, SealedProposal } from 'vaults-core/core/types.js';
+import { CompanyRecordRead } from 'vaults-web-shared/company-record-read.js';
+import type { RoundOnChain } from 'vaults-web-shared/governed-call-builder.js';
 import { oneOffHere } from 'vaults-web-shared/one-off-here.js';
 import type { OneOffHere } from 'vaults-web-shared/proposal-asks-here.js';
+import { seatsTakenAsked } from 'vaults-web-shared/seat-not-read-on-the-chain.js';
+import type { DirectoryRead } from 'vaults-web-shared/vault-page-doors.js';
+
+import { FAULT, Fault } from '../faults.js';
 import {
-  SERVICE,
   PAID_STATE,
-  UNREADABLE,
   type PaidState,
-  type RunLegRetry,
   type ProposalRow,
+  type RunLeg,
+  type RunLegRetry,
   type RunRow,
-  type RunLeg
+  SERVICE,
+  UNREADABLE
 } from './company-rows.js';
+import { filingJudgeFor, type PageView, rosterReadsIn, storeReachIn, walletIndexerIn } from './filing-judge.js';
+import { type ClosingRead, type ProposalStanding, shownStatus, statusOnChain } from './proposal-standing-on-chain.js';
+import { alone, READ, type Read } from './reads.js';
+import { openProposal } from './runs-and-proposals-opened.js';
+import { theVaultBuilder } from './vault-builder.js';
 
 /*
- * THE PROPOSALS AND THE RUNS OF A COMPANY, READ AS THE CHAIN HOLDS THEM.
- *
- * Where each proposal stands, how many have approved it and what a run's payments show as paid are asked of this
- * device's own vault worker, at the indexer the person's wallet names, and the company's records are opened and
- * believed here. A proposal this device does not believe or cannot open is listed by its id as unreadable, and a read
- * that fails leaves a run or a payment unread, never paid and never unpaid.
+ * A company's proposals and runs as the chain holds them: read by this device's own vault worker at the wallet's indexer,
+ * and believed here. What cannot be believed or read is listed as unread, never as paid or unpaid.
  */
 
 /** Whose proposals and payments are read on the chain, and the indexer they are read at: the one the person's own wallet named, or null when it named none. */
@@ -47,9 +44,8 @@ export const chainReadIn = (view: PageView): ChainReadAt => ({
 });
 
 /**
- * HOW MUCH OF SOME PAYMENTS THE CHAIN SHOWS PAID, from the answer to `paidLeaves`: all of them, none, or some. A leaf the
- * answer does not name, or no leaves at all, is not read, never "none". `none` is only "not seen in the newest state the
- * indexer holds".
+ * How much of some payments the chain shows paid, from the answer to `paidLeaves`; undefined when a leaf is not answered
+ * for. `none` is only "not seen in the newest state the indexer holds".
  */
 function paidStateOf(
   leaves: readonly string[] | undefined,
@@ -89,9 +85,8 @@ function runsPaidOnChain(runs: readonly RunRow[], paid: Readonly<Record<string, 
 }
 
 /**
- * **WHICH OF A COMPANY'S PAYMENTS THE CHAIN SHOWS PAID**, asked of this device's own worker, which reads the account's
- * newest state at the indexer the person's wallet names. When it cannot be read, the runs come back unread, never as
- * unpaid and never as paid.
+ * Which of a company's payments the chain shows paid, asked of this device's own worker. When it cannot be read, the runs
+ * come back unread, never as unpaid and never as paid.
  */
 export async function runsPaidFromTheChain(
   at: ChainReadAt,
@@ -118,9 +113,8 @@ export async function runsPaidFromTheChain(
 }
 
 /**
- * **WHETHER THE CHAIN SHOWS EACH APPROVED ONE-OFF PAYMENT PAID**, by the payment leaf the worker built from its record (`leaves`, by
- * proposal), through the same read as the runs'. A row whose leaf the answer does not name true or false, or a read that fails, is left
- * without `paidOnChain`: unread, never paid and never unpaid.
+ * Whether the chain shows each approved one-off paid, by the payment leaf the worker built from its record (`leaves`, by
+ * proposal). A leaf not answered for, or a read that fails, leaves the row without `paidOnChain`.
  */
 export async function oneOffsPaidFromTheChain(
   at: ChainReadAt,
@@ -169,14 +163,8 @@ interface ProposalHere {
 }
 
 /**
- * **THE COMPANY'S PROPOSALS AS THE CHAIN HOLDS THEM AND THIS DEVICE BELIEVES THEM**: the service's list, checked
- * against the company's records and read where each stands at the indexer the person's own wallet names
- * (`proposalsListedHere`, in the page's vault worker); then each one the company's records name, whose filing this
- * device believes (`believedFilerHere`) and whose record it opens, is a row, and every other one is listed as
- * unreadable by its id: one the records name that the service did not give (with no date, since nothing of it was
- * read; the rest are still checked and read without it), one the records name under an older key, one they do not
- * name, one whose filing does not check, one that does not open. Refused, so the proposals read as unreadable, when the company has no account on the
- * network, the wallet names no indexer, or the chain or the records cannot be read.
+ * The company's proposals as the chain holds them: each one the records name, believed and opened here, is a row, and every
+ * other is listed as unreadable by its id. Refused whole when the chain or the records cannot be read.
  */
 export async function proposalsHere(
   at: ChainReadAt,
@@ -188,8 +176,8 @@ export async function proposalsHere(
   readonly believed: readonly (ProposalHere & { readonly standing: ProposalStanding })[];
   readonly unreadable: readonly ProposalRow[];
 }> {
-  const label = sealed.companyLabel ?? null;
-  const address = sealed.contractAddress ?? null;
+  const label = readCompanyLabel(sealed.companyLabel);
+  const address = readAccountAddress(sealed.contractAddress);
   if (label === null || address === null || directory === null) throw new Fault(FAULT.noAccountToReadProposalsFrom);
   const indexer = await at.indexer();
   if (indexer === null) throw new Fault(FAULT.noIndexerToReadProposalsAt);
@@ -277,10 +265,8 @@ export async function proposalsHere(
 }
 
 /**
- * The seat each add-signer proposal took, as the chain says through the person's own indexer, by the proposal's identity on
- * the chain, read once for the page. Only an identity of thirty-two bytes is asked about: the read is one ask for every
- * proposal, and a record naming any other identity must not fail it for the rest. Unreadable when the company names no
- * account or the read is not made or refused (`seatsTakenAsked`): a seat not read is never shown as no seat taken.
+ * The seat each add-signer proposal took, as the chain says, read once for the page: only identities of thirty-two bytes
+ * are asked about, since any other would fail the one read for the rest. A seat not read is never shown as not taken.
  */
 export const seatsTakenOnChain = async (
   view: PageView,
@@ -296,11 +282,10 @@ export const seatsTakenOnChain = async (
     )
   ];
   if (ids.length === 0) return { of: READ.read, value: {} };
-  if (sealed.companyLabel == null || sealed.contractAddress == null) return { of: READ.unreadable };
-  const { invitedSeats } = rosterReadsIn(view, {
-    company: sealed.companyLabel as CompanyLabel,
-    account: sealed.contractAddress as AccountAddress
-  });
+  const company = readCompanyLabel(sealed.companyLabel);
+  const account = readAccountAddress(sealed.contractAddress);
+  if (company === null || account === null) return { of: READ.unreadable };
+  const { invitedSeats } = rosterReadsIn(view, { company, account });
   return alone(() => seatsTakenAsked(invitedSeats, ids));
 };
 
@@ -316,15 +301,14 @@ export async function oneOffHereFor(
   directory: DirectoryRead | null,
   id: string
 ): Promise<OneOffHere | null> {
-  const label = sealed.companyLabel ?? null;
-  const address = sealed.contractAddress ?? null;
+  const label = readCompanyLabel(sealed.companyLabel);
+  const address = readAccountAddress(sealed.contractAddress);
   if (label === null || address === null || directory === null) return null;
   try {
-    const store = new HttpCompanyRecordStore(
+    const store = new CompanyRecordRead(
       view.company,
       storeReachIn(view),
-      null,
-      filingJudgeFor(view, label as CompanyLabel, address as AccountAddress, viewingKey, async () => account)
+      filingJudgeFor(view, label, address, viewingKey, async () => account)
     );
     /* Opened in the page's vault worker, where the payee's address is decoded: the page itself loads no address decoder. */
     const { openOneOff } = await theVaultBuilder();

@@ -1,40 +1,35 @@
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { newInvitationToken } from 'vaults-core/core/invitation.js';
 import type { Hex } from 'vaults-core/core/crypto.js';
+import { newInvitationToken } from 'vaults-core/core/invitation.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+import { reissueInvitationHere } from 'vaults-web-shared/invitation-on-device.js';
 import {
   InvitationNotMade,
   InvitationRefused,
-  reissueInvitationHere,
-  SeatMayNotInvite,
-  type InvitingCompany
-} from 'vaults-web-shared/invitation-on-device.js';
-import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+  type InvitingCompany,
+  SeatMayNotInvite
+} from 'vaults-web-shared/invitation-refusals.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
-import { companyReachFor, keptReach, writesOfTheStep, type CompanyChain, type CompanyReach } from './company-reach.js';
-import { proposalsAndSeatsOf } from './proposals-and-seats-read.js';
+
+import { watchFor } from '../keyring/nothing-secret-crosses.js';
+import { type CompanyChain, type CompanyReach, companyReachFor, keptReach, writesOfTheStep } from './company-reach.js';
 import {
-  codeOfError,
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
+  codeOfError,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
 import { invitingSeatOf } from './invite.js';
+import { proposalsAndSeatsOf } from './proposals-and-seats-read.js';
 import { ActionStopped } from './run.js';
-import { watchFor } from '../keyring/nothing-secret-crosses.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 
-/*
- * SENDING A SIGNER'S INVITATION AGAIN, IN THE WALLET, FOR A PERSON WHOSE INVITER LEFT. The chain already seats them, but
- * the invitation their seat was proposed under names a seat the account no longer holds, so their own wallet keeps no
- * account on it and their entry is not believed. This wallet's seat signs that same invitation again - the same person,
- * name, role, vaults, seat and proposal, naming the one it replaces - under a new link, which only this window shows: the
- * page never sees it, beside the name that invitation carries rather than the one the page gave. It gives no new seat. Refused before anything is signed when this seat may not invite or the chain
- * does not hold it, when the invitation would offer vaults beyond this seat's own, when the company's proposals carry no
- * one invitation for that seat, or when the chain does not hold that seat now.
- */
+/** Sending a seated signer's invitation again when their inviter left: the same terms signed by this seat, under a
+ * link only this window shows. It gives no new seat; refused before signing when this seat may not invite. */
 
 /** What the re-issue reads the company with: the wallet's own chain and builder. */
 export interface ReissueInvitationReach {
@@ -52,7 +47,7 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   key: `act.reissue-invitation.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
-const said = (e: unknown): string => String((e as Error)?.message ?? e);
+const said = messageOf;
 
 /** The action that signs again, with this wallet's seat, the invitation a seated person was proposed under. */
 export function reissueInvitationAction(reach: ReissueInvitationReach): ActionDefinition {

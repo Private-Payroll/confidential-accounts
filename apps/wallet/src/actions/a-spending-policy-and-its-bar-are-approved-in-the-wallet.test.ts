@@ -1,29 +1,51 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { intentShapeOf, routeOf, type ActIntent } from 'midnight-identity/profile/request';
-import { StepRefused, type StepContext, type Words } from './definition.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
-import { NO_VIEW_OPENED, stepOverItsCall } from './step-views.test-support.js';
 
-/*
- * **A SPENDING POLICY, AND THE APPROVALS ANY POLICY CHANGE NEEDS, ARE APPROVED AND CARRIED OUT FROM THE WALLET.** One
- * signer raised the change; a second approves it through the one approval and carries it out once the chain counts its
- * bar. The shared code that reads the policy, counts its bands and proves each call is stood in for here (it is followed
- * in spending-policy-here.test.ts, spending-policies-survive-a-removal.test.ts and governed-call-on-device.test.ts). What
- * is pinned: the page names the vault alone; the wallet reads the policy's currency and terms itself with the seat's
- * keys, in the first step, and shows them in its window for the person to confirm before anything is sent; it hands the
- * shared code exactly those, with the company's policies and the signers on their way out to read; the carrying out is
- * its own step that reads the chain first; and the bar is the chain's. The window's Confirm is stood in for by `ctxOf`,
- * which writes down what it was shown and what had happened by then.
+import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import type * as RoundOpenedHereModule from 'vaults-web-shared/round-opened-here.js';
+import type * as SeatsLeavingHereModule from 'vaults-web-shared/seats-leaving-here.js';
+import type * as SpendingPolicyHereModule from 'vaults-web-shared/spending-policy-here.js';
+import type * as VaultInfoHereModule from 'vaults-web-shared/vault-info-here.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { aCompanyOfThreeSeats, THREE_SEATS as SEATS } from './a-company-of-three-seats.test-support.js';
+import {
+  ACCOUNT,
+  anApprovalReach,
+  aStepContext,
+  HELD,
+  intent as asked,
+  refusedAs,
+  SECRETS_KEPT_NOWHERE,
+  WORDS
+} from './a-company-reach.test-support.js';
+import type { StepContext, Words } from './definition.js';
+import type { MovingSend } from './step-views.js';
+import { throughTheGate } from './step-views.test-support.js';
+import type * as UpkeepModule from './upkeep.js';
+
+/**
+ * A policy another signer raised is approved and carried out from the wallet, on the terms the wallet read and the
+ * person confirmed; the shared code that reads and proves is stood in here, and what it is handed is pinned.
  */
 
+type PolicyAsked = Parameters<typeof SpendingPolicyHereModule.approveSpendingPolicyOnDevice>;
+type BarAsked = Parameters<typeof SpendingPolicyHereModule.setPolicyBarOnDevice>;
+type ReadAsked = Parameters<typeof SpendingPolicyHereModule.policyReadHere>;
+type PolicyRead = Awaited<ReturnType<typeof SpendingPolicyHereModule.policyReadHere>>;
+type Terms = PolicyAsked[1]['terms'];
+type Input = Partial<PolicyAsked[1] & BarAsked[1] & ReadAsked[1]>;
 const t = vi.hoisted(() => ({
-  onDevice: [] as Array<{ kind: string; doors: any; input: any }>,
-  chain: {} as Record<string, any>,
+  onDevice: [] as { kind: string; doors: PolicyAsked[0]; input: Input }[],
+  chain: {} as Record<string, RoundOnChain>,
   opened: null as unknown,
-  read: null as unknown,
+  read: null as null | Error | PolicyRead,
   called: [] as string[],
   /* What happened, in order: the policy read, the window's Confirm, the upkeep, each hand-over to the shared code. */
   events: [] as string[],
@@ -36,14 +58,14 @@ const t = vi.hoisted(() => ({
   namedFor: [] as string[]
 }));
 vi.mock('vaults-web-shared/vault-info-here.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/vault-info-here.js')>()),
+  ...(await real<typeof VaultInfoHereModule>()),
   vaultInfoHere: async (_doors: unknown, vault: string) => {
     t.namedFor.push(vault);
     return t.named;
   }
 }));
 vi.mock('vaults-web-shared/seats-leaving-here.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/seats-leaving-here.js')>()),
+  ...(await real<typeof SeatsLeavingHereModule>()),
   seatsUnderARaisedRemovalHere: async (_doors: unknown, _key: unknown, strict?: unknown) => {
     t.leavingAsked.push(strict);
     return new Set<string>();
@@ -51,37 +73,42 @@ vi.mock('vaults-web-shared/seats-leaving-here.js', async (real) => ({
 }));
 const CHAIN_ID = 'dd'.repeat(32);
 vi.mock('vaults-web-shared/spending-policy-here.js', async (real) => {
-  const actual = await real<typeof import('vaults-web-shared/spending-policy-here.js')>();
+  const actual = await real<typeof SpendingPolicyHereModule>();
   /* The shared code: an approval adds one on the chain; a carrying out closes the proposal. */
-  const governed = (kind: string, doors: unknown, input: any) => {
+  const governed = async (kind: string, doors: PolicyAsked[0], input: Input) => {
     t.onDevice.push({ kind, doors, input });
     t.events.push(kind);
     const round = { id: 'prp_1', chainId: CHAIN_ID, status: 'open' };
-    if (input.carryOnly) return { state: 'done', round };
-    t.chain[CHAIN_ID] = { ...t.chain[CHAIN_ID], approvals: t.chain[CHAIN_ID].approvals + 1 };
+    if (input.carryOnly) {
+      const circuit = kind === 'policy-bar' ? 'setPolicyBar' : 'setPolicy';
+      await doors.handOver.toChain?.('CARRY', { kind: 'account-call', contract: ACCOUNT, circuit });
+      return { state: 'done', round };
+    }
+    const standing = t.chain[CHAIN_ID]!;
+    t.chain[CHAIN_ID] = { ...standing, approvals: standing.approvals + 1 };
     return { state: 'ready-to-carry', round };
   };
   return {
     ...actual,
-    policyReadHere: async (_doors: unknown, input: any) => {
-      t.onDevice.push({ kind: 'read', doors: _doors, input });
+    policyReadHere: async (...[doors, input]: ReadAsked) => {
+      t.onDevice.push({ kind: 'read', doors, input });
       t.events.push('read');
       if (t.read instanceof Error) throw t.read;
       return t.read;
     },
-    approveSpendingPolicyOnDevice: async (doors: unknown, input: any) => governed('spending-policy', doors, input),
-    setPolicyBarOnDevice: async (doors: unknown, input: any) => governed('policy-bar', doors, input)
+    approveSpendingPolicyOnDevice: async (...[doors, input]: PolicyAsked) => governed('spending-policy', doors, input),
+    setPolicyBarOnDevice: async (...[doors, input]: BarAsked) => governed('policy-bar', doors, input)
   };
 });
 vi.mock('vaults-web-shared/round-opened-here.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/round-opened-here.js')>()),
+  ...(await real<typeof RoundOpenedHereModule>()),
   openTheRoundHere: async () => {
     if (t.opened instanceof Error) throw t.opened;
     return t.opened;
   }
 }));
 vi.mock('./upkeep.js', async (real) => {
-  const actual = await real<typeof import('./upkeep.js')>();
+  const actual = await real<typeof UpkeepModule>();
   return {
     ...actual,
     upkeepSteps: (company: { reach: (c: unknown) => Promise<unknown>; renew: () => void }) => ({
@@ -107,28 +134,13 @@ const { approveProposalAction } = await import('./approve-proposal.js');
 const { PolicyNotOpenedHere } = await import('vaults-web-shared/spending-policy-here.js');
 const { ActionStopped } = await import('./run.js');
 
-const identity = identityFromSecret(newSecret());
 const LABEL = drawCompanyLabel();
-const ACCOUNT = 'c0'.repeat(32);
-const WIDE = 'cc'.repeat(32);
 const PAYROLL = 'ab'.repeat(32);
 const TOKEN = TEST_TOKEN;
-const SEATS = ['a1', 'a2', 'a3'].map((x) => x.repeat(32));
-const WORDS = JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')) as Record<
-  string,
-  string
->;
-const KEYS = {
-  epoch: 0,
-  key: '11'.repeat(32),
-  newest: 0,
-  keyAt: () => '11'.repeat(32),
-  sealing: () => ({ key: '11'.repeat(32), epoch: 0 })
-};
 const BASE = { record: 'acc_1', company: LABEL, account: ACCOUNT, proposal: 'prp_1' };
 /* What the page names of a spending policy: the vault its sealed proposal names, and nothing it cannot read. */
 const POLICY = { kind: 'spending-policy', vault: PAYROLL };
-const TERMS = {
+const TERMS: Terms = {
   bands: [
     { ceiling: '100', approvals: '1' },
     { ceiling: '500', approvals: '2' },
@@ -139,124 +151,70 @@ const TERMS = {
   periodStart: '0',
   periodLength: '2592000'
 };
-const intent = (fields: Record<string, string>): ActIntent =>
-  ({ name: 'approve-proposal', fields: { ...BASE, ...fields } }) as ActIntent;
+const intent = (fields: Readonly<Record<string, string>>): ActIntent =>
+  asked('approve-proposal', { ...BASE, ...fields });
+/** The policy as the shared code reads it from the company's records. */
+const readAs = (terms: Terms, over: { commitment?: string; asset?: string } = {}): PolicyRead =>
+  standIn<PolicyRead>({
+    chainId: CHAIN_ID,
+    commitment: 'c5'.repeat(32),
+    opening: { terms, blinding: 'b5'.repeat(32) },
+    asset: TOKEN,
+    ...over
+  });
 
 /* The company as this wallet reads it: three seats on the chain and the bars the account stores. */
 let company: { approvals: number; policyBar: number | null; seatBar: number };
-const reachOf = () => ({
-  accountId: 'acc_1',
-  label: LABEL,
-  account: ACCOUNT,
-  seat: {
-    signerId: 's1',
-    signingSecret: '01'.repeat(32),
-    wrappingSecret: '02'.repeat(32),
-    blinding: '03'.repeat(32),
-    scope: WIDE
-  },
-  leaf: SEATS[0],
-  companyKey: '11'.repeat(32),
-  stepView: NO_VIEW_OPENED,
-  api: async (path: string, init?: RequestInit) => {
-    t.called.push(`${init?.method ?? 'GET'} ${path}`);
-    return [];
-  },
-  send: async () => ({ status: 404, body: {} }),
-  holders: async () => ({
-    seats: SEATS,
-    committee: [],
-    approvals: company.approvals,
-    seatBar: company.seatBar,
-    policyBar: company.policyBar,
-    vaultThresholds: [],
-    adoptedVaults: [PAYROLL],
-    account: ACCOUNT
-  }),
-  judges: {
-    directoryHereFor: () => async () => ({ dir: { seats: [] }, records: { history: new Map() } }),
-    leavesFor: () => async () => [],
-    rosterReadsFor: () => ({}),
-    filingJudgeFor: () => async () => ({})
-  },
-  sealed: {},
-  companyKeys: KEYS,
-  roster: async () => ({
-    id: 'acc_1',
-    name: 'Acme',
-    notBelieved: [],
-    signers: SEATS.map((leaf, i) => ({ id: `s${i + 1}`, status: 'active', leafCommitment: leaf }))
-  }),
-  builder: {
-    roundsOnChain: async ({ chainIds }: { chainIds: string[] }) =>
-      Object.fromEntries(chainIds.map((id) => [id, t.chain[id] ?? { held: 'never', approvals: 0 }])),
-    companyWide: async () => WIDE,
-    runsOutrun: async () => ({})
-  },
-  chain: { indexer: {}, callState: async () => null }
-});
+const reachOf = (ctx: StepContext) =>
+  aCompanyOfThreeSeats({
+    label: LABEL,
+    vault: PAYROLL,
+    called: t.called,
+    bars: () => company,
+    rounds: () => t.chain,
+    handOver: throughTheGate(ctx)
+  });
 const ctxOf = (i: ActIntent) => {
-  const told: Array<Record<string, unknown>> = [];
-  const confirmed: Array<readonly Words[]> = [];
-  /* What the step said its send moves: whether it names the carry of prp_1 and no other, and the bar it leaves from one of 1. */
-  const moves: Array<{ carry: boolean; chain: unknown[]; bar: number | null }> = [];
-  const ctx = stepOverItsCall({
-    movesWhoHolds: (
-      sends: readonly object[],
-      move: (h: { policyBar: number | null }) => { policyBar: number | null }
-    ) => {
-      moves.push({
-        carry: sends.some((s) => (s as { proposal?: string }).proposal === 'prp_1'),
-        chain: sends.map((s) => (s as { circuit?: string }).circuit).filter(Boolean),
-        bar: move({ policyBar: 1 }).policyBar
-      });
-    },
+  const told: Record<string, unknown>[] = [];
+  const confirmed: (readonly Words[])[] = [];
+  /* What the step said its send moves: the calls it names, and the bar it leaves from one of 1. */
+  const moves: { sends: readonly MovingSend[]; bar: number | null }[] = [];
+  const ctx = aStepContext({
     intent: i,
-    asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-    person: 'usr_a',
-    held: { identity, account: 0 },
-    at: { step: 3, steps: 5 },
-    signal: new AbortController().signal,
-    relay: async () => {
-      throw new Error('a policy change is sent through its calls, never a bare relay');
+    steps: 5,
+    keys: { accounts: {} },
+    movesWhoHolds: (sends, move) => {
+      moves.push({ sends, bar: move({ ...holdersAdopting([]), policyBar: 1 }).policyBar });
     },
-    call: async (method: string, path: string) => {
+    call: async (method, path) => {
       t.called.push(`${method} ${path}`);
       return { status: 404, body: {} };
     },
-    tell: (x: Record<string, unknown>) => {
+    tell: (x) => {
       told.push(x);
     },
-    show: () => {},
-    confirm: async (lines: readonly Words[]) => {
+    confirm: async (lines) => {
       confirmed.push(lines);
       t.events.push('confirm');
       if (t.stops) throw new ActionStopped('stopped');
-    },
-    keyring: { open: () => ({ read: () => ({ accounts: {} }) }), keep: async () => {} }
-  }) as unknown as StepContext;
+    }
+  });
   return { ctx, told, confirmed, moves };
 };
-const reach = () => ({
-  chain: () => ({}) as never,
-  builder: () => ({}) as never,
-  pause: async () => {},
-  now: () => 0,
-  secrets: () => ({}) as never,
-  commitments: async () => ({}) as never,
-  reachFor: async () => reachOf() as never,
-  assets: registryWithTestPrivateForms()
-});
+const reach = () =>
+  anApprovalReach({
+    pause: async () => undefined,
+    secrets: () => SECRETS_KEPT_NOWHERE,
+    commitments: async () => MidnightCommitments,
+    reachFor: async (ctx) => reachOf(ctx),
+    assets: registryWithTestPrivateForms()
+  });
 const run = async (i: ActIntent, ctx: StepContext): Promise<void> => {
-  for (const step of approveProposalAction(reach() as never).steps(i)) await step.run(ctx);
+  for (const step of approveProposalAction(reach()).steps(i)) await step.run(ctx);
 };
 const refusalOf = async (p: Promise<unknown>): Promise<{ key: string; says: string }> => {
-  const e = await p.then(
-    () => null,
-    (x: unknown) => x
-  );
-  expect(e).toBeInstanceOf(StepRefused);
-  return { key: (e as StepRefused).words.key, says: String((e as StepRefused).words.values?.['says'] ?? '') };
+  const { words } = await refusedAs(p);
+  return { key: words.key, says: String(words.values?.['says'] ?? '') };
 };
 const handed = (kind: string) => t.onDevice.filter((c) => c.kind === kind);
 
@@ -269,12 +227,7 @@ beforeEach(() => {
   t.namedFor.length = 0;
   t.chain = { [CHAIN_ID]: { held: 'open', approvals: 1, needed: 2, raisedAt: 1 } };
   t.opened = { chainId: CHAIN_ID, governance: { kind: 'policy-bar', bar: '2' } };
-  t.read = {
-    chainId: CHAIN_ID,
-    commitment: 'c5'.repeat(32),
-    opening: { terms: TERMS, blinding: 'b5'.repeat(32) },
-    asset: TOKEN
-  };
+  t.read = readAs(TERMS);
   company = { approvals: 2, policyBar: null, seatBar: 2 };
 });
 
@@ -284,7 +237,7 @@ describe('A SPENDING POLICY ANOTHER SIGNER RAISED IS APPROVED AND CARRIED OUT IN
     const { ctx, told, moves } = ctxOf(i);
     await run(i, ctx);
     /* RED WHEN: carrying the policy out does not say it raises the approvals a policy change needs to its highest band, or says it of another send. */
-    expect(moves).toEqual([{ carry: true, chain: [], bar: 3 }]);
+    expect(moves).toEqual([{ sends: [{ circuit: 'setPolicy', contract: ACCOUNT }], bar: 3 }]);
     /* RED WHEN: the approval carries the policy out in the same call, or no step carries it out once the chain counts its bar. */
     expect(
       handed('spending-policy').map((c) => [c.input.approveOnly, c.input.stopBeforeCarry, c.input.carryOnly])
@@ -306,22 +259,15 @@ describe('A SPENDING POLICY ANOTHER SIGNER RAISED IS APPROVED AND CARRIED OUT IN
     expect(told).toContainEqual({ state: 'carried-out', approvals: 2, needed: 2 });
   });
 
-  /*
-   * RED WHEN: the window shows the policy only after something is handed over, or after the upkeep; the terms signed are
-   * not the very terms shown, read once; or the policy is read again between the Confirm and the signing.
-   */
+  /* RED WHEN: the policy is shown only after something is handed over, or the terms signed are not the very terms shown,
+   * read once before the Confirm. */
   it("the terms read with the seat's keys are shown for the person to confirm before anything is sent, and exactly those are signed", async () => {
-    const READ = {
+    const READ: Terms = {
       ...TERMS,
       periodLimit: '700',
       bands: [...TERMS.bands.slice(0, 3), { ceiling: '700', approvals: '2' }]
     };
-    t.read = {
-      chainId: CHAIN_ID,
-      commitment: 'c6'.repeat(32),
-      opening: { terms: READ, blinding: 'b6'.repeat(32) },
-      asset: TOKEN
-    };
+    t.read = readAs(READ, { commitment: 'c6'.repeat(32) });
     const i = intent(POLICY);
     const { ctx, confirmed } = ctxOf(i);
     await run(i, ctx);
@@ -364,13 +310,13 @@ describe('A SPENDING POLICY ANOTHER SIGNER RAISED IS APPROVED AND CARRIED OUT IN
     await run(i, ctxOf(i).ctx);
     for (const c of [...handed('read'), ...handed('spending-policy')]) {
       /* RED WHEN: the policy is read or approved without the company's records of its policies, so the bands in force are never counted. */
-      expect(typeof c.doors.records.spendingPolicies.versions).toBe('function');
+      expect(typeof c.doors.records?.spendingPolicies?.versions).toBe('function');
       /* RED WHEN: reading or approving opens a door that files a version of a policy. */
-      await expect(c.doors.records.spendingPolicies.file({})).rejects.toThrow();
+      await expect(c.doors.records!.spendingPolicies!.file(standIn<SealedCompanyRecord>({}))).rejects.toThrow();
       /* RED WHEN: a policy filed by a signer whose removal is raised is approved, because the leaving seats are never read. */
       expect(typeof c.doors.leaving).toBe('function');
       t.leavingAsked.length = 0;
-      await c.doors.leaving();
+      await c.doors.leaving?.();
       /* RED WHEN: who is leaving is read loosely, so a removal this wallet cannot open is read as nobody leaving and a policy they filed is approved. */
       expect(t.leavingAsked).toEqual([true]);
     }
@@ -392,21 +338,9 @@ describe('A SPENDING POLICY ANOTHER SIGNER RAISED IS APPROVED AND CARRIED OUT IN
 
   it('terms that cannot be shown, or a currency this wallet does not know, are refused before the Confirm', async () => {
     for (const [read, key] of [
-      [
-        {
-          ...(t.read as object),
-          opening: { terms: { ...TERMS, bands: TERMS.bands.slice(0, 3) }, blinding: 'b5'.repeat(32) }
-        },
-        'act.approve-policy.why.cannot-show'
-      ],
-      [
-        {
-          ...(t.read as object),
-          opening: { terms: { ...TERMS, periodStart: '9'.repeat(30) }, blinding: 'b5'.repeat(32) }
-        },
-        'act.approve-policy.why.cannot-show'
-      ],
-      [{ ...(t.read as object), asset: '0f'.repeat(32) }, 'act.approve-policy.why.not-a-known-currency']
+      [readAs({ ...TERMS, bands: TERMS.bands.slice(0, 3) }), 'act.approve-policy.why.cannot-show'],
+      [readAs({ ...TERMS, periodStart: '9'.repeat(30) }), 'act.approve-policy.why.cannot-show'],
+      [readAs(TERMS, { asset: '0f'.repeat(32) }), 'act.approve-policy.why.not-a-known-currency']
     ] as const) {
       t.read = read;
       const i = intent(POLICY);
@@ -427,7 +361,7 @@ describe('A SPENDING POLICY ANOTHER SIGNER RAISED IS APPROVED AND CARRIED OUT IN
   /* RED WHEN: the first step of a policy's approval is titled as if it only read the company, though it reads the policy and waits for the Confirm. */
   it('the first step says it reads what you approve and shows it to confirm, only where it does', () => {
     const titleOf = (fields: Record<string, string>) =>
-      approveProposalAction(reach() as never).steps(intent(fields))[0]!.title.key;
+      approveProposalAction(reach()).steps(intent(fields))[0]!.title.key;
     expect(titleOf(POLICY)).toBe('act.approve-proposal.step.seat-and-confirm');
     expect(WORDS['act.approve-proposal.step.seat-and-confirm']).toMatch(
       /what you approve, and show it to you to confirm/u
@@ -436,8 +370,7 @@ describe('A SPENDING POLICY ANOTHER SIGNER RAISED IS APPROVED AND CARRIED OUT IN
   });
 
   it('the page names the vault, and a currency only to narrow where the wallet looks', async () => {
-    const check = (fields: Record<string, string>) =>
-      approveProposalAction(reach() as never).check(intent(fields), {} as never);
+    const check = (fields: Record<string, string>) => approveProposalAction(reach()).check(intent(fields), HELD);
     expect(await check(POLICY)).toBeNull();
     /* RED WHEN: a page naming no vault, or a currency this wallet does not know, is passed on to be approved. */
     expect(await check({ kind: 'spending-policy', vault: 'zz' })).toMatchObject({
@@ -459,7 +392,7 @@ describe("THE APPROVALS ANY POLICY CHANGE NEEDS ARE APPROVED AND CARRIED OUT IN 
     const { ctx, told, moves } = ctxOf(i);
     await run(i, ctx);
     /* RED WHEN: carrying the bar out does not say it sets the bar to the number shown, or says it of another send. */
-    expect(moves).toEqual([{ carry: true, chain: [], bar: 2 }]);
+    expect(moves).toEqual([{ sends: [{ circuit: 'setPolicyBar', contract: ACCOUNT }], bar: 2 }]);
     /* RED WHEN: the bar is approved or carried out other than as a step each, or for another number than the one shown. */
     expect(
       handed('policy-bar').map((c) => [
@@ -523,7 +456,7 @@ describe("THE APPROVALS ANY POLICY CHANGE NEEDS ARE APPROVED AND CARRIED OUT IN 
     t.opened = { chainId: CHAIN_ID, governance: { kind: 'policy-bar', bar: '3' } };
     t.chain[CHAIN_ID] = { held: 'open', approvals: 1, needed: 3, raisedAt: 1 };
     await run(i, ctxOf(i).ctx).catch(() => undefined);
-    const before = handed('policy-bar')[0]!.input.before as () => Promise<void>;
+    const before = handed('policy-bar')[0]!.input.before!;
     await expect(before()).resolves.toBeUndefined();
     /* A seat taken off the chain since: the chain now holds two. */
     const gone = SEATS.pop()!;
@@ -537,16 +470,10 @@ describe("THE APPROVALS ANY POLICY CHANGE NEEDS ARE APPROVED AND CARRIED OUT IN 
 });
 
 describe('THE WINDOW SAYS WHAT CARRYING A POLICY OR A BAR OUT DOES, IN MONEY THE PERSON CAN READ', () => {
-  const shownOf = async (fields: Record<string, string>) =>
-    approveProposalAction(reach() as never).shown(intent(fields));
+  const shownOf = async (fields: Record<string, string>) => approveProposalAction(reach()).shown(intent(fields));
   /* What the window asks the person to confirm once this wallet has read the policy. */
-  const confirmedOf = async (terms: object = TERMS): Promise<readonly Words[]> => {
-    t.read = {
-      chainId: CHAIN_ID,
-      commitment: 'c5'.repeat(32),
-      opening: { terms, blinding: 'b5'.repeat(32) },
-      asset: TOKEN
-    };
+  const confirmedOf = async (terms: Terms = TERMS): Promise<readonly Words[]> => {
+    t.read = readAs(terms);
     const i = intent(POLICY);
     const { ctx, confirmed } = ctxOf(i);
     await run(i, ctx);
@@ -603,7 +530,7 @@ describe('THE WINDOW SAYS WHAT CARRYING A POLICY OR A BAR OUT DOES, IN MONEY THE
     /* RED WHEN: the vault and currency are shown other than as this wallet read them. */
     expect(confirmed).toContainEqual({
       key: 'act.approve-policy.shown.policy',
-      values: { vault: PAYROLL, token: 'tPAY' }
+      values: { token: 'tPAY' }
     });
     /* RED WHEN: the window does not say the policy raises the approvals a change of who is seated needs to its highest band. */
     expect(confirmed).toContainEqual({
@@ -612,21 +539,19 @@ describe('THE WINDOW SAYS WHAT CARRYING A POLICY OR A BAR OUT DOES, IN MONEY THE
     });
   });
 
-  it("the Confirm names the vault by the name the company's records hold, beside its address, and says when it holds none", async () => {
+  it("the Confirm names the vault by the name the company's records hold, never by its address, and says when it holds none", async () => {
     t.named = { state: 'named', name: 'Payroll', description: '', version: 1 };
     const named = await confirmedOf();
-    /* RED WHEN: a policy is confirmed with the vault named only by its address while the company's records name it. */
-    expect(named).toContainEqual({
-      key: 'act.approve-policy.shown.policy-named',
-      values: { name: 'Payroll', vault: PAYROLL, token: 'tPAY' }
-    });
+    /* RED WHEN: a policy is confirmed without the name the company's records give its vault. */
+    expect(named).toContainEqual({ key: 'act.vault.confirm.named', values: { name: 'Payroll' } });
     expect(t.namedFor).toEqual([PAYROLL]);
-    expect(WORDS['act.approve-policy.shown.policy-named']).toMatch(/\{name\} \(\{vault\}\)/u);
+    /* RED WHEN: a window prints a vault's address, which money sent to by hand would be lost at. */
+    expect(JSON.stringify(named)).not.toContain(PAYROLL);
     t.named = { state: 'unread', why: 'withheld', version: null };
     /* RED WHEN: a name this wallet could not read is shown as if the vault had none, or the policy refused for it. */
-    expect(await confirmedOf()).toContainEqual({ key: 'act.approve-policy.shown.vault-name-unread' });
+    expect(await confirmedOf()).toContainEqual({ key: 'act.vault.confirm.name-unread' });
     t.named = { state: 'none' };
-    expect(await confirmedOf()).toContainEqual({ key: 'act.approve-policy.shown.vault-unnamed' });
+    expect(await confirmedOf()).toContainEqual({ key: 'act.vault.confirm.no-name' });
   });
 
   it("a bar's window says it also governs who is seated, and warns when it is every signer", async () => {
@@ -655,8 +580,8 @@ describe('THE WALLET ASKS THE PAGE ONLY FOR THE CALLS ITS ACT LISTS, IN WORDS IT
     for (const c of t.called)
       expect(routeOf(intentShapeOf('approve-proposal')!, c.split(' ')[0]!, c.split(' ')[1]!), c).not.toBeNull();
     const shown = [
-      ...(await approveProposalAction(reach() as never).shown(intent(POLICY))),
-      ...(await approveProposalAction(reach() as never).shown(intent({ kind: 'policy-bar', bar: '2' }))),
+      ...(await approveProposalAction(reach()).shown(intent(POLICY))),
+      ...(await approveProposalAction(reach()).shown(intent({ kind: 'policy-bar', bar: '2' }))),
       ...confirmed.flat()
     ];
     const source = readFileSync(new URL('./policy-kinds.ts', import.meta.url), 'utf8');

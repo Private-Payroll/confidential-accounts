@@ -1,21 +1,15 @@
-/**
- * **SET THE COMPANY'S RECOVERY WINDOW, OR ADD THIS SEAT'S SIGNATURE TO IT.** The page names a length (`seconds`). If a
- * change of the window to that length is gathering signatures, this seat signs it and files it again with its
- * signature added; any seat may. Otherwise this seat starts a change to that length, which only a seat whose role files
- * policy (an admin, or a seat with no role set) may. The change comes into force once signatures of seats the chain holds
- * reach the seat bar; each signer's device holds recoveries to it once its own upkeep has read it. It ends with the
- * upkeep, which keeps the window read beside the records it checked.
- */
+/** Sets the company's recovery window, or adds this seat's signature to a change of it already gathering them. It
+ * comes into force once signatures of seats the chain holds reach the seat bar. */
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { sign, signingPublicKeyOf, type Hex } from 'vaults-core/core/crypto.js';
+import { type Hex, sign, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import {
   durationSaid,
   RECOVERY_WINDOW_RANGE,
   RECOVERY_WINDOW_RECORD,
   sealRecoveryWindow,
+  type WindowChange,
   windowMessage,
-  windowSecondsRefusal,
-  type WindowChange
+  windowSecondsRefusal
 } from 'vaults-core/midnight/recovery-window-record.js';
 import { quorumOf } from 'vaults-core/midnight/seat-quorum.js';
 import { CompanyKeyBeingChanged } from 'vaults-web-shared/company-key-here.js';
@@ -23,19 +17,19 @@ import { mayFileHere } from 'vaults-web-shared/may-file-here.js';
 import { recoveryWindowHere, type WindowRead } from 'vaults-web-shared/recovery-window-here.js';
 import { readersIn } from 'vaults-web-shared/vault-page-doors.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
-import { companyReachFor, keptReach, type CompanyChain, type CompanyReach } from './company-reach.js';
+
+import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
+import { companyRecordFiledHere } from './company-record-filed.js';
 import {
-  codeOfError,
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
+  codeOfError,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
-import { companyRecordFiledHere } from './company-record-filed.js';
-import { said } from './proposal-kinds.js';
 
 export interface SetRecoveryWindowReach {
   readonly chain: () => CompanyChain;
@@ -108,10 +102,7 @@ async function filedHere(r: CompanyReach, read: WindowRead, change: WindowChange
     sealing = r.companyKeys.sealing();
   } catch (e) {
     if (e instanceof CompanyKeyBeingChanged)
-      throw new StepRefused(
-        why('key-being-changed', { says: said(e).replace(/\.\s*Nothing was sealed\..*$/su, '') }),
-        codeOfError(e)
-      );
+      throw new StepRefused(why('key-being-changed', { says: e.because.replace(/\.$/u, '') }), codeOfError(e));
     throw e;
   }
   const seats = await readersIn(async () => read.here).signers();

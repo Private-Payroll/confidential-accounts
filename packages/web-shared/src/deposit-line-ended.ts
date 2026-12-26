@@ -1,9 +1,6 @@
 /**
- * **A DEPOSIT THIS DEVICE NEVER HANDED OVER TO BE SENT IS ENDED ON ITS JOURNAL LINE.** A private deposit files its
- * coin in the vault's deposit journal before it is built; from then until the transaction is handed to something that
- * could send it, every failure lets go of this device's claim on it and marks its line ended, so no check of the vault
- * says a deposit that cannot land is on its way. A line that cannot be marked is said in the refusal itself, never
- * passed over. Facts come from this device's own records and the vault's journal.
+ * Ends the journal line of a private deposit this device never handed over, so no check of the vault says that a
+ * deposit which cannot land is on its way.
  */
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { endDepositNeverHandedOver } from 'vaults-core/midnight/vault-journal.js';
@@ -17,9 +14,8 @@ type DepositDoors = Pick<PoolDoors, 'records' | 'me' | 'signers'> & {
 };
 
 /**
- * **THE DEPOSIT WAS NOT SENT, AND ITS JOURNAL LINE COULD NOT BE MARKED AS NEVER SENT.** Says what stopped the deposit
- * (its `cause`, in its own words) and that, until the line's window passes, a check of the vault may still say the
- * deposit is on its way although it can never arrive.
+ * The deposit was not sent, and its journal line could not be marked so: says what stopped it (`cause`), and that until
+ * the line's window passes a check of the vault may still say it is on its way.
  */
 export class DepositLineNotEnded extends Error {
   constructor(
@@ -44,10 +40,8 @@ export const letGo = async (doors: DepositDoors, vault: Hex, claim: string): Pro
 };
 
 /**
- * **A DEPOSIT THIS DEVICE NEVER HANDED OVER TO BE SENT**: its claim here, if it took one, is let go, and its line in
- * the vault's deposit journal is marked ended, so no check says a deposit that cannot land is on its way. Called only
- * where this device never handed the transaction to anything that could send it. Returns the error to throw: `stopped`
- * itself, or, when the line could not be marked, `DepositLineNotEnded` saying so.
+ * A deposit this device never handed over to be sent: its claim here, if it took one, is let go, and its line in the
+ * vault's deposit journal is marked ended, so no check says a deposit that cannot land is on its way.
  */
 export const neverHandedOver = async (
   doors: DepositDoors,
@@ -72,9 +66,16 @@ export const neverHandedOver = async (
 };
 
 /**
- * **ONE STEP BETWEEN FILING A DEPOSIT'S LINE AND HANDING IT OVER**: its answer, or, when it throws, the line ended (and
- * the claim let go, when one was taken) before the failure is thrown on, so a build or a read that fails here never
- * leaves a deposit said to be on its way.
+ * Lets go of a deposit the chain showed never landed, and ends its line in the journal; a line that cannot be marked
+ * reads as may still arrive until its window passes.
+ */
+export const overOnItsLine = async (doors: DepositDoors, vault: Hex, nonce: string, claim: string): Promise<void> => {
+  await neverHandedOver(doors, vault, nonce, new Error('this deposit never landed.'), claim);
+};
+
+/**
+ * One step between filing a deposit's line and handing it over: its answer, or, when it throws, the line ended and any
+ * claim let go before the failure is thrown on.
  */
 export const endedIfItThrows = async <T>(
   doors: DepositDoors,

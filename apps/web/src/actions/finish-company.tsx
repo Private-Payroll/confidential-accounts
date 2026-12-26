@@ -1,24 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AlertDescription, Button, Progress, useText } from 'vaults-ui';
-import { ACT_REFUSAL, ACTED, type ActRefusal } from '../adapters/refusals.js';
+
+import { ActRefused } from '../act-refused.js';
 import { keptCreationLabel, SERVICE_READ_BOUND_SECONDS } from '../adapters/creation-standing.js';
 import {
+  type Carried,
   CARRY_ON_EVERY_MS,
   carryOn,
   FINISH,
   openYourWallet,
   STAGE,
-  type Carried,
   type Stage
 } from '../adapters/finish-company.js';
-import { ActRefused } from '../act-refused.js';
-import { proofsRunning } from '../adapters/proofs-running.js';
+import { ACT_REFUSAL, ACTED, type ActRefusal } from '../adapters/refusals.js';
 import { lane } from '../adapters/sends.js';
-import { COMPANY_PHASE, COMPANY_USUAL_SECONDS, stageTimeNoter, type CompanyPhase } from '../adapters/usual-times.js';
-import { secondsSince, StageProgress, useStageSince, useTicker } from '../stage-progress.js';
-import { StartAgain, StartAgainWords } from './start-again.js';
+import { COMPANY_PHASE, COMPANY_USUAL_SECONDS, type CompanyPhase, stageTimeNoter } from '../adapters/usual-times.js';
 import { useSession } from '../session.js';
 import { STEP, type StepProps } from '../setup/step-ids.js';
+import { secondsSince, StageProgress, useStageSince, useTicker } from '../stage-progress.js';
+import { StartAgain, StartAgainWords } from './start-again.js';
 
 /** How soon a company is looked at again when what came back was another company's. */
 const LOOK_AGAIN_MS = 1_000;
@@ -26,15 +26,8 @@ const LOOK_AGAIN_MS = 1_000;
 /** The stages a company passes, in order: its account on the network, the account finished, its pay-record key sealed. */
 const STAGES: readonly Stage[] = [STAGE.deploy, STAGE.finish, STAGE.key];
 
-/**
- * FINISH CREATING THE COMPANY: one press, and the person's wallet runs the
- * whole of it in one window, showing each step there; this step shows which
- * step the wallet is on. Nothing is sent without the press. An action that
- * stopped before its end, here or before a reload, shows as "interrupted at
- * step N of M" with a press that runs the same action again, in one window,
- * and the wallet carries on from what the chain shows. It is finished only
- * when the person's own wallet confirms it, and then the wizard moves on.
- */
+/** Finish creating the company: one press runs the whole of it in the person's wallet, and this shows the step it is on; one
+ * that stopped says where, with a press that runs it again. Finished only when the person's own wallet confirms it. */
 export function FinishCompany({ leadTo, onChanged, startNewCompany, creation }: StepProps) {
   const t = useText();
   const { person, company: openCompany, companiesChanged, signOut } = useSession();
@@ -42,9 +35,12 @@ export function FinishCompany({ leadTo, onChanged, startNewCompany, creation }: 
   /* What was read is kept with the company it was read for: another company's reading is never this one's. */
   const [got, setGot] = useState<{ for: string | null; carried: Carried } | null>(null);
   const carried: Carried | null = got !== null && got.for === company ? got.carried : null;
-  const setCarried = (next: Carried | null): void => {
-    setGot(next === null ? null : { for: company, carried: next });
-  };
+  const setCarried = useCallback(
+    (next: Carried | null): void => {
+      setGot(next === null ? null : { for: company, carried: next });
+    },
+    [company]
+  );
   const [run, setRun] = useState(0);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<{ for: string | null; why: ActRefusal } | null>(null);
@@ -52,7 +48,9 @@ export function FinishCompany({ leadTo, onChanged, startNewCompany, creation }: 
   /* The step the wallet says its action is on, while the press runs. */
   const [running, setRunning] = useState<{ step: number; steps: number } | null>(null);
   const latest = useRef({ companiesChanged, onChanged });
-  latest.current = { companiesChanged, onChanged };
+  useEffect(() => {
+    latest.current = { companiesChanged, onChanged };
+  });
   const finished = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
@@ -85,7 +83,7 @@ export function FinishCompany({ leadTo, onChanged, startNewCompany, creation }: 
       alive = false;
       clearTimeout(timer);
     };
-  }, [person.id, company, run]);
+  }, [person.id, company, run, setCarried]);
 
   const newCompany = (): void => {
     startNewCompany?.();
@@ -117,19 +115,13 @@ export function FinishCompany({ leadTo, onChanged, startNewCompany, creation }: 
     [STAGE.read]: t('setup.finishCompany.stage.read')
   };
   const stageWords = stageSays[stage];
-  const { now, proofStartedAt } = useTicker(proofsRunning);
-  const phase: CompanyPhase =
-    proofStartedAt !== null
-      ? COMPANY_PHASE.proving
-      : lane.sending === true
-        ? COMPANY_PHASE.sending
-        : COMPANY_PHASE.waiting;
-  const phaseSince = useStageSince(stage, phase);
+  const now = useTicker();
+  const phase: CompanyPhase = lane.sending === true ? COMPANY_PHASE.sending : COMPANY_PHASE.waiting;
+  const phaseSince = useStageSince(now, stage, phase);
   const noteStageTime = useRef(stageTimeNoter());
-  const timedStage = stage === STAGE.read ? null : [stage, phase];
   useEffect(() => {
-    noteStageTime.current(timedStage, proofStartedAt ?? phaseSince, COMPANY_USUAL_SECONDS[phase]);
-  }, [stage, phase]);
+    noteStageTime.current(stage === STAGE.read ? null : [stage, phase], phaseSince, COMPANY_USUAL_SECONDS[phase]);
+  }, [stage, phase, phaseSince]);
   useEffect(
     () => () => {
       noteStageTime.current(null, 0, null);
@@ -137,7 +129,6 @@ export function FinishCompany({ leadTo, onChanged, startNewCompany, creation }: 
     []
   );
   const phaseSays: Record<CompanyPhase, string> = {
-    [COMPANY_PHASE.proving]: t('setup.finishCompany.phase.proving'),
     [COMPANY_PHASE.sending]: t('setup.finishCompany.phase.sending'),
     [COMPANY_PHASE.waiting]: t('setup.finishCompany.phase.waiting')
   };
@@ -197,7 +188,7 @@ export function FinishCompany({ leadTo, onChanged, startNewCompany, creation }: 
             <StageProgress
               stage={phase}
               words={phaseSays[phase]}
-              elapsedSeconds={secondsSince(now, proofStartedAt ?? phaseSince)}
+              elapsedSeconds={secondsSince(now, phaseSince)}
               usualSeconds={COMPANY_USUAL_SECONDS[phase]}
             />
           )}

@@ -20,7 +20,7 @@ const leaf = (n: number): string => n.toString(16).padStart(64, '0');
 const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   seat: null as unknown,
   fail: null as Error | null
@@ -78,7 +78,6 @@ const stopped = (refused?: string, over: Record<string, unknown> = {}) => ({
   of: 'stopped',
   step: 2,
   steps: 4,
-  relayed: 0,
   unconfirmed: 0,
   why: 'check-failed',
   ...(refused === undefined ? {} : { refused }),
@@ -88,7 +87,7 @@ const ask = { leaf: leaf(3), current: 'initiator', role: 'approver', address: PR
 const reset = (): void => {
   kr.user = { id: 'u1' };
   kr.acts = [];
-  kr.ended = { of: 'done', steps: 1, relayed: 0 };
+  kr.ended = { of: 'done', steps: 1 };
   kr.seat = hereWith(SEATS);
   kr.fail = null;
   sessionStorage.clear();
@@ -266,7 +265,7 @@ describe('what the page asks of the wallet', () => {
   /* RED WHEN: a changed role or address replaces the change begun, so the first step can no longer be finished from the page. */
   it('keeps the first change begun when the second ask is not the one the first made', async () => {
     reset();
-    kr.ended = { of: 'done', steps: 2, relayed: 0, outcome: { stage: 'remove' } };
+    kr.ended = { of: 'done', steps: 2, outcome: { stage: 'remove' } };
     const { changeRole, startedRoleChanges } = await load();
     await changeRole('u1', aViewOf(COMPANY), ask);
     await changeRole('u1', aViewOf(COMPANY), { ...ask, role: 'admin' });
@@ -278,11 +277,11 @@ describe('what the page asks of the wallet', () => {
   /* RED WHEN: a change that has been finished is still offered to be continued. */
   it('forgets the change once the invitation is filed', async () => {
     reset();
-    kr.ended = { of: 'done', steps: 2, relayed: 0, outcome: { stage: 'remove' } };
+    kr.ended = { of: 'done', steps: 2, outcome: { stage: 'remove' } };
     const { changeRole, startedRoleChanges } = await load();
     await changeRole('u1', aViewOf(COMPANY), ask);
     expect(startedRoleChanges(COMPANY)).toHaveLength(1);
-    kr.ended = { of: 'done', steps: 2, relayed: 0, outcome: { stage: 'invite' } };
+    kr.ended = { of: 'done', steps: 2, outcome: { stage: 'invite' } };
     await changeRole('u1', aViewOf(COMPANY), ask);
     expect(startedRoleChanges(COMPANY)).toEqual([]);
   });
@@ -290,7 +289,7 @@ describe('what the page asks of the wallet', () => {
   /* RED WHEN: what the page keeps of a change begun is written where a reload, another tab or another script could read it. */
   it("keeps the change begun in memory for the visit only, never in the browser's storage", async () => {
     reset();
-    kr.ended = { of: 'done', steps: 2, relayed: 0, outcome: { stage: 'remove' } };
+    kr.ended = { of: 'done', steps: 2, outcome: { stage: 'remove' } };
     const { changeRole } = await load();
     await changeRole('u1', aViewOf(COMPANY), ask);
     expect(JSON.stringify({ ...sessionStorage })).not.toContain(leaf(3));
@@ -313,7 +312,7 @@ describe('what the page asks of the wallet', () => {
       await changeRole('u1', aViewOf(COMPANY), ask);
     }
     expect(startedRoleChanges(COMPANY)).toEqual([]);
-    kr.ended = stopped(undefined, { relayed: 1 });
+    kr.ended = stopped(undefined, { unconfirmed: 1 });
     await changeRole('u1', aViewOf(COMPANY), ask);
     expect(startedRoleChanges(COMPANY)).toHaveLength(1);
   });
@@ -321,13 +320,12 @@ describe('what the page asks of the wallet', () => {
   /* RED WHEN: a begun change cannot be continued from what the page remembers, or the continue asks for another seat, role or address. */
   it('continues a begun change with the seat, role, address and token it began with', async () => {
     reset();
-    kr.ended = { of: 'done', steps: 2, relayed: 0, outcome: { stage: 'remove' } };
+    kr.ended = { of: 'done', steps: 2, outcome: { stage: 'remove' } };
     const { changeRole, continueRoleChange } = await load();
     await changeRole('u1', aViewOf(COMPANY), ask);
     kr.ended = {
       of: 'done',
       steps: 2,
-      relayed: 0,
       outcome: { stage: 'invite', state: 'waiting-for-approvals', approvals: 0, needed: 2 }
     };
     const ended = await continueRoleChange('u1', aViewOf(COMPANY), leaf(3).toUpperCase());
@@ -342,7 +340,6 @@ describe('what the page asks of the wallet', () => {
     kr.ended = {
       of: 'done',
       steps: 3,
-      relayed: 0,
       outcome: { stage: 'remove', state: 'waiting-for-approvals', approvals: 1, needed: 2 }
     };
     const { changeRole } = await load();
@@ -353,7 +350,7 @@ describe('what the page asks of the wallet', () => {
       approvals: 1,
       needed: 2
     });
-    kr.ended = { of: 'done', steps: 1, relayed: 0 };
+    kr.ended = { of: 'done', steps: 1 };
     expect(await changeRole('u1', aViewOf(COMPANY), ask)).toEqual({
       of: 'done',
       stage: null,
@@ -384,7 +381,7 @@ describe('what the page asks of the wallet', () => {
     expect(await why('act.change-role.why.refused')).toMatchObject({ why: 'not-as-asked', partial: false });
     expect(await why('act.change-role.why.no-seat')).toMatchObject({ why: 'seat' });
     expect(await why('act.change-role.why.seat-not-held')).toMatchObject({ why: 'seat' });
-    expect(await why(undefined, { relayed: 1 })).toMatchObject({ why: 'stopped', partial: true, handedOver: true });
+    expect(await why(undefined, { unconfirmed: 1 })).toMatchObject({ why: 'stopped', partial: true, handedOver: true });
     expect(await why('act.remove-signer.why.something-new')).toMatchObject({ why: 'other', partial: true });
   });
 
@@ -406,7 +403,7 @@ describe('dropping a change begun', () => {
   /* RED WHEN: the wallet is asked to drop another seat's change than the one named, or the page goes on listing a change the wallet says it no longer keeps, or forgets one the wallet may still keep. */
   it('asks the wallet to drop the seat named, and forgets the change only once the wallet holds none', async () => {
     reset();
-    kr.ended = { of: 'done', steps: 2, relayed: 0, outcome: { stage: 'remove' } };
+    kr.ended = { of: 'done', steps: 2, outcome: { stage: 'remove' } };
     const { changeRole, dropRoleChange, startedRoleChanges } = await load();
     await changeRole('u1', aViewOf(COMPANY), ask);
     kr.acts = [];
@@ -425,7 +422,7 @@ describe('dropping a change begun', () => {
     });
     kr.user = { id: 'u1' };
     expect(startedRoleChanges(COMPANY)).toHaveLength(1);
-    kr.ended = { of: 'done', steps: 1, relayed: 0, outcome: { state: 'dropped' } };
+    kr.ended = { of: 'done', steps: 1, outcome: { state: 'dropped' } };
     expect(await dropRoleChange('u1', aViewOf(COMPANY), leaf(3).toUpperCase())).toEqual({
       of: 'dropped',
       state: 'dropped'
@@ -438,13 +435,13 @@ describe('dropping a change begun', () => {
   /* RED WHEN: a change the wallet kept none of stays listed, or a state the wallet did not tell is taken as a drop. */
   it('forgets a change the wallet kept none of, and keeps one when the wallet says nothing of it', async () => {
     reset();
-    kr.ended = { of: 'done', steps: 2, relayed: 0, outcome: { stage: 'remove' } };
+    kr.ended = { of: 'done', steps: 2, outcome: { stage: 'remove' } };
     const { changeRole, dropRoleChange, startedRoleChanges } = await load();
     await changeRole('u1', aViewOf(COMPANY), ask);
-    kr.ended = { of: 'done', steps: 1, relayed: 0, outcome: {} };
+    kr.ended = { of: 'done', steps: 1, outcome: {} };
     expect(await dropRoleChange('u1', aViewOf(COMPANY), leaf(3))).toEqual({ of: 'dropped', state: null });
     expect(startedRoleChanges(COMPANY)).toHaveLength(1);
-    kr.ended = { of: 'done', steps: 1, relayed: 0, outcome: { state: 'not-kept' } };
+    kr.ended = { of: 'done', steps: 1, outcome: { state: 'not-kept' } };
     expect(await dropRoleChange('u1', aViewOf(COMPANY), leaf(3))).toEqual({ of: 'dropped', state: 'not-kept' });
     expect(startedRoleChanges(COMPANY)).toEqual([]);
   });

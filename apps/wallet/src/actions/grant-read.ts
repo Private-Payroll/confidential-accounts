@@ -10,7 +10,6 @@ import { canonical, type Hex, HEX64 } from 'vaults-core/core/crypto.js';
 import { isReaderRole } from 'vaults-core/core/roles.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { type GrantEntry, grantEntryOf } from 'vaults-core/midnight/grants-record.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
 import { VaultPoolVersionAlreadyFiled } from 'vaults-core/midnight/vault-pool.js';
 import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
 import {
@@ -21,12 +20,13 @@ import {
   GrantsNotFiled,
   grantsWrappedAgainHere
 } from 'vaults-web-shared/grants-filed-here.js';
-import { HttpCompanyRecordStore, readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { HttpCompanyRecordStore } from 'vaults-web-shared/http-company-record-store.js';
 import { grantsHere, grantsReadWith } from 'vaults-web-shared/purpose-wraps.js';
+import { readsJoinedIn } from 'vaults-web-shared/sealed-store-reach.js';
 import { deviceSignerFrom, readersIn } from 'vaults-web-shared/vault-page-doors.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 
-import { type CompanyChain, type CompanyReach, companyReachFor, enteredFor, keptReach } from './company-reach.js';
+import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import {
   type ActionDefinition,
   type ActionStep,
@@ -36,6 +36,7 @@ import {
   StepRefused,
   type Words
 } from './definition.js';
+import { stopsFor } from './leaving-read-in-the-wallet.js';
 import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 import { rotationDoorsIn } from './upkeep-rotation-doors.js';
@@ -113,11 +114,10 @@ export const grantsFilingDoorsIn = (r: CompanyReach): GrantsFilingDoors => {
     file: async (rec) => {
       await new HttpCompanyRecordStore(
         r.accountId,
-        readsJoinedIn(r.stepView),
+        readsJoinedIn(r.stepView, stopsFor(r)),
         secret,
         r.judges.filingJudgeFor(r.accountId, r.label, r.account, r.companyKeys, r.roster)
       ).put(rec);
-      await enteredFor(r).enter([companyRecordEntry(rec)]);
     }
   };
 };

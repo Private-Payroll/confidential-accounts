@@ -427,6 +427,8 @@ export interface KeysRead {
   readonly copies?: Readonly<Record<string, string>>;
   /** Each pay key, by the sealed copy of it the ask handed in, opened by the seat; present only when such copies were asked. */
   readonly payKeys?: Readonly<Record<string, string>>;
+  /** Where the wallet reads the chain; absent when it did not say. */
+  readonly indexer?: WalletIndexer;
 }
 
 /** One part of the saved keys that did not read, by its part and, for an entry, its name. */
@@ -457,7 +459,8 @@ const KEYS_READ_FIELDS = [
   'unread',
   'readOnly',
   'copies',
-  'payKeys'
+  'payKeys',
+  'indexer'
 ];
 const SAVED_KEYS_PART = /^[A-Za-z]{1,64}$/u;
 const OTHER_PART = 'other';
@@ -497,7 +500,8 @@ export function readKeysRead(value: unknown): KeysRead | null {
   const unread = unreadNamesFrom(value.unread);
   const copies = copiesReadFrom(value.copies);
   const payKeys = payKeysReadFrom(value.payKeys);
-  if (unread === null || copies === null || payKeys === null) return null;
+  const indexer = value.indexer === undefined ? undefined : walletIndexerOf(value.indexer);
+  if (unread === null || copies === null || payKeys === null || indexer === null) return null;
   if (!isFields(metadata) || !isFields(seats) || !isFields(viewing)) return null;
   const seatsRead: Record<string, SeatShown> = {};
   const seatIds = Object.keys(seats);
@@ -534,7 +538,8 @@ export function readKeysRead(value: unknown): KeysRead | null {
     unread,
     readOnly,
     ...(copies === undefined ? {} : { copies }),
-    ...(payKeys === undefined ? {} : { payKeys })
+    ...(payKeys === undefined ? {} : { payKeys }),
+    ...(indexer === undefined ? {} : { indexer })
   });
 }
 

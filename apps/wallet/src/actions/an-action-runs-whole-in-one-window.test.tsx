@@ -39,7 +39,7 @@ vi.mock('midnight-identity/profile/act-intents', async (importOriginal) => ({
     /* The same action as one whose calls go through the page, so its act may name which way they go. */
     'three-transfers-sent': {
       fields: { vault: 'vault' },
-      calls: [{ method: 'POST', path: '/api/transfers', sends: true }]
+      calls: [{ method: 'POST', path: '/api/transfers' }]
     },
     'read-then-sign': { fields: { vault: 'vault' } },
     'read-fails': { fields: { vault: 'vault' } },
@@ -57,18 +57,30 @@ vi.mock('midnight-identity/profile/act-intents', async (importOriginal) => ({
 const gate = vi.hoisted(() => ({
   open: vi.fn(),
   wait: Promise.resolve() as Promise<void>,
-  built: [] as number[]
+  built: [] as number[],
+  /* What each step sent from this wallet, and what a send waits on or fails with. */
+  sent: [] as string[],
+  sending: async (_n: number): Promise<void> => undefined
 }));
 
 vi.mock('./registry.js', async () => {
   const { StepRefused } = await import('./definition.js');
+  interface Sends {
+    sendStraight(send: (door: { handedOver(): void }) => Promise<void>): Promise<void>;
+  }
+  const sends = (c: Sends, n: number) =>
+    c.sendStraight(async (door) => {
+      gate.sent.push(`dHg${n}`);
+      door.handedOver();
+      await gate.sending(n);
+    });
   const step = (n: number) => ({
-    title: { key: 'ask.balance.vault', values: { vault: `step ${n}` } },
-    run: async (c: { relay(tx: string): Promise<void>; signal: AbortSignal; show(w: unknown): void }) => {
+    title: { key: 'act.vault.shown.called', values: { name: `step ${n}` } },
+    run: async (c: Sends & { signal: AbortSignal; show(w: unknown): void }) => {
       if (n === 2) await gate.wait;
       if (c.signal.aborted) throw new Error('stopped before it was built');
       gate.built.push(n);
-      await c.relay(`dHg${n}`);
+      await sends(c, n);
       if (n === 3)
         c.show({
           key: 'act.join-by-code.over.fingerprint',
@@ -79,50 +91,49 @@ vi.mock('./registry.js', async () => {
   const action = {
     headline: 'ask.act.headline',
     shown: async (intent: { fields: Record<string, string> }) => [
-      { key: 'ask.balance.vault', values: { vault: intent.fields['vault'] ?? '' }, from: 'page' },
+      { key: 'act.vault.shown.called', values: { name: intent.fields['vault'] ?? '' }, from: 'page' },
       { key: 'ask.committee.check', from: 'action' }
     ],
     checks: [{ key: 'ask.committee.check' }],
     checksFor: (intent: { fields: Record<string, string> }) => [
-      { key: 'ask.balance.vault', values: { vault: `checked for ${intent.fields['vault'] ?? ''}` } }
+      { key: 'act.vault.shown.called', values: { name: `checked for ${intent.fields['vault'] ?? ''}` } }
     ],
     check: async () => null,
     steps: () => [step(1), step(2), step(3)]
   };
-  type Ctx = {
-    relay(tx: string): Promise<void>;
+  type Ctx = Sends & {
     confirm(lines: readonly unknown[]): Promise<void>;
     confirmFee(lines: readonly unknown[]): Promise<boolean>;
     invitations: { acceptSigner(invitation: string, body: unknown): Promise<unknown> };
   };
-  const READ = [{ key: 'ask.balance.vault', values: { vault: 'read with the seat keys' } }];
+  const READ = [{ key: 'act.vault.shown.called', values: { name: 'read with the seat keys' } }];
   /* Reads with the seat's keys, asks for the Confirm, and only then hands its transaction over. */
   const reads = {
-    title: { key: 'ask.balance.vault', values: { vault: 'read' } },
+    title: { key: 'act.vault.shown.called', values: { name: 'read' } },
     run: async (c: Ctx) => {
       gate.built.push(0);
       await c.confirm(READ);
       gate.built.push(1);
-      await c.relay('dHg1');
+      await sends(c, 1);
     }
   };
   const fails = {
-    title: { key: 'ask.balance.vault', values: { vault: 'read' } },
+    title: { key: 'act.vault.shown.called', values: { name: 'read' } },
     run: async () => {
       throw new StepRefused({ key: 'ask.act.unread' });
     }
   };
   const late = {
-    title: { key: 'ask.balance.vault', values: { vault: 'read' } },
+    title: { key: 'act.vault.shown.called', values: { name: 'read' } },
     run: async (c: Ctx) => {
-      await c.relay('dHg1');
+      await sends(c, 1);
       await c.confirm(READ);
       gate.built.push(1);
     }
   };
   /* Writes to the service, sending nothing to the chain, and only then asks for the Confirm. */
   const wrote = {
-    title: { key: 'ask.balance.vault', values: { vault: 'read' } },
+    title: { key: 'act.vault.shown.called', values: { name: 'read' } },
     run: async (c: Ctx) => {
       await c.invitations.acceptSigner('1', {});
       await c.confirm(READ);
@@ -130,7 +141,7 @@ vi.mock('./registry.js', async () => {
     }
   };
   const twice = {
-    title: { key: 'ask.balance.vault', values: { vault: 'read' } },
+    title: { key: 'act.vault.shown.called', values: { name: 'read' } },
     run: async (c: Ctx) => {
       await c.confirm(READ);
       gate.built.push(1);
@@ -140,9 +151,9 @@ vi.mock('./registry.js', async () => {
   };
   /* Hands its transaction over, then asks whether to pay a fee from the person's own DUST. */
   const fee = {
-    title: { key: 'ask.balance.vault', values: { vault: 'read' } },
+    title: { key: 'act.vault.shown.called', values: { name: 'read' } },
     run: async (c: Ctx) => {
-      await c.relay('dHg1');
+      await sends(c, 1);
       if (await c.confirmFee(READ)) gate.built.push(1);
     }
   };
@@ -174,8 +185,6 @@ import {
   ACT_CALL_SCHEMA,
   ACT_CALLED_SCHEMA,
   ACT_ENDED_SCHEMA,
-  ACT_RELAY_SCHEMA,
-  ACT_RELAYED_SCHEMA,
   ACT_STOPS,
   PROGRESS_SCHEMA,
   READY_PING
@@ -247,11 +256,9 @@ const actAsk = (): Record<string, unknown> => ({
   intent: { name: 'three-transfers', vault: VAULT }
 });
 
-/* The page that opened this window. `answer` says what it does with each transaction: send it, refuse it, or hold. */
+/* The page that opened this window. */
 let posted: Record<string, unknown>[] = [];
 let asking: Record<string, unknown> | null = null;
-let answer: (n: number) => 'relayed' | 'refused' | 'hold' = () => 'relayed';
-const held: (() => void)[] = [];
 const send = (data: unknown, source: unknown): void => {
   const event = new Event('message');
   Object.defineProperties(event, { data: { value: data }, origin: { value: ASKER }, source: { value: source } });
@@ -265,14 +272,6 @@ const aPageOpeningTheWindow = () => {
       if (m['schema'] === READY_PING && asking !== null) {
         const sending = asking;
         setTimeout(() => send(sending, page), 0);
-      }
-      if (m['schema'] === ACT_RELAY_SCHEMA) {
-        const n = Number(m['n']);
-        const reply = (outcome: 'relayed' | 'refused') =>
-          send({ schema: ACT_RELAYED_SCHEMA, nonce: m['nonce'], n, outcome }, page);
-        const doing = answer(n);
-        if (doing === 'hold') held.push(() => reply('relayed'));
-        else setTimeout(() => reply(doing), 0);
       }
       if (m['schema'] === ACT_CALL_SCHEMA) {
         const sending = {
@@ -337,8 +336,8 @@ beforeEach(async () => {
   posted = [];
   phases.length = 0;
   asking = null;
-  answer = () => 'relayed';
-  held.length = 0;
+  gate.sent = [];
+  gate.sending = async () => undefined;
   gate.built = [];
   gate.wait = Promise.resolve();
   window.location.hash = '#/approve';
@@ -371,24 +370,21 @@ describe('an action runs whole in one window, on one passkey', () => {
     expect(mockUsePasskey).not.toHaveBeenCalled();
   });
 
-  it('three steps hand the page three transactions, with each step said, through one window and one passkey', async () => {
+  it('three steps send three transactions from this wallet, with each step said, through one window and one passkey', async () => {
     await runFromTheWindow();
     await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
     /* RED WHEN: the action asks for a passkey per step, or a second press, rather than running on the one Approve. */
     expect(mockUsePasskey).toHaveBeenCalledTimes(1);
-    /* RED WHEN: the transactions are not handed over one each, in order, numbered for the page to answer. */
-    expect(of(ACT_RELAY_SCHEMA).map((m) => [m['n'], m['step'], m['steps'], m['transaction']])).toEqual([
-      [1, 1, 3, 'dHg1'],
-      [2, 2, 3, 'dHg2'],
-      [3, 3, 3, 'dHg3']
-    ]);
+    expect(gate.sent).toEqual(['dHg1', 'dHg2', 'dHg3']);
+    /* RED WHEN: a transaction, or any part of one, is handed to the page. */
+    expect(JSON.stringify(posted)).not.toContain('dHg');
     /* RED WHEN: the page is not told which step is running, so it cannot show progress or keep waiting. */
     expect(of(PROGRESS_SCHEMA).map((m) => m['step'])).toEqual([1, 2, 3]);
     expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({
       ended: 'done',
       step: 3,
       steps: 3,
-      relayed: 3,
+      unconfirmed: 0,
       intent: 'three-transfers'
     });
   });
@@ -407,53 +403,60 @@ describe('an action runs whole in one window, on one passkey', () => {
     expect(JSON.stringify(posted)).not.toContain('K7QM');
   });
 
-  it('Stop between two steps leaves "step 2 of 3", and nothing more is handed to the page', async () => {
-    answer = (n) => (n === 1 ? 'hold' : 'relayed');
+  it('Stop between two steps leaves "step 2 of 3", and nothing more is sent', async () => {
+    let landed = (): void => undefined;
+    gate.sending = (n) =>
+      n === 1
+        ? new Promise((resolve) => {
+            landed = resolve;
+          })
+        : Promise.resolve();
     await runFromTheWindow();
-    await until(() => expect(of(ACT_RELAY_SCHEMA)).toHaveLength(1));
+    await until(() => expect(gate.sent).toHaveLength(1));
     await until(() => expect(document.querySelector('[data-act-stop]')).not.toBeNull());
     fireEvent.click(document.querySelector<HTMLElement>('[data-act-stop]')!);
-    /* The page now says what it did with the first transaction: it was handed over before Stop. */
-    held.shift()!();
+    /* The first step settles now: its transaction was sent before Stop. */
+    landed();
     await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
-    /* RED WHEN: Stop does not stop, or the step after it starts and hands the page another transaction. */
-    expect(of(ACT_RELAY_SCHEMA)).toHaveLength(1);
+    /* RED WHEN: Stop does not stop, or the step after it starts and sends another transaction. */
+    expect(gate.sent).toEqual(['dHg1']);
     expect(gate.built).toEqual([1]);
-    /* RED WHEN: the page is not told where the action stopped, or the transaction already handed over is not counted. */
-    expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({ ended: 'stopped', why: 'stopped', step: 2, steps: 3, relayed: 1 });
-    await until(() => expect(phaseNow).toBe('locked'));
-    await until(() => expect(document.querySelector('[data-act-ended="stopped"]')).not.toBeNull());
-    /* RED WHEN: the stopped screen does not say how many transactions had already gone. */
-    expect(document.querySelector('[data-act-relayed]')?.textContent).toContain('1');
-    expect(document.querySelector('[data-ask-over]')?.textContent).toContain('Stopped at step 2 of 3');
-  });
-
-  it('a transaction the page refuses stops the action at that step, and nothing more is handed over', async () => {
-    answer = (n) => (n === 2 ? 'refused' : 'relayed');
-    await runFromTheWindow();
-    await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
-    /* RED WHEN: a refused relay is taken as sent, and the next step is built on it. */
-    expect(of(ACT_RELAY_SCHEMA).map((m) => m['n'])).toEqual([1, 2]);
-    expect(gate.built).toEqual([1, 2]);
+    /* RED WHEN: the page is not told where the action stopped, or the transaction already sent is not counted. */
     expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({
       ended: 'stopped',
-      why: 'relay-refused',
+      why: 'stopped',
       step: 2,
       steps: 3,
-      relayed: 1,
       unconfirmed: 1
     });
     await until(() => expect(phaseNow).toBe('locked'));
     await until(() => expect(document.querySelector('[data-act-ended="stopped"]')).not.toBeNull());
-    /* RED WHEN: the window says, as its own fact, that the page did not send what it refused. */
-    expect(document.body.textContent).toContain('The page says it did not send');
-    /* RED WHEN: the transaction the page was handed and did not confirm is not said, or not with what to do. */
-    expect(document.querySelector('[data-act-unconfirmed]')?.textContent).toBe(
-      (en as Record<string, string>)['act.over.unconfirmed_one']
-    );
-    expect(document.querySelector('[data-act-unconfirmed]')?.textContent).toContain(
-      'Wait a few minutes before you do anything more on the page'
-    );
+    /* RED WHEN: the stopped screen does not say how many transactions had already gone, or not what to do about them. */
+    const unconfirmed = document.querySelector('[data-act-unconfirmed]')?.textContent;
+    expect(unconfirmed).toBe((en as Record<string, string>)['act.over.unconfirmed_one']);
+    expect(unconfirmed).toContain('Wait a few minutes before you do anything more on the page');
+    expect(document.querySelector('[data-ask-over]')?.textContent).toContain('Stopped at step 2 of 3');
+  });
+
+  it('a send that fails stops the action at that step, and nothing more is sent', async () => {
+    gate.sending = async (n) => {
+      if (n === 2) throw new Error('the network refused it');
+    };
+    await runFromTheWindow();
+    await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
+    /* RED WHEN: a failed send is taken as sent, and the next step is built on it. */
+    expect([gate.sent, gate.built]).toEqual([
+      ['dHg1', 'dHg2'],
+      [1, 2]
+    ]);
+    expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({
+      ended: 'stopped',
+      why: 'step-failed',
+      step: 2,
+      steps: 3,
+      unconfirmed: 2
+    });
+    await until(() => expect(phaseNow).toBe('locked'));
   });
 
   /*
@@ -464,7 +467,7 @@ describe('an action runs whole in one window, on one passkey', () => {
     await runFromTheWindow('read-then-sign');
     await until(() => expect(document.querySelector('[data-act-confirm]')).not.toBeNull());
     expect(document.querySelector('[data-act-read]')?.textContent).toContain('read with the seat keys');
-    expect(of(ACT_RELAY_SCHEMA)).toEqual([]);
+    expect(gate.sent).toEqual([]);
     expect(gate.built).toEqual([0]);
     expect(phaseNow).toBe('unlocked');
     fireEvent.click(document.querySelector<HTMLElement>('[data-act-confirm-button]')!);
@@ -473,10 +476,9 @@ describe('an action runs whole in one window, on one passkey', () => {
       ended: 'done',
       step: 2,
       steps: 2,
-      relayed: 2,
       intent: 'read-then-sign'
     });
-    expect(of(ACT_RELAY_SCHEMA).map((m) => m['transaction'])).toEqual(['dHg1', 'dHg2']);
+    expect(gate.sent).toEqual(['dHg1', 'dHg2']);
     /* RED WHEN: confirming asks for the passkey again. */
     expect(mockUsePasskey).toHaveBeenCalledTimes(1);
     await until(() => expect(phaseNow).toBe('locked'));
@@ -505,10 +507,9 @@ describe('an action runs whole in one window, on one passkey', () => {
       ended: 'stopped',
       why: 'stopped',
       step: 1,
-      relayed: 0,
       unconfirmed: 0
     });
-    expect(of(ACT_RELAY_SCHEMA)).toEqual([]);
+    expect(gate.sent).toEqual([]);
     expect(gate.built).toEqual([0]);
     expect(mockUsePasskey).toHaveBeenCalledTimes(1);
     await until(() => expect(phaseNow).toBe('locked'));
@@ -518,8 +519,8 @@ describe('an action runs whole in one window, on one passkey', () => {
   it('a read that fails signs nothing, asks no Confirm, and says why', async () => {
     await runFromTheWindow('read-fails');
     await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
-    expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({ ended: 'stopped', why: 'check-failed', step: 1, relayed: 0 });
-    expect(of(ACT_RELAY_SCHEMA)).toEqual([]);
+    expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({ ended: 'stopped', why: 'check-failed', step: 1, unconfirmed: 0 });
+    expect(gate.sent).toEqual([]);
     expect(document.querySelector('[data-act-confirm]')).toBeNull();
     await until(() => expect(document.querySelector('[data-act-ended="stopped"]')).not.toBeNull());
     await until(() => expect(phaseNow).toBe('locked'));
@@ -529,8 +530,8 @@ describe('an action runs whole in one window, on one passkey', () => {
   it('a Confirm asked after anything was handed over stops the action, and nothing more is handed over', async () => {
     await runFromTheWindow('confirm-after-a-send');
     await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
-    expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({ ended: 'stopped', why: 'step-failed', step: 1, relayed: 1 });
-    expect(of(ACT_RELAY_SCHEMA)).toHaveLength(1);
+    expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({ ended: 'stopped', why: 'step-failed', step: 1, unconfirmed: 1 });
+    expect(gate.sent).toHaveLength(1);
     expect(gate.built).toEqual([]);
     expect(document.querySelector('[data-act-confirm]')).toBeNull();
     await until(() => expect(phaseNow).toBe('locked'));
@@ -555,7 +556,7 @@ describe('an action runs whole in one window, on one passkey', () => {
     await until(() => expect(document.querySelector('[data-act-confirm-button]')).not.toBeNull());
     fireEvent.click(document.querySelector<HTMLElement>('[data-act-confirm-button]')!);
     await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
-    expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({ ended: 'stopped', why: 'step-failed', step: 1, relayed: 0 });
+    expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({ ended: 'stopped', why: 'step-failed', step: 1, unconfirmed: 0 });
     expect(gate.built).toEqual([1]);
     await until(() => expect(phaseNow).toBe('locked'));
   });
@@ -569,14 +570,14 @@ describe('an action runs whole in one window, on one passkey', () => {
     await until(() => expect(document.querySelector('[data-act-confirm]')).not.toBeNull());
     const bar = document.querySelector('[data-ask-actions]')!;
     expect(bar.querySelector('button')?.hasAttribute('data-act-stop')).toBe(true);
-    expect(document.activeElement).toBe(document.querySelector('[data-act-confirm]'));
+    await until(() => expect(document.activeElement).toBe(document.querySelector('[data-act-confirm]')));
     expect(document.querySelector('[data-act-confirm-lede]')?.textContent).toMatch(
       /^Step 1 of 2 of the same action\..*not another passkey/u
     );
     expect(document.querySelector('[data-act-confirm-lede]')?.textContent).toContain(
       'Nothing has been approved, signed or sent to the network yet'
     );
-    for (const li of document.querySelectorAll('[data-act-read] li')) expect(li.className).toContain('break-all');
+    for (const li of document.querySelectorAll('[data-act-read] li')) expect(li.className).toContain('break-words');
     fireEvent.click(document.querySelector<HTMLElement>('[data-act-stop]')!);
     await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
     await until(() => expect(phaseNow).toBe('locked'));
@@ -591,7 +592,6 @@ describe('an action runs whole in one window, on one passkey', () => {
         ended: 'stopped',
         step: 1,
         steps: 3,
-        relayed: 0,
         unconfirmed: 0,
         why: 'out-of-time'
       },
@@ -629,7 +629,7 @@ describe('the window before the passkey shows only what is being approved, never
       expect(await shownFor(path), path).toBe(plain);
     }
     /* RED WHEN: the window before the passkey speaks of a fallback no call has used yet. */
-    for (const key of ['act.fell-back.chain', 'act.fell-back.own-dust', 'act.fell-back.chain-own-dust'])
+    for (const key of Object.keys(words).filter((k) => k.startsWith('act.fell-back.')))
       expect(plain).not.toContain(words[key]);
     expect(mockUsePasskey).not.toHaveBeenCalled();
   });
@@ -637,7 +637,7 @@ describe('the window before the passkey shows only what is being approved, never
 
 describe('the stopped window says truly what had left the wallet, and what pressing again does', () => {
   const words = en as Record<string, string>;
-  const stopped = (intent: string, why: ActStop, relayed: number, unconfirmed: number): EndedHere => ({
+  const stopped = (intent: string, why: ActStop, unconfirmed: number): EndedHere => ({
     ended: {
       schema: ACT_ENDED_SCHEMA,
       nonce: 'n',
@@ -645,7 +645,6 @@ describe('the stopped window says truly what had left the wallet, and what press
       ended: 'stopped',
       step: 3,
       steps: 4,
-      relayed,
       unconfirmed,
       why
     },
@@ -662,42 +661,37 @@ describe('the stopped window says truly what had left the wallet, and what press
   });
 
   it('never titles a refusal after a send as if nothing was built', () => {
-    render(<ActOver end={stopped('private-deposit', 'check-failed', 1, 0)} framed={false} />);
-    /* RED WHEN: a step that refused after the page handed over its transaction is titled as having built nothing. */
-    expect(title()).not.toContain('built nothing');
-    expect(title()).toBe(words['act.over.refused-sent']);
-    cleanup();
-    render(<ActOver end={stopped('private-deposit', 'check-failed', 0, 1)} framed={false} />);
-    /* RED WHEN: a refusal after a transaction the page did not confirm is not titled as one that may still be sent. */
+    render(<ActOver end={stopped('private-deposit', 'check-failed', 1)} framed={false} />);
+    /* RED WHEN: a refusal after a send is titled as having sent nothing. */
     expect(title()).toBe(words['act.over.refused-maybe-sent']);
     cleanup();
-    render(<ActOver end={stopped('give-vault-keys', 'check-failed', 0, 0)} framed={false} />);
+    render(<ActOver end={stopped('give-vault-keys', 'check-failed', 0)} framed={false} />);
     /* RED WHEN: a refusal before anything was handed over is not titled as one. */
     expect(title()).toBe(words['act.why.check-failed']);
   });
 
   it('says per action what pressing again on the page does, and never that it carries on from the step it stopped at', () => {
-    render(<ActOver end={stopped('private-deposit', 'out-of-time', 1, 0)} framed={false} />);
+    render(<ActOver end={stopped('private-deposit', 'out-of-time', 1)} framed={false} />);
     /* RED WHEN: a stopped deposit invites pressing again as if that carried it on, when it makes a new deposit. */
     expect(document.querySelector('[data-act-continue]')?.textContent).toBe(words['act.private-deposit.over.continue']);
     cleanup();
-    render(<ActOver end={stopped('create-vault', 'out-of-time', 1, 0)} framed={false} />);
+    render(<ActOver end={stopped('create-vault', 'out-of-time', 1)} framed={false} />);
     /* RED WHEN: a stopped vault creation does not say that Create vault starts a new vault. */
     expect(document.querySelector('[data-act-continue]')?.textContent).toBe(words['act.create-vault.over.continue']);
     cleanup();
-    render(<ActOver end={stopped('finish-company', 'out-of-time', 1, 0)} framed={false} />);
+    render(<ActOver end={stopped('finish-company', 'out-of-time', 1)} framed={false} />);
     /* RED WHEN: the window says the action is taken up from the step it stopped at, when it always starts at the first. */
     expect(document.querySelector('[data-act-continue]')?.textContent).toBe(words['act.over.continue']);
     expect(document.querySelector('[data-act-continue]')?.textContent).not.toMatch(/from step/);
   });
   it('a stopped removal of a signer says pressing again finds the removal it raised, and raises nothing twice', () => {
-    render(<ActOver end={stopped('remove-signer', 'out-of-time', 1, 0)} framed={false} />);
+    render(<ActOver end={stopped('remove-signer', 'out-of-time', 1)} framed={false} />);
     /* RED WHEN: a stopped removal says pressing again starts from the first step, when it finds the removal already raised. */
     expect(document.querySelector('[data-act-continue]')?.textContent).toBe(words['act.remove-signer.over.continue']);
   });
 
   it('a stopped one-off payment says pressing again proposes a second payment', () => {
-    render(<ActOver end={stopped('one-off-payment', 'out-of-time', 1, 0)} framed={false} />);
+    render(<ActOver end={stopped('one-off-payment', 'out-of-time', 1)} framed={false} />);
     /* RED WHEN: a stopped one-off invites pressing Pay again as if that carried this payment on, when it proposes another. */
     expect(document.querySelector('[data-act-continue]')?.textContent).toBe(words['act.one-off-payment.over.continue']);
   });
@@ -711,7 +705,6 @@ describe('the stopped window says truly what had left the wallet, and what press
         ended: 'done',
         step: 6,
         steps: 6,
-        relayed: 2,
         unconfirmed: 0,
         outcome
       },
@@ -726,7 +719,7 @@ describe('the stopped window says truly what had left the wallet, and what press
     expect(document.querySelector('[data-act-awaiting]')?.textContent).toBe(
       'Proposed. Not paid yet: the payment needs 2 approvals and has 1. Once the others approve, a signer carries it out.'
     );
-    expect(document.querySelector('[data-act-relayed]')).toBeNull();
+    expect(document.querySelector('[data-act-done]')).toBeNull();
     cleanup();
     render(<ActOver end={ended({ state: 'paid', approvals: 2, needed: 2 })} framed={false} />);
     /* RED WHEN: a payment carried out is not told as done. */
@@ -742,7 +735,6 @@ describe('the stopped window says truly what had left the wallet, and what press
         ended: 'done',
         step: 4,
         steps: 4,
-        relayed: 1,
         unconfirmed: 0,
         outcome: { state: 'filed' }
       },
@@ -770,8 +762,6 @@ describe('the running window lists a passed step that had nothing to do as not n
     const at = (n: number, told?: Record<string, string | number>) => ({
       step: n,
       steps: 6,
-      relayed: 0,
-      unconfirmed: 0,
       ...(told ? { told } : {})
     });
     /* RED WHEN: a charge or payment the action never made, the payment awaiting approvals, is listed as done. */
@@ -794,16 +784,10 @@ describe("a framed wallet's Confirm is held like its Approve, from the moment it
   };
   const framedPage = () => {
     const handlers: ((e: MessageEvent) => void)[] = [];
-    /* The page around the frame: it hands each transaction on and says so. */
+    /* The page around the frame. */
     const parent = {
       postMessage: (m: Record<string, unknown>) => {
         posted.push(m);
-        if (m['schema'] === ACT_RELAY_SCHEMA) {
-          const data = { schema: ACT_RELAYED_SCHEMA, nonce: m['nonce'], n: m['n'], outcome: 'relayed' };
-          setTimeout(() => {
-            for (const h of handlers) h(messageFrom(parent, data));
-          }, 0);
-        }
       }
     };
     const view: ChannelWindow = {
@@ -879,6 +863,6 @@ describe("a framed wallet's Confirm is held like its Approve, from the moment it
     await pause(DWELL_MS + 100);
     expect(confirm.disabled).toBe(true);
     expect(document.querySelector('[data-consent-refused]')?.textContent).toContain('too small');
-    expect(of(ACT_RELAY_SCHEMA)).toEqual([]);
+    expect(gate.sent).toEqual([]);
   });
 });

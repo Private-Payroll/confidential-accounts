@@ -6,6 +6,7 @@ import type { Hex } from 'vaults-core/core/crypto.js';
 import type { Ledger } from 'vaults-core/core/ledger.js';
 import { networkRecord } from 'vaults-core/core/networks.js';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import { committeeSignaturesCounted } from 'vaults-core/midnight/company-authority.js';
 import { DEPLOYED_CIRCUITS } from 'vaults-core/midnight/deferral.js';
 import { publicDataProviderAt } from 'vaults-core/midnight/providers.js';
 import { adoptionRoundOf, firstSecretRunCarriedOf } from 'vaults-core/midnight/vault-start.js';
@@ -23,7 +24,6 @@ import type { ContractBook } from '../wiring/account-contract.js';
 import { storeDir } from '../wiring/deployment.js';
 import type { HandedInWiring } from '../wiring/handed-in.js';
 import type { Startup } from '../wiring/product.js';
-import type { WriteCapability } from '../wiring/write-capability.js';
 import { type AccountCreationDeps, accountCreationRoutes } from './account-creation.js';
 import { companyRecordsRoutes } from './company-records-route.js';
 import { type CompanyVaultDeps, companyVaultRoutes, type VaultChain } from './company-vaults.js';
@@ -47,12 +47,7 @@ import {
 } from './seat-directory-route.js';
 import { signerRoutes, type SignerRouteStore } from './signer-routes.js';
 import { type VaultArtefactPlaces, vaultArtefactRoutes } from './vault-artefacts.js';
-import {
-  accountCreationExpectationsIn,
-  accountTemporaryVerifyingKey,
-  committeeChangeWith,
-  vaultChainFromTheIndexer
-} from './vault-chain.js';
+import { accountCreationExpectationsIn, vaultChainFromTheIndexer } from './vault-chain.js';
 import {
   companyVaultAt,
   mayFileUnderTheirSeat,
@@ -88,12 +83,10 @@ export interface RecordsAndChainParts {
   readonly store: RecordsAndChainStore;
   readonly book: ContractBook;
   readonly companyRecords: Pick<PostgresCompanyRecords, 'under' | 'readsUnder'>;
-  readonly writeCapability: WriteCapability | undefined;
   readonly NETWORK: ReturnType<typeof theNetwork>;
   readonly artefactPlaces: VaultArtefactPlaces;
   readonly authed: express.RequestHandler;
   readonly member: express.RequestHandler;
-  readonly refuseSigningSecret: express.RequestHandler;
   readonly meteredOfferLookup: (req: express.Request, res: express.Response) => Promise<boolean>;
 }
 
@@ -129,17 +122,8 @@ async function chainReadsOf(parts: RecordsAndChainParts): Promise<ChainReads> {
     contractState: async () => {
       throw new Error(startup.started ? 'unreachable' : startup.refusal);
     },
-    serialize: () => {
-      throw new Error('no chain');
-    },
-    notesOf: () => {
-      throw new Error('no chain');
-    },
     startingLedgerOf: () => {
       throw new Error('no chain');
-    },
-    everCreated: async () => {
-      throw new Error(startup.started ? 'unreachable' : startup.refusal);
     }
   };
   const theChain = startup.started
@@ -232,13 +216,12 @@ function companyRecordRoutes(app: express.Express, parts: RecordsAndChainParts, 
 }
 
 function proposalRoutes(app: express.Express, parts: RecordsAndChainParts, reads: ChainReads): void {
-  const { authed, member, refuseSigningSecret, store, ledger, startup } = parts;
+  const { authed, member, store, ledger, startup } = parts;
   const { theChain, directoryNow } = reads;
   /* Nothing here holds a key: each step is proved on a signer's device and only relayed. */
   app.use(
     proposalRelayRoutes({
       signedIn: (req, res, next) => authed(req, res, next),
-      refuseSigningSecret: (req, res, next) => refuseSigningSecret(req, res, next),
       member: (req, res, next) => member(req, res, next),
       store,
       ledger,
@@ -311,7 +294,7 @@ function proposalRoutes(app: express.Express, parts: RecordsAndChainParts, reads
 }
 
 async function vaultRoutes(app: express.Express, parts: RecordsAndChainParts, reads: ChainReads): Promise<void> {
-  const { authed, member, store, ledger, startup, book, companyRecords, writeCapability, NETWORK } = parts;
+  const { authed, member, store, ledger, startup, book, companyRecords, NETWORK } = parts;
   const { records, theChain, directoryChain, directoryNow } = reads;
   /* Mounted before the general parser: a deploy is larger than most bodies. */
   app.use(vaultArtefactRoutes(parts.artefactPlaces));
@@ -343,7 +326,6 @@ async function vaultRoutes(app: express.Express, parts: RecordsAndChainParts, re
       signedIn: (req, res, next) => authed(req, res, next),
       member: (req, res, next) => member(req, res, next),
       store,
-      ledger,
       contractState: (address) => theChain.contractState(address),
       register: (accountId, address) => book.record(accountId, address),
       readers: { proven: readProvenTransaction },
@@ -362,23 +344,24 @@ async function vaultRoutes(app: express.Express, parts: RecordsAndChainParts, re
           address: address.value as Hex,
           threshold: status.threshold,
           seats: status.signerCount,
-          vaultThresholds: status.vaultThresholds.map((v) => ({ vault: v.vault as Hex, threshold: v.threshold }))
+          vaultThresholds: status.vaultThresholds.map((v) => ({ vault: v.vault as Hex, threshold: v.threshold })),
+          retiredVaults: status.retiredVaults,
+          openProposals: status.openProposals.map((p) => p.id)
         };
       },
       ledger,
       chain: theChain,
       verifierKeys: vaultVerifierKeysIn(process.cwd()),
-      /* The temporary key this deployment once created accounts under, so a seat it still holds is named as this service's. */
       account: {
         circuits: DEPLOYED_CIRCUITS,
-        verifierKeys: accountVerifierKeysIn(process.cwd()),
-        temporaryKey: startup.started
-          ? await accountTemporaryVerifyingKey(writeCapability?.maintenanceAuthority)
-          : undefined
+        verifierKeys: accountVerifierKeysIn(process.cwd())
       },
       readers: { proven: readProvenTransaction, finished: readFinishedTransaction },
+      creation: creationExpected,
       /* A change of the super admins is signed on their own devices; this deployment signs none of it. */
-      committeeChange: startup.started ? committeeChangeWith(NETWORK) : undefined,
+      committeeChange: startup.started
+        ? async (input) => committeeSignaturesCounted(await import('@midnightntwrk/ledger-v9'), input)
+        : undefined,
       /* The private registries this network lists, whose one write the fee route pays for. */
       registries: networkRecord(NETWORK).registries
     })

@@ -15,7 +15,7 @@ const LABEL = `co_${'c1'.repeat(32)}`;
  */
 const kr = vi.hoisted(() => ({
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   user: { id: 'u1' } as { id: string } | null
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
@@ -49,9 +49,8 @@ const stopped = (refused?: string, over: Record<string, unknown> = {}) => ({
   of: 'stopped',
   step: 3,
   steps: 5,
-  relayed: 0,
   unconfirmed: 0,
-  why: refused === undefined ? 'relay-refused' : 'check-failed',
+  why: refused === undefined ? 'call-refused' : 'check-failed',
   ...(refused === undefined ? {} : { refused }),
   ...over
 });
@@ -61,7 +60,7 @@ describe('removing a signer', () => {
   it('asks the wallet to remove exactly the seat pressed, with the number of approvals only when one was given', async () => {
     const m = await load();
     kr.acts.length = 0;
-    kr.ended = { of: 'done', steps: 5, relayed: 1, outcome: { state: 'waiting-for-approvals' } };
+    kr.ended = { of: 'done', steps: 5, outcome: { state: 'waiting-for-approvals' } };
     await m.removeSigner('u1', aViewOf('acc_Company00001'), { leaf: LEAF });
     await m.removeSigner('u1', aViewOf('acc_Company00001'), { leaf: LEAF, threshold: 2 });
     const base = {
@@ -81,7 +80,6 @@ describe('removing a signer', () => {
     kr.ended = {
       of: 'done',
       steps: 5,
-      relayed: 2,
       outcome: {
         state: 'carried-out',
         approvals: 2,
@@ -109,7 +107,6 @@ describe('removing a signer', () => {
     kr.ended = {
       of: 'done',
       steps: 5,
-      relayed: 1,
       outcome: {
         state: 'waiting-for-approvals',
         approvals: 1,
@@ -134,7 +131,6 @@ describe('removing a signer', () => {
     kr.ended = {
       of: 'done',
       steps: 5,
-      relayed: 1,
       outcome: {
         state: 'carried-out',
         rotation: 'rotated',
@@ -227,7 +223,6 @@ describe('changing the vault secrets after a signer left', () => {
     kr.ended = {
       of: 'done',
       steps: 3,
-      relayed: 1,
       outcome: {
         state: 'partial',
         vaultsRotated: 1,
@@ -266,7 +261,7 @@ describe('changing the vault secrets after a signer left', () => {
         handedOver: false
       } satisfies SignerActed);
     }
-    kr.ended = stopped(undefined, { relayed: 1 });
+    kr.ended = stopped(undefined, { unconfirmed: 1 });
     expect(await m.changeVaultSecrets('u1', aViewOf('acc_Company00001'))).toMatchObject({
       why: m.WHY.stopped,
       partial: true,
@@ -284,7 +279,6 @@ describe('repairing the company key', () => {
     kr.ended = {
       of: 'done',
       steps: 5,
-      relayed: 1,
       outcome: { state: 'rotated', epoch: 4, upkeep: 'partial', anchored: 2 }
     };
     expect(await m.repairCompanyKey('u1', aViewOf('acc_Company00001'))).toEqual({
@@ -296,7 +290,7 @@ describe('repairing the company key', () => {
       { name: m.SIGNER_ACT.repair, record: 'acc_Company00001', company: LABEL, account: 'c0'.repeat(32) }
     ]);
     expect(m.SIGNER_ACT.repair).toBe('repair-company-key');
-    kr.ended = { of: 'done', steps: 5, relayed: 1, outcome: { state: 'rotated-elsewhere' } };
+    kr.ended = { of: 'done', steps: 5, outcome: { state: 'rotated-elsewhere' } };
     expect(await m.repairCompanyKey('u1', aViewOf('acc_Company00001'))).toEqual({
       of: 'done',
       state: 'rotated-elsewhere',

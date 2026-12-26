@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { SquareLock02Icon } from '@hugeicons/core-free-icons';
+import { type ReactNode, useEffect, useState } from 'react';
 import {
   Alert,
   AlertDescription,
@@ -7,6 +7,7 @@ import {
   Amount,
   AMOUNT_KIND,
   AmountFigureOnly,
+  type AmountKind,
   AmountLoading,
   Badge,
   Button,
@@ -16,63 +17,57 @@ import {
   PrivatePill,
   StatTile,
   StatTiles,
+  type TokenAmount,
   useLanguage,
-  useText,
-  type AmountKind,
-  type TokenAmount
+  useText
 } from 'vaults-ui';
-import { proposalsNotRead } from './counts.js';
-import { isPending, PendingPill, useStandingSays, VaultName } from './vault-pending.js';
+
+import { ActRefused } from '../act-refused.js';
+import { AdmitPerson } from '../actions/admit.js';
 import {
   companyPagesOpen,
+  type CompanyRecords,
+  type InvitationRow,
   INVITED,
   OPENED,
   READ,
-  visibilityKnown,
-  type CompanyRecords,
-  type InvitationRow,
   type Read,
-  type VendorRow
+  type VendorRow,
+  visibilityKnown
 } from '../adapters/company-records.js';
 import {
   ADMIT_BY,
-  PAID,
-  PAID_STATE,
-  STANDING,
   type AdmitBy,
+  PAID,
   type Paid,
+  PAID_STATE,
   type PersonRow,
   type PersonStanding,
   type ProposalRow,
   type RunRow,
+  STANDING,
   type VaultRow
 } from '../adapters/company-rows.js';
-import { readVaultPublicMoney } from '../adapters/company-vaults-read.js';
-import { vaultReadAgainIn } from '../adapters/filing-judge.js';
+import { PERSON_KIND, type PersonKind } from '../adapters/person-acts.js';
+import { ACT_REFUSAL, type ActRefusal } from '../adapters/refusals.js';
 import {
   COULD_NOT_READ,
   PRIVATE_MONEY,
-  readVaultPrivateMoney,
   type VaultPrivateMoney as VaultPrivateMoneyHeld
 } from '../adapters/vault-private-money.js';
-import type { VaultPublicMoney as VaultPublicMoneyHeld } from '../adapters/vault-public-money.js';
-import { PERSON_KIND, type PersonKind } from '../adapters/person-acts.js';
-import { ACT_REFUSAL, type ActRefusal } from '../adapters/refusals.js';
-import { ActRefused } from '../act-refused.js';
-import { AdmitPerson } from '../actions/admit.js';
 import { PAGE } from '../pages.js';
 import { PageLink } from '../router.js';
 import { useSession } from '../session.js';
 import { usePanel } from '../shell/right-panel.js';
-import { useCompanyRecords, useCompanyView } from './company-records.js';
+import { useCompanyRecords } from './company-records.js';
+import { proposalsNotRead } from './counts.js';
 import { RetiredMayHold, retiredVaultShown, useRetiredVaultOnChain } from './retired-vault.js';
+import { holdsMoney, MONEY, useVaultMoney, type VaultMoney } from './vault-money.js';
+import { VaultName } from './vault-names.js';
+import { isPending, PendingPill, useStandingSays } from './vault-pending.js';
 
-/*
- * THE PIECES THE PAGES THAT READ ARE MADE OF: the company's records opened or
- * the reason they are not, one read's rows or the reason they could not be
- * read, and the ways the same thing is shown on more than one page (a month,
- * a day, what a proposal does, a vault's tile, an action not built yet).
- */
+/* The pieces the pages that read are made of: the records opened or why not, one read's rows or why not, and what is
+ * shown on more than one page. */
 
 /** How a day and a month are written: in the person's language. A run's month is read as written, in no time zone, so it is the same month everywhere. */
 const DAY = { dateStyle: 'medium' } as const;
@@ -93,10 +88,8 @@ export function Day({ at }: { at: string }) {
   return <time dateTime={at}>{day(at)}</time>;
 }
 
-/**
- * A calendar date (the start, end and leaving dates: `YYYY-MM-DD`) shown as written. It is built and shown in UTC, so it
- * never moves a day with the viewer's zone, which `useDay` does with a string it reads as UTC midnight. Anything else gives ''.
- */
+/** A calendar date (`YYYY-MM-DD`) shown as written, built and shown in UTC so it never moves a day with the viewer's
+ * zone. Anything else gives ''. */
 const CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const CALENDAR_DAY = { ...DAY, timeZone: MONTH.timeZone } as const;
 export function useCalendarDay(): (date: string) => string {
@@ -137,18 +130,14 @@ export function useMoment(): (at: string) => string {
 export function useMonth(): (period: string) => string {
   const language = useLanguage();
   return (period) => {
-    /* A month written as the service writes one (`2026-10`) is read as its first day, in no time zone. */
+    /* A month written as the service writes one (year and month) is read as its first day, in no time zone. */
     const d = new Date(period);
     return Number.isNaN(d.getTime()) ? period : formatDate(d, language, MONTH);
   };
 }
 
-/**
- * ONE READ: its rows when it was read, and a line saying so when it could not
- * be. Each read on a page is shown this way on its own, so one that could not
- * be read hides nothing another read. `unreadable`, when given, is the words
- * for the read that could not be read, in place of the general line.
- */
+/** One read: its rows, or a line saying it could not be read, so one that failed hides nothing another read. `unreadable`,
+ * when given, is the words for that in place of the general line. */
 export function ReadOf<T>({
   read,
   unreadable,
@@ -171,12 +160,8 @@ export function ReadOf<T>({
 /** Where the notice stands: in place of the records, or above those that did open. */
 const PART = { records: 'records', notice: 'notice' } as const;
 
-/**
- * A COMPANY THE PERSON'S WALLET HAS NOT OPENED ON THIS VISIT: a page load never asks the wallet, so what is sealed under a
- * key the wallet has not released is not opened yet. This says so, with the one press that asks the wallet (once), after
- * which the records are read again with the key released. `part` is where it stands: in place of the records, or above those
- * that did open.
- */
+/** A company the person's wallet has not opened on this visit: says so, with the one press that asks the wallet. `part` is
+ * where it stands: in place of the records, or above those that did open. */
 function OpenWithYourWallet({ part }: { part: (typeof PART)[keyof typeof PART] }) {
   const t = useText();
   const { openKeys } = useCompanyRecords();
@@ -215,10 +200,7 @@ function OpenWithYourWallet({ part }: { part: (typeof PART)[keyof typeof PART] }
   );
 }
 
-/**
- * THE SHOWN COMPANY'S RECORDS, OPENED, handed to `children`; or why they are
- * not, and what opens them. The kit's page loading while they are read.
- */
+/** The shown company's records, opened, handed to `children`; or why they are not, and what opens them. */
 export function WithRecords({ children }: { children: (records: CompanyRecords) => ReactNode }) {
   const t = useText();
   const { company: shown } = useSession();
@@ -247,12 +229,21 @@ export function WithRecords({ children }: { children: (records: CompanyRecords) 
   if (company.of === OPENED.refused && company.why === ACT_REFUSAL.notOpenedYet)
     return <OpenWithYourWallet part={PART.records} />;
   if (company.of === OPENED.refused) {
+    /* A key given since the wallet was asked reaches this page only when it is asked again. */
+    const withTheWallet = company.why === ACT_REFUSAL.recordsNotReadYet;
     return (
       <div className="flex max-w-xl flex-col gap-3" data-records={company.of}>
         <ActRefused why={company.why} />
         <div>
-          <Button variant="outline" onClick={reload} data-action="read-again">
-            {t('records.readAgain')}
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (withTheWallet) void openKeys();
+              else reload();
+            }}
+            data-action={withTheWallet ? 'open-with-your-wallet' : 'read-again'}
+          >
+            {withTheWallet ? t('records.notOpened.open') : t('records.readAgain')}
           </Button>
         </div>
       </div>
@@ -304,10 +295,8 @@ interface WaitingOne {
   readonly admitBy: AdmitBy;
 }
 
-/**
- * Everyone waiting for the check, employees first and then vendors, from the two whole-or-nothing reads: unreadable if either could not be
- * read or left someone out, so a list or a count is never taken for everyone when it is not.
- */
+/** Everyone waiting for the check, employees first and then vendors: unreadable if either read failed or left someone out,
+ * so a list or a count is never taken for everyone when it is not. */
 export function waitingRead(records: CompanyRecords): Read<readonly WaitingOne[]> {
   const { people, vendors } = records;
   if (people.of === READ.unreadable || vendors === undefined || vendors.of === READ.unreadable)
@@ -364,12 +353,8 @@ export function CheckFingerprint({ one, size = 'default' }: { one: WaitingOne; s
   );
 }
 
-/**
- * AN ACTION NOT BUILT YET: the kit's button, where the action will be and at
- * the size and weight it will have, disabled. Nothing is drawn beside it and
- * nothing appears on hover; the menu entries and page headings of what is not
- * built yet carry the Coming soon pill, never an action.
- */
+/** An action not built yet: the kit's button, where the action will be, disabled, with nothing beside it and nothing on
+ * hover. */
 export function UnbuiltAction({
   children,
   variant = 'default',
@@ -416,11 +401,8 @@ export function StandingBadge({ standing }: { standing: PersonStanding }) {
   );
 }
 
-/**
- * An amount somebody is paid: with the Public pill when their address says the payment is public, and with none when no address decides that
- * yet (`visibilityKnown`), so a person with no payment address is never told their amounts are public, nor private. The figure and its symbol
- * are shown either way; the words beside it (`PaidWords`) say no address is set.
- */
+/** An amount somebody is paid: with the Public pill when their address says the payment is public, and with none when no
+ * address decides that yet. */
 export function PayAmount({ amount, paid }: { amount: TokenAmount; paid: Paid }) {
   if (visibilityKnown(paid)) return <Amount value={amount} kind={AMOUNT_KIND.toBePaid} />;
   return (
@@ -460,11 +442,8 @@ export function TermsOf({ vendor }: { vendor: VendorRow }) {
 /** The marks the notice of what the belief check left out is found by on each page, which tests read and a person never sees. */
 export const BELIEF = { people: 'data-people-belief', vendors: 'data-vendors-belief' } as const;
 
-/**
- * What this device's belief check left out of a page's people or vendors, said once above the list: the records it does not believe, counted
- * because it can name none; the records that do not read as a person's (`refused`); and the active ones it believes and will not pay, each with
- * why, who are in the list too, marked. Nothing when nothing was left out. The page gives the words, one sentence for each.
- */
+/** What this device's belief check left out of a page's people or vendors, said once above the list, in the words the page
+ * gives. Nothing when nothing was left out. */
 export function BeliefLeftOut({
   mark,
   title,
@@ -662,71 +641,8 @@ export function RunMoney({ run }: { run: RunRow }) {
   );
 }
 
-/** Where one side of a vault's money is: being read, or (the public side only) not readable. The private side says what it found itself. */
-export const MONEY = { reading: 'reading', unreadable: 'unreadable' } as const;
-type Side<T> = T | (typeof MONEY)[keyof typeof MONEY];
-
-/** A vault's money, each side read on its own: what it holds privately, read on this device, and publicly, read from the company's service. */
-export interface VaultMoney {
-  private: typeof MONEY.reading | VaultPrivateMoneyHeld;
-  public: Side<VaultPublicMoneyHeld>;
-}
-
-/**
- * WHAT A VAULT HOLDS, READ THROUGH THE PAGE'S VIEW OF THE COMPANY WHEN IT IS
- * SHOWN, EACH TIME `asked` CHANGES, AND EACH TIME THE PAGE OPENS A NEW VIEW
- * (as it does when the person's wallet releases the company's key to this
- * tab, which the private side needs): privately on this device, with this
- * signer's own keys, and publicly from the chain. Each side is read on its own, and one that could not
- * be read is said as that, never as nothing held. The private side keeps
- * what it found: amounts, nothing held yet, a record not believed, or why it
- * could not be read.
- */
-/** Whether a vault is read holding any money, privately or publicly; a side still being read, or unread, holds none here. */
-export const holdsMoney = (m: VaultMoney): boolean =>
-  (m.private !== MONEY.reading && m.private.of === PRIVATE_MONEY.held && m.private.amounts.length > 0) ||
-  (typeof m.public !== 'string' && m.public.amounts.length > 0);
-
-export function useVaultMoney(company: string, vault: string, asked = 0): VaultMoney {
-  const { person } = useSession();
-  const view = useCompanyView();
-  const [money, setMoney] = useState<VaultMoney>({ private: MONEY.reading, public: MONEY.reading });
-  /* Each change of `asked` after this draw is a press to read again: the view hands out its round, so a screen drawn again never reuses one. */
-  const [again, setAgain] = useState<{ readonly view: typeof view; readonly round: number }>({ view: null, round: 0 });
-  const pressed = useRef(asked);
-  useEffect(() => {
-    if (asked === pressed.current) return;
-    pressed.current = asked;
-    if (view !== null) setAgain({ view, round: vaultReadAgainIn(view) });
-  }, [asked, view]);
-  const round = again.view === view ? again.round : 0;
-  useEffect(() => {
-    let alive = true;
-    setMoney({ private: MONEY.reading, public: MONEY.reading });
-    if (view === null || view.company !== company) return undefined;
-    void readVaultPrivateMoney(person.id, view, vault, { round }).then((h) => {
-      if (alive) setMoney((m) => ({ ...m, private: h }));
-    });
-    void readVaultPublicMoney(person.id, view, vault, round).then((h) => {
-      if (alive) setMoney((m) => ({ ...m, public: h ?? MONEY.unreadable }));
-    });
-    return () => {
-      alive = false;
-    };
-  }, [person.id, company, view, vault, round]);
-  return money;
-}
-
-/**
- * THE SENTENCE FOR A PRIVATE SIDE THAT HAS NO AMOUNT TO SHOW: nothing held
- * yet, a record that was not believed, or why it could not be read. Each
- * says only what is true of it: a pool never opened is not a failure, a
- * record no seat signed is not a read that failed, and a read that failed
- * names its reason and how to try again, which differs on a tile (open the
- * vault) and on the vault's page, where a read that a refresh cannot clear (no
- * keys open in this tab, no record on this device) names the step that clears
- * it, and the others its refresh button. `tile` says it is on a tile.
- */
+/** The sentence for a private side with no amount to show: nothing held yet, a record not believed, or why it could not be
+ * read and the step that clears it, which differs on a tile (`tile`) and on the vault's page. */
 export function PrivateMoneyUnshown({
   money,
   tile = false
@@ -765,13 +681,8 @@ export function PrivateMoneyUnshown({
   );
 }
 
-/**
- * A VAULT'S MONEY ON ITS TILE: each token it holds on a line of its own,
- * with its Private or Public pill, never added together. A side being read is
- * a bar; the private side says nothing is held yet, that its record was not
- * believed, or why it could not be read, and the public side that it could not
- * be read; a token the registry does not know is counted on either side.
- */
+/** A vault's money on its tile: each token on a line of its own with its pill, never added together, and what each side
+ * that has no amount says instead. */
 function VaultMoneyLines({ money }: { money: VaultMoney }) {
   const t = useText();
   const priv = money.private;
@@ -839,11 +750,8 @@ function VaultMoneyLines({ money }: { money: VaultMoney }) {
   );
 }
 
-/**
- * THE COMPANY'S VAULTS AS TILES: the record of every adopted vault's name is named to the page's view before the tiles
- * read them (a layout effect runs before any tile's own effect), so one held read proves every name drawn, however many
- * vaults there are.
- */
+/** The company's vaults as tiles: every adopted vault's name record is named to the view before the tiles read them, so
+ * one held read proves every name drawn. */
 export function VaultTiles({ company, rows }: { company: string; rows: readonly VaultRow[] }) {
   return (
     <StatTiles>
@@ -854,13 +762,8 @@ export function VaultTiles({ company, rows }: { company: string; rows: readonly 
   );
 }
 
-/**
- * A VAULT'S TILE, the kit's stat tile, linking to the vault's page: its name,
- * with the Pending pill when it waits on something, where it stands when it
- * does not, when it was created, and each token it holds on a line with
- * its Private or Public pill. No change badge is shown: nothing here has an
- * amount to compare with.
- */
+/** A vault's tile, linking to its page: its name, where it stands or what it waits on, when it was created, and each token
+ * it holds. */
 function VaultTile({ company, vault, index }: { company: string; vault: VaultRow; index: number }) {
   const t = useText();
   const day = useDay();
@@ -880,10 +783,8 @@ function VaultTile({ company, vault, index }: { company: string; vault: VaultRow
           <PendingPill vault={vault} />
         </span>
       }
-      tagline={
-        isPending(vault.standing) ? undefined : <span data-standing={vault.standing}>{says(vault.standing)}</span>
-      }
-      subtext={t('vaults.tile.created', { date: day(vault.createdAt) })}
+      tagline={isPending(vault) ? undefined : <span data-standing={vault.standing}>{says(vault)}</span>}
+      subtext={vault.recordedAt === null ? undefined : t('vaults.tile.recorded', { date: day(vault.recordedAt) })}
     >
       <span className="pt-2">
         <VaultMoneyLines money={money} />

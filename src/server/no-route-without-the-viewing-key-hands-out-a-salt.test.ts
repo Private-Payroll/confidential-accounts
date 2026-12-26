@@ -12,24 +12,19 @@ const FILES = [
   'sign-in-routes.ts',
   'account-routes.ts',
   'payslip-routes.ts',
-  'vault-creation-and-deposit-routes.ts',
-  'vault-start-routes.ts',
+  'vault-creation-routes.ts',
   'call-state-routes.ts',
   'fee-routes.ts',
-  'vault-payment-out-routes.ts',
   'contract-holders-routes.ts',
   'vault-records-route.ts',
   'vault-artefacts.ts',
-  'proposal-approval-routes.ts',
   'proposal-withdrawal-routes.ts',
   'proposal-raise-routes.ts',
-  'proposal-chain-call-routes.ts',
   'proposal-closed-routes.ts',
   'signer-routes.ts',
   'run-routes.ts',
   '../fee-payer/service.ts',
   'account-creation.ts',
-  'founding-seal-route.ts',
   'company-records-route.ts',
   'invitations-route.ts',
   'people-route.ts',
@@ -62,7 +57,7 @@ describe('no route that does not take the viewing key returns a salt or a path',
   it('EVERY ROUTE THAT REACHES A SALT OR A PATH IS ONE OF THESE, AND EACH TAKES THE VIEWING KEY', () => {
     const all = FILES.flatMap(routesIn);
     /* RED WHEN the walk stops finding routes: it would then pass by finding none. */
-    expect(all.length).toBeGreaterThan(60);
+    expect(all.length).toBeGreaterThan(45);
     const named = all.filter((r) => HANDS_OUT.some((f) => r.body.includes(f)));
     /* RED WHEN a route named as handing nothing out stops naming one, so its entry is stale. */
     expect(

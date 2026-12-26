@@ -19,7 +19,6 @@ import {
   startProduct,
   startupRefusal,
   unconfiguredLedger,
-  unconfiguredProofSystem,
   unconfiguredWiring
 } from './product.js';
 import { wiring } from './selection.js';
@@ -33,12 +32,7 @@ const FACTS: Deployment = {
   contractAddress: '0200aabb',
   indexerUrl: 'https://indexer.invalid/api/v1/graphql',
   indexerWsUrl: 'wss://indexer.invalid/api/v1/graphql/ws',
-  nodeUrl: 'https://node.invalid',
-  proverUrl: 'http://127.0.0.1:1', // not-a-secret: a port nothing listens on
-  sealedStateRoot: join(tmpdir(), 'mn-s97-sealed'),
-  privateStateId: 'confidential-accounts-test',
-  zkConfigPath: join(tmpdir(), 'mn-s97-zk'),
-  vaultZkConfigPath: join(tmpdir(), 'mn-s97-zk-vault')
+  sealedStateRoot: join(tmpdir(), 'mn-s97-sealed')
 };
 
 /** A book over a store with nothing in it: every account resolves to no contract, as an account nobody opened does. */
@@ -59,8 +53,8 @@ describe('what a person is told when there is no deployment', () => {
   /* RED WHEN: the cause is reworded or summarised; the sentences that arrive already name the missing fact. */
   it('quotes the cause whole rather than summarising it', () => {
     const long =
-      'no proof server is configured, and there is deliberately no default, because ' +
-      'a deployment that guesses wrong comes up looking healthy and fails at the first round.';
+      'the deployment record carries no contract address. A record without one is a deploy that did not finish; ' +
+      'there is deliberately no other place to put the address.';
     expect(startupRefusal(new Error(long))).toContain(long);
   });
 
@@ -80,51 +74,33 @@ describe('what a person is told when there is no deployment', () => {
 });
 
 describe('starting the product with nothing configured', () => {
-  /* A fresh network has no deployment record (every company is founded from its signer's browser): the refusal is the
-     proof server's, the next fact with no default, and asks for no deploy. */
-  it('with no record, refuses for the proof server and not for a deploy', () => {
-    const root = mkdtempSync(join(tmpdir(), 'mn-s97-empty-'));
-    const started = startProduct(noAddress, root, {});
-
-    expect(started.started).toBe(false);
-    if (started.started) return;
-
-    expect(started.refusal).toContain(CANNOT_START);
-    expect(started.refusal).toContain('proof server');
-    expect(started.refusal).not.toContain(deploymentRecordPath(root, NETWORK));
-  });
-
-  it('and with no record and a proof server, it starts with no address of its own', () => {
+  it('with no record it starts with no address of its own', () => {
     const root = mkdtempSync(join(tmpdir(), 'mn-s97-norecord-'));
-    const started = startProduct(noAddress, root, { MIDNIGHT_PROVER_URL: 'http://127.0.0.1:1' });
+    const started = startProduct(noAddress, root, {});
     expect(started.started, started.started ? '' : started.refusal).toBe(true);
     if (!started.started) return;
     expect(started.deployment.contractAddress).toBeNull();
     expect(started.wiring.name).toBe('chain');
   });
 
-  /* RED WHEN: the refusal is wired to the first check only, so with the record in place it repeats the fixed problem. */
-  it('moves on to the next missing fact rather than repeating the first', () => {
+  /* RED WHEN: a record written on another network is served from, so one chain's contract is read as this one's. */
+  it('with a record of another network, refuses and serves nothing', () => {
     const root = mkdtempSync(join(tmpdir(), 'mn-s97-record-'));
     mkdirSync(storeDir(root, NETWORK), { recursive: true });
     writeFileSync(
       deploymentRecordPath(root, NETWORK),
-      JSON.stringify({ network: NETWORK, contractAddress: '0200aabb' })
+      JSON.stringify({ network: 'another', contractAddress: '0200aabb' })
     );
-
     const started = startProduct(noAddress, root, {});
     expect(started.started).toBe(false);
     if (started.started) return;
-
-    expect(started.refusal).toContain('proof server');
-    expect(started.refusal, 'the refusal is still talking about the record, which is now present').not.toContain(
-      'there is nothing for the product to talk to'
-    );
+    expect(started.refusal).toContain(CANNOT_START);
+    expect(started.refusal).toContain('was written for "another"');
   });
 
   /* The positive control: without it every case above would pass against a startProduct that always refused. Nothing
      is dialled: the ledger's providers are a thunk. */
-  it('and it starts when the four facts are there', () => {
+  it('and it starts when the record is there', () => {
     const root = mkdtempSync(join(tmpdir(), 'mn-s97-full-'));
     mkdirSync(storeDir(root, NETWORK), { recursive: true });
     writeFileSync(
@@ -132,7 +108,7 @@ describe('starting the product with nothing configured', () => {
       JSON.stringify({ network: NETWORK, contractAddress: '0200aabb' })
     );
 
-    const started = startProduct(noAddress, root, { MIDNIGHT_PROVER_URL: 'http://127.0.0.1:1' });
+    const started = startProduct(noAddress, root, {});
     expect(started.started, started.started ? '' : started.refusal).toBe(true);
     if (!started.started) return;
 
@@ -199,7 +175,6 @@ describe('the set a process holds when it could not resolve one', () => {
 
   it('describes itself as having no ledger rather than naming one', () => {
     expect(unconfiguredLedger(REFUSAL, 'chain').describe()).toContain('no ledger');
-    expect(unconfiguredProofSystem(REFUSAL).describe()).toContain('no proof system');
   });
 
   /* The commitment scheme is still the real one: two schemes in one product typecheck and boot until a proof is tried. */

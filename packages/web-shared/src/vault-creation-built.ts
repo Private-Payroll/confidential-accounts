@@ -6,7 +6,7 @@ import { buildCreationInsert } from 'midnight-identity/profile/contract-keys';
 import { accountConstructorArgs, type AccountStart } from 'vaults-core/midnight/account-start.js';
 import { CREATION_STEPS, FIRST_STEP_CIRCUITS, overTheCeiling } from 'vaults-core/midnight/deferral.js';
 import { heldStateFromTheStart } from 'vaults-core/midnight/held-from-the-start.js';
-import { INTENT_LIFETIME_MS } from 'vaults-core/midnight/intent-lifetime.js';
+import { deadlineOf, INTENT_LIFETIME_MS } from 'vaults-core/midnight/intent-lifetime.js';
 import type { Committee } from 'vaults-core/midnight/vault-committee.js';
 import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
 
@@ -19,6 +19,8 @@ interface HeldDeploy {
   readonly proven: Uint8Array;
   /** What the ledger's own cost function says it writes, at the ledger's starting parameters. */
   readonly bytesWritten: number;
+  /** Until when it can land, epoch ms, read off the transaction. */
+  readonly landsBy: number;
 }
 
 /** A contract deployed already held by the keys given, from the state `heldStateFromTheStart` assembles (the one the
@@ -33,7 +35,8 @@ async function deployHeldFromTheStart(
   const tx = L.Transaction.fromParts(deps.network, undefined, undefined, L.Intent.new(ttl).addDeploy(deploy));
   const bytesWritten = Number(tx.cost(L.LedgerParameters.initialParameters()).bytesWritten);
   const proven = await deps.prove(tx);
-  return { address: String(deploy.address).toLowerCase(), proven: proven.serialize(), bytesWritten };
+  const landsBy = deadlineOf(tx) ?? ttl.getTime();
+  return { address: String(deploy.address).toLowerCase(), proven: proven.serialize(), bytesWritten, landsBy };
 }
 
 /** A company's vault, pinned to its account and held by the company's committee from its first transaction, so no

@@ -41,7 +41,8 @@ vi.mock('./round-opened-here.js', async (importOriginal) =>
 describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
   const own = signingPublicKeyOf(material.signingSecret as Hex);
   const HELD = { ['cc'.repeat(32)]: 0 };
-  const sentFrom = (d: ReturnType<typeof aDevice>) => d.log.filter((l) => /^(state|build|cancel)/u.test(l));
+  const sentFrom = (d: ReturnType<typeof aDevice>) =>
+    d.log.filter((l) => /^(state|build|cancel|to the chain)/u.test(l));
   const refusedFor = async (
     d: ReturnType<typeof aDevice>,
     why: WithdrawalStop,
@@ -96,7 +97,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
     await expect(
       withdrawOnDevice(unread.doors, { round: round(), viewingKey: 'vk', chainTime: async () => AT_THE_DEADLINE })
     ).rejects.toThrow(/does not say when it was written down/u);
-    expect(unread.log.filter((l) => /^(state|build|cancel)/u.test(l))).toEqual([]);
+    expect(unread.log.filter((l) => /^(state|build|cancel|to the chain)/u.test(l))).toEqual([]);
   });
 
   it('one the chain did not hold when first read is not withdrawn if the chain holds it once its time is read past the deadline', async () => {
@@ -117,7 +118,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
     );
     /* RED WHEN: where the chain stands is judged only from a read made before its time, so a raise that landed between the two is withdrawn in the records while the chain holds it. */
     expect(messageOf(e)).toMatch(/the chain now shows this proposal/u);
-    expect(landed.log.filter((l) => /^(state|build|cancel)/u.test(l))).toEqual([]);
+    expect(landed.log.filter((l) => /^(state|build|cancel|to the chain)/u.test(l))).toEqual([]);
     expect(reads).toBe(2);
   });
 
@@ -128,7 +129,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
 
   it('one the service says was sent, and the chain does not hold, is refused: it may still arrive', async () => {
     const d = aDevice({
-      standings: [round({ raisedAt: 'then', txRef: 't1' })],
+      standings: [round({ raisedAt: 'then' })],
       chainSays: () => ({ held: 'never', approvals: 0 }),
       filedBy: own
     });
@@ -139,7 +140,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
   it("one the service says was sent, and the chain does not hold, is marked withdrawn once the chain's time passes its deadline", async () => {
     const sentOnce = () =>
       aDevice({
-        standings: [round({ raisedAt: 'then', txRef: 't1' })],
+        standings: [round({ raisedAt: 'then' })],
         chainSays: () => ({ held: 'never', approvals: 0 }),
         filedBy: own
       });
@@ -157,7 +158,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
     /* RED WHEN: past its deadline, another seat's record is marked withdrawn by this one. */
     await refusedFor(
       aDevice({
-        standings: [round({ raisedAt: 'then', txRef: 't1' })],
+        standings: [round({ raisedAt: 'then' })],
         chainSays: () => ({ held: 'never', approvals: 0 })
       }),
       'filed-by-another',
@@ -167,7 +168,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
 
   it("a change to the company the chain holds is withdrawn by the cancel this device proves, and the outcome is the chain's", async () => {
     const d = aDevice({
-      standings: [round({ raisedAt: 'then', txRef: 't1' })],
+      standings: [round({ raisedAt: 'then' })],
       heldBefore: HELD,
       whileHeld: { raisedHere: true }
     });
@@ -177,7 +178,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
       'standing prp_1',
       'state acc_1',
       `build cancel for ${'ac'.repeat(32)} on AS`,
-      'cancel prp_1 {"tx":"TX-cancel"}'
+      `to the chain account-call cancel TX-cancel on ${'ac'.repeat(32)}`
     ]);
     /* RED WHEN: the outcome is taken from the service's answer rather than from the chain no longer holding it. */
     expect([done.status, done.withdrawal]).toEqual(['cancelled', 'withdrawn']);
@@ -185,7 +186,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
 
   it('a removal whose leaving seat is already written down as retired is refused before any build', async () => {
     const d = aDevice({
-      standings: [round({ raisedAt: 'then', txRef: 't1' })],
+      standings: [round({ raisedAt: 'then' })],
       heldBefore: HELD,
       whileHeld: { raisedHere: true }
     });
@@ -226,22 +227,19 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
     /* RED WHEN: a signer who did not raise a change builds a withdrawal the chain refuses, paying its fee for nothing. */
     await refusedFor(
       aDevice({
-        standings: [round({ raisedAt: 'then', txRef: 't1' })],
+        standings: [round({ raisedAt: 'then' })],
         heldBefore: HELD,
         whileHeld: { raisedHere: false }
       }),
       'not-raised-here'
     );
     /* RED WHEN: who raised it is guessed when the chain was not read for it. */
-    await refusedFor(
-      aDevice({ standings: [round({ raisedAt: 'then', txRef: 't1' })], heldBefore: HELD }),
-      'raiser-not-read'
-    );
+    await refusedFor(aDevice({ standings: [round({ raisedAt: 'then' })], heldBefore: HELD }), 'raiser-not-read');
   });
 
   it('a run is withdrawn by any signer before its time to be paid begins, and refused from then on', async () => {
     const before = aDevice({
-      standings: [round({ raisedAt: 'then', txRef: 't1' })],
+      standings: [round({ raisedAt: 'then' })],
       heldBefore: HELD,
       whileHeld: { opensAt: 2_000, raisedHere: false }
     });
@@ -253,7 +251,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
     /* RED WHEN: a run whose window has opened is built into a withdrawal the chain refuses. */
     await refusedFor(
       aDevice({
-        standings: [round({ raisedAt: 'then', txRef: 't1' })],
+        standings: [round({ raisedAt: 'then' })],
         heldBefore: HELD,
         whileHeld: { opensAt: 2_000, raisedHere: true }
       }),
@@ -266,7 +264,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
     const DEVICE_NOW = Date.now();
     const atTheChain = (opensAt: number) =>
       aDevice({
-        standings: [round({ raisedAt: 'then', txRef: 't1' })],
+        standings: [round({ raisedAt: 'then' })],
         heldBefore: HELD,
         whileHeld: { opensAt, raisedHere: true }
       });
@@ -290,7 +288,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
   it("a run is not withdrawn when the chain's time cannot be read, and this device's clock is never asked instead", async () => {
     const run = () =>
       aDevice({
-        standings: [round({ raisedAt: 'then', txRef: 't1' })],
+        standings: [round({ raisedAt: 'then' })],
         heldBefore: HELD,
         whileHeld: { opensAt: 4_000_000_000, raisedHere: true }
       });
@@ -309,7 +307,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
   it('a run whose time has begun is told by where it stands: short of its approvals, able to be paid, or already charged', async () => {
     const started = (whileHeld: Partial<RoundOnChain>) =>
       aDevice({
-        standings: [round({ raisedAt: 'then', txRef: 't1' })],
+        standings: [round({ raisedAt: 'then' })],
         heldBefore: HELD,
         whileHeld: { opensAt: 2_000, raisedHere: true, ...whileHeld }
       });
@@ -323,7 +321,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
     /* RED WHEN: a run charged to its period is told it can still be held. */
     await refusedFor(
       aDevice({
-        standings: [round({ raisedAt: 'then', txRef: 't1' })],
+        standings: [round({ raisedAt: 'then' })],
         chainSays: () => ({ held: 'cleared', approvals: 2, raisedAt: 1, needed: 2, opensAt: 2_000 })
       }),
       'started-charged'
@@ -337,7 +335,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
       'this withdrawal could not be built on this device: that run has already started; it can no longer be cancelled. Nothing was proved or sent.'
     );
     const d = aDevice({
-      standings: [round({ raisedAt: 'then', txRef: 't1' })],
+      standings: [round({ raisedAt: 'then' })],
       heldBefore: HELD,
       whileHeld: { opensAt: 2_000, raisedHere: true },
       buildFails: STARTED
@@ -355,7 +353,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
     expect(nothingWasSentBy(e)).toBe(true);
     expect(d.log.filter((l) => l.startsWith('cancel'))).toEqual([]);
     const other = aDevice({
-      standings: [round({ raisedAt: 'then', txRef: 't1' })],
+      standings: [round({ raisedAt: 'then' })],
       heldBefore: HELD,
       whileHeld: { opensAt: 2_000, raisedHere: true },
       buildFails: new Error('the prover is down')
@@ -368,7 +366,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
 
   it("a change to the company has no time to be paid, so its withdrawal never reads the chain's time", async () => {
     const d = aDevice({
-      standings: [round({ raisedAt: 'then', txRef: 't1' })],
+      standings: [round({ raisedAt: 'then' })],
       heldBefore: HELD,
       whileHeld: { raisedHere: true }
     });
@@ -392,13 +390,13 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
   it('one the chain has closed is refused, and the kind the caller checks is refused before any build', async () => {
     await refusedFor(
       aDevice({
-        standings: [round({ raisedAt: 'then', txRef: 't1' })],
+        standings: [round({ raisedAt: 'then' })],
         chainSays: () => ({ held: 'closed', approvals: 0, raisedAt: 1, closedBy: ['setThreshold'] })
       }),
       'closed'
     );
     const d = aDevice({
-      standings: [round({ raisedAt: 'then', txRef: 't1' })],
+      standings: [round({ raisedAt: 'then' })],
       heldBefore: HELD,
       whileHeld: { raisedHere: true }
     });
@@ -421,7 +419,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
 
   it('a close the chain shows beside another closing call in its block is told plainly as either, and one with no withdrawal as closed otherwise', async () => {
     const beside = aDevice({
-      standings: [round({ raisedAt: 'then', txRef: 't1' })],
+      standings: [round({ raisedAt: 'then' })],
       heldBefore: HELD,
       whileHeld: { raisedHere: true },
       closedBy: ['cancel', 'setThreshold']
@@ -431,7 +429,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
       'withdrawn-or-closed'
     );
     const other = aDevice({
-      standings: [round({ raisedAt: 'then', txRef: 't1' })],
+      standings: [round({ raisedAt: 'then' })],
       heldBefore: HELD,
       whileHeld: { raisedHere: true },
       closedBy: ['setThreshold']
@@ -444,7 +442,7 @@ describe('WITHDRAWING A PROPOSAL FROM THIS DEVICE', () => {
 
   it('a withdrawal the chain does not show taken is reported as sent and not yet seen', async () => {
     const d = aDevice({
-      standings: [round({ raisedAt: 'then', txRef: 't1' })],
+      standings: [round({ raisedAt: 'then' })],
       heldBefore: HELD,
       chainSays: () => ({ held: 'open', approvals: 0, raisedAt: 1, raisedHere: true })
     });

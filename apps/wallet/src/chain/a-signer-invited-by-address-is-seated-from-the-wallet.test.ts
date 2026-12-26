@@ -17,6 +17,7 @@ import { storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import { DEPLOYED_CIRCUITS } from 'vaults-core/midnight/deferral.js';
 import { bytesOfCells, SEALING_KEY_BYTES, sealingKeyPairOf } from 'vaults-core/midnight/on-chain-seal.js';
+import { seatCallRefusal } from 'vaults-core/wiring/seat-call-checks.js';
 import { answeredTo } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { answerVaultAsk, type WorkerDeps } from 'vaults-web-shared/vault-worker-entry.js';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -176,7 +177,15 @@ describe.skipIf(!KEYS_HERE)(
       const answer = await seatAsked(3, coinOf(dee).secret, building);
       /* RED WHEN: the seat is built anywhere but in the wallet's own builder, which hands it to the wallet's prover. */
       expect(unproven).toHaveLength(1);
-      const tx = L.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', Buffer.from(answer.tx, 'base64'));
+      const tx = L.Transaction.deserialize<L.SignatureEnabled, L.PreProof, L.PreBinding>(
+        'signature',
+        'pre-proof',
+        'pre-binding',
+        Buffer.from(answer.tx, 'base64')
+      );
+      /* RED WHEN: the fee route does not know a seat call by the open proposal it closes, or pays for one closing no open proposal. */
+      expect(seatCallRefusal(tx, { address: company, openProposals: [proposal] })).toBeNull();
+      expect(seatCallRefusal(tx, { address: company, openProposals: [] })).toMatch(/takes no seat/u);
       const before = chain.state;
       /* RED WHEN: the call the wallet builds is not the seat the account takes on its state as the chain holds it. */
       expect(chain.apply(tx, false)).toEqual({ ok: true, error: '' });

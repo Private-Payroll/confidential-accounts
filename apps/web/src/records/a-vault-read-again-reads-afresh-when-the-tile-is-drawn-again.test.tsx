@@ -6,29 +6,34 @@
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type * as CompanyVaultsRead from '../adapters/company-vaults-read.js';
+import type * as VaultPrivateMoney from '../adapters/vault-private-money.js';
+import type * as Session from '../session.js';
+import type * as CompanyRecords from './company-records.js';
+
 const st = vi.hoisted(() => ({ view: null as unknown, rounds: [] as number[] }));
 vi.mock('../session.js', async (real) => ({
-  ...(await real<typeof import('../session.js')>()),
+  ...(await real<typeof Session>()),
   useSession: () => ({ person: { id: 'u1' } })
 }));
 vi.mock('./company-records.js', async (real) => ({
-  ...(await real<typeof import('./company-records.js')>()),
+  ...(await real<typeof CompanyRecords>()),
   useCompanyView: () => st.view
 }));
 /* Each side's read stands in for the chain: which reading of the view it was asked in is what is counted. */
 vi.mock('../adapters/company-vaults-read.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-vaults-read.js')>()),
+  ...(await real<typeof CompanyVaultsRead>()),
   readVaultPublicMoney: async (_p: string, _v: unknown, _vault: string, round = 0) => {
     st.rounds.push(round);
     return null;
   }
 }));
 vi.mock('../adapters/vault-private-money.js', async (real) => ({
-  ...(await real<typeof import('../adapters/vault-private-money.js')>()),
+  ...(await real<typeof VaultPrivateMoney>()),
   readVaultPrivateMoney: async () => ({ of: 'nothing-yet' })
 }));
 
-const { useVaultMoney } = await import('./parts.js');
+const { useVaultMoney } = await import('./vault-money.js');
 const { openViewOf } = await import('../adapters/filing-judge.js');
 
 function Tile({ asked }: { asked: number }) {

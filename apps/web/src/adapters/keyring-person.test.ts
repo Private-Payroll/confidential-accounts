@@ -1,11 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * THE KEYRING BROUGHT TO THE PERSON, AND THEIR KEYS FOUND ON THE WAY INTO A
- * COMPANY. The keyring is stood in for, and records what it was asked, in
- * order. The way in signs and files nothing.
- */
+/* The shared keyring is stood in for, and records in order what it was asked: opening a company signs and files nothing. */
 const kr = vi.hoisted(() => ({
   asked: [] as string[],
   keys: null as null | { signerId: string; signingPublicKey: string },
@@ -92,5 +88,16 @@ describe('the keyring brought to the person', () => {
     window.sessionStorage.setItem('private-vaults.signed-in-as', '{"personId":"u1"}');
     await keyringFor('u1');
     expect(kr.resumedWith).toEqual([null]);
+  });
+
+  it('forgets somebody else, and forgets nothing when it knows nobody', async () => {
+    await Promise.all([keyringFor('u1'), keyringFor('u1')]);
+    /* RED WHEN: after a reload, readings that begin together end one another, and the page shows a failure. */
+    expect(kr.asked).not.toContain('forget');
+    kr.asked = [];
+    kr.user = { id: 'u2' };
+    expect(await keyringFor('u1')).toBe(true);
+    /* RED WHEN: the person before keeps their keys in a tab now somebody else's. */
+    expect(kr.asked).toEqual(['forget', 'resume']);
   });
 });

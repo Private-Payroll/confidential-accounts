@@ -5,14 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { aListedCompany } from './listed-company.test-support.js';
 
 /* Signing in, who is signed in, and signing out through the adapter, with the shared code that talks to the account running as it is; the account's frame and the service are stood in for. */
-const warm = vi.hoisted(() => ({ calls: 0, throws: false }));
-vi.mock('./proving-warmed.js', () => ({
-  warmTheProving: () => {
-    warm.calls += 1;
-    if (warm.throws) throw new Error('the builder fell over');
-  }
-}));
-
 const ACCOUNT = 'http://wallet.localhost:5180';
 const READY = 'midnight-identity/wallet-ready/v1';
 
@@ -58,8 +50,6 @@ beforeEach(() => {
   calls = [];
   answers = {};
   posted.length = 0;
-  warm.calls = 0;
-  warm.throws = false;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (path: string, init: RequestInit = {}) => {
@@ -537,6 +527,20 @@ describe('the shared keyring is told who signed in', () => {
   });
 });
 
+describe('a page just loaded, whose person has opened nothing yet', () => {
+  it('reads who is signed in without ending what the page has begun to read', async () => {
+    const m = await load();
+    const { watchReadsStale } = await import('vaults-web-shared/company-reads-stale.js');
+    const ended: string[] = [];
+    const stop = watchReadsStale((stale) => ended.push(stale.why));
+    answers['/api/me'] = reply(200, { user: { id: 'u1', name: 'Priya' }, accounts: [] });
+    expect((await m.whoIsSignedIn()).of).toBe(m.OF.signedIn);
+    stop();
+    /* RED WHEN: after a reload the page's first reading is told that the sign-in ended, and it shows a failure. */
+    expect(ended).toEqual([]);
+  });
+});
+
 describe('the address a sign-in was for, across a reload of the tab', () => {
   const KEPT = 'private-vaults.signed-in-as';
   beforeEach(() => {
@@ -662,78 +666,6 @@ describe('who holds a company, asked of the account with nothing shown', () => {
     expect(seen).toEqual([]);
     expect(m.accountFrame.shown()).toBe(false);
     stop();
-  });
-});
-
-describe('the proving files, fetched quietly once somebody is signed in', () => {
-  const signedIn = async (m: Awaited<ReturnType<typeof load>>) => {
-    answers['/api/auth/wallet/challenge'] = reply(200, CHALLENGE);
-    answers['/api/auth/wallet'] = reply(200, { user: { id: 'u1', name: 'Priya' }, address: 'a', created: true });
-    const signing = m.signIn({ name: 'n', purpose: 'p' });
-    await settle();
-    fromTheAccount({ schema: READY });
-    fromTheAccount(SIGNED);
-    return signing;
-  };
-
-  /*
-   * RED WHEN: a sign-in that succeeded does not start the builder fetching the
-   * proving files, so a first deposit still waits on them.
-   */
-  it('is started by a sign-in that succeeded', async () => {
-    const m = await load();
-    expect((await signedIn(m)).of).toBe(m.OF.signedIn);
-    await vi.waitFor(() => expect(warm.calls).toBe(1), { timeout: 5000 });
-  });
-
-  /*
-   * RED WHEN: a sign-in that was declined, or that the service refused, starts
-   * the builder for somebody who is not signed in.
-   */
-  it('is not started by a sign-in that did not succeed', async () => {
-    const m = await load();
-    answers['/api/auth/wallet/challenge'] = reply(200, CHALLENGE);
-    const declined = m.signIn({ name: 'n', purpose: 'p' });
-    await settle();
-    fromTheAccount({ schema: READY });
-    fromTheAccount({ schema: 'midnight-identity/disclosure-refused/v1', reason: 'declined' });
-    expect((await declined).of).toBe(m.OF.refused);
-    answers['/api/auth/wallet'] = reply(401, { error: 'no', code: 'not-a-response' });
-    const refused = m.signIn({ name: 'n', purpose: 'p' });
-    await settle();
-    fromTheAccount({ schema: READY });
-    fromTheAccount(SIGNED);
-    expect((await refused).of).toBe(m.OF.refused);
-    await settle();
-    expect(warm.calls).toBe(0);
-  });
-
-  /*
-   * RED WHEN: a person who comes back with a sign-in still standing has a first
-   * deposit that waits, or somebody nobody signed in for starts the builder.
-   */
-  it('is started for a person already signed in, and not for nobody', async () => {
-    const m = await load();
-    answers['/api/me'] = reply(401, { error: 'not signed in' });
-    await m.whoIsSignedIn();
-    await settle();
-    expect(warm.calls).toBe(0);
-    answers['/api/me'] = reply(200, { user: { id: 'u1', name: 'Priya' }, accounts: [] });
-    expect((await m.whoIsSignedIn()).of).toBe(m.OF.signedIn);
-    await vi.waitFor(() => expect(warm.calls).toBe(1), { timeout: 5000 });
-  });
-
-  /*
-   * RED WHEN: a builder that falls over when it is started turns a sign-in that
-   * worked into one that failed, or leaves an error nobody handles.
-   */
-  it('never changes what the sign-in answered, whatever the builder does', async () => {
-    warm.throws = true;
-    const m = await load();
-    const r = await signedIn(m);
-    expect(r).toEqual({ of: m.OF.signedIn, person: { id: 'u1', name: 'Priya' }, firstTime: true });
-    await vi.waitFor(() => expect(warm.calls).toBe(1), { timeout: 5000 });
-    await settle();
   });
 });
 

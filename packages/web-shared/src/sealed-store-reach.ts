@@ -6,6 +6,7 @@ import type { FiledKind } from 'vaults-core/midnight/seat-directory.js';
 
 import { type CompanyView } from './company-view.js';
 import { manifestFollowing, type ManifestService } from './record-entered-here.js';
+import type { FilingRefusal } from './record-refused-here.js';
 import type { CompanyRecordAsked, RecordWrite, VaultRecordAsked } from './records-source.js';
 import type { VaultRecordsHeld } from './vault-records-filed-together.js';
 
@@ -25,6 +26,8 @@ export type FilingJudge = ((
   newest?: boolean,
   sealedAt?: number
 ) => string | null) & {
+  /** The same answer with the code of its reason, which a rule is made on: never the sentence. */
+  readonly refusal?: (...of: Parameters<FilingJudge>) => FilingRefusal | null;
   /** Why a record the service did not give at all is not read as absent; null when the company's records name none. */
   readonly withheld?: (read: Pick<RecordRead, 'store' | 'kind' | 'id'>) => string | null;
   /** Whether the company's records passed over this version, filed but never entered, so it is listed and never opened. */
@@ -34,8 +37,35 @@ export type FilingJudge = ((
    * read as the newest.
    */
   readonly pastItsBoundary?: (filer: Hex | null, recordKey: string, version: number) => boolean;
-  /** Whether a held read made again could answer `why` otherwise; a judge that says nothing never has its read made again. */
-  readonly heldBehind?: (why: string) => boolean;
+  /**
+   * Whether this version was filed under `own`, may still be entered by it, and is newer than any the company's records
+   * name though they name it nowhere: read from the records, never from a refusal's words.
+   */
+  readonly ownUnentered?: (
+    own: Hex,
+    filer: Hex | null,
+    kind: FiledKind,
+    recordKey: string,
+    read: RecordRead
+  ) => boolean;
+  /** For a version no entry names, who filed it and what they do about it; null for any other. */
+  readonly unenteredSaid?: (
+    filer: Hex | null,
+    kind: FiledKind,
+    recordKey: string,
+    read: RecordRead
+  ) => Promise<string | null>;
+  /** Which of these seats were removed from the company's account, as the person's own wallet read the chain. */
+  readonly offTheAccount?: (seats: readonly string[]) => readonly string[];
+  /** Whether a held read made again could answer a refusal otherwise; a judge that says nothing never has its read made again. */
+  readonly heldBehind?: (refused: FilingRefusal) => boolean;
+};
+
+/** Why `judge` does not believe a version, with its code; a judge that names none is taken as `other`. */
+export const refusalBy = (judge: FilingJudge, ...of: Parameters<FilingJudge>): FilingRefusal | null => {
+  if (judge.refusal !== undefined) return judge.refusal(...of);
+  const says = judge(...of);
+  return says === null ? null : { code: 'other', says };
 };
 
 /**

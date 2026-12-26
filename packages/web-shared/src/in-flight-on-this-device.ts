@@ -12,9 +12,9 @@ export interface InFlightOpener {
   readonly wrappingSecret: Hex;
 }
 
-/** What is kept: a deposit this device sent, a payment, a charge of a run to its vault's period, or the deposit coins
- * this device believed for a vault; one record of each kind per vault. */
-export type InFlightKind = 'deposit' | 'payment' | 'charge' | 'coins';
+/** What is kept: for a vault its private deposit, its public ones, a payment, a run's charge and the coins believed for it; for
+ * what a one-off pays, the one raised here; and for a company's account, the vault made here and not yet seen adopted. */
+export type InFlightKind = 'deposit' | 'public-deposit' | 'payment' | 'charge' | 'coins' | 'one-off' | 'vault-made';
 
 /** One record as the store keeps it. Only the claim is outside the seal, and it is random. */
 export interface SealedInFlight {
@@ -48,6 +48,8 @@ export interface KeptOnThisDevice<T> {
   get(vault: Hex): Promise<Kept<T> | null>;
   /** Keeps this record when none is kept for the vault, and answers its claim; `null` when another is kept. */
   claim(vault: Hex, record: T): Promise<string | null>;
+  /** Puts this record, under a new claim it answers, in the place of the one kept under `claim`; `null` when that is not there. */
+  reclaim(vault: Hex, claim: string, record: T): Promise<string | null>;
   /** Replaces the record kept under `claim`, and nothing else. */
   update(vault: Hex, claim: string, record: T): Promise<void>;
   /** Forgets the record kept under `claim`, and nothing else. */
@@ -145,6 +147,10 @@ export function sealedOnThisDevice<T>(
       )
         return sealed.claim;
       return null;
+    },
+    reclaim: async (vault, claim, record) => {
+      const sealed = sealInFlight(me, kind, vault, record);
+      return (await records.replace(slotFor(me, kind, vault), claim, sealed)) ? sealed.claim : null;
     },
     update: async (vault, claim, record) => {
       await records.replace(slotFor(me, kind, vault), claim, sealInFlight(me, kind, vault, record, claim));

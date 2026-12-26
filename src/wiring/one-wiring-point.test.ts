@@ -23,7 +23,7 @@ const itemAt = <T>(xs: readonly T[], i: number): T => {
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const SELECTOR = 'src/wiring/selection.ts';
 
-const NAMES = /Simulated(Ledger|ProofSystem|Commitments)/;
+const NAMES = /Simulated(Ledger|Commitments)/;
 
 /** The seam a test hands the entry point its own boundary through; only the file that defines it may name it. */
 const THE_SEAM = /handInWiring/;
@@ -60,7 +60,7 @@ describe('one wiring point', () => {
   it('the search can see a simulated implementation when there is one to see', () => {
     const written = [
       "import { SimulatedLedger } from '../core/ledger.js';",
-      'const l = new SimulatedProofSystem();',
+      'const l = new SimulatedCommitments();',
       'export const scheme = SimulatedCommitments;'
     ];
     for (const line of written) {
@@ -111,11 +111,11 @@ describe('one wiring point', () => {
     /* The negative control: a name inside a genuine literal is a mention and must stay blanked. */
     const literals = [
       "const label = 'SimulatedLedger';",
-      'const other = "SimulatedProofSystem";',
+      'const other = "SimulatedCommitments";',
       'const tpl = `a template naming SimulatedCommitments`;',
       "const esc = 'it\\'s a SimulatedLedger by name only';",
       '/* a block comment naming SimulatedLedger */',
-      '  // a line comment naming SimulatedProofSystem'
+      '  // a line comment naming SimulatedCommitments'
     ];
     for (const line of literals) {
       expect(NAMES.test(stripped(line)), `still blanked: ${line}`).toBe(false);
@@ -132,7 +132,7 @@ describe('one wiring point', () => {
       ],
       [
         '  const a = 1; // press ` to open',
-        '  const evil = new SimulatedProofSystem();',
+        '  const evil = new SimulatedCommitments();',
         '  const b = 2; // and ` again'
       ],
       ['  const a = 1; // a stray ` here', '  const evil = new SimulatedCommitments();', '  const c = 3;'],
@@ -261,8 +261,7 @@ describe('one wiring point', () => {
   it('asking the selector for a ledger refuses, and names what is missing', () => {
     const chosen = wiring();
     expect(() => chosen.createLedger()).toThrow(/has not resolved a deployment/);
-    expect(() => chosen.createProofSystem()).toThrow(/has not resolved a deployment/);
-    for (const fact of ['contract', 'indexer', 'node', 'proof server']) {
+    for (const fact of ['network', 'indexer']) {
       expect(() => chosen.createLedger()).toThrow(new RegExp(fact));
     }
   });

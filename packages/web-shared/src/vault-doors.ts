@@ -16,6 +16,7 @@ import type { HandOver } from './hand-over.js';
 import type { RecordsEntered } from './record-entered-here.js';
 import type { CoinsKeptHere } from './vault-coins-kept-here.js';
 import type { VaultInfoRecords } from './vault-info-here.js';
+import type { VaultMaking } from './vault-made-here.js';
 import type { DirectoryRead } from './vault-page-doors.js';
 import type { VaultService } from './vault-service.js';
 import type { SecretRunOnTheWire, VaultBuilderClient } from './vault-worker-client.js';
@@ -55,6 +56,8 @@ export interface BuiltOnHereDoors {
 export interface VaultChainView {
   readonly vault: Hex;
   readonly onChain: boolean;
+  /** The time of the block that dates `state`, epoch ms; absent where the read named none. */
+  readonly blockTime?: number;
   /** Base64 of the vault's contract state. */
   readonly state?: string;
   readonly notes?: readonly Hex[];
@@ -122,6 +125,8 @@ export async function until<T>(pacing: Pacing, ask: () => Promise<T | null>): Pr
 }
 
 export interface CreateVaultDoors extends PoolDoors {
+  /** Where each finished call goes: from the person's own wallet, or through the service the company hosts itself. */
+  readonly handOver: HandOver;
   /** The address of the company's account, which the new vault is pinned to; a label or another vault's address does not build. */
   readonly account: AccountAddress;
   readonly service: VaultService;
@@ -141,6 +146,8 @@ export interface CreateVaultDoors extends PoolDoors {
   readonly proposals: VaultStartProposals;
   /** Where the vault's name and description are filed right after the deploy, with the seat and keys the proposals use. */
   readonly vaultInfo?: VaultInfoRecords;
+  /** What a new vault is made with: where this device keeps it, and what its deploy is held to. Absent where none is made. */
+  readonly making?: VaultMaking;
   /** For a vault adopted again, the proposal that retired it: the adoption is made from it. Absent for one never retired. */
   readonly again?: Hex;
 }
@@ -150,7 +157,7 @@ export interface VaultStartProposals {
   /** The company's id at the service, which its proposals are kept under. */
   readonly accountId: string;
   /** `cancel` withdraws a record whose raise can no longer reach the chain, before another is raised in its place. */
-  readonly service: Required<Pick<GovernedCallService, 'callState' | 'file' | 'send' | 'sealedProposals'>> &
+  readonly service: Required<Pick<GovernedCallService, 'callState' | 'file' | 'sealedProposals' | 'standing'>> &
     Pick<GovernedCallService, 'cancel'>;
   readonly directory: DirectoryRead;
   /** The company's keys, as this device holds them: each record is sealed under the one in force. */
@@ -180,8 +187,6 @@ export interface SecretReaderSources {
 
 export interface PoolDoors extends Pacing {
   readonly service: VaultService;
-  /** Where each finished call goes: through the service (the default), or straight to the chain from the person's wallet. */
-  readonly handOver?: HandOver;
   /** The company's account and the vault, as the signer's own wallet reads them for each step. */
   readonly account: AccountAddress;
   readonly onChain: VaultOnChainDoors['onChain'];

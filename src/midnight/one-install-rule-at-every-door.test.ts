@@ -9,10 +9,9 @@ import type { AuthorityRead, OnChainAuthority } from 'vaults-core/midnight/ledge
 import { NO_KEY_FILES } from 'vaults-core/midnight/no-key-files.test-support.js';
 import type { Committee } from 'vaults-core/midnight/vault-committee.js';
 import { updateIn } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import { refusalForCommitteeChange } from 'vaults-core/wiring/deploy-and-handover-submission.js';
 import { committeeChangeRefusal } from 'vaults-web-shared/committee-change-on-device.js';
 import { describe, expect, it } from 'vitest';
-
-import { refusalForCommitteeChange, refusalForHandover } from '../wiring/deploy-and-handover-submission.js';
 
 /* One rule decides which committee may be installed on a contract, and the wallet, the device and the service each ask it. */
 /** A wallet's committee key: the x-only public key of a secret made of one repeated byte. */
@@ -160,8 +159,7 @@ const doors: Record<string, (c: Case) => boolean | Promise<boolean>> = {
     }
   },
   'the service, listing the contracts owed a change': (c) =>
-    contractsOwingAChange([{ contract: 'vault', read: read(VAULT, held([key(K9)], 1, 4n)), bornHeld: true }], c.to).owed
-      .length === 1,
+    contractsOwingAChange([{ contract: 'vault', read: read(VAULT, held([key(K9)], 1, 4n)) }], c.to).owed.length === 1,
   'the device, before it asks the wallet': (c) => {
     /* The one asking is a super admin: their key is on the committee the account holds, which is the one to install. */
     const account = { committee: [...c.to.committee, key(K1)], threshold: c.to.threshold };
@@ -198,13 +196,6 @@ const serviceDoors: Record<string, (c: Case) => boolean> = {
       address: VAULT,
       to: c.to,
       onChain: held([key(K9)], 1, 4n),
-      contract: 'vault'
-    }) === null,
-  'the service, paying for a handover': (c) =>
-    refusalForHandover(changeTx(VAULT, c.to, 0n), {
-      vault: VAULT,
-      to: c.to,
-      onChain: held([key(K9)], 1, 0n),
       contract: 'vault'
     }) === null
 };

@@ -7,14 +7,13 @@ import { callsTheProductBuilds } from 'vaults-contracts/test/the-calls-the-produ
 import * as vaultModule from 'vaults-contracts/vault';
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { depositCoinFor, depositReferenceOf } from 'vaults-core/midnight/deposits-on-the-chain.js';
-import type { OnChainAuthority } from 'vaults-core/midnight/ledger.js';
 import {
   circuitsRefusal,
   startingLedgerFrom,
   vaultBornHeldRefusal,
   type VaultStartingLedger
 } from 'vaults-core/midnight/vault-circuits.js';
-import { type Committee, committeeReplacement } from 'vaults-core/midnight/vault-committee.js';
+import { type Committee } from 'vaults-core/midnight/vault-committee.js';
 import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
 import {
   type AClaim,
@@ -37,18 +36,12 @@ import {
   aVaultTakingDepositsUnder
 } from 'vaults-core/testing/a-vault-that-takes-a-deposit.js';
 import { keyFileAround } from 'vaults-core/testing/an-operation-holding.js';
-import {
-  refusalForSecretCopy,
-  refusalForSetNonceSecret,
-  refusalForStartAccountCall
-} from 'vaults-core/wiring/calls-moving-nothing.js';
+import { refusalForSecretCopy, refusalForSetNonceSecret } from 'vaults-core/wiring/calls-moving-nothing.js';
+import { readVaultDeploy } from 'vaults-core/wiring/deploy-and-handover-submission.js';
+import { refusalForDeposit } from 'vaults-core/wiring/deposit-submission.js';
 import { refusalForMerge, refusalForPayout, refusalForPublicPayout } from 'vaults-core/wiring/payout-submission.js';
 import { buildDeposit, buildVaultBornHeld, type VaultBuilderDeps } from 'vaults-web-shared/vault-builder.js';
 import { beforeAll, describe, expect, it } from 'vitest';
-
-import { readVaultDeploy, refusalForHandover } from './deploy-and-handover-submission.js';
-import { refusalForDeposit } from './deposit-submission.js';
-import { type ContractAnswer, refusalToPutMoneyIn, vaultIsTheCompanys } from './vault-funding-gate.js';
 
 /** What the fee payer pays for on a vault, read off the transactions the device's builder makes, unproven. */
 const NET = 'undeployed';
@@ -218,7 +211,6 @@ describe.skipIf(!KEYS_ON_DISK)(
   'what the fee payer pays for on a vault [needs contracts/managed/keys and contracts/managed-vault/keys; `npm run compact` then `npm run compact:vault -- --full` build them]',
   () => {
     let deploy: Unproven;
-    let temporary: L.SigningKey;
     let vault: string;
     let verifierKeys: Map<string, Uint8Array>;
 
@@ -226,7 +218,6 @@ describe.skipIf(!KEYS_ON_DISK)(
       const built = await buildVaultBornHeld(deps, { account: ACCOUNT, holders: committee });
       deploy = readDeploy(built.proven);
       /* Any key outside the committee: what the old hand-over was signed with, which the readers below still refuse. */
-      temporary = L.signingKeyFromBip340(new Uint8Array(32).fill(9));
       vault = built.address;
       verifierKeys = new Map(
         await Promise.all(VAULT_CIRCUITS.map(async (c) => [c, await zk.getVerifierKey(c)] as const))
@@ -495,90 +486,6 @@ describe.skipIf(!KEYS_ON_DISK)(
       });
     });
 
-    describe("THE VAULT HANDED TO THE COMPANY'S COMMITTEE", () => {
-      const onChain = (over: Partial<OnChainAuthority> = {}): OnChainAuthority => ({
-        committee: [{ tag: 'schnorr', value: 'aa'.repeat(32) }],
-        threshold: 1,
-        counter: 0n,
-        shape: 'one-key',
-        hasDuplicateMembers: false,
-        ...over
-      });
-      const handover = (to: Committee, counter = 0n, sign = true) => {
-        let u = committeeReplacement(L, { vault, counter, to });
-        if (sign) u = u.addSignature(0n, L.signData(temporary, u.dataToSign));
-        return L.Transaction.fromParts(
-          NET,
-          undefined,
-          undefined,
-          L.Intent.new(new Date(Date.now() + 60_000)).addMaintenanceUpdate(u)
-        );
-      };
-
-      it('is paid for when it installs exactly the committee, against the counter the chain holds', () => {
-        expect(refusalForHandover(handover(committee), { vault, to: committee, onChain: onChain() })).toBeNull();
-      });
-
-      it('REFUSES OTHER KEYS, ANOTHER THRESHOLD, ANOTHER ORDER, OR ONE KEY FEWER', () => {
-        const other: Committee = {
-          committee: [vk(1), vk(3)].sort((a, b) => (a.value < b.value ? -1 : 1)),
-          threshold: 2
-        };
-        expect(refusalForHandover(handover(other), { vault, to: committee, onChain: onChain() })).toMatch(
-          /not this company's committee/
-        );
-        const lower: Committee = { ...committee, threshold: 1 };
-        expect(refusalForHandover(handover(lower), { vault, to: committee, onChain: onChain() })).toMatch(
-          /not this company's committee/
-        );
-        const reversed = { committee: [...committee.committee].reverse(), threshold: 2 };
-        expect(refusalForHandover(handover(committee), { vault, to: reversed, onChain: onChain() })).toMatch(
-          /not this company's committee/
-        );
-        const one: Committee = { committee: [vk(1)], threshold: 1 };
-        expect(refusalForHandover(handover(one), { vault, to: committee, onChain: onChain() })).toMatch(
-          /not this company's committee/
-        );
-      });
-
-      it('REFUSES A VAULT WHOSE TEMPORARY KEY ALREADY CHANGED ITS RULES, however the handover is built', () => {
-        /* One key, counter 1: the key it was created with has signed a change already - perhaps to its circuits. */
-        for (const builtAt of [1n, 0n]) {
-          expect(
-            refusalForHandover(handover(committee, builtAt), {
-              vault,
-              to: committee,
-              onChain: onChain({ counter: 1n })
-            })
-          ).toMatch(/already changed by the key it was created with/);
-        }
-      });
-
-      it('REFUSES A STALE COUNTER, ANOTHER VAULT, A VAULT ALREADY HANDED OVER, AND AN UNSIGNED CHANGE', () => {
-        expect(refusalForHandover(handover(committee, 1n), { vault, to: committee, onChain: onChain() })).toMatch(
-          /built against counter 1/
-        );
-        expect(
-          refusalForHandover(handover(committee), { vault: 'ee'.repeat(32), to: committee, onChain: onChain() })
-        ).toMatch(/changes a different contract/);
-        expect(
-          refusalForHandover(handover(committee), { vault, to: committee, onChain: onChain({ shape: 'committee' }) })
-        ).toMatch(/nothing to hand over/);
-        expect(
-          refusalForHandover(handover(committee, 0n, false), { vault, to: committee, onChain: onChain() })
-        ).toMatch(/nobody signed it/);
-      });
-
-      it('REFUSES A DEPLOY OR A CALL SENT AS A HANDOVER', () => {
-        expect(refusalForHandover(deploy, { vault, to: committee, onChain: onChain() })).toMatch(
-          /something other than change the vault's rules/
-        );
-        expect(refusalForHandover(callsIn([[vault, 'deposit']]), { vault, to: committee, onChain: onChain() })).toMatch(
-          /something other than change the vault's rules/
-        );
-      });
-    });
-
     describe('A DEPOSIT INTO THE VAULT', () => {
       /* The block both contracts are read at: the vault as given, and the company's account answering its removal count. */
       const blockOf = async (vaultState: Uint8Array) => ({
@@ -640,53 +547,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       });
     });
 
-    describe('WHETHER MONEY MAY GO IN, READ FROM THE CHAIN', () => {
-      /* The chain answered for the contract's state: all the gate is handed of it, never who holds its rules. */
-      const read = (_: Record<string, unknown> = {}): ContractAnswer => ({ state: 'answered' });
-
-      /* The account half is handed a read that passes, so each row below is about the vault and nothing else. */
-      const ok = read({});
-      const gate = (vaultRead: ContractAnswer, over: Record<string, unknown> = {}): string | null =>
-        refusalToPutMoneyIn({
-          label: 'v',
-          what: 'no money goes in',
-          vault: vaultRead,
-          vaultCircuits: null,
-          pinnedAccount: 'acc',
-          started: true,
-          companyAccount: 'acc',
-          account: ok,
-          accountCircuits: null,
-          bornHeld: { vault: true, account: true },
-          ...over
-        })?.why ?? null;
-
-      it('NOT INTO A VAULT THAT IS NOT STARTED: no secret approved, or a secret whose sealed copies are not all on the chain', () => {
-        /* RED WHEN the gate offers a deposit the vault will refuse in its circuit, after the money was booked. */
-        expect(gate(read({}), { started: false })).toMatch(/has not yet adopted it and approved its first secret/);
-        expect(gate(read({}), { started: false })).toMatch(/Nothing was sent\./);
-        expect(gate(read({}))).toBeNull();
-      });
-
-      it('A VAULT NOT YET STARTED IS STILL HELD BY THE COMMITTEE: its handover is not sent again, and its start is what is owed', () => {
-        const facts = {
-          label: 'v',
-          what: 'no money goes in',
-          vault: read({}),
-          vaultCircuits: null,
-          pinnedAccount: 'acc',
-          started: false,
-          companyAccount: 'acc',
-          account: ok,
-          accountCircuits: null,
-          bornHeld: { vault: true, account: true }
-        };
-        /* RED WHEN: the question a handover waits on folds in the start - a handed-over vault is then handed over again and refused. */
-        expect(vaultIsTheCompanys(facts)).toBeNull();
-        /* RED WHEN: a vault not started is not named as one whose start is owed. */
-        expect(refusalToPutMoneyIn(facts)).toMatchObject({ notStarted: true, heldByOthers: false });
-      });
-
+    describe('WHAT A VAULT IS READ AS ON THE CHAIN', () => {
       it("READS A VAULT AS STARTED ONLY WHEN ITS LAST SEALED COPY CLOSED THE CURRENT SECRET'S LIST", () => {
         const zero = (n: number) => ({ size: () => BigInt(n) });
         const ledgerWith = (commitment: Uint8Array, written: Uint8Array) => ({
@@ -724,26 +585,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         expect(startingLedgerFrom(ledgerWith(c, c)).started).toBe(true);
       });
 
-      it('whoever holds the vault and the account on the chain, and never when the chain could not be asked', () => {
-        /* RED WHEN: the gate is handed, or reaches for, anything of a contract but whether the chain answered for it -
-         * who holds its rules would then be a fact a payment could stop on. */
-        const seen: string[] = [];
-        const watched = (): ContractAnswer =>
-          new Proxy({ state: 'answered' } as ContractAnswer, {
-            get(t, p, r) {
-              if (typeof p === 'string') seen.push(p);
-              return Reflect.get(t, p, r);
-            }
-          });
-        expect(gate(watched(), { account: watched() })).toBeNull();
-        expect(seen.filter((p) => p !== 'state' && p !== 'why')).toEqual([]);
-        /* RED WHEN: a read that went unanswered is taken for an answer. */
-        expect(gate({ state: 'unreachable', why: 'down' })).toMatch(/could not be asked/);
-        expect(gate({ state: 'absent', why: 'none' })).toMatch(/could not be asked/);
-        expect(gate(read({}), { account: { state: 'unreachable', why: 'down' } })).toMatch(/could not be asked/);
-      });
-
-      it("A VAULT WHOSE PROOFS ARE NOT THIS BUILD'S IS NOT FUNDED, whoever holds it", () => {
+      it("A VAULT WHOSE PROOFS ARE NOT THIS BUILD'S IS TOLD APART, whoever holds it", () => {
         const d = theDeployIn(deploy);
         expect(circuitsRefusal(d.initialState, verifierKeys, 'no')).toBeNull();
         const swapped = new Map(verifierKeys);
@@ -759,12 +601,6 @@ describe.skipIf(!KEYS_ON_DISK)(
         };
         expect(circuitsRefusal(fewer, verifierKeys, 'no')).toMatch(/circuits other than the vault's own/);
         expect(circuitsRefusal(null, verifierKeys, 'no')).toMatch(/circuits other than the vault's own/);
-      });
-
-      it('a door that keeps no record of how a contract was created funds nothing, whoever holds it', () => {
-        /* RED WHEN: a door with no record of the creation stops refusing - a stranger's vault pinned to the company's
-         * account would then be funded. */
-        expect(gate(read({}), { bornHeld: null })).toMatch(/this tool keeps no record of how/);
       });
     });
   }
@@ -924,39 +760,6 @@ describe("A VAULT'S START", () => {
   const OTHER = 'ee'.repeat(32);
   const tx = callsIn;
   const call = (address: string, circuit: string) => [address, circuit] as const;
-
-  it("pays for one call to this company's account that moves nothing, and nothing else", () => {
-    for (const circuit of ['propose', 'approve', 'adopt'] as const) {
-      expect(refusalForStartAccountCall(tx([call(ACCOUNT, circuit)]), { account: ACCOUNT, circuit })).toBeNull();
-    }
-    const refuse = /Nothing was sent\./;
-    /* RED WHEN: a step of a start is paid for on another account, or as another circuit than the route's. */
-    expect(refusalForStartAccountCall(tx([call(OTHER, 'adopt')]), { account: ACCOUNT, circuit: 'adopt' })).toMatch(
-      refuse
-    );
-    expect(
-      refusalForStartAccountCall(tx([call(ACCOUNT, 'retireVault')]), { account: ACCOUNT, circuit: 'adopt' })
-    ).toMatch(refuse);
-    expect(
-      refusalForStartAccountCall(tx([call(ACCOUNT, 'adopt'), call(ACCOUNT, 'approve')]), {
-        account: ACCOUNT,
-        circuit: 'adopt'
-      })
-    ).toMatch(refuse);
-    /* RED WHEN: a step of a start that moves coins is paid for. */
-    expect(
-      refusalForStartAccountCall(tx([call(ACCOUNT, 'adopt')], { guaranteedOffer: aCoinToAPerson() }), {
-        account: ACCOUNT,
-        circuit: 'adopt'
-      })
-    ).toMatch(/moves coins/);
-    expect(
-      refusalForStartAccountCall(tx([call(ACCOUNT, 'adopt')], { guaranteedUnshieldedOffer: aPublicCoinToAPerson() }), {
-        account: ACCOUNT,
-        circuit: 'adopt'
-      })
-    ).toMatch(/moves coins/);
-  });
 
   it("pays for the secret set only as this vault's setNonceSecret and this company's approval of it", () => {
     const both = [call(ACCOUNT, 'approveVaultChange'), call(VAULT, 'setNonceSecret')];

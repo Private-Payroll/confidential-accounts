@@ -3,13 +3,21 @@ import { readVaultAddress } from 'midnight-identity/profile/company-label';
 import type { AccountGovernance } from 'midnight-identity/profile/records-key';
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { type AssetId, type AssetRegistry, assets as theAssets, formatAmount } from 'vaults-core/core/assets.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
+import { ONE_OFF_WINDOW_CAP_SECONDS } from 'vaults-core/core/proposal-filing.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import type { NetworkName } from 'vaults-core/midnight/network.js';
 import { OneOffRefused } from 'vaults-core/midnight/one-off-record.js';
 import { periodOf, periodWindowOf } from 'vaults-core/midnight/spending-policy-record.js';
 import type { RoundOnChain } from 'vaults-web-shared/governed-call-builder.js';
-import { nothingWasSentBy, type RoundOnThePage, theRoundAsked } from 'vaults-web-shared/governed-call-on-device.js';
+import {
+  askedOfTheChain,
+  nothingWasSentBy,
+  type RoundOnThePage,
+  theRoundAsked
+} from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
+import { serviceNotReached } from 'vaults-web-shared/hand-over.js';
 import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
 import { LegNotRaisedHere } from 'vaults-web-shared/leg-raise-doors.js';
 import { oneOffRaisedByHere, refuseAOneOffToAnotherVendorHere } from 'vaults-web-shared/one-off-here.js';
@@ -20,8 +28,9 @@ import {
   spendingPolicyWith
 } from 'vaults-web-shared/one-off-in-the-wallet.js';
 import { oneOffToPayHere } from 'vaults-web-shared/one-off-raised-here.js';
+import { OneOffPaidAlready, type OneOffsRaised } from 'vaults-web-shared/one-off-under-way.js';
 import { ApprovalNotOwed, notEnoughApprovalsYet } from 'vaults-web-shared/proposal-approved-on-device.js';
-import { ChargeNotYetSeen, type ChargesInFlight } from 'vaults-web-shared/run-charged-here.js';
+import { ChargeNotYetSeen, type ChargesInFlight, RunNotChargedHere } from 'vaults-web-shared/run-charged-here.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { type CoinsKeptHere } from 'vaults-web-shared/vault-coins-kept-here.js';
 import { type SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
@@ -30,13 +39,21 @@ import {
   PaymentLandedUnrecorded,
   PaymentNotAsBuilt,
   PaymentNotYetSeen,
+  PaymentRefusedOnChain,
   type PaymentsInFlight,
   PaymentStillInFlight
 } from 'vaults-web-shared/vault-payment-in-flight.js';
 import { payPubliclyFromCompanyVault, PublicPaymentNotYetSeen } from 'vaults-web-shared/vault-public-payout.js';
+import { StepOvertaken } from 'vaults-web-shared/vault-step-out-refused.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 
-import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
+import {
+  type CompanyChain,
+  type CompanyReach,
+  companyReachFor,
+  keptReach,
+  RECORDS_UNREACHED
+} from './company-reach.js';
 import { companyRecordsFor, paidAmongFor, pureCircuits } from './company-records-in-the-wallet.js';
 import {
   type ActionDefinition,
@@ -46,8 +63,16 @@ import {
   StepRefused,
   type Words
 } from './definition.js';
+import { type Handed } from './hand-over-in-the-wallet.js';
 import { HEX64, NEVER_MATCHES, notAsShown, oneOffAskedOf, why } from './one-off-payment-asked.js';
-import { governedDoorsFor, type Handed, keptInTheWallet, payDoorsFor, raiseDoorsFor } from './one-off-payment-doors.js';
+import {
+  governedDoorsFor,
+  keptInTheWallet,
+  keptPaymentSettled,
+  payDoorsFor,
+  raiseDoorsFor
+} from './one-off-payment-doors.js';
+import { paidMeanwhile } from './paid-meanwhile.js';
 import {
   type ApprovalStop,
   approveStep,
@@ -59,6 +84,7 @@ import {
 } from './proposal-kinds.js';
 import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
+import { vaultCalled } from './vault-named.js';
 
 /*
  * A ONE-OFF PAYMENT OUT OF A COMPANY'S VAULT, MADE IN THE WALLET: it raises or approves the proposal, files the sealed
@@ -75,10 +101,11 @@ export interface OneOffPaymentReach {
   readonly secrets: (person: string) => SecretKeptHere;
   /** A test's own company read; the wallet reads it from the saved keys and the chain. */
   readonly reachFor?: (ctx: StepContext) => Promise<CompanyReach>;
-  /** Where a payment and a charge on their way are kept on this device; the wallet's own storage unless given. */
+  /** Where a payment and a charge on their way, and each one-off raised here, are kept on this device; the wallet's own storage unless given. */
   readonly kept?: (opener: InFlightOpener) => {
     readonly payments: PaymentsInFlight;
     readonly charges: ChargesInFlight;
+    readonly oneOffs: OneOffsRaised;
     readonly coins?: CoinsKeptHere;
   };
   /** The currencies a payment may be made in; the product's own unless given. */
@@ -104,7 +131,6 @@ export const ONE_OFF_STATE = {
 export const ONE_OFF_CHARGE = { charged: 'charged', already: 'already-charged', none: 'none' } as const;
 
 const WINDOW_BEFORE_S = 300n;
-const WINDOW_LONGEST_S = 7n * 86_400n;
 const WAIT_MS = 10 * 60_000;
 const EVERY_MS = 6_000;
 
@@ -120,7 +146,7 @@ export async function oneOffWindowFor(
 ): Promise<{ readonly opensAt: bigint; readonly closesAt: bigint }> {
   const now = BigInt(Math.floor(nowMs / 1000));
   let opensAt = now - WINDOW_BEFORE_S;
-  let closesAt = now + WINDOW_LONGEST_S;
+  let closesAt = now + BigInt(ONE_OFF_WINDOW_CAP_SECONDS);
   const standing = await spendingPolicyWith(records, r.accountId, r.companyKeys, payment);
   if (standing.state === 'set') {
     const period = periodOf(standing.policy, { opensAt: now, closesAt: now + 1n });
@@ -145,7 +171,7 @@ export const oneOffNeeded = (round: RoundOnChain, held: AccountGovernance, vault
 };
 
 /** Polls where the proposal stands on the chain, through this wallet's indexer, until `seen` holds; null when it never does in time. */
-async function untilTheChainShows(
+function untilTheChainShows(
   ctx: StepContext,
   records: CompanyRecordsHere,
   reach: OneOffPaymentReach,
@@ -153,14 +179,17 @@ async function untilTheChainShows(
   seen: (r: RoundOnChain) => boolean
 ): Promise<RoundOnChain | null> {
   const id = chainId.toLowerCase();
-  const waitMs = reach.waitMs ?? WAIT_MS;
-  const everyMs = reach.everyMs ?? EVERY_MS;
-  for (let waited = 0; ; waited += everyMs) {
-    const now = (await records.roundsOnChain!([id]))[id];
-    if (now !== undefined && seen(now)) return now;
-    if (waited >= waitMs) return null;
-    await reach.pause(everyMs, ctx.signal);
-  }
+  return askedOfTheChain(
+    {
+      sleep: (ms) => reach.pause(ms, ctx.signal),
+      waitMs: reach.waitMs ?? WAIT_MS,
+      everyMs: reach.everyMs ?? EVERY_MS
+    },
+    async () => {
+      const now = (await records.roundsOnChain!([id]))[id];
+      return now !== undefined && seen(now) ? now : null;
+    }
+  );
 }
 
 /** A refusal after anything may have been handed over says so; one before says nothing was sent. */
@@ -206,7 +235,7 @@ const paymentShown = (intent: ActIntent, network: NetworkName, registry: AssetRe
       ? []
       : [{ key: 'act.one-off-payment.shown.name', values: { name: f['payeeName'] }, from: 'page' as const }]),
     { key: 'act.one-off-payment.shown.reason', values: { reason: f['reason'] ?? '' }, from: 'page' as const },
-    { key: 'act.one-off-payment.shown.vault', values: { vault: f['vault'] ?? '' }, from: 'page' as const },
+    vaultCalled(intent),
     ...(form === null ? [] : [{ key: `act.one-off-payment.shown.${form}`, from: 'action' as const }])
   ];
 };
@@ -231,6 +260,7 @@ function oneOffCarry(reach: OneOffPaymentReach, read: ReadCompany, here: Approvi
       const records = companyRecordsFor(r, reach, pure);
       const handed: Handed = { over: false };
       const standing = here.standing;
+      let vault: Hex | null = null;
       try {
         const toPay = await oneOffToPayHere(records, r.accountId, r.companyKeys, here.round.id, {
           runPayload: pure.account.runPayload,
@@ -238,7 +268,9 @@ function oneOffCarry(reach: OneOffPaymentReach, read: ReadCompany, here: Approvi
           retrySaltOf: pure.account.retrySaltOf,
           paidAmong: paidAmongFor(records, pure)
         });
+        vault = toPay.order.vault;
         if (toPay.order.payments[0]?.paid === true) {
+          await keptPaymentSettled(ctx, r, reach, toPay.order.vault);
           here.paid = true;
           ctx.tell({ charge: ONE_OFF_CHARGE.none });
           return;
@@ -253,6 +285,16 @@ function oneOffCarry(reach: OneOffPaymentReach, read: ReadCompany, here: Approvi
       } catch (e) {
         if (e instanceof LegNotRaisedHere) throw new StepRefused(why('not-found', { says: e.message }));
         if (e instanceof ChargeNotYetSeen) throw new StepRefused(why('charge-not-seen'));
+        /* Another window may have paid it since it was read, and then there is nothing left to charge. */
+        if (e instanceof RunNotChargedHere && vault !== null) {
+          const since = await paidMeanwhile(ctx, r, reach, { proposal: here.round.chainId, vault });
+          if (since === 'paid') {
+            here.paid = true;
+            ctx.tell({ charge: ONE_OFF_CHARGE.none });
+            return;
+          }
+          if (since !== null) throw new StepRefused(why('payment-on-its-way', { says: since.message }));
+        }
         if (!handed.over && notEnoughApprovalsYet(e)) {
           here.short = true;
           if (standing.outrun === true && standing.removals === undefined) throw new StepRefused(why('outrun'));
@@ -293,6 +335,7 @@ function oneOffCarry(reach: OneOffPaymentReach, read: ReadCompany, here: Approvi
         });
         const payment = order.payments[0]!;
         if (payment.paid === true) {
+          await keptPaymentSettled(ctx, r, reach, order.vault);
           ctx.tell({ state: ONE_OFF_STATE.alreadyPaid });
           return;
         }
@@ -312,6 +355,9 @@ function oneOffCarry(reach: OneOffPaymentReach, read: ReadCompany, here: Approvi
           throw new StepRefused(why('payment-not-recorded', { says: e.message }));
         if (e instanceof PaymentStillInFlight) throw new StepRefused(why('payment-on-its-way', { says: e.message }));
         if (e instanceof PaymentNotAsBuilt) throw new StepRefused(why('payment-not-as-built', { says: e.message }));
+        /* Over, whatever was handed over: the chain refused it, or another step spent its note first. */
+        if (e instanceof PaymentRefusedOnChain || e instanceof StepOvertaken)
+          throw new StepRefused(why('not-paid', { says: e.message }));
         if (!handed.over && notEnoughApprovalsYet(e)) {
           if (here.standing.outrun === true && here.standing.removals === undefined)
             throw new StepRefused(why('outrun'));
@@ -364,6 +410,7 @@ export function oneOffKind(reach: OneOffPaymentReach): ProposalKind {
         return { id: named, chainId: found.oneOff.proposal.chainId };
       } catch (e) {
         if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
+        if (serviceNotReached(e)) throw new StepRefused(RECORDS_UNREACHED);
         if (e instanceof OneOffRefused && NEVER_MATCHES.test(e.message))
           throw new StepRefused(why('not-as-shown', { says: messageOf(e).replace(/\.$/u, '') }));
         throw new StepRefused(why('not-found', { says: messageOf(e) }));
@@ -471,9 +518,14 @@ export function oneOffPaymentAction(reach: OneOffPaymentReach): ActionDefinition
                     r.companyKeys
                   );
                 } catch (e) {
+                  if (e instanceof OneOffPaidAlready) {
+                    await keptPaymentSettled(ctx, r, reach, asked.vault);
+                    throw new StepRefused(why('paid-already', { says: e.message }));
+                  }
                   return refusedAfter(e, handed, 'not-raised', 'raise-may-be-sent');
                 }
                 ctx.tell({ state: ONE_OFF_STATE.raised });
+                if (round.carriedOn === true) ctx.show({ key: 'act.one-off-payment.carried-on' });
                 here.round = { id: round.id, chainId: round.chainId.toLowerCase() };
                 const standing = await untilTheChainShows(
                   ctx,

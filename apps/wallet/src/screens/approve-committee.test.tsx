@@ -1,49 +1,51 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
-import { Buffer as PolyfillBuffer } from 'buffer/';
 import * as L from '@midnightntwrk/ledger-v9';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
+import { Buffer as PolyfillBuffer } from 'buffer/';
 import { identityFromWords, newWords, secretFromWords } from 'midnight-identity/keys/derivation';
-import { parseAsk } from 'midnight-identity/profile/request';
-import type { CommitteeRequest } from 'midnight-identity/profile/request';
 import type { Channel, ChannelWindow } from 'midnight-identity/profile/channel';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
-import { joinedBy, superAdminChangeBytes, superAdminRequestBytes } from 'midnight-identity/profile/committee-sign';
+import { committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
 import type { CommitteeRequestSignature } from 'midnight-identity/profile/committee-sign';
-import type { CommitteeAsk } from 'midnight-identity/profile/request';
 import type {
   ChainRead,
   CommitteeJoinSignature,
-  CommitteeUpdateSignatures,
   CommitteeSigningLedger,
+  CommitteeUpdateSignatures,
   ContractOnTheChain
 } from 'midnight-identity/profile/committee-sign';
-import { committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
-import { watchedStore } from '../testing/settled-store.js';
-import { settled, watchedOpener } from '../testing/settled-channel.js';
-import { ApproveCommittee, type ChainReader } from './approve-committee.js';
+import { joinedBy, superAdminChangeBytes, superAdminRequestBytes } from 'midnight-identity/profile/committee-sign';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { companyFingerprint } from 'midnight-identity/profile/fingerprint';
-import type { LabelReader } from './company-on-chain.js';
-import { Approve } from './approve.js';
-import { approveBeforeThePasskey, forgetApprovalBeforeThePasskey } from '../framing.js';
+import type { CommitteeRequest } from 'midnight-identity/profile/request';
+import type { CommitteeAsk } from 'midnight-identity/profile/request';
+import { parseAsk } from 'midnight-identity/profile/request';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-/*
- * The screen a person sees when a company's page asks this wallet to sign a
- * change to who holds the company's rules: the new committee, who joins, who
- * leaves and the thresholds, worked out by the wallet; one press; and an answer
- * only after the press.
- */
+import { approveBeforeThePasskey, type Consent, forgetApprovalBeforeThePasskey } from '../framing.js';
+import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
+import { settled, watchedOpener } from '../testing/settled-channel.js';
+import { watchedStore } from '../testing/settled-store.js';
+import { Approve } from './approve.js';
+import { ApproveCommittee, type ChainReader } from './approve-committee.js';
+import type { LabelReader } from './company-on-chain.js';
+
+/* The screen for a change to who holds a company's rules: the new committee, who joins and leaves and the thresholds,
+ * worked out by the wallet; one press, and an answer only after it. */
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
+
+/** A value the screen gave with no type of its own, read as the kind the test expects; every field used is then checked. */
+// eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the one place a test names the type
+const readAs = <T,>(value: unknown): T => value as T;
 
 const NOW = 1_755_000_000_000;
 const identity = identityFromWords(TEST_MNEMONIC);
 const SECRET = secretFromWords(TEST_MNEMONIC);
 const ORIGIN = 'https://payroll-a.example';
 /* The company's label, the account that carries it, and one of its vaults. */
-const CO = 'co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071' as CompanyLabel;
-const ACCOUNT = 'dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8' as AccountAddress;
+const CO = standIn<CompanyLabel>('co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071');
+const ACCOUNT = standIn<AccountAddress>('dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8');
 const VAULT = '54ef954a25aefff8e1675af10a852ef29d5de5c63a51b64b978bf7bd0eaeca4e';
 /* The chain, as this wallet reads it: the account carries the company's label. */
 /* Answers for the request's own account only: RED WHEN the screen reads any other address, such as the vault's. */
@@ -91,23 +93,19 @@ const wire = (over: Record<string, unknown> = {}) => ({
   ],
   ...over
 });
-const ask = (over: Record<string, unknown> = {}) => parseAsk(wire(over), ORIGIN, NOW) as CommitteeRequest;
+const ask = (over: Record<string, unknown> = {}) => readAs<CommitteeRequest>(parseAsk(wire(over), ORIGIN, NOW));
 const channelFor = (answers: unknown[]): Channel =>
-  ({
-    answer: (a) => {
-      answers.push(a);
-    },
-    refuse: (r) => {
-      answers.push({ refused: r });
-    },
-    stop: () => {}
-  }) as Channel;
-const consented = { ok: true } as never;
-const ledger = async () => L as unknown as CommitteeSigningLedger;
+  standIn<Channel>({
+    answer: (a) => answers.push(a) > 0,
+    refuse: (r) => answers.push({ refused: r }) > 0,
+    stop: () => undefined
+  });
+const consented: Consent = { ok: true };
+const ledger = async () => standIn<CommitteeSigningLedger>(L);
 const renderWith = (
   request: CommitteeRequest,
   answers: unknown[],
-  consent = consented,
+  consent: Consent = consented,
   declined: string[] = [],
   readLabel: LabelReader = carries,
   readChain: ChainReader = chainOf()
@@ -159,15 +157,15 @@ describe("THE SCREEN FOR SIGNING A CHANGE TO WHO HOLDS A COMPANY'S RULES", () =>
     expect(answers).toEqual([]);
     fireEvent.click(button);
     expect(answers).toHaveLength(1);
-    const answer = answers[0] as CommitteeUpdateSignatures;
+    const answer = readAs<CommitteeUpdateSignatures>(answers[0]);
     expect(answer.schema).toBe('midnight-identity/committee-signatures/v1');
     const exact = new L.MaintenanceUpdate(
       VAULT,
-      [new L.ReplaceAuthority(new L.ContractMaintenanceAuthority(sorted(mine, joining) as never, 1, 4n))],
+      [new L.ReplaceAuthority(new L.ContractMaintenanceAuthority(readAs(sorted(mine, joining)), 1, 4n))],
       3n
     );
     /* RED WHEN: what the press signs is anything but the change the screen showed. */
-    expect(L.verifySignature(mine as never, exact.dataToSign, answer.signatures[0]!.signature as never)).toBe(true);
+    expect(L.verifySignature(standIn(mine), exact.dataToSign, readAs(answer.signatures[0]!.signature))).toBe(true);
     expect(await screen.findByText(/You signed a change to who holds this company's rules/)).toBeTruthy();
     /* RED WHEN: the screen says the change took effect when it reached the chain; it can reach the chain and change nothing. */
     expect(document.querySelector('[data-signed]')!.textContent).toMatch(
@@ -194,7 +192,7 @@ describe("THE SCREEN FOR SIGNING A CHANGE TO WHO HOLDS A COMPANY'S RULES", () =>
     const listed = container.querySelector('[data-new-committee]')!.textContent!;
     for (const k of [mine, joining]) expect(listed).toContain(short(k.value));
     fireEvent.click(screen.getByText('Sign this change'));
-    expect((answers[0] as CommitteeUpdateSignatures).signatures.map((x) => x.address)).toEqual([ACCOUNT, VAULT]);
+    expect(readAs<CommitteeUpdateSignatures>(answers[0]).signatures.map((x) => x.address)).toEqual([ACCOUNT, VAULT]);
   });
 
   it('SHOWS THE FINGERPRINT OF THE LABEL AND THE ACCOUNT TOGETHER, ONCE THE ACCOUNT HAS BEEN READ', async () => {
@@ -209,13 +207,13 @@ describe("THE SCREEN FOR SIGNING A CHANGE TO WHO HOLDS A COMPANY'S RULES", () =>
 
   it("SIGNS NOTHING WHEN THE ACCOUNT CARRIES ANOTHER COMPANY'S LABEL, OR NONE, OR CANNOT BE READ", async () => {
     /* RED WHEN: the button opens, or a fingerprint is shown, before the account is found to carry the label. */
-    const other = 'co_2222222222222222222222222222222222222222222222222222222222222222' as CompanyLabel;
+    const other = standIn<CompanyLabel>('co_2222222222222222222222222222222222222222222222222222222222222222');
     for (const [read, shown] of [
       [async () => ({ of: 'carries', label: other }), 'another-company'],
       [async () => ({ of: 'no-label' }), 'no-label'],
       [async () => ({ of: 'no-account' }), 'no-account'],
       [async () => ({ of: 'unreadable', why: 'offline.' }), 'unreadable'],
-      [() => new Promise<never>(() => {}), 'checking']
+      [() => new Promise<never>(() => undefined), 'checking']
     ] as [LabelReader, string][]) {
       const answers: unknown[] = [];
       const { container } = renderWith(ask(), answers, consented, [], read);
@@ -258,7 +256,7 @@ describe("THE SCREEN FOR SIGNING A CHANGE TO WHO HOLDS A COMPANY'S RULES", () =>
     await screen.findByText('This wallet will not sign this');
     /* RED WHEN: the page's word on who holds a contract now is believed over the chain. */
     expect(container.querySelector('[data-committee-refused]')!.textContent).toMatch(
-      /not on the committee that holds vault .* on the chain/
+      /not on the committee that holds a vault on the chain/
     );
     expect((screen.getByText('Sign this change') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByText('Sign this change'));
@@ -292,7 +290,7 @@ describe("THE SCREEN FOR SIGNING A CHANGE TO WHO HOLDS A COMPANY'S RULES", () =>
     [
       'A CONTRACT THE CHAIN COULD NOT BE READ FOR',
       chainOf({ [VAULT]: { of: 'unreadable', why: 'offline.' } }),
-      /could not read who holds vault/
+      /could not read who holds a vault/
     ]
   ] as [string, ChainReader, RegExp][]) {
     it(`REFUSES ${name}, AND THE BUTTON STAYS SHUT`, async () => {
@@ -310,7 +308,7 @@ describe("THE SCREEN FOR SIGNING A CHANGE TO WHO HOLDS A COMPANY'S RULES", () =>
   it('a press the framing refuses does nothing, and declining is its own button', async () => {
     const answers: unknown[] = [];
     const declined: string[] = [];
-    renderWith(ask(), answers, { ok: false, says: 'too small' } as never, declined);
+    renderWith(ask(), answers, { ok: false, says: 'too small' }, declined);
     await screen.findByText('Sign this change');
     await settled(5);
     expect((screen.getByText('Sign this change') as HTMLButtonElement).disabled).toBe(true);
@@ -335,9 +333,9 @@ describe("A CHANGE OF THE SUPER ADMINS, AND A JOINING KEY'S OWN SIGNATURE, ON TH
       { contract: 'vault', address: VAULT, counter: '3' }
     ]
   };
-  const bytes = superAdminChangeBytes(CO, ACCOUNT, SALT, CHANGE as never);
+  const bytes = superAdminChangeBytes(CO, ACCOUNT, SALT, readAs(CHANGE));
   const hexOf = (b: Uint8Array) => PolyfillBuffer.from(b).toString('hex');
-  const joinedSig = (L.signData(committeeSigningKeyFor(joiner, CO) as never, bytes) as unknown as Key).value;
+  const joinedSig = standIn<Key>(L.signData(standIn(committeeSigningKeyFor(joiner, CO)), bytes)).value;
   const before = chainOf({ [ACCOUNT]: held(sorted(mine, leaving), 2, 1n, null) });
   const superAdmins = (over: Record<string, unknown> = {}) =>
     ask({
@@ -359,7 +357,7 @@ describe("A CHANGE OF THE SUPER ADMINS, AND A JOINING KEY'S OWN SIGNATURE, ON TH
     expect(container.querySelector('[data-joins]')!.textContent).toContain(short(joinerKey.value));
     expect(container.querySelector('[data-leaves]')!.textContent).toContain(short(leaving.value));
     fireEvent.click(button);
-    expect((answers[0] as CommitteeUpdateSignatures).signatures.map((x) => [x.address, x.counter])).toEqual([
+    expect(readAs<CommitteeUpdateSignatures>(answers[0]).signatures.map((x) => [x.address, x.counter])).toEqual([
       [ACCOUNT, '1'],
       [VAULT, '3']
     ]);
@@ -369,7 +367,7 @@ describe("A CHANGE OF THE SUPER ADMINS, AND A JOINING KEY'S OWN SIGNATURE, ON TH
     for (const [over, says] of [
       [{ joined: [] }, /has not signed the change with its own key/],
       [
-        { changeBytes: hexOf(superAdminChangeBytes(CO, ACCOUNT, SALT, { ...CHANGE, threshold: 1 } as never)) },
+        { changeBytes: hexOf(superAdminChangeBytes(CO, ACCOUNT, SALT, readAs({ ...CHANGE, threshold: 1 }))) },
         /not the change it asks/
       ]
     ] as [Record<string, unknown>, RegExp][]) {
@@ -401,7 +399,7 @@ describe("A CHANGE OF THE SUPER ADMINS, AND A JOINING KEY'S OWN SIGNATURE, ON TH
         channel={channelFor(answers)}
         consent={consented}
         whoIsAsking={<p>asker</p>}
-        onDecline={() => {}}
+        onDecline={() => undefined}
         ledger={ledger}
         now={() => NOW}
         readLabel={carries}
@@ -412,10 +410,10 @@ describe("A CHANGE OF THE SUPER ADMINS, AND A JOINING KEY'S OWN SIGNATURE, ON TH
     await settled(5);
     expect(container.querySelector('[data-joining]')).not.toBeNull();
     fireEvent.click(button);
-    const answer = answers[0] as CommitteeJoinSignature;
+    const answer = readAs<CommitteeJoinSignature>(answers[0]);
     expect(answer.schema).toBe('midnight-identity/committee-join/v1');
     /* RED WHEN: the joining signature is over anything but the change's bytes, by anything but this key. */
-    expect(joinedBy(L as never, bytes, joinerKey, answer.signature)).toBe(true);
+    expect(joinedBy(standIn(L), bytes, joinerKey, answer.signature)).toBe(true);
     cleanup();
     /* A key the change never names is not one it installs. */
     const stranger = identityFromWords(newWords().join(' '));
@@ -426,7 +424,7 @@ describe("A CHANGE OF THE SUPER ADMINS, AND A JOINING KEY'S OWN SIGNATURE, ON TH
         channel={channelFor([])}
         consent={consented}
         whoIsAsking={<p>asker</p>}
-        onDecline={() => {}}
+        onDecline={() => undefined}
         ledger={ledger}
         now={() => NOW}
         readLabel={carries}
@@ -454,7 +452,7 @@ describe('THE APPROVAL SURFACE ROUTES A COMMITTEE CHANGE TO THIS SCREEN', () => 
       addEventListener: (_t, h) => {
         handlers.push(h);
       },
-      removeEventListener: () => {}
+      removeEventListener: () => undefined
     };
     render(
       <Approve
@@ -467,13 +465,13 @@ describe('THE APPROVAL SURFACE ROUTES A COMMITTEE CHANGE TO THIS SCREEN', () => 
         embedder={ORIGIN}
       />
     );
-    for (const h of handlers) h({ source: opener, origin: ORIGIN, data: wire() } as unknown as MessageEvent);
+    for (const h of handlers) h(readAs<MessageEvent>({ source: opener, origin: ORIGIN, data: wire() }));
     /* RED WHEN: a committee ask is routed anywhere but its own screen. */
     expect(await screen.findByText(`Change who holds a company's rules, for ${ORIGIN}`)).toBeTruthy();
     await settled(20);
     expect(
       opener.sent.filter(
-        (m) => (m.message as { schema?: string }).schema === 'midnight-identity/committee-signatures/v1'
+        (m) => readAs<{ schema?: string }>(m.message).schema === 'midnight-identity/committee-signatures/v1'
       )
     ).toEqual([]);
   });
@@ -494,7 +492,7 @@ describe("a change approved in the locked wallet's window", () => {
       addEventListener: (_t, h) => {
         handlers.push(h);
       },
-      removeEventListener: () => {}
+      removeEventListener: () => undefined
     };
     approveBeforeThePasskey(parseAsk(wire(), ORIGIN, NOW));
     render(
@@ -509,13 +507,13 @@ describe("a change approved in the locked wallet's window", () => {
         embedder={ORIGIN}
       />
     );
-    for (const h of handlers) h({ source: opener, origin: ORIGIN, data: wire() } as unknown as MessageEvent);
+    for (const h of handlers) h(readAs<MessageEvent>({ source: opener, origin: ORIGIN, data: wire() }));
     const button = await screen.findByText('Sign this change');
-    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(readAs<HTMLButtonElement>(button).disabled).toBe(false));
     await settled(20);
     const signed = () =>
       opener.sent.filter(
-        (m) => (m.message as { schema?: string }).schema === 'midnight-identity/committee-signatures/v1'
+        (m) => readAs<{ schema?: string }>(m.message).schema === 'midnight-identity/committee-signatures/v1'
       );
     /* RED WHEN: a committee change approved before the passkey is signed before the person has seen who joins and who leaves. */
     expect(signed()).toEqual([]);
@@ -528,7 +526,7 @@ describe("a change approved in the locked wallet's window", () => {
 
 describe("A SUPER ADMIN'S REQUEST TO THE COMPANY'S SERVICE", () => {
   const requestWire = { ...wire(), to: undefined, contracts: undefined, record: 'acct_1', user: 'user_1' };
-  const request = () => parseAsk(requestWire, ORIGIN, NOW) as CommitteeAsk;
+  const request = () => readAs<CommitteeAsk>(parseAsk(requestWire, ORIGIN, NOW));
   const renderRequest = (answers: unknown[], readLabel: LabelReader = carries) =>
     render(
       <ApproveCommittee
@@ -537,7 +535,7 @@ describe("A SUPER ADMIN'S REQUEST TO THE COMPANY'S SERVICE", () => {
         channel={channelFor(answers)}
         consent={consented}
         whoIsAsking={<p>asker</p>}
-        onDecline={() => {}}
+        onDecline={() => undefined}
         ledger={ledger}
         now={() => NOW}
         readLabel={readLabel}
@@ -554,15 +552,15 @@ describe("A SUPER ADMIN'S REQUEST TO THE COMPANY'S SERVICE", () => {
     /* RED WHEN: the screen does not show what the signature covers: the person at the site, the company it records and that it stands while signed in. */
     expect(document.querySelector('[data-request-for]')!.textContent).toMatch(/user_1.*acct_1/);
     expect(document.querySelector('[data-request-what]')!.textContent).toMatch(/as long as you are signed in there/);
-    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(readAs<HTMLButtonElement>(button).disabled).toBe(false));
     expect(answers).toEqual([]);
     fireEvent.click(button);
     await waitFor(() => expect(answers).toHaveLength(1));
-    const answer = answers[0] as CommitteeRequestSignature;
+    const answer = readAs<CommitteeRequestSignature>(answers[0]);
     expect(answer.signer.value).toBe(String(mine.value).toLowerCase());
     /* RED WHEN: the press signs anything but the request's bytes with this company's key. */
     expect(
-      joinedBy(L as never, superAdminRequestBytes('acct_1', 'user_1', ACCOUNT), answer.signer, answer.signature)
+      joinedBy(standIn(L), superAdminRequestBytes('acct_1', 'user_1', ACCOUNT), answer.signer, answer.signature)
     ).toBe(true);
     expect(await screen.findByText(/You signed a request as a super admin/)).toBeTruthy();
   });
@@ -573,7 +571,7 @@ describe("A SUPER ADMIN'S REQUEST TO THE COMPANY'S SERVICE", () => {
     const button = await screen.findByText('Sign this request');
     await settled(5);
     /* RED WHEN: the request can be signed before the wallet has read the label on the chain. */
-    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(readAs<HTMLButtonElement>(button).disabled).toBe(true);
     fireEvent.click(button);
     expect(answers).toEqual([]);
   });

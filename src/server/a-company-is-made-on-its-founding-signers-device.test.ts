@@ -21,6 +21,8 @@ import { contractsKept } from '../db/system-views.js';
 import { PostgresCompanyRecords } from '../db/vault-records.js';
 import { freshDatabase } from '../testing/fresh-store.js';
 import { aSignInIssued, theMembersScope, thePersonSignedInBy } from '../testing/scopes-through-their-checks.js';
+import { ContractBook } from '../wiring/account-contract.js';
+import { chainLedger } from '../wiring/chain.js';
 import { accountRoutes } from './account-routes.js';
 import { authedBy } from './authed.js';
 import {
@@ -28,6 +30,7 @@ import {
   recordTheCompanyMadeOnTheDevice,
   secretCarried
 } from './company-made-on-the-device.js';
+import { A_DEPLOYMENT } from './company-vaults.test-support.js';
 import { companyCheck } from './readers-route.js';
 
 const LABEL = companyLabelFrom(`co_${'3d'.repeat(32)}`);
@@ -66,14 +69,11 @@ const request = (founding: unknown, over: Record<string, unknown> = {}) => ({
   ...over
 });
 
-async function aService(opts: { noFiling?: true; wiring?: 'chain' | 'simulated' } = {}) {
+async function aService(opts: { wiring?: 'chain' | 'simulated'; ledger?: Pick<Ledger, 'wiring'> } = {}) {
   const { sql, owner } = await freshDatabase();
   const store = await PostgresStore.open(sql);
   const records = await PostgresCompanyRecords.open(sql);
-  const ledger: Pick<Ledger, 'wiring' | 'takesCompaniesFromTheirFoundingSigner'> = {
-    wiring: opts.wiring ?? 'chain',
-    ...(opts.noFiling ? {} : { takesCompaniesFromTheirFoundingSigner: true })
-  };
+  const ledger: Pick<Ledger, 'wiring'> = opts.ledger ?? { wiring: opts.wiring ?? 'chain' };
   /* Every company record the service filed, write by write; one write's state before its roster. */
   const filed = async (): Promise<unknown[]> =>
     (await owner<{ body: string }[]>`SELECT body FROM company_sealed_records ORDER BY position, kind DESC`).map(
@@ -444,13 +444,14 @@ describe("A COMPANY ITS FOUNDING SIGNER'S DEVICE MADE", () => {
     /* RED WHEN: two companies are recorded with one label. */
     expect([second.status, second.body.code]).toEqual([409, 'company-label-taken']);
     expect(await contractsKept(s.sql)).toHaveLength(1);
-    const none = await aService({ noFiling: true });
-    const f = madeHere();
-    const answer = await none.send(request(f));
-    /* RED WHEN: a company is recorded whose first state was kept nowhere. */
-    expect(answer.status).toBe(503);
-    expect(await contractsKept(none.sql)).toEqual([]);
-    expect(await none.openingsOf(f.account.id)).toBe(0);
+  });
+
+  it('A DEPLOYMENT WITH NO FEE PAYER RECORDS A NEW COMPANY: RECORDING ONE PAYS NOTHING', async () => {
+    const readsOnly = chainLedger(A_DEPLOYMENT, new ContractBook(async () => null, 'chain'));
+    const s = await aService({ ledger: readsOnly });
+    /* RED WHEN: a company made on its founding signer's device is refused because nobody here pays fees. */
+    expect((await s.send(request(madeHere()))).status).toBe(201);
+    expect(await contractsKept(s.sql)).toHaveLength(1);
   });
 });
 
@@ -509,7 +510,7 @@ describe('THE ONE WAY A COMPANY IS CREATED ON A CHAIN', () => {
       aCompanyCreatedOnTheLedger(
         {
           store: s.store,
-          ledger: { wiring: s === sim ? 'simulated' : 'chain', takesCompaniesFromTheirFoundingSigner: true },
+          ledger: { wiring: s === sim ? 'simulated' : 'chain' },
           records: s.records
         },
         s.signInOf(),
@@ -566,7 +567,7 @@ describe('THE ONE WAY A COMPANY IS CREATED ON A CHAIN', () => {
         store: s.store,
         accounts: new AccountService(s.store, new SimulatedLedger(SimulatedCommitments), SimulatedCommitments),
         identity,
-        ledger: { wiring: 'chain', takesCompaniesFromTheirFoundingSigner: true },
+        ledger: { wiring: 'chain' },
         chosen: { name: 'simulated' },
         companyRecordStore: s.records,
         authed: authedBy({ identity, cookieScope: { domain: null, secure: false }, appOrigin: () => undefined }),

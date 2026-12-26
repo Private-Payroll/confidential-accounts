@@ -1,43 +1,34 @@
-/**
- * **A COMPANY'S VENDORS, READ ON THIS DEVICE WITH NO SEAT SECRET.** Every vendor the company's records name is read
- * over all its versions, each opened here with the company's key and believed only when a seat this device believes
- * filed it and the version names that seat as its maker. A believed vendor is payable only while every version names
- * the address the first was filed with, and, for an unshielded address they claimed, with their wallet's signed claim
- * of it checked where the ledger loads (`claimRefusal`). A page reads vendors through this alone; admitting or
- * changing one signs with a seat's key and is done in the wallet (`admitVendorHere`, `changeVendorHere`).
- */
+/** A company's vendors, read on this device with no seat secret: every version opened here and believed only when a
+ * believed seat filed it as its maker. Admitting or changing one signs with a seat's key, in the wallet. */
+import { readAddressClaim, typedAddressIsShielded } from 'midnight-identity/profile/address-claim';
 import type { KeysHeld } from 'vaults-core/core/company-key.js';
-import { keysByPurpose } from './keys-by-purpose.js';
 import { madeByRefusal, whyVendorNotPayable } from 'vaults-core/core/person-record.js';
-import { openVendor, vendorVersionsRefusal, type VendorRecord } from 'vaults-core/core/vendor-record.js';
+import { openVendor, type VendorRecord, vendorVersionsRefusal } from 'vaults-core/core/vendor-record.js';
 import type { NetworkName } from 'vaults-core/midnight/network.js';
+import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
 import {
   fromCompanyWire,
-  verifiedCompanyFiler,
-  type SealedCompanyRecord
+  type SealedCompanyRecord,
+  verifiedCompanyFiler
 } from 'vaults-core/midnight/sealed-record-wire.js';
 import { companyRecordKey } from 'vaults-core/midnight/seat-directory.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
-import { readAddressClaim, typedAddressIsShielded } from 'midnight-identity/profile/address-claim';
-import { judgeIn, kindAsked, namedHere, type DirectoryRead } from './vault-page-doors.js';
-import type { InvitingCompany } from './invitation-on-device.js';
+
+import { type InvitingCompany, isRecord } from './invitation-refusals.js';
+import { keysByPurpose } from './keys-by-purpose.js';
 import {
   claimFor,
-  everyVersionAsked,
-  versionsAskedTogether,
   type ClaimRefusal,
-  type ListsReach
+  everyVersionAsked,
+  type ListsReach,
+  versionsAskedTogether
 } from './people-read-here.js';
+import { type DirectoryRead, judgeIn, kindAsked, namedHere } from './vault-page-doors.js';
 
 /** One vendor as this device read them: the newest version of their entry, and its version number. */
 export interface VendorHere {
   readonly vendor: VendorRecord;
   readonly version: number;
-  /**
-   * Whether the service holds a hand-over waiting to be admitted for this vendor. Set only when the read was asked for it
-   * (`readVendorsHere`'s `handedOver` option) and the vendor is pending with no code yet; absent when not asked, not pending, or
-   * the service did not answer.
-   */
+  /** Whether a hand-over waits to be admitted; set only when the read asked and the vendor is pending with no code. */
   readonly handedOver?: boolean;
 }
 
@@ -48,13 +39,7 @@ export interface VendorsHere {
   readonly notPayable: readonly { readonly here: VendorHere; readonly why: string }[];
 }
 
-/**
- * What reading the company's vendors needs of a device, and no more: the company and the keys it holds, the company's
- * view its reads go through (`ListsReach`), the company's records as this device believes them, the network addresses are
- * read on, and where a wallet's signed claim of an address is checked. A seat's device passes itself (`PeopleDevice`);
- * a page, or a wallet that only checks a payment against a vendor, passes this. Through the company's view, every
- * vendor's versions are read in one request, and whether a hand-over waits is asked through it too.
- */
+/** What reading the company's vendors needs of a device, and no more; a seat's device passes itself. */
 interface VendorsReadWith {
   readonly company: Pick<InvitingCompany, 'id' | 'label' | 'viewingKey'>;
   readonly directory: DirectoryRead;
@@ -70,10 +55,8 @@ async function versionsOf(d: VendorsReader, id: string): Promise<SealedCompanyRe
   return b.versions.map((w) => fromCompanyWire(w, { company: d.company.id, kind: 'vendor', id }).sealed);
 }
 
-/**
- * Every version of a vendor opened here, oldest first, or null when any is not believed: each must be the next
- * version, filed by a seat the company's records hold as filing it, and name that seat as its maker.
- */
+/** Every version of a vendor opened here, oldest first, or null when any is not believed: each must be the next
+ * version, filed by a seat the records hold as filing it, and name that seat as its maker. */
 export async function believedVersionsOf(
   d: VendorsReader,
   id: string,
@@ -122,11 +105,8 @@ const claimRefusalHere = async (d: VendorsReader, v: VendorRecord): Promise<stri
   return refused === null ? null : `their claim of the address they were added by is refused: ${refused}`;
 };
 
-/**
- * Why an active vendor is not paid, or null: the payable check for vendors (`whyVendorNotPayable`, dated when `period` is given),
- * their address across their versions (`vendorVersionsRefusal`), and, once they claimed an unshielded typed address,
- * their wallet's claim of it, whose signature is checked by the reader's `claimRefusal`.
- */
+/** Why an active vendor is not paid, or null: the payable check, their address across versions and, once claimed,
+ * their wallet's claim of an unshielded typed address. */
 const vendorNotPayableHere = async (
   d: VendorsReader,
   versions: readonly VendorRecord[],
@@ -138,12 +118,7 @@ const vendorNotPayableHere = async (
   );
 };
 
-/**
- * Why a vendor who is pending or has left has no address of record, or null: the same rules fix their address as an
- * active vendor's - their address across their versions (`vendorVersionsRefusal`), and, when their record names an
- * address, the address they were added by or their own wallet's signed code for it, its keys and their wallet's claim
- * (`whyVendorNotPayable` with their standing and dates aside). A vendor with no address yet has none to check.
- */
+/** Why a pending or departed vendor has no address of record, or null: the same rules fix it as an active one's. */
 const addressOfRecordRefusalHere = async (
   d: VendorsReader,
   versions: readonly VendorRecord[]
@@ -157,22 +132,15 @@ const addressOfRecordRefusalHere = async (
 /** Whether the service holds a hand-over for this vendor, asked through the company's view; undefined when it did not answer. */
 async function handoverWaitsHere(d: VendorsReader, id: string): Promise<boolean | undefined> {
   try {
-    return ((await d.view.vendorHandovers([id]))[0] as { readonly inbox?: unknown } | null)?.inbox != null;
+    const answer = (await d.view.vendorHandovers([id]))[0];
+    return isRecord(answer) && answer.inbox !== null && answer.inbox !== undefined;
   } catch {
     return undefined;
   }
 }
 
-/**
- * **EVERY VENDOR ON THE COMPANY'S VENDOR LIST, OPENED HERE.** The vendors are the ones the company's records name;
- * each is read over all its versions. One whose versions the service did not give, or any version of which this
- * device does not believe, is named in `notBelieved`. An active one who is not payable, whoever filed them, is named
- * in `notPayable` with why; so is one who is pending or has left whose address is not their address of record
- * (`addressOfRecordRefusalHere`), so nothing ever pays them at an address the rules do not fix. Given a period, a
- * vendor outside their dates for all of it is not payable either. Given `handedOver`, each pending vendor with no code
- * is also asked of the service whether a hand-over waits: one request for all of them through the company's view;
- * callers that do not ask send nothing more.
- */
+/** Every vendor on the company's list, opened here; one not believed, or not payable, is named with why.
+ * Given `handedOver`, the service is asked in one request whether a hand-over waits for those pending. */
 export async function readVendorsHere(
   d: VendorsReader,
   period?: string,
@@ -216,11 +184,8 @@ export async function readVendorsHere(
   return { vendors, notBelieved, notPayable };
 }
 
-/**
- * `readVendorsHere` for a reader that holds the company's keys as `keys`, as the doors that read one-offs do
- * (`OneOffsHere.keys`): a wallet checking a payment against a vendor, which opens their entries with the company's
- * key it already holds and sends nothing of it anywhere.
- */
+/** `readVendorsHere` for a reader that holds the company's keys as `keys`: a wallet checking a payment against
+ * a vendor, which sends nothing of the key anywhere. */
 export const readVendorsWithKeys = (
   company: Pick<InvitingCompany, 'id' | 'label'>,
   keys: KeysHeld,

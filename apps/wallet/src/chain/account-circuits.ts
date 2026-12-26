@@ -3,7 +3,7 @@ import { ACCOUNT_CIRCUITS_A_DEVICE_PROVES } from 'vaults-core/midnight/deferral.
 import {
   ACCOUNT_CIRCUITS_EVERY_VAULT_CIRCUIT_CALLS,
   VAULT_CIRCUITS,
-  vaultCircuitsProvedBy
+  VAULT_CIRCUITS_A_WALLET_PROVES
 } from 'vaults-core/midnight/vault-contract.js';
 
 /**
@@ -13,7 +13,7 @@ import {
 export const ACCOUNT_CIRCUITS_THE_WALLET_PROVES: readonly string[] = ACCOUNT_CIRCUITS_A_DEVICE_PROVES;
 
 /** The vault circuits this wallet proves itself, as the vault's table names them; it holds no key for any other. */
-export const VAULT_CIRCUITS_THE_WALLET_PROVES: readonly string[] = vaultCircuitsProvedBy('wallet');
+export const VAULT_CIRCUITS_THE_WALLET_PROVES: readonly string[] = VAULT_CIRCUITS_A_WALLET_PROVES;
 
 const EVERY_CALL: Readonly<Record<string, readonly string[] | undefined>> = ACCOUNT_CIRCUITS_EVERY_VAULT_CIRCUIT_CALLS;
 

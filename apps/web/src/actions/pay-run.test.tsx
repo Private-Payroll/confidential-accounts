@@ -21,7 +21,7 @@ vi.hoisted(() => {
 });
 const kr = vi.hoisted(() => ({
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   steps: [] as { step: number; steps: number }[],
   hold: null as Promise<void> | null,
   company: null as unknown,
@@ -149,7 +149,8 @@ const records = () => ({
   name: 'Northwind',
   signers: [],
   approvalsNeeded: { of: 'read', value: 2 },
-  proposals: { of: 'read', value: [] }
+  proposals: { of: 'read', value: [] },
+  vaults: { of: 'read', value: [] }
 });
 const session = () => ({
   person: { id: 'u1', name: 'Priya' },
@@ -199,9 +200,8 @@ const stopped = (refused?: string, over: Record<string, unknown> = {}) => ({
   of: 'stopped',
   step: 3,
   steps: 4,
-  relayed: 0,
   unconfirmed: 0,
-  why: refused === undefined ? 'relay-refused' : 'check-failed',
+  why: refused === undefined ? 'call-refused' : 'check-failed',
   ...(refused === undefined ? {} : { refused }),
   ...over
 });
@@ -216,7 +216,6 @@ beforeEach(() => {
   kr.ended = {
     of: 'done',
     steps: 5,
-    relayed: 2,
     outcome: { state: 'paid', paid: 2, owed: 0, unseen: 0, charge: 'none' }
   };
 });
@@ -299,14 +298,13 @@ describe('what comes back', () => {
     kr.ended = {
       of: 'done',
       steps: 5,
-      relayed: 1,
       outcome: { state: 'partly-paid', paid: 1, owed: 1, unseen: 0, charge: 'charged' }
     };
     await draw();
     await press('[data-action=pay-run]');
     expect(q('[data-pay-state=partly-paid]')!.textContent).toBe(words('payRun.done.partly', { paid: 1, owed: 1 }));
     expect(button('[data-action=pay-run]')!.disabled).toBe(false);
-    kr.ended = { of: 'done', steps: 5, relayed: 1, outcome: { state: 'partly-paid', paid: 1, owed: 0, unseen: 1 } };
+    kr.ended = { of: 'done', steps: 5, outcome: { state: 'partly-paid', paid: 1, owed: 0, unseen: 1 } };
     await press('[data-action=pay-run]');
     expect(q('[data-pay-state=partly-paid]')!.textContent).toBe(
       words('payRun.done.partly.unseen', { paid: 1, owed: 0, unseen: 1 })
@@ -319,7 +317,6 @@ describe('what comes back', () => {
     kr.ended = {
       of: 'done',
       steps: 3,
-      relayed: 0,
       outcome: { state: 'already-paid', paid: 0, owed: 0, charge: 'none' }
     };
     await draw();
@@ -327,7 +324,7 @@ describe('what comes back', () => {
     expect(q('[data-pay-state=already-paid]')!.textContent).toBe(EN['payRun.done.already']);
     expect(button('[data-action=pay-run]')!.disabled).toBe(true);
     cleanup();
-    kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: { state: 'awaiting-approvals', approvals: 1, needed: 2 } };
+    kr.ended = { of: 'done', steps: 3, outcome: { state: 'awaiting-approvals', approvals: 1, needed: 2 } };
     await draw();
     await press('[data-action=pay-run]');
     expect(button('[data-action=pay-run]')!.disabled).toBe(false);

@@ -1,46 +1,40 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from './testing/render.js';
 import { IDBFactory } from 'fake-indexeddb';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * EACH STORED STATE, WIRED TO ITS SCREEN — the second half. The two
- * half-state screens were rendered by no test, so their take-a-copy gates
- * survived being switched off and wiring the wrong screen to a phase
- * survived. This renders the real `App` over real storage states and asserts
- * what a person would actually see.
- */
+import { act, cleanup, fireEvent, render, screen, waitFor } from './testing/render.js';
+
+/* Each stored state opens its own screen: the real `App` over real storage, asserted as a person sees it. */
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): void => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
 }));
 
 vi.mock('midnight-identity', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('midnight-identity')>();
+  const actual = await importOriginal<typeof Identity>();
   return { ...actual, verifyAssertion: vi.fn() };
 });
 
 import { Buffer as PolyfillBuffer } from 'buffer/';
-import { usePasskey } from 'midnight-identity/browser';
+import type * as Identity from 'midnight-identity';
 import { verifyAssertion } from 'midnight-identity';
+import { usePasskey } from 'midnight-identity/browser';
 import { newSecret } from 'midnight-identity/keys/derivation';
-
-/* jsdom is its own realm: Node's `Buffer` global fails the crypto libraries'
- * `instanceof Uint8Array` checks under it (see home.test.tsx's note).
- * The route-guard test renders the real Home — address derivation and
- * all — so the same polyfill applies here. */
-(globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
-import { splitSecret } from 'midnight-identity/recovery/pieces';
-import type { Placement } from 'midnight-identity/recovery/pieces';
 import type { Passkey } from 'midnight-identity/passkey/verify';
-import { App } from './app.js';
-import { SessionProvider } from './session.js';
+import type { Placement } from 'midnight-identity/recovery/pieces';
+import { splitSecret } from 'midnight-identity/recovery/pieces';
+
 import { savePasskey, saveSecret, saveSecuredSetup } from './accounts/storage.js';
 import { ORIGINAL_SLOT } from './accounts/wallets-held.js';
+import { App } from './app.js';
 import { INDEXER_HOST } from './config.js';
+import { SessionProvider } from './session.js';
+
+/* jsdom is its own realm, where Node's `Buffer` fails the crypto libraries' `instanceof Uint8Array`. */
+(globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
 const passkeyFixture = (credentialId: string): Passkey => ({
   credentialId,
@@ -53,6 +47,14 @@ const passkeyFixture = (credentialId: string): Passkey => ({
   syncsToACloud: false,
   backedUpNow: false,
   transports: []
+});
+
+const anAssertionOf = (credentialId: string): Identity.AssertionInput => ({
+  credentialId,
+  clientDataJSON: new Uint8Array(),
+  authenticatorData: new Uint8Array(),
+  signature: new Uint8Array(),
+  userHandle: 'person-1'
 });
 
 const PLACEMENTS: readonly Placement[] = [
@@ -167,8 +169,14 @@ describe('the recover route refuses to open over a live wallet', () => {
      * primary button whose landing replaces the wallet that is open. */
     savePasskey(passkeyFixture('cred-1'), ORIGINAL_SLOT);
     await saveSecret(newSecret());
-    vi.mocked(usePasskey).mockResolvedValue({ credentialId: 'cred-1' } as never);
-    vi.mocked(verifyAssertion).mockResolvedValue({ passkey: passkeyFixture('cred-1') } as never);
+    vi.mocked(usePasskey).mockResolvedValue(anAssertionOf('cred-1'));
+    vi.mocked(verifyAssertion).mockResolvedValue({
+      personHandle: 'person-1',
+      signCount: 0,
+      userVerified: true,
+      backedUpNow: false,
+      passkey: passkeyFixture('cred-1')
+    });
     mount();
     fireEvent.click(screen.getByText('Unlock with your passkey'));
     expect(await screen.findByText('Every wallet')).toBeTruthy();
@@ -184,6 +192,8 @@ describe('navigation moves focus to the new screen — keyboard and screen reade
   it('a route change focuses the page body; the first render does not steal focus', async () => {
     mount();
     expect(await screen.findByText('Your wallet on Midnight.')).toBeTruthy();
+    /* What the first screen does with focus is let finish before it is read. */
+    await act(async () => Promise.resolve());
     expect(document.activeElement === document.querySelector('[data-page-body]')).toBe(false);
     window.location.hash = '#/recover';
     await screen.findByText('Recover an account.');

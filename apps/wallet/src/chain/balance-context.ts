@@ -1,17 +1,12 @@
 import { createContext } from 'react';
-import { startBalance } from './balance.js';
-import type { BalanceEngine } from './balance.js';
-import { startUnshieldedBalance } from './unshielded.js';
-import { startDustBalance } from './dust.js';
 
-/**
- * ALL THREE ENGINES, ONE SEAM — the balance is two-sided (shielded
- * and unshielded are different wallets over different keys reading different
- * coins), and the third is DUST, the token fees are paid in, read by
- * its own wallet over its own key. The defaults are the REAL engines — still
- * safe, because nothing invokes an engine until a person presses "Check the
- * balance"; a test that exercises the press provides fakes here.
- */
+import type { BalanceEngine } from './balance.js';
+import { startBalance } from './balance.js';
+import { startDustBalance } from './dust.js';
+import { turnNightIntoDust } from './dust-registered.js';
+import { startUnshieldedBalance } from './unshielded.js';
+
+/** What reads each of a wallet's three balances. Nothing runs until a person presses "Check the balance". */
 export interface BalanceEngines {
   readonly shielded: BalanceEngine;
   readonly unshielded: BalanceEngine;
@@ -23,3 +18,6 @@ export const BalanceEnginesContext = createContext<BalanceEngines>({
   unshielded: startUnshieldedBalance,
   dust: startDustBalance
 });
+
+/** What turns a wallet's NIGHT into a source of DUST, on the person's press. */
+export const NightIntoDustContext = createContext(turnNightIntoDust);

@@ -17,7 +17,8 @@ import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import { NotHandedOver } from 'vaults-web-shared/hand-over.js';
 
-import { type CompanyReach, governanceDoorsFor } from './company-reach.js';
+import { governanceDoorsFor } from './company-doors-of-the-step.js';
+import { type CompanyReach } from './company-reach.js';
 import type { StepContext } from './definition.js';
 import { sentFromTheOwnWallet } from './pay-key-sealed-here.js';
 import { ActionStopped } from './run.js';

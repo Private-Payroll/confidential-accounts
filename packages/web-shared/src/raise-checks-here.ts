@@ -9,6 +9,7 @@ import { type AssetId, assets as theAssets } from 'vaults-core/core/assets.js';
 import type { KeysHeld } from 'vaults-core/core/company-key.js';
 import { evaluatePolicy } from 'vaults-core/core/company-policy.js';
 import { CLOCK_AHEAD_SECONDS } from 'vaults-core/core/proposal-filing.js';
+import { becauseOf } from 'vaults-core/core/refused-because.js';
 import { isLiveRound } from 'vaults-core/core/retry-cover.js';
 import { assetOfLeg, legEmployees, legName, listOfRun, openSealedRun } from 'vaults-core/core/run-legs.js';
 import {
@@ -24,7 +25,6 @@ import {
   unaccountedRefusalHere
 } from 'vaults-core/core/run-raising.js';
 import type { Account, PayrollRun, Role, RunLeg, SealedProposal } from 'vaults-core/core/types.js';
-import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import type { PaymentFacts } from 'vaults-core/midnight/payout-tree.js';
 import { registerFor, skippedIndices } from 'vaults-core/midnight/run-skips.js';
 
@@ -466,9 +466,7 @@ export async function refuseWhatNoRoundMay(
       c.check(round, facts);
     } catch (e) {
       /* Said once, by whoever refused the proposal, what was not done. */
-      const why = messageOf(e)
-        .replace(/\s*Nothing was built or sent\.\s*$/u, '')
-        .replace(/\.?\s*$/u, '');
+      const why = becauseOf(e).replace(/\.?\s*$/u, '');
       throw new RoundRefusedHere(c.name, why, { cause: e });
     }
   }

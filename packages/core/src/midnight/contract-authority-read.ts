@@ -1,5 +1,5 @@
 /** What maintenance authority a deployed contract carries on the chain, and whether it is the one the company meant to install. */
-import { authorityIn } from 'midnight-identity/profile/contract-authority';
+import { authorityIn, type ContractAuthority } from 'midnight-identity/profile/contract-authority';
 
 import type { MaintenanceAuthorityChoice, TaggedKey } from './partial-contract.js';
 
@@ -47,7 +47,11 @@ export function authorityShapeOf(committee: readonly AuthorityKey[], threshold: 
 /** The authority off a `ContractState` as `authorityIn` reads it, with its shape, or a refusal naming what was missing. */
 export function authorityFromContractState(state: unknown): OnChainAuthority | { why: string } {
   const read = authorityIn(state);
-  if ('why' in read) return { why: read.why };
+  return 'why' in read ? { why: read.why } : authorityWithItsShape(read);
+}
+
+/** An authority as a device read it, with the shape worked out from it. */
+export function authorityWithItsShape(read: ContractAuthority): OnChainAuthority {
   const committee = read.committee.map((k) => ({ tag: k.tag, value: k.value }));
   const distinct = new Set(committee.map((k) => `${k.tag.toLowerCase()}:${k.value}`));
   return {

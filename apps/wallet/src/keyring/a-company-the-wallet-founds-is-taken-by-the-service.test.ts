@@ -123,7 +123,7 @@ async function theService() {
         const answer = await aCompanyCreatedOnTheLedger(
           {
             store,
-            ledger: { wiring: 'chain', takesCompaniesFromTheirFoundingSigner: true },
+            ledger: { wiring: 'chain' },
             records
           },
           async () => (await aSignInIssued(sql, store, as)).signed,

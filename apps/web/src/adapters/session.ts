@@ -38,17 +38,6 @@ export const companiesReadThisVisit = async (): Promise<readonly string[]> =>
 /* Who is signed in, signing in with the person's account and signing out: this file talks to the service, holds no
  * key and opens no company, and hands the keyring each sign-in and each forgetting. */
 
-/** Loads `warmTheProving` only once somebody is signed in, so the first download does not carry it; never fails the sign-in it follows. */
-const startWarmingTheProving = (): void => {
-  void import('./proving-warmed.js')
-    .then((m) => {
-      m.warmTheProving();
-    })
-    .catch(() => {
-      /* warming is a speed-up only: a load that fails changes nothing of the sign-in */
-    });
-};
-
 /** The service's addresses and the words of its protocol, never shown. */
 const SERVICE = {
   anotherPerson: 'another-person',
@@ -212,13 +201,13 @@ export async function whoIsSignedIn(
   const person = r.status === 200 ? personFrom(r.body.user) : null;
   if (person === null) return { of: OF.unreachable };
   prepared = person.id;
-  /* The keyring holds keys for one person; a tab now signed in as somebody else drops them. */
+  /* The keyring holds keys for one person; a tab now signed in as somebody else drops them. One just loaded holds nobody's. */
   const { currentUser, forgetLocally } = await keyring();
-  if (currentUser()?.id !== person.id) forgetLocally();
+  const held = currentUser();
+  if (held !== null && held.id !== person.id) forgetLocally();
   listed = { person: person.id, rows: Array.isArray(r.body.accounts) ? (r.body.accounts as unknown[]) : [] };
   approvalsRead = null;
   listedReads.clear();
-  startWarmingTheProving();
   return { of: OF.signedIn, person, companies: await withCreationsKeptHere(person.id, companiesFrom(r.body.accounts)) };
 }
 
@@ -531,7 +520,6 @@ export async function signIn(asking: Asking): Promise<SignedIn> {
     } catch {
       forgetLocally();
     }
-    startWarmingTheProving();
     return { of: OF.signedIn, person, firstTime: answer.body.created === true };
   } finally {
     /* However it ended, the account is put away: an ask that finished has closed it already, and a second close is not a second event. */

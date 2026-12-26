@@ -4,6 +4,7 @@
  */
 import { companyKeyOfPayKey, keyCheckOf, openedPrevious } from 'vaults-core/core/company-key.js';
 import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { RefusedBecause } from 'vaults-core/core/refused-because.js';
 import { payKeyLinkInTheField } from 'vaults-core/midnight/pay-key-epochs.js';
 import { copiesNotSealedIn, type PayKeyWrapsRead } from 'vaults-core/midnight/pay-key-wraps.js';
 import { directoryEntry } from 'vaults-core/midnight/record-manifest.js';
@@ -104,9 +105,9 @@ export interface CompanyKeyHere {
 }
 
 /** Nothing new is sealed: the company's key is being changed, or this seat holds no copy of the newest key or its seed. */
-export class CompanyKeyBeingChanged extends Error {
+export class CompanyKeyBeingChanged extends RefusedBecause {
   constructor(why: string) {
-    super(`${why}. Nothing was sealed. Everything sealed under a key this device holds still opens.`);
+    super(`${why}.`, 'Nothing was sealed. Everything sealed under a key this device holds still opens.');
     this.name = 'CompanyKeyBeingChanged';
   }
 }

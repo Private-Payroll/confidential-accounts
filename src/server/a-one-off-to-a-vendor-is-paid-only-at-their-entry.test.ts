@@ -5,12 +5,13 @@
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { payeeAt } from 'vaults-core/core/payee-keys.js';
 import { sealVendor } from 'vaults-core/core/vendor-record.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
-import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import { payeeFor } from 'vaults-core/testing/payees.js';
 import { vaultDetails } from 'vaults-core/testing/vault-details.js';
-import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { type InvitingCompany } from 'vaults-web-shared/invitation-refusals.js';
 import {
   type OneOffsHere,
   oneOffsHere,
@@ -181,13 +182,13 @@ describe("A ONE-OFF TO A VENDOR ENTRY IS PAID ONLY AT THE ENTRY'S OWN ADDRESS", 
     await expect(raiseOneOffHere(raisingOn(CY), asked(printer, addressOf(92)))).rejects.toThrow(
       /pays another address than the vendor entry it names/u
     );
-    await expect(raiseOneOffHere(raisingOn(CY), asked('ven_00000000000000000000', addressOf(91)))).rejects.toThrow(
-      /the vendor entry it names is not one this device believes/u
-    );
+    await expect(
+      raiseOneOffHere(raisingOn(CY), asked('ven_00000000000000000000', addressOf(91), { amount: 78n }))
+    ).rejects.toThrow(/the vendor entry it names is not one this device believes/u);
     /* RED WHEN: a page that cannot read the company's vendors raises a one-off naming one. */
-    await expect(raiseOneOffHere(oneOffRaiseDoorsOf(CY), asked(printer, addressOf(91)))).rejects.toThrow(
-      /cannot read the company's vendors/u
-    );
+    await expect(
+      raiseOneOffHere(oneOffRaiseDoorsOf(CY), asked(printer, addressOf(91), { amount: 78n }))
+    ).rejects.toThrow(/cannot read the company's vendors/u);
   }, 170_000);
 
   it('RED WHEN: a one-off a device raised at another address than the vendor entry it names passes the checks another device runs before approving or paying it', async () => {
@@ -249,7 +250,7 @@ describe("A ONE-OFF TO A VENDOR ENTRY IS PAID ONLY AT THE ENTRY'S OWN ADDRESS", 
     );
     /* Ada's seat files Acme's second version: they have left, and their record pays the other address, at its own keys, with no code from Acme's wallet. */
     const first = (await readVendorsHere(peopleOn(ADA))).vendors.find((v) => v.vendor.id === acme)!.vendor;
-    const rec = signCompanyFiling(
+    const rec = signedWithItsEntry(
       sealVendor(
         {
           ...first,

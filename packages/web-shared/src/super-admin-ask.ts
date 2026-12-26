@@ -1,23 +1,21 @@
-/**
- * **WHAT A SUPER ADMIN'S PAGE ASKS OF THE PERSON'S WALLET, AND THE REQUEST IT CARRIES TO THE SERVICE.**
- *
- * A super admin need not hold a seat, so the page names the company by its label and account as a link gave them,
- * and the wallet checks both on the chain before it signs anything. The wallet's signature on the request
- * (`superAdminRequestBytes`) rides on every call to the routes of a change of the super admins, and the service lets it
- * in only while the key holds the company's account on the chain or joins it in a change kept there.
- */
+/** What a super admin's page asks of the person's wallet, and the signed request it carries to the service. They need hold
+ * no seat, so the company is named by its label and account, and the wallet checks both on the chain. */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { superAdminHeaderFor, SUPER_ADMIN_HEADER } from 'vaults-core/midnight/super-admin-request.js';
+import { SUPER_ADMIN_HEADER, superAdminHeaderFor } from 'vaults-core/midnight/super-admin-request.js';
+
+import { walletCallsOnPage } from './asks-on-page.js';
+import { readsAreStale, STALE } from './company-reads-stale.js';
+import { currentUser, isSignedIn, savedKeysForTheWallet } from './keyring.js';
 import type { SuperAdminDoors } from './super-admin-change.js';
-import { currentUser, isSignedIn } from './keyring.js';
+import { actInTheWallet, type ActOutcome } from './wallet-act.js';
 import { showWaitingFor } from './wallet-asks.js';
-import { walletInThisPage } from './wallet-frame.js';
-import { openWalletDialog, US_TO_A_WALLET, type Openable, type WalletDialog } from './wallet-sign-in.js';
 import {
   askWalletToSignSuperAdminUpdates,
   askWalletToSignTheChange,
   askWalletToSignTheRequest
 } from './wallet-committee.js';
+import { walletInThisPage } from './wallet-frame.js';
+import { type Openable, openWalletDialog, US_TO_A_WALLET, type WalletDialog } from './wallet-sign-in.js';
 
 type Key = { readonly tag: string; readonly value: string };
 
@@ -50,11 +48,8 @@ async function inTheWallet<T>(
 /** The signed request, per company and person, for this visit only: one press in the wallet serves every call after it. */
 const signed = new Map<string, { readonly key: Key; readonly header: string }>();
 
-/**
- * **THE PERSON'S KEY FOR THE COMPANY, AND THE HEADER THAT CARRIES THEIR SIGNED REQUEST.** Asked of the wallet once per
- * company and person on a visit; the key is the one the wallet signed the request with, so the page never takes a key
- * on the service's word.
- */
+/** The person's key for the company and the header that carries their signed request, asked of the wallet once per company
+ * and person on a visit; the key is the one the wallet signed with, never one the service gave. */
 export async function superAdminSigned(
   company: SuperAdminCompany,
   walletOrigin: string,
@@ -86,6 +81,56 @@ export async function superAdminSigned(
     signed.set(at, held);
   }
   return { key: held.key, headers: { [SUPER_ADMIN_HEADER]: held.header } };
+}
+
+/**
+ * Sends what is left of a change of who holds the company's contracts from this person's wallet, or with no `change`
+ * brings its vaults to the committee holding its account. Their saved keys are never handed over: it needs none.
+ * @param change The change's identity, where the super admins raised one.
+ * @param asSuperAdmin True where the person may hold no seat, so each call carries their signed request.
+ */
+export async function changeSuperAdminsInTheWallet(
+  company: SuperAdminCompany,
+  walletOrigin: string,
+  asked: { readonly change?: string; readonly asSuperAdmin: boolean },
+  view: Openable = walletInThisPage(window)
+): Promise<ActOutcome> {
+  const person = currentUser()?.id;
+  if (person === undefined) throw new Error('not signed in');
+  /* Handed in sealed, for the account this wallet may keep for the company; the action changes nothing in them. */
+  const keyring = await savedKeysForTheWallet();
+  const headers = asked.asSuperAdmin ? (await superAdminSigned(company, walletOrigin, view)).headers : undefined;
+  const send = walletCallsOnPage(() => currentUser()?.id ?? null, headers);
+  try {
+    return await inTheWallet(walletOrigin, view, (dialog) =>
+      actInTheWallet(
+        view,
+        walletOrigin,
+        {
+          intent: {
+            name: 'change-super-admins',
+            record: company.accountId,
+            company: company.label,
+            account: company.account,
+            ...(asked.change === undefined ? {} : { change: asked.change })
+          },
+          call: async (request) => {
+            if (currentUser()?.id !== person)
+              throw new Error('the person signed in changed, so nothing more is sent for this action.');
+            return send(request);
+          },
+          savedKeys: { person, keyring, keep: async () => null },
+          minutes: 30,
+          name: US_TO_A_WALLET.name,
+          rdns: US_TO_A_WALLET.rdns
+        },
+        dialog
+      )
+    );
+  } finally {
+    /* Whatever was sent, what this page read of the company came before it. */
+    readsAreStale({ company: company.accountId, why: STALE.actedInTheWallet, signedIn: true });
+  }
 }
 
 /** The wallet as a super admin's doors reach it: its key for the company, its update signatures and its own signature on a change. */

@@ -1,48 +1,28 @@
+/** The wallet's public side: its address and signing key, its running wallet, and its balance of every public token. */
+import { nativeToken, type Utxo } from '@midnightntwrk/ledger-v9';
 import {
+  Capabilities,
+  createKeystore,
+  CustomForkingUnshieldedWallet,
   DefaultForkSchedule,
   NoOpTransactionHistoryStorage,
-  PublicKey,
-  UnshieldedWallet,
-  createKeystore
+  PublicKey
 } from '@midnightntwrk/wallet-sdk';
-import type { UnshieldedWallet as RunningUnshieldedWallet } from '@midnightntwrk/wallet-sdk-unshielded-wallet';
-import type { UnshieldedKeystore } from '@midnightntwrk/wallet-sdk-unshielded-wallet';
-import { nativeToken } from '@midnightntwrk/ledger-v9';
+import { chooseCoin, type CoinSelection } from '@midnightntwrk/wallet-sdk/capabilities/balancer';
+import { V1Builder } from '@midnightntwrk/wallet-sdk/unshielded/v1';
+import { Migration, V2Builder } from '@midnightntwrk/wallet-sdk/unshielded/v2';
+import type {
+  UnshieldedKeystore,
+  UnshieldedWallet as RunningUnshieldedWallet
+} from '@midnightntwrk/wallet-sdk-unshielded-wallet';
 import type { Identity } from 'midnight-identity';
-import { INDEXER_HTTP_URL, INDEXER_WS_URL, NETWORK } from '../config.js';
-import { withOwnClock } from './balance.js';
-import type { BalanceEngine, BalanceState } from './balance.js';
-import { splitShielded } from './shielded-tokens.js';
-import { isWalletAccount } from '../accounts/subwallets.js';
-import { describeFailure } from '../lib/failure-text.js';
 
-/**
- * THE UNSHIELDED DOOR, and the reason it matters.
- *
- * Midnight has three kinds of address, and `MoneyKeys` already derives the
- * key behind each: `zswap` (shielded), `night` (unshielded), `dust` (fees).
- * Until this file the wallet built an address for ONE of them and read a
- * balance for ONE of them — and the Foundation's faucet documentation says
- * plainly that the faucet *"rejects shielded and DUST addresses"*. So the
- * only address this wallet offered was the one the ordinary route cannot
- * pay, and NIGHT arriving the normal way landed where the wallet read zero.
- *
- * THE RIGHT DOOR, found the way §1.1 of the balances rules teaches, and
- * pinned the same way. The SDK's own path — used by its `V1Builder` and by
- * testkit's wallet facade — is:
- *
- *     createKeystore({ kind: 'schnorr', secret: nightKey }, networkId)
- *       → PublicKey.fromKeyStore(keystore)
- *       → UnshieldedWallet(configuration).startWithPublicKey(publicKey)
- *
- * Two traps live one argument away, both pinned in `balance.test.tsx`:
- * the KIND — the same thirty-two bytes under `'ecdsa'` produce a DIFFERENT
- * address, so a wrong kind is money at an address this wallet never shows —
- * and the BYTES, which must be the HD-derived NIGHT key for the account
- * (`moneyAt(account).night`), never the zswap key and never the raw secret.
- * The address-agreement test asks the SDK wallet for its own address and
- * compares it byte for byte with `unshieldedAddressFor`, per account.
- */
+import { isWalletAccount } from '../accounts/subwallets.js';
+import { INDEXER_HTTP_URL, INDEXER_WS_URL, NETWORK } from '../config.js';
+import { describeFailure } from '../lib/failure-text.js';
+import type { BalanceEngine, BalanceState } from './balance.js';
+import { withOwnClock } from './balance.js';
+import { splitShielded } from './shielded-tokens.js';
 
 const guardAccount = (account: number): void => {
   if (!isWalletAccount(account)) {
@@ -53,23 +33,18 @@ const guardAccount = (account: number): void => {
   }
 };
 
-/** The SDK's keystore over the HD-derived NIGHT key — schnorr, the SDK's
- * own choice for NIGHT (its `V1Builder` and testkit both use it). */
+/** The SDK's keystore over the account's NIGHT key. The kind is part of the address: the same bytes under another kind
+ * name an address this wallet never shows. */
 export function unshieldedKeystoreFor(identity: Identity, account: number): UnshieldedKeystore {
   guardAccount(account);
   return createKeystore({ kind: 'schnorr', secret: identity.moneyAt(account).night }, NETWORK);
 }
 
-/** The address ordinary NIGHT transfers — and the faucet — pay into. */
+/** The address ordinary NIGHT transfers, and the faucet, pay into. */
 export const unshieldedAddressFor = (identity: Identity, account: number): string =>
   unshieldedKeystoreFor(identity, account).getBech32Address().asString();
 
-/**
- * Both ends, never only the head — the rule, applied to the unshielded
- * string the same way `shortPayee` applies it to the shielded one. (That
- * function takes a `PayeeAddress` and this is a plain bech32, so the five
- * lines are restated here rather than the type loosened there.)
- */
+/** A public address shortened to its network and both ends of its payload, never only the head. */
 export const shortUnshielded = (bech32: string): string => {
   const at = bech32.lastIndexOf('1');
   const payload = at > 0 ? bech32.slice(at + 1) : bech32;
@@ -77,10 +52,21 @@ export const shortUnshielded = (bech32: string): string => {
   return `${network}${payload.slice(0, 8)}…${payload.slice(-8)}`;
 };
 
-/** The unshielded wallet for ONE account, through the right door. Exported
- * so the agreement test and the probe exercise what the app runs. */
+/**
+ * The smallest one coin that covers the amount, where the wallet has one; else the SDK's own choice. A public deposit
+ * is laid out for one coin, and the chain refuses one that spends two.
+ */
+export const oneCoinThatCovers: CoinSelection<Utxo> = (coins, tokenType, amountNeeded) => {
+  const needed = amountNeeded < 0n ? -amountNeeded : amountNeeded;
+  return chooseCoin(
+    coins.some((c) => c.type === tokenType && c.value >= needed) ? coins.filter((c) => c.value >= needed) : coins,
+    tokenType
+  );
+};
+
+/** The running public wallet of one account: the SDK's own, its coins chosen by `oneCoinThatCovers`. */
 export async function unshieldedWalletFor(identity: Identity, account: number): Promise<RunningUnshieldedWallet> {
-  return UnshieldedWallet({
+  const configuration = {
     networkId: NETWORK,
     indexerClientConnection: {
       indexerHttpUrl: INDEXER_HTTP_URL,
@@ -88,7 +74,19 @@ export async function unshieldedWalletFor(identity: Identity, account: number): 
     },
     txHistoryStorage: new NoOpTransactionHistoryStorage(),
     forks: DefaultForkSchedule
-  }).startWithPublicKey(PublicKey.fromKeyStore(unshieldedKeystoreFor(identity, account)));
+  };
+  const Wallet = CustomForkingUnshieldedWallet(
+    { ...configuration, chainVersionProbe: Capabilities.makeIndexerChainVersionProbe(configuration) },
+    { builder: new V1Builder().withDefaults(), configuration },
+    {
+      builder: new V2Builder()
+        .withDefaults()
+        .withMigration(() => Migration.makeCrossLedgerMigration())
+        .withCoinSelection(() => oneCoinThatCovers),
+      configuration
+    }
+  );
+  return Wallet.startWithPublicKey(PublicKey.fromKeyStore(unshieldedKeystoreFor(identity, account)));
 }
 
 /** Unshielded NIGHT, as the balances record keys it. */
@@ -96,27 +94,13 @@ export const NIGHT_UNSHIELDED_RAW = nativeToken().raw;
 
 type Synced = Extract<BalanceState, { name: 'synced' }>;
 
-/**
- * **THE NUMBER A COMPLETED UNSHIELDED SYNC ESTABLISHES, FROM THE WHOLE MAP.**
- * The unshielded wallet reports one balance for every public token among its
- * coins, keyed by the token's raw colour, exactly as the shielded wallet does
- * for private ones. NIGHT is one key; every other public token the account
- * holds is carried beside it, split the same way the private side splits its
- * own map, so a public payment in any token shows on the card rather than
- * reading as nothing.
- */
+/** What a completed read says the account holds: NIGHT, and every other public token beside it, keyed by its colour. */
 export const syncedFromUnshielded = (balances: Readonly<Record<string, bigint>>, asOf: number): Synced => {
   const { night, others } = splitShielded(balances, NIGHT_UNSHIELDED_RAW);
   return { name: 'synced', night, asOf, others };
 };
 
-/**
- * The unshielded engine — the same four sentences as the shielded one
- * (`balance.ts`), read from the unshielded wallet's own state stream. No
- * checkpoint yet: the unshielded sync is a UTXO read rather than a
- * decrypt-everything scan, and caching it is future work said out loud in
- * the log rather than assumed.
- */
+/** The public balance as the running wallet's own state stream reports it; once a number is shown it stands. */
 const startUnshieldedRaw: BalanceEngine = (identity, account, onState) => {
   let stopped = false;
   const tell = (state: BalanceState): void => {
@@ -149,8 +133,6 @@ const startUnshieldedRaw: BalanceEngine = (identity, account, onState) => {
           tell({ name: 'connecting' });
           return;
         }
-        /* The unshielded progress names its numbers differently: applied
-         * TRANSACTION id and the highest the indexer has reported. */
         tell({ name: 'syncing', applied: progress.appliedId, highest: progress.highestTransactionId });
       },
       error: (e: unknown) => {
@@ -171,5 +153,5 @@ const startUnshieldedRaw: BalanceEngine = (identity, account, onState) => {
   };
 };
 
-/** The engine the app runs — on the same clock as the shielded one. */
+/** The engine the app runs, on the same clock as the private one. */
 export const startUnshieldedBalance: BalanceEngine = withOwnClock(startUnshieldedRaw);

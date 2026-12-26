@@ -15,9 +15,11 @@ import type { OpenedAccount } from 'vaults-web-shared/company-judges.js';
 import type { HoldersStanding } from 'vaults-web-shared/company-view-probe.js';
 import type { DeviceRecords } from 'vaults-web-shared/deposit-on-device.js';
 import type * as DirectoryFiledHere from 'vaults-web-shared/directory-filed-here.js';
+import type { CallKept, ChainCall, HandOver } from 'vaults-web-shared/hand-over.js';
 import type { Keyring, KeyringMetadata } from 'vaults-web-shared/keyring-blob.js';
-import type { AnsweredCall } from 'vaults-web-shared/records-source.js';
 import type * as RosterFiledHere from 'vaults-web-shared/roster-filed-here.js';
+import type { AnsweredCall } from 'vaults-web-shared/service-asks.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import type { SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
 import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
@@ -149,9 +151,6 @@ const ctxWith = (over: Partial<StepContext> & { answers?: Record<string, unknown
       held: { identity, secret, wallet: { drewTheLabel: () => true } },
       at: { step: 1, steps: 3 },
       signal: new AbortController().signal,
-      relay: async () => {
-        throw new Error('a vault is created through calls, never a bare relay');
-      },
       call: firstReadsAnswered(call),
       tell: () => undefined,
       keyring: {
@@ -261,7 +260,7 @@ const rosterOf = (notBelieved?: string[]) => async () =>
 const builderOf = (extra: Partial<VaultBuilderClient> = {}) =>
   standIn<VaultBuilderClient>({
     companyWide: async () => '00'.repeat(32),
-    bornHeldVault: async () => ({ vault: 'DE'.repeat(32), tx: 'AAAA' }),
+    bornHeldVault: async () => ({ vault: 'DE'.repeat(32), tx: 'AAAA', landsBy: 0 }),
     runsOutrun: async () => ({}),
     ...extra
   });
@@ -287,6 +286,7 @@ const reachParts = (over: Partial<CompanyReach> & { api?: Api } = {}) => ({
   roster: rosterOf(),
   builder: builderOf(),
   chain: chainWith([LEAF]),
+  handOver: theWalletSends(() => undefined),
   ...over
 });
 const reach = (over: Partial<CompanyReach> = {}) => standIn<CompanyReach>(reachParts(over));
@@ -315,27 +315,24 @@ describe("the vault's secret is sealed only to the seats the wallet reads on the
     await expect(rosterChecksOut(reach({ roster: rosterOf([BO_LEAF]) }))).resolves.toBeUndefined();
   });
 
-  it("says the adoption's send adopts that vault, and says nothing of the approval sent on the same route", async () => {
+  it('declares the vault an adoption adopts as the call is handed over, and nothing for an approval', async () => {
     const V = 'ab'.repeat(32);
-    const moves: { adoption: boolean; chain: readonly string[]; vaults: readonly string[] }[] = [];
-    const r = standIn<CompanyReach>(viewOverItsApi(reachParts({ api: async () => ({ txRef: 'r1' }) })));
+    const happened: unknown[] = [];
+    const r = standIn<CompanyReach>({
+      ...viewOverItsApi(reachParts({ api: async () => ({ txRef: 'r1' }) })),
+      handOver: theWalletSends((tx) => happened.push(tx))
+    });
     const { ctx } = ctxWith({
       movesWhoHolds: (sends, move) => {
-        moves.push({
-          adoption: sends.some((s) => 'start' in s && s.start === V),
-          chain: sends.flatMap((s) => ('circuit' in s ? [`${s.circuit} ${s.contract}`] : [])),
-          vaults: move(NO_HOLDERS).adoptedVaults
-        });
+        happened.push({ sends, vaults: move(NO_HOLDERS).adoptedVaults });
       }
     });
-    const doors = vaultDoorsFor(ctx, r, doorsReach('x'));
-    await doors.service.startAccountCall!(V, { tx: 'AA', step: 'adoption', call: 'approve' });
-    await doors.service.startAccountCall!(V, { tx: 'BB', step: 'adoption', call: 'adopt' });
-    /*
-     * RED WHEN: the adoption's send is taken for another signer's change, whether our service sends it or the wallet
-     * sends the adopt to the chain after the service took nothing, or the approval before it is said to move who holds.
-     */
-    expect(moves).toEqual([{ adoption: true, chain: [`adopt ${ACCOUNT}`], vaults: [V] }]);
+    const { toChain } = vaultDoorsFor(ctx, r, doorsReach('x')).handOver;
+    const call = { kind: 'account-call', contract: ACCOUNT } as const;
+    await toChain!('AA', { ...call, circuit: 'approve' });
+    await toChain!('BB', { ...call, circuit: 'adopt', adopts: V });
+    /* RED WHEN: the step's own adoption is not declared before it leaves, so its next send is refused as another signer's change, or an approval is said to move who holds. */
+    expect(happened).toEqual(['AA', { sends: [{ circuit: 'adopt', contract: ACCOUNT }], vaults: [V] }, 'BB']);
   });
 
   it("builds every call on the wallet's own read of the account", async () => {
@@ -409,17 +406,38 @@ describe("the vault's secret is sealed only to the seats the wallet reads on the
     expect((await doors.approvers()).removals).toBe(1);
   });
 
-  it('names the vault to the page as soon as it is built, before it is sent', async () => {
-    // RED WHEN: a vault built and then stopped before its answer is named to nobody, so a second one is created
+  it('names a new vault to the page once it is sent, and hands the send what this wallet keeps of it', async () => {
     const told: unknown[] = [];
     const { ctx } = ctxWith({
       tell: (o) => {
         told.push(o);
       }
     });
-    const doors = vaultDoorsFor(ctx, reach(), doorsReach('x'));
-    await doors.builder.bornHeldVault!({ account: ACCOUNT, holders: { committee: [], threshold: 1 } });
+    let refuse = true;
+    const handed: unknown[] = [];
+    const over: HandOver = {
+      path: 'chain',
+      toChain: async (_tx, _call, kept) => {
+        if (refuse) throw new Error('nobody paid');
+        handed.push(kept);
+      }
+    };
+    const { toChain } = vaultDoorsFor(ctx, reach({ handOver: over }), doorsReach('x')).handOver;
+    const kept: CallKept = { heldBefore: true, feeAdded: async () => undefined, payerSaidNo: async () => undefined };
+    const send = () =>
+      toChain!(
+        'AAAA',
+        standIn<ChainCall>({ kind: 'vault-deploy', contract: 'de'.repeat(32), circuit: 'deploy' }),
+        kept
+      );
+    await expect(send()).rejects.toThrow('nobody paid');
+    /* RED WHEN: a vault nobody sent is named to the page, which then offers to finish it. */
+    expect(told).toEqual([]);
+    refuse = false;
+    await send();
     expect(told).toEqual([{ vault: 'de'.repeat(32) }]);
+    /* RED WHEN: the send is not told these bytes may have gone before, so a refusal is told as nothing sent. */
+    expect(handed).toEqual([kept]);
   });
 });
 
@@ -498,7 +516,7 @@ describe("the window lists, before the passkey, how many seats the vault's secre
     // RED WHEN: a check the wallet makes after the passkey is shown inside a line marked as only the page's words
     expect(marks).toContainEqual(['act.create-vault.shown.company', 'page']);
     expect(marks).toContainEqual(['act.create-vault.shown.company-check', 'action']);
-    expect(marks).toContainEqual(['act.create-vault.shown.carry-on', 'page']);
+    expect(marks).toContainEqual(['act.vault.shown.not-called', 'page']);
     expect(marks).toContainEqual(['act.create-vault.shown.carry-on-check', 'action']);
     // RED WHEN: a description of what the action does is marked as something this wallet read
     for (const key of ['act.create-vault.shown.keys', 'act.create-vault.shown.nothing-else', 'act.upkeep.shown.may']) {
@@ -554,7 +572,7 @@ describe("a refused start names its kind of stop to the page only from the start
 
   it('the start step passes the kind of stop to its refusal, for a start not finished and for a vault not built', async () => {
     const { NOT_BUILT, START_READ_STOP, VaultStartOwed } = await import('vaults-web-shared/vault-start-stops.js');
-    const { VaultNotBuilt } = await import('vaults-web-shared/vault-created-and-started.js');
+    const { VaultNotBuilt } = await import('vaults-web-shared/vault-start-stops.js');
     const told: Record<string, unknown>[] = [];
     const ctx = {
       tell: (o: Record<string, string | number>) => {

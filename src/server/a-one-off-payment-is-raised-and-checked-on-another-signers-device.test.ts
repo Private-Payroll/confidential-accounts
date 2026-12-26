@@ -1,6 +1,5 @@
 import { sealingWith } from 'vaults-core/core/company-key.js';
 import { type Hex, newSymmetricKey } from 'vaults-core/core/crypto.js';
-import { DEVICE_RAISE_VERSION } from 'vaults-core/core/device-raise.js';
 import {
   batchDigestOf,
   newProposalId,
@@ -48,6 +47,7 @@ import {
   oneOffRaiseDoorsOf,
   oneOffRecordsOf,
   paidOnChain,
+  takenByTheChain,
   VAULT
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 
@@ -182,14 +182,10 @@ const aForgedOneOff = async (o: {
       }
     })
   ).toString('base64');
-  await oneOffRaiseDoorsOf(o.raisedBy ?? CY).service.file!(CO, {
-    proposal,
-    tx,
-    version: DEVICE_RAISE_VERSION,
-    salt,
-    vault: VAULT
-  });
-  await (o.raisedBy ?? CY).entered.enter([proposalEntry(CO, proposal)]);
+  const by = o.raisedBy ?? CY;
+  const entries = await by.entered.signed([proposalEntry(CO, proposal)]);
+  await oneOffRaiseDoorsOf(by).service.file!(CO, { proposal, salt, vault: VAULT, entries });
+  await takenByTheChain.toChain?.(tx, { kind: 'account-call', contract: CO, circuit: 'propose' });
   return id;
 };
 
@@ -214,12 +210,12 @@ describe("A ONE-OFF PAYMENT RAISED ON ONE SIGNER'S DEVICE IS MADE AGAIN ON ANOTH
     const round = await raiseOneOffHere(watched, asked());
     expect(round.status).toBe('open');
     expect(round.recordsAnchored, String(round.recordsAnchored)).toBe(true);
-    /* RED WHEN: the raise sends the service what it pays, to whom or why, or a payments list or run beside the proposal. */
+    /* RED WHEN: the service is sent the raise itself, what it pays, to whom or why, or a payments list or run beside the proposal. */
     expect(sent.length).toBe(1);
     const body: unknown = JSON.parse(sent[0]!);
     if (typeof body !== 'object' || body === null)
       throw new Error('the raise sent the service something other than an object');
-    expect(Object.keys(body).sort()).toEqual(['proposal', 'salt', 'tx', 'vault', 'version']);
+    expect(Object.keys(body).sort()).toEqual(['entries', 'proposal', 'salt', 'vault']);
     for (const plain of ['31415926', 'Northwind', NORTHWIND, 'Invoice 2026-118'])
       expect(sent[0]!.includes(plain), plain).toBe(false);
     expect((await readCompany((r) => r.getProposal(round.id)))?.pays).toBeUndefined();
@@ -247,15 +243,18 @@ describe("A ONE-OFF PAYMENT RAISED ON ONE SIGNER'S DEVICE IS MADE AGAIN ON ANOTH
     await expect(checkedOn(ADA, elsewhere)).rejects.toThrow(/says it is raised by another proposal/u);
     /* RED WHEN: a one-off is approved for another vault than its record pays from. */
     await expect(
-      checkedOn(ADA, await aForgedOneOff({ says: { amount: 9n }, pays: { amount: 9n }, recordVault: 'fb'.repeat(32) }))
+      checkedOn(
+        ADA,
+        await aForgedOneOff({ says: { amount: 13n }, pays: { amount: 13n }, recordVault: 'fb'.repeat(32) })
+      )
     ).rejects.toThrow(/paid from another vault/u);
     /* RED WHEN: a one-off whose record one seat filed is raised by another seat and approved. */
     await expect(
-      checkedOn(ADA, await aForgedOneOff({ says: { amount: 9n }, pays: { amount: 9n }, raisedBy: BO }))
+      checkedOn(ADA, await aForgedOneOff({ says: { amount: 13n }, pays: { amount: 13n }, raisedBy: BO }))
     ).rejects.toThrow(/filed by another seat than the one that raised it/u);
     /* RED WHEN: a one-off raised with a retry's salt is approved, though the chain would charge it nothing as a retry of a leg. */
     await expect(
-      checkedOn(ADA, await aForgedOneOff({ says: { amount: 9n }, pays: { amount: 9n }, saltOverALeg: true }))
+      checkedOn(ADA, await aForgedOneOff({ says: { amount: 13n }, pays: { amount: 13n }, saltOverALeg: true }))
     ).rejects.toThrow(/salt was not made from its one-off payment's record/u);
 
     const round = await raiseOneOffHere(oneOffRaiseDoorsOf(CY), asked({ amount: 7n }));

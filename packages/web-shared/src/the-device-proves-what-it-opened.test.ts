@@ -70,6 +70,7 @@ import { aRosterASeatFiled } from './testing/a-roster-a-seat-filed.js';
 import { anAccountLedger } from './testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { sealedProposalFor } from './testing/sealed-records.js';
 import { aSeatRoundFiledBound, type ProposalWrittenAt } from './testing/seat-round-bound.js';
+import { theWalletSends } from './testing/the-persons-wallet-sends.js';
 import { directoryHere } from './vault-page-doors.js';
 
 /* ── the builder, over stand-ins for the contract's pure functions ─────────── */
@@ -1250,8 +1251,7 @@ describe('3. WHAT THE PERSON IS SHOWN AND WHAT THE DEVICE PROVES COME FROM THE S
         status: 'open',
         approvalCount: built.length ? 1 : 0
       }),
-      callState: async () => ({ account: 'ac'.repeat(32), blockHash: 'b', accountState: 'AS', parameters: 'PP' }),
-      approve: async () => ({ id: seatRound.id, chainId: seatRound.chainId, status: 'open', approvalCount: 1 })
+      callState: async () => ({ account: 'ac'.repeat(32), blockHash: 'b', accountState: 'AS', parameters: 'PP' })
     },
     builder: {
       governedCall: async ({ order, opened }) => {
@@ -1261,6 +1261,7 @@ describe('3. WHAT THE PERSON IS SHOWN AND WHAT THE DEVICE PROVES COME FROM THE S
     },
     material,
     accountId: company,
+    handOver: theWalletSends(() => undefined),
     sleep: async () => undefined,
     waitMs: 2,
     everyMs: 1,

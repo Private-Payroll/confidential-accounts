@@ -159,7 +159,7 @@ describe('reads of the network', () => {
 
 describe('sends', () => {
   it('a send to the service is not aborted and does not end at twenty seconds', async () => {
-    const state = settle(transport.api('/api/accounts/acc1/creation/pay-key', { method: 'POST', body: '{}' }));
+    const state = settle(transport.api('/api/accounts/acc1/creation', { method: 'POST', body: '{}' }));
     await vi.advanceTimersByTimeAsync(SERVICE_READ_BOUND_MS * 5);
     expect(state.done).toBe(false);
     expect(signals).toEqual([undefined]);
@@ -168,7 +168,7 @@ describe('sends', () => {
   it('a vault deploy by the worker does not end at twenty seconds', async () => {
     const worker = { postMessage: () => undefined, addEventListener: () => undefined };
     const client = vaultBuilderOver(worker, 'undeployed');
-    const deploy = settle(client.deploy('bb'));
+    const deploy = settle(client.bornHeldVault!({ account: 'bb', holders: { committee: [], threshold: 1 } }));
     await vi.advanceTimersByTimeAsync(SERVICE_READ_BOUND_MS * 5);
     expect(deploy.done).toBe(false);
   });

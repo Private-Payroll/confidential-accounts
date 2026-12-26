@@ -5,8 +5,8 @@ import type { ActIntent } from 'midnight-identity/profile/request';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import type { RoundOnChain } from 'vaults-web-shared/governed-call-builder.js';
 import { nothingWasSentBy } from 'vaults-web-shared/governed-call-on-device.js';
-import { SentStraightNotRecorded } from 'vaults-web-shared/hand-over.js';
 import { ApprovalNotOwed, WithdrawnWhileSent } from 'vaults-web-shared/proposal-approved-on-device.js';
+import { closedAs, closedAsPaid } from 'vaults-web-shared/proposal-standing-here.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 
 import { addSignerKind, type AddSignerReach } from './add-signer-kind.js';
@@ -21,7 +21,7 @@ import {
   type Words
 } from './definition.js';
 import type { Handed } from './hand-over-in-the-wallet.js';
-import { carriedCall, type CarryMoves, carryWrites, movesWhoHoldsByCircuit } from './holders-moved-here.js';
+import { carriedCall, type CarryMoves, movesWhoHoldsByCircuit } from './holders-moved-here.js';
 import { oneOffKind, type OneOffPaymentReach } from './one-off-payment.js';
 import { policyBarKind, spendingPolicyKind } from './policy-kinds.js';
 import { payrollKind } from './raise-run.js';
@@ -77,6 +77,8 @@ export type ApprovalStop =
   | 'may-be-sent'
   | 'withdrawn'
   | 'closed'
+  | 'unsaid'
+  | 'paid'
   | 'counted'
   | 'not-raised'
   | 'outrun'
@@ -118,6 +120,17 @@ export interface ProposalKind {
   /** The words of each stop. */
   why(stop: ApprovalStop, values?: Readonly<Record<string, string | number>>): Words;
 }
+
+/** How a proposal the chain closed is said: withdrawn, past its time and never carried out, or, for one that pays, paid;
+ * unsaid (a payment's own closed) where the close does not say whether it was carried out. */
+export const stopOfAClose = (kind: Pick<ProposalKind, 'changesTheCompany'>, round: RoundOnChain): ApprovalStop => {
+  const by = round.closedBy ?? [];
+  const as = closedAs(by);
+  if (as === 'cancelled') return 'withdrawn';
+  if (as === 'expired') return 'expired';
+  if (kind.changesTheCompany) return as === 'executed' ? 'closed' : 'unsaid';
+  return closedAsPaid(by) === 'paid' ? 'paid' : 'closed';
+};
 
 /** What an error says, as the words of a refusal carry it. */
 export const said = messageOf;
@@ -174,10 +187,12 @@ export function approveStep(
       const before = await onTheChain(r, here.round.chainId);
       if (before === undefined || before.held === 'never') throw new StepRefused(kind.why('not-raised'));
       if (before.held === 'closed') {
-        const cancelled = (before.closedBy ?? []).includes('cancel');
+        const stop = stopOfAClose(kind, before);
         const owed =
-          cancelled || kind.afterClosed === undefined ? null : await kind.afterClosed(ctx, r, intent, here.round);
-        if (owed === null) throw new StepRefused(kind.why(cancelled ? 'withdrawn' : 'closed'));
+          stop !== 'closed' || kind.afterClosed === undefined
+            ? null
+            : await kind.afterClosed(ctx, r, intent, here.round);
+        if (owed === null) throw new StepRefused(kind.why(stop));
         /* Finished here: no carry step runs after it. */
         here.round = null;
         ctx.tell({
@@ -239,17 +254,18 @@ export type CarryOut = (
 /** What the page is told the carry step got to. */
 export const CARRY_STATE = { waiting: 'waiting-for-approvals', carried: 'carried-out' } as const;
 
-/* The carry step's context and `declare`: the move its kind names is declared for the carry written through the view, and
- * again with its own chain call when that call goes straight to the chain. */
-const carrying = (ctx: StepContext, kind: ProposalKind, intent: ActIntent, round: RoundHere, account: () => string) => {
+/* The carry step's context: the move its kind names is declared with its own chain call, just before that call is sent. */
+const carrying = (
+  ctx: StepContext,
+  kind: ProposalKind,
+  intent: ActIntent,
+  round: RoundHere,
+  account: () => string
+): StepContext => {
   const moves = kind.carries?.(intent, round);
-  const declare = (): void => {
-    const writes = moves === undefined ? [] : carryWrites(round.id, moves);
-    if (writes.length > 0) ctx.movesWhoHolds(writes, moves!.move);
-  };
-  const carryingCtx: StepContext = {
+  return {
     ...ctx,
-    sendStraight: (send, into, calls = []) => {
+    sendStraight: (send, into, calls = [], readAgain) => {
       const moving = calls.filter((c) => movesWhoHoldsByCircuit(c.circuit));
       if (moving.length > 0) {
         const own = moves === undefined ? null : carriedCall(moves, account());
@@ -266,12 +282,11 @@ const carrying = (ctx: StepContext, kind: ProposalKind, intent: ActIntent, round
             )
           );
         }
-        ctx.movesWhoHolds([...carryWrites(round.id, moves!), own!], moves!.move);
+        ctx.movesWhoHolds([own!], moves!.move);
       }
-      return ctx.sendStraight(send, into, calls);
+      return ctx.sendStraight(send, into, calls, readAgain);
     }
   };
-  return { ctx: carryingCtx, declare };
 };
 
 /** The one carry step: carries out the change `here` names once the chain, read through this wallet's own indexer, counts
@@ -290,13 +305,12 @@ export function carryStep(
       if (here.round === null) return;
       const round = here.round;
       let account = '';
-      const { ctx, declare } = carrying(outer, kind, intent, round, () => account);
+      const ctx = carrying(outer, kind, intent, round, () => account);
       const r = await read.at(ctx);
       account = r.account;
       const now = await onTheChain(r, round.chainId);
       if (now === undefined || now.held === 'never') throw new StepRefused(kind.why('not-raised'));
-      if (now.held === 'closed')
-        throw new StepRefused(kind.why((now.closedBy ?? []).includes('cancel') ? 'withdrawn' : 'closed'));
+      if (now.held === 'closed') throw new StepRefused(kind.why(stopOfAClose(kind, now)));
       if (kind.changesTheCompany && now.outrun === true) throw new StepRefused(kind.why('outrun'));
       if (now.expired === true) throw new StepRefused(kind.why('expired'));
       const needed = kind.needed(now, await r.holders(), intent);
@@ -309,7 +323,6 @@ export function carryStep(
       }
       const handed: Handed = { over: false };
       let carried: void | { readonly state: string };
-      declare();
       try {
         carried = await carryOut(ctx, r, intent, round, handed, async () => {
           read.renew();
@@ -317,8 +330,8 @@ export function carryStep(
         });
       } catch (e) {
         if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
-        /* A call our service may have sent, or that is on the chain, is never said as not carried. */
-        const mayBeSent = (handed.over && !nothingWasSentBy(e)) || e instanceof SentStraightNotRecorded;
+        /* A call somebody may still hold, or that is on the chain, is never said as not carried. */
+        const mayBeSent = handed.over && !nothingWasSentBy(e);
         throw new StepRefused(kind.why(mayBeSent ? 'may-be-sent' : 'not-carried', { says: said(e) }), codeOfError(e));
       }
       ctx.tell({ state: carried?.state ?? CARRY_STATE.carried, ...told });

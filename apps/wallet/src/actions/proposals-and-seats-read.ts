@@ -1,14 +1,16 @@
 import type { SealedProposal } from 'vaults-core/core/types.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { RecordWithheld } from 'vaults-web-shared/sealed-store-refusals.js';
 import { kindAsked, listedHere } from 'vaults-web-shared/vault-page-doors.js';
-import { RecordWithheld } from 'vaults-web-shared/http-sealed-pool-store.js';
-import { governanceRecordsFor, type CompanyReach } from './company-reach.js';
+
+import { governanceRecordsFor } from './company-doors-of-the-step.js';
+import { type CompanyReach } from './company-reach.js';
 import { codeOfError, StepRefused, type Words } from './definition.js';
 import { ActionStopped } from './run.js';
 
 /*
- * The company's proposals and the seats the chain holds now, read together through this wallet's own reach of the
- * company for an act on a signer's invitation. Proposals the company's anchored records name and the service left out
- * refuse the read (`listedHere`), so an act never judges an invitation on a list the service cut short.
+ * The company's proposals and the seats the chain holds now, read together for an act on a signer's invitation. A proposal
+ * the service left out refuses the read (`listedHere`), so no invitation is judged on a list cut short.
  */
 
 /**
@@ -26,7 +28,7 @@ export async function proposalsAndSeatsOf(
     return { proposals: [...listed, ...listed.setAside], onTheChain: here.holders.seats };
   } catch (e) {
     if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
-    const says = String((e as Error)?.message ?? e);
+    const says = messageOf(e);
     if (e instanceof RecordWithheld) throw new StepRefused(why('withheld', { says }), codeOfError(e));
     throw new StepRefused(why('not-read', { says }), codeOfError(e));
   }

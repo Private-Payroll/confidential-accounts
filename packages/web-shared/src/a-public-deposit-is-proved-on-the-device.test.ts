@@ -29,11 +29,11 @@ import { vaultArtefactPlaces, vaultArtefactRoutes } from '../../../src/server/va
 import { whyNotTheDepositBuilt } from './deposit-as-built.js';
 import {
   buildPublicDeposit,
-  buildVaultDeploy,
   readTransaction,
   type VaultBuilderDeps,
   whyNotOnlyThisPublicDeposit
 } from './vault-builder.js';
+import { buildVaultBornHeld } from './vault-creation-built.js';
 import { type ProofWorkerLike, provingOnWorkers } from './vault-proof-workers.js';
 import type { VaultAsk } from './vault-worker-client.js';
 import { startVaultWorker } from './vault-worker-entry.js';
@@ -169,8 +169,12 @@ describe.skipIf(!KEYS_ON_DISK)(
     let tamper: ((path: string) => Uint8Array | null) | null = null;
 
     beforeAll(async () => {
-      const built = await buildVaultDeploy({ ...baseDeps(), prove: async (tx) => tx }, { account: ACCOUNT });
-      vault = built.vault;
+      const HOLDERS = { committee: [L.signatureVerifyingKey(L.sampleSigningKey('schnorr'))], threshold: 1 };
+      const built = await buildVaultBornHeld(
+        { ...baseDeps(), prove: async (tx) => tx },
+        { account: ACCOUNT, holders: HOLDERS }
+      );
+      vault = built.address;
       deployTx = L.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', built.proven);
       const held = vaultModule.pureCircuits.secretCommitmentOf(
         Buffer.from(vault, 'hex'),

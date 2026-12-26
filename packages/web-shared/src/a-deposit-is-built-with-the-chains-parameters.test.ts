@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { buildDeposit, type VaultBuilderDeps } from './vault-builder.js';
-import { LEDGER_PARAMETERS_HEADER } from './vault-private-deposit.js';
+import { LEDGER_PARAMETERS_HEADER } from './vault-deposit-chain.js';
 import type { WorkerDeps } from './vault-worker-deps.js';
 import { answerVaultAsk } from './vault-worker-entry.js';
 

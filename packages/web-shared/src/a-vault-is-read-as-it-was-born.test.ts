@@ -15,8 +15,10 @@ import { accountModuleFor } from 'vaults-core/midnight/contract-modules.js';
 import { transactionSettingsFor } from 'vaults-core/midnight/providers.js';
 import type { Committee } from 'vaults-core/midnight/vault-committee.js';
 import { keyFileAround } from 'vaults-core/testing/an-operation-holding.js';
+import { type ChainOfActions, readerOver } from 'vaults-core/testing/served-state.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
+import { contractStatesOver } from './contract-states-decoded.js';
 import { vaultAsDeployed } from './vault-as-deployed.js';
 import { buildVaultBornHeld, type VaultBuilderDeps } from './vault-builder.js';
 import type { Provable } from './vault-proof-workers.js';
@@ -73,12 +75,32 @@ const deployStateOf = (proven: Uint8Array): L.ContractState | undefined => {
   const [action] = intent?.actions ?? [];
   return action instanceof L.ContractDeploy ? action.initialState : undefined;
 };
+const MADE_AT = 5;
+/** Those reads over a chain whose every contract was made in one block. */
+const statesOver = (chain: ChainOfActions) =>
+  contractStatesOver(
+    readerOver(() => chain),
+    async () => MADE_AT.toString(16).padStart(64, '0')
+  );
 /** The indexer the wallet names, standing in: it holds `deploys` by address, and nothing else. */
-const chainHolding = (deploys: Record<string, Uint8Array>, now: Record<string, Uint8Array> = deploys) => ({
-  deployState: async (address: string) => (deploys[address] === undefined ? null : deployStateOf(deploys[address])),
-  /* The vault's state now: by default the one its deploy left; with `now`, a state held as another build's deploy left it. */
-  contractState: async (address: string) => (now[address] === undefined ? null : (deployStateOf(now[address]) ?? null))
-});
+const chainHolding = (
+  deploys: Record<string, Uint8Array>,
+  now: Record<string, Uint8Array> = deploys,
+  accountThen: Uint8Array | null = null
+) => {
+  const chain: Record<string, ChainOfActions[string]> = {};
+  for (const [address, proven] of Object.entries(deploys)) {
+    /* The vault's state now: by default the one its deploy left; with `now`, a state held as another build's deploy left it. */
+    const since = now[address] === proven ? [] : [now[address]!];
+    chain[address] = [
+      { kind: 'ContractDeploy', height: MADE_AT, state: deployStateOf(proven)! },
+      ...since.map((p) => ({ kind: 'ContractUpdate' as const, height: MADE_AT + 1, state: deployStateOf(p)! }))
+    ];
+  }
+  if (accountThen !== null)
+    chain[ACCOUNT] = [{ kind: 'ContractDeploy', height: MADE_AT, state: deployStateOf(accountThen)! }];
+  return statesOver(chain);
+};
 const reader = (fetchKey = keyFile) => ({
   ledger: L,
   runtimeState: runtime.ContractState,
@@ -113,7 +135,7 @@ describe.skipIf(!KEYS)(
       const op = state.operation('payout')!;
       op.verifierKey = keyFileAround('a key nobody compiled', 'older');
       state.setOperation('payout', op);
-      const hidden = { deployState: async () => state, contractState: async () => null };
+      const hidden = statesOver({ [born.address]: [{ kind: 'ContractDeploy', height: MADE_AT, state }] });
       /* RED WHEN: the deploy's circuits are judged by the one key the ledger's own reading shows. */
       expect(await vaultAsDeployed(reader(), ask(), hidden)).toMatch(
         /its 'payout' circuit is not the one this service's build compiled/
@@ -147,6 +169,24 @@ describe.skipIf(!KEYS)(
       expect(await vaultAsDeployed(reader(), ask(), chainHolding({}))).toMatch(
         /the chain holds no deploy at this vault's address/
       );
+    });
+
+    it('FOR MONEY, IS HELD TO THE SUPER ADMINS THE ACCOUNT HAD WHEN IT WAS MADE, WHOEVER THEY ARE NOW', async () => {
+      const forMoney = { vault: born.address, account: ACCOUNT, holders: 'at-its-deploy' as const };
+      const deploys = { [born.address]: born.proven, [other.address]: other.proven };
+      const accountThen = (held: Uint8Array | null) => chainHolding(deploys, deploys, held);
+      /* RED WHEN: a vault made before a change of super admins takes no more money. */
+      expect(await vaultAsDeployed(reader(), forMoney, accountThen(born.proven))).toBeNull();
+      /* RED WHEN: a vault somebody else made and the account adopted later is paid into. */
+      expect(await vaultAsDeployed(reader(), forMoney, accountThen(other.proven))).toMatch(
+        /held from its first transaction by the company's committee/
+      );
+      expect(await vaultAsDeployed(reader(), forMoney, accountThen(null))).toMatch(
+        /the company's account was not on the chain, held by its super admins, when this vault was made/
+      );
+      /* RED WHEN: a reader that cannot say who held the account then is taken as saying it was the company. */
+      const { stateWhenDeployed: _cannot, ...cannotSay } = chain();
+      await expect(vaultAsDeployed(reader(), forMoney, cannotSay)).rejects.toThrow(/cannot read who held/);
     });
 
     it('IS NEVER BUILT FOR A COMMITTEE THE ONE INSTALL RULE REFUSES', async () => {
@@ -186,7 +226,7 @@ describe.skipIf(!KEYS)(
       );
       /* RED WHEN: a vault held now by other keys than the company's is adopted again, or refused without saying what clears it. */
       expect(await vaultAsDeployed(reader(), ask({ holders: moved, again: true }), chain())).toMatch(
-        /held now by other keys, or at another threshold, than your company's super admins hold\. Have the super admins make their change again.*Nothing was sent\.$/
+        /held now by other keys, or at another threshold, than your company's super admins hold\. Have the super admins make their change again.*then adopt it again\.$/
       );
       /* RED WHEN: the account a vault adopted again is pinned to is not compared. */
       expect(

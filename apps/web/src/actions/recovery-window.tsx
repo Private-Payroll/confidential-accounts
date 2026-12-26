@@ -1,22 +1,31 @@
-import { useCompanyView } from '../records/company-records.js';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, AlertDescription, Button, FieldLegend, FieldSet, Section, useText } from 'vaults-ui';
+
+import { RECOVERY_WITHIN } from '../adapters/recovery.js';
 import {
   durationSaid,
   readRecoveryWindow,
   setRecoveryWindow,
-  windowWhenNoneInForce,
   WINDOW_ACTED,
   WINDOW_READ,
   WINDOW_STATE,
   WINDOW_WHY,
   type WindowActed,
   type WindowHeld,
+  windowWhenNoneInForce,
   type WindowWhy
 } from '../adapters/recovery-window.js';
-import { RECOVERY_WITHIN } from '../adapters/recovery.js';
+import { useCompanyView } from '../records/company-records.js';
 
 type Words = ReturnType<typeof useText>;
+
+/** What a read of the window answered, and what was asked. */
+interface Asked {
+  readonly personId: string;
+  readonly view: unknown;
+  readonly reads: number;
+  readonly held: WindowHeld;
+}
 
 const WHY_SAYS = (t: Words): Record<WindowWhy, string> => ({
   [WINDOW_WHY.seat]: t('recovery.window.why.seat'),
@@ -25,7 +34,6 @@ const WHY_SAYS = (t: Words): Record<WindowWhy, string> => ({
   [WINDOW_WHY.keyBeingChanged]: t('recovery.window.why.key-being-changed'),
   [WINDOW_WHY.filedMeanwhile]: t('recovery.window.why.filed-meanwhile'),
   [WINDOW_WHY.notFiled]: t('recovery.window.why.not-filed'),
-  [WINDOW_WHY.notEntered]: t('recovery.window.why.not-entered'),
   [WINDOW_WHY.unread]: t('recovery.window.why.unread'),
   [WINDOW_WHY.stopped]: t('recovery.window.why.stopped'),
   [WINDOW_WHY.other]: t('recovery.window.why.other')
@@ -64,10 +72,8 @@ function WindowSays({ held }: { held: WindowHeld | null }) {
 }
 
 /**
- * THE RECOVERY WINDOW: how far ahead a recovery may be carried out, as the company's signers chose it. Shows the window in
- * force or none, a change still waiting for signatures, and a press that opens the wallet to start a change or sign the one
- * waiting. The network does not hold the window: each signer's device does. `onRead` is told the length in force, so the
- * raise above offers only waits within it.
+ * How far ahead a recovery may be carried out: the window in force or none, a change waiting for signatures, and a press
+ * that opens the wallet to start or sign one. Each signer's device holds the window; `onRead` is told the length in force.
  */
 export function RecoveryWindowSection({
   personId,
@@ -80,21 +86,29 @@ export function RecoveryWindowSection({
 }) {
   const view = useCompanyView();
   const t = useText();
-  const [held, setHeld] = useState<WindowHeld | null>(null);
+  const [answer, setAnswer] = useState<Asked | null>(null);
   const [length, setLength] = useState<number>(RECOVERY_WITHIN[1].seconds);
   const [busy, setBusy] = useState(false);
   const [acted, setActed] = useState<WindowActed | null>(null);
   const [reads, setReads] = useState(0);
+  /* An answer to an earlier ask is not shown: the window says it is reading until this one is answered. */
+  const held =
+    answer !== null && answer.personId === personId && answer.view === view && answer.reads === reads
+      ? answer.held
+      : null;
+  const told = useRef(onRead);
+  useEffect(() => {
+    told.current = onRead;
+  });
 
   useEffect(() => {
     if (view === null) return undefined;
     let current = true;
-    setHeld(null);
     void readRecoveryWindow(personId, view).then((read) => {
       if (!current) return;
-      setHeld(read);
+      setAnswer({ personId, view, reads, held: read });
       if (read.of === WINDOW_READ.read) {
-        onRead(read.inForce);
+        told.current(read.inForce);
         if (read.waiting !== null) setLength(read.waiting.seconds);
       }
     });

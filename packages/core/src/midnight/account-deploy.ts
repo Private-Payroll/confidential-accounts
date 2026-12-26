@@ -14,6 +14,7 @@ import type {
 import { authorityIn } from 'midnight-identity/profile/contract-authority';
 
 import { bare, nameOf } from '../core/crypto.js';
+import { NOTHING_SENT } from '../core/nothing-was-sent.js';
 import { circuitsRefusal, startsHoldingMoney } from './vault-circuits.js';
 import type { CommitteeKey } from './vault-committee.js';
 import { sameCommittee } from './vault-committee.js';
@@ -42,12 +43,13 @@ export const paysNoFeeOfItsOwn = (intent: SubmittedIntent): boolean =>
 /** The one intent a fee-only transaction carries, or a refusal. */
 export const theOnlyIntent = (
   tx: SubmittedTransaction,
-  what: string
+  what: string,
+  after = NOTHING_SENT
 ): { readonly intent: SubmittedIntent } | { readonly refusal: string } => {
   const intents = [...(tx.intents?.values() ?? [])];
   const intent = intents.length === 1 ? intents[0] : undefined;
   if (intent === undefined) {
-    return { refusal: `this is not ${what}: it must carry exactly one set of actions. Nothing was sent.` };
+    return { refusal: `this is not ${what}: it must carry exactly one set of actions.${after}` };
   }
   if (
     !movesNoPrivateCoin(tx.guaranteedOffer) ||
@@ -57,11 +59,11 @@ export const theOnlyIntent = (
     !paysNoFeeOfItsOwn(intent)
   ) {
     return {
-      refusal: `this is not ${what}: it moves coins, and the company pays only for one that moves none. Nothing was sent.`
+      refusal: `this is not ${what}: it moves coins, and the company pays only for one that moves none.${after}`
     };
   }
   if (intent.actions.length !== 1) {
-    return { refusal: `this is not ${what}: it must do exactly one thing. Nothing was sent.` };
+    return { refusal: `this is not ${what}: it must do exactly one thing.${after}` };
   }
   return { intent };
 };
@@ -81,14 +83,19 @@ export interface AccountDeployExpectations {
 /**
  * A company's account as its founding signer's device deployed it: held by the recorded key alone, at one, never
  * changed, running this build's first circuits, and starting from exactly the state its constructor makes.
+ * @param after what the caller says came of it, a sentence of its own after a space, or nothing
  */
-export function readAccountDeploy(tx: SubmittedTransaction, expect: AccountDeployExpectations): DeployVerdict {
+export function readAccountDeploy(
+  tx: SubmittedTransaction,
+  expect: AccountDeployExpectations,
+  after = NOTHING_SENT
+): DeployVerdict {
   const what = "this company's account, as its founding signer created it";
-  const only = theOnlyIntent(tx, what);
+  const only = theOnlyIntent(tx, what, after);
   if ('refusal' in only) return only;
   const deploy = only.intent.actions[0];
   if (deploy === undefined || !('initialState' in deploy)) {
-    return { refusal: `this is not ${what}: it does something other than deploy a contract. Nothing was sent.` };
+    return { refusal: `this is not ${what}: it does something other than deploy a contract.${after}` };
   }
   const state = deploy.initialState;
   const authority = authorityIn(state);
@@ -103,17 +110,18 @@ export function readAccountDeploy(tx: SubmittedTransaction, expect: AccountDeplo
     return {
       refusal:
         `this is not ${what}: a company's account is created held by its founding signer's own key alone, at a ` +
-        'threshold of one and never changed, and this one carries another authority. Nothing was sent.'
+        `threshold of one and never changed, and this one carries another authority.${after}`
     };
   }
-  const money = startsHoldingMoney(state, `this is not ${what}`);
+  const money = startsHoldingMoney(state, `this is not ${what}`, after);
   if (money !== null) return { refusal: money };
   const circuits = circuitsRefusal(
     state,
     expect.verifierKeys,
     `this is not ${what}`,
     expect.circuits,
-    "the account's first step's"
+    "the account's first step's",
+    after
   );
   if (circuits !== null) return { refusal: circuits };
   const bytes = state.serialize();
@@ -121,7 +129,7 @@ export function readAccountDeploy(tx: SubmittedTransaction, expect: AccountDeplo
     return {
       refusal:
         `this is not ${what}: it starts from a state other than the one the account's constructor makes from ` +
-        "the founding signer's seat and the company's label, so it would carry something nobody approved. Nothing was sent."
+        `the founding signer's seat and the company's label, so it would carry something nobody approved.${after}`
     };
   }
   return { vault: bare(deploy.address) };

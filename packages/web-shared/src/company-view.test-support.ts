@@ -11,10 +11,10 @@ import type { VaultNotes } from 'vaults-core/midnight/vault-notes.js';
 import { type CompanyView, companyViewFor, type HeldReader, viewHeldOver } from './company-view.js';
 import type { ViewDoors } from './company-view-doors.js';
 import { CompanyChangedMeanwhile } from './company-view-probe.js';
-import type { FreshJudge } from './http-sealed-pool-store.js';
 import type { TreeService } from './record-entered-here.js';
 import type { AnchorDoors, ReadHere } from './records-anchored-here.js';
 import { type ServiceCall, serviceSource } from './records-source.js';
+import type { FreshJudge } from './sealed-store-reach.js';
 import { aOneSeatDirectory } from './testing/a-companys-records-read-here.js';
 import type { RecordsHeldHere } from './vault-page-doors.js';
 
@@ -60,7 +60,7 @@ export const messageOf = (reason: unknown): string => {
 };
 
 /** A proposal filing as a seat signs it, every field a placeholder, with the salt that goes with it: what a filing's route is told. */
-export const aProposalFilingBody = (): { proposal: SignedProposalFiling; salt: string } => ({
+export const aProposalFilingBody = (): { proposal: SignedProposalFiling; salt: string; entries: ManifestEntry[] } => ({
   proposal: {
     id: 'prp_2',
     digest: '00'.repeat(32),
@@ -70,7 +70,8 @@ export const aProposalFilingBody = (): { proposal: SignedProposalFiling; salt: s
     sealed: { iv: '22'.repeat(12), tag: '33'.repeat(16), body: '44' },
     filedBy: { publicKey: '55'.repeat(32), signature: '66'.repeat(64) }
   },
-  salt: '77'.repeat(32)
+  salt: '77'.repeat(32),
+  entries: []
 });
 
 export const COMPANY = 'c1';
@@ -112,11 +113,11 @@ export const anchorDoorsServing = (over: Partial<AnchorDoors> = {}): AnchorDoors
   onChain: notRead('the anchors on the chain'),
   service: {
     callState: notRead('the call state'),
-    sendProven: notRead('a proven send'),
     sealedProposals: notRead('the proposals'),
     foundingRecords: notRead('the founding records')
   },
   builder: { anchorHeads: notRead('the heads'), anchor: notRead('an anchor'), anchorTag: notRead("an anchor's tag") },
+  handOver: { path: 'chain', toChain: notRead('a proven send') },
   view: viewHeldOver(() => aViewServing({})),
   ...over
 });

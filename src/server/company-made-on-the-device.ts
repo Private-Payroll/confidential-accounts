@@ -59,7 +59,7 @@ export function secretCarried(value: unknown, seen = new Set<unknown>()): string
 
 export interface MadeOnTheDeviceDeps {
   readonly store: Pick<PostgresStore, 'at' | 'makeCompany'>;
-  readonly ledger: Pick<Ledger, 'wiring' | 'takesCompaniesFromTheirFoundingSigner'>;
+  readonly ledger: Pick<Ledger, 'wiring'>;
   /** The company's signed records, where its first state is filed: the only copy of it kept. */
   readonly records: Pick<PostgresCompanyRecords, 'under'>;
 }
@@ -226,13 +226,6 @@ export async function recordTheCompanyMadeOnTheDevice(
   };
   const kept = await keptAlready(deps, f, opening, signed);
   if (kept !== null) return kept;
-  if (deps.ledger.takesCompaniesFromTheirFoundingSigner !== true) {
-    return refused(
-      503,
-      'made-on-the-founding-signers-device',
-      "this deployment keeps no state for a company made on its founding signer's device. Nothing was created."
-    );
-  }
   /* The company, its opening, its first state and its first roster are kept together or not at all. */
   try {
     await deps.store.makeCompany(id, async (ops) => {

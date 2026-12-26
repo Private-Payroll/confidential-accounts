@@ -4,18 +4,24 @@ vi.mock('./act-intents.js', () => ({
   ACT_INTENTS: Object.freeze({ 'move-between-vaults': { fields: { vault: 'vault' } } })
 }));
 
-import { ACT_KEEP_SCHEMA, ACT_KEPT_SCHEMA, ACT_RELAY_SCHEMA, listen } from './channel.js';
 import { readActKeep } from './act-channel.js';
 import type { ActingChannel, ChannelWindow, KeptOver } from './channel.js';
-import { RequestError, parseAsk } from './request.js';
+import { ACT_CALL_SCHEMA, ACT_KEEP_SCHEMA, ACT_KEPT_SCHEMA, listen } from './channel.js';
+import { parseAsk, RequestError } from './request.js';
 import { MOST_SEALED_KEYRING } from './unlock.js';
 
-/*
- * **AN ACTION CARRIES THE PERSON'S SAVED KEYS SEALED, AND HANDS THEM BACK SEALED.** The page holds the sealed copy
- * the service gave it and never the key; the wallet opens it, and hands back what it sealed again for the page to
- * keep, hearing `kept` only from the page that asked and only with the version the service now holds.
- */
+/* An action carries the person's saved keys sealed and hands them back sealed, hearing `kept` only from the page that
+ * asked and only with the version the service now holds. */
 
+const ENDED = {
+  schema: 'midnight-identity/act-ended/v1',
+  nonce: 'n1',
+  intent: 'an-action',
+  ended: 'done',
+  step: 1,
+  steps: 1,
+  unconfirmed: 0
+} as const;
 const NOW = 1_755_000_000_000;
 const PAGE = 'https://app.payroll.example';
 const SEALED = { iv: '00'.repeat(12), tag: '', body: 'ab'.repeat(40) };
@@ -104,7 +110,7 @@ const opened = () => {
     }
   };
   let handler: ((e: MessageEvent) => void) | null = null;
-  const view = {
+  const view: ChannelWindow = {
     opener,
     parent: null,
     addEventListener: (_t: string, h: (e: MessageEvent) => void) => {
@@ -113,13 +119,16 @@ const opened = () => {
     removeEventListener: () => {
       handler = null;
     }
-  } as unknown as ChannelWindow;
-  const from = (data: unknown, source: unknown = opener, origin = PAGE) =>
-    handler?.({ source, origin, data } as unknown as MessageEvent);
+  };
+  const from = (data: unknown, source: unknown = opener, origin = PAGE): void => {
+    const event = new MessageEvent('message', { data, origin });
+    Object.defineProperty(event, 'source', { value: source });
+    handler?.(event);
+  };
   const channel = listen(
     view,
     () => NOW,
-    () => {},
+    () => undefined,
     PAGE
   ) as ActingChannel;
   return { posted, from, channel };
@@ -137,15 +146,15 @@ const settle = async (): Promise<void> => {
 };
 
 describe('saved keys an action seals again are kept only on the word of the page that asked', () => {
-  it('hands them over numbered apart from transactions, and hears `kept` with the version only from the asking window', async () => {
+  it('hands them over numbered apart from calls, and hears `kept` with the version only from the asking window', async () => {
     const { posted, from, channel } = opened();
     from(act());
-    void channel.relay({ step: 1, steps: 2 }, 'AAAA');
+    void channel.call({ step: 1, steps: 2 }, 'GET', '/api/accounts/acc_1');
     let heard: KeptOver | null = null;
     void channel.keep({ step: 1, steps: 2 }, SEALED, 3).then((r) => {
       heard = r;
     });
-    expect((posted.at(-2) as { schema: string }).schema).toBe(ACT_RELAY_SCHEMA);
+    expect(posted.at(-2)).toMatchObject({ schema: ACT_CALL_SCHEMA });
     /* RED WHEN: saved keys go to the page in another shape, or without the version they are to be written over. */
     expect(posted.at(-1)).toEqual({
       schema: ACT_KEEP_SCHEMA,
@@ -158,7 +167,7 @@ describe('saved keys an action seals again are kept only on the word of the page
     });
     expect(readActKeep(posted.at(-1), 'n1')).not.toBeNull();
     /* RED WHEN: another window, another origin, another ask or another number can say the saved keys were kept. */
-    from(kept(1), { postMessage: () => {} });
+    from(kept(1), { postMessage: () => undefined });
     from(kept(1), undefined, 'https://evil.example');
     from(kept(1, { nonce: 'another-ask' }));
     from(kept(2));
@@ -183,7 +192,7 @@ describe('saved keys an action seals again are kept only on the word of the page
     const { posted, from, channel } = opened();
     from(act());
     const waiting = channel.keep({ step: 1, steps: 1 }, SEALED, 3);
-    channel.answer({ schema: 'midnight-identity/act-ended/v1' } as never);
+    channel.answer(ENDED);
     /* RED WHEN: saved keys still waiting for the page's word are left waiting for ever once the action has ended. */
     expect(await waiting).toBe('unanswered');
     const count = posted.length;

@@ -454,18 +454,26 @@ function RecordsStates({ states }: { states: RecordsStates }) {
   );
 }
 
+/** Whose signature a batch carries, by the start of its key. */
+const signedBy = (t: ReturnType<typeof useText>, key: string | null): string =>
+  key === null ? t('recovery.records.stop.unsigned') : t('recovery.records.stop.signedBy', { seat: short(key) });
+
 /** A stop in the records, as the quorum's matter and never the service's alone: a batch not given, a batch given after a recovery this device cannot follow, or a batch that is not honest. */
 function StopSays({ stop }: { stop: NonNullable<RecordsStates['stopped']> }) {
   const t = useText();
+  if (stop.stop === 'unreadable') {
+    return (
+      <Alert data-records-state="stopped" data-stop="unreadable">
+        <AlertDescription>{t('recovery.records.stop.unreadable', { batch: stop.seq + 1 })}</AlertDescription>
+        <AlertDescription>{signedBy(t, stop.anchoredBy)}</AlertDescription>
+      </Alert>
+    );
+  }
   if (stop.stop === 'dishonest') {
     return (
       <Alert variant="destructive" data-records-state="stopped" data-stop="dishonest">
         <AlertDescription>{t('recovery.records.stop.dishonest', { batch: stop.seq + 1 })}</AlertDescription>
-        <AlertDescription>
-          {stop.anchoredBy === null
-            ? t('recovery.records.stop.unsigned')
-            : t('recovery.records.stop.signedBy', { seat: short(stop.anchoredBy) })}
-        </AlertDescription>
+        <AlertDescription>{signedBy(t, stop.anchoredBy)}</AlertDescription>
         <AlertDescription>{t('recovery.records.stop.wayPast')}</AlertDescription>
       </Alert>
     );

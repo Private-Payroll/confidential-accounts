@@ -1,25 +1,19 @@
-import { describe, it, expect } from 'vitest';
 import { schnorr } from '@noble/curves/secp256k1.js';
+import { describe, expect, it } from 'vitest';
+
 import {
   COMMITTEE_CHANGE_REFUSAL,
-  NothingToSign,
-  committeeChangeRefusal,
-  contractsForMe,
-  signCommitteeChangeOnDevice,
-  whyNotSignCommitteeChange,
   type CommitteeChangeDoors,
+  committeeChangeRefusal,
   type CommitteeChangeView,
-  type CommitteeTarget
+  type CommitteeTarget,
+  contractsForMe,
+  NothingToSign,
+  signCommitteeChangeOnDevice
 } from './committee-change-on-device.js';
 
-/*
- * A super admin's own device, asked to sign the change that brings the
- * company's contracts to its committee: what it checks against the committee
- * holding the account on the chain, or the super admins' change in progress,
- * before its wallet is asked, and which contracts it asks the wallet about: a
- * key signs a contract's change where it holds a place on that contract's
- * committee, and nowhere else. No seat, roster or signer is read.
- */
+/* A super admin's own device, asked to sign the change that brings the contracts to its committee: what it checks before
+ * its wallet is asked, and which contracts it asks about. */
 /** Wallet key `n`: the x-only public key of a secret made of one repeated byte, a key the chain builds a committee with. */
 const k = (n: number) => ({
   tag: 'schnorr',
@@ -67,6 +61,9 @@ const view = (over: Partial<CommitteeChangeView> = {}): CommitteeChangeView => (
   ...over
 });
 
+/** The sentence the check refuses with, or null when the wallet may be asked. */
+const refusal = (...given: Parameters<typeof committeeChangeRefusal>) => committeeChangeRefusal(...given)?.why ?? null;
+
 describe("WHAT A SIGNER'S DEVICE CHECKS BEFORE ITS WALLET IS ASKED TO SIGN A COMMITTEE CHANGE", () => {
   it('asks only about contracts this person holds a seat on and has not signed yet', () => {
     /* RED WHEN: a contract already signed at this seat, or one this person holds no seat on, is sent to the wallet. */
@@ -75,39 +72,33 @@ describe("WHAT A SIGNER'S DEVICE CHECKS BEFORE ITS WALLET IS ASKED TO SIGN A COM
   });
 
   it('REFUSES A COMMITTEE OTHER THAN THE ONE HOLDING THE ACCOUNT, A WALLET KEY ON NO CONTRACT BEHIND, AND NOTHING LEFT TO SIGN', () => {
-    expect(whyNotSignCommitteeChange(view(), k(1), TARGET)).toBeNull();
+    expect(refusal(view(), k(1), TARGET)).toBeNull();
     /* RED WHEN: the device takes the service's word for the committee to install. */
-    expect(whyNotSignCommitteeChange(view({ to: { committee: [k(1), k(5)], threshold: 2 } }), k(1), TARGET)).toMatch(
+    expect(refusal(view({ to: { committee: [k(1), k(5)], threshold: 2 } }), k(1), TARGET)).toMatch(
       /other than the one holding the company's account on the chain.*No change is signed from here/
     );
-    expect(whyNotSignCommitteeChange(view({ to: { committee: [k(1), k(2)], threshold: 1 } }), k(1), TARGET)).toMatch(
+    expect(refusal(view({ to: { committee: [k(1), k(2)], threshold: 1 } }), k(1), TARGET)).toMatch(
       /other than the one holding the company's account on the chain/
     );
     /* RED WHEN: a wallet key that holds no place on any contract behind is asked to sign. */
-    expect(whyNotSignCommitteeChange(view(), k(7), TARGET)).toMatch(
-      /you do not hold a seat on any contract that needs this change/
-    );
-    expect(whyNotSignCommitteeChange(view({ contracts: [] }), k(1), TARGET)).toMatch(/already held by its committee/);
-    expect(whyNotSignCommitteeChange(view({ contracts: [view().contracts[1]!] }), k(1), TARGET)).toMatch(
+    expect(refusal(view(), k(7), TARGET)).toMatch(/you do not hold a seat on any contract that needs this change/);
+    expect(refusal(view({ contracts: [] }), k(1), TARGET)).toMatch(/already held by its committee/);
+    expect(refusal(view({ contracts: [view().contracts[1]!] }), k(1), TARGET)).toMatch(
       /you have signed the change on every contract you hold a seat on/
     );
     /* RED WHEN: a person who holds no seat on anything behind is told they have signed. */
-    expect(whyNotSignCommitteeChange(view({ contracts: [view().contracts[2]!] }), k(1), TARGET)).toMatch(
+    expect(refusal(view({ contracts: [view().contracts[2]!] }), k(1), TARGET)).toMatch(
       /you do not hold a seat on any contract that needs this change/
     );
-    expect(whyNotSignCommitteeChange(view({ to: null, why: 'no committee yet' }), k(1), TARGET)).toBe(
-      'no committee yet'
-    );
+    expect(refusal(view({ to: null, why: 'no committee yet' }), k(1), TARGET)).toBe('no committee yet');
   });
 
   it('A SIGNER JOINING OR LEAVING NEVER MOVES THE COMMITTEE A CHANGE IS JUDGED AGAINST', () => {
     /* A third signer is seated; a committee made from the signers would now be three keys. */
     const theSignersCommittee = { committee: [k(1), k(2), k(5)], threshold: 2 };
     /* RED WHEN: a committee built from the signers or the roster is the target: the change to it is signed. */
-    expect(whyNotSignCommitteeChange(view({ to: theSignersCommittee }), k(1), TARGET)).toMatch(
-      /never because a signer joined or left/
-    );
-    expect(whyNotSignCommitteeChange(view(), k(1), TARGET)).toBeNull();
+    expect(refusal(view({ to: theSignersCommittee }), k(1), TARGET)).toMatch(/never because a signer joined or left/);
+    expect(refusal(view(), k(1), TARGET)).toBeNull();
   });
 
   it('WHILE THE SUPER ADMINS CHANGE, THE CHANGE IN PROGRESS IS THE ONLY TARGET', () => {
@@ -116,9 +107,9 @@ describe("WHAT A SIGNER'S DEVICE CHECKS BEFORE ITS WALLET IS ASKED TO SIGN A COM
       inProgress: { committee: [k(1), k(2)], threshold: 2, contracts: [{ address: COMPANY, counter: 1n }] }
     };
     /* RED WHEN: the super admins' own change in progress is not a committee a change may install. */
-    expect(whyNotSignCommitteeChange(view(), k(1), inProgress)).toBeNull();
+    expect(refusal(view(), k(1), inProgress)).toBeNull();
     /* RED WHEN: a change back to the account's committee is signed while the super admins' change is in progress. */
-    expect(whyNotSignCommitteeChange(view({ to: { committee: [k(1)], threshold: 1 } }), k(1), inProgress)).toMatch(
+    expect(refusal(view({ to: { committee: [k(1)], threshold: 1 } }), k(1), inProgress)).toMatch(
       /other than the one the super admins' change in progress installs/
     );
   });
@@ -126,9 +117,7 @@ describe("WHAT A SIGNER'S DEVICE CHECKS BEFORE ITS WALLET IS ASKED TO SIGN A COM
   it('SEVERAL SUPER ADMINS AT A THRESHOLD OF ONE ARE SIGNED FOR; A KEY TWICE OR A THRESHOLD OUTSIDE THE KEYS IS NOT', () => {
     const severalAtOne: CommitteeTarget = { account: { committee: [k(1), k(2)], threshold: 1 }, inProgress: null };
     /* RED WHEN: the company's choice of several super admins at one is refused on this device. */
-    expect(
-      whyNotSignCommitteeChange(view({ to: { committee: [k(1), k(2)], threshold: 1 } }), k(1), severalAtOne)
-    ).toBeNull();
+    expect(refusal(view({ to: { committee: [k(1), k(2)], threshold: 1 } }), k(1), severalAtOne)).toBeNull();
     for (const to of [
       { committee: [k(1), k(1)], threshold: 2 },
       { committee: [k(1), k(2)], threshold: 0 },
@@ -136,18 +125,14 @@ describe("WHAT A SIGNER'S DEVICE CHECKS BEFORE ITS WALLET IS ASKED TO SIGN A COM
     ]) {
       const target: CommitteeTarget = { account: to, inProgress: null };
       /* RED WHEN: the one install rule is not asked before the wallet is. */
-      expect(whyNotSignCommitteeChange(view({ to }), k(1), target)).toMatch(/^no change is signed from here: /);
+      expect(refusal(view({ to }), k(1), target)).toMatch(/^no change is signed from here: /);
     }
   });
 });
 
 describe('WHICH KIND OF REFUSAL IT IS, AS A CODE', () => {
-  /*
-   * RED WHEN: a screen can tell "nothing to sign" from a refusal only by its
-   * sentence: either kind of nothing to sign is given another code, a refusal
-   * is given the nothing-to-sign code, the sentence differs from the one the
-   * check gives, or the flow's error stops carrying the code.
-   */
+  /* RED WHEN: either kind of nothing to sign loses its own code, a refusal is given that code, or the sentence or the thrown
+   * error differs from what the check gives. */
   it('gives "nothing to sign" its own code, for both reasons there is nothing, and every other refusal the other', async () => {
     const cases: [CommitteeChangeView, { tag: string; value: string }, string | null][] = [
       [view({ contracts: [view().contracts[1]!] }), k(1), COMMITTEE_CHANGE_REFUSAL.nothingToSign],
@@ -162,7 +147,6 @@ describe('WHICH KIND OF REFUSAL IT IS, AS A CODE', () => {
     for (const [v, mine, code] of cases) {
       const got = committeeChangeRefusal(v, mine, TARGET);
       expect(got?.code ?? null).toBe(code);
-      expect(got?.why ?? null).toBe(whyNotSignCommitteeChange(v, mine, TARGET));
     }
     const thrown = await signCommitteeChangeOnDevice({
       view: async () => view({ contracts: [view().contracts[1]!] }),
@@ -171,11 +155,10 @@ describe('WHICH KIND OF REFUSAL IT IS, AS A CODE', () => {
       askWallet: async () => {
         throw new Error('the wallet was asked');
       },
-      send: async () => ({ results: [] }),
-      sendNow: async () => ({})
+      send: async () => ({ results: [] })
     }).catch((e: unknown) => e);
     expect(thrown).toBeInstanceOf(NothingToSign);
-    expect((thrown as NothingToSign).code).toBe(COMMITTEE_CHANGE_REFUSAL.nothingToSign);
+    expect(thrown).toMatchObject({ code: COMMITTEE_CHANGE_REFUSAL.nothingToSign });
   });
 });
 
@@ -195,16 +178,14 @@ describe('THE FLOW', () => {
       log.push(body);
       return { results: [{ address: COMPANY, state: 'kept', have: 1, required: 1 }] };
     },
-    sendNow: async (update) => {
-      log.push({ sendNow: update });
-      return {};
-    },
     ...over
   });
 
   it("asks the wallet for the change to the account's committee on this person's contracts, and hands on only what it signed", async () => {
     const log: unknown[] = [];
-    await signCommitteeChangeOnDevice(doors({}, log));
+    const kept = await signCommitteeChangeOnDevice(doors({}, log));
+    /* RED WHEN: how many have signed is not handed back, so nobody knows the change can be sent. */
+    expect(kept.results).toEqual([{ address: COMPANY, state: 'kept', have: 1, required: 1 }]);
     expect(log[0]).toEqual({
       company: LABEL,
       account: COMPANY,
@@ -216,28 +197,7 @@ describe('THE FLOW', () => {
       to: { committee: [k(1), k(2)], threshold: 2 },
       signatures: [{ address: COMPANY, counter: '1', index: 0, signature: k(0xee) }]
     });
-    /* RED WHEN: the device stops asking for the send once the signatures kept reach the threshold - the service sends
-     * nothing on its own. */
-    expect(log[2]).toEqual({
-      sendNow: { address: COMPANY, counter: '1', to: { committee: [k(1), k(2)], threshold: 2 } }
-    });
-    expect(log).toHaveLength(3);
-  });
-
-  it('asks for no send while the signatures kept are short of the threshold', async () => {
-    const log: unknown[] = [];
-    /* RED WHEN: a send is asked for a contract still short of signatures - the service would refuse it, or pay for nothing. */
-    await signCommitteeChangeOnDevice(
-      doors(
-        {
-          send: async (body) => {
-            log.push(body);
-            return { results: [{ address: COMPANY, state: 'kept', have: 0, required: 1 }] };
-          }
-        },
-        log
-      )
-    );
+    /* RED WHEN: signing asks anything of the service but to keep the signatures: a wallet sends the change. */
     expect(log).toHaveLength(2);
   });
 
@@ -301,7 +261,6 @@ describe("A SUPER ADMIN IS A KEY ON THE ACCOUNT'S COMMITTEE, AND NOTHING OF THE 
       log.push(body);
       return { results: [] };
     },
-    sendNow: async () => ({}),
     ...over
   });
 
@@ -339,7 +298,7 @@ describe("A SUPER ADMIN IS A KEY ON THE ACCOUNT'S COMMITTEE, AND NOTHING OF THE 
     /* Key 3 still holds two vaults, and the chain says the super admins are keys 1 and 2. */
     expect(contractsForMe(view(), k(3))).toHaveLength(2);
     /* RED WHEN: standing to sign a vault's change is read from the account's committee rather than the vault's own. */
-    expect(whyNotSignCommitteeChange(view(), k(3), TARGET)).toBeNull();
+    expect(refusal(view(), k(3), TARGET)).toBeNull();
     const log: unknown[] = [];
     await signCommitteeChangeOnDevice(
       flow(
@@ -362,9 +321,6 @@ describe("A SUPER ADMIN IS A KEY ON THE ACCOUNT'S COMMITTEE, AND NOTHING OF THE 
         []
       )
     );
-    expect((log[0] as { contracts: Array<{ address: string }> }).contracts.map((c) => c.address)).toEqual([
-      VAULT,
-      'dd'.repeat(32)
-    ]);
+    expect(log[0]).toMatchObject({ contracts: [{ address: VAULT }, { address: 'dd'.repeat(32) }] });
   });
 });

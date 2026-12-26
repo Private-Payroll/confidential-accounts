@@ -2,12 +2,11 @@
  * What the vault screen hands the vault operations, from this page's own session: the seat directory this device
  * believes, the company's records over the mounted records route, and the roster this device opened.
  */
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import type { AccountHoldersRead, RecordsKeyStatement } from 'midnight-identity/profile/records-key';
+import type { CompanyLabel } from 'midnight-identity/profile/company-label';
+import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
 import { fromHex, type Hex } from 'vaults-core/core/crypto.js';
 import { type ProposalIdentityOf } from 'vaults-core/core/invitation.js';
 import type { LeafOf, SeatOpening } from 'vaults-core/core/seat-opening.js';
-import type { Account } from 'vaults-core/core/types.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
 import type { OwnCopyOpener } from 'vaults-core/midnight/on-chain-seal.js';
@@ -25,7 +24,6 @@ import {
 import { type SealedCompanyRecord, type WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import {
   type AccountHeld,
-  type CommitteeKey,
   type Directory,
   type DirectoryFiling,
   type DirectorySeat,
@@ -34,38 +32,37 @@ import {
   notOnTheChainNow,
   type RetiredOnChain
 } from 'vaults-core/midnight/seat-directory.js';
-import { statementsCountedFor } from 'vaults-core/midnight/seat-records-keys.js';
 import type { PoolSigner } from 'vaults-core/midnight/vault-pool.js';
 
 import type { DeviceRecords, DeviceSigner } from './deposit-on-device.js';
 import { believedIn, memberHere, replaysOf } from './directory-replayed-here.js';
 import { type DirectoryReplaysKept } from './directory-replays-kept.js';
 import type { AccountDeployed } from './governed-call-builder.js';
-import {
-  type FilingJudge,
-  type FreshJudge,
-  HttpSealedPoolStore,
-  type ReadsThroughTheView,
-  RecordWithheld,
-  type ThroughTheView
-} from './http-sealed-pool-store.js';
+import { removedWithRetirementOwed } from './key-change-owed.js';
 import { type HeldForReading } from './keys-by-purpose.js';
+import { mayEnterItsOwnHere, unenteredSaidIn } from './own-filing-unentered.js';
 import {
-  ANCHOR_REFUSAL,
+  anchorRefusal,
+  type FilingRefusal,
   type ListedOf,
   type ListedStore,
-  NO_SIGNATURE,
   olderKeyRefusal,
   otherBytesRefusal,
+  PAST_ITS_BOUNDARY,
   pastAStop,
   pastItsBoundaryHere,
-  RECORDS_KEY_NOT_ATTESTED,
   refusalHere,
-  SEALED_UNDER_AN_OLDER_KEY,
+  stoppedRefusal,
   withheldRefusal
 } from './record-refused-here.js';
+import { type RecordsKeyAttested } from './records-keys-attested.js';
+import { SealedPoolRead } from './sealed-pool-read.js';
+import type { FilingJudge, FreshJudge, ReadsThroughTheView } from './sealed-store-reach.js';
+import { RecordWithheld } from './sealed-store-refusals.js';
 import { type InvitedSeatsRead } from './seat-not-read-on-the-chain.js';
 import { type StartedFrom } from './tree-kept-here.js';
+
+export { attestedIn, leaversStatementIn } from './records-keys-attested.js';
 
 /**
  * This device as a signer of the company's vaults: its seat, and the records key worked out from the company key its
@@ -105,46 +102,6 @@ export const readersIn = (directory: DirectoryRead) => ({
   }
 });
 
-/**
- * Every records-key statement the roster this device opened carries, with the committee key that signed it: from the
- * entries whose statements count for their seats where the read names them (`believedSigners`), else from its signers.
- */
-export const attestedIn = (
-  account: Pick<Account, 'signers'> & { readonly attesting?: readonly Account['signers'][number][] }
-): { committeeKey: CommitteeKey; statement: RecordsKeyStatement }[] =>
-  (account.attesting ?? account.signers).flatMap((s) => {
-    const k = s.vaultKeys;
-    if (!k || !k.recordsKeyStatement || !k.recordsKeySeat) return [];
-    return [
-      {
-        committeeKey: { tag: k.committeeKey.tag, value: k.committeeKey.value.toLowerCase() },
-        statement: {
-          recordsKey: k.recordsKey.toLowerCase(),
-          seat: k.recordsKeySeat.toLowerCase(),
-          signature: k.recordsKeyStatement.toLowerCase()
-        }
-      }
-    ];
-  });
-
-/**
- * The records-key statement a retirement carries for its leaving seat, exactly as the seat's own wallet signed it; null
- * for a seat already retired, or where no statement counts for it or one names another key than its entry wraps to.
- */
-export const leaversStatementIn = (
-  attested: readonly { committeeKey: CommitteeKey; statement: RecordsKeyStatement }[],
-  seat: DirectorySeat,
-  label: CompanyLabel,
-  account: AccountAddress
-): RecordsKeyStatement | null => {
-  if (seat.retired !== null) return null;
-  const counted = statementsCountedFor(seat, label, account, attested);
-  if (counted.length === 0 || counted.some((st) => String(st.recordsKey).toLowerCase() !== seat.wrappingKey))
-    return null;
-  const st = counted[0]!;
-  return Object.freeze({ recordsKey: st.recordsKey, seat: st.seat, signature: st.signature });
-};
-
 /** What this device reads to believe a company's directory: every filing, its own wallet's read of the chain, and the roster's statements. */
 export interface DirectoryHereDeps {
   readonly filings: () => Promise<readonly DirectoryFiling[]>;
@@ -158,7 +115,7 @@ export interface DirectoryHereDeps {
   /** Who holds the account now and its approval threshold, as the person's own wallet read it for this read. */
   readonly holders: () => Promise<AccountHoldersRead>;
   /** The records-key statements in the roster this device opened. */
-  readonly attested: () => Promise<readonly { committeeKey: CommitteeKey; statement: RecordsKeyStatement }[]>;
+  readonly attested: () => Promise<readonly RecordsKeyAttested[]>;
   /**
    * The leaf the account's own `signerLeaf` makes of each opening, in this device's vault worker, in the order asked, null
    * where it could not: what every entry's opening is checked against before the replay, never the service's word.
@@ -389,25 +346,11 @@ export const passedOverSaid = (here: Pick<DirectoryHere, 'passedOver'>): string 
  * Why a version read as the newest is not known to be the newest the company's records name, or null: a newer version
  * entered, anchored or not, or a header this device could not check, which may hold one.
  */
-export const newerNamedRefusal = (here: DirectoryHere, read: RecordRead): string | null => {
-  if (here.records.stopped !== null) return pastAStop(here.records.stopped);
+export const newerNamedRefusal = (here: DirectoryHere, read: RecordRead): FilingRefusal | null => {
+  if (here.records.stopped !== null) return stoppedRefusal(here.records.stopped);
   const s = heldStandingOf(here.records, read);
-  if (s.standing === 'not-asked') return ANCHOR_REFUSAL['not-asked'];
-  return s.newest > (read.version ?? 0) ? ANCHOR_REFUSAL['newer-withheld'] : null;
-};
-
-/**
- * A reason a filer is not believed, as a fixed code a log can carry (`other` for one not named here), so the reason's
- * sentence itself never leaves this module.
- */
-export const filingRefusalCodeOf = (why: string): string => {
-  for (const [code, says] of [...Object.entries(ANCHOR_REFUSAL), ...Object.entries(FILING_REFUSAL)])
-    if (why === says) return code;
-  if (why === NO_SIGNATURE) return 'no-signature';
-  if (why === RECORDS_KEY_NOT_ATTESTED) return 'records-key-not-attested';
-  if (why.startsWith("the company's records cannot be read past a batch")) return 'past-a-stop';
-  if (why.startsWith(SEALED_UNDER_AN_OLDER_KEY)) return 'sealed-under-an-older-key';
-  return 'other';
+  if (s.standing === 'not-asked') return anchorRefusal('not-asked');
+  return s.newest > (read.version ?? 0) ? anchorRefusal('newer-withheld') : null;
 };
 
 /**
@@ -454,20 +397,24 @@ export const sealedToARetiredSeat = (
 };
 
 /** Who this device believes filed a version, and whether it is what the head on chain holds, for one read; and what was withheld. */
-export const judgeIn = (here: DirectoryHere): FilingJudge =>
-  Object.assign(
-    (filer: Hex | null, kind: FiledKind, recordKey: string, read: RecordRead, newest = false, sealedAt?: number) =>
-      refusalHere(here, filer, kind, recordKey, read, newest, sealedAt),
-    {
-      pastItsBoundary: (filer: Hex | null, recordKey: string, version: number) =>
-        filer !== null && pastItsBoundaryHere(here, filer, recordKey, version) === FILING_REFUSAL['past-its-boundary'],
-      withheld: (read: Pick<RecordRead, 'store' | 'kind' | 'id'>) => withheldRefusal(here, read),
-      neverEntered: (read: Pick<RecordRead, 'store' | 'kind' | 'id'> & { readonly version: number }) =>
-        askedFor(here.records, read) && neverEnteredIn(here.records, read).includes(read.version),
-      /* A version entered after the held read, or a newer one named and not given, may read otherwise over a fresh one. */
-      heldBehind: (why: string) => why === ANCHOR_REFUSAL['not-entered'] || why === ANCHOR_REFUSAL['newer-withheld']
-    }
-  );
+export const judgeIn = (here: DirectoryHere): FilingJudge & Required<Pick<FilingJudge, 'refusal'>> => {
+  const refusal: NonNullable<FilingJudge['refusal']> = (filer, kind, recordKey, read, newest = false, sealedAt) =>
+    refusalHere(here, filer, kind, recordKey, read, newest, sealedAt);
+  return Object.assign((...of: Parameters<typeof refusal>) => refusal(...of)?.says ?? null, {
+    refusal,
+    pastItsBoundary: (filer: Hex | null, recordKey: string, version: number) =>
+      filer !== null && pastItsBoundaryHere(here, filer, recordKey, version)?.code === PAST_ITS_BOUNDARY,
+    withheld: (read: Pick<RecordRead, 'store' | 'kind' | 'id'>) => withheldRefusal(here, read),
+    neverEntered: (read: Pick<RecordRead, 'store' | 'kind' | 'id'> & { readonly version: number }) =>
+      askedFor(here.records, read) && neverEnteredIn(here.records, read).includes(read.version),
+    ownUnentered: (own: Hex, filer: Hex | null, kind: FiledKind, recordKey: string, read: RecordRead) =>
+      mayEnterItsOwnHere(here, own, filer, kind, recordKey, read),
+    /* A seat this device's reading does not show yet has no retirement on the chain, so it is never taken for a gone one. */
+    offTheAccount: (seats: readonly string[]) => seats.filter((s) => removedWithRetirementOwed(here, s.toLowerCase())),
+    /* A version entered after the held read, or a newer one named and not given, may read otherwise over a fresh one. */
+    heldBehind: ({ code }: FilingRefusal) => code === 'not-entered' || code === 'newer-withheld'
+  });
+};
 
 /**
  * The company's runs or proposals as this device believes them, with `leftOut`: each sealed under an older key than the
@@ -574,23 +521,14 @@ export const directoryJudge =
       /* Nothing is believed, and nothing the service leaves out is read as absent: a record not given is refused the same way. */
       return Object.assign(() => why, { withheld: () => why });
     }
-    return judgeIn(here);
+    return Object.assign(judgeIn(here), { unenteredSaid: unenteredSaidIn(here, deps.attested) });
   };
 
 /**
- * Each vault record this seat files and reads, signed with its filing key, judged by `judge`, and read, filed and
- * entered through the company's view (`joined`).
- */
-export const deviceRecordsFor =
-  (signingSecret: Hex, judge: FreshJudge, joined: ThroughTheView): DeviceRecords =>
-  (record: WireRecord) =>
-    new HttpSealedPoolStore(record, joined, signingSecret, judge);
-
-/**
- * The vault's records as a read reaches them: the stores `deviceRecordsFor` makes, with no signing key, so filing refuses
- * before anything is sent (`ReadFilesNothing`) and a read signs nothing with the seat's secret.
+ * The vault's records as a read reaches them: stores that hold no key, so filing is refused before anything is sent
+ * (`ReadFilesNothing`). The stores that file are `deviceRecordsFor`'s (vault-records-filed-here.ts).
  */
 export const recordsReadHere =
   (judge: FreshJudge, joined: ReadsThroughTheView): DeviceRecords =>
   (record: WireRecord) =>
-    new HttpSealedPoolStore(record, joined, null, judge);
+    new SealedPoolRead(record, joined, judge);

@@ -1,39 +1,34 @@
 /**
- * **A VAULT'S SPENDING POLICIES, AS THIS WALLET'S SEAT READS AND FILES THEM.** The shared door every reader of a policy
- * goes through (`spendingPoliciesFor`), given this wallet's seat, its service, its worker's keys, the chain's entries
- * read through this wallet's own indexer, and the company's directory. Only an act that sets a policy is given the
- * filing door, which signs each version with the seat this wallet holds and enters it in the company's records; a
- * payment or an approval of another seat's policy files none.
+ * A vault's spending policies as this wallet's seat reads and files them. Only an act that sets a policy is given the
+ * filing door, which signs with the seat; a payment, or an approval of another seat's policy, files none.
  */
 import type { Hex } from 'vaults-core/core/crypto.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
 import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
-import { HttpCompanyRecordStore, readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { HttpCompanyRecordStore } from 'vaults-web-shared/http-company-record-store.js';
+import { filedTogetherThrough } from 'vaults-web-shared/policies-filed-together.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
-import {
-  filedTogetherThrough,
-  spendingPoliciesFor,
-  type SpendingPoliciesReach
-} from 'vaults-web-shared/spending-policies-reach.js';
-import { enteredFor, type CompanyReach } from './company-reach.js';
+import { readsJoinedIn } from 'vaults-web-shared/sealed-store-reach.js';
+import { spendingPoliciesFor, type SpendingPoliciesReach } from 'vaults-web-shared/spending-policies-reach.js';
+
+import { type CompanyReach } from './company-reach.js';
 import { StepRefused } from './definition.js';
+import { stopsFor } from './leaving-read-in-the-wallet.js';
 
 /**
  * Files one version of a policy's sealed record through the step's view, signed with this wallet's seat and judged as
- * every company record it files is, and enters it.
+ * every company record it files is, with its entry.
  */
 const policyFiledBy =
   (r: CompanyReach) =>
   async (rec: SealedCompanyRecord): Promise<void> => {
     const judge = r.judges.filingJudgeFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
     const secret = r.seat.signingSecret as Hex;
-    await new HttpCompanyRecordStore(r.accountId, readsJoinedIn(r.stepView), secret, judge).put(rec);
-    await enteredFor(r).enter([companyRecordEntry(rec)]);
+    await new HttpCompanyRecordStore(r.accountId, readsJoinedIn(r.stepView, stopsFor(r)), secret, judge).put(rec);
   };
 
 /**
  * Many versions of policies' sealed records filed as one checked batch through the step's view, each signed with this
- * wallet's seat, and those filed entered with one entry write (`filedTogetherThrough`).
+ * wallet's seat and sent with its entry (`filedTogetherThrough`).
  */
 const policiesFiledTogetherBy =
   (r: CompanyReach): NonNullable<SpendingPoliciesReach['fileEach']> =>
@@ -43,12 +38,12 @@ const policiesFiledTogetherBy =
       r.stepView,
       r.seat.signingSecret as Hex,
       r.judges.filingJudgeFor(r.accountId, r.label, r.account, r.companyKeys, r.roster),
-      enteredFor(r)
+      stopsFor(r)
     )(recs);
 
 /**
- * The company's spending policies as this wallet's seat reads them; with `files`, a version this seat files is signed
- * by it and entered, alone or with others as one checked batch. A chain read this wallet cannot make refuses the step with the wallet's own words.
+ * The company's spending policies as this wallet's seat reads them; with `files`, a version it files is signed and
+ * entered, alone or as one checked batch. A chain read this wallet cannot make refuses the step in the wallet's words.
  */
 export const policiesInTheWallet = (
   r: CompanyReach,

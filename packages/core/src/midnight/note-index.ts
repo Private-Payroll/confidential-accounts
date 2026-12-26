@@ -352,8 +352,8 @@ export interface VaultCall {
 }
 
 /**
- * Where one vault call stands on the chain: `landed`, `refused` (taken, but the call's part failed and cannot run
- * again), `not-seen` under every identifier, or `not-known`, with `why` saying what is missing.
+ * Where one vault call stands on the chain: `landed`, `refused` (its transaction was taken and the call's part failed, so
+ * it cannot run again), `not-seen` under every identifier, or `not-known`, with `why` saying what is missing.
  */
 export type VaultCallOnChain =
   | { readonly of: 'landed'; readonly transactionHash: string }
@@ -370,6 +370,19 @@ export interface CallAsBuilt {
   readonly entryPoint: string;
   readonly segments: readonly number[];
 }
+
+/** The transaction that tells how a call ended: one that lists the call, else one whose parts failed, since the indexer
+ * leaves the calls of a failed part out. A transaction that failed whole changed nothing, so another copy may still land. */
+const tellingOf = (
+  found: readonly TransactionByIdentifier[],
+  isTheCall: (address: string, entryPoint: string | null) => boolean
+): TransactionByIdentifier | undefined => {
+  const read = found.filter((tx) => HEX64.test(tx.hash) && tx.status !== 'FAILURE');
+  return (
+    read.find((tx) => tx.calls.some((c) => isTheCall(c.address, c.entryPoint))) ??
+    read.find((tx) => tx.status === 'PARTIAL_SUCCESS')
+  );
+};
 
 /**
  * Whether the one call to `call.vault` in a transaction this device built took effect. Its parts come from the device's
@@ -391,11 +404,11 @@ export function vaultCallOnChain(
     };
   }
   const parts = ours[0]!.segments;
-  const listed = found.find((tx) => HEX64.test(tx.hash) && tx.calls.some((c) => counts(c.address, c.entryPoint)));
+  const listed = tellingOf(found, counts);
   if (listed === undefined) return { of: 'not-seen' };
+  const namesOurs = listed.calls.some((c) => counts(c.address, c.entryPoint));
   const transactionHash = listed.hash;
   if (listed.status === 'SUCCESS') return { of: 'landed', transactionHash };
-  if (listed.status === 'FAILURE') return { of: 'refused', transactionHash };
   if (listed.status !== 'PARTIAL_SUCCESS' || listed.segments === null) {
     return {
       of: 'not-known',
@@ -409,7 +422,11 @@ export function vaultCallOnChain(
       why: `the indexer reports no result for the part of ${transactionHash} that carries the call`
     };
   }
-  if (results.every((r) => r === true)) return { of: 'landed', transactionHash };
+  if (results.every((r) => r === true)) {
+    return namesOurs
+      ? { of: 'landed', transactionHash }
+      : { of: 'not-known', why: `the indexer lists ${transactionHash} without the call it carries` };
+  }
   if (results.every((r) => r === false)) return { of: 'refused', transactionHash };
   return { of: 'not-known', why: `the call in ${transactionHash} runs in two parts and only one of them took effect` };
 }

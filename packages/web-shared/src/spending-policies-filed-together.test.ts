@@ -1,29 +1,35 @@
-/**
- * **SPENDING POLICIES SEALED AGAIN, FILED AS ONE BATCH THROUGH A STEP'S VIEW OF THE COMPANY.** The view checks once,
- * sends each version in order and stops at the first refused. What landed before it is entered with one entry write;
- * the refused one and every one after it are answered as not filed, and the next seat action files them. A version
- * another seat filed first is answered as that seat's, and is not entered. A change found before the first write sends
- * nothing.
- */
-import { describe, expect, it } from 'vitest';
-import { newSigningKeypair, newWrappingKeypair, type Hex } from 'vaults-core/core/crypto.js';
+/** Spending policies sealed again and filed as one batch through a step's view: checked once, sent in order, each with its entry. */
+import { newSigningKeypair, newWrappingKeypair } from 'vaults-core/core/crypto.js';
 import { signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
-import { toCompanyWire, type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { type SealedCompanyRecord, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { sealSpendingPolicy } from 'vaults-core/midnight/spending-policy-record.js';
 import { VaultPoolVersionAlreadyFiled } from 'vaults-core/midnight/vault-pool.js';
 import { TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
 import { companyViewFor, viewHeldOver } from './company-view.js';
 import { CompanyChangedMeanwhile } from './company-view-probe.js';
-import { manifestFollowing, recordsEnteredFor } from './record-entered-here.js';
-import { serviceSource, takenOrThrown, type ServiceCall } from './records-source.js';
-import { filedTogetherThrough } from './spending-policies-reach.js';
+import { filedTogetherThrough } from './policies-filed-together.js';
+import { enteredOnThisPage, letGoOfEntered } from './record-entered-here.js';
+import { type ServiceCall, serviceSource } from './records-source.js';
+import type { FreshJudge } from './sealed-store-reach.js';
+import { takenOrThrown } from './service-asks.js';
 
 const COMPANY = 'acc_batch';
 const POLICIES = ['a1', 'b2', 'c3'].map((p) => p.repeat(32));
 const SIGNING = newSigningKeypair();
 const ANOTHER_SEAT = newSigningKeypair();
 const READERS = [{ id: 'aa'.repeat(32), wrappingPublicKey: newWrappingKeypair().publicKey }];
-const believeAll = async () => Object.assign(() => null, {}) as never;
+const believeAll: FreshJudge = async () => () => null;
+
+/** A stand-in taken as the type a door asks for: it holds only what these tests read of it. */
+const stoodIn = <T>(x: unknown): T => {
+  const asAsked = (_x: unknown): _x is T => true;
+  if (!asAsked(x)) throw new Error('never');
+  return x;
+};
+const whyRejected = (s: PromiseSettledResult<unknown> | undefined): unknown =>
+  s?.status === 'rejected' ? s.reason : null;
 const TERMS = {
   bands: ['10', '20', '30', '40'].map((ceiling) => ({ ceiling, approvals: '1' })),
   periodLimit: '100',
@@ -33,15 +39,15 @@ const TERMS = {
 const versionOf = (id: string): SealedCompanyRecord =>
   sealSpendingPolicy({
     company: COMPANY,
-    id: id as Hex,
+    id,
     version: 1,
     keyEpoch: 0,
     secrets: {
       vault: 'fa'.repeat(32),
-      asset: TEST_TOKEN as never,
-      opening: { terms: TERMS, blinding: '0b'.repeat(32) } as never
+      asset: TEST_TOKEN,
+      opening: stoodIn({ terms: TERMS, blinding: '0b'.repeat(32) })
     },
-    signers: READERS as never
+    signers: READERS
   });
 
 /*
@@ -55,7 +61,7 @@ const service =
     const body =
       init?.body === undefined
         ? undefined
-        : (JSON.parse(String(init.body)) as { records?: { id?: string }[]; digest?: string });
+        : stoodIn<{ records?: { id?: string }[]; digest?: string }>(JSON.parse(String(init.body)));
     asked.push(`${method} ${path.split('?')[0]}`);
     if (method === 'PUT') {
       const id = /\/records\/spending-policy\/([^/]+)\//u.exec(path)![1]!;
@@ -84,16 +90,16 @@ const service =
   };
 
 /** A step's view over `call`, opened again after a write it refused, whose holders are read through `holders`. */
-const stepOver = (call: ServiceCall, holders: () => Promise<unknown>) =>
+const stepOver = (call: ServiceCall, holders: Parameters<typeof companyViewFor>[1]['holders']) =>
   viewHeldOver((from) =>
     companyViewFor(
       serviceSource(call, COMPANY),
       {
-        holders: holders as never,
-        onChain: async () => ({ landed: [], now: { approvals: 1 } }) as never,
-        builder: { anchorHeads: async () => ({}) as never }
+        holders,
+        onChain: async () => stoodIn({ landed: [], now: { approvals: 1 } }),
+        builder: { anchorHeads: async () => stoodIn({}) }
       },
-      async () => ({}) as never,
+      async () => stoodIn({}),
       from
     )
   );
@@ -110,17 +116,15 @@ const HOLDERS = {
 
 /** One version of each policy named, filed as one batch through `step`: each one's outcome. */
 const batchOf = (step: ReturnType<typeof stepOver>, ids: readonly string[]) =>
-  filedTogetherThrough(
-    COMPANY,
-    step,
-    SIGNING.secret,
-    believeAll,
-    recordsEnteredFor(manifestFollowing(step), COMPANY, SIGNING.secret)
-  )(ids.map(versionOf));
+  filedTogetherThrough(COMPANY, step, SIGNING.secret, believeAll)(ids.map(versionOf));
+
+/** The policy each entry this page keeps names: what it filed and the anchor does not hold yet. */
+const keptHere = (): string[] => enteredOnThisPage(COMPANY).map((e) => e.id);
+beforeEach(() => letGoOfEntered(COMPANY, () => true));
 
 describe('spending policies sealed again, filed as one batch', () => {
-  /* RED WHEN: each version of the batch is checked and sent on its own, or the ones filed are entered one write each. */
-  it('checks once, files each in order and enters them with one entry write, reading for the check what a batch of one reads', async () => {
+  /* RED WHEN: each version of the batch is checked and sent on its own, or its entry is sent in a request of its own. */
+  it('checks once, files each in order and enters each with it, reading for the check what a batch of one reads', async () => {
     const asked: string[] = [];
     let holdersRead = 0;
     const sent = await batchOf(
@@ -134,7 +138,8 @@ describe('spending policies sealed again, filed as one batch', () => {
     expect(asked.filter((a) => a.startsWith('PUT'))).toEqual(
       POLICIES.map((id) => `PUT /api/accounts/${COMPANY}/records/spending-policy/${id}/1`)
     );
-    expect(asked.filter((a) => a.endsWith('/manifest/entries')).length).toBe(1);
+    expect(asked.filter((a) => a.endsWith('/manifest/entries'))).toEqual([]);
+    expect(keptHere()).toEqual(POLICIES);
     const one: string[] = [];
     let oneRead = 0;
     await batchOf(
@@ -155,10 +160,10 @@ describe('spending policies sealed again, filed as one batch', () => {
     const step = stepOver(service(refusing, asked), async () => HOLDERS);
     const sent = await batchOf(step, POLICIES);
     expect(sent.map((s) => s.status)).toEqual(['fulfilled', 'rejected', 'rejected']);
-    expect(String((sent[1] as PromiseRejectedResult).reason.message)).toMatch(/was refused and not filed/u);
-    expect(String((sent[2] as PromiseRejectedResult).reason.message)).toMatch(/was not sent, so it is not filed/u);
+    expect(String(whyRejected(sent[1]))).toMatch(/was refused and not filed/u);
+    expect(String(whyRejected(sent[2]))).toMatch(/was not sent, so it is not filed/u);
     expect(asked.filter((a) => a.startsWith('PUT')).length).toBe(2);
-    expect(asked.filter((a) => a.endsWith('/manifest/entries')).length).toBe(1);
+    expect(keptHere()).toEqual([POLICIES[0]]);
 
     refusing.clear();
     asked.length = 0;
@@ -176,9 +181,9 @@ describe('spending policies sealed again, filed as one batch', () => {
     );
     const sent = await batchOf(step, POLICIES);
     expect(sent.map((s) => s.status)).toEqual(['fulfilled', 'rejected', 'rejected']);
-    expect((sent[1] as PromiseRejectedResult).reason).toBeInstanceOf(VaultPoolVersionAlreadyFiled);
+    expect(whyRejected(sent[1])).toBeInstanceOf(VaultPoolVersionAlreadyFiled);
     expect(asked.filter((a) => a.startsWith('PUT')).length).toBe(2);
-    expect(asked.filter((a) => a.endsWith('/manifest/entries')).length).toBe(1);
+    expect(keptHere()).toEqual([POLICIES[0]]);
   });
 
   /* RED WHEN: another seat's change found by the check before the batch still lets a version of it out. */
@@ -190,7 +195,7 @@ describe('spending policies sealed again, filed as one batch', () => {
     holders = { ...HOLDERS, seats: ['a', 'b'] };
     const sent = await batchOf(step, POLICIES);
     expect(sent.map((s) => s.status)).toEqual(['rejected', 'rejected', 'rejected']);
-    for (const s of sent) expect((s as PromiseRejectedResult).reason).toBeInstanceOf(CompanyChangedMeanwhile);
+    for (const s of sent) expect(whyRejected(s)).toBeInstanceOf(CompanyChangedMeanwhile);
     expect(asked.filter((a) => a.startsWith('PUT') || a.endsWith('/manifest/entries'))).toEqual([]);
   });
 });

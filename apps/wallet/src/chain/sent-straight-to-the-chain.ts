@@ -1,74 +1,49 @@
 /**
- * A call sent without our service submitting it: its fee paid by our fee sponsorship, or by the person's own DUST when
- * the sponsorship cannot pay, and handed to the network by the wallet or by the company's service, so it lands once.
+ * The one way a transaction leaves this wallet: finished here, its fee added by a fee payer or paid from the person's own
+ * DUST, sent by the wallet, and its ending read from the chain.
  */
-import type {
-  BalancingRecipe,
-  FinalizedTx,
-  SignSegment,
-  UnboundTransactionRecipe,
-  UnboundTx,
-  WalletFacade
-} from '@midnightntwrk/wallet-sdk';
+import type { FinalizedTx, SignSegment } from '@midnightntwrk/wallet-sdk';
+import { fromBase64, toBase64 } from 'vaults-core/core/base64-bytes.js';
 import type { SubmittedTransaction } from 'vaults-core/midnight/account-deploy.js';
-import { type ChainCall, ourServiceTookNothing, serviceNotReached } from 'vaults-web-shared/hand-over.js';
-
+import { deadlineOf } from 'vaults-core/midnight/intent-lifetime.js';
+import { callNoLongerRuns, dustWasJustUsed, poolRefusalOf } from 'vaults-core/midnight/node-refusal.js';
+import { A_WALLET_WAITS_FOR_ITS_FEE_MS, withinItsTime } from 'vaults-core/midnight/payer-time.js';
 import {
-  noPublicOffer,
-  noShieldedOffer,
-  onlyTheFeeAddedRefusal,
-  readable,
-  txOf
-} from './a-sponsored-call-held-to-its-fee-only.js';
-import {
-  type BalanceDoors,
-  base64FromBytes,
-  bytesFromBase64,
-  untilItHasReadTheChain,
-  whyThePaymentFailed
-} from './balance-for-page.js';
-import { carriedBy, NOT_ON_THIS_WALLETS_LEDGER, readOnThisWalletsLedger } from './carried.js';
-import { fieldOf, isMethod } from './fields-read-off-unknown-values.js';
-import { notWhatIsSentRefusal } from './what-is-sent-straight.js';
+  type CallKept,
+  type ChainCall,
+  MayStillLand,
+  refusedAsOutrun,
+  saysNothingWasSent,
+  serviceNotReached
+} from 'vaults-web-shared/hand-over.js';
 
-/**
- * The person's own wallet, as it pays a call's fee and sends it: the SDK's own facade, its dust part started, in the
- * SDK's own types so the type checker holds every call to the facade's real signature.
- */
-export type OwnWalletFacade = Pick<
-  WalletFacade,
-  | 'dust'
-  | 'state'
-  | 'adoptTransaction'
-  | 'balanceUnboundTransaction'
-  | 'estimateTransactionFee'
-  | 'signRecipe'
-  | 'finalizeRecipe'
-  | 'submitTransaction'
-  | 'revert'
->;
+import { onlyTheFeeAddedRefusal } from './a-sponsored-call-held-to-its-fee-only.js';
+import type { BalanceDoors } from './deposit-paid-here.js';
+import { fieldOf } from './fields-read-off-unknown-values.js';
+import { FeeRefused, OwnFeeNotPaid, type OwnWalletFacade, paidFromOwnDust, said } from './paid-from-own-dust.js';
+import { answerFor, type ChainReader, LOOK_EVERY_MS, ownPartOf, watchedOnTheChain } from './seen-on-the-chain.js';
+import { arrivesFinished, notWhatIsSentRefusal } from './what-is-sent-straight.js';
 
-/** The ledger as this wallet reads a call with it: proven, or finished with its fee. */
+/** The ledger as this wallet reads what it sends with it: proven, or finished. */
 export interface LedgerForSending {
   readonly Transaction: {
     deserialize(s: 'signature', p: 'proof', b: 'pre-binding' | 'binding', raw: Uint8Array): SubmittedTransaction;
   };
 }
 
-/** What paying a call's fee asks of this wallet. */
+/** What sending asks of the person's own wallet. */
 export interface OwnWalletDoors {
   readonly ledger: () => Promise<LedgerForSending>;
   readonly facade: () => Promise<OwnWalletFacade>;
   readonly signSegment: () => SignSegment;
   readonly stop?: () => Promise<void>;
-  /**
-   * Whether a transaction carrying any of these identifiers is on the chain, read from the wallet's own indexer; throws
-   * when unread. Absent, a call that may have reached a service that did not answer is never sent again.
-   */
-  readonly landed?: (identifiers: readonly string[]) => Promise<boolean>;
+  /** The chain read beside a send, from the wallet's own indexer. Absent, only the submission itself says how it ended. */
+  readonly chain?: ChainReader;
+  /** How often the chain is read beside a send, and how long a send with no answer is waited for. */
+  readonly pace?: { readonly lookEveryMs: number; readonly noAnswerAfterMs: number };
 }
 
-/** The wallet that pays a page's deposit, with its DUST part started too, since a call's fee is paid in DUST. */
+/** The paying account's wallet with its DUST part started too, since a fee is paid in DUST. */
 export const ownWalletFrom = (doors: BalanceDoors): OwnWalletDoors => ({
   ledger: doors.ledger,
   signSegment: doors.signSegment,
@@ -80,243 +55,365 @@ export const ownWalletFrom = (doors: BalanceDoors): OwnWalletDoors => ({
   }
 });
 
-/** How long the fee the wallet adds holds good, as the wallet pays for a page's call. */
-export const FEE_TTL_MS = 20 * 60_000;
-
-export const said = (e: unknown): string => String(fieldOf(e, 'message') ?? e).replace(/\.\s*$/u, '');
-
-/** Which part of a balancing recipe holds the transaction the wallet adopted, and what a change to it changes. */
-export interface AdoptedAs {
-  readonly part: 'baseTransaction' | 'originalTransaction';
-  readonly itself: string;
-}
-const A_CALL: AdoptedAs = { part: 'baseTransaction', itself: 'the call itself' };
-
-/**
- * Why what the wallet adds to pay the fee is more than the fee, or null when it is not: the adopted transaction is left
- * as it was and what is added only spends DUST, no more than `shown` when given.
- */
-export function addedMoreThanTheFeeRefusal(
-  recipe: unknown,
-  adopted: unknown,
-  as: AdoptedAs,
-  shown?: bigint
-): string | null {
-  if (typeof recipe !== 'object' || recipe === null) return 'this wallet could not read what it was about to add';
-  if (fieldOf(recipe, as.part) !== adopted) return `this wallet was about to change ${as.itself}`;
-  const added = dustTheFeeSpends(fieldOf(recipe, 'balancingTransaction'));
-  if ('refused' in added) return added.refused;
-  if (shown === undefined) return null;
-  if (added.fee === null) return 'this wallet could not read the fee it was about to pay';
-  return added.fee > shown ? 'this wallet was about to pay more than the fee you confirmed' : null;
-}
-
-/** `addedMoreThanTheFeeRefusal` for a call: the call is left as it was, and no fee was shown to hold the DUST to. */
-export function moreThanTheFeeRefusal(recipe: unknown, call: unknown): string | null {
-  return addedMoreThanTheFeeRefusal(recipe, call, A_CALL);
-}
-
-/**
- * What a transaction the wallet adds to pay a fee spends: its refusal when it does anything but spend DUST or spends
- * none; otherwise the DUST its spends pay, summed, or null when a spend's fee cannot be read.
- */
-export function dustTheFeeSpends(balancing: unknown): { readonly refused: string } | { readonly fee: bigint | null } {
-  const carried = carriedBy(balancing);
-  if (carried === undefined || carried === null) return { refused: 'this wallet added nothing to pay the fee' };
-  const fee = txOf(carried);
-  if (fee === null || !readable(fee)) return { refused: 'this wallet could not read what it was about to add' };
-  if (!noShieldedOffer(fee)) return { refused: 'this wallet was about to spend or make a coin as well as the fee' };
-  let spends = 0;
-  let total: bigint | null = 0n;
-  for (const intent of fee.intents?.values() ?? []) {
-    if ((intent.actions?.length ?? 0) > 0)
-      return { refused: 'this wallet was about to make a call as well as pay the fee' };
-    if (!noPublicOffer(intent)) return { refused: 'this wallet was about to move public money as well as pay the fee' };
-    if ((intent.dustActions?.registrations?.length ?? 0) > 0)
-      return { refused: 'this wallet was about to register DUST as well as pay the fee' };
-    for (const spend of intent.dustActions?.spends ?? []) {
-      spends += 1;
-      const paid = fieldOf(spend, 'vFee');
-      total = total === null || typeof paid !== 'bigint' ? null : total + paid;
-    }
-  }
-  return spends > 0 ? { fee: total } : { refused: 'this wallet added nothing to pay the fee' };
-}
-
-/** How a call's fee is paid and where it goes, beside the person's own wallet. */
+/** How a fee is paid and where the paid transaction goes, beside the person's own wallet. */
 export interface FeeAndSubmit {
-  /** Our fee sponsorship: hands the call back finished with only its fee added, and says when it is done with a turn it held. */
-  readonly sponsor?: (
-    tx: string,
-    expected: ChainCall
-  ) => Promise<{ readonly tx: string; readonly done?: () => Promise<void> }>;
-  /** Whoever submits the finished call, as base64; absent, the person's own wallet hands it to the network. */
+  /** The fee payer: handed the finished transaction, as base64, and hands it back with only its fee added. */
+  readonly sponsor?: (tx: string, expected: ChainCall) => Promise<{ readonly tx: string }>;
+  /** How long the fee payer is waited for; past it the person's own DUST is offered. */
+  readonly payerAnswersWithinMs?: number;
+  /** Whoever submits the paid transaction, as base64; absent, the person's own wallet hands it to the network. */
   readonly submit?: (finished: string) => Promise<void>;
-  /** Told when the person's own DUST paid instead of the sponsorship. */
+  /** Told when the person's own DUST paid instead of the fee payer. */
   readonly ownDustPaid?: () => void;
-  /** Told when whoever submits could not be reached and the wallet handed the call to the network itself. */
+  /** Told when whoever submits could not be reached and the wallet handed the transaction to the network itself. */
   readonly unreached?: () => void;
-  /** Told the moment the call leaves this wallet, once per call, so a send the page never saw is counted. */
+  /** Reads the company again just before a fee payer, or a person who chose their own wallet, is asked, and throws when a
+   * signer joined or left: the call's proof is made for the signers as they were, so the chain would refuse it. */
+  readonly ready?: () => Promise<void>;
+  /** Told once, just before the transaction first leaves this wallet: asking a fee payer counts. */
   readonly handedOver?: () => void;
-  /** The person chose to pay this call's fee from their own wallet: the sponsorship is never asked, and the choice is their yes. */
+  /** The person chose to pay from their own wallet: no fee payer is asked, and the choice is their yes. */
   readonly ownWalletChosen?: boolean;
-  /** Asks the person whether their own DUST pays the fee, given `sponsorSaid`, the sponsorship's refusal or null. Absent, nothing is paid from it. */
-  readonly offer?: (fee: bigint, sponsorSaid: string | null) => Promise<boolean>;
+  /** Asks the person whether their own DUST pays the fee, given what refused before it, or null. Absent, nothing is paid from it. */
+  readonly offer?: (fee: bigint, refusedBefore: string | null) => Promise<boolean>;
+  /** Whether an earlier transaction of the same action went through, so its fee is paid whatever becomes of this one. */
+  readonly wentBefore?: () => boolean;
+  /** For a call whose finished bytes its step keeps: whether they were handed over before, and where the end of a fee is kept. */
+  readonly kept?: CallKept;
 }
 
-/**
- * Whether the sponsorship refused the call itself, by its own checks (`callRefused`), not only the payment: a call
- * that must not go is never offered another way to pay for it.
- */
-const theCallWasRefused = (e: unknown): boolean => {
-  return fieldOf(e, 'callRefused') === true || fieldOf(fieldOf(e, 'body'), 'callRefused') === true;
-};
-
-/** A send the wallet refused before handing anything to the network: nothing was paid and nothing was sent. */
-export class FeeRefused extends Error {
-  readonly nothingWasSent = true as const;
-  constructor(message: string) {
-    super(message);
-    this.name = 'FeeRefused';
-  }
-}
-
-/** What one send tells its step: whether the call was handed over, and whether the wallet had too little DUST to pay for it. */
+/** What one send tells its step: whether it was handed over, and whether the wallet had too little DUST to pay for it. */
 export interface Handed {
   over: boolean;
   noDust?: boolean;
 }
 
-/** Why the person's own DUST paid no fee and nothing was sent. */
-export type OwnFeeUnpaid = 'declined' | 'too-little-dust' | 'not-paid';
+/** A send with no answer is waited for this long before the person is told it may still land. */
+const PACE = { lookEveryMs: LOOK_EVERY_MS, noAnswerAfterMs: 10 * 60_000 };
 
-/** The parts of the wallet's facade every payment from the person's own DUST uses. */
-type PayingFacade = Pick<WalletFacade, 'dust' | 'state' | 'signRecipe' | 'finalizeRecipe'>;
+/** One finished transaction on its way: its bytes, what the chain knows it by, and which parts of it are its own. */
+interface OnItsWay {
+  readonly bytes: string;
+  readonly tx: SubmittedTransaction;
+  readonly identifiers: readonly string[];
+  readonly parts: readonly number[];
+}
+
+/** The numbers of the parts a transaction carries before anybody adds to it. */
+export const ownPartsOf = (tx: Pick<SubmittedTransaction, 'intents' | 'fallibleOffer'>): readonly number[] => [
+  ...(tx.intents?.keys() ?? []),
+  ...(tx.fallibleOffer?.keys() ?? [])
+];
+
+/** What the chain is asked about a transaction by. */
+type AskedAbout = Pick<OnItsWay, 'identifiers' | 'parts'>;
+
+const nothing = (what: string): FeeRefused =>
+  new FeeRefused(`${what}, so this wallet paid nothing and sent nothing`, what);
+
+/** The transaction read, held to what this step sends, and bound, so nobody it is handed to can change it or its deadline. */
+async function finishedHere(
+  o: Pick<OwnWalletDoors, 'ledger'>,
+  tx: string,
+  expected: ChainCall
+): Promise<{ readonly ledger: LedgerForSending; readonly mine: OnItsWay }> {
+  const ledger = await o.ledger().catch((e: unknown) => {
+    throw nothing(`this wallet could not load the ledger to read the call (${said(e)})`);
+  });
+  let built: SubmittedTransaction;
+  try {
+    const binding = arrivesFinished(expected) ? 'binding' : 'pre-binding';
+    built = ledger.Transaction.deserialize('signature', 'proof', binding, fromBase64(tx));
+  } catch {
+    throw nothing('this wallet could not read the call it built');
+  }
+  const notOne = notWhatIsSentRefusal(built, expected);
+  if (notOne !== null) throw nothing(`the call is not the one this step sends: ${notOne}`);
+  const bound = arrivesFinished(expected) ? built : built.bind();
+  return {
+    ledger,
+    mine: {
+      bytes: toBase64(bound.serialize()),
+      tx: bound,
+      identifiers: bound.identifiers(),
+      parts: ownPartsOf(bound)
+    }
+  };
+}
+
+/** The chain took the transaction and its own part failed there: it is over, and its fee may have been spent. */
+const failedOnTheChain = (): Error =>
+  new Error('the chain took this call and refused what it does. Its network fee may have been spent.');
+
+/** Whether the chain shows the transaction's own part landed; false while it shows nothing. Throws when that part failed. */
+async function seenLanded(o: Pick<OwnWalletDoors, 'chain'>, mine: AskedAbout): Promise<boolean> {
+  if (o.chain === undefined) return false;
+  const part = ownPartOf(await answerFor(mine.identifiers, o.chain.status), mine.parts);
+  if (part === 'failed') throw failedOnTheChain();
+  return part === 'landed';
+}
+
+/** How one submission ended: on the chain, or refused by the network with its words. */
+type Ended = { readonly landed: true } | { readonly refusal: NonNullable<ReturnType<typeof poolRefusalOf>> };
+
+/** How long the indexer is waited for to show a transaction the node says is final. */
+const SHOWN_ONCE_FINAL_MS = 30_000;
+
+/** What the chain shows of the call within the time the indexer needs, or null while it shows nothing. */
+const shownWithin = (shown: Promise<'landed' | 'failed'>, waitMs: number): Promise<'landed' | 'failed' | null> =>
+  withinItsTime(shown, Math.min(SHOWN_ONCE_FINAL_MS, waitMs), () => null);
+
+/** Final says the chain took the fee, not that the call's own part held: the indexer says that, a moment later. */
+const finalisedAndSeen = async (shown: Promise<'landed' | 'failed'>, waitMs: number): Promise<Ended> => {
+  if ((await shownWithin(shown, waitMs)) === 'failed') throw failedOnTheChain();
+  return { landed: true };
+};
 
 /**
- * One payment of a fee from the person's own DUST, as the kind of transaction asks it: how it is adopted, balanced
- * and sent, and whether the person is shown the fee first.
+ * A refusal, once the chain had time to show the call. The node lets go of one copy of a call while another, carrying the
+ * same call with another fee, is on its way into a block; a call it never took in is refused at once.
  */
-export interface OwnDustPayment<F extends PayingFacade, H, R extends BalancingRecipe, T> {
-  /** The paying account's facade with its DUST part started. */
-  readonly facade: () => Promise<F>;
-  readonly signSegment: () => SignSegment;
+const refusedUnlessSeen = async (
+  refusal: NonNullable<ReturnType<typeof poolRefusalOf>>,
+  shown: Promise<'landed' | 'failed'>,
+  waitMs: number
+): Promise<Ended> => {
+  if (refusal.when === 'at-the-door') return { refusal };
+  const seen = await shownWithin(shown, waitMs);
+  if (seen === 'failed') throw failedOnTheChain();
+  return seen === 'landed' ? { landed: true } : { refusal };
+};
+
+/**
+ * One submission, with the chain read beside it: the wallet SDK waits for finality with no limit, and a dropped
+ * connection answers nothing. After any failure the chain is read first, since a node refuses a call that already landed.
+ */
+export async function submittedAndSeen(
+  o: Pick<OwnWalletDoors, 'chain' | 'pace'>,
+  mine: AskedAbout,
+  submit: () => Promise<unknown>
+): Promise<Ended> {
+  const { lookEveryMs, noAnswerAfterMs } = o.pace ?? PACE;
+  const submitted = submit().then(
+    () => ({ ok: true }) as const,
+    (error: unknown) => ({ ok: false, error }) as const
+  );
+  const watch = watchedOnTheChain(
+    () =>
+      seenLanded(o, mine).then(
+        (landed) => (landed ? ('landed' as const) : null),
+        () => 'failed' as const
+      ),
+    lookEveryMs
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<'late'>((resolve) => {
+    timer = setTimeout(() => resolve('late'), noAnswerAfterMs);
+  });
+  try {
+    const first = await Promise.race([submitted, watch.answered, late]);
+    if (typeof first === 'object') {
+      if (await seenLanded(o, mine)) return { landed: true };
+      if (first.ok)
+        return o.chain === undefined ? { landed: true } : await finalisedAndSeen(watch.answered, noAnswerAfterMs);
+      if (first.error instanceof MayStillLand) throw first.error;
+      const refusal = poolRefusalOf(first.error);
+      if (refusal !== null) return await refusedUnlessSeen(refusal, watch.answered, noAnswerAfterMs);
+      if (o.chain === undefined) throw new MayStillLand(said(first.error), { cause: first.error });
+    }
+    const then = typeof first === 'object' ? await Promise.race([watch.answered, late]) : first;
+    if (then === 'failed') throw failedOnTheChain();
+    if (then === 'landed') return { landed: true };
+    throw new MayStillLand('the network has not said whether it took this call');
+  } finally {
+    clearTimeout(timer);
+    watch.stop();
+  }
+}
+
+/** Whether a failure left this device: a company that changed while the call was made ready stops it before it goes. */
+const neverLeft = (e: unknown): boolean => fieldOf(e, 'thisSendNotSent') === true;
+
+/** One send as it runs: what is sent, who is asked, and what was said so far. */
+interface Sending {
+  readonly o: OwnWalletDoors;
+  readonly ledger: LedgerForSending;
+  readonly mine: OnItsWay;
+  readonly expected: ChainCall;
+  readonly now: () => number;
   readonly stillWanted: () => boolean;
-  /** Set as the transaction is handed over, and `noDust` when the wallet holds too little DUST to pay. */
   readonly handed: Handed;
-  /** Told the moment the transaction is handed over: from then on it may have been sent. */
-  readonly handedOver?: () => void;
-  readonly refused: (why: OwnFeeUnpaid, message: string) => FeeRefused;
-  readonly adopt: (facade: F) => H;
-  /** The refusal when the transaction cannot be adopted; absent, it is refused as the fee not added. */
-  readonly unadopted?: string;
-  readonly adoptedAs: AdoptedAs;
-  /** The deadline the fee is added with: read once, and again once the person confirms the fee. */
-  readonly ttl: (handle: H) => Date;
-  readonly balance: (
-    facade: F,
-    handle: H,
-    options: { readonly ttl: Date; readonly tokenKindsToBalance: ['dust'] }
-  ) => Promise<R>;
-  /** The fee worked out and shown to the person, who must confirm it before anything is added. */
-  readonly confirm?: {
-    readonly estimate: (facade: F, handle: H, ttl: Date) => Promise<bigint>;
-    readonly asked: (fee: bigint) => Promise<boolean>;
-  };
-  /** Gives back what the fee booked when the send is refused before it is handed over; absent, nothing is given back. */
-  readonly giveBack?: (facade: F, recipe: R) => Promise<void>;
-  /** What was signed and what was to be sent, in a refusal's words. */
-  readonly names: { readonly signed: string; readonly sent: string };
-  /** Readies the finished transaction's send; what it returns runs once the transaction is handed over. */
-  readonly sender: (facade: F, finished: FinalizedTx) => () => Promise<T>;
+  readonly way: FeeAndSubmit;
+  /** Whether this very transaction has left the wallet; `handed` may be shared by the sends of one window. */
+  left: boolean;
 }
 
+/** Marks the transaction as handed over, once: from here it may land, whatever anyone answers. */
+const handOver = (s: Sending): void => {
+  if (s.left) return;
+  s.way.handedOver?.();
+  s.left = true;
+  s.handed.over = true;
+};
+
+/** What the network said when it refused a transaction. */
+export const networkSaid = (refusal: { readonly text: string }): string =>
+  `the network did not take it (${refusal.text})`;
+
+/** The paid transaction handed to whoever submits it. */
+const submitPaid = async (s: Sending, facade: () => Promise<OwnWalletFacade>, paid: string, tx: FinalizedTx | null) => {
+  const straight = async (): Promise<unknown> => {
+    const f = await facade();
+    return f.submitTransaction(tx ?? f.adoptTransaction(fromBase64(paid), 'Finalized'));
+  };
+  if (s.way.submit === undefined) return straight();
+  return submittedOrStraight(s, paid, straight);
+};
+
+/** What the fee payer's part of a send came to: landed, or why it did not, in words the person is shown (null: it could not pay now). */
+type PayerPart =
+  | { readonly landed: true }
+  | { readonly refused: string | null; /** Its answer said that it sent nothing. */ readonly sentNothing?: true };
+
+/** When a payer that said no can pay again, if it named a time. */
+const canPayAgainAt = (e: unknown): number | null => {
+  const until = fieldOf(fieldOf(e, 'body'), 'until');
+  return typeof until === 'number' && Number.isFinite(until) ? until : null;
+};
+
+/** Why a payer did not pay, in its own words and with when it can again, if it said; null when nobody answered. */
+const whyNotPaid = (e: unknown): string | null => {
+  if (serviceNotReached(e)) return null;
+  const until = canPayAgainAt(e);
+  return until === null ? said(e) : `${said(e)} It can pay for you again at ${new Date(until).toLocaleTimeString()}.`;
+};
+
+/** Whether the payer itself said no, in its own words: a gateway's error, a silence or a late answer says nothing of a fee. */
+const saidNo = (e: unknown): boolean => typeof fieldOf(e, 'error') === 'string';
+
+/** What a payer handed back, held to this very call with only its fee added: why it is not that, or until when it can land. */
+const onlyItsFee = (s: Sending, back: string): { readonly refused: string } | { readonly until: number | null } => {
+  try {
+    const paid = s.ledger.Transaction.deserialize('signature', 'proof', 'binding', fromBase64(back));
+    const refused = onlyTheFeeAddedRefusal(s.mine.tx, paid);
+    return refused === null ? { until: deadlineOf(paid) } : { refused };
+  } catch {
+    return { refused: 'it is not a transaction this wallet can read' };
+  }
+};
+
+const opened = (s: Sending): Promise<OwnWalletFacade> =>
+  s.o.facade().catch((e: unknown) => {
+    throw nothing(`this wallet could not be opened to send the call (${said(e)})`);
+  });
+
 /**
- * Pays a fee from the person's own DUST, adding DUST only (held to `addedMoreThanTheFeeRefusal`), and hands the finished
- * transaction over while still wanted. A refusal before the hand-over is `p.refused`, nothing sent; later failures pass as they are.
+ * The fee payer asked, what it hands back held to only its fee added, and sent. No answer of a payer ends the send, and
+ * none is read as nothing sent: the payer has held a transaction it can send.
  */
-export async function paidFromOwnDust<F extends PayingFacade, H, R extends BalancingRecipe, T>(
-  p: OwnDustPayment<F, H, R, T>
-): Promise<T> {
-  const refused = (why: OwnFeeUnpaid, what: string): FeeRefused =>
-    p.refused(why, `${what}, so it paid nothing and sent nothing`);
-  const tooLittleDust = (): FeeRefused => {
-    p.handed.noDust = true;
-    return refused('too-little-dust', 'your wallet holds too little DUST to pay the network fee');
-  };
-  /* Nothing is booked when balancing throws: the wallet's DUST is changed only once a fee is added whole. */
-  const notAdded = (e: unknown): FeeRefused =>
-    whyThePaymentFailed(e) === 'not-enough'
-      ? tooLittleDust()
-      : refused('not-paid', `this wallet could not add the fee (${said(e)})`);
-  let facade: F;
+async function paidByThePayer(s: Sending, sponsor: NonNullable<FeeAndSubmit['sponsor']>): Promise<PayerPart> {
+  if (!s.stillWanted()) throw nothing('the window was stopped before the call was sent');
+  /* Opened before anybody is asked: a wallet that cannot send must not have a fee paid for it. */
+  const facade = s.way.submit === undefined ? await opened(s) : null;
+  await s.way.ready?.();
+  /* When a fee would end is kept before the payer is asked, so no second press asks for another while it can land. */
+  await s.way.kept?.feeAdded(null).catch((e: unknown) => {
+    throw nothing(`this wallet could not keep its record of the payment (${said(e)})`);
+  });
+  handOver(s);
+  let back: Awaited<ReturnType<typeof sponsor>>;
   try {
-    facade = await p.facade();
+    back = await withinItsTime(
+      sponsor(s.mine.bytes, s.expected),
+      s.way.payerAnswersWithinMs ?? A_WALLET_WAITS_FOR_ITS_FEE_MS,
+      () => {
+        throw new Error('it gave no answer');
+      }
+    );
   } catch (e) {
-    throw refused('not-paid', `this wallet could not open its DUST to pay the fee (${said(e)})`);
+    if (neverLeft(e)) throw e;
+    if (await seenLanded(s.o, s.mine)) return { landed: true };
+    /* A payer that said no added no fee, so the next press may ask it again; a write that fails only makes it wait. */
+    if (saidNo(e)) await Promise.allSettled([s.way.kept?.payerSaidNo(canPayAgainAt(e))]);
+    return { refused: whyNotPaid(e), ...(saidNo(e) && saysNothingWasSent(e) ? { sentNothing: true as const } : {}) };
   }
-  await dustReadOnThisLedger(facade, p.stillWanted);
-  let handle: H;
-  try {
-    handle = p.adopt(facade);
-  } catch (e) {
-    throw p.unadopted === undefined ? notAdded(e) : refused('not-paid', p.unadopted);
-  }
-  let ttl = p.ttl(handle);
-  let shown: bigint | undefined;
-  if (p.confirm !== undefined) {
-    try {
-      shown = await p.confirm.estimate(facade, handle, ttl);
-    } catch (e) {
-      throw whyThePaymentFailed(e) === 'not-enough'
-        ? tooLittleDust()
-        : refused('not-paid', `this wallet could not work out the fee (${said(e)})`);
-    }
-    if (!(await p.confirm.asked(shown)))
-      throw p.refused(
-        'declined',
-        'you chose not to pay the fee from your own DUST, so this wallet paid nothing and sent nothing'
-      );
-    /* The person may take a while to answer: the deadline is read again from the time they confirmed. */
-    ttl = p.ttl(handle);
-  }
-  let recipe: R;
-  try {
-    recipe = await p.balance(facade, handle, { ttl, tokenKindsToBalance: ['dust'] });
-  } catch (e) {
-    throw notAdded(e);
-  }
-  /* A finishing that fails is given back by the wallet SDK itself, so it is not given back here again. */
-  let givenBackBySdk = false;
-  try {
-    const more = addedMoreThanTheFeeRefusal(recipe, handle, p.adoptedAs, shown);
-    if (more !== null) throw refused('not-paid', more);
-    let send: () => Promise<T>;
-    try {
-      const signed = await facade.signRecipe(recipe, p.signSegment());
-      givenBackBySdk = true;
-      send = p.sender(facade, await facade.finalizeRecipe(signed));
-      givenBackBySdk = false;
-    } catch (e) {
-      /* A send earlier in the same window was handed over: what fails now is thrown as it is. */
-      if (p.handed.over) throw e;
-      throw refused('not-paid', `this wallet could not sign or finish ${p.names.signed} (${said(e)})`);
-    }
-    if (!p.stillWanted()) throw refused('not-paid', `the window was stopped before the ${p.names.sent} was sent`);
-    p.handed.over = true;
-    p.handedOver?.();
-    return await send();
-  } catch (e) {
-    if (p.handed.over) throw e;
-    /* The refusal is what is told: a give-back that fails does not change that nothing was sent. */
-    if (p.giveBack !== undefined && !givenBackBySdk) await p.giveBack(facade, recipe).catch(() => undefined);
-    throw e;
-  }
+  const paid = onlyItsFee(s, back.tx);
+  if ('refused' in paid)
+    return { refused: `what the fee payer handed back is not the call with only its fee: ${paid.refused}` };
+  /* The longest a fee lives is kept already, so an end that cannot be kept only makes a second press wait longer. */
+  if (paid.until !== null) await Promise.allSettled([s.way.kept?.feeAdded(paid.until)]);
+  if (!s.stillWanted()) throw new MayStillLand('the window was stopped before this wallet sent the call');
+  const ended = await submittedAndSeen(s.o, s.mine, () =>
+    submitPaid(s, async () => facade ?? s.o.facade(), back.tx, null)
+  );
+  if ('landed' in ended) return ended;
+  /* An anchor the account outran is made again, so nobody is asked to pay for this one. */
+  if (s.expected.circuit === 'anchor' && callNoLongerRuns(ended.refusal))
+    throw refusedAsOutrun(new MayStillLand(networkSaid(ended.refusal)));
+  return { refused: networkSaid(ended.refusal) };
 }
 
 /**
- * Pays one proven call's fee, sponsorship first unless the person chose their own wallet, and hands the call over; anything
- * refused before the hand-over is undone as `FeeRefused`, nothing paid or sent. Nothing after the hand-over is ever sent again.
+ * The same bytes, their fee paid from the person's own DUST. Only a refusal at the network's door of a transaction no
+ * payer has held says nothing was sent.
+ */
+async function paidByThePerson(s: Sending, asked: boolean, before: string | null): Promise<void> {
+  const { offer, ownWalletChosen } = s.way;
+  if (ownWalletChosen !== true && offer === undefined) {
+    throw nothing(
+      `${before === null ? '' : `the fee payer did not pay for this call (${before}), and `}nobody could be asked ` +
+        'whether to pay the fee from their own DUST'
+    );
+  }
+  const ended = await paidFromOwnDust(s.o, s.mine.bytes, {
+    now: s.now,
+    stillWanted: s.stillWanted,
+    ...(offer === undefined ? {} : { confirm: (fee: bigint) => offer(fee, before) }),
+    handedOver: () => handOver(s),
+    send: (facade, paid) =>
+      submittedAndSeen(s.o, s.mine, () =>
+        submitPaid(s, async () => facade, s.way.submit === undefined ? '' : toBase64(paid.serialize()), paid)
+      )
+  });
+  if ('landed' in ended) {
+    /* Told only once the call has gone, so the window never says the person's DUST paid for a call it did not send. */
+    if (asked) s.way.ownDustPaid?.();
+    return;
+  }
+  if (ended.refusal.when === 'later') {
+    /* The node gives no code for a second fee from DUST that a waiting one already spends, so the likely reason is told. */
+    throw new MayStillLand(
+      `${networkSaid(ended.refusal)}. If your wallet paid another fee in the last minute, its DUST was still in use: ` +
+        'wait a minute before you try again'
+    );
+  }
+  if (dustWasJustUsed(ended.refusal))
+    throw new OwnFeeNotPaid('just-used', 'your DUST was just used for the last fee; try again in a minute');
+  const notPaid = new OwnFeeNotPaid(
+    'not-paid',
+    `${networkSaid(ended.refusal)}. Nothing was paid and nothing was sent`,
+    networkSaid(ended.refusal)
+  );
+  throw callNoLongerRuns(ended.refusal) ? refusedAsOutrun(notPaid) : notPaid;
+}
+
+/** Who else holds a copy of a call this wallet did not pay for, and until when it can land, if its time to live can be read. */
+const heldElsewhere = (mine: OnItsWay, aPayer: boolean, sentNothing: boolean): string => {
+  const until = deadlineOf(mine.tx);
+  if (aPayer && sentNothing) {
+    const lands = until === null ? '' : `, until ${new Date(until).toLocaleTimeString()}`;
+    return `a fee payer was asked and said it sent nothing. It has seen this call, so only if it sends it after all can it land${lands}`;
+  }
+  const holder = aPayer ? 'a fee payer was asked and holds a copy of it' : 'an earlier press handed a copy of it over';
+  return until === null ? holder : `${holder}, which it can send until ${new Date(until).toLocaleTimeString()}`;
+};
+
+/**
+ * Sends one transaction this wallet built: a fee payer is asked first unless the person chose their own wallet, and
+ * whatever it answers the person's own DUST is offered for the same bytes.
+ *
+ * @throws FeeRefused when nothing left this wallet, or the network refused at its door what no payer had held.
+ * @throws MayStillLand for every other ending that is not on the chain.
  */
 export async function sentFromTheOwnWallet(
   o: OwnWalletDoors,
@@ -327,200 +424,67 @@ export async function sentFromTheOwnWallet(
   handed: Handed,
   way: FeeAndSubmit = {}
 ): Promise<void> {
-  let ledger: LedgerForSending;
+  const { ledger, mine } = await finishedHere(o, tx, expected);
+  const s: Sending = { o, ledger, mine, expected, now, stillWanted, handed, way, left: false };
+  const payer = way.ownWalletChosen === true || way.kept?.payerNotAsked !== undefined ? undefined : way.sponsor;
+  let sentNothing = false;
+  let before: string | null = way.kept?.payerNotAsked ?? null;
+  if (payer !== undefined) {
+    const part = await paidByThePayer(s, payer);
+    if ('landed' in part) return;
+    before = part.refused;
+    sentNothing = part.sentNothing === true;
+  } else await way.ready?.();
   try {
-    ledger = await o.ledger();
+    await paidByThePerson(s, payer !== undefined, before);
   } catch (e) {
-    throw new FeeRefused(
-      `this wallet could not load the ledger to read the call (${said(e)}), so it paid nothing and sent nothing`
+    if (e instanceof OwnFeeNotPaid && e.why === 'too-little-dust') handed.noDust = true;
+    /* Bytes a payer, or an earlier press, had in hand may land whatever this press was told. */
+    if (!(e instanceof FeeRefused) || (payer === undefined && way.kept?.heldBefore !== true)) throw e;
+    const why = said(new Error(e.reason));
+    const paid =
+      way.wentBefore?.() === true
+        ? 'You paid nothing for this step (the steps before it went through, and their fees are paid)'
+        : 'You paid nothing for this step';
+    throw new MayStillLand(
+      `${before === null ? why : `${before.replace(/\.\s*$/u, '')}. Then ${why}`}. ${paid}, but ${heldElsewhere(mine, payer !== undefined, sentNothing)}`,
+      { cause: e }
     );
   }
-  let call: SubmittedTransaction;
-  try {
-    call = ledger.Transaction.deserialize('signature', 'proof', 'pre-binding', bytesFromBase64(tx));
-  } catch {
-    throw new FeeRefused('this wallet could not read the call it built, so it paid nothing and sent nothing');
-  }
-  const notOne = notWhatIsSentRefusal(call, expected);
-  if (notOne !== null)
-    throw new FeeRefused(
-      `the call is not the one this step sends: ${notOne}. This wallet paid nothing and sent nothing`
-    );
-  let sponsorSaid: string | null = null;
-  if (way.sponsor !== undefined && way.ownWalletChosen !== true) {
-    let back: { readonly tx: string; readonly done?: () => Promise<void> } | null;
-    try {
-      back = await way.sponsor(tx, expected);
-    } catch (e) {
-      if (theCallWasRefused(e)) {
-        throw new FeeRefused(
-          `fee sponsorship refused this call itself (${said(e)}), so nothing was paid or sent. What it says is what resolves it`
-        );
-      }
-      if (!ourServiceTookNothing(e) && !serviceNotReached(e)) sponsorSaid = said(e);
-      back = null;
-    }
-    if (back !== null) {
-      try {
-        await sentAsSponsored(o, ledger, call, back.tx, stillWanted, handed, way);
-      } finally {
-        await back.done?.().catch(() => undefined);
-      }
-      return;
-    }
-  }
-  if (way.ownWalletChosen !== true && way.offer === undefined) {
-    throw new FeeRefused(
-      `${sponsorSaid === null ? '' : `fee sponsorship refused this call (${sponsorSaid}), and `}` +
-        'nobody could be asked whether to pay the fee from their own DUST, so nothing was paid or sent'
-    );
-  }
-  const offer = way.offer;
-  /* Told only once the call has gone, so the window never says the person's DUST paid for a call it did not send. */
-  const ownDust = way.sponsor !== undefined && way.ownWalletChosen !== true;
-  await paidFromOwnDust<OwnWalletFacade, UnboundTx, UnboundTransactionRecipe, void>({
-    facade: () => o.facade(),
-    signSegment: () => o.signSegment(),
-    stillWanted,
-    handed,
-    handedOver: () => way.handedOver?.(),
-    refused: (_why, message) => new FeeRefused(message),
-    adopt: (facade) => facade.adoptTransaction(bytesFromBase64(tx), 'Unbound'),
-    adoptedAs: A_CALL,
-    ttl: () => new Date(now() + FEE_TTL_MS),
-    ...(offer === undefined
-      ? {}
-      : {
-          confirm: {
-            estimate: (facade, handle, ttl) => facade.estimateTransactionFee(handle, { ttl }),
-            asked: (fee) => offer(fee, sponsorSaid)
-          }
-        }),
-    balance: (facade, handle, options) => facade.balanceUnboundTransaction(handle, options),
-    giveBack: (facade, recipe) => facade.revert(recipe),
-    names: { signed: 'the call', sent: 'call' },
-    sender: (facade, finished) => {
-      const written = way.submit === undefined ? null : base64FromBytes(finished.serialize());
-      return async () => {
-        if (written !== null)
-          await submittedOrStraight(o, way, written, finished, async () => {
-            await facade.submitTransaction(finished);
-          });
-        else await facade.submitTransaction(finished);
-        if (ownDust) way.ownDustPaid?.();
-      };
-    }
-  });
 }
 
-/**
- * Whether the very call this wallet finished is on the chain, looked for by every identifier the ledger gives it.
- * @throws when the call names no identifier or the chain cannot be read, so nothing is sent again.
- */
-export async function onTheChainAlready(o: Pick<OwnWalletDoors, 'landed'>, finished: unknown): Promise<boolean> {
-  const tx = carriedBy(finished);
-  const ids = fieldOf(tx, 'identifiers');
-  const listed = isMethod(ids) ? ids.call(tx) : [];
-  const identifiers = Array.isArray(listed) ? listed.map(String) : [];
-  if (identifiers.length === 0) throw new Error('the call names no identifier this wallet can look for on the chain');
-  if (o.landed === undefined) throw new Error('this wallet cannot read the chain here');
-  return o.landed(identifiers);
-}
-
-/** `onTheChainAlready` for a proven call as it was handed over, read from its bytes with this wallet's own ledger. */
-export async function provenOnTheChainAlready(
-  o: Pick<OwnWalletDoors, 'landed' | 'ledger'>,
-  tx: string
-): Promise<boolean> {
-  const ledger = await o.ledger();
-  return onTheChainAlready(o, ledger.Transaction.deserialize('signature', 'proof', 'pre-binding', bytesFromBase64(tx)));
+/** Whether the chain holds the call, in any outcome. @throws when the chain cannot be read */
+async function onTheChainAlready(o: Pick<OwnWalletDoors, 'chain'>, mine: OnItsWay): Promise<boolean> {
+  if (o.chain === undefined) throw new Error('this wallet cannot read the chain here');
+  const part = ownPartOf(await answerFor(mine.identifiers, o.chain.status), mine.parts);
+  if (part === 'unread') throw new Error('this wallet could not read whether the chain holds the call');
+  return part !== 'not-yet';
 }
 
 /*
- * Hands the finished call to `way.submit`; when that service is not reached, the chain is read for it first and the same call
- * goes from the wallet only if absent. A service that answered, in any way, is never gone around.
+ * Hands the paid call to the company's own service; when that service is not reached, the chain is read for it first and
+ * the wallet sends it only if absent. A service that answered, in any way, is never gone around.
  */
-async function submittedOrStraight(
-  o: OwnWalletDoors,
-  way: FeeAndSubmit,
-  written: string,
-  finished: unknown,
-  straight: () => Promise<void>
-): Promise<void> {
+async function submittedOrStraight(s: Sending, paid: string, straight: () => Promise<unknown>): Promise<void> {
   try {
-    await way.submit!(written);
-    return;
+    await s.way.submit?.(paid);
   } catch (e) {
-    if (!serviceNotReached(e)) throw e;
-    const read = async (): Promise<boolean> => {
-      try {
-        return await onTheChainAlready(o, finished);
-      } catch (x) {
-        throw new Error(
-          `${said(e)}, and ${said(x)}, so this wallet sent nothing more. ` +
-            'Do not send it again: open it later, and it will say where it stands on the chain.',
-          { cause: x }
-        );
-      }
-    };
-    if (e.nothingWasSent !== true && (await read())) return;
-    try {
-      await straight();
-    } catch (x) {
-      if (await read().catch(() => false)) return;
-      throw x;
+    if (!serviceNotReached(e)) throw new MayStillLand(said(e), { cause: e });
+    if (e.nothingWasSent !== true) {
+      const there = await onTheChainAlready(s.o, s.mine).catch((x: unknown) => {
+        throw new MayStillLand(`${said(e)}, and ${said(x)}, so this wallet sent nothing more`, { cause: x });
+      });
+      if (there) return;
     }
-    way.unreached?.();
-  }
-}
-
-/* The call the sponsorship handed back, held to `onlyTheFeeAddedRefusal` and then handed over. Nothing here pays anything of the person's. */
-async function sentAsSponsored(
-  o: OwnWalletDoors,
-  ledger: LedgerForSending,
-  call: SubmittedTransaction,
-  back: string,
-  stillWanted: () => boolean,
-  handed: Handed,
-  way: FeeAndSubmit
-): Promise<void> {
-  let finished: SubmittedTransaction;
-  try {
-    finished = ledger.Transaction.deserialize('signature', 'proof', 'binding', bytesFromBase64(back));
-  } catch {
-    throw new FeeRefused('the fee sponsorship handed back a call this wallet cannot read, so it sent nothing');
-  }
-  const more = onlyTheFeeAddedRefusal(call, finished);
-  if (more !== null)
-    throw new FeeRefused(
-      `what the fee sponsorship handed back is not the call with only its fee: ${more}. This wallet sent nothing`
-    );
-  if (way.submit !== undefined) {
-    if (!stillWanted()) throw new FeeRefused('the window was stopped before the call was sent, so nothing was sent');
-    handed.over = true;
-    way.handedOver?.();
-    await submittedOrStraight(o, way, back, finished, async () => {
-      const f = await o.facade();
-      await f.submitTransaction(f.adoptTransaction(bytesFromBase64(back), 'Finalized'));
+    /* That service may hold this very call: a refusal of the wallet's own copy says nothing about the first. */
+    await straight().catch((x: unknown) => {
+      throw e.nothingWasSent === true ? x : new MayStillLand(said(x), { cause: x });
     });
-    return;
+    s.way.unreached?.();
   }
-  let facade: OwnWalletFacade;
-  try {
-    facade = await o.facade();
-  } catch (e) {
-    throw new FeeRefused(`this wallet could not open to send the call (${said(e)}), so it sent nothing`);
-  }
-  if (!stillWanted()) throw new FeeRefused('the window was stopped before the call was sent, so nothing was sent');
-  handed.over = true;
-  way.handedOver?.();
-  await facade.submitTransaction(facade.adoptTransaction(bytesFromBase64(back), 'Finalized'));
 }
 
-/**
- * The hand-over's way for one window, for a call our service does not submit: the wallet is opened for each call and
- * stopped after it, and a refusal before the hand-over carries `nothingWasSent`.
- */
+/** The hand-over's way for one window: the wallet is opened for each send and stopped after it. */
 export const straightFromTheOwnWallet =
   (
     own: () => OwnWalletDoors,
@@ -529,32 +493,19 @@ export const straightFromTheOwnWallet =
     handed: Handed = { over: false },
     way: FeeAndSubmit = {}
   ) =>
-  async (tx: string, expected: ChainCall): Promise<void> => {
+  async (tx: string, expected: ChainCall, kept?: CallKept): Promise<void> => {
     const o = own();
     try {
-      await sentFromTheOwnWallet(o, tx, expected, now, stillWanted, handed, way);
+      await sentFromTheOwnWallet(
+        o,
+        tx,
+        expected,
+        now,
+        stillWanted,
+        handed,
+        kept === undefined ? way : { ...way, kept }
+      );
     } finally {
       await o.stop?.().catch(() => undefined);
     }
   };
-
-/**
- * The wallet's DUST read up to date on this wallet's ledger, or the fee refused. A part that crossed the fork while it
- * was read was read at the fork, so it is read again once the facade is on this ledger.
- */
-export async function dustReadOnThisLedger(
-  facade: Pick<OwnWalletFacade, 'dust' | 'state'>,
-  stillWanted: (() => boolean) | undefined
-): Promise<void> {
-  const readUp = async (): Promise<void> => {
-    try {
-      await untilItHasReadTheChain([facade.dust], { stillWanted });
-    } catch (e) {
-      throw new FeeRefused(
-        `this wallet could not read its DUST up to date (${said(e)}), so it paid nothing and sent nothing`
-      );
-    }
-  };
-  await readUp();
-  if (!(await readOnThisWalletsLedger(facade, readUp))) throw new FeeRefused(NOT_ON_THIS_WALLETS_LEDGER);
-}

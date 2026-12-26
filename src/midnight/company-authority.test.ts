@@ -16,28 +16,6 @@ import { type Committee, committeeReplacement } from 'vaults-core/midnight/vault
 import { productFiles, productRoots } from 'vaults-core/testing/product-files.js';
 import { describe, expect, it } from 'vitest';
 
-import { type ContractAnswer, refusalToPutMoneyIn } from '../wiring/vault-funding-gate.js';
-
-/* The one gate every door asks, asked about the company's account: the vault half is handed a read that passes. */
-const moneyIn = (
-  accountRead: ContractAnswer,
-  _to: Committee,
-  circuits: string | null,
-  accountBornHeld = true
-): string | null =>
-  refusalToPutMoneyIn({
-    label: 'v',
-    what: 'no money goes in',
-    vault: { state: 'answered' },
-    vaultCircuits: null,
-    pinnedAccount: 'acc',
-    started: true,
-    companyAccount: 'acc',
-    account: accountRead,
-    accountCircuits: circuits,
-    bornHeld: { vault: true, account: accountBornHeld }
-  })?.why ?? null;
-
 /* One refusal for every replacement of a company's authority, and the account handed from a temporary key to its committee,
  * watched against the ledger's own state machine: no circuit is proved and no chain contacted. */
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
@@ -347,26 +325,22 @@ describe('WHAT A COMPANY IS TOLD', () => {
       hasDuplicateMembers: false
     };
     const anyone: AuthorityRead = { state: 'read', address: 'a', authority: anyoneAuthority };
-    expect(authorityView('vault', anyone, { committee: [vk(1)], threshold: 1 }, new Map()).why).toMatch(
+    expect(authorityView('vault', anyone, { committee: [vk(1)], threshold: 1 }).why).toMatch(
       /ANYBODY can change this vault's rules/
     );
     const down = authorityView(
       'account',
       { state: 'unreachable', address: 'a', why: 'down' },
-      { committee: [vk(1)], threshold: 1 },
-      new Map()
+      { committee: [vk(1)], threshold: 1 }
     );
-    /* RED WHEN: the seat this service's own key holds is not named as this service's. */
+    /* RED WHEN: a contract held by keys nobody can name reads as the company's, or says nothing of who holds it. */
     const heldByOneKey: AuthorityRead = {
       ...anyone,
       authority: { ...anyoneAuthority, threshold: 1, shape: 'one-key' }
     };
-    const ours = authorityView('account', heldByOneKey, { committee: [vk(2)], threshold: 1 }, new Map(), vk(1));
-    expect(ours.seats[0]).toMatchObject({ thisService: true, holder: null, onTheCompanysCommittee: false });
-    expect(ours.why).toMatch(/THIS SERVICE'S temporary key holds this account's rules/);
+    const notKnown = authorityView('account', heldByOneKey, null);
+    expect(notKnown).toMatchObject({ heldByTheCompany: false });
+    expect(notKnown.why).toMatch(/not known to be your super admins'/);
     expect(down).toMatchObject({ heldByTheCompany: false, seats: [], read: 'unreachable' });
-    expect(moneyIn({ state: 'unreachable', why: 'down' }, { committee: [vk(1)], threshold: 1 }, null)).toMatch(
-      /could not be asked/
-    );
   });
 });

@@ -1,17 +1,23 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom } from 'vaults-ui';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
-import { VIEWS } from '../pages.js';
+import type * as ServiceTransportModule from 'vaults-web-shared/service-transport.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import type * as WalletAsksModule from 'vaults-web-shared/wallet-asks.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as CommitteeChangeModule from '../adapters/committee-change.js';
+import type * as FilingJudgeModule from '../adapters/filing-judge.js';
+import type * as HandoverStateModule from '../adapters/handover-state.js';
+import type * as SuperAdminsModule from '../adapters/super-admins.js';
 import { ENGLISH } from '../english.test-support.js';
 import { untilShown } from '../page-shown.test-support.js';
+import { VIEWS } from '../pages.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
+import type * as CompanyRecordsModule from '../records/company-records.js';
 
-/*
- * THE SUPER ADMINS PAGE, drawn over its adapter's answers: who holds the company as the chain shows it, the person's own
- * key, the change kept on the service and the press each key may make, the refusals said by name, and the same page
- * opened from a link by a super admin with no seat. Settings > Super admins also draws the hand-over that was on Signers.
- */
+/* The super admins page drawn over its adapter's answers, from Settings and from a link opened by a super admin with no
+ * seat. */
 const st = vi.hoisted(() => ({
   read: null as unknown,
   raised: [] as unknown[],
@@ -30,7 +36,7 @@ const st = vi.hoisted(() => ({
 /* The page's own view and judges, with only what follows stood in for. */
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof FilingJudgeModule>())
 }));
 vi.mock('../records/company-records.js', async (real) => {
   const { useSyncExternalStore } = await import('react');
@@ -53,21 +59,21 @@ vi.mock('../records/company-records.js', async (real) => {
     const view = openings.get(key) ?? aViewOf(first.company);
     openings.set(key, view);
     st.viewOpened.set(view, opened);
-    return view as typeof first;
+    return standIn<typeof first>(view);
   };
   const reload = () => {
     st.opened += 1;
     for (const f of st.reopened) f();
   };
   return {
-    ...(await real<typeof import('../records/company-records.js')>()),
+    ...(await real<typeof CompanyRecordsModule>()),
     useCompanyView,
     useCompanyRecords: () => ({ reload })
   };
 });
 /* Who holds the company, as the signer's own wallet reads it for the screen's view. */
 vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/wallet-asks.js')>()),
+  ...(await real<typeof WalletAsksModule>()),
   holdersFromTheWallet: async () => ({
     holders: {
       committee: [],
@@ -82,7 +88,7 @@ vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
   })
 }));
 vi.mock('../adapters/super-admins.js', async (real) => ({
-  ...(await real<typeof import('../adapters/super-admins.js')>()),
+  ...(await real<typeof SuperAdminsModule>()),
   readSuperAdmins: async (reach: unknown) => {
     st.reaches.push(reach);
     return st.read;
@@ -104,25 +110,25 @@ vi.mock('../adapters/super-admins.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('../adapters/service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof ServiceTransportModule>()),
     /* The company's record as the service keeps it: its label and its account on the chain, as `st.named` names them. */
     api: async (path: string) => {
       if (path.endsWith('/directory')) return { filings: [] };
-      const { label, company } = st.named as { label?: unknown; company?: unknown };
+      const { label, company } = Object(st.named);
       return { companyLabel: label, contractAddress: company };
     }
   })
 );
 vi.mock('../adapters/handover-state.js', async (real) => ({
-  ...(await real<typeof import('../adapters/handover-state.js')>()),
+  ...(await real<typeof HandoverStateModule>()),
   readHandover: async () => ({ of: 'change-owed', signed: [{ have: 0, required: 1 }] })
 }));
 vi.mock('../adapters/committee-change.js', async (real) => ({
-  ...(await real<typeof import('../adapters/committee-change.js')>()),
+  ...(await real<typeof CommitteeChangeModule>()),
   signChange: async (person: string, view: { company: string }) => {
     st.signed.push(`${person}/${view.company}`);
     st.signedOn.push(st.viewOpened.get(view) ?? -1);
-    return { of: 'done' };
+    return { of: 'done', went: null };
   }
 }));
 
@@ -130,15 +136,13 @@ const { SuperAdmins, SuperAdminsByLink } = await import('./super-admins.js');
 const { SessionProvider } = await import('../session.js');
 const { CurrentPageProvider } = await import('../router.js');
 const { HANDOVER } = await import('../adapters/handover-state.js');
+const { CHANGE_STOP, SUPER_ADMINS_STATE } = await import('vaults-web-shared/super-admin-change-stops.js');
 
 const LANGUAGES = languagesFrom({ './locales/en.json': ENGLISH });
 const LABEL = `co_${'c0'.repeat(32)}`;
 const ACCOUNT = 'b2'.repeat(32);
-const [A, B, C] = ['a1', 'b1', 'c1'].map((x) => ({ tag: 'schnorr', value: x.repeat(32) })) as [
-  { tag: string; value: string },
-  { tag: string; value: string },
-  { tag: string; value: string }
-];
+const keyFrom = (x: string) => ({ tag: 'schnorr', value: x.repeat(32) });
+const [A, B, C] = [keyFrom('a1'), keyFrom('b1'), keyFrom('c1')] as const;
 const session = () => ({
   person: { id: 'u1', name: 'Priya' },
   companies: [],
@@ -150,7 +154,7 @@ const session = () => ({
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {})
+  companiesChanged: vi.fn(async () => undefined)
 });
 const settle = async () => {
   await act(async () => {
@@ -219,7 +223,7 @@ beforeEach(() => {
   st.reaches = [];
   st.signed = [];
   st.signedOn = [];
-  st.answer = { of: 'done', sent: false, held: null };
+  st.answer = { of: 'done', went: null, held: null };
 });
 afterEach(cleanup);
 
@@ -252,19 +256,30 @@ describe('A SUPER ADMIN WITH NO SEAT, FROM A LINK', () => {
     expect(q('[data-acted="kept"]')).not.toBeNull();
   });
 
+  it('KEEPS WHOEVER JOINED, WHEN A CHANGE LANDED WHILE THE PAGE WAS OPEN', async () => {
+    await byLink();
+    st.read = readOf({ committee: [A, B, C].map((key) => ({ key, mine: key === A })) });
+    await press('[data-action="raise"]');
+    await untilShown(() => q(`[data-keep="${C.value}"]`), 'the key that joined');
+    await press('[data-action="raise"]');
+    /* RED WHEN: the form drawn before a change landed goes on, so the next change leaves out the super admin who just joined. */
+    const three = { committee: [A, B, C], threshold: 2 };
+    expect(st.raised.at(-1)).toEqual([expect.anything(), three, three]);
+  });
+
   it('APPROVES A KEPT CHANGE ONLY ONCE EVERY JOINING KEY HAS SIGNED', async () => {
     st.read = readOf({ changes: [changeOf()] });
     await byLink();
     /* RED WHEN: a super admin can sign for a contract while a key the change adds has not signed it. */
-    expect((q('[data-action="approve"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(q('[data-action="approve"]')?.hasAttribute('disabled')).toBe(true);
     expect(q('[data-joins-waiting]')).not.toBeNull();
     cleanup();
     st.read = readOf({ changes: [changeOf({ joining: [{ key: C, signed: true, mine: false }] })] });
-    st.answer = { of: 'done', sent: true, held: null };
+    st.answer = { of: 'done', went: 'changed', held: null };
     await byLink();
     await press('[data-action="approve"]');
     expect(st.approved).toHaveLength(1);
-    expect(q('[data-acted="sent"]')).not.toBeNull();
+    expect(q('[data-went="changed"]')).not.toBeNull();
   });
 
   it('LISTS EVERY CHANGE KEPT AT THE COUNTER WITH WHO RAISED IT, AND APPROVES THE ONE THE PERSON PICKS', async () => {
@@ -277,7 +292,7 @@ describe('A SUPER ADMIN WITH NO SEAT, FROM A LINK', () => {
       joining: []
     });
     st.read = readOf({ changes: [changeOf({ raisedBy: C, raisedByMine: false }), later] });
-    st.answer = { of: 'done', sent: true, held: null };
+    st.answer = { of: 'done', went: 'changed', held: null };
     await byLink();
     /* RED WHEN: a change raised later at the counter is hidden behind the first, or does not say who raised it. */
     const listed = [...document.body.querySelectorAll('[data-kept-change]')];
@@ -288,9 +303,28 @@ describe('A SUPER ADMIN WITH NO SEAT, FROM A LINK', () => {
     expect(st.approved.at(-1)).toEqual([expect.objectContaining({ asSuperAdmin: true }), later]);
   });
 
+  it('says where sending got to in words of its own, and a vault left with other keys never as a plain done', async () => {
+    const said = new Set<string>();
+    for (const went of [...Object.values(SUPER_ADMINS_STATE), ...Object.values(CHANGE_STOP), 'not-finished']) {
+      st.read = readOf({ changes: [changeOf({ joining: [] })] });
+      st.answer = { of: 'done', went, held: null };
+      await byLink();
+      await press('[data-action="approve"]');
+      const shown = q(`[data-went="${went}"]`)!;
+      said.add(shown.textContent ?? '');
+      /* RED WHEN: anything but every contract changed reads as a plain done, with no notice. */
+      expect([went, shown.getAttribute('role') === 'alert']).toEqual([went, went !== 'changed']);
+      cleanup();
+    }
+    /* RED WHEN: two endings read alike, or a change that may still land is said to have failed. */
+    expect(said.size).toBe(11);
+    expect(ENGLISH['committeeChange.went.may-be-sent']).toMatch(/may still arrive/);
+    expect(ENGLISH['committeeChange.went.others-hold']).toMatch(/not everywhere/);
+  });
+
   it('says why an approved change has not finished, when it is not only short of signatures', async () => {
     st.read = readOf({ changes: [changeOf({ joining: [] })] });
-    st.answer = { of: 'done', sent: false, held: 'a contract was changed by another change first' };
+    st.answer = { of: 'done', went: null, held: 'a contract was changed by another change first' };
     await byLink();
     await press('[data-action="approve"]');
     /* RED WHEN: a change spent, unsent or left for another device is told as waiting for signatures. */
@@ -360,7 +394,7 @@ describe('SETTINGS > SUPER ADMINS', () => {
       company: { accountId: 'c-1', label: LABEL, account: ACCOUNT },
       asSuperAdmin: false
     });
-    expect((q('[data-super-admin-link] input') as HTMLInputElement).value).toBe(
+    expect(document.querySelector<HTMLInputElement>('[data-super-admin-link] input')?.value).toBe(
       `${window.location.origin}/super-admins/c-1/${LABEL}/${ACCOUNT}`
     );
     await press('[data-action="use-my-key"]');
@@ -393,7 +427,7 @@ describe('SETTINGS > SUPER ADMINS', () => {
 
   it('SIGNS THE HAND-OVER ON A FRESH READ OF WHO HOLDS THE COMPANY, ONCE AN APPROVAL HERE SENT THE CHANGE', async () => {
     st.read = readOf({ changes: [changeOf({ joining: [{ key: C, signed: true, mine: false }] })] });
-    st.answer = { of: 'done', sent: false, held: null, sentAny: true };
+    st.answer = { of: 'done', went: 'left', held: null };
     await inSettings();
     const before = st.opened;
     await press('[data-action="approve"]');
@@ -409,7 +443,7 @@ describe('SETTINGS > SUPER ADMINS', () => {
     /* RED WHEN: the page keeps the opening that read who held the company before the change was sent, so the hand-over is refused as another signer's change. */
     expect(st.signedOn).toEqual([before + 1]);
     cleanup();
-    st.answer = { of: 'done', sent: false, held: null, sentAny: false };
+    st.answer = { of: 'done', went: null, held: null };
     await inSettings();
     const still = st.opened;
     await press('[data-action="approve"]');

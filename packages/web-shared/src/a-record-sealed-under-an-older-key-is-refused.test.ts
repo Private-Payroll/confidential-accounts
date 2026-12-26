@@ -12,14 +12,13 @@ import {
   aSealedRun,
   recordsServing
 } from './a-company-after-a-key-change.test-support.js';
-import { HttpCompanyRecordStore } from './http-sealed-pool-store.js';
+import { HttpCompanyRecordStore } from './http-company-record-store.js';
 import { openTheRoundHere } from './round-opened-here.js';
 import { keptRunHere, proposalsListedHere, runRebuiltHere } from './run-rebuilt-here.js';
 import { readRoutesOverSend } from './testing/service-routes-in-memory.js';
 import { storeReachOver } from './testing/writes-over-a-send.js';
 import {
   type DirectoryHere,
-  filingRefusalCodeOf,
   judgeIn,
   listedHere,
   RecordSealedUnderAnOlderKey,
@@ -77,8 +76,8 @@ const aCompany = (rotatedIn: number, versions: readonly { version: number; batch
   });
 };
 
-const judged = (here: DirectoryHere, version: number, sealedAt?: number) =>
-  judgeIn(here)(
+const refusedAs = (here: DirectoryHere, version: number, sealedAt?: number) =>
+  judgeIn(here).refusal(
     ADA.publicKey,
     ROSTER.kind,
     `${ROSTER.kind}:${ROSTER.id}`,
@@ -86,6 +85,8 @@ const judged = (here: DirectoryHere, version: number, sealedAt?: number) =>
     false,
     sealedAt
   );
+const judged = (here: DirectoryHere, version: number, sealedAt?: number) =>
+  refusedAs(here, version, sealedAt)?.says ?? null;
 
 describe('a record sealed under an older company key than the one in force at its batch', () => {
   it('is refused when its batch came after the change of the key was anchored', async () => {
@@ -109,8 +110,8 @@ describe('a record sealed under an older company key than the one in force at it
       { version: 2, batch: 3 }
     ]);
     /* RED WHEN: a roster refused for being sealed under an older key is logged under another code, or under its sentence. */
-    expect(filingRefusalCodeOf(judged(here, 2, 0)!)).toBe('sealed-under-an-older-key');
-    const unsigned = judgeIn(here)(
+    expect(refusedAs(here, 2, 0)?.code).toBe('sealed-under-an-older-key');
+    const unsigned = judgeIn(here).refusal(
       null,
       ROSTER.kind,
       `${ROSTER.kind}:${ROSTER.id}`,
@@ -119,9 +120,7 @@ describe('a record sealed under an older company key than the one in force at it
       1
     );
     /* RED WHEN: a record that carries no filer's signature is logged under another code. */
-    expect(filingRefusalCodeOf(unsigned!)).toBe('no-signature');
-    /* RED WHEN: a reason this does not know is given a code it is not. */
-    expect(filingRefusalCodeOf('a sentence nothing here says')).toBe('other');
+    expect(unsigned?.code).toBe('no-signature');
   });
 
   it('is believed in the very batch that anchored the change, since it was sealed before it', async () => {

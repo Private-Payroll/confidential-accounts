@@ -5,8 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { saysNothingWasSent } from 'vaults-core/core/jobs.js';
-import { bodyField } from 'vaults-core/testing/answer-body.js';
+import { saysNothingWasSent } from 'vaults-core/core/nothing-was-sent.js';
 import { productFiles, productRoots } from 'vaults-core/testing/product-files.js';
 import { describe, expect, it } from 'vitest';
 
@@ -102,21 +101,8 @@ describe('what the client decides before a request leaves', () => {
       asked = true;
       return new Response('{}');
     });
-    const refused = await refusalOf(c.addFeeAndFinalise({ n: 1 }, new Date()));
+    const refused = await refusalOf(c.addFeeToHandBack({ n: 1 }, new Date()));
     expect(refused.message).toMatch(/which company/);
-    expect(saysNothingWasSent(refused)).toBe(true);
-    expect(asked).toBe(false);
-  });
-
-  /* RED WHEN: a transaction nobody booked here is sent to be submitted. */
-  it('refuses to submit a transaction it was not handed back', async () => {
-    let asked = false;
-    const c = client(async () => {
-      asked = true;
-      return new Response('{}');
-    });
-    const refused = await refusalOf(c.submit({ n: 1 }));
-    expect(refused.message).toMatch(/not given its fee by this fee payer/);
     expect(saysNothingWasSent(refused)).toBe(true);
     expect(asked).toBe(false);
   });
@@ -125,64 +111,25 @@ describe('what the client decides before a request leaves', () => {
   it('a fee request that never arrived sent nothing', async () => {
     const c = client(unreachable);
     c.payingFor('acc');
-    const failed = await refusalOf(c.addFeeAndFinalise({ n: 1 }, new Date()));
-    expect(failed.message).toMatch(/could not be reached/);
+    const failed = await refusalOf(c.addFeeToHandBack({ n: 1 }, new Date()));
+    /* RED WHEN: a person is shown the network library's own words, or the operator loses them. */
+    expect(failed.message).toBe('the fee payer could not be reached, so it added no fee. Nothing was sent.');
+    expect(failed.cause).toMatchObject({ message: 'fetch failed' });
     expect(saysNothingWasSent(failed)).toBe(true);
-  });
-
-  /*
-   * RED WHEN: an unreachable fee payer at the submit step is reported as
-   * nothing sent. The request may have left.
-   */
-  it('a submission whose answer never came is an unknown outcome', async () => {
-    let n = 0;
-    const c = client(async () => {
-      n += 1;
-      if (n === 1)
-        return new Response(JSON.stringify({ booking: 'b1', tx: Buffer.from('{"paid":1}').toString('base64') }));
-      throw new TypeError('fetch failed');
-    });
-    c.payingFor('acc');
-    const paid = await c.addFeeAndFinalise({ n: 1 }, new Date());
-    const failed = await refusalOf(c.submit(paid));
-    expect(failed).toBeInstanceOf(Error);
-    expect(saysNothingWasSent(failed)).toBe(false);
   });
 
   /* RED WHEN: a refusing answer is read as a booking because it happens to carry the fields. */
   it('a refusing answer is a refusal, whatever else it carries', async () => {
     const c = client(
       async () =>
-        new Response(JSON.stringify({ booking: 'b1', tx: Buffer.from('{"paid":1}').toString('base64') }), {
+        new Response(JSON.stringify({ tx: Buffer.from('{"paid":1}').toString('base64') }), {
           status: 500
         })
     );
     c.payingFor('acc');
-    const refused = await refusalOf(c.addFeeAndFinalise({ n: 1 }, new Date()));
+    const refused = await refusalOf(c.addFeeToHandBack({ n: 1 }, new Date()));
     expect(refused, 'an error answer was taken as a fee added').toBeInstanceOf(Error);
     expect(saysNothingWasSent(refused)).toBe(true);
-  });
-
-  /* RED WHEN: a booking is kept after its submission, or a second send is reported as nothing sent. */
-  it('a transaction is sent once, and a second send asks nobody and is not called unsent', async () => {
-    let requests = 0;
-    const c = client(async (_url: string, init?: RequestInit) => {
-      requests += 1;
-      const body: unknown = JSON.parse(String(init?.body));
-      if (bodyField(body, 'company'))
-        return new Response(JSON.stringify({ booking: 'b1', tx: Buffer.from('{"paid":1}').toString('base64') }));
-      return new Response(JSON.stringify({ ref: 'ref-1', at: '' }));
-    });
-    c.payingFor('acc');
-    const paid = await c.addFeeAndFinalise({ n: 1 }, new Date());
-    await c.submit(paid);
-    const again = await refusalOf(c.submit(paid));
-    expect(again, 'the same transaction was sent twice').toBeInstanceOf(Error);
-    expect(again.message).toMatch(/already handed to the fee payer/);
-    expect(saysNothingWasSent(again), 'a second send was called nothing sent').toBe(false);
-    /* And a sent transaction has nothing left to let go of. */
-    await c.release(paid);
-    expect(requests, 'a sent transaction was asked to be released, or sent again').toBe(2);
   });
 
   /* RED WHEN: the secret is not sent, or is sent somewhere other than the authorization header. */
@@ -190,9 +137,10 @@ describe('what the client decides before a request leaves', () => {
     const seen: { url: string; init: RequestInit }[] = [];
     const c = client(async (url: string, init?: RequestInit) => {
       seen.push({ url, init: init ?? {} });
-      return new Response(JSON.stringify({ dust: '1', night: '2' }));
+      return new Response(JSON.stringify({ tx: Buffer.from('{"paid":1}').toString('base64') }));
     });
-    expect(await c.capacity()).toEqual({ dust: 1n, night: 2n });
+    c.payingFor('acc');
+    expect(await c.addFeeToHandBack({ n: 1 }, new Date())).toEqual({ finalised: { paid: 1 } });
     expect(seen).toHaveLength(1);
     expect(new Headers(seen[0]!.init.headers).get('authorization')).toBe(`Bearer ${SECRET}`);
     expect(seen[0]!.url).not.toContain(SECRET);

@@ -1,16 +1,10 @@
-/** This build's proving material for the vault worker: one checked source, its warm-up, and the verifying-key check. */
+/** This build's proving material for the vault worker: one checked source, and the verifying-key check. */
+import { toHex } from 'vaults-core/core/crypto.js';
 import { VAULT_ARTEFACT_PATH } from 'vaults-core/core/service-address.js';
 import { publishedByMidnight } from 'vaults-core/midnight/proving-parameter-digests.js';
-import {
-  ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE,
-  VAULT_CIRCUIT_TABLE,
-  VAULT_CIRCUITS,
-  vaultCircuitsProvedBy
-} from 'vaults-core/midnight/vault-contract.js';
 
 import { accountCircuitsBeside, networkCircuitsBeside } from './circuits-served-beside.js';
 import {
-  type ArtefactSource,
   type CompiledManifest,
   contractPins,
   type HttpKeyMaterialOptions,
@@ -18,14 +12,10 @@ import {
   type NetworkKeyPins,
   networkPins
 } from './key-material.js';
-import { readsGoFirst } from './reads-go-first.js';
 import type { CheckedVerifierKeys } from './vault-worker-deps.js';
 
 /** The folder the network's own shielded circuits are served from and pinned under, the same name in both. */
 const NETWORK_KEYS_FOLDER = 'zswap/9';
-
-/** The network's own shielded circuits a device proves, as the network's folder names them. */
-const NETWORK_SHIELDED_CIRCUITS = ['output', 'spend', 'sign'] as const;
 
 /** What this copy of the app was compiled with, read from its own files and never from the service. */
 export interface ThisBuild {
@@ -54,70 +44,6 @@ export const thisBuildsSources = (options: Omit<HttpKeyMaterialOptions, 'pins'>,
   return { source: networkCircuitsBeside(accountCircuitsBeside(vault, account), network), vault, account };
 };
 
-/* A deposit's circuits are warmed first with their keys, so even a first deposit reads nothing from the network; the
-   others' keys run to hundreds of MB and are fetched when a proof first needs them. */
-const A_DEPOSITS_OWN = vaultCircuitsProvedBy('depositor');
-const CIRCUITS_A_DEPOSIT_PROVES: readonly string[] = [
-  ...A_DEPOSITS_OWN,
-  ...new Set(A_DEPOSITS_OWN.flatMap((c) => VAULT_CIRCUIT_TABLE[c].calls)),
-  'midnight/zswap/output'
-];
-
-/**
- * Fetches a deposit's circuits, keys and parameters first, then every other circuit's size and parameters, each size
- * once and smallest first, waiting on any read under way; it tries every file and refuses with the first failure.
- */
-export const provingWarmed = async (
-  source: ArtefactSource,
-  sizeOf: (circuit: Uint8Array, location: string) => number | Promise<number>,
-  readsFirst: () => Promise<void> = readsGoFirst
-): Promise<void> => {
-  const fetchedSizes = new Set<number>();
-  const failures: unknown[] = [];
-  const stage = async (circuits: readonly string[], keysToo: boolean): Promise<void> => {
-    const sizes = new Set<number>();
-    await Promise.all(
-      circuits.flatMap((location) => [
-        (async () => {
-          try {
-            await readsFirst();
-            sizes.add(await sizeOf(await source.artefact('ir', location), location));
-          } catch (e) {
-            failures.push(e);
-          }
-        })(),
-        ...(keysToo ? (['prover', 'verifier'] as const) : []).map(async (kind) => {
-          try {
-            await readsFirst();
-            await source.artefact(kind, location);
-          } catch (e) {
-            failures.push(e);
-          }
-        })
-      ])
-    );
-    for (const k of [...sizes].filter((size) => !fetchedSizes.has(size)).sort((a, b) => a - b)) {
-      fetchedSizes.add(k);
-      try {
-        await readsFirst();
-        await source.getParams(k);
-      } catch (e) {
-        failures.push(e);
-      }
-    }
-  };
-  await stage(CIRCUITS_A_DEPOSIT_PROVES, true);
-  await stage(
-    [
-      ...VAULT_CIRCUITS,
-      ...ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE,
-      ...NETWORK_SHIELDED_CIRCUITS.map((c) => `midnight/zswap/${c}`)
-    ].filter((location) => !CIRCUITS_A_DEPOSIT_PROVES.includes(location)),
-    false
-  );
-  if (failures.length > 0) throw failures[0];
-};
-
 /** A contract's verifying keys, each refused by name unless it matches the digest its compiled module carries. */
 export const checkedAccountKeys = (
   fetchKey: (circuit: string) => Promise<Uint8Array>,
@@ -125,12 +51,11 @@ export const checkedAccountKeys = (
   digest: (bytes: Uint8Array) => Uint8Array,
   whose = 'the company account'
 ): CheckedVerifierKeys => {
-  const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
   const one = async (c: string): Promise<Uint8Array> => {
     const want = expected[c];
     if (typeof want !== 'string') throw new Error(`${whose} has no circuit called ${c} in this build.`);
     const key = await fetchKey(c);
-    if (hex(digest(key)) !== want.toLowerCase()) {
+    if (toHex(digest(key)) !== want.toLowerCase()) {
       throw new Error(
         `the verifying key served for ${whose}'s ${c} circuit is not this build's, so nothing was built.`
       );

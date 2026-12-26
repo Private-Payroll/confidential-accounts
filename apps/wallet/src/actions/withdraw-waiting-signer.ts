@@ -1,29 +1,25 @@
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { InvitationRefused, SeatMayNotInvite } from 'vaults-web-shared/invitation-on-device.js';
-import {
-  withdrawalReadsHere,
-  withdrawWaitingSignerHere,
-  type WaitingReads,
-  type WithdrawalReads
-} from 'vaults-web-shared/waiting-signer-withdrawn.js';
-import { RecordWithheld } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { InvitationRefused, SeatMayNotInvite } from 'vaults-web-shared/invitation-refusals.js';
+import { RecordWithheld } from 'vaults-web-shared/sealed-store-refusals.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+import {
+  type WaitingReads,
+  type WithdrawalReads,
+  withdrawalReadsHere,
+  withdrawWaitingSignerHere
+} from 'vaults-web-shared/waiting-signer-withdrawn.js';
+
 import { chainTimeOf } from './chain-time.js';
+import { governanceRecordsFor } from './company-doors-of-the-step.js';
+import { type CompanyChain, type CompanyReach, companyReachFor, keptReach, writesOfTheStep } from './company-reach.js';
 import {
-  companyReachFor,
-  governanceRecordsFor,
-  keptReach,
-  writesOfTheStep,
-  type CompanyChain,
-  type CompanyReach
-} from './company-reach.js';
-import {
-  codeOfError,
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
+  codeOfError,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
 import { invitingSeatOf } from './invite.js';
@@ -31,13 +27,8 @@ import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 
 /*
- * WITHDRAWING SOMEBODY WAITING FOR A SEAT, IN THE WALLET. A person whose request for a seat reached the company but whom
- * no proposal has seated is let go with this wallet's seat, so the same person can be invited again: the withdrawal is
- * signed here and the service drops the request and marks the invitation it answered withdrawn. It is refused, before
- * anything is signed, while a proposal to seat them could still be carried out: one the chain holds open, approved or
- * not, or one written down whose raise may still land, as this wallet reads the chain itself. Such a proposal is
- * withdrawn first; nothing here changes anything on the chain. A seat that may not invite, or one the chain does not
- * hold now, withdraws nobody, and so does a request that is not for the name the person was shown.
+ * Lets somebody waiting for a seat go, signed with this wallet's seat, so the same person can be invited again. Refused
+ * before anything is signed while a proposal to seat them could still be carried out: that one is withdrawn first.
  */
 
 /** What the withdrawal reads the company with: the wallet's own chain and builder. */
@@ -55,8 +46,6 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   key: `act.withdraw-waiting-signer.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
-const said = (e: unknown): string => String((e as Error)?.message ?? e);
-
 /** The action that withdraws, with this wallet's seat, a person waiting for a seat whom no proposal can still seat. */
 export function withdrawWaitingSignerAction(reach: WithdrawWaitingSignerReach): ActionDefinition {
   return Object.freeze({
@@ -103,8 +92,9 @@ export function withdrawWaitingSignerAction(reach: WithdrawWaitingSignerReach): 
             reads = await withdrawalReadsHere(asked, r.sealed, r.accountId, r.companyKeys, signerId);
           } catch (e) {
             if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
-            if (e instanceof RecordWithheld) throw new StepRefused(why('withheld', { says: said(e) }), codeOfError(e));
-            throw new StepRefused(why('chain-unread', { says: said(e) }), codeOfError(e));
+            if (e instanceof RecordWithheld)
+              throw new StepRefused(why('withheld', { says: messageOf(e) }), codeOfError(e));
+            throw new StepRefused(why('chain-unread', { says: messageOf(e) }), codeOfError(e));
           }
           try {
             await withdrawWaitingSignerHere(
@@ -117,10 +107,11 @@ export function withdrawWaitingSignerAction(reach: WithdrawWaitingSignerReach): 
             );
           } catch (e) {
             if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
-            if (e instanceof SeatMayNotInvite) throw new StepRefused(why('may-not', { says: said(e) }), codeOfError(e));
+            if (e instanceof SeatMayNotInvite)
+              throw new StepRefused(why('may-not', { says: messageOf(e) }), codeOfError(e));
             if (e instanceof InvitationRefused)
-              throw new StepRefused(why('refused', { says: said(e) }), codeOfError(e));
-            throw new StepRefused(why('not-withdrawn', { says: said(e) }), codeOfError(e));
+              throw new StepRefused(why('refused', { says: messageOf(e) }), codeOfError(e));
+            throw new StepRefused(why('not-withdrawn', { says: messageOf(e) }), codeOfError(e));
           }
           read.renew();
           ctx.tell({ state: WITHDRAW_STATE.withdrawn });

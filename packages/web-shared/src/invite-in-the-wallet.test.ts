@@ -1,6 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { invitationIdOf, invitationLink } from 'vaults-core/core/invitation.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { standIn } from './vault-operation.test-support.js';
+import type { Openable } from './wallet-sign-in.js';
 
 const keyring = vi.hoisted(() => ({
   intents: [] as Record<string, string>[],
@@ -9,14 +12,18 @@ const keyring = vi.hoisted(() => ({
 vi.mock('./keyring.js', () => ({
   actOnACompanyInTheWallet: async (intent: Record<string, string>) => {
     keyring.intents.push(intent);
-    return { of: 'done', steps: 1, relayed: 0, ...(keyring.outcome === undefined ? {} : { outcome: keyring.outcome }) };
+    return { of: 'done', steps: 1, ...(keyring.outcome === undefined ? {} : { outcome: keyring.outcome }) };
   }
 }));
 
 const { inviteInTheWallet } = await import('./invite-in-the-wallet.js');
 
 const US = 'https://payroll.example';
-const at = { record: 'acc_Company00001', company: 'label' as CompanyLabel, account: 'c0'.repeat(32) as AccountAddress };
+const at = {
+  record: 'acc_Company00001',
+  company: standIn<CompanyLabel>('label'),
+  account: standIn<AccountAddress>('c0'.repeat(32))
+};
 const ask = { ...at, kind: 'signer' as const, name: 'Ada', role: 'approver', address: 'mn_addr_test1qq' };
 const employee = {
   ...at,
@@ -28,7 +35,7 @@ const employee = {
   startDate: '2026-11-01',
   classification: 'full-time'
 };
-const VIEW = {} as never;
+const VIEW = standIn<Openable>({});
 const GIVEN = 'ab'.repeat(32);
 
 beforeEach(() => {

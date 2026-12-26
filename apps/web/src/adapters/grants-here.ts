@@ -1,31 +1,28 @@
-import {
-  GRANT_STATE,
-  grantOutcomeOf,
-  grantReadInTheWallet,
-  type GrantAsked
-} from 'vaults-web-shared/proposal-in-the-wallet.js';
-import { grantsHere, grantsReadWith } from 'vaults-web-shared/purpose-wraps.js';
-import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
 import { canonical } from 'vaults-core/core/crypto.js';
 import { isReaderRole, READER_ROLES, type ReaderRole } from 'vaults-core/core/roles.js';
 import {
+  type GrantEntry,
   grantsChangeCounted,
   grantsMessage,
-  narrowsOnly,
-  type GrantEntry
+  narrowsOnly
 } from 'vaults-core/midnight/grants-record.js';
-import { readThroughAViewOf, type PageView } from './filing-judge.js';
+import {
+  GRANT_STATE,
+  type GrantAsked,
+  grantOutcomeOf,
+  grantReadInTheWallet
+} from 'vaults-web-shared/proposal-in-the-wallet.js';
+import { grantsHere, grantsReadWith } from 'vaults-web-shared/purpose-wraps.js';
+import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
+
+import { type PageView, readThroughAViewOf } from './filing-judge.js';
 import { namedBefore } from './named-before.js';
-import { refusalOf, SEAT_REFUSALS, type ActRefusal } from './refusals.js';
+import { type ActRefusal, refusalOf, SEAT_REFUSALS } from './refusals.js';
 import { ACCOUNT_ORIGIN } from './session.js';
 import { seatAndRecordsHere } from './vault-private-money.js';
 
-/*
- * WHO READS THE COMPANY'S RECORDS AND WHAT WAITS FOR MORE SIGNERS, read from the company's read grants with the company key the
- * person's wallet released on this visit, and the asks of the wallet that change them: give a reader access from the code their
- * own wallet made, take it away, and sign a change another signer began. The page holds no seat secret and no company key, and sends
- * nothing to the service; each change is signed by the person's seat inside the wallet.
- */
+/* Who reads the company's records and what waits for more signers. The page holds no seat secret, and each change is
+ * signed by the person's seat inside the wallet. */
 
 /** The roles a reader can be given. */
 export { READER_ROLES };
@@ -86,11 +83,8 @@ function waitingOf(g: Grants, accountId: string, ownSeat: string): ChangeWaiting
   };
 }
 
-/**
- * Reads the grants in force and the change waiting, with this seat's own device records. Refused with the reason when the person's
- * wallet has not released the company's key on this visit, the grants are withheld or cannot be believed, or the seat is not in the
- * company's directory; nothing is read in that case.
- */
+/** The grants in force and the change waiting, or why nothing was read: the company's key not released on this visit, the
+ * grants withheld or not to be believed, or the seat not in the company's directory. */
 export async function readGrants(personId: string, view: PageView): Promise<GrantsRead> {
   const companyId = view.company;
   try {
@@ -182,7 +176,7 @@ function actedOf(ended: ActOutcome): GrantActed {
     of: GRANT_ACTED.stopped,
     why,
     partial: PARTLY.has(why),
-    handedOver: ended.relayed > 0 || ended.unconfirmed > 0
+    handedOver: ended.unconfirmed > 0
   };
 }
 
@@ -234,9 +228,12 @@ export const CARRIES = {
 } as const;
 export type Carries = (typeof CARRIES)[keyof typeof CARRIES];
 
+/** The part only an ask that takes access away carries. */
+const TAKE_AWAY = 'takeAway';
+
 /** Whether an ask takes a reader's access away, rather than giving it from a code. */
 const takesAway = (asked: GrantAsked): asked is Extract<GrantAsked, { readonly takeAway: string }> =>
-  (asked as { readonly takeAway?: string }).takeAway !== undefined;
+  TAKE_AWAY in asked;
 
 /** Whether two waiting changes give the same roles to the same readers and take the same readers away, in any order. */
 const sameChange = (
@@ -250,11 +247,8 @@ const sameChange = (
   a.takesAway.every((r) => b.takesAway.some((h) => h.recipient === r.recipient)) &&
   b.takesAway.every((r) => a.takesAway.some((h) => h.recipient === r.recipient));
 
-/**
- * Signs the change that waits, with the same ask that made it (a give with the reader's code again, a take-away by the reader's key),
- * then reads the grants again to say whether the change that waits now carries this seat's signature: a code or a role that made a
- * different change does not sign this one, and is told as not the waiting change.
- */
+/** Signs the waiting change with the ask that made it, then reads the grants again to say whether it now carries this
+ * seat's signature; an ask that makes a different change signs that one and is told as not the waiting change. */
 export async function approveWaitingChange(
   personId: string,
   view: PageView,

@@ -87,3 +87,5 @@ export const whyATokenIsRefused = async (
   const signed = await store.signedIn(token);
   return 'user' in signed ? 'signed-in' : signed.refused;
 };
+
+export type { CompanyWriteScopeOf } from '../db/scopes.js';

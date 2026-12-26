@@ -41,12 +41,11 @@ import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
 import { newSeatKeys } from 'vaults-web-shared/accept-seat.js';
 import { fileTheOwedDirectoryEntry } from 'vaults-web-shared/directory-filed-here.js';
 import {
-  type InvitationSend,
   inviteHere,
   reissueInvitationHere,
-  SeatMayNotInvite,
   withdrawWaitingSignerHere
 } from 'vaults-web-shared/invitation-on-device.js';
+import { type InvitationSend, SeatMayNotInvite } from 'vaults-web-shared/invitation-refusals.js';
 import {
   acceptAsSignerHere,
   openInvitationHere,

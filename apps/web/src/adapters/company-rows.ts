@@ -1,16 +1,13 @@
-/*
- * THE ROWS A COMPANY'S RECORDS ARE READ INTO: the run, proposal, person and vault rows the screens show, the words of
- * the service's answers they are read with, and how a payment and a person stand. Read by the company's read and by
- * the reads of its proposals and vaults; none of them is a read itself.
- */
-import type { TokenAmount } from 'vaults-ui';
+/* The rows a company's records are read into, the words of the service's answers they are read with, and how a payment
+ * and a person stand. */
 import type { EmployeeClassification } from 'vaults-core/core/invitation.js';
-import type { ProposalKind, ProposalStatus } from 'vaults-core/core/types.js';
 import type { RosterEntryRefusal } from 'vaults-core/core/roster-record.js';
-import type { RunForm, RunList } from 'vaults-web-shared/proposal-in-the-wallet.js';
-import type { VaultStanding } from 'vaults-core/core/vault-standing.js';
-import type { ClosedAs } from 'vaults-web-shared/run-rebuilt-here.js';
+import type { ProposalKind, ProposalStatus } from 'vaults-core/core/types.js';
+import { VAULT, type VaultStanding } from 'vaults-core/core/vault-standing.js';
+import type { TokenAmount } from 'vaults-ui';
 import { ASKS_UNREAD, type AsksUnread, type ProposalAsks } from 'vaults-web-shared/proposal-asks-here.js';
+import type { RunForm, RunList } from 'vaults-web-shared/proposal-in-the-wallet.js';
+import type { ClosedAs } from 'vaults-web-shared/run-rebuilt-here.js';
 
 /** The purposes the service's records are sealed for, and the words of its answers: compared, never shown. */
 export const SERVICE = {
@@ -45,24 +42,13 @@ export const UNREADABLE = 'unreadable' as const;
 /** A proposal, as the proposals list shows it. */
 export interface ProposalRow {
   id: string;
-  /**
-   * What it does, by the kind its record is sealed as; `unreadable` for a proposal this device does not believe or cannot
-   * open.
-   */
+  /** What it does, by the kind its record is sealed as; `unreadable` for one not believed or not opened here. */
   kind: ProposalKind | typeof UNREADABLE;
-  /**
-   * Where it stands, as the chain holds it and never as the service lists it: `approved` while it is held cleared or
-   * has the approvals it was raised needing, `executed` once a call other than a withdrawal or a closing past its
-   * window took it off the chain, `cancelled` once a withdrawal did, `expired` once the closing of a run past its
-   * window did, `closed` when it is off the chain and how it closed was not read, `open` otherwise; `unreadable` for
-   * a proposal not read.
-   */
+  /** Where it stands, as the chain holds it and never as the service lists it; `closed` when it is off the chain and how
+   * it closed was not read, `unreadable` for a proposal not read. */
   status: ProposalStatus | ClosedAs | typeof UNREADABLE;
-  /**
-   * The signer who raised it: the one whose signing key the filing this device believes is signed with, by the name
-   * the company's record gives them; null when no believed signer has that key, the filing is not signed, or the
-   * record names them only in an entry this device refused as not what its own wallet signed.
-   */
+  /** Who raised it, by the signing key of the filing this device believes and the name the company's record gives them;
+   * null when no believed signer has that key, or the filing is not signed. */
   raisedBy: string | null;
   /** Why this device does not believe the roster entry of the signer who raised it; null when it does, or names nobody. */
   raiserNotBelieved?: RosterEntryRefusal | null;
@@ -70,22 +56,15 @@ export interface ProposalRow {
   approvals: number;
   /** How many it was raised needing, as the chain holds it; null when the chain holds no number for it, and then no "of" is shown. */
   needed: number | null;
-  /**
-   * When it was raised: when the chain first held it, or, for one the chain has not shown, when its record was written;
-   * empty for one the service did not give.
-   */
+  /** When the chain first held it, or, for one the chain has not shown, when its record was written; empty when not given. */
   raisedAt: string;
   /** For a payment of a run: the run, the token it pays and that token's symbol, and whether the proposal pays privately or publicly. */
   pays: RunPays | null;
-  /**
-   * What the wallet is asked to check before it approves it, or pays it (`ProposalAsks`); absent when it is neither waiting nor a one-off payment the chain
-   * holds approved, is of a kind this page does not approve, or `asksUnread` says why.
-   */
+  /** What the wallet is asked to check before it approves or pays it; absent when nothing is offered on it, or when
+   * `asksUnread` says why. */
   asks?: ProposalAsks;
-  /**
-   * For a one-off payment the chain holds approved: whether the account records its payment, asked of the chain by the payment leaf the worker built from
-   * its record. Absent when that was not read, and then nothing is offered on it.
-   */
+  /** For a one-off payment held approved: whether the account records its payment, asked of the chain. Absent when that
+   * was not read, and then nothing is offered on it. */
   paidOnChain?: boolean;
   /** Why a waiting proposal, or a one-off payment the chain holds approved, of a kind this page approves carries no asks (`ASKS_UNREAD`); absent for a kind this page does not approve. */
   asksUnread?: AsksUnread;
@@ -95,11 +74,8 @@ export interface ProposalRow {
 
 export { ASKS_UNREAD, type AsksUnread, type ProposalAsks };
 
-/**
- * What a payroll round pays: one token, in one form. `symbol` is what a
- * person is shown, and is null for a token the registry does not name; `paid`
- * is not known for a round written before a run paid one form.
- */
+/** What a payroll round pays: one token, in one form. `symbol` is null for a token the registry does not name; `paid` is
+ * not known for a round written before a run paid one form. */
 export interface RunPays {
   run: string;
   period: string;
@@ -128,12 +104,8 @@ export interface RunPayee {
   paid: Paid;
 }
 
-/**
- * A leg of a run, paid in one token, in one form, from one vault. `code` is
- * the leg as the record keys it and `asset` its token, both compared and never
- * shown; `symbol` is what a person is shown, null for a token the registry
- * does not name.
- */
+/** A leg of a run, paid in one token, in one form, from one vault. `code` and `asset` are compared and never shown;
+ * `symbol` is what a person is shown, null for a token the registry does not name. */
 export interface RunLeg {
   code: string;
   asset: string;
@@ -195,7 +167,7 @@ interface RunLegPay {
 /** A payroll run, as the runs list and its own page show it. */
 export interface RunRow {
   id: string;
-  /** The month it pays, as the service wrote it (`2026-10`). */
+  /** The month it pays, as the service wrote it (year and month). */
   period: string;
   /** How much of the run the chain shows paid, from its legs; absent where any leg's was not read. Nothing the service says of a run is carried: whether it was paid is the chain's alone. */
   paidOnChain?: PaidState;
@@ -242,7 +214,7 @@ export interface PersonRow {
   /** Their pay each run, marked by how it is paid and shown with its Public pill only when `visibilityKnown(paid)`; null when their token is not in the registry. */
   pay: TokenAmount | null;
   paid: Paid;
-  /** When they started: a calendar date, such as 2026-10-01, never a moment. */
+  /** When they started: a calendar date, never a moment. */
   startedAt: string;
   /** The token they are paid in, by its code: a change of their pay is in this token and no other. */
   asset: string;
@@ -263,19 +235,21 @@ export interface PersonRow {
   notPayable: string | null;
 }
 
-export { VAULT, type VaultStanding } from 'vaults-core/core/vault-standing.js';
+export { VAULT, type VaultStanding };
 
-/**
- * A vault, as the vault tiles and its own page show it. `adopted` is set only on a vault the company's account adopted,
- * as the person's own wallet read the chain: the one kind of vault whose filed name is read and shown. `approvals` is the number
- * of approvals the vault's runs need as the chain holds it (the vault's own number where it has one, else the company's), and is
- * absent where the chain gave none.
- */
+/** A vault, as the tiles and its own page show it. `adopted` is set only on one the company's account adopted, as the
+ * person's wallet read the chain; `approvals` is what its runs need, absent where the chain gave none. */
 export interface VaultRow {
   vault: string;
-  createdAt: string;
+  /** When the service recorded it; null for a vault the service sent no record of. */
+  recordedAt: string | null;
   standing: VaultStanding;
   adopted?: true;
   approvals?: number;
   retired?: true;
 }
+
+/** Whether money may be paid out of a vault, so far as the page has read: never one retired, not set up, or not the company's.
+ * One that could not be read is offered, and the wallet decides. */
+export const mayPayOut = (v: Pick<VaultRow, 'adopted' | 'retired' | 'standing'>): boolean =>
+  v.adopted === true && v.retired !== true && v.standing !== VAULT.startOwed && v.standing !== VAULT.notTheCompanys;

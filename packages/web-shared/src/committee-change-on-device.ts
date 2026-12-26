@@ -1,32 +1,11 @@
-/**
- * **A SUPER ADMIN'S OWN DEVICE SIGNING THE CHANGE THAT BRINGS THE COMPANY'S
- * CONTRACTS TO ITS COMMITTEE.**
- *
- * The company's committee is its super admins' keys at their own threshold,
- * and every contract must hold the same one. A contract that does not is
- * changed, and each change must be signed by enough of the keys that hold that
- * contract now. This asks the service which contracts are behind, checks that
- * the committee it names is the one holding the company's account on the
- * chain, as this person's own wallet reads it, or the super admins' own change
- * in progress - never one made from the signers or the roster. A key's
- * standing to sign one contract's change is being on that contract's
- * committee, and nothing else: a key the account no longer lists still signs a
- * vault it holds forward. It then asks their wallet to sign the change on
- * every contract they hold a place on, hands the signatures to the service to
- * keep, and asks the service to send each contract whose kept signatures reach
- * the threshold of the committee holding it; the service sends nothing on its
- * own, and the chain checks each against that contract's committee. Nothing
- * here reads a signer, a seat or the roster.
- *
- * **NOTHING SECRET LEAVES THIS DEVICE.** The wallet signs inside itself and
- * hands back signatures, each good for that one change only.
- */
-import type { SuperAdminChangeInProgress } from './committee-here.js';
-import { sameCommittee } from 'vaults-core/midnight/vault-committee.js';
-import { whyNotInstallable } from 'midnight-identity/profile/request';
-
-import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
+/** A super admin's own device signing the change that brings the company's contracts to its committee: only to the one
+ * holding the account on the chain, or the super admins' own change in progress. The wallet signs inside itself. */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
+import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
+import { whyNotInstallable } from 'midnight-identity/profile/request';
+import { sameCommittee, sameCommitteeKey } from 'vaults-core/midnight/vault-committee.js';
+
+import type { SuperAdminChangeInProgress } from './committee-here.js';
 
 type Key = { tag: string; value: string };
 type CommitteeValue = { committee: Key[]; threshold: number };
@@ -35,15 +14,12 @@ type CommitteeValue = { committee: Key[]; threshold: number };
 export interface CommitteeChangeView {
   /** The address of the company's account, the contract every change here reaches first. */
   readonly company: string | null;
-  /**
-   * The company's label, from the same record: what the wallet derives the key
-   * it signs with from, and reads back off the account above before it signs.
-   * Null for a company created without one, which no wallet can sign for.
-   */
+  /** The company's label, from the same record: what the wallet derives the key it signs with from, and reads back
+   * off the account above before it signs. Null for a company created without one, which no wallet can sign for. */
   readonly label: string | null;
   readonly to: CommitteeValue | null;
   readonly why: string | null;
-  readonly contracts: ReadonlyArray<{
+  readonly contracts: readonly {
     readonly contract: 'account' | 'vault';
     readonly address: string;
     readonly counter: string;
@@ -51,40 +27,32 @@ export interface CommitteeChangeView {
     /** The places on the committee holding the contract now whose signatures the service keeps. */
     readonly signedIndexes: readonly number[];
     readonly required: number;
-  }>;
-  readonly notChangeable: ReadonlyArray<{
+  }[];
+  readonly notChangeable: readonly {
     readonly contract: 'account' | 'vault';
     readonly address: string;
     readonly why: string;
-  }>;
+  }[];
 }
 
-/**
- * **THE ONLY COMMITTEES A CHANGE MAY BRING THE COMPANY'S CONTRACTS TO**: the one
- * holding the company's account, as this person's own wallet reads it off the
- * chain, or the super admins' own change in progress while one is. No signer,
- * no threshold of the signers and no roster is a source of either.
- */
+/** The only committees a change may bring the contracts to: the one holding the account, as this person's own wallet reads
+ * it off the chain, or the super admins' own change in progress. */
 export interface CommitteeTarget {
   readonly account: { readonly committee: readonly Key[]; readonly threshold: number };
   readonly inProgress: SuperAdminChangeInProgress | null;
 }
 
-const same = (a: Key, b: Key): boolean =>
-  a.tag.toLowerCase() === b.tag.toLowerCase() && a.value.toLowerCase() === b.value.toLowerCase();
-
 /** The contracts this person can still sign the change for: their key holds a place on the committee, and that place has not signed. */
 export function contractsForMe(view: CommitteeChangeView, mine: Key): CommitteeChangeView['contracts'] {
-  return view.contracts.filter((c) => c.now.committee.some((k, i) => same(k, mine) && !c.signedIndexes.includes(i)));
+  return view.contracts.filter((c) =>
+    c.now.committee.some((k, i) => sameCommitteeKey(k, mine) && !c.signedIndexes.includes(i))
+  );
 }
 
-/**
- * **WHY THERE IS NOTHING FOR THIS PERSON TO SIGN**, told apart: they hold no
- * seat on any contract that is behind, or they have signed on every one they
- * hold a seat on.
- */
+/** WHY THERE IS NOTHING FOR THIS PERSON TO SIGN, told apart: they hold no seat on any contract that is behind, or
+ * they have signed on every one they hold a seat on. */
 export function nothingForMe(view: CommitteeChangeView, mine: Key): string {
-  const holdsASeat = view.contracts.some((c) => c.now.committee.some((k) => same(k, mine)));
+  const holdsASeat = view.contracts.some((c) => c.now.committee.some((k) => sameCommitteeKey(k, mine)));
   return holdsASeat
     ? 'you have signed the change on every contract you hold a seat on. The rest need the other super admins who hold ' +
         'those contracts now.'
@@ -92,37 +60,13 @@ export function nothingForMe(view: CommitteeChangeView, mine: Key): string {
         'admins who hold those contracts now sign it.';
 }
 
-/**
- * **WHY THIS DEVICE WILL NOT ASK ITS WALLET TO SIGN THE CHANGE THE SERVICE
- * DESCRIBES**, or null when it may. The committee to install must be one
- * `committeeInstallRefusals` allows, and exactly `target`'s - the super admins' change in
- * progress while one is, or else the committee holding the company's account on
- * the chain; and there must be a contract whose committee holds the key this
- * person's wallet gives, at a place not yet signed: holding that place is the
- * whole of their standing to sign that contract's change. The
- * service's answer is trusted for nothing the chain or the super admins' own
- * change can say.
- */
-export function whyNotSignCommitteeChange(
-  view: CommitteeChangeView,
-  mine: Key,
-  target: CommitteeTarget
-): string | null {
-  return committeeChangeRefusal(view, mine, target)?.why ?? null;
-}
-
-/**
- * **WHICH KIND OF REFUSAL IT IS**, as a code a screen compares: nothing for this
- * person to sign, which is not a fault; or anything else, which stops the
- * change being signed from here.
- */
+/** WHICH KIND OF REFUSAL IT IS, as a code a screen compares: nothing for this person to sign, which is not a fault;
+ * or anything else, which stops the change being signed from here. */
 export const COMMITTEE_CHANGE_REFUSAL = { nothingToSign: 'nothing-to-sign', refused: 'refused' } as const;
 export type CommitteeChangeRefusalCode = (typeof COMMITTEE_CHANGE_REFUSAL)[keyof typeof COMMITTEE_CHANGE_REFUSAL];
 
-/**
- * **THE SAME CHECK AS `whyNotSignCommitteeChange`, WITH ITS KIND AS A CODE**, or
- * null when the wallet may be asked. `why` is the sentence that function gives.
- */
+/** Why this device will not ask its wallet to sign the change the service describes, with its kind as a code, or null when it
+ * may: the committee must be exactly `target`'s, and this person's key must hold a place not yet signed. */
 export function committeeChangeRefusal(
   view: CommitteeChangeView,
   mine: Key,
@@ -169,18 +113,16 @@ export interface CommitteeChangeDoors {
     company: CompanyLabel;
     account: AccountAddress;
     to: CommitteeValue;
-    contracts: Array<{ contract: 'account' | 'vault'; address: string; counter: string; now: CommitteeValue }>;
+    contracts: { contract: 'account' | 'vault'; address: string; counter: string; now: CommitteeValue }[];
   }) => Promise<{
     signer: Key;
-    signatures: ReadonlyArray<{ address: string; counter: string; seat: number; signature: Key }>;
+    signatures: readonly { address: string; counter: string; seat: number; signature: Key }[];
   }>;
   /** Hands the signatures to the service to keep; each result says how many verify and how many the contract needs. */
   readonly send: (body: {
     to: CommitteeValue;
-    signatures: Array<{ address: string; counter: string; index: number; signature: Key }>;
-  }) => Promise<{ results: ReadonlyArray<Record<string, unknown>> }>;
-  /** Asks the service to send one contract's update, built from the signatures it keeps. */
-  readonly sendNow: (update: { address: string; counter: string; to: CommitteeValue }) => Promise<unknown>;
+    signatures: { address: string; counter: string; index: number; signature: Key }[];
+  }) => Promise<{ results: readonly Record<string, unknown>[] }>;
 }
 
 /** Nothing was wrong: there is simply nothing for this person to sign. The wallet was not asked. */
@@ -192,14 +134,11 @@ export class NothingToSign extends Error {
   }
 }
 
-/**
- * Signs the change on every contract this person can, hands the signatures to
- * the service to keep, and asks it to send each contract whose kept
- * signatures reach that contract's threshold. Returns the keeping's results.
- */
+/** Signs the change on every contract this person can, and hands the signatures to the service to keep; sends nothing.
+ * Returns what the service said of each. */
 export async function signCommitteeChangeOnDevice(
   doors: CommitteeChangeDoors
-): Promise<{ results: ReadonlyArray<Record<string, unknown>> }> {
+): Promise<{ results: readonly Record<string, unknown>[] }> {
   const view = await doors.view();
   const mine = await doors.walletKey();
   const refused = committeeChangeRefusal(view, mine, await doors.target());
@@ -221,7 +160,7 @@ export async function signCommitteeChangeOnDevice(
     to,
     contracts
   });
-  if (!same(signed.signer, mine)) {
+  if (!sameCommitteeKey(signed.signer, mine)) {
     throw new Error(
       'the wallet signed with a key other than the one it gives for this company, so nothing was handed on.'
     );
@@ -235,17 +174,5 @@ export async function signCommitteeChangeOnDevice(
       signature: s.signature
     }))
   });
-  for (const r of kept.results) {
-    const c = contracts.find((x) => x.address === r.address);
-    if (
-      c === undefined ||
-      r.state !== 'kept' ||
-      typeof r.have !== 'number' ||
-      typeof r.required !== 'number' ||
-      r.have < r.required
-    )
-      continue;
-    await doors.sendNow({ address: c.address, counter: c.counter, to });
-  }
   return kept;
 }

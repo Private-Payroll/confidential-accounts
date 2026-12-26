@@ -185,11 +185,8 @@ export const aDevice = (
       publicBalances?: { token: string; amount: string }[];
       /** The pool as each check finds it, first check first; the last one stands for every later check. */
       poolAtCheck?: PoolNote[][];
-      /**
-       * Each finished call sent straight to the chain from the person's own wallet rather than through the service;
-       * `no-wallet` names that path on a device that reaches no wallet.
-       */
-      straight?: true | 'no-wallet';
+      /** How the person's own wallet sends a finished call here; by default the chain takes it. `no-wallet`: it reaches none. */
+      wallet?: 'no-wallet' | ((tx: string, call: ChainCall) => Promise<void>);
     } = {}
 ) => {
   const log: string[] = [];
@@ -234,20 +231,9 @@ export const aDevice = (
   /* The filing key each relay carried, kept apart from the log, which says what was relayed. */
   const filers: string[] = [];
   const served: GovernedCallService = {
-    /* The service names the proposal it was asked to send, as the company's records name it. */
-    send: async (id, body) => {
-      filers.push(`send ${body.filer}`);
-      log.push(`send ${id} ${body.tx} ${body.version}`);
-      return round({ id, chainId: id === RETRY_ORDER.proposalId ? RETRY_ORDER.chainId : ORDER.chainId, txRef: 't1' });
-    },
     callState: async (id) => {
       log.push(`state ${id}`);
       return { account: 'ac'.repeat(32), blockHash: 'b', accountState: 'AS', parameters: 'PP' };
-    },
-    approve: async (id, body) => {
-      filers.push(`approve ${body.filer}`);
-      log.push(`approve ${id} ${body.tx}`);
-      return round();
     },
     cancel: async (id, { filer, ...body }) => {
       filers.push(`cancel ${filer}`);
@@ -276,35 +262,14 @@ export const aDevice = (
           lastServed.set(String(r.chainId).toLowerCase(), r);
           return r;
         };
-  /* The proposal each kind of call was last built for: what the chain takes when that call lands. */
+  /* The proposal each kind of call was last built for, and the names the records know it by: what the chain takes when that call lands. */
   const proven = new Map<string, string>();
-  /*
-   * A call this device sent: the chain takes the proposal its proven transaction was built for, whatever identity the
-   * service answers with.
-   */
-  const landing = <A extends unknown[]>(
-    f: ((...a: A) => Promise<RoundOnThePage>) | undefined,
-    circuit: string,
-    lands: (chainId: string) => void
-  ) =>
-    f === undefined
-      ? undefined
-      : async (...a: A) => {
-          const r = await f(...a);
-          const built = proven.get(circuit);
-          const body = a[1];
-          const sentATx = typeof body === 'object' && body !== null && 'tx' in body && body.tx !== undefined;
-          if (sentATx && built !== undefined) lands(built);
-          return r;
-        };
   const service: GovernedCallService = {
     /* The company's proposals, as a read of who is leaving asks for them: none is a removal here. */
     sealedProposals: async () => [],
     ...served,
-    send: kept(landing(served.send, 'propose', (id) => onChain.raised(id)))!,
-    approve: kept(landing(served.approve, 'approve', (id) => onChain.approved(id, true)))!,
-    cancel: kept(landing(served.cancel, 'cancel', (id) => onChain.withdrawn(id))),
-    ...(served.file === undefined ? {} : { file: kept(landing(served.file, 'propose', (id) => onChain.raised(id)))! }),
+    cancel: kept(served.cancel),
+    ...(served.file === undefined ? {} : { file: kept(served.file)! }),
     standing: kept(served.standing)!
   };
   const chainSays = over.chainSays ?? onChain.says;
@@ -353,11 +318,8 @@ export const aDevice = (
       roundsOnChain: async (ids: readonly string[]) =>
         Object.fromEntries(
           ids.map((id): [string, RoundOnChain] => {
-            const r = lastServed.get(id.toLowerCase());
-            return [
-              id.toLowerCase(),
-              r === undefined ? { held: 'never', approvals: 0, approvedHere: false } : chainSays(r)
-            ];
+            const r = lastServed.get(id.toLowerCase()) ?? round({ chainId: id });
+            return [id.toLowerCase(), chainSays(r)];
           })
         ),
       directory: nobodyLeaving,
@@ -378,25 +340,22 @@ export const aDevice = (
     sleep: async () => undefined,
     waitMs: 3,
     everyMs: 1,
-    ...(over.straight === undefined
-      ? {}
-      : {
-          handOver:
-            over.straight === 'no-wallet'
-              ? { path: 'chain' as const }
-              : {
-                  path: 'chain' as const,
-                  /* The person's own wallet: the chain takes the proposal the proven call was built for, as it does a relayed one. */
-                  toChain: async (tx: string, call: ChainCall) => {
-                    log.push(`to the chain ${call.kind} ${call.circuit} ${tx} on ${call.contract}`);
-                    const built = proven.get(call.circuit);
-                    if (built === undefined) return;
-                    if (call.circuit === 'propose') onChain.raised(built);
-                    if (call.circuit === 'approve') onChain.approved(built, true);
-                    if (call.circuit === 'cancel') onChain.withdrawn(built);
-                  }
-                }
-        })
+    handOver:
+      over.wallet === 'no-wallet'
+        ? { path: 'chain' }
+        : {
+            path: 'chain',
+            /* The person's own wallet: the chain takes the proposal the proven call was built for. */
+            toChain: async (tx: string, call: ChainCall) => {
+              log.push(`to the chain ${call.kind} ${call.circuit} ${tx} on ${call.contract}`);
+              if (typeof over.wallet === 'function') await over.wallet(tx, call);
+              const built = proven.get(call.circuit);
+              if (built === undefined) return;
+              if (call.circuit === 'propose') onChain.raised(built);
+              if (call.circuit === 'approve') onChain.approved(built, true);
+              if (call.circuit === 'cancel') onChain.withdrawn(built);
+            }
+          }
   };
   return { log, doors, filers };
 };

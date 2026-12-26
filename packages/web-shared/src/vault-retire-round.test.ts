@@ -1,24 +1,35 @@
-/**
- * **A VAULT'S RETIRE, RAISED, APPROVED AND CARRIED OUT FROM A DEVICE.** The company's records are kept as the service
- * keeps them and sealed for real; the proposal's identity is made by the account's own functions; the chain is a map of
- * where each proposal stands and what the vault holds, moved by what the device sends.
- */
-import { describe, it, expect } from 'vitest';
+/** A vault's retire raised, approved and carried out from a device, over records sealed as the service keeps them; the
+ * chain is a map of where each proposal stands and what the vault holds. */
 import { pureCircuits } from 'vaults-contracts/account';
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { sealTransferProposal, signProposalFiling } from 'vaults-core/core/proposal-filing.js';
 import type { SealedProposal } from 'vaults-core/core/types.js';
-import { identityOfAChange, type RoundOnChain } from './governed-call-builder.js';
-import { proposalsKeptInATest } from './a-vaults-start-proposals.test-support.js';
 import { adoptionRoundOf } from 'vaults-core/midnight/vault-start.js';
+import { describe, expect, it } from 'vitest';
+
+import { proposalsKeptInATest } from './a-vaults-start-proposals.test-support.js';
+import { identityOfAChange, type RoundOnChain } from './governed-call-builder.js';
+import { aWorkerAnswering } from './testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import {
+  datedAt,
+  eventsOfAPayment,
+  inFlightInMemory,
+  ownOnChain,
+  paymentEvents,
+  standIn,
+  view
+} from './vault-operation.test-support.js';
+import { payPrivatelyFromCompanyVault } from './vault-pay-privately-and-merge.js';
+import { aPrivatePaymentWithMerges } from './vault-pay-privately-and-merge.test-support.js';
+import type { PaymentInFlight } from './vault-payment-in-flight.js';
 import {
   approveRetireHere,
   carryRetireHere,
   retiredBy,
+  type RetireDoors,
   retireFoundHere,
   retireGivesUpHere,
-  retireRaisedHere,
-  type RetireDoors
+  retireRaisedHere
 } from './vault-retire-round.js';
 
 const VAULT = 'ab'.repeat(32) as Hex;
@@ -60,7 +71,6 @@ const aCompany = (
     readonly notes?: string[];
     readonly publicMoney?: boolean;
     readonly depositOnItsWay?: boolean;
-    readonly paymentOnItsWay?: boolean;
     readonly readFails?: boolean;
     readonly proves?: (circuit: string) => boolean;
   } = {}
@@ -79,11 +89,11 @@ const aCompany = (
       rounds.set(chainId, { held: 'open', approvals: 1, needed: over.needed ?? 2, approvedHere: true });
     }
   });
+  const last: { tx?: string } = {};
   const made = { salt: (s: string) => s };
-  const builder = {
-    proposalIdentity: async (change: never, salt: string) =>
-      identityOfAChange({ accountPure: pureCircuits as never }, change, made.salt(salt)),
-    roundsOnChain: async (i: { chainIds: readonly string[] }) =>
+  const builder = aWorkerAnswering({
+    proposalIdentity: async (change, salt) => identityOfAChange({ accountPure: pureCircuits }, change, made.salt(salt)),
+    roundsOnChain: async (i) =>
       Object.fromEntries(i.chainIds.map((id) => [id, rounds.get(id) ?? { held: 'never', approvals: 0 }])),
     runsOutrun: async () => {
       if (chain.readFails) throw new Error('the indexer did not answer');
@@ -103,7 +113,7 @@ const aCompany = (
         retired: false
       };
     },
-    governedCall: async (i: { order: { circuit: string } }) => {
+    governedCall: async (i) => {
       sent.push(`build ${i.order.circuit}`);
       return { tx: i.order.circuit.toUpperCase() };
     },
@@ -114,20 +124,26 @@ const aCompany = (
       parameters: 'pp',
       accountState: 'as'
     }),
-    retire: async (i: { vault: string; account: string; proposal: string; salt: string }) => {
+    retire: async (i) => {
       sent.push(`build retire ${i.vault === VAULT && i.account === ACCOUNT}`);
       return { tx: `RETIRE ${i.proposal} ${i.salt}` };
     }
-  };
+  });
   const toChain = async (tx: string, call: { kind: string; contract: string; circuit: string }) => {
+    if (call.circuit === 'propose') return kept.takesRaise(tx);
     sent.push(`to the chain ${call.kind} ${call.contract === VAULT} ${call.circuit}`);
+    if (call.circuit === 'approve') {
+      for (const [chainId, r] of rounds)
+        if (r.held === 'open') rounds.set(chainId, { ...r, approvals: r.approvals + 1, approvedHere: true });
+      return;
+    }
     const [, id] = tx.split(' ');
-    rounds.set(id!, { ...rounds.get(id!)!, held: 'closed', closedBy: ['retireVault'] });
-    (doors as { sentTx?: string }).sentTx = tx;
+    rounds.set(id!, { ...rounds.get(id!)!, held: 'closed', closedBy: ['vaultGovernance'] });
+    last.tx = tx;
   };
-  const doors = {
+  const doors = standIn<RetireDoors>({
     ...(over.proves === undefined ? {} : { proves: over.proves }),
-    sleep: async () => {},
+    sleep: async () => undefined,
     waitMs: 3,
     everyMs: 1,
     account: ACCOUNT,
@@ -136,36 +152,24 @@ const aCompany = (
     me: { signerId: 'ada' },
     material: { signingSecret: SEAT },
     indexer: async () => ({ indexerUri: 'https://indexer.example', indexerWsUri: 'wss://indexer.example' }),
-    handOver: {
-      path: 'service',
-      fallback: {
-        toChain,
-        fellBack: () => {},
-        taken: () => false
-      }
-    },
-    approveSent: async (id: string) => {
-      sent.push(`approve ${id}`);
-      const rec = kept.kept.find((r) => r.id === id)!;
-      const r = rounds.get(rec.chainId)!;
-      rounds.set(rec.chainId, { ...r, approvals: r.approvals + 1, approvedHere: true });
-    },
+    handOver: { path: 'chain', toChain },
     closedSent: async (id: string) => {
       sent.push(`written down ${id}`);
     },
     inFlight: {
       deposits: { get: async () => (over.depositOnItsWay === true ? {} : null) },
-      payments: { get: async () => (over.paymentOnItsWay === true ? {} : null) }
+      payments: inFlightInMemory<PaymentInFlight>(),
+      seatHere: async () => null
     }
-  } as unknown as RetireDoors & { sentTx?: string };
-  return { doors, rounds, sent, kept, chain, made };
+  });
+  return { doors, last, rounds, sent, kept, chain, made };
 };
 
 const NOTHING = { notes: 'none', public: 'none' };
 
 describe('A VAULT RETIRED FROM THE DEVICE', () => {
   it('a vault holding money is raised and carried all the same', async () => {
-    const cases: Array<{ notes?: string[]; publicMoney?: boolean }> = [
+    const cases: { notes?: string[]; publicMoney?: boolean }[] = [
       { notes: ['n1'] },
       { publicMoney: true },
       { notes: ['n1'], publicMoney: true }
@@ -213,14 +217,113 @@ describe('A VAULT RETIRED FROM THE DEVICE', () => {
     });
   });
 
-  it('money this device keeps on its way into or out of the vault holds the retire back, and the refusal says which press settles it', async () => {
-    /* RED WHEN: a vault is retired while this device still has a deposit or a payment on its way, which would land in a retired vault. */
+  it('a deposit kept on its way holds the retire back, and the refusal says what the press it names does', async () => {
+    /* RED WHEN: a vault is retired while this device still has a deposit on its way, which would land in a retired vault. */
     await expect(retireRaisedHere(aCompany({ depositOnItsWay: true }).doors, VAULT)).rejects.toThrow(
-      /Press Deposit on this vault again/u
+      /Press Deposit on this vault: your wallet first says how that one ended/u
     );
-    await expect(retireRaisedHere(aCompany({ paymentOnItsWay: true }).doors, VAULT)).rejects.toThrow(
-      /Press Pay on this vault again/u
-    );
+  });
+
+  describe('a payment this device sent and never saw end is settled by the retire itself', () => {
+    const { order, setUp, heldChange, CHANGE, NOTE, PAID_IN, NOW } = aPrivatePaymentWithMerges();
+    /** A payment handed over whose answer was lost, kept, and a retire of its vault on a chain that shows `seen` of it. */
+    const kept = async (
+      seen: {
+        readonly refusedIn?: string;
+        readonly landed?: boolean;
+        readonly later?: number;
+        readonly down?: boolean;
+      },
+      refusedWrite = false
+    ) => {
+      const t = await setUp();
+      const lost = async () => {
+        throw new Error('the connection dropped');
+      };
+      await payPrivatelyFromCompanyVault(t.doors({ payout: lost }), order()).catch(() => undefined);
+      expect(t.kept.size).toBe(1);
+      if (seen.landed === true) paymentEvents.set(PAID_IN, await eventsOfAPayment(PAID_IN, CHANGE));
+      if (seen.refusedIn !== undefined) ownOnChain.set('O', { of: 'refused', transactionHash: seen.refusedIn });
+      const notes = seen.landed === true ? [heldChange] : [`h${NOTE.nonce.slice(1)}`];
+      const at = NOW.getTime() + (seen.later ?? 0);
+      const d = t.doors({}, datedAt(at, view({ heldByCommittee: true, started: true, notes })));
+      const c = aCompany({ needed: 1 });
+      const vaultOnChain: RetireDoors['builder']['vaultOnChain'] = async (i) => {
+        if (seen.down === true) throw new Error('the indexer did not answer');
+        return d.builder.vaultOnChain(i);
+      };
+      const { proposalIdentity, roundsOnChain, governedCall, chainAtOneBlock, retire, runsOutrun } = c.doors.builder;
+      const doors: RetireDoors = {
+        ...c.doors,
+        me: d.me,
+        signers: d.signers,
+        records: (r) => {
+          const store = d.records(r);
+          if (!refusedWrite || r !== 'pool') return store;
+          return new Proxy(store, {
+            get: (of, key) =>
+              key === 'put'
+                ? async () => {
+                    throw new Error('the service answered 500');
+                  }
+                : Reflect.get(of, key).bind(of)
+          });
+        },
+        indexer: d.indexer,
+        onChain: standIn<RetireDoors['onChain']>(d.onChain),
+        builder: {
+          ...c.doors.builder,
+          ...d.builder,
+          vaultOnChain,
+          proposalIdentity,
+          roundsOnChain,
+          governedCall,
+          chainAtOneBlock,
+          runsOutrun,
+          ...(retire === undefined ? {} : { retire })
+        },
+        inFlight: { deposits: { get: async () => null }, payments: d.inFlight, seatHere: d.seatHere }
+      };
+      return { t, c, doors };
+    };
+    const HOUR = 60 * 60_000;
+
+    it('landed, it is written in the record and the vault is retired; refused, or past its end, it is let go and the vault is retired', async () => {
+      for (const [seen, notes] of [
+        [{ landed: true }, [{ ...CHANGE, createdIn: PAID_IN }]],
+        [{ refusedIn: PAID_IN }, [NOTE]],
+        [{ later: 3 * HOUR }, [NOTE]]
+      ] as const) {
+        const { t, c, doors } = await kept(seen);
+        const { found } = await retireRaisedHere(doors, VAULT);
+        /* RED WHEN: a payment whose end the chain shows holds the retire of its vault back, though no other press settles it. */
+        expect(await carryRetireHere(doors, { vault: VAULT, proposal: found.rec.id })).toMatchObject({
+          state: 'carried-out'
+        });
+        expect(c.sent).toContain('to the chain vault-retire true retire');
+        /* RED WHEN: the payment is let go without what the chain shows of it written in the vault's record. */
+        expect(await t.notesNow()).toEqual(notes);
+        expect(t.kept.size).toBe(0);
+      }
+    });
+
+    it('one that may still land, or that cannot be read or written down, holds the retire back, and no press of Pay is asked for', async () => {
+      const cases: [Parameters<typeof kept>[0], boolean, RegExp][] = [
+        [{}, false, /may still land until .*Press again in a minute.*After .*the retire goes on then\.$/su],
+        [{ down: true }, false, /could not be read from the network or written.*Press again in a minute/su],
+        [{ landed: true }, true, /could not be read from the network or written.*Press again in a minute/su]
+      ];
+      for (const [seen, refusedWrite, says] of cases) {
+        const { t, c, doors } = await kept(seen, refusedWrite);
+        const e: unknown = await retireRaisedHere(doors, VAULT).catch((x: unknown) => x);
+        /* RED WHEN: a vault is retired while a payment out of it may still land, or its landing is not written down. */
+        expect(String(e)).toMatch(says);
+        /* RED WHEN: the person is sent to press Pay, which answers that the payment was made and settles nothing. */
+        expect(String(e)).not.toMatch(/press pay/iu);
+        expect(String(e)).not.toMatch(/answered 500|did not answer/u);
+        expect([c.sent, t.kept.size]).toEqual([[], 1]);
+      }
+    });
   });
 
   it("is raised once, with the raiser's approval counted, waits for the rest, and is carried by the vault's own retire under the approved proposal and its salt", async () => {
@@ -244,7 +347,7 @@ describe('A VAULT RETIRED FROM THE DEVICE', () => {
       'to the chain vault-retire true retire',
       `written down ${found.rec.id}`
     ]);
-    expect(c.doors.sentTx).toBe(`RETIRE ${found.round.chainId} ${found.salt}`);
+    expect(c.last.tx).toBe(`RETIRE ${found.round.chainId} ${found.salt}`);
   });
 
   it("a seat's approval is sent once, and not again once the chain counts it", async () => {
@@ -256,7 +359,7 @@ describe('A VAULT RETIRED FROM THE DEVICE', () => {
     c.rounds.set(found.round.chainId, { ...c.rounds.get(found.round.chainId)!, approvedHere: false });
     c.sent.length = 0;
     expect(await approveRetireHere(c.doors, named)).toBe('approved');
-    expect(c.sent).toEqual(['build approve', `approve ${found.rec.id}`]);
+    expect(c.sent).toEqual(['build approve', 'to the chain account-call false approve']);
   });
 
   it('a record whose identity is not the retire this device makes from its vault and salt is never acted on', async () => {
@@ -278,11 +381,25 @@ describe('A VAULT RETIRED FROM THE DEVICE', () => {
     await expect(retiredBy(c.doors, named)).rejects.toThrow(/does not show this retire carried out/u);
     c.rounds.set(found.round.chainId, { ...c.rounds.get(found.round.chainId)!, held: 'closed', closedBy: ['cancel'] });
     await expect(retiredBy(c.doors, named)).rejects.toThrow(/does not show this retire carried out/u);
-    await carryRetireHere(c.doors, named).catch(() => undefined);
+    for (const closedBy of [['closeDeadProposal'], ['closeDeadProposal', 'vaultGovernance'], []]) {
+      c.rounds.set(found.round.chainId, { ...c.rounds.get(found.round.chainId)!, held: 'closed', closedBy });
+      /* RED WHEN: a retire closed because its time passed is taken as carried out: said done, or adopted again under. */
+      await expect(retiredBy(c.doors, named)).rejects.toThrow(/does not show this retire carried out/u);
+      await expect(carryRetireHere(c.doors, named)).rejects.toThrow(/closed this retire and does not show it carried/u);
+      await expect(approveRetireHere(c.doors, named)).rejects.toThrow(
+        /closed this retire and does not show it carried/u
+      );
+    }
+    c.sent.length = 0;
+    const next = await retireRaisedHere(c.doors, VAULT);
+    /* RED WHEN: a retire the chain closed uncarried is carried on for good, so the vault can never be retired. */
+    expect(next.found.rec.id).not.toBe(found.rec.id);
+    /* RED WHEN: the service is not told the chain holds the raise, so it cannot write the retire down as carried out. */
+    expect(c.kept.log).toContain(`told ${next.found.rec.id}`);
     c.rounds.set(found.round.chainId, {
       ...c.rounds.get(found.round.chainId)!,
       held: 'closed',
-      closedBy: ['retireVault']
+      closedBy: ['vaultGovernance']
     });
     expect(await retiredBy(c.doors, named)).toBe(found.round.chainId);
   });
@@ -294,9 +411,9 @@ describe('A VAULT RETIRED FROM THE DEVICE', () => {
     c.rounds.set(found.round.chainId, {
       ...c.rounds.get(found.round.chainId)!,
       held: 'closed',
-      closedBy: ['retireVault']
+      closedBy: ['vaultGovernance']
     });
-    const adoption = adoptionRoundOf(pureCircuits as never, VAULT, found.round.chainId).proposal.toLowerCase();
+    const adoption = adoptionRoundOf(pureCircuits, VAULT, found.round.chainId).proposal.toLowerCase();
     c.rounds.set(adoption, { held: 'closed', approvals: 1, needed: 1, closedBy: ['adopt'] });
     /* RED WHEN: an adoption the account already carried out and closed is made again under an older retire, whose approvals the account never forgets. */
     await expect(retiredBy(c.doors, named)).rejects.toThrow(/retired again since this retire/u);

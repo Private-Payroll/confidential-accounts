@@ -11,7 +11,7 @@ export interface AnchorCallSent {
 
 /** The anchor call a sent transaction carries; throws when the transaction is not one. */
 export const anchorCallOf = (tx: string): AnchorCallSent => {
-  const call: unknown = JSON.parse(tx);
+  const call: unknown = JSON.parse(Buffer.from(tx, 'base64').toString('utf8'));
   const held = bodyField(call, 'held');
   const approvals = bodyField(held, 'approvals');
   if (typeof approvals !== 'number') throw new Error('the transaction names no approvals in its holders');

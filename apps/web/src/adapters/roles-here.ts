@@ -1,37 +1,31 @@
-import { actOnACompanyInTheWallet } from 'vaults-web-shared/keyring.js';
-import { changeRoleInTheWallet, changeRoleOutcomeOf, ROLE_STAGE } from 'vaults-web-shared/proposal-in-the-wallet.js';
-import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
+import { type ChangeHolders, changeHoldersOf, whatAChangeCosts } from 'vaults-core/core/change-costs.js';
 import {
   isSignerRole,
   mayFile,
   mayInvite,
   READER_PURPOSES,
   RIGHTS_PRESET,
+  type Role,
   ROLES,
   SIGNER_ROLES,
-  type ReaderRole,
-  type Role,
   type SignerRole
 } from 'vaults-core/core/roles.js';
 import type { Purpose } from 'vaults-core/core/sealed-records.js';
-import { changeHoldersOf, whatAChangeCosts, type ChangeHolders } from 'vaults-core/core/change-costs.js';
+import { actOnACompanyInTheWallet } from 'vaults-web-shared/keyring.js';
+import { changeRoleInTheWallet, changeRoleOutcomeOf, ROLE_STAGE } from 'vaults-web-shared/proposal-in-the-wallet.js';
+import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
+
+import { CHANGE_ASKED, SEAT_CHANGE } from './change-asked.js';
 import type { PageView } from './filing-judge.js';
 import { onStepOf } from './grants-here.js';
-import { namedBefore } from './named-before.js';
 import { addressIsPrivate } from './invite.js';
-import { CHANGE_ASKED, SEAT_CHANGE } from './change-asked.js';
-import { refusalOf, SEAT_REFUSALS, type ActRefusal } from './refusals.js';
+import { namedBefore } from './named-before.js';
+import { type ActRefusal, refusalOf, SEAT_REFUSALS } from './refusals.js';
 import { ACCOUNT_ORIGIN } from './session.js';
 import { seatAndRecordsHere } from './vault-private-money.js';
 
-/*
- * WHO HOLDS A SEAT AND THE ASK OF THE WALLET TO CHANGE A SIGNER'S ROLE. The seats are read from the company's directory with the company
- * key the person's wallet released on this visit, and named by the roster; the change is signed by the person's seat inside the wallet,
- * in the two steps a seat's fixed role makes of it: the seat's removal, then the person invited at the new role. The page holds no
- * seat secret, no company key and no invitation token: the wallet makes the token, keeps it with what the first step confirmed, and
- * shows the invitation's link in its own window. What the page keeps between the two steps is what it asked, in memory for the visit
- * only; the wallet checks the second ask against the first, and never lets the page change the role or the address in between.
- */
+/* Who holds a seat, and the ask of the wallet to change a signer's role: the seat's removal, then the person invited at
+ * the new role. The page keeps between the two only what it asked; the wallet makes the token and shows the link. */
 
 /** The roles a signer's seat can be changed to. */
 export { SIGNER_ROLES };
@@ -53,15 +47,14 @@ export interface RoleRow {
 }
 
 const rowOf = (role: Role): RoleRow => {
-  const signer = (SIGNER_ROLES as readonly string[]).includes(role);
-  const rights = signer ? RIGHTS_PRESET[role as SignerRole] : { mayRaise: false, mayApprove: false, mayHold: false };
+  const rights = isSignerRole(role) ? RIGHTS_PRESET[role] : { mayRaise: false, mayApprove: false, mayHold: false };
   return {
     role,
-    seat: signer,
+    seat: isSignerRole(role),
     ...rights,
     mayInvite: mayInvite({ role }),
     filesEvery: mayFile({ role }).length === mayFile({ role: 'admin' }).length,
-    reads: signer ? [] : READER_PURPOSES[role as ReaderRole]
+    reads: isSignerRole(role) ? [] : READER_PURPOSES[role]
   };
 };
 
@@ -246,7 +239,7 @@ function actedOf(ended: ActOutcome): ChangeActed {
     of: CHANGE_ACTED.stopped,
     why,
     partial: PARTLY.has(why),
-    handedOver: ended.relayed > 0 || ended.unconfirmed > 0
+    handedOver: ended.unconfirmed > 0
   };
 }
 
@@ -279,11 +272,8 @@ async function askWallet(
   }
 }
 
-/**
- * Asks the wallet to change a seat's role: the seat's removal first, then, on the same ask, the invitation at the new role. The
- * address is the one the person's wallet gave, typed in full and checked as a private one; the name is the roster's. A role that is not
- * a signer's, or is the seat's own, is refused here and the wallet is asked nothing.
- */
+/** Asks the wallet to change a seat's role: its removal first, then the invitation at the new role to the private address
+ * typed. A role that is no signer's, or is the seat's own, is refused here and the wallet is asked nothing. */
 export async function changeRole(
   personId: string,
   view: PageView,
@@ -323,12 +313,8 @@ export async function continueRoleChange(
   );
 }
 
-/**
- * Asks the wallet to drop the role change it keeps for one seat, so a change abandoned before its invitation was filed leaves nothing
- * behind. The wallet sends nothing and changes nothing on the network or in the company's records; a removal already raised stays
- * raised. The page forgets its own note of the change only once the wallet says it holds none (dropped, or not kept), never on a
- * refusal, so a change the wallet still keeps stays listed and can still be continued.
- */
+/** Asks the wallet to drop the role change it keeps for one seat; nothing is sent and a removal already raised stays. The
+ * page forgets its own note only once the wallet says it holds none, never on a refusal. */
 export async function dropRoleChange(
   personId: string,
   view: PageView,

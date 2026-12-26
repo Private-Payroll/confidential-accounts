@@ -341,7 +341,6 @@ const answerAct = async (
       ended: 'done',
       step: steps,
       steps,
-      relayed: 0,
       unconfirmed: 0,
       ...(outcome === undefined || outcome === null ? {} : { outcome })
     };
@@ -403,6 +402,15 @@ const WALLET_REACH = '../../../wallet/src/actions/company-reach.js';
 const reachLoaded: unknown = await import(/* @vite-ignore */ WALLET_REACH);
 if (!isWalletReach(reachLoaded)) throw new Error("the wallet's reach loaded without its company key");
 const { companyKeyOf } = reachLoaded;
+/** Finishes every vault's start left waiting for approvals, each signer from their own wallet, outside any count. */
+const WALLET_STARTS = '../../../wallet/src/actions/vault-starts-finished.test-support.js';
+const startsLoaded: unknown = await import(/* @vite-ignore */ WALLET_STARTS);
+const isWalletStarts = (
+  loaded: unknown
+): loaded is { readonly vaultStartsFinished: (company: CompanyOpened) => Promise<void> } =>
+  holdsEach(loaded, ['vaultStartsFinished']);
+if (!isWalletStarts(startsLoaded)) throw new Error("the wallet's starts loaded without the one the page's tests use");
+export const { vaultStartsFinished } = startsLoaded;
 
 /** Refuses, naming each, any read of the page that started after its opening was counted, since the last call. */
 const refuseLateReads = (): void => {

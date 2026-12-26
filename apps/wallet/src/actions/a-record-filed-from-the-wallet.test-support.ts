@@ -78,8 +78,10 @@ export const aService = () => ({
   entered: [] as number[],
   digests: new Map<number, string>(),
   puts: 0,
-  /* How many entries the service fails to keep, from the next; and the versions it serves as other bytes. */
+  /* How many filings the service keeps without the entry sent with them, and how many entries sent alone it refuses, from the next. */
+  loseEntries: 0,
   failEntries: 0,
+  /* The versions it serves as other bytes. */
   altered: new Map<number, SealedCompanyRecord>(),
   versionsFail: false,
   /* What happens at the service just before it takes the next filing: another seat filing first, in a race. */
@@ -177,6 +179,12 @@ export const reachOf = (record: RecordFiled, me: Seat, s: Service, co: Company):
             throw statusOf('version already filed', 409, { body: { refused: 'version-already-filed' } });
           }
           s.filed.push(rec);
+          /* Written with the entry it carries, as the service writes the two. */
+          if (s.loseEntries > 0) s.loseEntries -= 1;
+          else if (rec.entry !== undefined) {
+            s.entered.push(rec.entry.version);
+            s.digests.set(rec.entry.version, rec.entry.digest);
+          }
           return { filed: true, version: rec.version, digest: wire.digest };
         }
         /* Every version of the record, as the store reads a version told taken back through the step's view. */
@@ -225,7 +233,7 @@ export const intentOf = (
 });
 
 /** A step's context over the saved keys that pin only the company, and what the step told the page. */
-export const ctxOf = (i: ActIntent, relays: string) => {
+export const ctxOf = (i: ActIntent) => {
   const told: Record<string, unknown>[] = [];
   const ctx = aStepContext({
     intent: i,
@@ -234,9 +242,6 @@ export const ctxOf = (i: ActIntent, relays: string) => {
       told.push(x);
     },
     keys: pinnedIn({ accounts: {} }, LABEL, ACCOUNT),
-    relay: async () => {
-      throw new Error(`${relays} relays nothing`);
-    },
     call: async () => ({ status: 404, body: {} })
   });
   return { ctx, told };

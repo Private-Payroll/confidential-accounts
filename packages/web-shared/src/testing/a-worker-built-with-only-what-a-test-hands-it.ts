@@ -30,7 +30,6 @@ export const workerDepsWith = (handed: Partial<WorkerDeps>): WorkerDeps => ({
   accountZkConfig: NO_KEY_FILES,
   prove: notHanded('prove'),
   vaultKeys: keysNotHanded('vaultKeys'),
-  provingWarmed: notHanded('provingWarmed'),
   ...handed
 });
 

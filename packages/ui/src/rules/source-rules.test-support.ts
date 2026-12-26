@@ -1,23 +1,7 @@
-/**
- * THE KIT'S AND THE APPLICATION'S SOURCE RULES, AS FUNCTIONS OVER SOURCE TEXT.
- *
- * Each rule is a function that takes files and returns what breaks it, so the
- * tests that hold the kit and the application run the same rule, and each rule
- * has its own test against text written to break it. Source is parsed with the
- * bundler's own parser, so what is read is what is served.
- *
- * THE WORDING, COLOUR AND LEFT-OR-RIGHT RULES REFUSE BY DEFAULT. Each reads
- * every string or every class word in a file, and lets through only what
- * stands in a position named in this file with the reason it is safe there. A
- * position a screen needs and this file lacks is added as one entry with its
- * reason. THE AMOUNT RULE CANNOT: nothing in source says which values are
- * amounts, so it refuses every conversion it names, from any value, and says
- * beside it which conversions it does not read. What it does not read is
- * closed by the amount itself, an object that React refuses to show and that
- * throws when anything makes text or a number of it.
- */
+/** The kit's and the application's source rules, as functions over source text, parsed as the browser is served it. */
 import { readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+
 import { parseSync } from 'vite';
 
 export interface Source {
@@ -30,7 +14,42 @@ export interface Breach {
   what: string;
 }
 
-type Node = { type: string; start: number; end: number; [k: string]: unknown };
+/** A parsed node with the fields these rules read; which of them one holds is told by its `type`. */
+interface Node {
+  [k: string]: unknown;
+  type: string;
+  start: number;
+  end: number;
+  argument: Node | null;
+  arguments: Node[];
+  attributes?: Node[];
+  callee: Node;
+  computed?: boolean;
+  elements: Node[];
+  expression: Node;
+  expressions: Node[];
+  id: Node | null;
+  init: Node | null;
+  key: Node;
+  left: Node;
+  right: Node;
+  literal: Node;
+  local: Node;
+  object: Node;
+  param: Node | null;
+  params?: Node[];
+  properties?: Node[];
+  property: Node;
+  quasis: { value: { raw: string } }[];
+  source: Node | null;
+  specifiers: Node[];
+}
+
+/** Every object in a parsed tree is read as a node: the parser's own shape, which nothing checks field by field. */
+const isObject = (v: unknown): v is Node => v !== null && typeof v === 'object';
+const nodeIn = (v: unknown): Node | undefined => (isObject(v) ? v : undefined);
+const isRaw = (v: unknown): v is { raw: string } => v !== null && typeof v === 'object' && 'raw' in v;
+const rawOf = (v: unknown): string => (isRaw(v) ? v.raw : '');
 
 const lineOf = (text: string, at: number): number => text.slice(0, at).split('\n').length;
 
@@ -46,8 +65,8 @@ function* walk(root: unknown, parent: Node | null = null): Generator<{ node: Nod
     for (const r of root) yield* walk(r, parent);
     return;
   }
-  if (root === null || typeof root !== 'object') return;
-  const node = root as Node;
+  if (!isObject(root)) return;
+  const node = root;
   if (typeof node.type === 'string') yield { node, parent };
   for (const [k, v] of Object.entries(node)) {
     if (k === 'type' || k === 'start' || k === 'end' || k === 'parent') continue;
@@ -61,8 +80,8 @@ function* walkDown(root: unknown, up: readonly Node[] = []): Generator<{ node: N
     for (const r of root) yield* walkDown(r, up);
     return;
   }
-  if (root === null || typeof root !== 'object') return;
-  const node = root as Node;
+  if (!isObject(root)) return;
+  const node = root;
   const isNode = typeof node.type === 'string';
   if (isNode) yield { node, up };
   const below = isNode ? [...up, node] : up;
@@ -81,7 +100,7 @@ function* parentsOf(
 }
 
 const nameOf = (n: unknown): string => {
-  const x = n as Node | null | undefined;
+  const x = nodeIn(n);
   return x?.type === 'Identifier' || x?.type === 'JSXIdentifier'
     ? String(x.name)
     : x?.type === 'Literal'
@@ -113,18 +132,8 @@ export function filesUnder(root: string, dir: string, keep: (p: string) => boole
 
 /* ------------------------------------------------------------------ imports */
 
-/*
- * ONE READER OF IMPORTS, THE BROWSER GRAPH'S (`scripts/browser-graph.ts`). It
- * reads a file after the bundler's own TypeScript transform, so the rules here
- * see the imports a browser is served and give the same answer as the walk
- * that finds what a page reaches: an import used only for its types is gone,
- * as it is from the page, and an import whose module is worked out at run time
- * comes back as the code that works it out, which the package rule below
- * refuses unless that code happens to be spelled like a declared package's name
- * (`import(react)`). The reader is loaded
- * by its address, as the application's rules load the walk, so it is
- * typechecked where it lives and not a second time under the kit's settings.
- */
+/** The browser graph's one reader of imports, so these rules see what a page is served: type-only imports are gone.
+ * Loaded by its address, so it is typechecked where it lives and not again under the kit's settings. */
 interface Edge {
   specifier: string;
   dynamic: boolean;
@@ -136,8 +145,7 @@ interface ImportReader {
 }
 const READER = new URL('../../../../scripts/browser-graph.ts', import.meta.url).href;
 let reader: Promise<ImportReader> | undefined;
-const importReader = (): Promise<ImportReader> =>
-  (reader ??= import(/* @vite-ignore */ READER) as Promise<ImportReader>);
+const importReader = (): Promise<ImportReader> => (reader ??= import(/* @vite-ignore */ READER));
 
 /** Where a module is named in a file: the first place its name is written in quotes, else the first line. */
 const lineNaming = (text: string, specifier: string): number => {
@@ -158,15 +166,8 @@ export async function specifiersOf(s: Source): Promise<{ specifier: string; line
   }));
 }
 
-/*
- * EVERY MODULE A FILE NAMES IN ITS OWN DECLARATIONS, READ FROM THE SOURCE:
- * each `import` and `export ... from`, including those used only for types
- * (`import type`, `import { type X }`, `export type { X } from`), and a type
- * written as `import('...')`. The reader above drops the type-only ones,
- * because the page never loads them. The rules about WHERE a file may reach
- * need them too, because a type taken from a folder binds the file to that
- * folder's insides as surely as a value does.
- */
+/** Every module a file names in its own declarations, type-only ones included, which the reader above drops:
+ * a type taken from a folder binds the file to that folder as surely as a value does. */
 function declaredSpecifiersOf(s: Source): { specifier: string; line: number }[] {
   const out: { specifier: string; line: number }[] = [];
   for (const { node } of walk(parse(s).program)) {
@@ -176,10 +177,10 @@ function declaredSpecifiersOf(s: Source): { specifier: string; line: number }[] 
       node.type === 'ExportNamedDeclaration' ||
       node.type === 'ExportAllDeclaration'
     )
-      source = (node.source ?? null) as Node | null;
+      source = node.source ?? null;
     if (node.type === 'TSImportType') {
-      const arg = (node.source ?? node.argument ?? null) as Node | null;
-      source = arg?.type === 'TSLiteralType' ? (arg.literal as Node) : arg;
+      const arg = node.source ?? node.argument ?? null;
+      source = arg?.type === 'TSLiteralType' ? arg.literal : arg;
     }
     if (source?.type === 'Literal' && typeof source.value === 'string')
       out.push({ specifier: source.value, line: lineOf(s.text, source.start) });
@@ -210,13 +211,8 @@ export const packageOf = (spec: string): string => {
 
 const isPath = (spec: string) => spec.startsWith('.') || spec.startsWith('/');
 
-/**
- * RULE: every package a file imports is declared by the package the file is
- * in. `declared` is that package's own dependencies and peer dependencies, and
- * its own name, which is how a package reaches its own files. A Node built-in
- * is never declared, so it is always a breach in code a browser is served, and
- * so is an import whose module is worked out at run time.
- */
+/** Every package a file imports must be declared by the package the file is in (or be that package itself).
+ * A Node built-in, or a module named only at run time, is always a breach. */
 export async function undeclaredImports(files: readonly Source[], declared: ReadonlySet<string>): Promise<Breach[]> {
   const { isNodeBuiltin } = await importReader();
   const out: Breach[] = [];
@@ -232,29 +228,17 @@ export async function undeclaredImports(files: readonly Source[], declared: Read
 
 /** What a package's own `package.json` lets its files import. */
 export function declaredBy(packageJson: string): Set<string> {
-  const p = JSON.parse(packageJson) as { name: string; dependencies?: object; peerDependencies?: object };
+  const p: { name: string; dependencies?: object; peerDependencies?: object } = JSON.parse(packageJson);
   return new Set([p.name, ...Object.keys(p.dependencies ?? {}), ...Object.keys(p.peerDependencies ?? {})]);
 }
 
-/**
- * THE KIT'S ENTRIES BESIDE ITS INDEX, each named in the kit's `package.json`
- * and each with why it is not in the index: what is reached through the index
- * is in the first download of every page.
- */
+/** The kit's entries beside its index, each with why: what the index exports is in the first download of every page. */
 export const KIT_ENTRIES: Readonly<Record<string, string>> = {
   'vaults-ui/data-table': 'the table and the library it is built on, used only by pages loaded when they are opened'
 };
 
-/**
- * RULE: the application reaches the kit only by its package name, and only
- * what the kit's index exports. A relative or absolute path that lands inside
- * the kit's folder is a breach, and so is one used only for a type; so is a
- * module inside the kit named through the package (`vaults-ui/format/...`),
- * which reaches what the index keeps back, the amount formatter above all. A
- * stylesheet (`vaults-ui/styles.css`) is not code and is let through, and so
- * is each of the kit's own entries in `KIT_ENTRIES`. `root` is the
- * repository, `kit` the kit's folder in it; `name` is the kit's package name.
- */
+/** The application reaches the kit only by its package name and only what the index or `KIT_ENTRIES` offers,
+ * stylesheets aside; `root` is the repository, `kit` the kit's folder in it, `name` its package name. */
 export async function pathsIntoTheKit(
   files: readonly Source[],
   root: string,
@@ -287,14 +271,8 @@ export async function pathsIntoTheKit(
 
 /* ------------------------------------------------------------------ cn */
 
-/**
- * RULE: one `cn`, the kit's, at `home`. A breach is an import of the `cn`
- * package, or of the two libraries `cn` is made from, anywhere but `home`;
- * an import of `cx`, the class joiner `class-variance-authority` also offers;
- * or a function, variable or export named `cn` declared anywhere but `home`.
- * Which modules are imported is the reader's answer; which NAMES an import
- * binds is not something the reader returns, so `cx` is found in the parsed file.
- */
+/** One `cn`, the kit's, at `home`: an import of `cn`, its two libraries or `cx`, or another `cn` declared, is a breach.
+ * `cx` is found in the parsed file, since the reader does not return which names an import binds. */
 export async function secondCn(files: readonly Source[], home: string): Promise<Breach[]> {
   const out: Breach[] = [];
   for (const f of files) {
@@ -304,12 +282,12 @@ export async function secondCn(files: readonly Source[], home: string): Promise<
         out.push({ path: f.path, line, what: `imports ${specifier}` });
     }
     for (const { node } of walk(parse(f).program)) {
-      if (node.type === 'ImportDeclaration' && (node.source as Node).value === 'class-variance-authority') {
-        for (const s of node.specifiers as Node[])
+      if (node.type === 'ImportDeclaration' && node.source!.value === 'class-variance-authority') {
+        for (const s of node.specifiers)
           if (s.type === 'ImportSpecifier' && nameOf(s.imported) === 'cx')
             out.push({ path: f.path, line: lineOf(f.text, node.start), what: 'imports cx' });
       }
-      const id = (node.id ?? null) as Node | null;
+      const id = node.id ?? null;
       const named =
         (node.type === 'FunctionDeclaration' || node.type === 'VariableDeclarator') &&
         id?.type === 'Identifier' &&
@@ -322,20 +300,25 @@ export async function secondCn(files: readonly Source[], home: string): Promise<
 
 /* ------------------------------------------------------------------ the one way into shared code */
 
-/*
- * THE PACKAGES OF SHARED CODE, reached only through the application's
- * adapters: the browser code both web applications are built on, which talks
- * to the service and to the person's wallet, and hands amounts back as bare
- * `bigint` counts.
- */
+/** The shared browser code, reached only through the application's adapters; it hands amounts back as bare `bigint`. */
 export const SHARED_PACKAGES: ReadonlySet<string> = new Set(['vaults-web-shared']);
 
 /** The objects the browser's own globals are reached through. */
 const GLOBAL_SCOPES = new Set(['window', 'globalThis', 'self', 'top', 'parent', 'opener', 'frames']);
 
+/** A property's name as written: `a.b` and `a['b']` are both `b`; a name built at run time is ''. */
+const propertyName = (m: Node): string => {
+  const prop = m.property;
+  return prop.type === 'Identifier' && !m.computed
+    ? String(prop.name)
+    : prop.type === 'Literal'
+      ? String(prop.value)
+      : '';
+};
+
 /** An expression without the casts, brackets and commas around it: `(window as any)` and `(0, window)` are `window`. */
 const unwrapped = (n: unknown): Node | undefined => {
-  let x = n as Node | undefined;
+  let x = nodeIn(n);
   for (;;) {
     if (
       x !== undefined &&
@@ -348,8 +331,8 @@ const unwrapped = (n: unknown): Node | undefined => {
         'ParenthesizedExpression'
       ].includes(x.type)
     )
-      x = x.expression as Node;
-    else if (x?.type === 'SequenceExpression') x = (x.expressions as Node[]).at(-1);
+      x = x.expression;
+    else if (x?.type === 'SequenceExpression') x = x.expressions.at(-1);
     else return x;
   }
 };
@@ -369,24 +352,25 @@ function bindingsOf(program: unknown): Set<string> {
     if (!n) return;
     if (n.type === 'Identifier') out.add(String(n.name));
     else if (n.type === 'ObjectPattern')
-      for (const q of n.properties as Node[]) add(q.type === 'RestElement' ? (q.argument as Node) : (q.value as Node));
-    else if (n.type === 'ArrayPattern') for (const e of n.elements as (Node | null)[]) add(e);
-    else if (n.type === 'RestElement') add(n.argument as Node);
-    else if (n.type === 'AssignmentPattern') add(n.left as Node);
+      for (const q of n.properties!) add(q.type === 'RestElement' ? q.argument : nodeIn(q.value));
+    else if (n.type === 'ArrayPattern') for (const e of n.elements) add(e);
+    else if (n.type === 'RestElement') add(n.argument);
+    else if (n.type === 'AssignmentPattern') add(n.left);
   };
   for (const { node } of walk(program)) {
-    if (node.type === 'VariableDeclarator') add(node.id as Node);
+    if (node.type === 'VariableDeclarator') add(node.id);
     if (['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(node.type)) {
-      add(node.id as Node);
-      for (const q of (node.params as Node[]) ?? []) add(q);
+      add(node.id);
+      for (const q of node.params ?? []) add(q);
     }
-    if (node.type === 'ClassDeclaration') add(node.id as Node);
-    if (['ImportSpecifier', 'ImportDefaultSpecifier', 'ImportNamespaceSpecifier'].includes(node.type))
-      add(node.local as Node);
-    if (node.type === 'CatchClause') add(node.param as Node);
+    if (node.type === 'ClassDeclaration') add(node.id);
+    if (['ImportSpecifier', 'ImportDefaultSpecifier', 'ImportNamespaceSpecifier'].includes(node.type)) add(node.local);
+    if (node.type === 'CatchClause') add(node.param);
   }
   return out;
 }
+const textOf = (n: Node): string => n.quasis.map((q) => q.value.raw).join(' ');
+
 /** A string written in the code, in quotes or as a template with nothing in it, or null. */
 const literalText = (n: Node | undefined): string | null =>
   n?.type === 'Literal' && typeof n.value === 'string'
@@ -395,17 +379,9 @@ const literalText = (n: Node | undefined): string | null =>
       ? textOf(n)
       : null;
 
-/*
- * HOW A BROWSER PAGE TALKS TO ANYTHING OUTSIDE IT: the service over the
- * network, and the wallet through a frame, a window it opens, messages, or
- * what a wallet extension puts on the page. Each is a breach outside the
- * adapters, whichever way it is written.
- */
-/*
- * WHAT A WALLET EXTENSION PUTS ON THE PAGE, by the names the common ones use:
- * a page that reads one talks to that wallet directly. The person's own
- * account is reached through the adapters, and no other wallet is reached at all.
- */
+/** How a page talks to anything outside it: each is a breach outside the adapters, however it is written. */
+/** What wallet extensions put on the page, by the common names.
+ * Only the adapters reach the person's own account, and no other wallet is reached at all. */
 export const WALLET_GLOBALS: ReadonlySet<string> = new Set([
   'midnight',
   'cardano',
@@ -444,12 +420,7 @@ const TALKS_OUT = new Set([
 ]);
 /** Reached through a global object only, since a name like `open` is also an ordinary name. */
 const TALKS_OUT_ON_A_GLOBAL = new Set([...TALKS_OUT, 'open']);
-/*
- * ELEMENTS THAT LOAD WHAT THEIR ADDRESS NAMES, each with the attributes that
- * name it: a frame, script, embed or object runs or shows another server's
- * content; an image, a media element or a link fetches from it; a form, or a
- * button or input that submits one, sends its fields to it.
- */
+/** Elements that load what their address names, each with the attributes that name it. */
 export const LOADS_BY_ADDRESS: Readonly<Record<string, readonly string[]>> = {
   iframe: ['src', 'srcDoc'],
   frame: ['src'],
@@ -476,43 +447,26 @@ export const THE_WAY_THROUGH =
 /** Whatever it is reached on. */
 const TALKS_OUT_ON_ANYTHING = new Set(['postMessage', 'contentWindow', 'sendBeacon', 'onmessage', 'serviceWorker']);
 
-/** A property's name as written: `a.b` and `a['b']` are both `b`; a name built at run time is ''. */
-const propertyName = (m: Node): string => {
-  const prop = m.property as Node;
-  return prop.type === 'Identifier' && !m.computed
-    ? String(prop.name)
-    : prop.type === 'Literal'
-      ? String(prop.value)
-      : '';
-};
-
 const inside = (path: string, dir: string): boolean => (path + sep).toLowerCase().startsWith((dir + sep).toLowerCase());
 
-/**
- * RULE: SHARED CODE, THE SERVICE AND THE WALLET ARE REACHED ONLY FROM THE
- * ADAPTERS. Outside the folder `adapters` (null: nowhere), a breach is: an
- * import of a shared package (`SHARED_PACKAGES`), for its values or its types;
- * an import, of either kind, by a path that leaves `own` (the files' own
- * source folder), which is how the product's own code, the shared package's
- * files or the wallet's would be reached; an `import()` whose module is worked
- * out at run time; an `import.meta.glob` that leaves `own`; any name in
- * `TALKS_OUT` (`fetch`, `WebSocket`, `postMessage`, `midnight`, ...); `open`
- * on a global object (`window.open`); `postMessage`, `contentWindow`,
- * `sendBeacon`, `onmessage` or `serviceWorker` on anything; listening for
- * `message` events; a global reached by a name built at run time; and a global
- * object handed on as a value (`const w = window`, `Reflect.get(window, k)`),
- * since whatever it is handed to can reach all of the above. `typeof window`
- * is only a question and is let through. `root` is the repository.
- *
- * It also names a page or file loaded by an element's address (the elements
- * and attributes in `LOADS_BY_ADDRESS`, written in JSX or spread onto one of
- * those elements, made by
- * `document.createElement`, or `new Image()`), a module imported from another
- * server (`import('https://...')`), the page moved by `location` (written to,
- * or told to `assign`, `replace` or `reload`; reading where the page is stays
- * allowed), and any wallet on the page by the names in `WALLET_GLOBALS`.
- * Whoever meets a breach is told the way through: `THE_WAY_THROUGH`.
- */
+/** Outside `adapters` (null: nowhere), no shared package, path out of `own`, outside address, global handed on or way out.
+ * A breach is told the way through, `THE_WAY_THROUGH`; `typeof window` is only a question and passes. */
+/** TypeScript nodes that stay in the code a browser runs; every other `TS...` node is a type, gone before the page is served. */
+const RUNTIME_TS = new Set([
+  'TSAsExpression',
+  'TSSatisfiesExpression',
+  'TSNonNullExpression',
+  'TSTypeAssertion',
+  'TSInstantiationExpression',
+  'TSEnumDeclaration',
+  'TSEnumBody',
+  'TSEnumMember',
+  'TSModuleDeclaration',
+  'TSModuleBlock',
+  'TSParameterProperty',
+  'TSExportAssignment'
+]);
+
 /** Where the kit's components are, whose elements take the props their callers give them. */
 const KIT_COMPONENTS = 'packages/ui/src/components/';
 
@@ -558,11 +512,7 @@ export async function waysIntoSharedCode(
         (node.type === 'Identifier' && GLOBAL_SCOPES.has(String(node.name)) && !isName) ||
         (node.type === 'MemberExpression' && isGlobalScope(node));
       if (aGlobal && !typeOnly) {
-        /*
-         * A global object is read here only as the object of a property, asked
-         * about (`typeof window`), compared (`event.source === window`, `'x' in
-         * window`), or taken apart into plain names that reach nothing above.
-         */
+        // A global is read here only as an object of a property, asked about, compared, or taken apart into harmless names.
         const q = [...up]
           .reverse()
           .find(
@@ -585,7 +535,7 @@ export async function waysIntoSharedCode(
         const plainKey = (x: Node): boolean =>
           x.type === 'Property' &&
           !x.computed &&
-          (x.value as Node).type === 'Identifier' &&
+          nodeIn(x.value)?.type === 'Identifier' &&
           !TALKS_OUT_ON_A_GLOBAL.has(nameOf(x.key)) &&
           !TALKS_OUT_ON_ANYTHING.has(nameOf(x.key)) &&
           !GLOBAL_SCOPES.has(nameOf(x.key)) &&
@@ -593,36 +543,30 @@ export async function waysIntoSharedCode(
         const takenApart =
           q?.type === 'VariableDeclarator' &&
           unwrapped(q.init) === node &&
-          (q.id as Node).type === 'ObjectPattern' &&
-          ((q.id as Node).properties as Node[]).every(plainKey);
+          q.id!.type === 'ObjectPattern' &&
+          q.id!.properties!.every(plainKey);
         const label = node.type === 'Identifier' ? String(node.name) : propertyName(node);
         if (!named && !asked && !compared && !takenApart) breach(at, `${label} handed on`);
       }
       if (node.type === 'MemberExpression' && node.computed && isGlobalScope(node.object) && propertyName(node) === '')
         breach(at, 'a global reached by a built name');
-      if (node.type === 'ImportExpression' && literalText(node.source as Node) === null)
+      if (node.type === 'ImportExpression' && literalText(node.source!) === null)
         breach(at, 'import() of a module worked out at run time');
       if (node.type === 'JSXOpeningElement') {
         const element = nameOf(node.name);
-        for (const a of (node.attributes as Node[]) ?? []) {
+        for (const a of node.attributes ?? []) {
           if (a.type === 'JSXAttribute' && (LOADS_BY_ADDRESS[element] ?? []).includes(nameOf(a.name)))
             breach(lineOf(f.text, a.start), `<${element} ${nameOf(a.name)}>`);
-          /*
-           * A spread onto an element that loads by its address can carry the
-           * address: an object written in place is read for it, and anything
-           * else spread there (a name, a call) is refused, since what it holds
-           * cannot be read here.
-           */
+          // A spread onto an address-loading element can carry the address: a written object is read, anything else refused.
           /* The kit's own components pass their caller's props on to the element they draw; the caller, not the kit, writes what is in them. */
           if (a.type === 'JSXSpreadAttribute' && element in LOADS_BY_ADDRESS && !f.path.startsWith(KIT_COMPONENTS)) {
-            const spread = unwrapped(a.argument as Node);
+            const spread = unwrapped(a.argument);
             if (spread?.type !== 'ObjectExpression') breach(lineOf(f.text, a.start), `<${element} {...}>`);
             else {
-              for (const k of (spread.properties as Node[]) ?? []) {
+              for (const k of spread.properties ?? []) {
                 const key =
                   k.type === 'Property'
-                    ? (literalText(k.key as Node) ??
-                      ((k.key as Node).type === 'Identifier' && !k.computed ? nameOf(k.key) : null))
+                    ? (literalText(k.key) ?? (k.key.type === 'Identifier' && !k.computed ? nameOf(k.key) : null))
                     : null;
                 if (key === null || LOADS_BY_ADDRESS[element]!.includes(key))
                   breach(lineOf(f.text, k.start), `<${element} {...${key ?? ''}}>`);
@@ -631,8 +575,8 @@ export async function waysIntoSharedCode(
           }
         }
       }
-      if (node.type === 'CallExpression' && nameOf((node.callee as Node).property ?? node.callee) === 'createElement') {
-        const made = literalText((node.arguments as Node[])[0]);
+      if (node.type === 'CallExpression' && nameOf(node.callee.property ?? node.callee) === 'createElement') {
+        const made = literalText(node.arguments[0]);
         if (made !== null && made.toLowerCase() in LOADS_BY_ADDRESS) breach(at, `createElement('${made}')`);
       }
       /* `location`, `window.location` or `document.location`, written to or told to go somewhere. */
@@ -642,24 +586,23 @@ export async function waysIntoSharedCode(
         return (
           u?.type === 'MemberExpression' &&
           propertyName(u) === 'location' &&
-          (isGlobalScope(u.object) || nameOf(unwrapped(u.object as Node)) === 'document')
+          (isGlobalScope(u.object) || nameOf(unwrapped(u.object)) === 'document')
         );
       };
       if (
         node.type === 'AssignmentExpression' &&
-        (isLocation(node.left as Node) ||
-          ((node.left as Node).type === 'MemberExpression' && isLocation((node.left as Node).object as Node)))
+        (isLocation(node.left) || (node.left.type === 'MemberExpression' && isLocation(node.left.object)))
       )
         breach(at, 'location written to');
       if (
         node.type === 'CallExpression' &&
-        (node.callee as Node).type === 'MemberExpression' &&
-        isLocation((node.callee as Node).object as Node) &&
-        MOVES_THE_PAGE.has(propertyName(node.callee as Node))
+        node.callee.type === 'MemberExpression' &&
+        isLocation(node.callee.object) &&
+        MOVES_THE_PAGE.has(propertyName(node.callee))
       )
-        breach(at, `location.${propertyName(node.callee as Node)}`);
+        breach(at, `location.${propertyName(node.callee)}`);
       if (node.type === 'ImportExpression') {
-        const spec = literalText(node.source as Node);
+        const spec = literalText(node.source!);
         if (spec !== null && isRemote(spec)) breach(at, `import() of ${spec} from another server`);
       }
       if (node.type === 'MemberExpression') {
@@ -669,46 +612,38 @@ export async function waysIntoSharedCode(
           breach(at, onGlobal ? `${nameOf(unwrapped(node.object)) || 'window'}.${name}` : `.${name}`);
       }
       /* Taken apart from a global object: `const { fetch } = window`. */
-      if (
-        node.type === 'VariableDeclarator' &&
-        (node.id as Node).type === 'ObjectPattern' &&
-        isGlobalScope(node.init)
-      ) {
-        for (const q of (node.id as Node).properties as Node[]) {
-          const key =
-            q.type === 'Property' ? (q.computed && (q.key as Node).type !== 'Literal' ? '' : nameOf(q.key)) : '';
+      if (node.type === 'VariableDeclarator' && node.id!.type === 'ObjectPattern' && isGlobalScope(node.init)) {
+        for (const q of node.id!.properties!) {
+          const key = q.type === 'Property' ? (q.computed && q.key.type !== 'Literal' ? '' : nameOf(q.key)) : '';
           if (TALKS_OUT_ON_A_GLOBAL.has(key) || TALKS_OUT_ON_ANYTHING.has(key))
             breach(lineOf(f.text, q.start), `${nameOf(unwrapped(node.init)) || 'window'}.${key}`);
         }
       }
       if (
         node.type === 'CallExpression' &&
-        ['setTimeout', 'setInterval'].includes(nameOf((node.callee as Node).property ?? node.callee))
+        ['setTimeout', 'setInterval'].includes(nameOf(node.callee.property ?? node.callee))
       ) {
-        const [first] = node.arguments as Node[];
+        const [first] = node.arguments;
         if (
           first !== undefined &&
           (first.type === 'TemplateLiteral' ||
             (first.type === 'Literal' && typeof first.value === 'string') ||
             first.type === 'BinaryExpression')
         )
-          breach(at, `${nameOf((node.callee as Node).property ?? node.callee)} given code as text`);
+          breach(at, `${nameOf(node.callee.property ?? node.callee)} given code as text`);
       }
-      if (
-        node.type === 'CallExpression' &&
-        nameOf((node.callee as Node).property ?? node.callee) === 'addEventListener'
-      ) {
-        const [first] = node.arguments as Node[];
+      if (node.type === 'CallExpression' && nameOf(node.callee.property ?? node.callee) === 'addEventListener') {
+        const [first] = node.arguments;
         if (literalText(first) === 'message') breach(at, "addEventListener('message')");
       }
       if (
         node.type === 'CallExpression' &&
-        (node.callee as Node).type === 'MemberExpression' &&
-        ((node.callee as Node).object as Node).type === 'MetaProperty' &&
-        nameOf((node.callee as Node).property) === 'glob'
+        node.callee.type === 'MemberExpression' &&
+        node.callee.object.type === 'MetaProperty' &&
+        nameOf(node.callee.property) === 'glob'
       ) {
-        for (const a of node.arguments as Node[]) {
-          const patterns = a.type === 'Literal' ? [a] : a.type === 'ArrayExpression' ? (a.elements as Node[]) : [];
+        for (const a of node.arguments) {
+          const patterns = a.type === 'Literal' ? [a] : a.type === 'ArrayExpression' ? a.elements : [];
           for (const g of patterns) {
             if (g?.type !== 'Literal' || typeof g.value !== 'string') continue;
             const pattern = String(g.value).replace(/^!/, '');
@@ -727,15 +662,8 @@ export async function waysIntoSharedCode(
 /** The functions that make an amount, one for each of whether anyone can look it up. */
 export const AMOUNT_MAKERS: ReadonlySet<string> = new Set(['publicAmount', 'privateAmount']);
 
-/**
- * RULE: AN AMOUNT IS MADE ONLY IN THE ADAPTERS, where its decimals and code
- * are read from the token's own record and whether it is public from how the
- * money is held. Anywhere else, naming `publicAmount` or `privateAmount` is a
- * breach: a screen that made one would type the decimals, and a figure with
- * the wrong decimals is a figure a thousand or a million times wrong; or it
- * would say private of money anyone can look up.
- * `adapters` is the folder allowed; null allows none.
- */
+/** `publicAmount` and `privateAmount` are named only in `adapters` (null: none), where decimals come from the token.
+ * A screen that typed them could show a figure a million times wrong, or call public money private. */
 export function amountsMadeOutsideTheAdapters(
   files: readonly Source[],
   root: string,
@@ -772,13 +700,8 @@ export function amountsMadeOutsideTheAdapters(
 /** A stylesheet or a page, read as text rather than parsed as code. */
 const isMarkup = (p: string) => /\.(css|html)$/.test(p);
 
-/**
- * A page attribute's value, in any of the three ways a page may write one:
- * double quotes, single quotes, or none (`<p title=Hello>`). The value is in
- * one of three consecutive groups, the 2nd, 3rd and 4th of this pattern,
- * shifted by any group a caller puts before it; `valueOf` takes the first of
- * the three that matched.
- */
+/** A page attribute's value, double quoted, single quoted or bare, in one of three consecutive groups;
+ * `valueOf` takes the first that matched, from the group a caller's prefix puts it at. */
 const ATTRIBUTE_VALUE = String.raw`\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+))`;
 const valueOf = (m: RegExpMatchArray, first: number): string => (m[first] ?? m[first + 1] ?? m[first + 2])!;
 
@@ -817,12 +740,7 @@ function markupClassWordsOf(s: Source): { word: string; at: number }[] {
   return out;
 }
 
-/**
- * Every word of every string a file writes, with where: each string literal
- * and each piece of template text in code, wherever it stands, and the class
- * words of a stylesheet or page. A class held in a variable, a map or a
- * function's return value is read the same as one written in `className`.
- */
+/** Every word of every string a file writes, with where, class words of a stylesheet or page included. */
 export function stringWordsOf(s: Source): { word: string; at: number }[] {
   if (isMarkup(s.path)) return markupClassWordsOf(s);
   const out: { word: string; at: number }[] = [];
@@ -831,7 +749,7 @@ export function stringWordsOf(s: Source): { word: string; at: number }[] {
       node.type === 'Literal' && typeof node.value === 'string'
         ? node.value
         : node.type === 'TemplateElement'
-          ? (node.value as { raw: string }).raw
+          ? rawOf(node.value)
           : null;
     if (text === null) continue;
     for (const w of text.split(/\s+/)) if (w) out.push({ word: w, at: node.start });
@@ -854,29 +772,24 @@ export function colourValues(files: readonly Source[]): Breach[] {
   return out;
 }
 
-/**
- * Every class name in a file, with where: each word of every string inside a
- * `className` prop or inside a call to `cn` or `cva`, the three places a class
- * name is written. The colour and left-or-right rules read `stringWordsOf`,
- * every string; this narrower reading is for the state variants a stylesheet
- * must define, where a word that is not a class would be a false alarm.
- */
+/** Each word of each string in a `className` prop or a `cn` or `cva` call, for state variants a stylesheet defines.
+ * Colour and left-or-right rules read `stringWordsOf` instead, where a word that is not a class is no alarm. */
 export function classWordsOf(s: Source): { word: string; at: number }[] {
   const roots: Node[] = [];
   for (const { node } of walk(parse(s).program)) {
     if (
       node.type === 'JSXAttribute' &&
-      (node.name as Node).type === 'JSXIdentifier' &&
-      (node.name as Node).name === 'className' &&
+      nodeIn(node.name)?.type === 'JSXIdentifier' &&
+      nodeIn(node.name)?.name === 'className' &&
       node.value
     )
-      roots.push(node.value as Node);
+      roots.push(nodeIn(node.value)!);
     if (
       node.type === 'CallExpression' &&
-      (node.callee as Node).type === 'Identifier' &&
-      ['cn', 'cva'].includes(String((node.callee as Node).name))
+      node.callee.type === 'Identifier' &&
+      ['cn', 'cva'].includes(String(node.callee.name))
     )
-      roots.push(...(node.arguments as Node[]));
+      roots.push(...node.arguments);
   }
   const seen = new Set<number>();
   const out: { word: string; at: number }[] = [];
@@ -886,7 +799,7 @@ export function classWordsOf(s: Source): { word: string; at: number }[] {
       const isKey = parent?.type === 'Property' && parent.key === node && !parent.computed;
       let text: string | null = null;
       if (node.type === 'Literal' && typeof node.value === 'string' && !isKey) text = node.value;
-      if (node.type === 'TemplateElement') text = (node.value as { raw: string }).raw;
+      if (node.type === 'TemplateElement') text = rawOf(node.value);
       if (text === null) continue;
       seen.add(node.start);
       for (const w of text.split(/\s+/)) if (w) out.push({ word: w, at: node.start });
@@ -921,20 +834,13 @@ const COLOUR_UTILITY = new RegExp(
   `^(?:bg|text|border(?:-[xytrblse])?|ring|ring-offset|outline|fill|stroke|decoration|divide|from|via|to|shadow|inset-shadow|inset-ring|accent|caret|placeholder)-(?:${PALETTE})(?:-\\d+)?(?:\\/\\S+)?$`
 );
 
-/**
- * RULE: no Tailwind palette colour (`bg-red-500`, `text-white`) in any string
- * a file writes, however it is held; the kit's stylesheet switches the palette
- * off, so one would silently draw nothing.
- */
+/** No Tailwind palette colour in any string a file writes.
+ * The kit's stylesheet switches the palette off, so one would silently draw nothing. */
 export function paletteClasses(files: readonly Source[]): Breach[] {
   return wordBreaches(files, (u) => COLOUR_UTILITY.test(u));
 }
 
-/*
- * DECLARATIONS WHOSE STRINGS NAME LEFT OR RIGHT ON PURPOSE, each with why. The
- * left-or-right rule lets these through and nothing else; the kit's check
- * requires every entry to name a declaration that exists.
- */
+/** Declarations whose strings name left or right on purpose, each with why; the kit's check requires each to exist. */
 export const SIDE_NAMES: Readonly<Record<string, string>> = {
   'packages/ui/src/lib/direction.ts#POPUP_SIDE':
     "the popup library places a popup by left and right only, so this is the one place the reading direction's start and end are turned into them"
@@ -957,15 +863,8 @@ const PHYSICAL =
   /^(?:m[lr]|p[lr]|scroll-m[lr]|scroll-p[lr]|left|right|border-[lr]|rounded-(?:[lr]|tl|tr|bl|br)|text-(?:left|right)|float-(?:left|right)|clear-(?:left|right)|bg-(?:left|right)|object-(?:left|right)|origin-(?:top-|bottom-)?(?:left|right)|(?:top|bottom)-(?:left|right))(?:-|$)/;
 const LEFT_OR_RIGHT = /(?:^|[^\w])(?:left|right)(?:$|[^\w])/i;
 
-/**
- * RULE: no left or right; start and end (`ms-`, `pe-`, `text-start`), so a
- * right-to-left language needs no redraw. Read in every string a file writes,
- * a prop's value included (`side="left"`, `position="bottom-right"`), and in
- * every declaration of a stylesheet or a page (`margin-left: 4px`, `float: right`).
- * A popup's slide-in animation named for the side it opens on
- * (`data-[side=left]:slide-in-from-right-2`) is not refused: it follows the
- * side the popup library places it on, which is itself left or right.
- */
+/** No left or right in any string or declaration, so a right-to-left language needs no redraw.
+ * A popup slide-in named for its side is let through: the popup library places it on that side itself. */
 export function physicalClasses(files: readonly Source[]): Breach[] {
   const out: Breach[] = [];
   for (const f of files) {
@@ -985,12 +884,7 @@ export function physicalClasses(files: readonly Source[]): Breach[] {
   return out;
 }
 
-/*
- * WHAT AN ARBITRARY VALUE MAY BE MADE OF, the only shapes allowed between the
- * brackets of a class (`rounded-[min(var(--radius-md),10px)]`): a theme token,
- * a size, and the functions that combine them. Anything else, a colour's name
- * above all (`bg-[red]`), is refused.
- */
+/** The only shapes allowed between the brackets of a class; anything else, a colour's name above all, is refused. */
 export const ARBITRARY_VALUE_PARTS: Readonly<Record<string, string>> = {
   'var(--token), --token': 'a theme token, which follows the theme and the base colour',
   'calc, min, max, clamp': 'arithmetic on sizes and tokens',
@@ -1001,22 +895,15 @@ export const ARBITRARY_VALUE_PARTS: Readonly<Record<string, string>> = {
 const VALUE_PART =
   /var\(--[\w-]+\)|--[\w-]+|\b(?:calc|min|max|clamp|color-mix)(?=\()|\bin_(?:oklch|oklab|srgb)\b|-?\d*\.?\d+(?:px|rem|em|ch|vh|vw|dvh|svh|lh|%|deg|ms|s|fr)?|(?<![A-Za-z])(?:auto|fr)(?![A-Za-z])/g;
 
-/*
- * THE CSS PROPERTIES A CLASS MAY SET BY NAME (`[mask-type:luminance]`). None
- * yet: an arbitrary property is how a class sets a colour or a side that no
- * utility or token allows, so each one a screen needs is added here with why.
- */
+/** The CSS properties a class may set by name, none yet.
+ * An arbitrary property sets what no utility or token allows, so each is added here with why. */
 export const ARBITRARY_PROPERTIES: Readonly<Record<string, string>> = {
   '--sidebar-width': "the left menu's width, a size, read by the menu's own classes",
   '--sidebar-width-icon': "the left menu's width folded to its icons, a size, read the same way",
   '--card-spacing': "the space inside a card, a spacing step, read by the card's own classes"
 };
 
-/**
- * RULE: every arbitrary value in a class is made of the parts named in
- * `ARBITRARY_VALUE_PARTS`, and every arbitrary property is named in
- * `ARBITRARY_PROPERTIES`. `bg-[red]` and `[margin-left:4px]` are refused.
- */
+/** Every arbitrary value in a class is made of `ARBITRARY_VALUE_PARTS`; every property is in `ARBITRARY_PROPERTIES`. */
 export function arbitraryValues(files: readonly Source[]): Breach[] {
   const bad = (u: string): boolean => {
     /* An opacity after the value (`bg-[red]/50`) does not hide the value. */
@@ -1024,17 +911,14 @@ export function arbitraryValues(files: readonly Source[]): Breach[] {
     if (property) return !(property[1]!.toLowerCase() in ARBITRARY_PROPERTIES);
     const value = /^[\w-]+?-(?:\[([^\]]+)\]|\(([^)]+(?:\([^)]*\)[^)]*)*)\))(?:\/\S+)?$/.exec(u);
     if (!value) return false;
-    const inside = (value[1] ?? value[2])!;
-    return inside.replace(VALUE_PART, '').replace(/[\s_,()+*/-]/g, '') !== '';
+    const bracketed = (value[1] ?? value[2])!;
+    return bracketed.replace(VALUE_PART, '').replace(/[\s_,()+*/-]/g, '') !== '';
   };
   return wordBreaches(files, bad);
 }
 
-/*
- * THE PROPERTIES AN INLINE STYLE MAY SET. None yet: a colour or a side set
- * inline escapes every class rule, so a screen that must set something inline
- * (a measured width) adds that one property here, with why.
- */
+/** The properties an inline style may set, none yet.
+ * One set inline escapes every class rule, so each is added here with why. */
 export const INLINE_STYLE_PROPERTIES: Readonly<Record<string, string>> = {};
 
 /** A property whose value is, or may carry, a colour. */
@@ -1044,18 +928,8 @@ const COLOUR_PROPERTY =
 const COLOUR_WORD =
   /^(?:var\(--[\w-]+\),?|transparent|currentcolor|inherit|initial|unset|none|solid|dashed|dotted|double|inset|-?\d*\.?\d+(?:px|rem|em|%)?,?)$/i;
 
-/**
- * RULE: no inline style sets anything not named in `INLINE_STYLE_PROPERTIES`:
- * a `style` prop, a `style` key in any object in code (the props of
- * `createElement` or `cloneElement`, or an object spread into an element), a
- * `.style` or `['style']` of an element in code, a `style` attribute or
- * `<style>` block in a page, a custom property (`--x`) included. A style built
- * where it cannot be read (`style={s}`) is refused whole. And in a stylesheet,
- * a declaration of a colour property (`color`, `background`, `border`,
- * `box-shadow`, any `...-color`) is made only of theme tokens, sizes and words
- * that name no colour; a custom property there (`--x`) is the theme's and is
- * not read.
- */
+/** No inline style, `style` key or page style sets a property outside `INLINE_STYLE_PROPERTIES`; an unreadable one too.
+ * In a stylesheet a colour property takes only tokens, sizes and words naming no colour; `--x` is the theme's. */
 export function inlineStyles(files: readonly Source[]): Breach[] {
   const out: Breach[] = [];
   const allowed = (key: string) => key in INLINE_STYLE_PROPERTIES;
@@ -1064,7 +938,7 @@ export function inlineStyles(files: readonly Source[]): Breach[] {
       out.push({ path: f.path, line: lineOf(f.text, v.start), what: 'style' });
       return;
     }
-    for (const p of v.properties as Node[]) {
+    for (const p of v.properties!) {
       const key = p.type === 'Property' && !p.computed ? nameOf(p.key) : '';
       if (!allowed(key))
         out.push({ path: f.path, line: lineOf(f.text, p.start), what: `style ${key || f.text.slice(p.start, p.end)}` });
@@ -1085,11 +959,11 @@ export function inlineStyles(files: readonly Source[]): Breach[] {
     }
     for (const { node, parent } of walk(parse(f).program)) {
       if (node.type === 'JSXAttribute' && nameOf(node.name) === 'style' && node.value) {
-        const v = node.value as Node;
-        objectBreaches(f, v.type === 'JSXExpressionContainer' ? (v.expression as Node) : v);
+        const v = nodeIn(node.value);
+        objectBreaches(f, v!.type === 'JSXExpressionContainer' ? v!.expression : v!);
       }
       /* A style is an object; a `style` that is a word (`{ style: 'percent' }`, a formatter's option) is not one. */
-      const value = node.value as Node | undefined;
+      const value = nodeIn(node.value);
       if (
         node.type === 'Property' &&
         nameOf(node.key) === 'style' &&
@@ -1100,8 +974,8 @@ export function inlineStyles(files: readonly Source[]): Breach[] {
       if (node.type === 'MemberExpression' && ['style', 'cssText'].includes(nameOf(node.property))) {
         out.push({ path: f.path, line: lineOf(f.text, node.start), what: `.${nameOf(node.property)}` });
       }
-      if (node.type === 'CallExpression' && nameOf((node.callee as Node).property) === 'setAttribute') {
-        const [first] = node.arguments as Node[];
+      if (node.type === 'CallExpression' && nameOf(node.callee.property) === 'setAttribute') {
+        const [first] = node.arguments;
         if (first?.type === 'Literal' && String(first.value).toLowerCase() === 'style')
           out.push({ path: f.path, line: lineOf(f.text, node.start), what: "setAttribute('style')" });
       }
@@ -1129,30 +1003,14 @@ export function variantsOf(word: string): string[] {
   return out;
 }
 
-/**
- * A variant that can style another element than the one it is written on:
- * the children and descendant variants (`*`, `**`), and any selector written
- * in brackets (`[&_svg]`, `[:is(&)>*]`). A variant that styles the element
- * itself by a state, its own or an ancestor's (`hover`, `has-[...]`,
- * `group-data-[...]`, `aria-[...]`), is not one.
- */
+/** Whether a variant can style an element other than the one it is written on (`*`, `**`, a bracketed selector). */
 const reaches = (variant: string): boolean => variant === '*' || variant === '**' || variant.startsWith('[');
 
 /** What an application's stylesheet may hold: comments, and the lines that load the kit's stylesheet and name, or leave out, the application's sources. */
 const STYLESHEET_LINE = /^@(?:import|source(?:\s+not)?)\s+(?:"[^"]*"|'[^']*')\s*;$/;
 
-/**
- * RULE: AN APPLICATION STYLES ONLY THE ELEMENTS IT WRITES. The Public pill is
- * a part of the amount component, and anything that could style it could hide
- * it, showing money anyone can look up as if it were private. So an
- * application names no part of a kit component (`data-slot`, in any case, in
- * any string, selector or page); writes no class, in any string, with a
- * variant that styles another element (`*:`, `**:`, or any selector in
- * brackets, `[&_p]:`, `[:is(&)>*]:`); and its stylesheet holds nothing but
- * comments and the lines that load the kit's stylesheet and name its sources:
- * no selector, no `@apply`, no variant or utility of its own, no custom
- * property.
- */
+/** An application styles only elements it writes: no kit `data-slot`, variant for another element, or style of its own.
+ * Anything that could hide the Public pill would show money anyone can look up as if it were private. */
 export function stylesReachingIntoComponents(files: readonly Source[]): Breach[] {
   const out: Breach[] = [];
   for (const f of files) {
@@ -1180,11 +1038,7 @@ export function stylesReachingIntoComponents(files: readonly Source[]): Breach[]
   return out;
 }
 
-/**
- * RULE: A NAME USED ONLY WHERE IT IS ALLOWED. Every identifier `name` in
- * `files` outside the paths in `allowed`: for a part of a component that must
- * not be used anywhere else, such as the amount's figure without its pill.
- */
+/** Every identifier `name` in `files` outside the paths in `allowed` is a breach. */
 export function namedOutside(files: readonly Source[], name: string, allowed: readonly string[]): Breach[] {
   const out: Breach[] = [];
   for (const f of files) {
@@ -1204,29 +1058,27 @@ const hasLetter = (t: string) => /\p{L}/u.test(t);
 const isCreateElement = (callee: Node): boolean =>
   (callee.type === 'Identifier' && ['createElement', 'jsx', 'jsxs'].includes(String(callee.name))) ||
   (callee.type === 'MemberExpression' &&
-    (callee.property as Node).type === 'Identifier' &&
-    (callee.property as Node).name === 'createElement');
+    callee.property.type === 'Identifier' &&
+    callee.property.name === 'createElement');
 
 /** Every name a translation function goes by in a file: `t`, and whatever `useText()`, `t` itself or a destructured `t` is given to. */
 function translatorsOf(program: unknown): Set<string> {
   const names = new Set(['t']);
   for (const { node } of walk(program)) {
     if (node.type !== 'VariableDeclarator') continue;
-    const id = node.id as Node;
-    const init = node.init as Node | null;
+    const id = node.id;
+    const init = node.init;
     if (
-      id.type === 'Identifier' &&
+      id!.type === 'Identifier' &&
       init !== null &&
-      ((init.type === 'CallExpression' &&
-        (init.callee as Node).type === 'Identifier' &&
-        (init.callee as Node).name === 'useText') ||
+      ((init.type === 'CallExpression' && init.callee.type === 'Identifier' && init.callee.name === 'useText') ||
         (init.type === 'Identifier' && names.has(String(init.name))))
     )
-      names.add(String(id.name));
-    if (id.type === 'ObjectPattern') {
-      for (const p of id.properties as Node[]) {
-        const key = p.key as Node | undefined;
-        const value = p.value as Node | undefined;
+      names.add(String(id!.name));
+    if (id!.type === 'ObjectPattern') {
+      for (const p of id!.properties!) {
+        const key = p.key;
+        const value = nodeIn(p.value);
         if (key?.type === 'Identifier' && key.name === 't' && value?.type === 'Identifier')
           names.add(String(value.name));
       }
@@ -1237,17 +1089,10 @@ function translatorsOf(program: unknown): Set<string> {
 
 const isTranslator = (callee: Node, names: ReadonlySet<string>): boolean =>
   (callee.type === 'Identifier' && names.has(String(callee.name))) ||
-  (callee.type === 'MemberExpression' &&
-    (callee.property as Node).type === 'Identifier' &&
-    (callee.property as Node).name === 't');
+  (callee.type === 'MemberExpression' && callee.property.type === 'Identifier' && callee.property.name === 't');
 
-/*
- * THE ATTRIBUTES AND PROPS WHOSE VALUE IS NEVER SHOWN, each with why. A value
- * given to any other attribute, `title`, `alt`, `aria-label`, `content` or a
- * component's own `label`, is read as wording and refused. `data-...` is one
- * entry for every attribute that starts so. `on` limits an entry to the
- * elements or components named; `page` limits it to a page's own markup.
- */
+/** The attributes and props whose value is never shown; any other is read as wording. `data-` covers all so named.
+ * `on` limits an entry to the elements or components named; `page` limits it to a page's own markup. */
 export interface Attribute {
   why: string;
   on?: readonly string[];
@@ -1382,12 +1227,8 @@ export const ATTRIBUTES: Readonly<Record<string, Attribute>> = {
     values: ARIA_ROLES
   }
 };
-/**
- * Whether `name`'s value `text` is never shown when written in code on
- * `element` (null: a prop's default, whose component is the function it is
- * declared in). An attribute with a fixed vocabulary is quiet only for a word
- * of it: any other value is read as wording.
- */
+/** Whether `name`'s value `text` on `element` (null: a prop's default) is never shown when written in code.
+ * An attribute with a fixed vocabulary is quiet only for a word of it. */
 const isQuietAttribute = (name: string, element: string | null, text: string): boolean => {
   if (name.startsWith('data-')) return true;
   const a = ATTRIBUTES[name];
@@ -1403,11 +1244,7 @@ const isQuietAttribute = (name: string, element: string | null, text: string): b
   return a.on === undefined || (element !== null && a.on.includes(element));
 };
 
-/*
- * DECLARATIONS WHOSE STRINGS ARE CODES A PROGRAM READS, NEVER WORDS A PERSON
- * READS, each named by its file and name, with why. The kit's check requires
- * every entry to name a declaration that exists.
- */
+/** Declarations whose strings are codes a program reads, never words, each with why; each must name one that exists. */
 export const CODES: Readonly<Record<string, string>> = {
   'packages/ui/src/i18n/languages.ts#FALLBACK': 'a language tag',
   'packages/ui/src/i18n/languages.ts#RTL_SCRIPTS': 'script codes, compared with the script of a language',
@@ -1480,8 +1317,6 @@ export const CODES: Readonly<Record<string, string>> = {
     "the role of the person creating a company, on its roster, a word of the service's protocol",
   'apps/web/src/adapters/finish-company.ts#FINISH':
     'what a look at a company being finished comes to, compared by the code and never shown',
-  'apps/web/src/adapters/finish-company.ts#DEPLOY_LANDED':
-    "the keyring's own words for where creating a company stands once its account is on the chain, compared and never shown",
   'apps/web/src/adapters/start-again.ts#AGAIN':
     'why a kept creation was not started again, compared by the code and never shown',
   'apps/web/src/adapters/creation-standing.ts#STAGE':
@@ -1512,7 +1347,7 @@ export const CODES: Readonly<Record<string, string>> = {
     'where a person on the payroll stands, one of a fixed set a screen turns into its own phrase',
   'apps/web/src/adapters/company-rows.ts#ADMIT_BY':
     "what admits a person, the fingerprint they read out or their wallet's signed claim, compared by the code and chosen by the address they were added at",
-  'apps/web/src/adapters/company-records.ts#INVITED':
+  'apps/web/src/adapters/records-as-rows.ts#INVITED':
     "who an invitation is for, the service's words compared, and a screen's phrase chosen by them",
   'apps/web/src/adapters/reads.ts#READ': 'what a read is, compared by the code',
   'apps/web/src/adapters/kept-skips.ts#KEPT': "where the skipped setup steps are kept in the tab's storage",
@@ -1538,7 +1373,7 @@ export const CODES: Readonly<Record<string, string>> = {
     "the ids of the invitations page's tabs, compared by the code and set as a mark tests find them by",
   'packages/ui/src/format/intl.ts#UNIT':
     "the browser's names for the units a time ago is said in, passed to its formatter and never shown",
-  'apps/web/src/records/parts.tsx#MONEY':
+  'apps/web/src/records/vault-money.ts#MONEY':
     "where one side of a vault's money shown stands, compared by the code and set as a mark tests find it by",
   'apps/web/src/records/vault-pending.tsx#DOES':
     "what a pending vault's pill does when pressed, compared by the code and set as a mark tests find it by",
@@ -1560,12 +1395,20 @@ export const CODES: Readonly<Record<string, string>> = {
   'apps/web/src/actions/create-vault.tsx#ASKING': 'which confirmation is being asked for, compared by the code',
   'apps/web/src/actions/start-again.tsx#NOW':
     'what the last press of Start it again came to, kept and compared by the code; each is turned into its own phrase by a key',
+  'apps/web/src/adapters/change-super-admins.ts#NOT_FINISHED':
+    'a change of the super admins not known to have finished, compared by the code; a screen turns it into its own phrase by a key',
+  'apps/web/src/adapters/company-records.ts#OWN_SEAT': 'the name of a part of a read, looked for by the code',
+  'apps/web/src/adapters/company-vaults-read.ts#FIRST_HELD':
+    'whose committee a vault is held to, an ask of the vault worker, and the name its answer is kept under; never shown',
+  'apps/web/src/adapters/grants-here.ts#TAKE_AWAY': 'the name of a part of an ask, looked for by the code',
+  'apps/web/src/adapters/policy-acts.ts#DAYS': 'the name of a part of a period, looked for by the code',
+  'apps/web/src/adapters/service-acts.ts#UNREAD': 'the name of a part of a read, looked for by the code',
+  'apps/web/src/adapters/super-admins.ts#WAITS':
+    "where a contract's change stands, the shared code's words compared and never shown",
   'apps/web/src/adapters/usual-times.ts#COMPANY_PHASE':
     'which part of finishing a company is running, compared by the code and never shown; each is turned into its own phrase by a key',
   'apps/web/src/adapters/usual-times.ts#VAULT_USUAL_SECONDS':
     'the name of each stage of creating a vault, the key of how long it usually takes, compared by the code and never shown',
-  'apps/web/src/adapters/usual-times.ts#DEPOSIT_USUAL_SECONDS':
-    'the name of each step of a deposit, the key of how long it usually takes, compared by the code and never shown',
   'apps/web/src/adapters/deposit.ts#DEPOSIT_KIND':
     'whether money goes into a vault privately or publicly, compared by the code; each is shown by its key',
   'apps/web/src/adapters/deposit.ts#DEPOSIT_METHODS':
@@ -1656,12 +1499,6 @@ export const CODES: Readonly<Record<string, string>> = {
     "the ways a vendor's record is changed, compared by the code and never shown",
   'apps/web/src/adapters/person-acts.ts#CHANGE':
     "the ways a person's record is changed, compared by the code and never shown",
-  'apps/web/src/adapters/deposit.ts#PRIVATE_DEPOSIT':
-    "the key of what the wallet's private deposit tells the page when it ends, and its own words for where the deposit got to, compared and never shown",
-  'apps/web/src/adapters/deposit.ts#STEP_OF_STAGE':
-    "the shared deposit's own words for its stages, compared and never shown, each to the step a screen says",
-  'apps/web/src/adapters/deposit.ts#STOPPED':
-    "the kind of stop the wallet's refusal names for a private deposit, compared by the page and shown only by its own key",
   'apps/web/src/adapters/deposit.ts#AMOUNT_REFUSAL':
     'why a typed amount is not put into a vault, one of a fixed set a screen turns into its own phrase',
   'apps/web/src/adapters/deposit.ts#PUT_IN': 'what a press of Put money in came to, compared by the code',
@@ -1793,7 +1630,7 @@ export const CODES: Readonly<Record<string, string>> = {
     "the name of the wallet's act that retires a vault, sent and never shown",
   'apps/web/src/adapters/reader-join-code.ts#READER_PARTS':
     "what a reader's join code is for, in the wallet's words, sent and never shown",
-  'apps/web/src/adapters/company-records.ts#RETIRE_ASKS':
+  'apps/web/src/adapters/records-as-rows.ts#RETIRE_ASKS':
     "the name of the ask a retire's record carries the vault it retired under, read by the code and never shown",
   'apps/web/src/actions/signers.tsx#REPAIR':
     "the mark the repair of the company's key is found by, which tests read and a person never sees",
@@ -1813,22 +1650,6 @@ export const codesUnder = (dir: string): string[] =>
   Object.keys(CODES)
     .filter((k) => k.startsWith(`${dir}/`))
     .sort();
-
-/** TypeScript nodes that stay in the code a browser runs; every other `TS...` node is a type, gone before the page is served. */
-const RUNTIME_TS = new Set([
-  'TSAsExpression',
-  'TSSatisfiesExpression',
-  'TSNonNullExpression',
-  'TSTypeAssertion',
-  'TSInstantiationExpression',
-  'TSEnumDeclaration',
-  'TSEnumBody',
-  'TSEnumMember',
-  'TSModuleDeclaration',
-  'TSModuleBlock',
-  'TSParameterProperty',
-  'TSExportAssignment'
-]);
 
 interface Reading {
   path: string;
@@ -1852,13 +1673,8 @@ const someParent = (
   return false;
 };
 
-/*
- * EVERY PLACE A STRING WITH A LETTER IN IT MAY STAND IN THE KIT OR THE
- * APPLICATION, each with why. A string anywhere else is wording and must come
- * from a language file: `const label = 'Send'`, `value="Send now"`,
- * `{'Cancel'}` and `new Error('...')` in the application are all refused. A
- * new place is one entry here with its reason.
- */
+/** Every place a string with a letter may stand in the kit or application, each with why.
+ * A string anywhere else is wording and must come from a language file. */
 export const WORDING_POSITIONS: Readonly<Record<string, Position>> = {
   'translation key': {
     why: 'the key of a phrase, asked for by `t(...)`; what is shown is the phrase, and the key rule checks the English file has it',
@@ -1866,10 +1682,7 @@ export const WORDING_POSITIONS: Readonly<Record<string, Position>> = {
       someParent(
         n,
         up,
-        (p, c) =>
-          p.type === 'CallExpression' &&
-          isTranslator(p.callee as Node, r.translators) &&
-          c === (p.arguments as Node[])[0]
+        (p, c) => p.type === 'CallExpression' && isTranslator(p.callee, r.translators) && c === p.arguments[0]
       )
   },
   module: {
@@ -1884,9 +1697,9 @@ export const WORDING_POSITIONS: Readonly<Record<string, Position>> = {
           ) &&
             c === p.source) ||
           (p.type === 'CallExpression' &&
-            (p.callee as Node).type === 'MemberExpression' &&
-            ((p.callee as Node).object as Node).type === 'MetaProperty' &&
-            nameOf((p.callee as Node).property) === 'glob')
+            p.callee.type === 'MemberExpression' &&
+            p.callee.object.type === 'MetaProperty' &&
+            nameOf(p.callee.property) === 'glob')
       )
   },
   class: {
@@ -1897,9 +1710,7 @@ export const WORDING_POSITIONS: Readonly<Record<string, Position>> = {
         up,
         (p) =>
           (p.type === 'JSXAttribute' && nameOf(p.name) === 'className') ||
-          (p.type === 'CallExpression' &&
-            (p.callee as Node).type === 'Identifier' &&
-            ['cn', 'cva'].includes(nameOf(p.callee)))
+          (p.type === 'CallExpression' && p.callee.type === 'Identifier' && ['cn', 'cva'].includes(nameOf(p.callee)))
       )
   },
   attribute: {
@@ -1907,14 +1718,13 @@ export const WORDING_POSITIONS: Readonly<Record<string, Position>> = {
     allows: (n, up, _r, text) =>
       someParent(n, up, (p, c, above) => {
         if (p.type === 'JSXAttribute' && c === p.value)
-          return isQuietAttribute(nameOf(p.name), nameOf((above as Node | undefined)?.name), text);
+          return isQuietAttribute(nameOf(p.name), nameOf(above?.name), text);
         if (p.type !== 'Property' || c !== p.value) return false;
         if (above?.type === 'ObjectPattern') return isQuietAttribute(nameOf(p.key), null, text);
         const call = up.find(
-          (u) =>
-            u.type === 'CallExpression' && isCreateElement(u.callee as Node) && (u.arguments as Node[])[1] === above
+          (u) => u.type === 'CallExpression' && isCreateElement(u.callee) && u.arguments[1] === above
         );
-        return call !== undefined && isQuietAttribute(nameOf(p.key), nameOf((call.arguments as Node[])[0]), text);
+        return call !== undefined && isQuietAttribute(nameOf(p.key), nameOf(call.arguments[0]), text);
       })
   },
   type: {
@@ -1943,12 +1753,7 @@ export const WORDING_POSITIONS: Readonly<Record<string, Position>> = {
     allows: (n, up, r, text) => {
       if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(text)) return false;
       const [parent, grand] = [up[up.length - 1], up[up.length - 2]];
-      if (
-        parent?.type === 'CallExpression' &&
-        isCreateElement(parent.callee as Node) &&
-        (parent.arguments as Node[])[0] === n
-      )
-        return true;
+      if (parent?.type === 'CallExpression' && isCreateElement(parent.callee) && parent.arguments[0] === n) return true;
       const declarator =
         parent?.type === 'VariableDeclarator'
           ? parent
@@ -1971,20 +1776,12 @@ export const WORDING_POSITIONS: Readonly<Record<string, Position>> = {
       someParent(
         n,
         up,
-        (p, c) =>
-          p.type === 'CallExpression' &&
-          nameOf((p.callee as Node).property) === 'getElementById' &&
-          c === (p.arguments as Node[])[0]
+        (p, c) => p.type === 'CallExpression' && nameOf(p.callee.property) === 'getElementById' && c === p.arguments[0]
       )
   },
   'formatter option': {
     why: "an argument to one of the browser's own formatters, `new Intl.*(...)`: a language tag, or an option naming a style; the formatter writes the words in the person's language",
-    allows: (n, up) =>
-      someParent(
-        n,
-        up,
-        (p) => p.type === 'NewExpression' && nameOf((p.callee as Node).object as Node | undefined) === 'Intl'
-      )
+    allows: (n, up) => someParent(n, up, (p) => p.type === 'NewExpression' && nameOf(p.callee.object) === 'Intl')
   },
   'kit error': {
     why: "in the kit only, the message of an error it throws at a caller that used it wrongly; the kit shows no error's message, so it is read by whoever wrote the call",
@@ -2029,7 +1826,7 @@ function stringsOf(s: Source, codes: ReadonlySet<string>): { text: string; at: n
   for (const { node } of walk(program))
     if (
       node.type === 'JSXOpeningElement' &&
-      (node.name as Node).type === 'JSXIdentifier' &&
+      nodeIn(node.name)?.type === 'JSXIdentifier' &&
       /^\p{Lu}/u.test(nameOf(node.name))
     )
       elements.add(nameOf(node.name));
@@ -2040,7 +1837,7 @@ function stringsOf(s: Source, codes: ReadonlySet<string>): { text: string; at: n
       node.type === 'Literal' && typeof node.value === 'string'
         ? node.value
         : node.type === 'TemplateElement'
-          ? (node.value as { raw: string }).raw
+          ? rawOf(node.value)
           : node.type === 'JSXText'
             ? String(node.value)
             : null;
@@ -2057,15 +1854,8 @@ function stringsOf(s: Source, codes: ReadonlySet<string>): { text: string; at: n
   return out;
 }
 
-/**
- * RULE: no wording outside the language files. Every string with a letter in
- * it, in every file given, is a breach unless it stands in a position named in
- * `WORDING_POSITIONS`; JSX text always is, but for an asset's symbol. A
- * stylesheet or page is read too: text in a page, an attribute not named in
- * `ATTRIBUTES` however its value is written (in either quotes or none), and a
- * stylesheet's `content`.
- * `codes` are the symbols of the assets.
- */
+/** No wording outside the language files: a string with a letter outside `WORDING_POSITIONS` is a breach.
+ * Pages and stylesheets are read too; `codes` are the symbols of the assets. */
 export function wordingInCode(files: readonly Source[], codes: ReadonlySet<string>): Breach[] {
   const out: Breach[] = [];
   for (const f of files) {
@@ -2079,11 +1869,7 @@ export function wordingInCode(files: readonly Source[], codes: ReadonlySet<strin
   return out;
 }
 
-/**
- * How many strings with a letter the wording rule read in these files, and how
- * many each position let stand: so a rule that reads nothing, or a position
- * nothing uses any more, shows.
- */
+/** How many strings the wording rule read and each position let stand, so a rule or position reading nothing shows. */
 export function wordingCensus(
   files: readonly Source[],
   codes: ReadonlySet<string>
@@ -2156,12 +1942,8 @@ function wordingInMarkup(f: Source): Breach[] {
   return out;
 }
 
-/**
- * RULE: no sentence in English exported to the application by the shared
- * browser code. A breach is a string of two or more words beginning with a
- * capital letter, or of three or more words however it begins, anywhere in
- * the module's code; comments are not code.
- */
+/** No English sentence in the shared browser code: two or more words starting with a capital, or three or more.
+ * Comments are not code. */
 export function englishSentences(files: readonly Source[]): Breach[] {
   const out: Breach[] = [];
   for (const f of files) {
@@ -2182,16 +1964,14 @@ export function englishSentences(files: readonly Source[]): Breach[] {
   return out;
 }
 
-const textOf = (n: Node): string => (n.quasis as { value: { raw: string } }[]).map((q) => q.value.raw).join(' ');
-
 /** Every key a file asks a translation for, as a literal: `t('kit.x')`, `i18n.t("kit.x")`. A key built at run time is returned as null. */
 export function keysAskedFor(s: Source): { key: string | null; line: number }[] {
   const out: { key: string | null; line: number }[] = [];
   const program = parse(s).program;
   const names = translatorsOf(program);
   for (const { node } of walk(program)) {
-    if (node.type !== 'CallExpression' || !isTranslator(node.callee as Node, names)) continue;
-    const arg = (node.arguments as Node[])[0];
+    if (node.type !== 'CallExpression' || !isTranslator(node.callee, names)) continue;
+    const arg = node.arguments[0];
     const key =
       arg?.type === 'Literal' && typeof arg.value === 'string'
         ? arg.value
@@ -2205,12 +1985,7 @@ export function keysAskedFor(s: Source): { key: string | null; line: number }[] 
 
 /* ------------------------------------------------------------------ amounts */
 
-/*
- * WHERE AN AMOUNT MAY BECOME TEXT OR A NUMBER, each with why. Everywhere else
- * in the kit and the application, the conversions `amountsOutsideTheComponent`
- * names are refused, from any value, because nothing in source says which
- * values are amounts.
- */
+/** Where an amount may become text or a number, each with why; any conversion elsewhere is refused. */
 export const AMOUNT_HOMES: Readonly<Record<string, string>> = {
   'packages/ui/src/components/amount.tsx':
     'the amount component, which writes an amount with its code and, when anyone can look it up, the Public pill',
@@ -2224,32 +1999,8 @@ export const NUMBER_FORMATTER = 'packages/ui/src/format/intl.ts';
 /** The names the browser's own number formatting is reached by. */
 const FORMATTERS = new Set(['NumberFormat', 'toLocaleString', 'toFixed', 'toPrecision', 'toExponential']);
 
-/**
- * RULE: an amount becomes text or a number only in `AMOUNT_HOMES`. A breach
- * is, anywhere else: the token-amount helper named; the browser's number
- * formatting reached (`NumberFormat` by name, in brackets with a literal, or
- * destructured; `toLocaleString`, `toFixed`, `toPrecision`, `toExponential`),
- * except `NumberFormat` by the plain-number formatter; `Number`, `String`,
- * `parseInt` or `parseFloat` called, made with `new`, or handed on as a value
- * (`xs.map(String)`); `.toString`, `.join`, `.concat`, `JSON.stringify`,
- * `encodeURIComponent`; a unary `+`; a `+` or `+=` with a string or template
- * literal on either side, beside a name the file gives a string, a template
- * or a phrase (`const label = t('x'); label + amount`), or beside a phrase
- * asked for in place (`t('x') + amount`); any template with a value in it; a
- * value written into an element's `textContent`, `innerText` or `innerHTML`;
- * and a global reached by a name built at run time (`globalThis['Str' +
- * 'ing']`, `window[name]`). In the kit, the message of an error it throws may
- * carry a value. In `adapters`, the folder that talks to the service, a
- * request's body may be written with `JSON.stringify`: an amount in it throws
- * rather than becoming its digits, because an amount refuses to become JSON.
- *
- * WHAT THIS RULE DOES NOT READ, AND WHAT DOES. A value rendered as a JSX child
- * (`<span>{amount}</span>`) is not read here: an amount is an object, which
- * React refuses as a child, and every conversion of one throws, so it cannot
- * reach a page that way. A `+` beside a string that arrives from elsewhere
- * (a prop, a function's result) is not read either, and needs no rule: `+` on
- * an amount throws.
- */
+/** Outside `AMOUNT_HOMES`, every conversion of any value to text or number is refused, since source cannot tell amounts.
+ * A JSX child or a `+` with an outside string needs no rule: an amount is an object whose conversions throw. */
 export function amountsOutsideTheComponent(
   files: readonly Source[],
   homes: Readonly<Record<string, string>> = AMOUNT_HOMES,
@@ -2264,17 +2015,13 @@ export function amountsOutsideTheComponent(
     const program = parse(f).program;
     const translators = translatorsOf(program);
     const isPhrase = (n: Node | undefined): boolean =>
-      n?.type === 'CallExpression' && isTranslator(n.callee as Node, translators);
+      n?.type === 'CallExpression' && isTranslator(n.callee, translators);
     const isText = (n: Node | undefined): boolean =>
       n?.type === 'TemplateLiteral' || (n?.type === 'Literal' && typeof n.value === 'string') || isPhrase(n);
     /* The names this file gives a string, a template or a phrase. */
     const textNames = new Set<string>();
     for (const { node } of walk(program)) {
-      if (
-        node.type === 'VariableDeclarator' &&
-        (node.id as Node).type === 'Identifier' &&
-        isText(node.init as Node | undefined)
-      )
+      if (node.type === 'VariableDeclarator' && node.id!.type === 'Identifier' && isText(node.init!))
         textNames.add(nameOf(node.id));
     }
     const heldText = (n: Node | undefined): boolean => n?.type === 'Identifier' && textNames.has(String(n.name));
@@ -2287,10 +2034,10 @@ export function amountsOutsideTheComponent(
         if (!(kit && up.some((u) => u.type === 'ThrowStatement')))
           out.push({ path: f.path, line: lineOf(f.text, node.start), what });
       };
-      const callee = node.callee as Node | undefined;
+      const callee = node.callee;
       if (node.type === 'Identifier' && node.name === 'formatTokenAmount') breach('formatTokenAmount');
       if (node.type === 'MemberExpression') {
-        const prop = node.property as Node;
+        const prop = node.property;
         const name =
           prop.type === 'Identifier' && !node.computed
             ? String(prop.name)
@@ -2319,14 +2066,14 @@ export function amountsOutsideTheComponent(
       }
       if (
         node.type === 'AssignmentExpression' &&
-        ['textContent', 'innerText', 'innerHTML'].includes(nameOf((node.left as Node).property))
+        ['textContent', 'innerText', 'innerHTML'].includes(nameOf(node.left.property))
       )
-        breach(nameOf((node.left as Node).property));
+        breach(nameOf(node.left.property));
       if (
         node.type === 'AssignmentExpression' &&
         node.operator === '+=' &&
-        ((node.right as Node).type === 'TemplateLiteral' ||
-          ((node.right as Node).type === 'Literal' && typeof (node.right as Node).value === 'string'))
+        (node.right.type === 'TemplateLiteral' ||
+          (node.right.type === 'Literal' && typeof node.right.value === 'string'))
       )
         breach('+= with a string');
       if (node.type === 'Property' && nameOf(node.key) === 'NumberFormat' && !(f.path === NUMBER_FORMATTER))
@@ -2350,37 +2097,27 @@ export function amountsOutsideTheComponent(
         node.type === 'BinaryExpression' &&
         node.operator === '+' &&
         [node.left, node.right].some(
-          (s) =>
-            (s as Node).type === 'TemplateLiteral' ||
-            ((s as Node).type === 'Literal' && typeof (s as Node).value === 'string')
+          (s) => s.type === 'TemplateLiteral' || (s.type === 'Literal' && typeof s.value === 'string')
         )
       )
         breach('+ with a string');
       if (node.type === 'TemplateLiteral' && (node.expressions as unknown[]).length > 0)
         breach('template with a value');
-      if (
-        node.type === 'BinaryExpression' &&
-        node.operator === '+' &&
-        [node.left, node.right].some((x) => heldText(x as Node))
-      )
+      if (node.type === 'BinaryExpression' && node.operator === '+' && [node.left, node.right].some((x) => heldText(x)))
         breach('+ with a string held in a name');
-      if (
-        node.type === 'BinaryExpression' &&
-        node.operator === '+' &&
-        [node.left, node.right].some((x) => isPhrase(x as Node))
-      )
+      if (node.type === 'BinaryExpression' && node.operator === '+' && [node.left, node.right].some((x) => isPhrase(x)))
         breach('+ with a phrase');
       if (
         node.type === 'AssignmentExpression' &&
         node.operator === '+=' &&
-        (heldText(node.left as Node) || heldText(node.right as Node) || isPhrase(node.right as Node))
+        (heldText(node.left) || heldText(node.right) || isPhrase(node.right))
       )
         breach('+= with a string held in a name');
       if (
         node.type === 'MemberExpression' &&
         node.computed &&
         isGlobalScope(node.object) &&
-        (node.property as Node).type !== 'Literal'
+        node.property.type !== 'Literal'
       )
         breach('a global reached by a built name');
     }
@@ -2403,11 +2140,8 @@ export function pluralOf(key: string): { base: string; category: string | null }
 export const gapsOf = (phrase: string): string[] =>
   [...new Set([...phrase.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!))].sort();
 
-/**
- * RULE: every language file has every phrase of the English one, with one entry
- * for each plural category the language needs, and nothing the English one has
- * not. A phrase is plural in every language when it is plural in English.
- */
+/** Every language file has each English phrase, one entry per plural category it needs, and nothing more.
+ * A phrase is plural everywhere when it is plural in English. */
 export function missingPhrases(
   english: Readonly<Record<string, string>>,
   tag: string,
@@ -2467,12 +2201,7 @@ export function hasPhrase(english: Readonly<Record<string, string>>, key: string
   });
 }
 
-/**
- * THE VALUES OF `data-state` EACH PRIMITIVE THE KIT IS BUILT ON SETS, by the
- * name the kit imports it under from `radix-ui`, with the packages whose
- * built code sets them, so a test can hold every value to that code. A
- * primitive the kit imports that sets no `data-state` is not listed.
- */
+/** The `data-state` values each Radix primitive sets, by its imported name, with the packages whose code sets them. */
 export const RADIX_STATES: Readonly<Record<string, { states: readonly string[]; packages: readonly string[] }>> = {
   Tooltip: { states: ['closed', 'delayed-open', 'instant-open'], packages: ['react-tooltip'] },
   DropdownMenu: {
@@ -2485,11 +2214,7 @@ export const RADIX_STATES: Readonly<Record<string, { states: readonly string[]; 
   Tabs: { states: ['active', 'inactive'], packages: ['react-tabs'] }
 };
 
-/**
- * The values of `data-state` a kit file sets itself, on an element it draws,
- * rather than through a primitive. Each is also written as a string in that
- * file, which the kit's own test checks.
- */
+/** The `data-state` values a kit file sets itself; each is also written as a string in that file. */
 export const OWN_STATES: Readonly<Record<string, readonly string[]>> = {
   'packages/ui/src/components/sidebar.tsx': ['expanded', 'collapsed']
 };
@@ -2504,11 +2229,7 @@ export function bracketedStatesOf(s: Source): string[] {
   return out;
 }
 
-/**
- * The bracketed states a file's classes use that nothing it draws sets:
- * neither a primitive it imports from `radix-ui` nor the file itself. Such a
- * class matches nothing, so it silently never applies.
- */
+/** The bracketed states a file's classes use that nothing it draws sets, so they silently never apply. */
 export function statesNothingSets(s: Source): string[] {
   const imported = [...s.text.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']radix-ui["']/g)].flatMap((m) =>
     m[1]!
@@ -2520,13 +2241,7 @@ export function statesNothingSets(s: Source): string[] {
   return [...new Set(bracketedStatesOf(s).filter((v) => !set.has(v)))];
 }
 
-/**
- * The bare `data-...` variants a file's classes use (`data-open:`,
- * `group-data-open/button:`), which Tailwind would read as a plain attribute
- * and a stylesheet must define. Bracketed ones (`data-[state=open]:`) say
- * their own selector and are not returned here; `bracketedStatesOf` reads
- * them, and `statesNothingSets` holds them to what sets them.
- */
+/** The bare `data-...` variants a file's classes use, which a stylesheet must define; bracketed ones say their own. */
 export function stateVariantsOf(s: Source): string[] {
   const out = new Set<string>();
   for (const { word } of classWordsOf(s)) {

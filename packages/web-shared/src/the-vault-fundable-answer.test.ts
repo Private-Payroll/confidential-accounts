@@ -6,16 +6,16 @@ import type {
 } from 'vaults-core/midnight/private-payment-wire.js';
 import { describe, expect, it } from 'vitest';
 
-import { checkWhatThisBrowserSent } from './check-what-this-browser-sent.js';
-import { vaultFundableHere } from './vault-fundable-here.js';
+import { checkTheDepositsFiled } from './check-what-this-browser-sent.js';
+import { fundableOrThrow } from './vault-fundable-here.js';
 import { vaultNotesHere } from './vault-notes-here.js';
-import { standIn } from './vault-operation.test-support.js';
+import type { ShownOfAVault } from './vault-operation.test-support.js';
+import { inFlightInMemory, standIn } from './vault-operation.test-support.js';
 import { mergeNotesInCompanyVault, payPrivatelyFromCompanyVault } from './vault-pay-privately-and-merge.js';
 import { openCompanyVaultPool } from './vault-pool-opened.js';
 import { depositIntoCompanyVault } from './vault-private-deposit.js';
 import { depositPubliclyIntoCompanyVault } from './vault-public-deposit.js';
 import { payPubliclyFromCompanyVault } from './vault-public-payout.js';
-import type { ServedVaultChain } from './vault-service.js';
 import { VaultNotReadHere, VaultNotTheCompanys, VaultStartOwed } from './vault-start-stops.js';
 import type { VaultOnChainOnTheWire } from './vault-worker-client.js';
 
@@ -55,7 +55,7 @@ interface Stand {
   /** The wallet names no indexer. */
   noIndexer?: boolean;
   /** What the company's service would say of the vault's chain; it must never be what decides. */
-  served?: Partial<ServedVaultChain>;
+  served?: Partial<ShownOfAVault>;
 }
 
 /** Every door the readers under test are handed, as one set. */
@@ -63,13 +63,29 @@ type Doors = Parameters<typeof depositIntoCompanyVault>[0] &
   Parameters<typeof depositPubliclyIntoCompanyVault>[0] &
   Parameters<typeof mergeNotesInCompanyVault>[0] &
   Parameters<typeof payPubliclyFromCompanyVault>[0] &
-  Parameters<typeof vaultFundableHere>[0] &
+  Parameters<typeof fundableOrThrow>[0] &
   Parameters<typeof openCompanyVaultPool>[0] &
   Parameters<typeof vaultNotesHere>[0] &
-  Parameters<typeof checkWhatThisBrowserSent>[0];
+  Parameters<typeof checkTheDepositsFiled>[0];
+
+/** The answer money waits on, each read it refuses to go on from given as the state it comes to. */
+const answerFor = async (
+  doors: Parameters<typeof fundableOrThrow>[0],
+  vault: Parameters<typeof fundableOrThrow>[1]
+) => {
+  try {
+    return await fundableOrThrow(doors, vault);
+  } catch (e) {
+    if (e instanceof VaultNotTheCompanys && e.kind === 'not-adopted')
+      return { of: 'not-adopted' as const, why: e.message };
+    if (e instanceof VaultNotTheCompanys || e instanceof VaultNotReadHere)
+      return { of: 'unreadable' as const, why: e.message };
+    throw e;
+  }
+};
 
 /** What a refusal's `why` says; throws for an answer that carries none. */
-const whyOf = (answer: Awaited<ReturnType<typeof vaultFundableHere>>): string => {
+const whyOf = (answer: Awaited<ReturnType<typeof answerFor>>): string => {
   if (!('why' in answer)) throw new Error(`this answer, ${answer.of}, carries no reason`);
   return answer.why;
 };
@@ -98,12 +114,17 @@ const doorsFor = (stand: Stand = {}) => {
         return chain;
       }
     },
-    service: {
-      chain: async () => {
-        asked.service += 1;
-        return { vault: VAULT, onChain: true, ...stand.served };
+    /* The product's service type has no read of a vault: one asked for again would be counted here. */
+    service: Object.assign(
+      { made: async () => undefined },
+      {
+        chain: async () => {
+          asked.service += 1;
+          return { vault: VAULT, onChain: true, ...stand.served };
+        }
       }
-    },
+    ),
+    inFlight: inFlightInMemory<never>(),
     sleep: async (): Promise<void> => undefined,
     waitMs: 3,
     everyMs: 1
@@ -113,8 +134,6 @@ const doorsFor = (stand: Stand = {}) => {
 
 const NOT_PINNED =
   /^this vault is not pinned to your company's account, or its state is not a vault's, as the chain shows it, so money in it would be paid out on somebody else's approvals; no money goes in or out of it\.$/;
-const ACCOUNT_UNREAD =
-  /^this vault's state could not be read as a vault's, so which account it is pinned to and whether it is started are not known; no money goes in or out of it\.$/;
 const NOT_STARTED =
   /^this vault has not been started: its first secret is not set, or not every signer's sealed copy is written\.$/;
 const NOT_ON_CHAIN = 'the chain shows no vault at this address yet.';
@@ -129,7 +148,7 @@ const NOT_ADOPTED =
 describe('WHETHER MONEY MAY GO IN OR OUT OF A VAULT, AS THIS DEVICE READS IT', () => {
   it("A VAULT THE COMPANY'S ACCOUNT ADOPTED, PINNED TO IT AND STARTED IS FUNDABLE FROM THE CHAIN THE WALLET READS ALONE", async () => {
     const { doors, asked } = doorsFor();
-    const answer = await vaultFundableHere(doors, VAULT);
+    const answer = await answerFor(doors, VAULT);
     /* RED WHEN: a vault adopted, pinned to the company's account and started is not answered as fundable, or the answer is not the one with the vault's state and notes. */
     expect(answer).toMatchObject({
       of: 'fundable',
@@ -141,52 +160,52 @@ describe('WHETHER MONEY MAY GO IN OR OUT OF A VAULT, AS THIS DEVICE READS IT', (
 
   it('A VAULT THE CHAIN DOES NOT SHOW, ONE NOT ADOPTED, ONE PINNED ELSEWHERE, ONE NOT STARTED AND ONE THAT CANNOT BE READ EACH GET THEIR OWN STATE AND SENTENCE', async () => {
     /* RED WHEN: a vault the indexer holds no state for is answered as anything but not on the chain. */
-    expect(await vaultFundableHere(doorsFor({ chain: { onChain: false } }).doors, VAULT)).toEqual({
+    expect(await answerFor(doorsFor({ chain: { onChain: false } }).doors, VAULT)).toEqual({
       of: 'not-on-chain',
       why: NOT_ON_CHAIN
     });
     /* RED WHEN: a vault missing from the account's adopted vaults, as the wallet reads them, is answered as fundable or as a failed read. */
-    const unadopted = await vaultFundableHere(doorsFor({ adopted: [OTHER_ACCOUNT] }).doors, VAULT);
+    const unadopted = await answerFor(doorsFor({ adopted: [OTHER_ACCOUNT] }).doors, VAULT);
     expect(unadopted.of).toBe('not-adopted');
     expect(whyOf(unadopted)).toMatch(NOT_ADOPTED);
+    /* RED WHEN: a vault this company retired is called one it never adopted, or a stranger's retired vault is called this company's. */
+    const gone = { adopted: [], chain: startedVault({ retired: true }) };
+    await expect(fundableOrThrow(doorsFor(gone).doors, VAULT)).rejects.toMatchObject({ kind: 'retired' });
+    await expect(fundableOrThrow(doorsFor(gone).doors, VAULT)).rejects.toThrow(/has been retired from your company's/u);
+    const strangers = { adopted: [], chain: startedVault({ retired: true, account: OTHER_ACCOUNT }) };
+    await expect(fundableOrThrow(doorsFor(strangers).doors, VAULT)).rejects.toThrow(NOT_ADOPTED);
     /* RED WHEN: the account the vault is pinned to is not compared with the company's - its money would be paid out on somebody else's approvals. */
-    const elsewhere = await vaultFundableHere(
-      doorsFor({ chain: startedVault({ account: OTHER_ACCOUNT }) }).doors,
-      VAULT
-    );
+    const elsewhere = await answerFor(doorsFor({ chain: startedVault({ account: OTHER_ACCOUNT }) }).doors, VAULT);
     expect(elsewhere).toMatchObject({ of: 'pinned-elsewhere', view: { vault: VAULT } });
     expect(whyOf(elsewhere)).toMatch(NOT_PINNED);
     /* RED WHEN: a vault whose first secret or sealed copies are missing is answered as fundable. */
-    const unstarted = await vaultFundableHere(doorsFor({ chain: startedVault({ started: false }) }).doors, VAULT);
+    const unstarted = await answerFor(doorsFor({ chain: startedVault({ started: false }) }).doors, VAULT);
     expect(unstarted).toMatchObject({ of: 'not-started', view: { vault: VAULT } });
     expect(whyOf(unstarted)).toMatch(NOT_STARTED);
     /* RED WHEN: a read that failed, a wallet that cannot say who holds the company or one that names no indexer is answered as a vault that is not the company's. */
-    const failed = await vaultFundableHere(doorsFor({ chain: new Error('the indexer did not answer') }).doors, VAULT);
+    const failed = await answerFor(doorsFor({ chain: new Error('the indexer did not answer') }).doors, VAULT);
     expect(failed.of).toBe('unreadable');
     expect(whyOf(failed)).toMatch(/could not read the vault from the chain \(the indexer did not answer\)/);
-    const silent = await vaultFundableHere(doorsFor({ adopted: new Error('the wallet is locked') }).doors, VAULT);
+    const silent = await answerFor(doorsFor({ adopted: new Error('the wallet is locked') }).doors, VAULT);
     expect(silent.of).toBe('unreadable');
     expect(whyOf(silent)).toMatch(
       /^your wallet could not say who holds this vault's company \(the wallet is locked\)\./
     );
-    const noIndexer = await vaultFundableHere(doorsFor({ noIndexer: true }).doors, VAULT);
+    const noIndexer = await answerFor(doorsFor({ noIndexer: true }).doors, VAULT);
     expect(noIndexer.of).toBe('unreadable');
     expect(whyOf(noIndexer)).toMatch(/did not say which indexer it reads the chain through/);
   });
 
   it('A READ OF THE VAULT THAT CANNOT BE RELIED ON IS UNREADABLE, BEFORE IT IS PINNED ELSEWHERE OR NOT STARTED', async () => {
     /* A state that is not a vault's reads, at the worker, with no account and not started (`vault-on-chain-here.test.ts`). */
-    const noAccount = await vaultFundableHere(
+    const noAccount = await answerFor(
       doorsFor({ chain: startedVault({ account: null, started: false }) }).doors,
       VAULT
     );
     /* RED WHEN: a read that threw (no account, not started) is answered as pinned elsewhere or not started. */
     expect(noAccount.of).toBe('unreadable');
-    /* RED WHEN: the answer for a state that is not a vault's says the vault is pinned to somebody else's account, which it does not know. */
-    expect(whyOf(noAccount)).toMatch(ACCOUNT_UNREAD);
-    expect(whyOf(noAccount)).not.toMatch(NOT_PINNED);
     /* A ledger not laid out as this build's vault is: which notes it holds, and whether it is started, are not known. */
-    const layout = await vaultFundableHere(
+    const layout = await answerFor(
       doorsFor({
         chain: startedVault({
           notesFromThisBuild: false,
@@ -200,10 +219,7 @@ describe('WHETHER MONEY MAY GO IN OR OUT OF A VAULT, AS THIS DEVICE READS IT', (
     /* RED WHEN: a vault whose ledger is not this build's is answered by its account or its start flag, or as fundable. */
     expect(layout.of).toBe('unreadable');
     expect(whyOf(layout)).toMatch(/not laid out the way this version of the product reads one.*\(a field is missing\)/);
-    const layoutAlone = await vaultFundableHere(
-      doorsFor({ chain: startedVault({ notesFromThisBuild: false }) }).doors,
-      VAULT
-    );
+    const layoutAlone = await answerFor(doorsFor({ chain: startedVault({ notesFromThisBuild: false }) }).doors, VAULT);
     expect(layoutAlone.of).toBe('unreadable');
   });
 
@@ -219,14 +235,14 @@ describe('WHETHER MONEY MAY GO IN OR OUT OF A VAULT, AS THIS DEVICE READS IT', (
           return walletReads([]);
         }
       };
-      const answer = await vaultFundableHere(counted, VAULT);
+      const answer = await answerFor(counted, VAULT);
       /* RED WHEN: the adoption is judged before the read, so a vault that cannot be read is answered as not adopted. */
       expect(answer.of).toBe('unreadable');
       /* RED WHEN: the wallet is asked who holds the company for a vault whose read already cannot be relied on. */
       expect(asked).toBe(0);
     }
     /* RED WHEN: the vault both unadopted and wrongly laid out is answered with the adoption's sentence. */
-    const both = await vaultFundableHere(doorsFor({ chain: startedVault(layoutOver), adopted: [] }).doors, VAULT);
+    const both = await answerFor(doorsFor({ chain: startedVault(layoutOver), adopted: [] }).doors, VAULT);
     expect(whyOf(both)).toMatch(/not laid out the way this version of the product reads one.*\(a field is missing\)/);
   });
 
@@ -242,17 +258,18 @@ describe('WHETHER MONEY MAY GO IN OR OUT OF A VAULT, AS THIS DEVICE READS IT', (
     };
     const started = doorsFor({ chain: startedVault({ started: false }), served });
     /* RED WHEN: the answer takes the start flag, or any verdict, from the company's service instead of the worker's read. */
-    expect((await vaultFundableHere(started.doors, VAULT)).of).toBe('not-started');
-    expect((await vaultFundableHere(doorsFor({ adopted: [], served }).doors, VAULT)).of).toBe('not-adopted');
-    expect((await vaultFundableHere(doorsFor({ chain: new Error('down'), served }).doors, VAULT)).of).toBe(
-      'unreadable'
-    );
+    expect((await answerFor(started.doors, VAULT)).of).toBe('not-started');
+    expect((await answerFor(doorsFor({ adopted: [], served }).doors, VAULT)).of).toBe('not-adopted');
+    expect((await answerFor(doorsFor({ chain: new Error('down'), served }).doors, VAULT)).of).toBe('unreadable');
     expect([started.asked.service]).toEqual([0]);
   });
 });
 
 /** The four doors that move money and what each says when the answer is not fundable: today's words. */
 const NOTE = { nonce: 'aa'.repeat(32), token: 'bb'.repeat(32), value: '5' };
+const neverAsked = async (): Promise<never> => {
+  throw new Error('a deposit was built for a vault that takes no money');
+};
 const gates: readonly (readonly [
   string,
   (doors: Doors) => Promise<unknown>,
@@ -271,7 +288,15 @@ const gates: readonly (readonly [
       depositPubliclyIntoCompanyVault(
         {
           ...doors,
-          service: { ...doors.service, depositPublicly: async () => ({ txRef: 'r', transactionHash: null }) }
+          builder: {
+            ...doors.builder,
+            publicDeposit: neverAsked,
+            vaultCallOnChain: neverAsked,
+            readTransaction: neverAsked
+          },
+          addressOf: async () => () => 'aa'.repeat(32),
+          publicInFlight: inFlightInMemory(),
+          pay: async () => 'T'
         },
         VAULT,
         { token: 'bb'.repeat(32), value: 5n }
@@ -482,7 +507,7 @@ describe('THE READS THAT SHARE THE ONE READ KEEP THEIR CLASSES AND WORDS', () =>
   it("A CHECK OF WHAT THIS BROWSER SENT SAYS THE CHAIN SHOWS NO VAULT IN THE CHAIN'S OWN WORDS, WITHOUT ASKING WHO HOLDS IT", async () => {
     /* RED WHEN: the read for a vault the chain does not show carries other words, or a reason that is not the chain's. */
     const { doors } = doorsFor({ chain: { onChain: false }, adopted: new Error('never asked') });
-    const e = await checkWhatThisBrowserSent(doors, VAULT).catch((x: unknown) => x);
+    const e = await checkTheDepositsFiled(doors, VAULT).catch((x: unknown) => x);
     expect(messageOf(e)).toBe(NOT_ON_CHAIN);
     expect(e).not.toBeInstanceOf(VaultNotTheCompanys);
   });
@@ -501,7 +526,7 @@ describe("A VAULT OR AN ACCOUNT WHOSE CIRCUITS ARE NOT THIS APP'S TAKES AND PAYS
     / If the company's super admins moved it to a newer build, it stays refused on this device until this device runs that build\.$/;
 
   it('THE ANSWER IS NOT-THIS-BUILD, NAMING THE CONTRACT AND THE CIRCUIT, FOR THE VAULT AND FOR ITS ACCOUNT', async () => {
-    const vault = await vaultFundableHere(doorsFor({ chain: startedVault({ circuits: vaultNot }) }).doors, VAULT);
+    const vault = await answerFor(doorsFor({ chain: startedVault({ circuits: vaultNot }) }).doors, VAULT);
     /* RED WHEN: a vault whose deposit circuit is not this app's is answered fundable, or as anything a screen cannot tell from an unreadable one. */
     expect(vault).toMatchObject({
       of: 'not-this-build',
@@ -511,17 +536,14 @@ describe("A VAULT OR AN ACCOUNT WHOSE CIRCUITS ARE NOT THIS APP'S TAKES AND PAYS
     });
     expect(whyOf(vault).startsWith(vaultNot.why)).toBe(true);
     expect(whyOf(vault)).toMatch(CHANGED);
-    const account = await vaultFundableHere(
-      doorsFor({ chain: startedVault({ accountCircuits: accountNot }) }).doors,
-      VAULT
-    );
+    const account = await answerFor(doorsFor({ chain: startedVault({ accountCircuits: accountNot }) }).doors, VAULT);
     /* RED WHEN: the account's circuits are not part of the answer - its vault then pays out on approvals its own circuits never asked for. */
     expect(account).toMatchObject({ of: 'not-this-build', contract: 'account', circuit: 'setPolicy' });
   });
 
   it('A VAULT NOT OF THIS BUILD THAT IS ALSO PINNED ELSEWHERE AND NOT STARTED IS ANSWERED NOT-THIS-BUILD, WITH THE NEWER-BUILD SENTENCE', async () => {
     for (const over of [{ circuits: vaultNot }, { accountCircuits: accountNot }]) {
-      const answer = await vaultFundableHere(
+      const answer = await answerFor(
         doorsFor({ chain: startedVault({ ...over, account: OTHER_ACCOUNT, started: false }) }).doors,
         VAULT
       );
@@ -537,7 +559,7 @@ describe("A VAULT OR AN ACCOUNT WHOSE CIRCUITS ARE NOT THIS APP'S TAKES AND PAYS
     const { accountCircuits: _a, ...noAccountWord } = startedVault();
     /* RED WHEN: a read with no word on the vault's circuits is taken as this build's. */
     expect(
-      await vaultFundableHere(doorsFor({ chain: standIn<VaultOnChainOnTheWire>(noVaultWord) }).doors, VAULT)
+      await answerFor(doorsFor({ chain: standIn<VaultOnChainOnTheWire>(noVaultWord) }).doors, VAULT)
     ).toMatchObject({
       of: 'not-this-build',
       contract: 'vault',
@@ -545,7 +567,7 @@ describe("A VAULT OR AN ACCOUNT WHOSE CIRCUITS ARE NOT THIS APP'S TAKES AND PAYS
     });
     /* RED WHEN: a read with no word on the account's circuits is taken as this build's. */
     expect(
-      await vaultFundableHere(doorsFor({ chain: standIn<VaultOnChainOnTheWire>(noAccountWord) }).doors, VAULT)
+      await answerFor(doorsFor({ chain: standIn<VaultOnChainOnTheWire>(noAccountWord) }).doors, VAULT)
     ).toMatchObject({
       of: 'not-this-build',
       contract: 'account',
@@ -555,7 +577,7 @@ describe("A VAULT OR AN ACCOUNT WHOSE CIRCUITS ARE NOT THIS APP'S TAKES AND PAYS
 
   it("THE READ FOR MONEY AND THE READ A START IS CARRIED ON FROM NAME THE COMPANY'S ACCOUNT AND REFUSE A CIRCUIT NOT THIS APP'S; A REBUILD DOES NEITHER", async () => {
     const money = doorsFor();
-    await vaultFundableHere(money.doors, VAULT);
+    await answerFor(money.doors, VAULT);
     /* RED WHEN: the read money waits on does not ask the worker to check the company's account. */
     expect(money.inputs).toEqual([{ vault: VAULT, account: ACCOUNT, indexer: INDEXER }]);
     const start = doorsFor({ chain: startedVault({ circuits: vaultNot }) });

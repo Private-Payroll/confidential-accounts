@@ -13,6 +13,7 @@ import { vouchedRunIdentityOf, vouchingRunsIn } from 'vaults-web-shared/governed
 import { standingOnChainHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { answeredTo, workerDepsWith } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { anAccountLedger } from 'vaults-web-shared/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
+import { aVault } from 'vaults-web-shared/vault-on-chain-here.test-support.js';
 import { answerVaultAsk } from 'vaults-web-shared/vault-worker-entry.js';
 import { describe, expect, it } from 'vitest';
 
@@ -346,7 +347,9 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
       .propose(Buffer.from(round.payload, 'hex'));
     expect(hex(sim.proposalId(Buffer.from(round.payload, 'hex'), Buffer.from(round.salt, 'hex')))).toBe(round.proposal);
     const state = Buffer.from(stateOf(sim)).toString('base64');
-    /* The worker's own handler, over the account's own ledger reader; no first secret is asked about, so the vault's state is not read. */
+    /* The vault as its deploy leaves it: no secret set. */
+    const vaultState = Buffer.from(aVault({ notes: [], started: false }).serialize()).toString('base64');
+    /* The worker's own handler, over the account's own ledger reader. */
     const standingAsked = async (account: string, seat?: Uint8Array) =>
       answeredTo(
         await answerVaultAsk(async () => workerDepsWith({}), {
@@ -356,7 +359,7 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
           vault: VAULT,
           account,
           accountState: state,
-          vaultState: state,
+          vaultState,
           now: '1',
           ...(seat === undefined ? {} : { seat: hex(seat) })
         }),
@@ -378,7 +381,7 @@ describe("WHERE A PROPOSAL STANDS, READ FROM THE ACCOUNT'S HISTORY IN THE WORKER
         vault: VAULT,
         account,
         accountState: state,
-        vaultState: state,
+        vaultState,
         now: '1'
       }),
       'start-standing'

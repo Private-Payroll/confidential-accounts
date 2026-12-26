@@ -30,7 +30,7 @@ import { identityFromWords } from 'midnight-identity';
 import { ACT_CALL_SCHEMA, ACT_CALLED_SCHEMA, ACT_ENDED_SCHEMA, READY_PING } from 'midnight-identity/profile/channel';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
-import { keyringReleaseFor } from 'midnight-identity/profile/keyring-answer';
+import { keyringReleaseFor, withTheKeysRead } from 'midnight-identity/profile/keyring-answer';
 import { type AccountHoldersRead, holdersAnswerFor, seatBarOf } from 'midnight-identity/profile/records-key';
 import { type Ask, parseAsk } from 'midnight-identity/profile/request';
 import { seatKeysFor } from 'midnight-identity/profile/seat-keys';
@@ -57,7 +57,7 @@ import * as creation from './company-creation.js';
 import { openAccountWith } from './company-judges.js';
 import { companyViewFor } from './company-view.js';
 import * as keyring from './keyring.js';
-import { openKeyring, sealKeyring, withCreation } from './keyring-blob.js';
+import { openKeyring, sealKeyring, withCreation, withoutCreation } from './keyring-blob.js';
 import { serviceSource } from './records-source.js';
 import { NO_ROSTER_RECORD } from './roster-here.js';
 import * as transport from './service-transport.js';
@@ -80,6 +80,10 @@ const ACCOUNT = 'c0'.repeat(32);
 const A_COMPANY = { name: 'Acme Ltd', signers: [{ name: 'Priya', role: 'admin' as const }], threshold: 1 };
 const DEPLOY = 'REVQTE9Z';
 const INSERT = 'SU5TRVJU';
+const ITS_INDEXER = {
+  indexerUri: 'https://indexer.example/api/v4/graphql',
+  indexerWsUri: 'wss://indexer.example/api/v4/graphql/ws'
+};
 
 /** The key a person's saved keys at this page are sealed under, as their wallet works it out. */
 const savedKeysKey = (person: string): string =>
@@ -98,12 +102,16 @@ class Wallet implements Openable {
   refusesHolders: string | null = null;
   /** Whether the wallet's completed answers name the indexer it reads through. */
   namesIndexer = true;
+  /** Whether it names that indexer when it opens the saved keys too. */
+  namesIndexerWithKeys = false;
+  /** While set, it hands nothing back when it is asked to open the saved keys. */
+  opensNoKeys = false;
   /* A wallet that starts a company without handing back what it founded it with. */
   givesNoFounding = false;
   /** Run while the wallet founds a company, before it answers. */
   whileFounding: (() => Promise<void>) | null = null;
   /** How an action the page asks for ends. */
-  actEnds: Record<string, unknown> = { ended: 'done', step: 5, steps: 5, relayed: 0, unconfirmed: 0 };
+  actEnds: Record<string, unknown> = { ended: 'done', step: 3, steps: 3, unconfirmed: 0 };
   /** The calls to the service the wallet asks the page to make during an action, before it ends. */
   actCalls: { method: string; path: string; body?: string }[] = [];
   /** The page's answer to each of those calls, in order. */
@@ -149,6 +157,7 @@ class Wallet implements Openable {
       this.asks.push({ kind: ask.kind, body: ask });
       if (ask.kind === 'keyring') {
         const k = ask;
+        if (this.opensNoKeys) throw new Error('closed');
         if (k.drawLabel) {
           if (this.whileFounding !== null) await this.whileFounding();
           const founded = foundedAsTheWalletAnswers(identity, k, (a) => a === ADDRESS);
@@ -163,13 +172,17 @@ class Wallet implements Openable {
               )
             : founded;
         } else {
-          answer = keyringAsTheWalletAnswers(identity, k, (a) => a === ADDRESS);
+          const read = keyringAsTheWalletAnswers(identity, k, (a) => a === ADDRESS);
+          answer =
+            this.namesIndexerWithKeys && read.read !== undefined
+              ? withTheKeysRead(read, { ...read.read, indexer: ITS_INDEXER })
+              : read;
         }
       } else if (ask.kind === 'act') {
         const a = ask;
         for (const [i, c] of this.actCalls.entries()) {
           queueMicrotask(() =>
-            this.deliver({ schema: ACT_CALL_SCHEMA, nonce: a.nonce, n: i + 1, step: 3, steps: 5, ...c })
+            this.deliver({ schema: ACT_CALL_SCHEMA, nonce: a.nonce, n: i + 1, step: 3, steps: 3, ...c })
           );
           while (this.called.length <= i) await new Promise((r) => setTimeout(r, 1));
         }
@@ -195,12 +208,7 @@ class Wallet implements Openable {
           },
           Date.now(),
           h.foundingSealed === undefined ? undefined : this.sealedOn.has(h.account),
-          this.namesIndexer
-            ? {
-                indexerUri: 'https://indexer.example/api/v4/graphql',
-                indexerWsUri: 'wss://indexer.example/api/v4/graphql/ws'
-              }
-            : undefined
+          this.namesIndexer ? ITS_INDEXER : undefined
         );
       } else answer = { schema: 'nothing-given' };
     } catch {
@@ -268,14 +276,12 @@ function aService(
         return json(201, { account: { id: accountIdOf(body) }, state: 'made' });
       case 'POST /api/accounts/acc_X/creation':
         if (opts.creationFails?.()) return json(502, { nothingWasSent: false, error: 'the node did not answer' });
-        return json(201, { account: ACCOUNT, state: 'deploy-sent', txRef: 'tx' });
-      case 'POST /api/accounts/acc_X/creation/finish':
-        return json(200, opts.states?.finish ?? { account: ACCOUNT, state: 'finish-sent' });
+        return json(201, { account: ACCOUNT, state: 'deploy-sent' });
       case 'GET /api/accounts/acc_X/creation':
         if (opts.noRecord?.()) return json(404, { error: 'no such company' });
         return json(200, opts.states?.standing ?? { account: ACCOUNT, state: 'finish-owed' });
-      case 'POST /api/accounts/acc_X/creation/again':
-        return json(200, { account: ACCOUNT, state: 'deploy-sent' });
+      case 'POST /api/accounts/acc_X/fee':
+        return json(200, { tx: 'UEFJRA==' });
       case 'GET /api/accounts/acc_X/call-state':
         return json(200, {
           account: ACCOUNT,
@@ -283,10 +289,6 @@ function aService(
           accountState: 'U1RBVEU=',
           parameters: 'UEFSQU1T'
         });
-      case 'POST /api/accounts/acc_X/creation/pay-key':
-        return json(200, { txRef: 'tx' });
-      case 'POST /api/accounts/acc_X/creation/pay-key/proposal':
-        return json(201, { proposal: { id: 'prp_PayKeyRecord' }, txRef: 'tx' });
       case 'GET /api/accounts/acc_X/directory':
         return json(200, { filings: [] });
       case 'POST /api/accounts/acc_X/manifest/newest':
@@ -325,8 +327,9 @@ const keptSealed = (bundle: unknown): SealedKeyring => {
   return sealed;
 };
 
-/** What the wallet's action keeps once it has sent the account: the deploy and its signed second step, in the starter's saved keys. */
-const plantSent = async (accountId: string, person = A.id): Promise<void> => {
+/** What the wallet's action keeps once it has sent the account, the deploy and its signed second step, as from another
+ * tab: what this tab holds is now older than the saved keys. */
+const sentElsewhere = (accountId: string, deploy: string, person = A.id): void => {
   const saved = current!.store.get(person)!;
   const key = savedKeysKey(person);
   const held = openKeyring(keptSealed(saved.bundle), key).keyring;
@@ -336,13 +339,24 @@ const plantSent = async (accountId: string, person = A.id): Promise<void> => {
     ...c,
     made: true,
     recorded: true,
-    deploy: { account: accountAddressFrom(ACCOUNT), tx: DEPLOY, insert: [], builtAt: at },
+    deploy: { account: accountAddressFrom(ACCOUNT), tx: deploy, builtAt: at },
     signed: [{ tx: INSERT, signature: { tag: 'schnorr', value: '5a'.repeat(64) }, builtAt: at }]
   });
   const { sealed } = sealKeyring(next, key);
   current!.store.set(person, { bundle: sealed, version: saved.version + 1 });
+};
+
+/** The same, read back in this tab. */
+const plantSent = async (accountId: string, person = A.id): Promise<void> => {
+  sentElsewhere(accountId, DEPLOY, person);
   /* Read back as this tab reads saved keys: its wallet reads them for it. */
   await keyring.openKeysWithWallet(WALLET, new Wallet(), US);
+};
+
+/** The creation the starter's saved keys hold for a company, as only the wallet opens them. */
+const creationSavedFor = (accountId: string, person = A.id) => {
+  const saved = current!.store.get(person)!;
+  return openKeyring(keptSealed(saved.bundle), savedKeysKey(person)).keyring.creations?.[accountId];
 };
 
 /** The seat the starter's saved keys hold for a company, as only the wallet opens them; this test holds their key. */
@@ -524,8 +538,8 @@ describe('THE SECOND PRESS IS ONE ACTION THE WALLET RUNS WHOLE', () => {
     signIn();
     const wallet = new Wallet();
     const { accountId, label } = await creation.startCompanyHeldFromTheStart(A_COMPANY, WALLET, wallet, US);
-    const ended = await creation.finishCompanyInTheWallet(accountId, WALLET, {}, wallet, US);
-    expect(ended).toEqual({ of: 'done', steps: 5, relayed: 0 });
+    const ended = await creation.finishCompanyInTheWallet(accountId, WALLET, {}, wallet);
+    expect(ended).toEqual({ of: 'done', steps: 3 });
     const asks = wallet.askedFor('act');
     /* RED WHEN: the press asks the wallet for more than one action, or names anything but the company's label. */
     expect(asks).toHaveLength(1);
@@ -544,36 +558,32 @@ describe('THE SECOND PRESS IS ONE ACTION THE WALLET RUNS WHOLE', () => {
     signIn();
     const wallet = new Wallet();
     const { accountId } = await creation.startCompanyHeldFromTheStart(A_COMPANY, WALLET, wallet, US);
-    const body = JSON.stringify({ proposal: {}, proposalSalt: 'ab'.repeat(32), tx: 'VFgtAAAA' });
+    const body = JSON.stringify({ deploy: DEPLOY, inserts: [INSERT] });
+    const at = `/api/accounts/${accountId}`;
+    const another = '/api/accounts/acc_BBBBBBBBBBBB';
     wallet.actCalls = [
-      { method: 'POST', path: `/api/accounts/${accountId}/creation/pay-key/proposal`, body },
-      { method: 'POST', path: '/api/accounts/acc_BBBBBBBBBBBB/creation/pay-key/proposal', body },
-      {
-        method: 'POST',
-        path: `/api/accounts/${accountId}/creation/pay-key`,
-        body: '{"call":"approve","tx":"VFgtAAAA"}'
-      }
-    ];
-    await creation.finishCompanyInTheWallet(accountId, WALLET, {}, wallet, US);
-    expect(wallet.called.map((c) => [bodyField(c, 'n'), bodyField(c, 'outcome'), bodyField(c, 'status')])).toEqual([
-      [1, 'refused', undefined],
-      [2, 'refused', undefined],
-      [3, 'refused', undefined]
-    ]);
-    /* RED WHEN: finishing a company has the page write down or send anything for a route the action does not list. */
-    expect(service.sent('POST /api/accounts/acc_X/creation/pay-key')).toEqual([]);
-    expect(service.sent('POST /api/accounts/acc_X/creation/pay-key/proposal')).toEqual([]);
+      `${at}/creation/finish`,
+      `${at}/creation/pay-key`,
+      `${at}/creation/`,
+      `${at}/proposals`,
+      `${another}/creation`,
+      `${another}/fee`
+    ].map((path) => ({ method: 'POST', path, body }));
+    await creation.finishCompanyInTheWallet(accountId, WALLET, {}, wallet);
+    /* RED WHEN: finishing a company has the page ask the service for another company, or for a route the action does not list. */
+    expect(wallet.called.map((c) => bodyField(c, 'outcome'))).toEqual(Array.from({ length: 6 }, () => 'refused'));
+    expect(service.order.filter((r) => r.startsWith('POST'))).toEqual(['POST /api/accounts']);
   });
 
   it('HANDS BACK WHERE THE WALLET STOPPED, FOR THE NEXT PRESS TO CARRY ON FROM', async () => {
     aService();
     signIn();
     const wallet = new Wallet();
-    wallet.actEnds = { ended: 'stopped', step: 3, steps: 5, relayed: 2, unconfirmed: 0, why: 'stopped' };
+    wallet.actEnds = { ended: 'stopped', step: 3, steps: 3, unconfirmed: 2, why: 'stopped' };
     const { accountId } = await creation.startCompanyHeldFromTheStart(A_COMPANY, WALLET, wallet, US);
     /* RED WHEN: a stopped action is taken as done, or its step is lost. */
-    expect(await creation.finishCompanyInTheWallet(accountId, WALLET, {}, wallet, US)).toEqual(
-      expect.objectContaining({ of: 'stopped', step: 3, steps: 5 })
+    expect(await creation.finishCompanyInTheWallet(accountId, WALLET, {}, wallet)).toEqual(
+      expect.objectContaining({ of: 'stopped', step: 3, steps: 3 })
     );
   });
 
@@ -582,93 +592,54 @@ describe('THE SECOND PRESS IS ONE ACTION THE WALLET RUNS WHOLE', () => {
     signIn();
     const wallet = new Wallet();
     /* RED WHEN: a tab the wallet has not read for asks the wallet about a company the service does not name. */
-    await expect(creation.finishCompanyInTheWallet('acc_AAAAAAAAAAAA', WALLET, {}, wallet, US)).rejects.toThrow();
+    await expect(creation.finishCompanyInTheWallet('acc_AAAAAAAAAAAA', WALLET, {}, wallet)).rejects.toThrow();
     expect(wallet.asks).toEqual([]);
     await keyring.openKeysWithWallet(WALLET, wallet, US);
     const asked = wallet.asks.length;
     /* RED WHEN: the wallet is opened for a company a tab it read the saved keys for keeps nothing of. */
-    await expect(creation.finishCompanyInTheWallet('acc_AAAAAAAAAAAA', WALLET, {}, wallet, US)).rejects.toBeInstanceOf(
+    await expect(creation.finishCompanyInTheWallet('acc_AAAAAAAAAAAA', WALLET, {}, wallet)).rejects.toBeInstanceOf(
       creation.NoCreationKeptHere
     );
     expect(wallet.asks).toHaveLength(asked);
   });
 });
 
-describe('EACH TRANSACTION THE WALLET HANDS BACK GOES WHERE THE WALLET SAYS IT GOES, AND NOWHERE ELSE', () => {
-  const kept = async () => {
+/** The wallet's record of a creation, and any call after it, made through the page as finishing the company makes them. */
+const recordsThroughThePage = async (
+  accountId: string,
+  made: { deploy: string; inserts: readonly string[] },
+  then: readonly { path: string; body: unknown }[] = []
+) => {
+  const wallet = new Wallet();
+  wallet.actCalls = [{ path: `/api/accounts/${accountId}/creation`, body: made }, ...then].map((c) => ({
+    method: 'POST',
+    path: c.path,
+    body: JSON.stringify(c.body)
+  }));
+  await creation.finishCompanyInTheWallet(accountId, WALLET, {}, wallet);
+  return wallet.called.map((c) => [bodyField(c, 'outcome'), bodyField(c, 'status')]);
+};
+
+describe('THE PAGE PASSES ON THE RECORD OF THIS CREATION AND ITS FEES, AS THE WALLET GIVES THEM', () => {
+  const made = { deploy: DEPLOY, inserts: [INSERT, 'VEhJUkQ='] };
+
+  it("PASSES ON THE DEPLOY WITH EVERY LATER STEP, AND ASKS FOR THIS COMPANY'S OWN FEE", async () => {
     const service = aService();
     signIn();
-    const wallet = new Wallet();
-    const { accountId } = await creation.startCompanyHeldFromTheStart(A_COMPANY, WALLET, wallet, US);
-    return { service, accountId };
-  };
-
-  it("SENDS THE ACCOUNT'S DEPLOY AND ITS LATER STEPS TOGETHER, AND EACH LATER STEP TO ITS OWN ROUTE", async () => {
-    const states: Record<string, unknown> = { standing: { account: null, state: 'not-created', replaceable: false } };
-    const service = aService({ states });
-    signIn();
     const { accountId } = await creation.startCompanyHeldFromTheStart(A_COMPANY, WALLET, new Wallet(), US);
-    const relay = (tx: string, what: string, also?: readonly string[]) =>
-      creation.relayForTheCreation(accountId, tx, { what, ...(also === undefined ? {} : { also }) });
-    expect(await relay(DEPLOY, 'creation', [INSERT, 'VEhJUkQ='])).toBe(true);
-    /* RED WHEN: the page hands the service fewer later steps than the wallet relayed. */
-    expect(service.sent('POST /api/accounts/acc_X/creation').map((p) => p.body)).toEqual([
-      { deploy: DEPLOY, inserts: [INSERT, 'VEhJUkQ='] }
+    const fee = { tx: DEPLOY, kind: 'account-deploy' };
+    /* RED WHEN: a creation is not recorded before it is sent, or no fee can be asked for it and the person always pays. */
+    expect(
+      await recordsThroughThePage(accountId, made, [{ path: `/api/accounts/${accountId}/fee`, body: fee }])
+    ).toEqual([
+      ['answered', 201],
+      ['answered', 200]
     ]);
-    states['standing'] = { account: ACCOUNT, state: 'deploy-expired', replaceable: true };
-    expect(await relay('QUdBSU4=', 'creation-again', ['SU5BR0FJTg=='])).toBe(true);
-    expect(service.sent('POST /api/accounts/acc_X/creation/again').map((p) => p.body)).toEqual([
-      { deploy: 'QUdBSU4=', inserts: ['SU5BR0FJTg=='] }
-    ]);
-    expect(await relay(INSERT, 'creation-finish')).toBe(true);
-    expect(service.sent('POST /api/accounts/acc_X/creation/finish').map((p) => p.body)).toEqual([{ insert: INSERT }]);
-    expect(await relay('VFgtMTAA', 'pay-key-seal')).toBe(true);
-    /* RED WHEN: the founding seal is sent as another call than sealToSeat. */
-    expect(service.sent('POST /api/accounts/acc_X/creation/pay-key').map((p) => bodyField(p.body, 'call'))).toEqual([
-      'sealToSeat'
-    ]);
-    /* RED WHEN: the key's raise is sent by a relay, apart from the record the service keeps before it sends one. */
-    expect(await relay('VFgtAAAA', 'pay-key-propose')).toBe(false);
-    expect(service.sent('POST /api/accounts/acc_X/creation/pay-key')).toHaveLength(1);
+    expect(service.sent('POST /api/accounts/acc_X/creation').map((p) => p.body)).toEqual([made]);
+    expect(service.sent('POST /api/accounts/acc_X/fee').map((p) => p.body)).toEqual([fee]);
   });
 
-  it('A CREATION GOES WHERE THE SERVICE HOLDS IT, WHATEVER THE WALLET CALLS IT: A DEPLOY CARRIED AGAIN AFTER A RELAY ANSWERED LATE IS NEVER REFUSED AS ANOTHER ACCOUNT', async () => {
-    /* RED WHEN: a deploy carried again after a first relay the service recorded goes to the first creation (refused for good), or
-     * one the service never recorded goes to be carried again (refused too). */
-    const states: Record<string, unknown> = {};
-    const service = aService({ states });
-    signIn();
-    const { accountId } = await creation.startCompanyHeldFromTheStart(A_COMPANY, WALLET, new Wallet(), US);
-    const where = async (what: string, standing: Record<string, unknown>): Promise<string> => {
-      states['standing'] = standing;
-      const before = service.order.length;
-      expect(await creation.relayForTheCreation(accountId, DEPLOY, { what, also: [INSERT] })).toBe(true);
-      return service.order.slice(before).filter((r) => r.startsWith('POST'))[0]!;
-    };
-    expect(await where('creation-again', { account: null, state: 'not-created', replaceable: false })).toBe(
-      'POST /api/accounts/acc_X/creation'
-    );
-    expect(await where('creation', { account: ACCOUNT, state: 'deploy-sent', replaceable: true })).toBe(
-      'POST /api/accounts/acc_X/creation/again'
-    );
-    expect(await where('creation', { account: ACCOUNT, state: 'deploy-expired', replaceable: true })).toBe(
-      'POST /api/accounts/acc_X/creation/again'
-    );
-    expect(await where('creation-again', { account: ACCOUNT, state: 'deploy-sent', replaceable: false })).toBe(
-      'POST /api/accounts/acc_X/creation'
-    );
-  });
-
-  it('REFUSES A TRANSACTION FOR NOTHING IT KNOWS, OR A DEPLOY WITHOUT ITS SECOND STEP, AND SENDS NOTHING', async () => {
-    const { service, accountId } = await kept();
-    /* RED WHEN: the page guesses where a transaction goes. */
-    expect(await creation.relayForTheCreation(accountId, DEPLOY, { what: 'transfer' })).toBe(false);
-    expect(await creation.relayForTheCreation(accountId, DEPLOY, {})).toBe(false);
-    expect(await creation.relayForTheCreation(accountId, DEPLOY, { what: 'creation' })).toBe(false);
-    expect(service.order.filter((r) => r.startsWith('POST /api/accounts/acc_X'))).toEqual([]);
-  });
-
-  it('TELLS THE SERVICE OF THE COMPANY FIRST WHEN IT NEVER TOOK IT, THEN SENDS THE ACCOUNT', async () => {
+  it('TELLS THE SERVICE OF THE COMPANY FIRST WHEN IT NEVER TOOK IT, THEN PASSES ON ITS CREATION', async () => {
     let fail = true;
     let held = false;
     /* As the service answers: no creation route for a company it never took. */
@@ -686,8 +657,8 @@ describe('EACH TRANSACTION THE WALLET HANDS BACK GOES WHERE THE WALLET SAYS IT G
     );
     const [stuck] = creation.companiesBeingCreated();
     fail = false;
-    /* RED WHEN: the account is sent for a company the service has no record of, which it refuses. */
-    expect(await creation.relayForTheCreation(stuck!, DEPLOY, { what: 'creation', also: [INSERT] })).toBe(true);
+    /* RED WHEN: the creation is recorded for a company the service has no record of, which it refuses. */
+    expect(await recordsThroughThePage(stuck!, made)).toEqual([['answered', 201]]);
     expect(service.order.filter((r) => r.startsWith('POST'))).toEqual([
       'POST /api/accounts',
       'POST /api/accounts',
@@ -695,17 +666,13 @@ describe('EACH TRANSACTION THE WALLET HANDS BACK GOES WHERE THE WALLET SAYS IT G
     ]);
   });
 
-  it('DOES NOT SEND THE SECOND STEP AGAIN WHEN THE SERVICE ALREADY HAS IT: A STOPPED ACTION TAKEN UP AGAIN CARRIES ON', async () => {
-    const states: Record<string, unknown> = { standing: { account: ACCOUNT, state: 'finish-sent' } };
-    const service = aService({ states });
+  it("A SERVICE THAT FAILS IS ANSWERED FOR IN ITS OWN WORDS, NEVER BY THE PAGE'S REFUSAL, WHICH WOULD STOP THE WALLET", async () => {
+    aService({ companyFails: () => true, noRecord: () => true, creationFails: () => true });
     signIn();
-    const { accountId } = await creation.startCompanyHeldFromTheStart(A_COMPANY, WALLET, new Wallet(), US);
-    /* RED WHEN: a second step already with the service is sent again, which it refuses and so stops the action. */
-    expect(await creation.relayForTheCreation(accountId, INSERT, { what: 'creation-finish' })).toBe(true);
-    expect(service.sent('POST /api/accounts/acc_X/creation/finish')).toEqual([]);
-    states['standing'] = { account: ACCOUNT, state: 'finish-owed' };
-    expect(await creation.relayForTheCreation(accountId, INSERT, { what: 'creation-finish' })).toBe(true);
-    expect(service.sent('POST /api/accounts/acc_X/creation/finish')).toHaveLength(1);
+    await expect(creation.startCompanyHeldFromTheStart(A_COMPANY, WALLET, new Wallet(), US)).rejects.toThrow();
+    const [stuck] = creation.companiesBeingCreated();
+    /* RED WHEN: the service not taking the company makes the page refuse the wallet's record, so a creation already on the chain can never be finished. */
+    expect(await recordsThroughThePage(stuck!, made)).toEqual([['answered', 502]]);
   });
 });
 
@@ -761,7 +728,9 @@ describe('ANY NUMBER OF COMPANIES ARE KEPT, EACH ON ITS OWN, AND NONE STOPS ANOT
     expect(keyring.seatHeldHere(first.accountId)).not.toBeNull();
     expect(keyring.seatHeldHere(second.accountId)).not.toBeNull();
     /* RED WHEN: the sent creation is dropped by the start again of the other, without its own chain read. */
-    await expect(creation.forgetAnUnsentCreation(second.accountId)).rejects.toThrow(/signed or sent/);
+    expect(await creation.startAnUnfinishedCreationAgain(second.accountId, WALLET, null, wallet, US)).not.toEqual({
+      of: 'dropped'
+    });
     expect(creation.companiesBeingCreated()).toEqual([second.accountId]);
   });
 
@@ -787,7 +756,7 @@ describe('A CREATION FROM WHICH NOTHING REACHED THE CHAIN CAN BE STARTED AGAIN, 
     signIn();
     const wallet = new Wallet();
     const { accountId: id } = await creation.startCompanyHeldFromTheStart(A_COMPANY, WALLET, wallet, US);
-    await creation.forgetAnUnsentCreation(id);
+    expect(await creation.startAnUnfinishedCreationAgain(id, WALLET, null, wallet, US)).toEqual({ of: 'dropped' });
     /* RED WHEN: the creation is still kept after it is forgotten, so Create stays shut. */
     expect(creation.companiesBeingCreated()).toEqual([]);
     /* RED WHEN: forgetting the creation also drops the seat's keys of a company the service already lists. */
@@ -809,7 +778,9 @@ describe('A CREATION FROM WHICH NOTHING REACHED THE CHAIN CAN BE STARTED AGAIN, 
     const { accountId } = await creation.startCompanyHeldFromTheStart(A_COMPANY, WALLET, new Wallet(), US);
     await plantSent(accountId);
     /* RED WHEN: a creation already sent to the chain is forgotten, so it can never be carried on or finished. */
-    await expect(creation.forgetAnUnsentCreation(accountId)).rejects.toThrow(/signed or sent/);
+    expect(await creation.startAnUnfinishedCreationAgain(accountId, WALLET, null, new Wallet(), US)).toEqual({
+      of: 'on-the-chain'
+    });
     expect(creation.companiesBeingCreated()).toEqual([accountId]);
   });
 
@@ -817,7 +788,9 @@ describe('A CREATION FROM WHICH NOTHING REACHED THE CHAIN CAN BE STARTED AGAIN, 
     aService();
     signIn();
     /* RED WHEN: forgetting a company that is not kept here is taken as done. */
-    await expect(creation.forgetAnUnsentCreation('acc_AAAAAAAAAAAA')).rejects.toThrow(/keeps no creation/);
+    await expect(
+      creation.startAnUnfinishedCreationAgain('acc_AAAAAAAAAAAA', WALLET, null, new Wallet(), US)
+    ).rejects.toThrow(/keeps no creation/);
   });
 });
 
@@ -868,7 +841,7 @@ describe('A COMPANY KEPT HERE THAT THE SERVICE NEVER STORED', () => {
     await expect(creation.companyCreationStanding('acc_AAAAAAAAAAAA')).rejects.toBeInstanceOf(
       transport.NotOnTheService
     );
-    await creation.forgetAnUnsentCreation(id);
+    expect(await creation.startAnUnfinishedCreationAgain(id, WALLET, null, wallet, US)).toEqual({ of: 'dropped' });
     expect(creation.companiesBeingCreated()).toEqual([]);
   });
 });
@@ -1125,9 +1098,9 @@ describe('STARTING AN UNFINISHED CREATION AGAIN SETS IT ASIDE ONLY WHEN THE CHAI
     ttl
   });
   /** A creation signed and sent; the service reads it at `standing`; the device's chain read says `seen`. */
-  const sentWith = async (standing: Record<string, unknown>, seen: Seen | Error = absentAt(TTL + FIVE)) => {
+  const sentWith = async (standing: Record<string, unknown>, seen: Seen | Error = absentAt(TTL + FIVE + 1)) => {
     const states = { standing };
-    const service = aService({ states });
+    const service = aService({ states, creationFails: () => true });
     signIn();
     const wallet = new Wallet();
     const asked: { account: string; indexer: unknown; transactions: string[] }[] = [];
@@ -1169,7 +1142,7 @@ describe('STARTING AN UNFINISHED CREATION AGAIN SETS IT ASIDE ONLY WHEN THE CHAI
     expect(wallet.asks.filter((a) => a.kind === 'holders')).toHaveLength(0);
   });
 
-  for (const state of ['finish-owed', 'finish-expired', 'finish-sent', 'pay-key-owed', 'finished']) {
+  for (const state of ['finish-owed', 'finish-expired', 'pay-key-owed', 'finished']) {
     it(`NEVER SETS ASIDE A CREATION WHOSE DEPLOY LANDED: THE SERVICE SAYS ${state.toUpperCase()}`, async () => {
       const { accountId, wallet, b, asked } = await sentWith({ account: ACCOUNT, state });
       /* RED WHEN: a company whose deploy is on the chain is set aside, and its account is left unfinished. */
@@ -1236,8 +1209,8 @@ describe('STARTING AN UNFINISHED CREATION AGAIN SETS IT ASIDE ONLY WHEN THE CHAI
     expect(creation.companiesBeingCreated()).toEqual([accountId]);
   });
 
-  it("KEEPS THE CREATION ONE MILLISECOND BEFORE THE SERVICE'S MARGIN, AND SETS IT ASIDE AT IT", async () => {
-    const early = await sentWith(deploying, absentAt(TTL + FIVE - 1));
+  it('KEEPS THE CREATION AT THE LAST INSTANT OF THE MARGIN, AND SETS IT ASIDE ONE MILLISECOND AFTER', async () => {
+    const early = await sentWith(deploying, absentAt(TTL + FIVE));
     await walletCannotRead(early.wallet, early.accountId);
     /* RED WHEN: the margin is shorter than the service's five minutes. */
     expect(await again(early.accountId, early.wallet, early.b)).toEqual({ of: 'may-still-land', minutes: 1 });
@@ -1253,7 +1226,7 @@ describe('STARTING AN UNFINISHED CREATION AGAIN SETS IT ASIDE ONLY WHEN THE CHAI
   });
 
   it('SETS A CREATION ASIDE, NOT DELETES IT, ONCE A CLEAN READ SHOWS NO ACCOUNT PAST THE TIME TO LIVE AND THE MARGIN, KEEPING THE KEYS', async () => {
-    const { accountId, wallet, b } = await sentWith(deploying, absentAt(TTL + FIVE));
+    const { accountId, wallet, b } = await sentWith(deploying, absentAt(TTL + FIVE + 1));
     await walletCannotRead(wallet, accountId);
     /* RED WHEN: a deploy that cannot land and shows no account keeps the person from creating another company. */
     expect(await again(accountId, wallet, b)).toEqual({ of: 'dropped' });
@@ -1263,21 +1236,20 @@ describe('STARTING AN UNFINISHED CREATION AGAIN SETS IT ASIDE ONLY WHEN THE CHAI
     expect(creation.companyNameKeptHere(accountId)).toBe(A_COMPANY.name);
   });
 
-  it('NEVER SETS ASIDE A CREATION WHILE A COPY THE WALLET BUILT AGAIN AND HANDED ON CAN STILL LAND, THOUGH THE COPY KEPT HERE HAS RUN OUT', async () => {
+  it('NEVER SETS ASIDE A CREATION WHILE A COPY THE WALLET BUILT AGAIN AND SENT CAN STILL LAND, THOUGH THE SERVICE DID NOT KEEP IT AND THE COPY KEPT HERE HAS RUN OUT', async () => {
     const LATER = TTL + 30 * 60_000;
     const { accountId, wallet, asked } = await sentWith(deploying);
     /* The chain's newest block is past the kept copy's time and the margin; the copy carried again lives half an hour longer. */
     const b: creation.AccountCreationBuilder = {
       accountPresence: async (input: { account: string; indexer: unknown; transactions: string[] }) => {
         asked.push(input);
-        return absentAt(TTL + FIVE, input.transactions.includes('QUdBSU4=') ? LATER : TTL);
+        return absentAt(TTL + FIVE + 1, input.transactions.includes('QUdBSU4=') ? LATER : TTL);
       }
     };
     await walletCannotRead(wallet, accountId);
-    expect(
-      await creation.relayForTheCreation(accountId, 'QUdBSU4=', { what: 'creation-again', also: ['SU5BR0FJTg=='] })
-    ).toBe(true);
-    /* RED WHEN: the page judges by its own older copy alone, sets the creation aside while the copy the wallet relayed can still land, and the person founds a second company beside it. */
+    /* The service fails to keep it: the wallet sends it all the same. */
+    await recordsThroughThePage(accountId, { deploy: 'QUdBSU4=', inserts: ['SU5BR0FJTg=='] });
+    /* RED WHEN: the page judges by its own older copy alone, sets the creation aside while the copy the wallet sent can still land, and the person founds a second company beside it. */
     expect(await again(accountId, wallet, b)).toEqual({
       of: 'may-still-land',
       minutes: Math.ceil((LATER + FIVE - (TTL + FIVE)) / 60_000)
@@ -1286,16 +1258,16 @@ describe('STARTING AN UNFINISHED CREATION AGAIN SETS IT ASIDE ONLY WHEN THE CHAI
     expect(creation.companiesBeingCreated()).toEqual([accountId]);
   });
 
-  it('NEVER SETS ASIDE A CREATION WHILE THE SERVICE SAYS THE DEPLOY IT HOLDS CAN STILL BE SENT, THOUGH THIS TAB NEVER SAW THAT COPY', async () => {
-    const { accountId, wallet, b } = await sentWith({ account: null, state: 'deploy-sent' }, absentAt(TTL + FIVE));
+  it('NEVER SETS ASIDE A CREATION WHILE THE SERVICE SAYS THE DEPLOY IT HOLDS CAN STILL LAND, THOUGH THIS TAB NEVER SAW THAT COPY', async () => {
+    const { accountId, wallet, b } = await sentWith({ account: null, state: 'deploy-sent' }, absentAt(TTL + FIVE + 1));
     await walletCannotRead(wallet, accountId);
-    /* RED WHEN: a copy the wallet built again and relayed from another tab is not weighed, and a creation that can still land is set aside. */
+    /* RED WHEN: a copy the wallet built again and sent from another tab is not weighed, and a creation that can still land is set aside. */
     expect(await again(accountId, wallet, b)).toEqual({ of: 'not-confirmed' });
     expect(creation.companiesBeingCreated()).toEqual([accountId]);
   });
 
   it('FINISHES A CREATION SET ASIDE IF ITS ACCOUNT LATER APPEARS: THE SERVICE READS THE DEPLOY LANDED AND THE CREATION COMES BACK', async () => {
-    const { states, accountId, wallet, b, service } = await sentWith(deploying, absentAt(TTL + FIVE));
+    const { states, accountId, wallet, b, service } = await sentWith(deploying, absentAt(TTL + FIVE + 1));
     await walletCannotRead(wallet, accountId);
     expect(await again(accountId, wallet, b)).toEqual({ of: 'dropped' });
     expect(creation.companiesBeingCreated()).toEqual([]);
@@ -1307,7 +1279,7 @@ describe('STARTING AN UNFINISHED CREATION AGAIN SETS IT ASIDE ONLY WHEN THE CHAI
   });
 
   it('LEAVES A CREATION SET ASIDE ALONE WHILE ITS DEPLOY IS NOT ON THE CHAIN, AND TAKES IT UP BESIDE ANOTHER WITHOUT TOUCHING THAT ONE', async () => {
-    const { states, accountId, wallet, b } = await sentWith(deploying, absentAt(TTL + FIVE));
+    const { states, accountId, wallet, b } = await sentWith(deploying, absentAt(TTL + FIVE + 1));
     await walletCannotRead(wallet, accountId);
     expect(await again(accountId, wallet, b)).toEqual({ of: 'dropped' });
     /* RED WHEN: a creation set aside is taken up while the service reads its deploy as not landed. */
@@ -1324,7 +1296,7 @@ describe('STARTING AN UNFINISHED CREATION AGAIN SETS IT ASIDE ONLY WHEN THE CHAI
   });
 
   it('SETS ONE CREATION ASIDE WITHOUT TOUCHING THE OTHER, AND READS BACK SAVED KEYS WRITTEN IN THE OLDER SHAPE WITH BOTH', async () => {
-    const { states, accountId, wallet, b } = await sentWith(deploying, absentAt(TTL + FIVE));
+    const { states, accountId, wallet, b } = await sentWith(deploying, absentAt(TTL + FIVE + 1));
     await walletCannotRead(wallet, accountId);
     const other = await creation.startCompanyHeldFromTheStart({ ...A_COMPANY, name: 'Other Ltd' }, WALLET, wallet, US);
     /* RED WHEN: starting one again sets aside, drops or changes the other creation. */
@@ -1363,7 +1335,7 @@ describe('STARTING AN UNFINISHED CREATION AGAIN SETS IT ASIDE ONLY WHEN THE CHAI
   });
 
   it('NEVER DROPS A SIGNED CREATION BECAUSE ANOTHER ONE WAS STARTED AGAIN: EACH IS READ ON THE CHAIN FOR ITSELF', async () => {
-    const { accountId, wallet, b } = await sentWith(deploying, absentAt(TTL + FIVE - 1));
+    const { accountId, wallet, b } = await sentWith(deploying, absentAt(TTL + FIVE));
     await walletCannotRead(wallet, accountId);
     const other = await creation.startCompanyHeldFromTheStart({ ...A_COMPANY, name: 'Other Ltd' }, WALLET, wallet, US);
     /* RED WHEN: starting the unsent one again clears the sent one with it, or the sent one is dropped without its own chain read. */
@@ -1374,8 +1346,126 @@ describe('STARTING AN UNFINISHED CREATION AGAIN SETS IT ASIDE ONLY WHEN THE CHAI
     expect(keyring.seatHeldHere(other.accountId)).not.toBeNull();
   });
 
+  it('IS JUDGED BY THE COPY IN THE NEWEST SAVED KEYS: ONE BUILT AGAIN IN ANOTHER TAB CAN STILL LAND', async () => {
+    const LATER = TTL + 30 * 60_000;
+    const { accountId, wallet, asked } = await sentWith(deploying);
+    const b: creation.AccountCreationBuilder = {
+      accountPresence: async (input: { account: string; indexer: unknown; transactions: string[] }) => {
+        asked.push(input);
+        return absentAt(TTL + FIVE + 1, input.transactions.includes('TkVXRVI=') ? LATER : TTL);
+      }
+    };
+    await walletCannotRead(wallet, accountId);
+    sentElsewhere(accountId, 'TkVXRVI=');
+    /* RED WHEN: a tab left open judges by its older copy, sets the creation aside, and a second company is made beside one that can still land. */
+    expect(await again(accountId, wallet, b)).toMatchObject({ of: 'may-still-land' });
+    expect(asked.at(-1)!.transactions).toContain('TkVXRVI=');
+    expect(creationSavedFor(accountId)!.setAside).toBeUndefined();
+    expect(creation.companiesBeingCreated()).toEqual([accountId]);
+  });
+
+  it('NEVER DROPS AS UNSIGNED ONE THAT ANOTHER TAB HAS SIGNED AND SENT SINCE', async () => {
+    aService({ states: { standing: deploying } });
+    signIn();
+    const wallet = new Wallet();
+    const { accountId } = await creation.startCompanyHeldFromTheStart(A_COMPANY, WALLET, wallet, US);
+    sentElsewhere(accountId, DEPLOY);
+    /* RED WHEN: what this tab holds, in which nothing is signed yet, decides. */
+    expect(await again(accountId, wallet, null)).not.toEqual({ of: 'dropped' });
+    expect(creationSavedFor(accountId)).toBeDefined();
+    expect(creation.companiesBeingCreated()).toEqual([accountId]);
+  });
+
+  it('STOPS WHEN THE SAVED KEYS HAVE CHANGED AND CANNOT BE READ AGAIN', async () => {
+    const { accountId, wallet, b, asked } = await sentWith(deploying, absentAt(TTL + FIVE + 1));
+    await walletCannotRead(wallet, accountId);
+    sentElsewhere(accountId, DEPLOY);
+    wallet.opensNoKeys = true;
+    /* RED WHEN: a newer copy nobody could read is passed over and the older one judged. */
+    expect(await again(accountId, wallet, b)).toEqual({ of: 'not-confirmed' });
+    expect(asked).toEqual([]);
+    expect(creation.companiesBeingCreated()).toEqual([accountId]);
+  });
+
+  it('STOPS WHEN THE NEWEST SAVED KEYS NO LONGER KEEP IT', async () => {
+    const { accountId, wallet, b, asked } = await sentWith(deploying, absentAt(TTL + FIVE + 1));
+    await walletCannotRead(wallet, accountId);
+    const saved = current!.store.get(A.id)!;
+    const key = savedKeysKey(A.id);
+    const without = withoutCreation(openKeyring(keptSealed(saved.bundle), key).keyring, accountId);
+    current!.store.set(A.id, { bundle: sealKeyring(without, key).sealed, version: saved.version + 1 });
+    /* RED WHEN: a creation finished or forgotten elsewhere is said to be dropped from here. */
+    expect(await again(accountId, wallet, b)).toEqual({ of: 'not-confirmed' });
+    expect(asked).toEqual([]);
+  });
+
+  it('SETS NOTHING ASIDE WHEN THE SAVED KEYS CHANGE BETWEEN THE JUDGING AND THE WRITING', async () => {
+    const { accountId, wallet, asked } = await sentWith(deploying);
+    const b: creation.AccountCreationBuilder = {
+      accountPresence: async (input: { account: string; indexer: unknown; transactions: string[] }) => {
+        asked.push(input);
+        if (asked.length === 1) sentElsewhere(accountId, 'TkVXRVI=');
+        return absentAt(TTL + FIVE + 1);
+      }
+    };
+    await walletCannotRead(wallet, accountId);
+    /* RED WHEN: a judgement made on older saved keys is written over newer ones, or said to be done. */
+    expect(await again(accountId, wallet, b)).toEqual({ of: 'not-confirmed' });
+    expect(creationSavedFor(accountId)).toMatchObject({ deploy: { tx: 'TkVXRVI=' } });
+    expect(creationSavedFor(accountId)!.setAside).toBeUndefined();
+    expect(creation.companiesBeingCreated()).toEqual([accountId]);
+    /* RED WHEN: the change is still asked of the wallet at a later reading of the saved keys. */
+    await keyring.openKeysWithWallet(WALLET, wallet, US);
+    expect(creationSavedFor(accountId)!.setAside).toBeUndefined();
+  });
+
+  it('SAYS IT IS DROPPED ONLY ONCE THE SERVICE KEEPS THE SAVED KEYS THAT SAY SO', async () => {
+    let full = false;
+    const states = { standing: deploying };
+    aService({
+      states,
+      refuses: { 'PUT /api/me/keys': () => (full ? { status: 413, body: { error: 'too large' } } : null) }
+    });
+    signIn();
+    const wallet = new Wallet();
+    const { accountId } = await creation.startCompanyHeldFromTheStart(A_COMPANY, WALLET, wallet, US);
+    await plantSent(accountId);
+    await walletCannotRead(wallet, accountId);
+    const b: creation.AccountCreationBuilder = { accountPresence: async () => absentAt(TTL + FIVE + 1) };
+    full = true;
+    /* RED WHEN: a change the service did not keep is said as done, so another tab still finishes the company. */
+    expect(await again(accountId, wallet, b)).toEqual({ of: 'not-confirmed' });
+    expect(creation.companiesBeingCreated()).toEqual([accountId]);
+    full = false;
+    expect(await again(accountId, wallet, b)).toEqual({ of: 'dropped' });
+    expect(creationSavedFor(accountId)!.setAside).toBe(true);
+  });
+
+  it('CAN BE STARTED AGAIN ONCE MORE AFTER IT WAS TAKEN UP: ITS ACCOUNT IS ASKED FOR, AND NOTHING IS LEFT TO LAND', async () => {
+    const { accountId, wallet, b, asked } = await sentWith(deploying, absentAt(TTL + FIVE + 1, null));
+    await walletCannotRead(wallet, accountId);
+    const past: creation.AccountCreationBuilder = { accountPresence: async () => absentAt(TTL + FIVE + 1) };
+    expect(await again(accountId, wallet, past)).toEqual({ of: 'dropped' });
+    expect(creationSavedFor(accountId)).toMatchObject({ setAside: true, account: ACCOUNT, deploy: null, signed: null });
+    expect(await creation.takeUpACreationSetAside(accountId)).toBe(true);
+    /* RED WHEN: one taken up on the service's word can never be let go again, for want of a transaction to judge by. */
+    expect(await again(accountId, wallet, b)).toEqual({ of: 'dropped' });
+    expect(asked.map((a) => [a.account, a.transactions])).toEqual([[ACCOUNT, []]]);
+    expect(creation.companiesBeingCreated()).toEqual([]);
+  });
+
+  it('CAN BE STARTED AGAIN BY A FOUNDER WHOSE WALLET HAS READ NO ACCOUNT YET: OPENING THE SAVED KEYS NAMES ITS INDEXER', async () => {
+    const { accountId, wallet, b, asked } = await sentWith(deploying, absentAt(TTL + FIVE + 1));
+    wallet.refusesHolders = 'unreadable';
+    wallet.namesIndexerWithKeys = true;
+    await reload(wallet);
+    /* RED WHEN: only a completed read of an account names the indexer, so a first company that never landed is stuck for good. */
+    expect(await again(accountId, wallet, b)).toEqual({ of: 'dropped' });
+    expect(asked.map((a) => a.indexer)).toEqual([ITS_INDEXER]);
+  });
+
   it('REFUSES A COMPANY THIS TAB KEEPS NO CREATION OF, AND DROPS NOTHING OF A COMPANY SOMEBODY ELSE STARTED', async () => {
-    const { accountId, wallet, b } = await sentWith(deploying, absentAt(TTL + FIVE));
+    const { accountId, wallet, b } = await sentWith(deploying, absentAt(TTL + FIVE + 1));
     await walletCannotRead(wallet, accountId);
     /* RED WHEN: starting again a company that is not kept here is taken as done. */
     await expect(creation.startAnUnfinishedCreationAgain('acc_AAAAAAAAAAAA', WALLET, b, wallet, US)).rejects.toThrow(

@@ -1,5 +1,5 @@
 /**
- * The boundary between the product and Midnight: the Ledger, ProofSystem and CommitmentScheme interfaces and their simulations.
+ * The boundary between the product and Midnight: the Ledger and CommitmentScheme interfaces and their simulations.
  * Browser entry points import it, so reach `vaults-core/midnight/` only through a dynamic import or the SDK's WebAssembly joins the page.
  */
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -19,7 +19,6 @@ import type {
   StateChange,
   TxRef
 } from './ledger-port.js';
-export { type Circuit, type ProofSystem, SimulatedProofSystem } from './proof-system.js';
 import { SIMULATED_COMPANY_CHANGE_MARK } from './simulated-payloads.js';
 
 export { type CommitmentScheme, SimulatedCommitments } from './commitment-scheme.js';
@@ -39,10 +38,7 @@ export {
   type StateChange,
   type StateView,
   type TxRef,
-  type VaultTxArrival,
-  type VaultTxSent,
-  type WriteInFlight,
-  type WriteStart
+  type WriteInFlight
 } from './ledger-port.js';
 
 /**

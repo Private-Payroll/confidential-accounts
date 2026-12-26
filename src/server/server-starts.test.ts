@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { describeDb } from '../db/connect.js';
+import { DATABASE_WAKE } from '../db/migrate.js';
 import { theNetwork } from '../network-setting.js';
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
@@ -52,13 +53,10 @@ for (const wiring of ['simulated', 'chain'] as const) {
 /** The network this pair is compiled for, read rather than spelled out. */
 const NETWORK = theNetwork({});
 
-/** A proof server address that is well formed and reaches nothing, like `NOWHERE`. */
-const NO_PROVER = 'http://127.0.0.1:1'; // not-a-secret: a port nothing listens on
-
 /** A deployment for each case that expects a listen: nothing is dialled at start, and both addresses reach nothing. */
-function withADeployment(dir: string): void {
+function withADeployment(dir: string, network: string): void {
   mkdirSync(storeDir(dir, NETWORK), { recursive: true });
-  writeFileSync(deploymentRecordPath(dir, NETWORK), JSON.stringify({ network: NETWORK, contractAddress: '0200aabb' }));
+  writeFileSync(deploymentRecordPath(dir, NETWORK), JSON.stringify({ network, contractAddress: '0200aabb' }));
 }
 
 /** The line the server prints once it is listening. */
@@ -69,15 +67,22 @@ type Started = { out: string; code: number | null; listened: boolean };
 /** What a case's start left running after it was stopped, read by the check after every case. */
 const leftRunning: number[] = [];
 
+/** How long a start is watched before it is stopped: room for a slow machine to load the whole service. */
+const A_START_MAY_TAKE_MS = 25_000;
+/** A start whose database never answers waits for it to wake first, for as long as the service itself waits. */
+const A_START_WAITING_FOR_ITS_DATABASE_MAY_TAKE_MS =
+  A_START_MAY_TAKE_MS + (DATABASE_WAKE.tries - 1) * DATABASE_WAKE.pauseMs;
+
 /** Starts the entry point in its own directory; answers what it printed at the listening banner, its exit, or the deadline. */
 async function start(
   envFile: string | null,
   overrides: Record<string, string | undefined>,
-  deployment: 'configured' | 'none' = 'configured'
+  deployment: 'configured' | 'elsewhere' = 'configured',
+  mayTakeMs = A_START_MAY_TAKE_MS
 ): Promise<Started> {
   const dir = mkdtempSync(join(tmpdir(), 'mn-start-'));
   if (envFile !== null) writeFileSync(join(dir, '.env'), envFile);
-  if (deployment === 'configured') withADeployment(dir);
+  withADeployment(dir, deployment === 'configured' ? NETWORK : 'another');
   /* The folder of migrations is read from the directory the server is started in, which is this one. */
   mkdirSync(join(dir, 'db'));
   symlinkSync(join(REPO, 'db', 'migrations'), join(dir, 'db', 'migrations'));
@@ -90,7 +95,6 @@ async function start(
     PORT: '0', // ephemeral: never seizes 8787
     ...(await aProjectTokenSettingForTheNetwork())
   };
-  if (deployment === 'configured') env.MIDNIGHT_PROVER_URL = NO_PROVER;
   for (const [k, v] of Object.entries(overrides)) {
     if (v === undefined) delete env[k];
     else env[k] = v;
@@ -101,7 +105,7 @@ async function start(
   return await new Promise<Started>((resolveStarted) => {
     let out = '';
     let done = false;
-    const timer = setTimeout(() => finish(null, out.includes(LISTENING)), 25_000);
+    const timer = setTimeout(() => finish(null, out.includes(LISTENING)), mayTakeMs);
     function finish(code: number | null, listened: boolean): void {
       if (done) return;
       done = true;
@@ -149,14 +153,13 @@ describe('starting the payroll server', () => {
 
   it('names every setting it needs and was not given, in one refusal', async () => {
     // RED WHEN: the start stops at the first missing setting, so each is found by starting again.
-    const r = await start(null, { DATABASE_URL: undefined, MIDNIGHT_PROVER_URL: undefined });
+    const r = await start(null, { DATABASE_URL: undefined });
     expect(r.out).toContain('DATABASE_URL is not set');
-    expect(r.out).toContain('MIDNIGHT_PROVER_URL is not set');
     expect(r.code).toBe(1);
 
     // RED WHEN: with the database named, the rest go unsaid until a later check, which finds them one at a time.
     const token = Object.keys(await aProjectTokenSettingForTheNetwork());
-    const rest = ['MIDNIGHT_PROVER_URL', ...token];
+    const rest = token;
     const later = await start(null, {
       DATABASE_URL: NOWHERE,
       ...Object.fromEntries(rest.map((name) => [name, undefined]))
@@ -199,20 +202,17 @@ describe('starting the payroll server', () => {
     expect(r.out).toContain('ALLOW_SIMULATED_COMPANY_ADDRESS=1');
   });
 
-  /** No deployment: it says what is missing and exits, without a stack, without listening and without falling back. */
-  it('THE CASE THIS FILE EXISTS FOR: no deployment, so it says what is missing and exits', async () => {
-    const r = await start(`DATABASE_URL=${database}\n`, { DATABASE_URL: undefined }, 'none');
+  /** A record of another network's deployment: it says so and exits, without a stack, without listening and without falling back. */
+  it('THE CASE THIS FILE EXISTS FOR: a deployment of another network, so it says what is wrong and exits', async () => {
+    const r = await start(`DATABASE_URL=${database}\n`, { DATABASE_URL: undefined }, 'elsewhere');
 
     expect(r.listened, r.out).toBe(false);
     expect(r.code).toBe(1);
 
-    /*
-     * What is wrong. A chain whose companies are founded from their signers' browsers has no deployment record on
-     * this machine, so the first fact missing is the proof server, which has no default.
-     */
+    /* What is wrong. */
     expect(r.out).toContain('cannot start');
     expect(r.out).toContain('nothing has been served');
-    expect(r.out).toContain('proof server');
+    expect(r.out).toContain('was written for "another"');
 
     /* No stack, and no internals. */
     expect(r.out).not.toMatch(/\n\s+at /);
@@ -222,31 +222,30 @@ describe('starting the payroll server', () => {
     expect(r.out.toLowerCase()).not.toContain('simulated');
   });
 
-  /** The positive control: only the record and the prover differ from the case above. */
+  /** The positive control: only the record's network differs from the case above. */
   it('and the same start with the deployment in place does listen', async () => {
     const r = await start(`DATABASE_URL=${database}\n`, { DATABASE_URL: undefined }, 'configured');
     expect(r.listened, r.out).toBe(true);
     expect(r.out).not.toContain('cannot start');
   });
 
-  /** A record without a proof server is refused by name: a refusal wired to the first missing fact only is caught here. */
-  it('a deployment record without a proof server is still refused, by name', async () => {
-    const r = await start(
-      `DATABASE_URL=${database}\n`,
-      { DATABASE_URL: undefined, MIDNIGHT_PROVER_URL: undefined },
-      'configured'
-    );
-    expect(r.listened, r.out).toBe(false);
-    expect(r.code).toBe(1);
-    expect(r.out).toContain('proof server');
-    expect(r.out, 'the refusal is still talking about the deployment record, which is present').not.toContain(
-      'nothing for the product to talk to'
-    );
+  /** RED WHEN: a deployment whose settings still name the proof server it once needed refuses to start. */
+  it('a deployment that still names a proof server starts, and is told of none', async () => {
+    const r = await start(`DATABASE_URL=${database}\nMIDNIGHT_PROVER_URL=http://127.0.0.1:1\n`, {
+      DATABASE_URL: undefined
+    });
+    expect(r.listened, r.out).toBe(true);
+    expect(r.out).not.toMatch(/proof server|proofs /u);
   });
 
   /** A database that cannot be asked about its migrations is a server that does not start. */
   it('a database that cannot be asked about its migrations is refused, and does not listen', async () => {
-    const r = await start(`DATABASE_URL=${NOWHERE}\n`, { DATABASE_URL: undefined }, 'configured');
+    const r = await start(
+      `DATABASE_URL=${NOWHERE}\n`,
+      { DATABASE_URL: undefined },
+      'configured',
+      A_START_WAITING_FOR_ITS_DATABASE_MAY_TAKE_MS
+    );
     expect(r.listened, r.out).toBe(false);
     expect(r.code).toBe(1);
     expect(r.out).toContain('THE DATABASE DID NOT ANSWER');

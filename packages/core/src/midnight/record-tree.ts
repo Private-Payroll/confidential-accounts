@@ -21,8 +21,6 @@ export {
   signTreeHeader,
   type TransitionInput,
   transitionRefusal,
-  type TransitionStop,
-  transitionStopSaid,
   treeBatchOf,
   type TreeChange,
   type TreeHeader,
@@ -73,3 +71,4 @@ export {
   type TreeSibling,
   ZERO
 } from './record-tree-leaves.js';
+export { type TransitionStop, transitionStopSaid, UNOPENED } from './record-tree-stops.js';

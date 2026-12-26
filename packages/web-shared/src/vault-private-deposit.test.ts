@@ -7,6 +7,7 @@ import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-c
 import { describe, expect, it } from 'vitest';
 
 import { VaultSecretBeingChanged } from './deposit-on-device.js';
+import { DepositNotYetSeen } from './private-deposit-in-flight.js';
 import {
   ACCOUNT,
   aServiceThatLies,
@@ -22,14 +23,16 @@ import {
   PARAMS,
   readOnTheDevice,
   serviceFrom,
+  type StandInService,
+  type StepsTaken,
+  theWalletOver,
   VAULT,
   view,
   walletKey,
   walletReadsTheVault
 } from './vault-operation.test-support.js';
 import { openCompanyVaultPool } from './vault-pool-opened.js';
-import { depositIntoCompanyVault, DepositNotYetSeen } from './vault-private-deposit.js';
-import { type VaultService } from './vault-service.js';
+import { depositIntoCompanyVault } from './vault-private-deposit.js';
 import { VaultAskFailed, type VaultBuilderClient } from './vault-worker-client.js';
 
 /** The shared stand-in builder, with each transaction it reads calling this vault's deposit, as a deposit's does. */
@@ -68,10 +71,11 @@ describe('THE POOL AND A DEPOSIT', () => {
     const s = new Map<WireRecord, MemorySealedPoolStore>();
     return (r: WireRecord) => s.get(r) ?? s.set(r, new MemorySealedPoolStore()).get(r)!;
   };
-  const poolDoors = (service: VaultService, records = stores()) => ({
+  const poolDoors = (service: StandInService & StepsTaken, records = stores()) => ({
     ...pacing,
     ...walletReadsTheVault,
     service,
+    handOver: theWalletOver(service),
     indexer: indexerOf(service),
     builder: { vaultOnChain: readOnTheDevice },
     me,
@@ -248,7 +252,7 @@ describe('THE POOL AND A DEPOSIT', () => {
         builder: builder(log),
         pay: async () => {
           log.push('paid');
-          return { transaction: 'X', leaves: [] };
+          return 'X';
         }
       },
       VAULT,
@@ -301,7 +305,7 @@ describe('THE POOL AND A DEPOSIT', () => {
         builder: stopsAfterTheBuild,
         pay: async () => {
           log.push('paid');
-          return { transaction: 'X', leaves: [] };
+          return 'X';
         }
       },
       VAULT,
@@ -331,7 +335,7 @@ describe('THE POOL AND A DEPOSIT', () => {
         }),
         pay: async () => {
           log.push('paid');
-          return { transaction: 'X', leaves: [] };
+          return 'X';
         }
       },
       VAULT,
@@ -360,7 +364,7 @@ describe('THE POOL AND A DEPOSIT', () => {
           builder: builder(log),
           pay: async () => {
             log.push('paid');
-            return { transaction: 'X', leaves: [] };
+            return 'X';
           }
         },
         VAULT,
@@ -397,7 +401,7 @@ describe('THE POOL AND A DEPOSIT', () => {
           builder: builder(goes),
           pay: async () => {
             goes.push('paid');
-            return { transaction: 'X', leaves: [] };
+            return 'X';
           }
         },
         VAULT,
@@ -425,7 +429,7 @@ describe('THE POOL AND A DEPOSIT', () => {
         builder: builder(log),
         pay: async () => {
           log.push('paid');
-          return { transaction: 'X', leaves: [] };
+          return 'X';
         }
       },
       VAULT,
@@ -451,7 +455,7 @@ describe('THE POOL AND A DEPOSIT', () => {
         builder: builder(log),
         pay: async () => {
           log.push('paid');
-          return { transaction: 'X', leaves: [] };
+          return 'X';
         }
       },
       VAULT,
@@ -494,7 +498,7 @@ describe('THE POOL AND A DEPOSIT', () => {
         builder: counting,
         pay: async () => {
           log.push('paid');
-          return { transaction: 'X', leaves: [] };
+          return 'X';
         }
       },
       VAULT,
@@ -537,7 +541,7 @@ describe('THE POOL AND A DEPOSIT', () => {
             return base.deposit(i);
           }
         },
-        pay: async () => ({ transaction: 'X', leaves: [] })
+        pay: async () => 'X'
       },
       VAULT,
       { token: 'ab'.repeat(32), value: 7n }
@@ -623,7 +627,7 @@ describe('THE POOL AND A DEPOSIT', () => {
           builder: builder(log),
           pay: async () => {
             log.push('paid');
-            return { transaction: 'X', leaves: [] };
+            return 'X';
           }
         },
         VAULT,
@@ -672,7 +676,7 @@ describe('THE POOL AND A DEPOSIT', () => {
           builder: builder(log),
           pay: async () => {
             log.push('paid');
-            return { transaction: 'X', leaves: [] };
+            return 'X';
           }
         },
         VAULT,
@@ -718,7 +722,7 @@ describe('THE POOL AND A DEPOSIT', () => {
           builder: builder(log),
           pay: async () => {
             log.push('paid');
-            return { transaction: 'X', leaves: [] };
+            return 'X';
           }
         },
         VAULT,

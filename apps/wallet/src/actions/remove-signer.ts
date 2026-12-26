@@ -8,13 +8,10 @@ import { type Hex, HEX64 as LEAF } from 'vaults-core/core/crypto.js';
 import { isSignerRole, type SignerRole } from 'vaults-core/core/roles.js';
 import { removalRefusal } from 'vaults-core/core/vault-approvers.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
-import { payKeyCircuitsHere } from 'vaults-core/midnight/pay-key-commitment.js';
-import { directoryChangeFiledHere } from 'vaults-web-shared/anchored-on-the-way-in.js';
 import type { ThresholdChangeSteps } from 'vaults-web-shared/company-change-on-device.js';
 import type { RoundChangeOnTheWire } from 'vaults-web-shared/governed-call-builder.js';
 import { nothingWasSentBy, withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
 import { ApprovalNotOwed, WithdrawnWhileSent } from 'vaults-web-shared/proposal-approved-on-device.js';
-import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { removalApproversHere } from 'vaults-web-shared/removal-approvers-here.js';
 import { openTheRoundHere } from 'vaults-web-shared/round-opened-here.js';
 import { removalsOpenHere } from 'vaults-web-shared/seats-leaving-here.js';
@@ -23,18 +20,11 @@ import {
   type RemovalOutcome,
   removeSignerOnDevice
 } from 'vaults-web-shared/signer-removed-on-device.js';
-import { attestedIn, leaversStatementIn } from 'vaults-web-shared/vault-page-doors.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 
-import { admittedSeatsHere, approversHere, runsOutrunHere } from './approvers-here.js';
-import {
-  type CompanyChain,
-  type CompanyReach,
-  companyReachFor,
-  governanceDoorsFor,
-  governanceRecordsFor,
-  keptReach
-} from './company-reach.js';
+import { approversHere, runsOutrunHere } from './approvers-here.js';
+import { governanceRecordsFor } from './company-doors-of-the-step.js';
+import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import {
   type ActionDefinition,
   type ActionStep,
@@ -55,11 +45,11 @@ import {
   type ProposalKind,
   type RoundHere
 } from './proposal-kinds.js';
+import { removalDoorsFor } from './removal-doors.js';
+import { finishTheRemoval, removalUnfinishedIn, secretsChangedAfter } from './removal-finished-here.js';
 import { removalReachFor, rosterForARemovalHere, UNREAD_SEAT_NAME } from './roster-for-a-removal.js';
 import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
-import { anchorDoorsIn } from './upkeep-anchor-doors.js';
-import { rotationDoorsIn } from './upkeep-rotation-doors.js';
 import type { VaultsChangedTold } from './vault-secrets-changed-here.js';
 
 /**
@@ -236,52 +226,6 @@ const leavingOf = (round: RoundHere, whyOf: (k: string, v?: Readonly<Record<stri
   return { name: read.name };
 };
 
-/**
- * The wallet's doors for a removal: the governance doors, plus the leaving seat's statement, the directory's change and
- * anchor, the changes kept here and the company key's change, each from this wallet's own reads; each send sets `handed.over`.
- */
-export function removalDoorsFor(
-  r: CompanyReach,
-  sleep: (ms: number) => Promise<void>,
-  handed: Handed,
-  o: { readonly waitMs?: number; readonly everyMs?: number } = {}
-): RemovalDoors {
-  let anchor: ReturnType<typeof anchorDoorsIn> | null = null;
-  const anchored = () => (anchor ??= anchorDoorsIn(r));
-  let rotation: ReturnType<typeof rotationDoorsIn> | null = null;
-  const rotating = () => (rotation ??= rotationDoorsIn(r));
-  return {
-    ...governanceDoorsFor(r, sleep, handed, o),
-    /* The vault check the shared code runs at the raise, every approval and the carrying out counts every open run. */
-    approvers: () => approversHere(r, () => runsOutrunHere(r), { removal: true }),
-    admittedSeats: () => admittedSeatsHere(r),
-    leaversStatement: async (seat) => leaversStatementIn(attestedIn(await r.roster()), seat, r.label, r.account),
-    directoryChange: async (change, signedFor) => {
-      handed.over = true;
-      return directoryChangeFiledHere(await anchored(), change, signedFor);
-    },
-    anchorDirectory: async () => {
-      handed.over = true;
-      return anchorTheRecordsHere(await anchored());
-    },
-    companyKey: {
-      filings: async () => (await rotating()).filings(),
-      served: async () => (await rotating()).served(),
-      payKeyOpened: async (copy, ask) => (await rotating()).payKeyOpened(copy, ask),
-      payKeyCircuits: payKeyCircuitsHere,
-      account: r.account.toLowerCase() as Hex,
-      onChain: async () => (await rotating()).onChain(),
-      waiting: async () => (await rotating()).waiting!(),
-      admitted: async () => (await rotating()).admitted!(),
-      revoked: async () => (await rotating()).revoked(),
-      file: async (change, signedFor) => {
-        handed.over = true;
-        return (await rotating()).file(change, signedFor);
-      }
-    }
-  };
-}
-
 /** The wallet's doors for the removal of `leaf`, with the roster read as that removal reads it (`removalReachFor`). */
 const doorsOf = (
   r: CompanyReach,
@@ -366,24 +310,11 @@ const carryOutFor =
       );
     }
     ctx.tell({ rotation: out.rotation?.state ?? 'not-tried' });
-    try {
-      ctx.tell({
-        ...(await reach.afterCarried(ctx, await renewed(), {
-          leaf: a.leaf,
-          round: { id: round.id, chainId: round.chainId }
-        }))
-      });
-    } catch (e) {
-      /*
-       * The chain has carried the removal out, so nothing here undoes or hides it: the change is told as not started, with
-       * the stop's code (never its message) unless the person pressed Stop; a staying signer or the upkeep finishes it.
-       */
-      ctx.tell(
-        e instanceof ActionStopped
-          ? { vaultSecrets: 'not-started' }
-          : { vaultSecrets: 'not-started', vaultSecretsWhy: codeOfError(e) }
-      );
-    }
+    /* The chain has carried the removal out, so nothing here undoes or hides it. */
+    await secretsChangedAfter(ctx, reach.afterCarried, renewed, {
+      leaf: a.leaf,
+      round: { id: round.id, chainId: round.chainId }
+    });
     return undefined;
   };
 
@@ -495,11 +426,17 @@ export function removalKind(
   return kind;
 }
 
+/** The act a removal is the first half of: its lines go in the removal's one question, and it is told once that is answered yes. */
+export interface RemovalWithin {
+  readonly lines: () => readonly Words[];
+  readonly confirmed: (ctx: StepContext) => Promise<void>;
+}
+
 /**
  * The removal action: read the company and whose seat it takes, for the person to confirm before anything is sent; the
  * upkeep, the raise (checked first), the one carry step, the upkeep again, telling the page where it got to.
  */
-export function removeSignerAction(reach: RemoveSignerReach): ActionDefinition {
+export function removeSignerAction(reach: RemoveSignerReach, within?: RemovalWithin): ActionDefinition {
   return Object.freeze({
     headline: 'act.remove-signer.headline',
     shown: async (intent: ActIntent): Promise<readonly ShownLine[]> => [
@@ -527,12 +464,22 @@ export function removeSignerAction(reach: RemoveSignerReach): ActionDefinition {
       const here = approving();
       /* Whose seat the person confirmed in the first step, before anything is sent: what the raise seals, as it was shown. */
       let leaving: Leaving | null = null;
+      /* Set where the chain carried this removal out before and nobody finished it: then it is finished, and nothing is raised. */
+      let finishing = false;
       const seat: ActionStep = {
         title: { key: 'act.remove-signer.step.seat' },
         run: async (ctx) => {
           const r = await read.at(ctx);
           const a = askedOf(intent);
           if ('key' in a) throw new StepRefused(a);
+          finishing = within === undefined && (await removalUnfinishedIn(r, a.leaf));
+          if (finishing) {
+            await ctx.confirm([
+              { key: 'act.remove-signer.confirm.finishing', values: { leaf: a.leaf } },
+              { key: 'act.remove-signer.shown.vault-secrets' }
+            ]);
+            return;
+          }
           /* A removal the chain would refuse, or a roster that cannot be read, is refused here, before the person is asked to confirm it. */
           let named: Awaited<ReturnType<typeof leavingRead>>;
           try {
@@ -542,9 +489,11 @@ export function removeSignerAction(reach: RemoveSignerReach): ActionDefinition {
             return stoppedAs(e, { over: false }, 'not-raised', why);
           }
           await ctx.confirm([
+            ...(within?.lines() ?? []),
             ...named.confirm,
             ...(await withdrawnBeforeOf(doorsOf(r, reach, ctx, { over: false }, a.leaf), r, a))
           ]);
+          await within?.confirmed(ctx);
           leaving = named.read;
         }
       };
@@ -556,6 +505,15 @@ export function removeSignerAction(reach: RemoveSignerReach): ActionDefinition {
           const a = askedOf(intent);
           if ('key' in a) throw new StepRefused(a);
           const handed: Handed = { over: false };
+          if (finishing) {
+            try {
+              await finishTheRemoval(ctx, read, reach, a.leaf, handed);
+            } catch (e) {
+              return stoppedAs(e, handed, 'not-finished', why);
+            }
+            ctx.tell({ state: REMOVE_SIGNER_STATE.carried });
+            return;
+          }
           let out: RemovalOutcome;
           try {
             if (leaving === null) throw new StepRefused(why('not-read-to-raise'));

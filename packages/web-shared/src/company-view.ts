@@ -62,8 +62,6 @@ type ReadsOnce = Pick<
   | 'list'
   | 'standing'
   | 'callState'
-  | 'vaultChain'
-  | 'payoutState'
   | 'authority'
   | 'committeeChange'
 >;
@@ -247,8 +245,6 @@ export function companyViewFor<H extends HoldersStanding>(
       ),
     standing: (proposal) => guarded(st, () => st.kept.get(`standing:${proposal}`, () => st.src.standing(proposal))),
     callState: () => guarded(st, () => st.kept.get('callState', () => st.src.callState())),
-    vaultChain: (vault) => guarded(st, () => st.kept.get(`vault:${vault}:chain`, () => st.src.vaultChain(vault))),
-    payoutState: (vault) => guarded(st, () => st.kept.get(`vault:${vault}:payout`, () => st.src.payoutState(vault))),
     authority: () => guarded(st, () => st.kept.get('authority', () => st.src.authority())),
     committeeChange: () => guarded(st, () => st.kept.get('committee-change', () => st.src.committeeChange())),
     roles: (asked) => guarded(st, () => rolesKept(st, asked)),

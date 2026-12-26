@@ -19,7 +19,7 @@ const ACCOUNT = 'c0'.repeat(32);
 const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   seat: null as unknown,
   grants: null as unknown,
@@ -106,7 +106,6 @@ const stopped = (refused?: string, over: Record<string, unknown> = {}) => ({
   of: 'stopped',
   step: 2,
   steps: 4,
-  relayed: 0,
   unconfirmed: 0,
   why: 'check-failed',
   ...(refused === undefined ? {} : { refused }),
@@ -115,7 +114,7 @@ const stopped = (refused?: string, over: Record<string, unknown> = {}) => ({
 const reset = (): void => {
   kr.user = { id: 'u1' };
   kr.acts = [];
-  kr.ended = { of: 'done', steps: 1, relayed: 0 };
+  kr.ended = { of: 'done', steps: 1 };
   kr.seat = HERE;
   kr.after = null;
   kr.reads = 0;
@@ -228,7 +227,7 @@ describe('what the page asks of the wallet', () => {
   /* RED WHEN: the page is not told where the change stands, or how many have signed. */
   it('hands back where the change stands, how many signed and how many are needed', async () => {
     reset();
-    kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: { state: 'waiting-for-signers', filed: 1, needed: 2 } };
+    kr.ended = { of: 'done', steps: 3, outcome: { state: 'waiting-for-signers', filed: 1, needed: 2 } };
     const { giveReadAccess } = await load();
     expect(await giveReadAccess('u1', aViewOf(COMPANY), { code: 'abc', role: 'limited' })).toEqual({
       of: 'done',
@@ -257,7 +256,7 @@ describe('what the page asks of the wallet', () => {
     expect(await why('act.grant-read.why.filed-meanwhile')).toMatchObject({ why: 'filed-meanwhile', partial: false });
     expect(await why('act.grant-read.why.no-seat')).toMatchObject({ why: 'seat' });
     expect(await why('act.grant-read.why.not-filed')).toMatchObject({ why: 'not-filed', partial: true });
-    expect(await why(undefined, { relayed: 1 })).toMatchObject({ why: 'stopped', partial: true, handedOver: true });
+    expect(await why(undefined, { unconfirmed: 1 })).toMatchObject({ why: 'stopped', partial: true, handedOver: true });
     expect(await why('act.grant-read.why.something-new')).toMatchObject({ why: 'other', partial: true });
   });
 
@@ -291,7 +290,7 @@ describe('signing a waiting change from a second seat', () => {
     before();
     const waiting = await waitingGive();
     kr.after = grantsWith({ inForce: [RHEA], waiting: signedBy(2, [RHEA, ABE], [0, 1]), bar: 3 });
-    kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: { state: 'waiting-for-signers', filed: 2, needed: 3 } };
+    kr.ended = { of: 'done', steps: 3, outcome: { state: 'waiting-for-signers', filed: 2, needed: 3 } };
     const { approveWaitingChange } = await load();
     const ended = await approveWaitingChange('u1', aViewOf(COMPANY), { code: 'abc', role: 'limited' }, waiting);
     expect(kr.acts).toEqual([
@@ -306,7 +305,7 @@ describe('signing a waiting change from a second seat', () => {
     const waiting = await waitingGive();
     const other = grantEntryOf({ recipient: key(7), person: 'zed', role: 'limited' });
     kr.after = grantsWith({ inForce: [RHEA], waiting: signedBy(2, [RHEA, other], [1]) });
-    kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: { state: 'waiting-for-signers', filed: 1, needed: 2 } };
+    kr.ended = { of: 'done', steps: 3, outcome: { state: 'waiting-for-signers', filed: 1, needed: 2 } };
     const { approveWaitingChange } = await load();
     expect(await approveWaitingChange('u1', aViewOf(COMPANY), { code: 'zzz', role: 'limited' }, waiting)).toMatchObject(
       { carries: 'not-the-waiting-change' }
@@ -318,7 +317,7 @@ describe('signing a waiting change from a second seat', () => {
     before();
     const waiting = await waitingGive();
     kr.after = grantsWith({ inForce: [RHEA], waiting: signedBy(2, [RHEA, ABE], [0]) });
-    kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: { state: 'waiting-for-signers', filed: 1, needed: 2 } };
+    kr.ended = { of: 'done', steps: 3, outcome: { state: 'waiting-for-signers', filed: 1, needed: 2 } };
     const { approveWaitingChange } = await load();
     expect(await approveWaitingChange('u1', aViewOf(COMPANY), { code: 'abc', role: 'limited' }, waiting)).toMatchObject(
       { carries: 'not-the-waiting-change' }
@@ -331,7 +330,7 @@ describe('signing a waiting change from a second seat', () => {
     const waiting = await waitingGive();
     const other = grantEntryOf({ recipient: key(6), person: 'abe', role: 'accountant' });
     kr.after = grantsWith({ inForce: [RHEA], waiting: signedBy(2, [RHEA, other], [1]) });
-    kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: { state: 'waiting-for-signers', filed: 1, needed: 2 } };
+    kr.ended = { of: 'done', steps: 3, outcome: { state: 'waiting-for-signers', filed: 1, needed: 2 } };
     const { approveWaitingChange } = await load();
     expect(
       await approveWaitingChange('u1', aViewOf(COMPANY), { code: 'abc', role: 'accountant' }, waiting)
@@ -342,7 +341,7 @@ describe('signing a waiting change from a second seat', () => {
   it('says the change is in force when the wallet says so, without reading again', async () => {
     before();
     const waiting = await waitingGive();
-    kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: { state: 'in-force', filed: 2, needed: 2 } };
+    kr.ended = { of: 'done', steps: 3, outcome: { state: 'in-force', filed: 2, needed: 2 } };
     const { approveWaitingChange } = await load();
     expect(await approveWaitingChange('u1', aViewOf(COMPANY), { code: 'abc', role: 'limited' }, waiting)).toMatchObject(
       { carries: 'in-force' }
@@ -356,7 +355,7 @@ describe('signing a waiting change from a second seat', () => {
     kr.grants = grantsWith({ inForce: [RHEA, ABE], waiting: signedBy(2, [RHEA], [0]) });
     const waiting = await waitingGive();
     kr.after = grantsWith({ inForce: [RHEA, ABE], waiting: signedBy(2, [RHEA], [0, 1]), bar: 3 });
-    kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: { state: 'waiting-for-signers', filed: 2, needed: 3 } };
+    kr.ended = { of: 'done', steps: 3, outcome: { state: 'waiting-for-signers', filed: 2, needed: 3 } };
     const { approveWaitingChange } = await load();
     expect(await approveWaitingChange('u1', aViewOf(COMPANY), { takeAway: key(6) }, waiting)).toMatchObject({
       carries: 'signed'
@@ -376,7 +375,7 @@ describe('signing a waiting change from a second seat', () => {
     before();
     const waiting = await waitingGive();
     kr.fail = new Error('withheld');
-    kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: { state: 'waiting-for-signers', filed: 2, needed: 3 } };
+    kr.ended = { of: 'done', steps: 3, outcome: { state: 'waiting-for-signers', filed: 2, needed: 3 } };
     const { approveWaitingChange } = await load();
     expect(await approveWaitingChange('u1', aViewOf(COMPANY), { code: 'abc', role: 'limited' }, waiting)).toMatchObject(
       { carries: 'unread' }

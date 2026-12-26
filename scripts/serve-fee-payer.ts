@@ -93,8 +93,7 @@ async function main() {
         setup.ceiling
       ),
     codec: finalisedTransactionCodec(),
-    secret: setup.secret,
-    capacity: async () => ({ dust: payerLive.dust(), night: payerLive.night() })
+    secret: setup.secret
   });
 
   await new Promise<void>((resolve) => {

@@ -19,10 +19,12 @@ import { amountOnTheRun } from 'vaults-core/core/run-drawing.js';
 import { signRunFiling } from 'vaults-core/core/run-filing.js';
 import { openSealedRun } from 'vaults-core/core/run-legs.js';
 import type { RosterEmployee, SealedProposal } from 'vaults-core/core/types.js';
-import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { payeeFor } from 'vaults-core/testing/payees.js';
-import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { type InvitingCompany } from 'vaults-web-shared/invitation-refusals.js';
 import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import { legPaymentsHere } from 'vaults-web-shared/material-made-here.js';
 import { payableFactsOf, periodsPastDraftHere } from 'vaults-web-shared/payees-here.js';
@@ -300,7 +302,7 @@ describe("A PERSON'S RECORD CARRIES THEIR DATES, SALARY HISTORY AND CLASSIFICATI
 
   it("RED WHEN: the route for a person's details changes where they stand", async () => {
     const here = await hereOf(first);
-    const rec = signCompanyFiling(
+    const rec = signedWithItsEntry(
       sealPerson({ ...here.person, status: 'leaver' }, here.version + 1, 0, KEY),
       ADA.signingSecret
     );
@@ -314,11 +316,11 @@ describe("A PERSON'S RECORD CARRIES THEIR DATES, SALARY HISTORY AND CLASSIFICATI
   it('RED WHEN: a version naming another signer as its maker than the seat that filed it is believed', async () => {
     const here = await hereOf(first);
     const named: RosterEmployee = { ...here.person, madeBy: BO.statement.signingKey as Hex };
-    const rec = signCompanyFiling(sealPerson(named, here.version + 1, 0, KEY), ADA.signingSecret);
+    const rec = signedWithItsEntry(sealPerson(named, here.version + 1, 0, KEY), ADA.signingSecret);
     expect((await personFiledBy(ADA, `/api/accounts/${CO}/people/${first}/status`, rec)).status).toBe(201);
     expect((await readPeopleHere(peopleOn(ADA))).notBelieved).toContain(first);
     /* Filed again as Ada's, so the runs after this one are drawn over a person this device believes. */
-    const again = signCompanyFiling(
+    const again = signedWithItsEntry(
       sealPerson({ ...here.person, madeBy: ADA.statement.signingKey as Hex }, here.version + 2, 0, KEY),
       ADA.signingSecret
     );
@@ -326,7 +328,7 @@ describe("A PERSON'S RECORD CARRIES THEIR DATES, SALARY HISTORY AND CLASSIFICATI
     expect((await readPeopleHere(peopleOn(ADA))).notBelieved).not.toContain(first);
     /* RED WHEN: a version filed on a device carries the moment the version before it was made, not its own. */
     const dated = await hereOf(first);
-    const old = signCompanyFiling(
+    const old = signedWithItsEntry(
       sealPerson({ ...dated.person, madeAt: '2026-01-01T00:00:00Z' }, dated.version + 1, 0, KEY),
       ADA.signingSecret
     );
@@ -341,7 +343,7 @@ describe('A RUN PAYS ONLY PEOPLE WITHIN THEIR DATES', () => {
     /* A seat files a person whose first version starts on something that is not a date. */
     const like = (await hereOf(first)).person;
     const broken = 'emp_00000000000000000064';
-    const rec = signCompanyFiling(
+    const rec = signedWithItsEntry(
       sealPerson(
         { ...like, id: broken, name: 'Payee 64', startDate: '1 Oct 2026', pay: undefined, classifications: undefined },
         1,
@@ -486,7 +488,7 @@ describe('A RUN PAYS ONLY PEOPLE WITHIN THEIR DATES', () => {
     /* A seat files a person with no salary or classification history, as a record filed before they were kept. */
     const { pay: _p, classifications: _c, endDate: _e, leavingDate: _l, ...asItWas } = (await hereOf(first)).person;
     const plain = 'emp_00000000000000000066';
-    const rec = signCompanyFiling(
+    const rec = signedWithItsEntry(
       sealPerson({ ...asItWas, id: plain, name: 'Payee 66' }, 1, 0, KEY),
       ADA.signingSecret
     );
@@ -547,7 +549,7 @@ describe('A LEAVER IS PAID FOR THE DAYS THEY WORKED, AND LEAVES ON A DAY', () =>
       status: 'leaver'
     });
     /* RED WHEN: a leaver with no leaving date or end date, filed by any seat, is drawn, or paid at the raise, approval or payout. */
-    const rec = signCompanyFiling(
+    const rec = signedWithItsEntry(
       sealPerson(
         { ...(await hereOf(stays)).person, status: 'leaver', madeAt: '2027-07-01T00:00:00Z' },
         (await hereOf(stays)).version + 1,
@@ -584,7 +586,7 @@ describe("A PERSON'S HISTORY IS READ OVER ALL THEIR VERSIONS", () => {
     const here = await hereOf(extra);
     /* Ada's seat files a version whose first line pays more from the start, made to look like the line it replaces. */
     const rewritten = { ...changed, pay: [{ ...changed.pay![0]!, amount: 900000n }, changed.pay![1]!] };
-    const rec = signCompanyFiling(sealPerson(rewritten, here.version + 1, 0, KEY), ADA.signingSecret);
+    const rec = signedWithItsEntry(sealPerson(rewritten, here.version + 1, 0, KEY), ADA.signingSecret);
     expect((await personFiledBy(ADA, `/api/accounts/${CO}/people/${extra}/status`, rec)).status).toBe(201);
     expect((await readPeopleHere(peopleOn(ADA))).notBelieved).toContain(extra);
   });

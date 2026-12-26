@@ -1,34 +1,29 @@
-import { lane } from './sends.js';
-import { canOpenCompanies, type CompanyCreationState } from 'vaults-web-shared/keyring.js';
+import { DEPLOY_LANDED } from 'vaults-core/core/company-founding.js';
 import {
   companyAwaitingItsSecondPress,
   finishCompanyInTheWallet,
   forgetAFinishedCreation,
   takeUpACreationSetAside
 } from 'vaults-web-shared/company-creation.js';
+import { canOpenCompanies, type CompanyCreationState } from 'vaults-web-shared/keyring.js';
+
 import {
   CREATION_STANDINGS,
-  READ_FAILURE,
-  STAGE,
   creationChanged,
   creationOf,
+  READ_FAILURE,
+  STAGE,
   type Stage
 } from './creation-standing.js';
 import { keyringFor } from './keyring-person.js';
+import { ACT_REFUSAL, ACTED, type ActRefusal, refusalOf } from './refusals.js';
+import { lane } from './sends.js';
 import { ACCOUNT_ORIGIN } from './session.js';
-import { ACT_REFUSAL, ACTED, refusalOf, type ActRefusal } from './refusals.js';
 
 export { STAGE, type Stage };
 
-/*
- * THE SECOND STEP OF CREATING A COMPANY: ONE PRESS, ONE ACTION IN THE WALLET (`openYourWallet`). The wallet builds the
- * account, has it sent and finished, and commits it to its pay-record key, in one window behind one passkey, proving
- * every step itself (`finishCompanyInTheWallet`). Nothing is built, proved or sent without that press: `carryOn` only
- * looks at where the company stands and says what the screen shows. An action that stopped before its end, or a page
- * reloaded after the account was sent, leaves the company "interrupted at step N of M", carried on by the next press
- * of the same action, which the wallet takes up again from its saved keys and what the chain shows. The step shown
- * after a reload is the service's standing, for the screen only; the wallet reads the chain itself.
- */
+/* The second step of creating a company: one press, one action the wallet runs whole. A look at the company (`carryOn`)
+ * sends nothing, and a press after a stop carries on from the saved keys and what the chain shows. */
 
 /** What a look at the company comes to, compared by the code and never shown. */
 export const FINISH = {
@@ -43,7 +38,7 @@ export const FINISH = {
 } as const;
 
 /** How many steps finishing a company takes in the wallet (`apps/wallet/src/actions/finish-company.ts`). */
-export const FINISH_STEPS = 5;
+export const FINISH_STEPS = 3;
 
 /** How long the screen waits between two looks at a company while its action runs. */
 export const CARRY_ON_EVERY_MS = 10_000;
@@ -79,15 +74,6 @@ function publishTheLane(): void {
   lane.pressing = presses.size === 0 ? null : Promise.allSettled([...presses.values()]);
 }
 
-/* The standings in which the account's deploy is on the chain. */
-const DEPLOY_LANDED: ReadonlySet<CompanyCreationState> = new Set<CompanyCreationState>([
-  'finish-owed',
-  'finish-expired',
-  'finish-sent',
-  'pay-key-owed',
-  'finished'
-]);
-
 /* A standing whose account was sent and owes the chain a step the wallet takes without this tab holding the saved keys. */
 const sentAndCarriedOnWithoutTheKeys = (standing: CompanyCreationState): boolean =>
   CREATION_STANDINGS[standing].owesTheChain && !CREATION_STANDINGS[standing].needsTheKeys;
@@ -97,7 +83,7 @@ const stageOf = (standing: CompanyCreationState | null): Stage =>
 
 /**
  * THE STEP THE SERVICE'S STANDING SAYS THE ACTION REACHED, for the screen only: 1 the account sent, 2 the account
- * finished, 3 to 5 the pay-record key. The wallet never reads this; it works out where it stands from the chain.
+ * finished, 3 the pay-record key. The wallet never reads this; it works out where it stands from the chain.
  */
 const stepOfTheStanding = (standing: CompanyCreationState | null): number => {
   switch (standing) {
@@ -105,7 +91,6 @@ const stepOfTheStanding = (standing: CompanyCreationState | null): number => {
     case 'deploy-expired':
     case 'finish-owed':
     case 'finish-expired':
-    case 'finish-sent':
       return 2;
     case 'pay-key-owed':
       return 3;
@@ -189,11 +174,8 @@ export function carryOn(personId: string, company: string | null): Promise<Carri
   return mine;
 }
 
-/**
- * The one press: runs the whole of finishing the company in the wallet, one window and one passkey, whether or not
- * the wallet has read the saved keys for this tab yet (they keep the creation, and the wallet reads them itself). Two presses at once are one press. Hands back
- * done, where the action stopped, or a reason by the refusal's kind.
- */
+/** The one press: finishes the company in one window of the wallet, whether or not this tab holds the saved keys. Two
+ * presses at once are one; hands back done, where the action stopped, or why it was refused. */
 export async function openYourWallet(
   personId: string,
   company: string | null,

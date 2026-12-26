@@ -11,7 +11,7 @@ import {
   TAKE_REISSUE_CALLS,
   WITHDRAW_WAITING_SIGNER_CALLS
 } from './act-intent-calls.js';
-import type { CallRoute, IntentShape } from './act-intents.js';
+import type { CallRoute, IntentShape } from './act-intent-shape.js';
 import { UPKEEP_OUTCOME, VAULTS_CHANGED_OUTCOME } from './act-outcomes.js';
 
 /** Every action that changes who is seated, or a seat's role, by name. */

@@ -1,14 +1,10 @@
-import type { Channel, ProgressStage } from 'midnight-identity/profile/channel';
+import type { Channel } from 'midnight-identity/profile/channel';
 
 /**
- * **A CHANNEL THAT KEEPS WHAT A SCREEN SENT, AND KEEPS THE ONE RULE THE REAL
- * ONE KEEPS: ONE TERMINAL MESSAGE.** `answers` holds each terminal message that
- * went, in the shape the screen tests have always read (`{ refused, why }` for a
- * refusal); a terminal message after the first is refused exactly as the real
- * channel refuses it, and counted in `dropped`. `progress` holds every stage the
- * screen said, whether or not a page would have heard it.
+ * A channel that keeps what a screen sent, and the one rule the real one keeps: one terminal message. `answers` holds each
+ * that went, `{ refused }` for a refusal; one after the first is refused as the real channel refuses it, and kept in `dropped`.
  */
-export function recordingChannel(answers: unknown[], progress: ProgressStage[] = [], dropped: unknown[] = []): Channel {
+export function recordingChannel(answers: unknown[], dropped: unknown[] = []): Channel {
   let ended = false;
   const end = (message: unknown): boolean => {
     if (ended) {
@@ -21,14 +17,8 @@ export function recordingChannel(answers: unknown[], progress: ProgressStage[] =
   };
   return {
     answer: (a) => end(a),
-    refuse: ((r: string, why?: string) =>
-      end(why === undefined ? { refused: r } : { refused: r, why })) as Channel['refuse'],
-    progress: (stage) => {
-      if (ended) return false;
-      progress.push(stage);
-      return true;
-    },
+    refuse: (r) => end({ refused: r }),
     over: () => ended,
-    stop: () => {}
+    stop: () => undefined
   };
 }

@@ -33,6 +33,7 @@ import {
   serviceFrom,
   startDoors,
   VAULT,
+  type VaultCallsTaken,
   view,
   walletReadsTheVault
 } from './vault-operation.test-support.js';
@@ -42,7 +43,6 @@ import { settlePaymentInFlight } from './vault-payment-settled.js';
 import { openCompanyVaultPool } from './vault-pool-opened.js';
 import { heldSecretsOf } from './vault-secret-run-record.js';
 import { recordSecretsOf } from './vault-secret-to-spend.js';
-import { type VaultService } from './vault-service.js';
 
 /** The secret the chain holds once the change has landed, which the company's records do not hold yet. */
 const NEW_SECRET = '5e'.repeat(32);
@@ -64,7 +64,7 @@ const copyOnTheChain =
       : { commitment: written, parts: null };
 
 describe("A PAYMENT, A MERGE AND A CARRY WHILE THE VAULT'S SECRET CHANGES", () => {
-  const { wrapping, signers, TOKEN, PAID_IN, NOTE, order, setUp, landsWhenSent } = aPrivatePaymentOut();
+  const { wrapping, signers, TOKEN, NOTE, order, setUp, landsWhenSent } = aPrivatePaymentOut();
 
   it("A PAYMENT IS PAID UNDER THE SECRET THE VAULT HOLDS NOW, FROM THIS SIGNER'S OWN COPY ON THE CHAIN, WHILE THE RECORDS' NEWEST IS THE ONE BEFORE IT", async () => {
     const t = await setUp();
@@ -79,7 +79,7 @@ describe("A PAYMENT, A MERGE AND A CARRY WHILE THE VAULT'S SECRET CHANGES", () =
     };
     const done = await payPrivatelyFromCompanyVault(b, order());
     /* RED WHEN: the payment refuses, or builds under the records' newest secret, while the chain holds a newer one. */
-    expect([builtWith, done.transactionHash]).toEqual([NEW_SECRET, PAID_IN]);
+    expect([builtWith, done.spent]).toEqual([NEW_SECRET, NOTE.nonce]);
     /* RED WHEN: a payment files the vault's secret on its way: the records follow the chain only by the filing that adds it. */
     expect((await b.records('nonce-secret').get(VAULT))!.version).toBe(1);
   });
@@ -90,7 +90,7 @@ describe("A PAYMENT, A MERGE AND A CARRY WHILE THE VAULT'S SECRET CHANGES", () =
     const merged = { nonce: 'e7'.repeat(32), token: TOKEN, value: 220n };
     const MERGED_IN = 'dc'.repeat(32);
     const t = await setUp([B, A], [`h${A.nonce.slice(1)}`, `h${B.nonce.slice(1)}`]);
-    const lands: Partial<VaultService> = {
+    const lands: Pick<VaultCallsTaken, 'merge'> = {
       merge: async () => {
         paymentEvents.set(MERGED_IN, [
           { transactionHash: MERGED_IN, details: { tag: 'zswapInput' } },
@@ -104,7 +104,6 @@ describe("A PAYMENT, A MERGE AND A CARRY WHILE THE VAULT'S SECRET CHANGES", () =
             }
           }
         ]);
-        return { txRef: 'm', transactionHash: MERGED_IN };
       }
     };
     const b = t.doors(lands);

@@ -24,6 +24,8 @@ import type { WorkerDeps } from './vault-worker-entry.js';
  * company's record of the secret is read, the first secret run, the secret and each sealed copy. */
 export interface StartStandingOnTheWire {
   readonly adopted: boolean;
+  readonly retired: boolean;
+  readonly everStarted: boolean;
   readonly removals: number;
   readonly adoption: RoundStanding & RoundMadeOf;
   readonly secret?: {
@@ -79,12 +81,11 @@ export const secretRunToWire = (r: SecretRun): SecretRunOnTheWire => ({
 
 /** Where a vault's start stands, as it crosses to the page. */
 export const standingToWire = (s: StartStanding): StartStandingOnTheWire => {
-  if (s.secret === undefined) return { adopted: s.adopted, adoption: s.adoption, removals: s.removals };
-  const { run, raise, written, ...rest } = s.secret;
+  const { secret, ...account } = s;
+  if (secret === undefined) return account;
+  const { run, raise, written, ...rest } = secret;
   return {
-    adopted: s.adopted,
-    adoption: s.adoption,
-    removals: s.removals,
+    ...account,
     secret: {
       ...rest,
       run: run === null ? null : { ...run, opensAt: run.opensAt.toString(), closesAt: run.closesAt.toString() },

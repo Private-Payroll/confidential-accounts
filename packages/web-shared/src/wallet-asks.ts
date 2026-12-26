@@ -1,9 +1,7 @@
 /** The asks this page makes of the person's own wallet that need no more of it than a press, and how the page
  * shows it is waiting for one: the window opens in the press and is put away when the ask fails. */
-import type { AccountAddress, CompanyLabel, VaultAddress } from 'midnight-identity/profile/company-label';
 
 import { sessionIsLive } from './service-transport.js';
-import { askWalletToPay } from './wallet-balance.js';
 import { askWalletToSignCommittee, type CommitteeAsked } from './wallet-committee.js';
 import { walletInThisPage, walletQuietlyInThisPage } from './wallet-frame.js';
 import {
@@ -59,36 +57,6 @@ export function showWaitingFor(dialog: WalletDialog): () => void {
 export const putAway = (dialog: WalletDialog): void => {
   dialog.giveUp();
 };
-
-/** Asks this person's wallet to put in the coins a deposit needs, opened in the press. */
-export async function payIntoAVaultFromTheWallet(
-  walletOrigin: string,
-  ask: { company: CompanyLabel; account: AccountAddress; vault: VaultAddress; transaction: string },
-  view: Openable = walletInThisPage(window),
-  atOrigin: string = window.location.origin,
-  already?: WalletDialog
-): Promise<{ transaction: string; leaves: readonly unknown[] }> {
-  if (!sessionIsLive()) throw new Error('not signed in');
-  const dialog = openTheWallet(view, walletOrigin, already);
-  try {
-    return await askWalletToPay(
-      view,
-      walletOrigin,
-      {
-        ...ask,
-        atOrigin,
-        name: US_TO_A_WALLET.name,
-        rdns: US_TO_A_WALLET.rdns
-      },
-      dialog
-    );
-  } catch (e) {
-    if (!already) putAway(dialog);
-    throw e;
-  } finally {
-    doneWaiting();
-  }
-}
 
 /** Asks this person's wallet to sign a change to who holds their company's rules, opened in the press. */
 export async function signCommitteeChangeFromTheWallet(
@@ -156,6 +124,11 @@ let walletsIndexer: { readonly indexerUri: string; readonly indexerWsUri: string
 
 /** The indexer this person's wallet last named in this tab, or null until it has named one. */
 export const walletsIndexerNamed = (): typeof walletsIndexer => walletsIndexer;
+
+/** Keeps the indexer the wallet named in an answer it completed, whichever ask it answered. */
+export const theWalletNamedItsIndexer = (named: NonNullable<typeof walletsIndexer>): void => {
+  walletsIndexer = named;
+};
 
 /** The indexer the wallet named belongs to the sign-in it was learnt in, so it is dropped with that sign-in. */
 export const forgetTheWalletsIndexer = (): void => {

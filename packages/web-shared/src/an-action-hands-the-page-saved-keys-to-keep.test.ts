@@ -1,26 +1,25 @@
-import { describe, expect, it } from 'vitest';
 import {
+  ACT_CALL_SCHEMA,
+  ACT_CALLED_SCHEMA,
   ACT_ENDED_SCHEMA,
   ACT_KEEP_SCHEMA,
   ACT_KEPT_SCHEMA,
-  ACT_RELAYED_SCHEMA,
-  ACT_RELAY_SCHEMA,
   READY_PING
 } from 'midnight-identity/profile/channel';
+import { describe, expect, it } from 'vitest';
+
 import { actInTheWallet } from './wallet-act.js';
 import type { Openable, WalletWindow } from './wallet-sign-in.js';
 
-/*
- * **THE PAGE CARRIES THE PERSON'S SAVED KEYS INTO AN ACTION SEALED, AND KEEPS WHAT THE WALLET SEALED AGAIN.** The
- * page names the person and hands over the saved keys as the service holds them; each copy the wallet hands back
- * is written over the version it names, in turn with the transactions, and the wallet is told `kept` only with the
- * version the service then holds.
- */
+/* The page carries the person's saved keys into an action sealed, and writes each copy the wallet hands back over the version
+ * it names; the wallet is told `kept` only with the version the service then holds. */
 
 const WALLET = 'https://wallet.example';
 const NONCE = 'act-1';
 const SEALED = { iv: '00'.repeat(12), tag: '', body: 'ab'.repeat(40) };
 const AGAIN = { iv: '11'.repeat(12), tag: '', body: 'cd'.repeat(40) };
+
+const isRecord = (m: unknown): m is Record<string, unknown> => typeof m === 'object' && m !== null;
 
 class APage implements Openable {
   private handler: ((e: MessageEvent) => void) | null = null;
@@ -29,8 +28,8 @@ class APage implements Openable {
     postMessage: (m: unknown) => {
       this.posted.push(m);
     },
-    close: () => {},
-    focus: () => {},
+    close: () => undefined,
+    focus: () => undefined,
     closed: false
   };
   open(): WalletWindow {
@@ -52,10 +51,12 @@ class APage implements Openable {
     return 1_755_000_000_000;
   }
   say(data: unknown): void {
-    this.handler?.({ origin: WALLET, source: this.wallet, data } as unknown as MessageEvent);
+    const event = new MessageEvent('message', { origin: WALLET, data });
+    Object.defineProperty(event, 'source', { value: this.wallet });
+    this.handler?.(event);
   }
   sent(schema: string): Record<string, unknown>[] {
-    return this.posted.filter((m) => (m as { schema?: unknown }).schema === schema) as Record<string, unknown>[];
+    return this.posted.filter(isRecord).filter((m) => m['schema'] === schema);
   }
 }
 
@@ -72,7 +73,15 @@ const keepOf = (n: number, over: Record<string, unknown> = {}) => ({
   ifVersion: 3,
   ...over
 });
-const relayOf = (n: number) => ({ schema: ACT_RELAY_SCHEMA, nonce: NONCE, n, step: 2, steps: 2, transaction: 'dHgx' });
+const callOf = (n: number) => ({
+  schema: ACT_CALL_SCHEMA,
+  nonce: NONCE,
+  n,
+  step: 2,
+  steps: 2,
+  method: 'GET',
+  path: '/api/accounts/acc_1'
+});
 
 const start = (
   page: APage,
@@ -80,12 +89,12 @@ const start = (
   order: string[] = []
 ) => {
   const run = actInTheWallet(page, WALLET, {
-    intent: { name: 'move-between-vaults', vault: 'c'.repeat(64) },
+    intent: { name: 'create-vault', record: 'acc_1' },
     nonce: NONCE,
     now: () => page.now(),
-    relay: async () => {
-      order.push('relay');
-      return true;
+    call: async () => {
+      order.push('call');
+      return { status: 200, body: {} };
     },
     savedKeys: {
       person: 'usr_a',
@@ -108,10 +117,10 @@ describe('the page carries the saved keys sealed and keeps what the wallet seale
     expect(page.posted[0]).toMatchObject({ kind: 'act', person: 'usr_a', keyring: { sealed: SEALED, version: 3 } });
   });
 
-  it('keeps each copy over the version named, before the transaction after it, and says kept with the version now held', async () => {
+  it('keeps each copy over the version named, before the call after it, and says kept with the version now held', async () => {
     const page = new APage();
     const order: string[] = [];
-    const written: Array<[unknown, number]> = [];
+    const written: [unknown, number][] = [];
     const run = start(
       page,
       async (s, v) => {
@@ -121,28 +130,27 @@ describe('the page carries the saved keys sealed and keeps what the wallet seale
       order
     );
     page.say(keepOf(1));
-    page.say(relayOf(1));
+    page.say(callOf(1));
     await settle();
     /* RED WHEN: what the wallet sealed is not written, or written over another version than the one it named. */
     expect(written).toEqual([[AGAIN, 3]]);
-    /* RED WHEN: a transaction is sent before the saved keys the wallet handed over first are kept. */
-    expect(order).toEqual(['keep', 'relay']);
+    /* RED WHEN: a call is made before the saved keys the wallet handed over first are kept. */
+    expect(order).toEqual(['keep', 'call']);
     expect(page.sent(ACT_KEPT_SCHEMA)).toEqual([
       { schema: ACT_KEPT_SCHEMA, nonce: NONCE, n: 1, outcome: 'kept', version: 4 }
     ]);
-    expect(page.sent(ACT_RELAYED_SCHEMA)).toHaveLength(1);
+    expect(page.sent(ACT_CALLED_SCHEMA)).toHaveLength(1);
     /* RED WHEN: saved keys handed over are taken as the action's answer. */
     page.say({
       schema: ACT_ENDED_SCHEMA,
       nonce: NONCE,
-      intent: 'move-between-vaults',
+      intent: 'create-vault',
       ended: 'done',
       step: 2,
       steps: 2,
-      relayed: 1,
       unconfirmed: 0
     });
-    expect(await run).toEqual({ of: 'done', steps: 2, relayed: 1 });
+    expect(await run).toEqual({ of: 'done', steps: 2 });
   });
 
   it('says refused when the service did not keep them, when keeping throws, and for a copy out of turn', async () => {
@@ -176,8 +184,7 @@ describe('the page carries the saved keys sealed and keeps what the wallet seale
     void actInTheWallet(page, WALLET, {
       intent: { name: 'move-between-vaults', vault: 'c'.repeat(64) },
       nonce: NONCE,
-      now: () => page.now(),
-      relay: async () => true
+      now: () => page.now()
     });
     page.say({ schema: READY_PING });
     expect(page.posted[0]).not.toHaveProperty('keyring');

@@ -25,7 +25,7 @@ vi.hoisted(() => {
 });
 const kr = vi.hoisted(() => ({
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   steps: [] as { step: number; steps: number }[],
   hold: null as Promise<void> | null,
   company: null as unknown,
@@ -223,7 +223,7 @@ beforeEach(() => {
   kr.signs = 0;
   kr.owed = { of: 'read', owed: [], unread: [] };
   kr.owedReads = 0;
-  kr.ended = { of: 'done', steps: 5, relayed: 1, outcome: { state: 'waiting-for-approvals', approvals: 1, needed: 2 } };
+  kr.ended = { of: 'done', steps: 5, outcome: { state: 'waiting-for-approvals', approvals: 1, needed: 2 } };
 });
 afterEach(cleanup);
 
@@ -236,7 +236,6 @@ const stoppedWith = (refused: string, over: Record<string, unknown> = {}) => ({
   of: 'stopped',
   step: 2,
   steps: 5,
-  relayed: 0,
   unconfirmed: 0,
   why: 'check-failed',
   refused,
@@ -335,7 +334,7 @@ describe('Remove on a seated signer', () => {
 
 describe('where a removal got to', () => {
   const ended = (outcome: Record<string, unknown>) => {
-    kr.ended = { of: 'done', steps: 5, relayed: 2, outcome };
+    kr.ended = { of: 'done', steps: 5, outcome };
   };
   /* RED WHEN: a removal still waiting for approvals is told as removed, or its approvals so far and the number it needs are lost. */
   it('tells a removal waiting for approvals with the count the network showed', async () => {
@@ -572,7 +571,6 @@ describe('Change vault secrets', () => {
     kr.ended = {
       of: 'done',
       steps: 3,
-      relayed: 1,
       outcome: {
         state: 'partial',
         vaultsRotated: 1,
@@ -607,7 +605,6 @@ describe('Change vault secrets', () => {
     kr.ended = {
       of: 'done',
       steps: 3,
-      relayed: 0,
       outcome: {
         state: 'done',
         vaultsRotated: 0,
@@ -625,7 +622,7 @@ describe('Change vault secrets', () => {
 
   /* RED WHEN: a press whose counts the wallet did not give is told as nothing owed. */
   it('says so when the wallet gave no counts', async () => {
-    kr.ended = { of: 'done', steps: 3, relayed: 0, outcome: { state: 'done' } };
+    kr.ended = { of: 'done', steps: 3, outcome: { state: 'done' } };
     await draw();
     await press(PRESS);
     expect(q('[data-vault-secrets] [data-vaults-none]')).toBeNull();
@@ -704,6 +701,13 @@ describe('a vault secret change left owed, shown when the page opens', () => {
       en('signers.vaults.owedUnread').replace('{vaults}', 'Vault 1')
     );
     expect(q('[data-vault-secrets] [data-vaults-none]')).toBeNull();
+    kr.owed = { of: 'read', owed: [], unread: ['99'.repeat(32), '98'.repeat(32)] };
+    cleanup();
+    await draw();
+    /* RED WHEN: a vault the list does not hold is shown by its address. */
+    expect(text('[data-vault-secrets] [data-vaults-owed-unread]')).toBe(
+      en('signers.vaults.owedUnread').replace('{vaults}', en('vaults.notListed'))
+    );
     kr.owed = { of: 'unread' };
     cleanup();
     await draw();
@@ -721,11 +725,11 @@ describe('a vault secret change left owed, shown when the page opens', () => {
   });
 
   /* RED WHEN: a vault the page's list does not name is dropped from the sentence instead of shown by its address. */
-  it("shows a vault the page's list does not name by its address", async () => {
+  it("never shows the address of a vault the page's list does not hold", async () => {
     kr.owed = { of: 'read', owed: [{ vault: V1, why: 'removed-since-it-was-set' }], unread: [] };
     await draw();
     expect(text('[data-vault-secrets] [data-vaults-owed-now]')).toBe(
-      en('signers.vaults.owedNow').replace('{vaults}', V1)
+      en('signers.vaults.owedNow').replace('{vaults}', en('vaults.notListed'))
     );
   });
 });

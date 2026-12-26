@@ -3,13 +3,13 @@ import type { Hex } from 'vaults-core/core/crypto.js';
 import type { Role } from 'vaults-core/core/types.js';
 import { mayFile } from 'vaults-core/midnight/seat-directory.js';
 import {
-  assertNoSignerWouldLoseAccess,
   isALostPoolRace,
   openPool,
   passedOverAbove,
   type SealedNotePool,
   sealPool
 } from 'vaults-core/midnight/vault-pool.js';
+import { assertNoSeatLosesAccess } from 'vaults-core/midnight/vault-readers-kept.js';
 
 import { fileThePoolTheChainHolds } from './deposit-on-device.js';
 import type { RebuildDoors } from './vault-notes-here.js';
@@ -143,9 +143,10 @@ export async function sealedToEverySigner(
         unlabelled: store.unlabelledRecordsFiled === true ? 'accept' : 'refuse'
       });
       const to = await doors.signers();
-      assertNoSignerWouldLoseAccess(
+      await assertNoSeatLosesAccess(
+        store,
         rec.wrapped.map((w) => w.signerId),
-        to.map((x) => x.id),
+        to,
         `this vault's ${record}`
       );
       passedOverAbove(store, vault, record, rec.version);

@@ -6,14 +6,14 @@ import { MemorySealedPoolStore, sealPool } from 'vaults-core/midnight/vault-pool
 import { readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { describe, expect, it } from 'vitest';
 
-import { checkWhatThisBrowserDeposited } from './check-what-this-browser-sent.js';
+import { checkTheDepositsFiled } from './check-what-this-browser-sent.js';
+import type { DepositInFlight } from './private-deposit-in-flight.js';
 import {
   ACCOUNT,
   ADA,
   builder,
   indexerOf,
   inFlightInMemory,
-  LABEL,
   nothingToCheck,
   pacing,
   serviceFrom,
@@ -23,7 +23,6 @@ import {
 } from './vault-operation.test-support.js';
 import type { PaymentInFlight } from './vault-payment-in-flight.js';
 import { openCompanyVaultPool } from './vault-pool-opened.js';
-import type { DepositInFlight } from './vault-private-deposit.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
 
 const wrapping = recordsKeypairFrom(new Uint8Array(32).fill(7));
@@ -42,7 +41,8 @@ const aPage = async () => {
   const kept = new Map<WireRecord, MemorySealedPoolStore>();
   const records = (r: WireRecord) => kept.get(r) ?? kept.set(r, new MemorySealedPoolStore()).get(r)!;
   const service = serviceFrom([], [], {
-    chain: async () => view({ heldByCommittee: true, started: true, state: 'AAAA', notes: [], everCreated: [] })
+    chain: async () =>
+      view({ heldByCommittee: true, started: true, state: 'AAAA', notes: [], everCreated: [], blockTime: NOW })
   });
   const asked: string[] = [];
   const b: VaultBuilderClient = {
@@ -61,15 +61,10 @@ const aPage = async () => {
     myRecordsKey: 'ff'.repeat(32),
     records,
     signers,
-    company: LABEL,
     account: ACCOUNT,
     builder: b,
-    clock: () => NOW,
     inFlight: inFlightInMemory<DepositInFlight>(),
-    payments: inFlightInMemory<PaymentInFlight>(),
-    pay: async (): Promise<never> => {
-      throw new Error('a check that files nothing sends nothing');
-    }
+    payments: inFlightInMemory<PaymentInFlight>()
   };
   await openCompanyVaultPool(doors, VAULT, nothingToCheck, async () => [readerOf(ADA)]);
   return { doors, records, asked };
@@ -84,10 +79,10 @@ describe('A DEPOSIT JOURNAL LINE THAT NAMES NO COIN', () => {
     await page
       .records('deposit-journal')
       .put(VAULT, sealPool(VAULT, { notes: [coin, notACoin] }, await signers(), 1, 'deposit-journal'));
-    const found = await checkWhatThisBrowserDeposited(page.doors, VAULT, { files: false });
+    const found = await checkTheDepositsFiled(page.doors, VAULT);
     /* RED WHEN: a line whose value is not a whole amount is judged as a coin, though the journal's own open refuses it. */
     expect(found.deposit).toEqual({ state: 'none' });
     expect(page.asked).toEqual([coin.nonce]);
-    expect(found.alsoJournalled?.map((e) => [e.state, e.checked?.value])).toEqual([['journalled-not-seen', 9n]]);
+    expect(found.alsoJournalled.map((e) => [e.state, e.checked?.value])).toEqual([['journalled-not-seen', 9n]]);
   });
 });

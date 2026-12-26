@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, render } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
 import { KitProvider, languagesFrom } from 'vaults-ui';
+import { afterEach, describe, expect, it } from 'vitest';
+
 import { ActRefused } from './act-refused.js';
 import { ACT_REFUSAL, type ActRefusal } from './adapters/refusals.js';
 import { ENGLISH as en } from './english.test-support.js';
@@ -109,33 +110,12 @@ describe('a refusal on the screen', () => {
     expect(said(ACT_REFUSAL.expired)).toMatch(/had expired by the time it reached your account/u);
   });
 
-  /* RED WHEN: a payment the account could not make is not said as unpaid with nothing sent, or does not name the one thing to do about its reason. */
-  it('says each failed payment as unpaid, with its own next step', () => {
-    const resolvedBy: [ActRefusal, RegExp][] = [
-      [ACT_REFUSAL.payChainUnreadable, /paid nothing and nothing was sent.*Check your connection.*try again later/u],
-      [
-        ACT_REFUSAL.payNotEnough,
-        /not have enough.*paid nothing and nothing was sent.*Add to your account or choose a smaller amount/u
-      ],
-      [
-        ACT_REFUSAL.payNotAsApproved,
-        /did not match what you approved.*paid nothing and nothing was sent.*contact support before paying/u
-      ],
-      [ACT_REFUSAL.payDidNotFinish, /could not finish the payment.*paid nothing and nothing was sent.*Try again/u]
-    ];
-    for (const [why, says] of resolvedBy) expect(said(why), why).toMatch(says);
-  });
-
-  /* RED WHEN: a fee that could not be paid, or a step the network refused, is not said as such with nothing lost and the step to be tried again, or sends the person to support. */
-  it('says a fee not paid and a network refusal as that, nothing lost, to try again, never contact support', () => {
+  /* RED WHEN: a fee that could not be paid is not said as such with nothing lost and the step to be tried again, or sends the person to support. */
+  it('says a fee not paid as that, nothing lost, to try again, never contact support', () => {
     expect(said(ACT_REFUSAL.feeNotPaid)).toMatch(
       /fee for this step could not be paid just now.*nothing was lost.*try the step again/iu
     );
-    expect(said(ACT_REFUSAL.networkRefused)).toMatch(
-      /network refused this step just now.*nothing was sent and nothing was lost.*try the step again/iu
-    );
-    for (const why of [ACT_REFUSAL.feeNotPaid, ACT_REFUSAL.networkRefused])
-      expect(said(why), why).not.toMatch(/support/iu);
+    expect(said(ACT_REFUSAL.feeNotPaid)).not.toMatch(/support/iu);
   });
 
   /* RED WHEN: a person who cannot sign a committee change is told the other signers will sign the rest, when only the company's super admins sign it; or a change whose check disagrees with the chain is said as the company's records not matching, when no records are read. */

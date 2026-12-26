@@ -73,6 +73,8 @@ const kr = vi.hoisted(() => ({
   rebuilt: null as { nonce: string; token: string; value: string; held: string; output: string }[] | null,
   /* How often the seat's public half, and the seat's own leaf from its secrets, were asked for. */
   shown: 0,
+  /* How often the company's keys were read by the read that may open the wallet's window. */
+  keysAsked: 0,
   ownSeatAsked: 0,
   /* The other vaults the account adopted, each vault's state on the chain where it differs, and each ask of the chain, one vault or many. */
   alsoAdopted: [] as string[],
@@ -82,16 +84,21 @@ const kr = vi.hoisted(() => ({
   recordsAsked: [] as string[][],
   failJoined: false
 }));
+const theOneKey = () => ({
+  epoch: 0,
+  newest: 0,
+  key: '5e'.repeat(32),
+  keyAt: () => '5e'.repeat(32),
+  sealing: () => ({ key: '5e'.repeat(32), epoch: 0 })
+});
 vi.mock('./filing-judge.js', async (real) => ({
   ...(await real<typeof FilingJudge>()),
   /* The company's keys as its directory gives them (`companyKeysFor`), stood in for by the one key of a company never changed. */
-  companyKeysFor: async () => ({
-    epoch: 0,
-    newest: 0,
-    key: '5e'.repeat(32),
-    keyAt: () => '5e'.repeat(32),
-    sealing: () => ({ key: '5e'.repeat(32), epoch: 0 })
-  })
+  companyKeysFor: async () => {
+    kr.keysAsked += 1;
+    return theOneKey();
+  },
+  companyKeysQuietlyFor: async () => theOneKey()
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
   ...(await real<typeof Keyring>()),
@@ -377,6 +384,7 @@ async function load() {
 beforeEach(() => {
   kr.signedIn = 'u1';
   kr.released = 0;
+  kr.keysAsked = 0;
   kr.copyOnChain = null;
   kr.copiesReleased = false;
   kr.copyFailsOnce = new Set();
@@ -433,6 +441,8 @@ describe("a vault's private money, read on this device", () => {
     /* The kit's own module as the adapter reached it, after the reset. */
     const { formatTokenAmount, visibilityOf } = await import('vaults-ui/format/token-amount');
     const answer = await readVaultPrivateMoney('u1', aViewOf('c1'), VAULT, { registry: REGISTRY });
+    /* RED WHEN: a balance read as a page loads goes through the read that opens the wallet's window by itself. */
+    expect(kr.keysAsked).toBe(0);
     expect(heldOf(answer).amounts.map((a) => [a.symbol, visibilityOf(a), formatTokenAmount(a, 'en')])).toEqual([
       ['TDUST', 'private', '1.5'],
       ['OTHER', 'private', '123.45']

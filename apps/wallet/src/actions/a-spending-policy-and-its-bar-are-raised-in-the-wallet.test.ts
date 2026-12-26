@@ -1,38 +1,66 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import { intentShapeOf, routeOf, type ActIntent } from 'midnight-identity/profile/request';
-import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
-import { StepRefused, type StepContext, type Words } from './definition.js';
-import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
-import { NO_VIEW_OPENED, stepOverItsCall } from './step-views.test-support.js';
 
-/*
- * **A SPENDING POLICY, AND THE APPROVALS ANY POLICY CHANGE NEEDS, ARE RAISED FROM THE WALLET.** The page names the
- * change; the wallet checks it, raises it with the person's seat through the shared code, stopped before it is carried
- * out, and a step of its own carries it out once the chain counts its bar. The shared code that files, raises and
- * carries out is stood in for here (it is followed in spending-policy-here.test.ts); so is the check of who may file a
- * spending policy (`mayFileHere`, followed in its own tests), which is watched for being asked, with what, and when.
+import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
+import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
+import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
+import type * as MayFileHereModule from 'vaults-web-shared/may-file-here.js';
+import type * as SeatsLeavingHereModule from 'vaults-web-shared/seats-leaving-here.js';
+import type * as SpendingPolicyHereModule from 'vaults-web-shared/spending-policy-here.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import type * as VaultInfoHereModule from 'vaults-web-shared/vault-info-here.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { aCompanyOfThreeSeats } from './a-company-of-three-seats.test-support.js';
+import {
+  ACCOUNT,
+  aChainServing,
+  aStepContext,
+  HELD,
+  intent as asked,
+  refusedAs,
+  WORDS
+} from './a-company-reach.test-support.js';
+import { type StepContext, StepRefused, type Words } from './definition.js';
+import { throughTheGate } from './step-views.test-support.js';
+import type * as UpkeepModule from './upkeep.js';
+
+/**
+ * A spending policy, and the approvals any policy change needs, are raised from the wallet and carried out by a step
+ * of their own; the shared code and the check of who may file are stood in here, and what each is handed is pinned.
  */
 
+type PolicyRaised = Parameters<typeof SpendingPolicyHereModule.setSpendingPolicyOnDevice>;
+type PolicyAsked = Parameters<typeof SpendingPolicyHereModule.approveSpendingPolicyOnDevice>;
+type BarAsked = Parameters<typeof SpendingPolicyHereModule.setPolicyBarOnDevice>;
+type ReadAsked = Parameters<typeof SpendingPolicyHereModule.policyReadHere>;
+type PolicyRead = Awaited<ReturnType<typeof SpendingPolicyHereModule.policyReadHere>>;
+type Input = Partial<PolicyRaised[1] & PolicyAsked[1] & BarAsked[1] & ReadAsked[1]>;
 const t = vi.hoisted(() => ({
-  onDevice: [] as Array<{ kind: string; doors: any; input: any }>,
-  chain: {} as Record<string, any>,
-  read: null as unknown,
+  onDevice: [] as { kind: string; doors: PolicyRaised[0]; input: Input }[],
+  chain: {} as Record<string, RoundOnChain>,
+  read: null as null | PolicyRead,
   called: [] as string[],
   events: [] as string[],
-  mayFile: [] as Array<{ key: string; kind: string }>,
+  mayFile: [] as { key: string; kind: string }[],
   refusal: null as null | { why: string; says: string },
-  raised: 'waiting-for-approvals'
+  raised: 'waiting-for-approvals',
+  named: { state: 'named', name: 'Payroll' } as unknown
+}));
+vi.mock('vaults-web-shared/vault-info-here.js', async (real) => ({
+  ...(await real<typeof VaultInfoHereModule>()),
+  vaultInfoHere: async () => t.named
 }));
 const CHAIN_ID = 'dd'.repeat(32);
 vi.mock('vaults-web-shared/seats-leaving-here.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/seats-leaving-here.js')>()),
+  ...(await real<typeof SeatsLeavingHereModule>()),
   seatsUnderARaisedRemovalHere: async () => new Set<string>()
 }));
 vi.mock('vaults-web-shared/may-file-here.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/may-file-here.js')>()),
+  ...(await real<typeof MayFileHereModule>()),
   mayFileHere: async (read: () => Promise<unknown>, key: string, kind: string) => {
     await read();
     t.mayFile.push({ key, kind });
@@ -41,9 +69,9 @@ vi.mock('vaults-web-shared/may-file-here.js', async (real) => ({
   }
 }));
 vi.mock('vaults-web-shared/spending-policy-here.js', async (real) => {
-  const actual = await real<typeof import('vaults-web-shared/spending-policy-here.js')>();
+  const actual = await real<typeof SpendingPolicyHereModule>();
   /* The shared code: a raise files the proposal with the raiser's approval; a carrying out closes it. */
-  const governed = (kind: string, doors: unknown, input: any) => {
+  const governed = (kind: string, doors: PolicyRaised[0], input: Input) => {
     t.onDevice.push({ kind, doors, input });
     t.events.push(kind);
     const round = { id: 'prp_1', chainId: CHAIN_ID, status: 'open' };
@@ -53,18 +81,18 @@ vi.mock('vaults-web-shared/spending-policy-here.js', async (real) => {
   };
   return {
     ...actual,
-    policyReadHere: async (_doors: unknown, input: any) => {
-      t.onDevice.push({ kind: 'read', doors: _doors, input });
+    policyReadHere: async (...[doors, input]: ReadAsked) => {
+      t.onDevice.push({ kind: 'read', doors, input });
       t.events.push('read');
       return t.read;
     },
-    setSpendingPolicyOnDevice: async (doors: unknown, input: any) => governed('set-spending-policy', doors, input),
-    approveSpendingPolicyOnDevice: async (doors: unknown, input: any) => governed('spending-policy', doors, input),
-    setPolicyBarOnDevice: async (doors: unknown, input: any) => governed('policy-bar', doors, input)
+    setSpendingPolicyOnDevice: async (...[doors, input]: PolicyRaised) => governed('set-spending-policy', doors, input),
+    approveSpendingPolicyOnDevice: async (...[doors, input]: PolicyAsked) => governed('spending-policy', doors, input),
+    setPolicyBarOnDevice: async (...[doors, input]: BarAsked) => governed('policy-bar', doors, input)
   };
 });
 vi.mock('./upkeep.js', async (real) => {
-  const actual = await real<typeof import('./upkeep.js')>();
+  const actual = await real<typeof UpkeepModule>();
   return {
     ...actual,
     upkeepSteps: (company: { reach: (c: unknown) => Promise<unknown>; renew: () => void }) => ({
@@ -89,26 +117,13 @@ vi.mock('./upkeep.js', async (real) => {
 
 const { setPolicyAction } = await import('./set-policy.js');
 
-const identity = identityFromSecret(newSecret());
 const LABEL = drawCompanyLabel();
-const ACCOUNT = 'c0'.repeat(32);
 const PAYROLL = 'ab'.repeat(32);
-const SEATS = ['a1', 'a2', 'a3'].map((x) => x.repeat(32));
 const SIGNING = '01'.repeat(32);
-const WORDS = JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')) as Record<
-  string,
-  string
->;
-const KEYS = {
-  epoch: 0,
-  key: '11'.repeat(32),
-  newest: 0,
-  keyAt: () => '11'.repeat(32),
-  sealing: () => ({ key: '11'.repeat(32), epoch: 0 })
-};
 const BASE = { record: 'acc_1', company: LABEL, account: ACCOUNT };
 const POLICY = {
   vault: PAYROLL,
+  called: 'Payroll',
   token: TEST_TOKEN,
   bands: '100:1,500:2,900:2,1000:3',
   periodLimit: '1000',
@@ -126,107 +141,51 @@ const TERMS = {
   periodStart: '0',
   periodLength: '2592000'
 };
-const intent = (name: string, fields: Record<string, string>): ActIntent =>
-  ({ name, fields: { ...BASE, ...fields } }) as ActIntent;
+const intent = (name: 'set-spending-policy' | 'set-policy-bar', fields: Readonly<Record<string, string>>): ActIntent =>
+  asked(name, { ...BASE, ...fields });
 
 let company: { approvals: number; policyBar: number | null; seatBar: number };
-const reachOf = () => ({
-  accountId: 'acc_1',
-  label: LABEL,
-  account: ACCOUNT,
-  seat: {
-    signerId: 's1',
-    signingSecret: SIGNING,
-    wrappingSecret: '02'.repeat(32),
-    blinding: '03'.repeat(32),
-    scope: 'cc'.repeat(32)
-  },
-  leaf: SEATS[0],
-  companyKey: '11'.repeat(32),
-  stepView: NO_VIEW_OPENED,
-  api: async (path: string, init?: RequestInit) => {
-    t.called.push(`${init?.method ?? 'GET'} ${path}`);
-    return [];
-  },
-  send: async () => ({ status: 404, body: {} }),
-  holders: async () => ({
-    seats: SEATS,
-    committee: [],
-    approvals: company.approvals,
-    seatBar: company.seatBar,
-    policyBar: company.policyBar,
-    vaultThresholds: [],
-    adoptedVaults: [PAYROLL],
-    account: ACCOUNT
-  }),
-  judges: {
-    directoryHereFor: () => async () => ({ dir: { seats: [] }, records: { history: new Map() } }),
-    leavesFor: () => async () => [],
-    rosterReadsFor: () => ({})
-  },
-  sealed: {},
-  companyKeys: KEYS,
-  roster: async () => ({
-    id: 'acc_1',
-    name: 'Acme',
-    notBelieved: [],
-    signers: SEATS.map((leaf, i) => ({ id: `s${i + 1}`, status: 'active', leafCommitment: leaf }))
-  }),
-  builder: {
-    roundsOnChain: async ({ chainIds }: { chainIds: string[] }) =>
-      Object.fromEntries(chainIds.map((id) => [id, t.chain[id] ?? { held: 'never', approvals: 0 }])),
-    companyWide: async () => 'cc'.repeat(32),
-    runsOutrun: async () => ({})
-  },
-  chain: { indexer: {}, callState: async () => null }
-});
+const reachOf = (ctx: StepContext) =>
+  aCompanyOfThreeSeats({
+    label: LABEL,
+    vault: PAYROLL,
+    called: t.called,
+    bars: () => company,
+    rounds: () => t.chain,
+    handOver: throughTheGate(ctx)
+  });
 const ctxOf = (i: ActIntent) => {
-  const told: Array<Record<string, unknown>> = [];
-  const ctx = stepOverItsCall({
+  const told: Record<string, unknown>[] = [];
+  const ctx = aStepContext({
     intent: i,
-    asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-    person: 'usr_a',
-    held: { identity, account: 0 },
-    at: { step: 3, steps: 5 },
-    signal: new AbortController().signal,
-    relay: async () => {
-      throw new Error('a policy change is sent through its calls, never a bare relay');
-    },
-    call: async (method: string, path: string) => {
+    steps: 5,
+    keys: { accounts: {} },
+    call: async (method, path) => {
       t.called.push(`${method} ${path}`);
       return { status: 404, body: {} };
     },
-    tell: (x: Record<string, unknown>) => {
+    tell: (x) => {
       told.push(x);
     },
-    show: () => {},
     confirm: async () => {
       throw new Error('raising a policy asks for no second Confirm');
     },
     /* Carrying the change out is its approval's, whose word on what it moves is pinned beside that approval. */
-    movesWhoHolds: () => {},
-    keyring: { open: () => ({ read: () => ({ accounts: {} }) }), keep: async () => {} }
-  }) as unknown as StepContext;
+    movesWhoHolds: () => undefined
+  });
   return { ctx, told };
 };
 const reach = () => ({
-  chain: () => ({}) as never,
-  builder: () => ({}) as never,
-  pause: async () => {},
-  reachFor: async () => reachOf() as never,
+  chain: () => aChainServing({}),
+  builder: () => aWorkerAnswering({}),
+  pause: async () => undefined,
+  reachFor: async (ctx: StepContext) => reachOf(ctx),
   assets: registryWithTestPrivateForms()
 });
 const run = async (act: 'set-spending-policy' | 'set-policy-bar', i: ActIntent, ctx: StepContext): Promise<void> => {
   for (const step of setPolicyAction(reach(), act).steps(i)) await step.run(ctx);
 };
-const refusalOf = async (p: Promise<unknown>): Promise<string> => {
-  const e = await p.then(
-    () => null,
-    (x: unknown) => x
-  );
-  expect(e).toBeInstanceOf(StepRefused);
-  return (e as StepRefused).words.key;
-};
+const refusalOf = async (p: Promise<unknown>): Promise<string> => (await refusedAs(p)).words.key;
 const handed = (kind: string) => t.onDevice.filter((c) => c.kind === kind);
 
 beforeEach(() => {
@@ -237,12 +196,12 @@ beforeEach(() => {
   t.refusal = null;
   t.raised = 'waiting-for-approvals';
   t.chain = {};
-  t.read = {
+  t.read = standIn<PolicyRead>({
     chainId: CHAIN_ID,
     commitment: 'c5'.repeat(32),
     opening: { terms: TERMS, blinding: 'b5'.repeat(32) },
     asset: TEST_TOKEN
-  };
+  });
   company = { approvals: 2, policyBar: null, seatBar: 2 };
 });
 
@@ -264,12 +223,12 @@ describe('A SPENDING POLICY IS RAISED FROM THE WALLET', () => {
       })
     ]);
     /* RED WHEN: the raise is checked for who may set a policy with another seat's key or against another kind of record, or after it is filed. */
-    expect(t.mayFile[0]).toEqual({ key: signingPublicKeyOf(SIGNING as never), kind: 'spending-policy' });
+    expect(t.mayFile[0]).toEqual({ key: signingPublicKeyOf(SIGNING), kind: 'spending-policy' });
     expect(t.events.slice(0, 3)).toEqual(['upkeep', 'may-file', 'set-spending-policy']);
     /* RED WHEN: the raise is handed a door that files no policy, so the policy's record is never written and the raise cannot open. */
-    await expect(handed('set-spending-policy')[0]!.doors.records.spendingPolicies.file({})).rejects.not.toThrow(
-      /files no spending policy/u
-    );
+    await expect(
+      handed('set-spending-policy')[0]!.doors.records!.spendingPolicies!.file(standIn<SealedCompanyRecord>({}))
+    ).rejects.not.toThrow(/files no spending policy/u);
     /* RED WHEN: the policy is carried out with terms the wallet did not read back from the company's records, or before the chain counts its bar. */
     expect(handed('read').map((c) => c.input)).toEqual([
       expect.objectContaining({ proposal: 'prp_1', vault: PAYROLL, among: [TEST_TOKEN] })
@@ -308,7 +267,7 @@ describe('A SPENDING POLICY IS RAISED FROM THE WALLET', () => {
   it('who may set a policy is asked again before each send, so a seat whose role changed meanwhile sends nothing', async () => {
     const i = intent('set-spending-policy', POLICY);
     await run('set-spending-policy', i, ctxOf(i).ctx);
-    const before = handed('set-spending-policy')[0]!.input.before as () => Promise<void>;
+    const before = handed('set-spending-policy')[0]!.input.before!;
     t.refusal = { why: 'not-believed', says: 'not believed' };
     /* RED WHEN: who may set a policy is read once at the start, so a change made meanwhile is sent. */
     await expect(before()).rejects.toThrow(StepRefused);
@@ -329,18 +288,14 @@ describe('A SPENDING POLICY IS RAISED FROM THE WALLET', () => {
     const i = intent('set-spending-policy', POLICY);
     await run('set-spending-policy', i, ctxOf(i).ctx);
     const raised = handed('set-spending-policy')[0]!;
-    const before = raised.input.before as () => Promise<void>;
+    const before = raised.input.before!;
     t.refusal = { why: 'role', says: 'no longer' };
-    const keyOf = async (): Promise<string> =>
-      (
-        (await before().then(
-          () => null,
-          (e: unknown) => e
-        )) as StepRefused
-      ).words.key;
+    const keyOf = async (): Promise<string> => refusalOf(before());
     /* RED WHEN: a refusal made after the policy's record may be filed says nothing was filed. */
     expect(await keyOf()).toBe('act.set-spending-policy.why.may-not-set-after-filing');
-    await raised.doors.service.send('prp_1', {}).catch(() => undefined);
+    await Promise.allSettled([
+      raised.doors.handOver.toChain?.('RAISE', { kind: 'account-call', contract: ACCOUNT, circuit: 'propose' })
+    ]);
     /* RED WHEN: a refusal made after the proposal was handed over to be sent says nothing was sent. */
     expect(await keyOf()).toBe('act.set-spending-policy.why.may-not-set-after-sending');
     expect(WORDS['act.set-spending-policy.why.may-not-set-after-sending']).toMatch(
@@ -351,7 +306,7 @@ describe('A SPENDING POLICY IS RAISED FROM THE WALLET', () => {
 
   it("a policy the page names wrongly is refused before the passkey, with the act's own words", async () => {
     const check = (fields: Record<string, string>) =>
-      setPolicyAction(reach(), 'set-spending-policy').check(intent('set-spending-policy', fields), {} as never);
+      setPolicyAction(reach(), 'set-spending-policy').check(intent('set-spending-policy', fields), HELD);
     expect(await check(POLICY)).toBeNull();
     /* RED WHEN: a policy of three bands, of no period, for no vault, or in a currency this wallet does not know is passed on to be raised. */
     for (const [fields, key] of [
@@ -362,6 +317,23 @@ describe('A SPENDING POLICY IS RAISED FROM THE WALLET', () => {
       [{ ...POLICY, token: '0f'.repeat(32) }, 'not-a-known-currency']
     ] as const)
       expect((await check(fields))?.key, JSON.stringify(fields)).toBe(`act.set-spending-policy.why.${key}`);
+  });
+
+  it("a vault the company's records call otherwise than the page is confirmed by its own name before anything is sent", async () => {
+    t.named = { state: 'named', name: 'Savings' };
+    const i = intent('set-spending-policy', POLICY);
+    const confirmed: unknown[] = [];
+    const ctx = {
+      ...ctxOf(i).ctx,
+      confirm: async (lines: readonly Words[]) => {
+        confirmed.push(lines, t.events.includes('upkeep'));
+      }
+    };
+    await run('set-spending-policy', i, ctx).finally(() => {
+      t.named = { state: 'named', name: 'Payroll' };
+    });
+    /* RED WHEN: a page that calls one vault by another's name has a policy set on it unasked, or asks once the upkeep began. */
+    expect(confirmed).toEqual([[{ key: 'act.vault.confirm.named', values: { name: 'Savings' } }], false]);
   });
 
   it("before the passkey the window shows the policy in the currency's own units and that the period starts again", async () => {
@@ -375,9 +347,16 @@ describe('A SPENDING POLICY IS RAISED FROM THE WALLET', () => {
     expect(shown.map((l) => l.key)).toContain('act.approve-policy.shown.period-starts-again');
     expect(shown).toContainEqual({
       key: 'act.set-spending-policy.shown.policy',
-      values: { vault: PAYROLL, token: 'tPAY' },
+      values: { token: 'tPAY' },
       from: 'page'
     });
+    /* RED WHEN: the vault is named by its address, or not at all. */
+    expect(shown).toContainEqual({
+      key: 'act.vault.shown.called-checked',
+      values: { name: 'Payroll' },
+      from: 'page'
+    });
+    expect(JSON.stringify(shown)).not.toContain(PAYROLL);
   });
 });
 
@@ -406,7 +385,7 @@ describe('THE APPROVALS ANY POLICY CHANGE NEEDS ARE RAISED FROM THE WALLET', () 
     expect(await refusalOf(run('set-policy-bar', i, ctxOf(i).ctx))).toBe('act.set-policy-bar.why.too-many');
     expect(handed('policy-bar')).toEqual([]);
     expect(
-      (await setPolicyAction(reach(), 'set-policy-bar').check(intent('set-policy-bar', { bar: '0' }), {} as never))?.key
+      (await setPolicyAction(reach(), 'set-policy-bar').check(intent('set-policy-bar', { bar: '0' }), HELD))?.key
     ).toBe('act.set-policy-bar.why.not-a-bar');
   });
 });
@@ -488,7 +467,7 @@ describe('THE TWO ACTS ARE REGISTERED, ASK ONLY FOR THEIR CALLS, AND SAY ONLY WO
         ...seat.map((w) => `act.${act}.why.${w}`)
       ];
       /* RED WHEN: the wallet says a word its language file does not hold. */
-      for (const k of keys.filter((k) => !k.startsWith('act.upkeep.'))) expect(WORDS[k], k).toBeTypeOf('string');
+      for (const k of keys.filter((key) => !key.startsWith('act.upkeep.'))) expect(WORDS[k], k).toBeTypeOf('string');
     }
     for (const w of whys)
       expect(WORDS[`act.set-spending-policy.why.${w}`] ?? WORDS[`act.set-policy-bar.why.${w}`], w).toBeTypeOf('string');

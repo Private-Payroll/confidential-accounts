@@ -14,6 +14,7 @@ import { recordsHeldHere } from 'vaults-web-shared/records-held-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
 import { type AnchorDoorsBare, throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { anchoredEntering, anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { foundingRecordsOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { type DirectoryBelieved, directoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
@@ -55,13 +56,13 @@ const doorsOf = (s: Seat): AnchorDoorsBare => ({
   onChain: acmeChain.onChain,
   service: {
     callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
-    sendProven: async (_company, tx) => {
-      const { previous, batch, held, tag } = anchorCallOf(tx);
-      acmeChain.move(previous, batch, held, tag);
-    },
     sealedProposals: async (company) => await readCompany((reads) => reads.listProposals(), company),
     foundingRecords: foundingRecordsOver(apiAs(s.person), CO)
   },
+  handOver: theWalletSends(async (tx) => {
+    const { previous, batch, held, tag } = anchorCallOf(tx);
+    acmeChain.move(previous, batch, held, tag);
+  }),
   builder: { ...anchorFunctions, anchor: anchorSentInATest }
 });
 /** A record filed and entered by `s`, as its device does. */

@@ -9,7 +9,15 @@ import type {
   ZswapOutput
 } from '@midnightntwrk/ledger-v9';
 
-import { bare, nameOf, type SubmittedIntent, type SubmittedTransaction } from '../midnight/account-deploy.js';
+import {
+  bare,
+  movesNoPrivateCoin,
+  movesNoPublicCoin,
+  nameOf,
+  paysNoFeeOfItsOwn,
+  type SubmittedIntent,
+  type SubmittedTransaction
+} from '../midnight/account-deploy.js';
 
 /** The one intent a transaction carries, or null when it carries none or several. */
 export const theOneIntentOf = (tx: SubmittedTransaction): SubmittedIntent | null => {
@@ -63,3 +71,15 @@ export const balancedIn = (tx: SubmittedTransaction, segments: readonly number[]
   segments.every((segment) =>
     [...tx.imbalances(segment)].every(([token, amount]) => token.tag === 'dust' || amount === 0n)
   );
+
+/** What a transaction does beside calling contracts: moves a coin, spends or registers DUST, or acts without calling. */
+export type MoreThanCalls = 'public-money' | 'dust' | 'private-coins' | 'not-a-call';
+
+/** The calls a transaction makes, over every intent, each as `address/circuit`, or the first thing it does beside them. */
+export const callsAloneIn = (tx: SubmittedTransaction): readonly string[] | MoreThanCalls => {
+  const intents = [...(tx.intents?.values() ?? [])];
+  if (!intents.flatMap(publicOffersOf).every(movesNoPublicCoin)) return 'public-money';
+  if (!intents.every(paysNoFeeOfItsOwn)) return 'dust';
+  if (!privateOffersOf(tx).every(movesNoPrivateCoin)) return 'private-coins';
+  return callsIn(intents.flatMap((intent) => intent.actions)) ?? 'not-a-call';
+};

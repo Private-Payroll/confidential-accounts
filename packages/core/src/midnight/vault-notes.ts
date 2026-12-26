@@ -284,12 +284,6 @@ export type PaymentsFitAnswer =
   | { readonly of: 'fits' }
   | { readonly of: 'does-not-fit'; readonly payment: number; readonly payments: number; readonly why: string };
 
-/** The same walk, refusing with its reason when the notes cannot make the payments. */
-export const paymentsFit = (state: VaultNotes, payments: readonly { token: Hex; amount: bigint }[]): void => {
-  const answer = paymentsFitAnswer(state, payments);
-  if (answer.of === 'does-not-fit') throw new Error(answer.why);
-};
-
 /** The pool after a deposit, from a module that reaches none of the chain's readers, so a page records it the same way. */
 export { afterDeposit } from './vault-note-deposit.js';
 
@@ -321,21 +315,6 @@ export const noSecretHere = () => (): never => {
       'was proved or sent. A split, or a change to the secret, is built where the secret is opened.'
   );
 };
-
-/** The witnesses for a call that reads none (the public deposit, payout and forget): each refuses by name, since a
- * note or an empty pool handed over here would be a claim about private money this path never read. */
-export const witnessesWithoutAPool = () => ({
-  noteToSpend: (_ctx: unknown, _token: Uint8Array, amount: bigint): never => {
-    throw new Error(
-      `this vault was asked which note to spend for ${amount} on a call that has no note pool. ` +
-        'The unshielded circuits move a LEDGER BALANCE and read no witness, so either the ' +
-        'contract has changed or this call was routed to the wrong circuit. Nothing is ' +
-        'substituted: a note handed over here would be one this path never established the ' +
-        'vault holds.'
-    );
-  },
-  nonceSecret: noSecretHere()
-});
 
 /** The witnesses the compiled vault calls for a call offered `offered` as its first note: the witness chooses
  * nothing, so the note spent first and the notes beside it come from one choice. */

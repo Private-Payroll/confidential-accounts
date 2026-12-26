@@ -60,6 +60,21 @@ export async function atOneBlockOver(r: BlockReader, vault: string, account: str
   };
 }
 
+/**
+ * A contract's state AT the block `newest` names, with that block's own time, epoch ms: the block is named first and the
+ * state read as of it, so the two are one block's. Null when no block is named or it holds no such contract.
+ */
+export async function contractAtATimedBlock(
+  newest: () => Promise<{ readonly hash: string; readonly time: number } | null>,
+  r: Pick<BlockReader, 'queryContractState'>,
+  address: string
+): Promise<{ readonly state: StatesRead['contractState']; readonly blockTime: number } | null> {
+  const block = await newest();
+  if (block === null) return null;
+  const read = await r.queryContractState(address, { type: 'blockHash' as const, blockHash: block.hash });
+  return read === null ? null : { state: read.contractState, blockTime: block.time };
+}
+
 /** One read of a contract with the zswap state and the ledger's parameters, as the indexer's reader serves it. */
 type StatesRead = NonNullable<Awaited<ReturnType<BlockReader['queryZSwapAndContractState']>>>;
 

@@ -1,28 +1,20 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '../testing/render.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { nativeToken } from '@midnightntwrk/ledger-v9';
+import type * as WalletSdk from '@midnightntwrk/wallet-sdk';
 import { Buffer as PolyfillBuffer } from 'buffer/';
 import { IDBFactory } from 'fake-indexeddb';
-import { nativeToken } from '@midnightntwrk/ledger-v9';
 import { identityFromSecret, newSecret } from 'midnight-identity';
-import type { BalanceEngine, BalanceState } from './balance.js';
-import { BalanceEnginesContext } from './balance-context.js';
-import { smallestUnits, shortColour } from './shielded-tokens.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { forgetOpenWallet } from '../accounts/wallets-held.js';
 import { Home } from '../screens/home.js';
+import { act, cleanup, fireEvent, render, screen } from '../testing/render.js';
+import type { BalanceEngine, BalanceState } from './balance.js';
+import { BalanceEnginesContext } from './balance-context.js';
+import { shortColour, smallestUnits } from './shielded-tokens.js';
 
-/*
- * THE PUBLIC CARD SHOWS EVERY PUBLIC TOKEN THE ACCOUNT HOLDS, NOT ONLY NIGHT.
- *
- * A payroll run pays a public payee publicly, in whatever token they are paid
- * in. The unshielded wallet reports one balance map for every public token,
- * keyed by colour; reading only NIGHT's key out of it showed such a payment as
- * nothing at all. These pin the whole map from the SDK's state to the card.
- *
- * The SDK's unshielded wallet is replaced by one that reports a fixed state, so
- * the engine the app runs is driven without a network. Everything else in the
- * SDK is the real one: the keystore and the public key the engine builds first.
- */
+/* The public card shows every public token the account holds, not only NIGHT: a public payment in another token reads as
+ * nothing otherwise. The SDK's running wallet is stood in for by one that reports a fixed state; the rest of the SDK is real. */
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
@@ -33,10 +25,10 @@ const NOTHING_HELD = '6b'.repeat(32);
 let reported: Record<string, bigint> = {};
 
 vi.mock('@midnightntwrk/wallet-sdk', async (original) => {
-  const real = await original<typeof import('@midnightntwrk/wallet-sdk')>();
+  const real = await original<typeof WalletSdk>();
   return {
     ...real,
-    UnshieldedWallet: () => ({
+    CustomForkingUnshieldedWallet: () => ({
       startWithPublicKey: async () => ({
         state: {
           subscribe: ({ next }: { next: (state: unknown) => void }) => {
@@ -56,7 +48,7 @@ vi.mock('@midnightntwrk/wallet-sdk', async (original) => {
 
 const { startUnshieldedBalance, syncedFromUnshielded } = await import('./unshielded.js');
 
-const inert: BalanceEngine = () => () => {};
+const inert: BalanceEngine = () => () => undefined;
 
 beforeEach(() => {
   cleanup();
@@ -91,7 +83,7 @@ describe('every public token an account holds, from the SDK to the card', () => 
 
   it('the public card shows a non-NIGHT public token on its own line, NIGHT unchanged', () => {
     /* Each engine has its own stand-in, and both answer, so a card fed by the wrong one shows it. */
-    const tells: Record<'shielded' | 'unshielded', Array<(s: BalanceState) => void>> = { shielded: [], unshielded: [] };
+    const tells: Record<'shielded' | 'unshielded', ((s: BalanceState) => void)[]> = { shielded: [], unshielded: [] };
     const standIn =
       (kind: 'shielded' | 'unshielded'): BalanceEngine =>
       (_identity, _account, onState) => {

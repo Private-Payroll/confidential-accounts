@@ -27,11 +27,13 @@ import {
 } from 'vaults-core/core/vault-keys.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
-import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { type ManifestEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
 import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { seatsWithAnotherRecordsKey } from 'vaults-core/midnight/seat-records-keys.js';
 
 import { refusedBeforeSending } from './hand-over.js';
+import { filedWithItsEntries } from './record-entered-here.js';
+import type { RecordWrite } from './records-source.js';
 import {
   filerRefusedHere,
   type RosterDoors,
@@ -84,9 +86,23 @@ const nextFiling = (
       roster: { version: version + 1, message: toCompanyWire(rec) },
       index: vaultKeyIndexOf({ id: d.accountId, signers: next.signers })
     },
-    entry: companyRecordEntry(rec),
+    entry: rec.entry,
     sealing
   };
+};
+
+/** A roster version filed with its entry, the founding records entered before it while nothing is anchored. */
+const filedHere = async (
+  d: RosterDoors,
+  nothingAnchored: boolean,
+  entry: ManifestEntry,
+  write: RecordWrite
+): Promise<void> => {
+  const entries = await withTheFoundingFirst(d, nothingAnchored, entry);
+  await d.entered.enter(entries.filter((e) => e !== entry)).catch(() => {
+    /* The founding seat enters them at the company's first anchor too, which nothing is anchored before. */
+  });
+  await filedWithItsEntries(d.entered, [entry], (entering) => rosterServiceOf(d).file({ ...write, entering }));
 };
 
 /** The active signers, as the roster lists them: those waiting for a seat are in the company's inbox, not here. */
@@ -102,9 +118,7 @@ export async function fileTheRosterFollowedHere(d: RosterDoors): Promise<number 
   if (read.followed === null && !retiredSeatStillNamed(read.opened.signers, read.witnesses)) return null;
   if (filerRefusedHere(read.held.here, signingPublicKeyOf(d.signingSecret), read.version + 1)) return null;
   const { filing, entry } = nextFiling(d, read.held.here, read.sealed.keyEpoch, seatedOf(read.carried), read.version);
-  const entries = await withTheFoundingFirst(d, nothingAnchoredIn(read.held), entry);
-  await rosterServiceOf(d).file({ to: 'roster', body: { ...filing, folded: [] } });
-  await d.entered.enter(entries);
+  await filedHere(d, nothingAnchoredIn(read.held), entry, { to: 'roster', body: { ...filing, folded: [] } });
   return filing.roster.version;
 }
 
@@ -211,17 +225,40 @@ export async function admitSignerHere(
   const seated = seatedOf(carried);
   /* The admission stands for its seat: another entry at the same leaf, which no device believes, is left out. */
   const leaf = payload.leafCommitment.toLowerCase();
+  /* A seat taken off the account keeps its entry in the roster and holds nothing: its wallet may be seated again. */
+  const offTheChain = (seat: string | null | undefined): boolean =>
+    typeof seat === 'string' && !seating.onTheChain.some((x) => x.toLowerCase() === seat.toLowerCase());
   const coin = madeByAddress(payload.invited)
     ? await coinKeyOfTheSeatHere(d, payload.invited!, seating.seats, read.account)
     : undefined;
   if (
     coin !== undefined &&
     seated.signers.some(
-      (s) => (s.coinPublicKey ?? '').toLowerCase() === coin && (s.leafCommitment ?? '').toLowerCase() !== leaf
+      (s) =>
+        (s.coinPublicKey ?? '').toLowerCase() === coin &&
+        (s.leafCommitment ?? '').toLowerCase() !== leaf &&
+        !offTheChain(s.leafCommitment)
     )
   ) {
     throw notTheInvited(
       'The wallet at the address this seat was invited at already holds a seat on this company, so nobody is seated from it.'
+    );
+  }
+  /* Their new entry is believed by no device while the directory holds the former seat as not retired. */
+  const former = seated.signers.find(
+    (s) =>
+      coin !== undefined &&
+      (s.coinPublicKey ?? '').toLowerCase() === coin &&
+      offTheChain(s.leafCommitment) &&
+      seating.seats.some((x) => !x.retired && x.seat === s.leafCommitment?.toLowerCase())
+  );
+  if (former !== undefined) {
+    throw refusedBeforeSending(
+      new SeatKeyNotFromTheInvitee(
+        'The removal of the seat this person held before is not finished: the network took it off, and the ' +
+          "company's directory does not hold its retirement yet, so nobody was admitted. Nothing was sent. The next action of a " +
+          'signer who stays files it; then admit the person again.'
+      )
     );
   }
   const next: RosterSecrets = {
@@ -238,8 +275,7 @@ export async function admitSignerHere(
   };
   /* One sealing for the key handed to the person and the roster that seats them: both refused while sealing is paused. */
   const { filing, entry, sealing } = nextFiling(d, read.held.here, sealed.keyEpoch, next, version);
-  const entries = await withTheFoundingFirst(d, nothingAnchoredIn(read.held), entry);
-  await rosterServiceOf(d).file({
+  await filedHere(d, nothingAnchoredIn(read.held), entry, {
     to: 'admission',
     signer: input.signerId,
     body: {
@@ -248,7 +284,6 @@ export async function admitSignerHere(
       wrap: wrapKey(sealing.key, payload.wrappingPublicKey)
     }
   });
-  await d.entered.enter(entries);
 }
 
 /** Offers this signer's own vault keys, signed and sealed under the company's roster key so the service never holds
@@ -356,8 +391,6 @@ export async function foldOffersHere(d: RosterDoors): Promise<Folded> {
    * refused here stays open until its signer offers again. */
   if (folded.length === 0) return { folded, refused };
   const { filing, entry } = nextFiling(d, held.here, sealed.keyEpoch, roster, version);
-  const entries = await withTheFoundingFirst(d, nothingAnchoredIn(held), entry);
-  await rosterServiceOf(d).file({ to: 'roster', body: { ...filing, folded } });
-  await d.entered.enter(entries);
+  await filedHere(d, nothingAnchoredIn(held), entry, { to: 'roster', body: { ...filing, folded } });
   return { folded, refused };
 }

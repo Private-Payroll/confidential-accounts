@@ -5,7 +5,7 @@ import type { Hex } from 'vaults-core/core/crypto.js';
 import { SimulatedLedger } from 'vaults-core/core/ledger.js';
 import { ROSTER_ID, sealRoster } from 'vaults-core/core/roster-record.js';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
-import { signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
 import { VaultPoolVersionAlreadyFiled } from 'vaults-core/midnight/vault-pool.js';
 import { describe, expect, it } from 'vitest';
 
@@ -39,7 +39,7 @@ const aCompany = async () => {
       0,
       key
     );
-    return signCompanyFiling({ ...rec, id }, ada);
+    return signedWithItsEntry({ ...rec, id }, ada);
   };
   const file = (rec: Awaited<ReturnType<typeof version>>) => at.write((ops) => ops.putCompanyRecord(rec));
   return { store, at, accounts, company, key, version, file };

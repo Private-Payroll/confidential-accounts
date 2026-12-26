@@ -152,7 +152,7 @@ const { reissueInvitationAction, REISSUE_STATE } = await import('./reissue-invit
 const { takeReissueAction, TAKE_REISSUE_STATE } = await import('./take-reissue.js');
 const { addSignerByCodeAction, ADD_BY_CODE_STATE } = await import('./add-signer-by-code.js');
 const { raiseWaitingSignerAction } = await import('./raise-waiting-signer.js');
-const { SeatMayNotInvite, InvitationRefused } = await import('vaults-web-shared/invitation-on-device.js');
+const { SeatMayNotInvite, InvitationRefused } = await import('vaults-web-shared/invitation-refusals.js');
 const { CodeNotTaken } = await import('vaults-web-shared/invitation-by-code.js');
 const { InvitationNotBound } = await import('vaults-web-shared/company-change-on-device.js');
 const { kindKeyOf } = await import('vaults-core/midnight/records-held.js');
@@ -261,9 +261,6 @@ const ctxOf = (i: ActIntent, person: string | null = 'usr_a') => {
     person,
     held: { identity, secret, account: 0 },
     steps: 4,
-    relay: async () => {
-      throw new Error('these actions send through their calls, never a bare relay');
-    },
     call: async (method: string, path: string) => {
       called.push(`${method} ${path}`);
       return { status: 200, body: { offer: {} } };

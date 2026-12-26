@@ -19,9 +19,8 @@ import { openSealedRun, sealedRunOf } from 'vaults-core/core/run-legs.js';
 import { openRecord } from 'vaults-core/core/sealed-records.js';
 import { VaultCannotPayThisProposal } from 'vaults-core/core/vault-holdings.js';
 import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
-import { proposalEntry, runEntry } from 'vaults-core/midnight/record-manifest.js';
+import { proposalEntry, runEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
 import { vouchedFreshOf } from 'vaults-core/midnight/record-tree.js';
-import { signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
 import { sealSpendingPolicy } from 'vaults-core/midnight/spending-policy-record.js';
 import { unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
 import { vaultDetails } from 'vaults-core/testing/vault-details.js';
@@ -72,7 +71,6 @@ import {
   atTime,
   checkedHere,
   drawingOn,
-  enteredAsTheDeviceEntersIt,
   errorOf,
   filedNow,
   type FiledRaise,
@@ -105,6 +103,7 @@ import {
   VAULT,
   vaultAsks,
   WINDOW,
+  withItsRunEnteredAt,
   withThePolicies
 } from './a-leg-is-raised-on-the-device.test-support.js';
 
@@ -356,7 +355,7 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     });
     /* RED WHEN: a run filed by a seat that may not file one, which no entry names since the records refuse to enter it, is raised. */
     await expect(raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE })).rejects.toThrow(
-      /the service gave it as other bytes than the company's records name: no entry in the company's records names it/
+      /that seat may not file runs \(it is signed by a seat whose role may not file this kind of record\), so nobody can enter it/
     );
     await keptNow.run(kept);
     await expect(raiseRunOnDevice(raisingOn(ADA), { runId, ...RAISE })).resolves.toBeTruthy();
@@ -527,7 +526,6 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     const r = await post(body);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect((await readCompany((reads) => reads.getRun(runId)))!.status).toBe('proposed');
-    await enteredAsTheDeviceEntersIt(body);
   });
 
   /** Two raises of this test's run, each made and held on Ada's device before anything is filed. */
@@ -564,13 +562,12 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     expect(declaring.status).toBe(400);
     expect(await filedNow()).toEqual(before);
     expect((await post(body)).status).toBe(200);
-    await enteredAsTheDeviceEntersIt(body!);
   });
 
   it('A RAISE FILED AGAIN AFTER IT WAS WRITTEN DOWN IS ANSWERED AS WRITTEN, AND NOTHING MORE IS WRITTEN', async () => {
     const [held] = await twoRaisesHeld();
     /* The filing alone, before its send: what a device files again when the answer to its filing was lost. */
-    const { tx: _send, ...body } = held!;
+    const body = held!;
     const post = (b: unknown) =>
       sendAs('ada')(`/api/accounts/${CO}/proposals`, { method: 'POST', body: JSON.stringify(b) });
     expect((await post(body)).status).toBe(200);
@@ -579,12 +576,11 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     const again = await post(body);
     expect(again.status).toBe(200);
     expect(await filedNow()).toEqual(kept);
-    await enteredAsTheDeviceEntersIt(held!);
   });
 
   it('A RAISE FILED AGAIN WITH ANOTHER RUN THAN THE ONE WRITTEN DOWN IS REFUSED, AND NOTHING MORE IS WRITTEN', async () => {
     const [held, other] = await twoRaisesHeld();
-    const { tx: _send, ...body } = held!;
+    const body = held!;
     const post = (b: unknown) =>
       sendAs('ada')(`/api/accounts/${CO}/proposals`, { method: 'POST', body: JSON.stringify(b) });
     expect((await post(body)).status).toBe(200);
@@ -594,7 +590,6 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     expect(again.status, JSON.stringify(again.body)).toBe(422);
     expect(errorOf(again.body)).toMatch(/already written down with another run/u);
     expect(await filedNow()).toEqual(kept);
-    await enteredAsTheDeviceEntersIt(held!);
   });
 
   it('A RAISE IS CHECKED FOR A LIVE PROPOSAL OF ITS CHANGE WITHOUT READING EVERY PROPOSAL THE COMPANY FILED', async () => {
@@ -634,8 +629,8 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     expect((await readCompany((r) => r.getRun(runId)))!.proposalIds).toEqual([winner.proposal.id]);
     /* RED WHEN: the refused raise's proposal is written down though its run was not. */
     expect(await readCompany((r) => r.getProposal((winner === first ? second : first)!.proposal.id))).toBeNull();
-    expect(open.size).toBe(1);
-    await enteredAsTheDeviceEntersIt(winner);
+    /* RED WHEN: the service sends a raise it is only asked to write down. */
+    expect(open.size).toBe(0);
   });
 
   it('THE RUN AS RAISED AND ITS PROPOSAL ARE WRITTEN IN ONE WRITE: NO WRITE EVER HOLDS A RUN NAMING A PROPOSAL THE STORE DOES NOT', async () => {
@@ -789,8 +784,7 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     await keptNow.run(kept);
     /* The run is sealed at another key epoch than the service holds. RED WHEN: the filing route refuses a run for its key epoch. */
     const atAnotherEpoch = { ...body!, run: asFiled({ keyEpoch: 1 }) };
-    expect((await post(atAnotherEpoch)).status).toBe(200);
-    await enteredAsTheDeviceEntersIt(atAnotherEpoch);
+    expect((await post(withItsRunEnteredAt(atAnotherEpoch, 2))).status).toBe(200);
   });
 
   it('A RAISE THAT DROPS A PROPOSAL STILL OPEN FROM ITS RUN IS NOT FILED, AND ONE THAT DROPS A WITHDRAWN ONE IS', async () => {
@@ -814,7 +808,6 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     const post = (b: unknown) =>
       sendAs('ada')(`/api/accounts/${CO}/proposals`, { method: 'POST', body: JSON.stringify(b) });
     expect((await post(first)).status).toBe(200);
-    await enteredAsTheDeviceEntersIt(first!);
     const before = await filedNow();
     /* The second raise was made before the first was filed: its run names its own proposal and not the first, which is open. */
     const dropped = await post(second);
@@ -825,9 +818,10 @@ describe("A LEG IS RAISED ON THE SIGNER'S DEVICE, AND THE SERVICE FILES AND RELA
     /* Withdrawn, the first may leave the run, and the leg is raised again as the second. */
     const firstKept = (await readCompany((r) => r.getProposal(first!.proposal.id)))!;
     await keptNow.proposal({ ...firstKept, status: 'cancelled' });
-    expect((await post(second)).status).toBe(200);
+    /* RED WHEN: a raise whose run's entry another raise has passed is filed all the same, and its run is named nowhere. */
+    expect(errorOf((await post(second)).body)).toMatch(/is not newer than every version the company's records name/u);
+    expect((await post(withItsRunEnteredAt(second!, 3))).status).toBe(200);
     expect((await readCompany((r) => r.getRun(runId)))!.proposalIds).toEqual([second!.proposal.id]);
-    await enteredAsTheDeviceEntersIt(second!);
   });
 
   it('A WINDOW THAT IS NOT WHOLE SECONDS SINCE THE UNIX EPOCH IS REFUSED ON THE DEVICE, FOR A LEG AND A RETRY, AND NOTHING IS FILED', async () => {
@@ -929,7 +923,7 @@ const aPolicyOnTheVault = (terms: {
     wrappingPublicKey: recordsKeypairFrom(new Uint8Array(32).fill(x.n + 100)).publicKey
   }));
   policyVersions.push(
-    signCompanyFiling(
+    signedWithItsEntry(
       sealSpendingPolicy({
         company: CO,
         id: keys.policyKey as Hex,

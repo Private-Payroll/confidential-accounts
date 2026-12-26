@@ -3,11 +3,15 @@
 import { bare, type Hex } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 
-import { refusedBeforeSending } from './hand-over.js';
+import { type CallKept, refusedBeforeSending, saysNothingWasSent } from './hand-over.js';
+import { whyAfterTheSend } from './own-call-on-chain.js';
+import { payerKeptOn, whyNoPayerIsAsked } from './payer-asked-before.js';
 import type { EventOnTheWire, NoteOnTheWire } from './vault-builder.js';
 import { type BuiltOnHereDoors, until } from './vault-doors.js';
 import {
+  A_MERGE_CALL,
   A_PAYOUT,
+  type PaidByAPayment,
   type PaymentInFlight,
   PaymentLandedUnrecorded,
   paymentLandsBy,
@@ -16,19 +20,20 @@ import {
   PaymentRefusedOnChain,
   PaymentStartedElsewhere,
   PaymentStillInFlight,
-  type PayoutDoors
+  type PayoutDoors,
+  type StepOnItsWay
 } from './vault-payment-in-flight.js';
-import { ownPaymentOnChain, recordedIfOvertaken, recordPayment, whyAfterTheSend } from './vault-payment-settled.js';
+import { ownPaymentOnChain, recordedIfOvertaken, recordPayment } from './vault-payment-settled.js';
 import { theWalletsIndexer } from './vault-read-here.js';
-import { sentNothing } from './vault-start-stops.js';
 import {
   MergeLandedUnrecorded,
   MergeNotAsBuilt,
   MergeNotYetSeen,
+  MergeRefusedOnChain,
   StepOvertaken,
   type StepWords
 } from './vault-step-out-refused.js';
-import { HEX64, lowerOf, notesAsThisDeviceReadsThem } from './vault-step-reads.js';
+import { chainTimeHere, lowerOf, notesAsThisDeviceReadsThem } from './vault-step-reads.js';
 
 /** Every zswap event the chain holds for one transaction, read on this device at the indexer the wallet names. */
 export async function eventsHere(
@@ -39,17 +44,22 @@ export async function eventsHere(
   return doors.builder.eventsOf({ transactionHash, indexer: await theWalletsIndexer(doors, vault) });
 }
 
-/** One built step out of the vault, as it is sent. */
+/** One step out of the vault, as it is sent: just built, or kept from an earlier press. */
 interface StepSent {
   readonly notes: readonly NoteOnTheWire[];
   readonly amount: string;
   /** The one coin the step keeps, as the build read it, or `null` when it keeps none. */
   readonly kept: NoteOnTheWire | null;
   readonly merge: boolean;
+  /** Whose payment it is; absent on a merge. */
+  readonly pays?: PaidByAPayment;
   readonly tx: string;
-  readonly send: (vault: Hex, tx: string) => Promise<{ txRef: string; transactionHash: string | null }>;
+  readonly send: (vault: Hex, tx: string, kept: CallKept) => Promise<void>;
   readonly words: StepWords;
 }
+
+/** What a kept step's record names its transaction by, every one of them read from the finished bytes. */
+type NamedByItsTransaction = Required<Pick<PaymentInFlight, 'identifiers' | 'timeToLive' | 'transaction'>>;
 
 /** The commitment the vault holds for one of its notes, as its worker works it out. */
 export const heldOfANote = async (doors: Pick<PayoutDoors, 'builder'>, vault: Hex, n: NoteOnTheWire): Promise<string> =>
@@ -57,55 +67,73 @@ export const heldOfANote = async (doors: Pick<PayoutDoors, 'builder'>, vault: He
     await doors.builder.commitments({ vault, coin: { nonce: n.nonce, token: n.token, value: n.value } })
   ).held.toLowerCase();
 
-/* What a payment that keeps no coin is found by on the chain, read from its built transaction; refused before
- * sending unless it names itself and carries exactly one payout of this vault. */
-async function namedByItsOwnTransaction(
-  doors: PayoutDoors,
-  vault: Hex,
-  tx: string
-): Promise<Pick<PaymentInFlight, 'identifiers' | 'timeToLive' | 'transaction'>> {
-  const read =
-    typeof doors.builder.readTransaction === 'function' && typeof doors.builder.vaultCallOnChain === 'function'
-      ? await doors.builder.readTransaction({ transaction: tx }).catch(() => null)
-      : null;
-  const payouts =
-    read === null ? [] : read.calls.filter((c) => bare(c.address) === bare(vault) && A_PAYOUT.includes(c.entryPoint));
-  if (read === null || read.identifiers.length === 0 || read.timeToLive === null || payouts.length !== 1) {
+/* The step's finished bytes, what the chain knows them by and when they can no longer land; refused before sending
+ * unless they name themselves and carry exactly this one step of this vault. */
+async function finishedAndNamed(doors: PayoutDoors, vault: Hex, s: StepSent): Promise<NamedByItsTransaction> {
+  const [read] = await Promise.allSettled([doors.builder.readTransaction?.({ transaction: s.tx, finish: true })]);
+  const step = read.status === 'fulfilled' ? (read.value ?? null) : null;
+  const circuits: readonly string[] = s.merge ? [A_MERGE_CALL] : A_PAYOUT;
+  const calls =
+    step === null ? [] : step.calls.filter((c) => bare(c.address) === bare(vault) && circuits.includes(c.entryPoint));
+  if (
+    step?.finished === undefined ||
+    step.identifiers.length === 0 ||
+    step.timeToLive === null ||
+    calls.length !== 1 ||
+    typeof doors.builder.vaultCallOnChain !== 'function'
+  ) {
     throw refusedBeforeSending(
       new Error(
-        'this page could not read the payment it built well enough to find it on the chain afterwards, so ' +
-          'it did not send it. Nothing was sent and nobody was paid by it. Reload the page and pay again.'
+        `this wallet could not read ${s.words.what} well enough to find it on the chain afterwards, so it did ` +
+          'not send it. Nothing was sent and no money moved. Reload the page and try again.'
       )
     );
   }
-  return { identifiers: [...read.identifiers], timeToLive: read.timeToLive, transaction: tx };
+  return { identifiers: [...step.identifiers], timeToLive: step.timeToLive, transaction: step.finished };
 }
 
-/**
- * A kept step handed to `send`. One the send marks as having sent nothing is let go on this device and its failure
- * thrown as it is; any other failure is kept as why the step may have been sent, and the wait for it goes on.
- */
+/** Why a press that sent nothing cannot say so: another window holds the same bytes under its own claim. */
+const TAKEN_UP_ELSEWHERE = 'another window of this browser has taken it up and may be sending it';
+
+/** The step's record as it is kept while the call is sent, and whether a payer has been asked about these bytes. */
+interface RecordKept {
+  readonly claim: string;
+  readonly record: PaymentInFlight & NamedByItsTransaction;
+  readonly heldBefore: boolean;
+  /** Why no payer is asked for these bytes now, or undefined when one may be. */
+  readonly payerNotAsked: string | undefined;
+}
+
+/** A kept step handed to `send`, the end of any fee on its record before a payer is asked; answers why it may still land.
+ * The record goes only when this press made these bytes, no payer was asked, and the send says nothing was sent. */
 async function sentOrLetGo(
   doors: PayoutDoors,
   vault: Hex,
-  claim: NonNullable<Awaited<ReturnType<PayoutDoors['inFlight']['claim']>>>,
-  s: {
-    readonly tx: string;
-    readonly send: (vault: Hex, tx: string) => Promise<{ txRef: string; transactionHash: string | null }>;
-    readonly words: StepWords;
-  }
-): Promise<{ readonly sent: { txRef: string; transactionHash: string | null }; readonly sendFailed?: string }> {
+  s: StepSent,
+  { claim, record, heldBefore, payerNotAsked }: RecordKept
+): Promise<string | undefined> {
   doors.progress?.(s.words.sending);
+  const payer = payerKeptOn(record, {
+    landsBy: record.timeToLive,
+    chainTime: () => chainTimeHere(doors, vault),
+    keep: (said) => doors.inFlight.update(vault, claim, said)
+  });
   try {
-    return { sent: await s.send(vault, s.tx) };
+    await s.send(vault, record.transaction, {
+      heldBefore,
+      ...(payerNotAsked === undefined ? {} : { payerNotAsked }),
+      feeAdded: payer.feeAdded,
+      payerSaidNo: payer.payerSaidNo
+    });
+    return undefined;
   } catch (e) {
-    if (sentNothing(e)) {
-      await doors.inFlight.forget(vault, claim).catch(() => {
-        /* the next step settles it, and finds it never landed */
-      });
-      throw e;
-    }
-    return { sent: { txRef: '', transactionHash: null }, sendFailed: messageOf(e) };
+    if (heldBefore || payer.asked() || !saysNothingWasSent(e)) return messageOf(e);
+    /* Another window that took this record up may have sent these bytes, so their ending is never told from here. */
+    const [there] = await Promise.allSettled([doors.inFlight.get(vault)]);
+    if (there.status === 'rejected' || there.value?.claim !== claim) return TAKEN_UP_ELSEWHERE;
+    /* A record not let go here is settled by the next step, which finds it never landed. */
+    await Promise.allSettled([doors.inFlight.forget(vault, claim)]);
+    throw e;
   }
 }
 
@@ -116,14 +144,10 @@ async function sentOrLetGo(
 async function ownPaymentLook(
   doors: PayoutDoors,
   vault: Hex,
-  {
-    first,
-    inFlight,
-    heldSpent
-  }: { readonly first: PaymentInFlight; readonly inFlight: PaymentInFlight; readonly heldSpent: string | null },
+  { record, heldSpent }: { readonly record: PaymentInFlight; readonly heldSpent: string | null },
   said: (why: string) => void
 ) {
-  const own = await ownPaymentOnChain(doors, vault, inFlight);
+  const own = await ownPaymentOnChain(doors, vault, record);
   if (own.of === 'landed') return { state: 'landed' as const, createdIn: own.transactionHash };
   if (own.of === 'refused') return { state: 'refused' as const, transactionHash: own.transactionHash };
   if (own.of === 'cannot' || own.of === 'not-known') said(own.why);
@@ -134,7 +158,7 @@ async function ownPaymentLook(
   if (now.notes.some((n) => n.toLowerCase() === heldSpent)) return null;
   try {
     const onChain = new Set<string>(now.notes.map((n: string) => lowerOf(n)));
-    if (await recordedIfOvertaken(doors, vault, inFlight, onChain, paymentLandsBy(first), false, now.state)) {
+    if (await recordedIfOvertaken(doors, vault, record, onChain, paymentLandsBy(record), false, now.state)) {
       return { state: 'overtaken' as const };
     }
   } catch (e) {
@@ -145,49 +169,37 @@ async function ownPaymentLook(
   return null;
 }
 
-/**
- * One look for a step that keeps a coin: its own transaction, by the hash the send named or found by the coin's own
- * commitment, judged by the vault worker; null to look again. Why a look could not answer is `said`.
- */
+/** One look for a step that keeps a coin: found by the coin's own commitment in the vault's history and judged by the
+ * vault worker, or refused as its own transaction says; null to look again. Why a look could not answer is `said`. */
 async function aKeptCoinLook(
   doors: PayoutDoors,
   vault: Hex,
-  {
-    kept,
-    merge,
-    hash,
-    keptOutput
-  }: {
-    readonly kept: NoteOnTheWire | null;
-    readonly merge: boolean;
-    readonly hash: string | null;
-    readonly keptOutput: string | null;
-  },
+  { record, keptOutput }: { readonly record: PaymentInFlight; readonly keptOutput: string },
   said: (why: string) => void
 ) {
-  let own: { transactionHash: string; events: EventOnTheWire[] } | null;
+  let own: Awaited<ReturnType<typeof doors.builder.createdBy>>;
   try {
-    own =
-      hash !== null
-        ? { transactionHash: hash, events: await eventsHere(doors, vault, hash) }
-        : await doors.builder.createdBy({
-            vault,
-            commitment: keptOutput!,
-            indexer: await theWalletsIndexer(doors, vault)
-          });
+    own = await doors.builder.createdBy({
+      vault,
+      commitment: keptOutput,
+      indexer: await theWalletsIndexer(doors, vault)
+    });
   } catch {
     /* The indexer does not hold it yet, or could not be asked: ask again. */
     return null;
   }
-  if (own === null) return null;
+  if (own === null) {
+    const itself = await ownPaymentOnChain(doors, vault, record);
+    return itself.of === 'refused' ? { state: 'refused' as const, transactionHash: itself.transactionHash } : null;
+  }
   let answer: Awaited<ReturnType<typeof doors.builder.confirmPayment>>;
   try {
     answer = await doors.builder.confirmPayment({
       vault,
       transactionHash: String(own.transactionHash).toLowerCase(),
-      change: kept,
+      change: record.change,
       events: own.events,
-      ...(merge ? { merge: true as const } : {})
+      ...(record.merge === true ? { merge: true as const } : {})
     });
   } catch (e) {
     /* The check could not be made this time; the next look asks again, of a new worker if this one stopped. */
@@ -195,6 +207,21 @@ async function aKeptCoinLook(
     return null;
   }
   return answer.state === 'not-yet' ? null : answer;
+}
+
+/**
+ * Whether the transaction that made the step's coin is the very one this device sent, by the names the sent one carries.
+ * An equal payment from the same note makes the same coin, so a step not told apart from one is never said to be this one.
+ */
+async function isTheOneSent(
+  doors: PayoutDoors,
+  vault: Hex,
+  record: PaymentInFlight,
+  createdIn: Hex | null
+): Promise<boolean> {
+  if (createdIn === null) return false;
+  const seen = await ownPaymentOnChain(doors, vault, record);
+  return seen.of === 'landed' && lowerOf(seen.transactionHash) === lowerOf(createdIn);
 }
 
 /* Writes a landed step into the vault's record and forgets what was kept of it; a failed write says it landed unrecorded. */
@@ -227,101 +254,117 @@ async function recordedAfterLanding(
   });
 }
 
-/* One built step out of the vault, kept, sent, watched and recorded: confirmed only by its own transaction's events,
- * or the coin it kept, or for a payment keeping none its own transaction taking effect; never a service's hash. */
-export async function sendAStepOut(
+/** Whether a kept record names its own finished transaction, as every one written since those were kept does. */
+export const isNamed = (p: PaymentInFlight): p is PaymentInFlight & NamedByItsTransaction =>
+  p.transaction !== undefined && p.timeToLive !== undefined && p.identifiers !== undefined && p.identifiers.length > 0;
+
+/** The step's record put where this press alone may let it go: a new one, or under a new claim in place of the kept one. */
+async function keptBeforeItIsSent(
   doors: PayoutDoors,
   vault: Hex,
-  s: StepSent
-): Promise<{ readonly txRef: string; readonly hash: string | null; readonly createdIn: Hex | null }> {
+  s: StepSent,
+  again: StepOnItsWay | undefined
+): Promise<RecordKept> {
+  if (again !== undefined) {
+    const { claim: earlier, ...record } = again.step;
+    if (!isNamed(record)) throw new PaymentStillInFlight(vault, paymentLandsBy(record));
+    const claim = await doors.inFlight.reclaim(vault, earlier, record);
+    if (claim === null) throw new PaymentStartedElsewhere(vault);
+    return { claim, record, heldBefore: true, payerNotAsked: whyNoPayerIsAsked(record, again.blockTime) };
+  }
   const [note, ...further] = s.notes;
   if (note === undefined)
     throw refusedBeforeSending(new Error('a step that spends no note is not sent. Nothing was sent.'));
-  /* A payment that keeps no coin is known on the chain only by its own transaction, so it is sent only when that
-   * transaction names itself. */
-  const byItsOwn = s.kept === null && !s.merge;
-  const named: Pick<PaymentInFlight, 'identifiers' | 'timeToLive' | 'transaction'> = byItsOwn
-    ? await namedByItsOwnTransaction(doors, vault, s.tx)
-    : {};
-  /* Kept on this device before it is sent, and this may not move below the send: from the send on the step may
-   * land whatever happens to this page, and this is what lets the record be written. */
-  const first: PaymentInFlight = {
+  const record = {
     spent: { nonce: note.nonce, token: note.token, value: note.value },
     ...(further.length === 0
       ? {}
       : { further: further.map((n) => ({ nonce: n.nonce, token: n.token, value: n.value })) }),
     ...(s.merge ? { merge: true as const } : {}),
+    ...(s.pays === undefined ? {} : { pays: s.pays }),
     amount: s.amount,
     change: s.kept,
     recordedAt: (doors.now ?? (() => new Date()))().getTime(),
-    txRef: '',
-    transactionHash: null,
-    ...named
+    ...(await finishedAndNamed(doors, vault, s))
   };
-  const claim = await doors.inFlight.claim(vault, first);
+  const claim = await doors.inFlight.claim(vault, record);
   if (claim === null) throw new PaymentStartedElsewhere(vault);
+  return { claim, record, heldBefore: false, payerNotAsked: undefined };
+}
 
-  const { sent, sendFailed } = await sentOrLetGo(doors, vault, claim, s);
+/** The endings of a step that may have been sent, each said by its own error. */
+const SAID_ALREADY = [
+  PaymentNotYetSeen,
+  PaymentNotAsBuilt,
+  PaymentLandedUnrecorded,
+  PaymentRefusedOnChain,
+  MergeNotYetSeen,
+  MergeNotAsBuilt,
+  MergeLandedUnrecorded,
+  MergeRefusedOnChain,
+  StepOvertaken
+] as const;
+
+/**
+ * Sends one step out of the vault, kept on this device before anybody is asked to pay for it, and records it once the
+ * chain shows it: by its own transaction, or the coin it kept, never by anyone's answer.
+ *
+ * @param again The same step as an earlier press kept it, whose very bytes are sent again.
+ */
+export async function sendAStepOut(
+  doors: PayoutDoors,
+  vault: Hex,
+  s: StepSent,
+  again?: StepOnItsWay
+): Promise<{ readonly own: boolean; readonly createdIn: Hex | null }> {
+  const kept = await keptBeforeItIsSent(doors, vault, s, again);
+  const sendFailed = await sentOrLetGo(doors, vault, s, kept);
 
   /* ---- from here the money may have moved, and every failure says so ---- */
   try {
-    const inFlight: PaymentInFlight = { ...first, txRef: sent.txRef, transactionHash: sent.transactionHash };
-    await doors.inFlight.update(vault, claim, inFlight).catch(() => {
-      /* the record kept before still names the coin kept, or the payment's own transaction */
-    });
-    const answered = sent.transactionHash === null ? null : sent.transactionHash.toLowerCase();
-    const hash = answered !== null && HEX64.test(answered) ? answered : null;
-    doors.progress?.(s.words.waiting);
-    /* Without a name from the send, a step that kept a coin is found by that coin's commitment in the vault's history,
-     * and its events judged as a named transaction's are. */
-    const heldSpent = byItsOwn ? await heldOfANote(doors, vault, s.notes[0]!) : null;
-    const keptOutput =
-      hash === null && s.kept !== null ? (await doors.builder.commitments({ vault, coin: s.kept })).output : null;
-    let unchecked: string | undefined;
-    const said = (why: string) => {
-      unchecked = why;
-    };
-    const confirmed = await until(doors, async () =>
-      byItsOwn
-        ? ownPaymentLook(doors, vault, { first, inFlight, heldSpent }, said)
-        : aKeptCoinLook(doors, vault, { kept: s.kept, merge: s.merge, hash, keptOutput }, said)
-    );
-    if (confirmed === null) {
-      throw s.words.notYetSeen(
-        vault,
-        sent.txRef,
-        sendFailed ?? (byItsOwn || hash !== null ? unchecked : 'the service could not name the transaction it sent')
-      );
-    }
-    if (confirmed.state === 'refused') {
-      await doors.inFlight.forget(vault, claim).catch(() => {
-        /* the next step settles it, and finds it refused */
-      });
-      throw new PaymentRefusedOnChain(vault, confirmed.transactionHash);
-    }
-    if (confirmed.state === 'overtaken') {
-      await doors.inFlight.forget(vault, claim).catch(() => {
-        /* the next look finds its note gone from the record and forgets it */
-      });
-      throw new StepOvertaken(vault, s.words.what);
-    }
-    if (confirmed.state === 'not-as-built') throw s.words.notAsBuilt(vault, hash ?? '', confirmed.why);
-    const createdIn = confirmed.createdIn;
-    await recordedAfterLanding(doors, vault, { claim, step: s, createdIn });
-    doors.progress?.('done');
-    return { txRef: sent.txRef, hash: byItsOwn ? createdIn : hash, createdIn };
+    return await waitedForAndRecorded(doors, vault, s, kept, sendFailed);
   } catch (e) {
-    if (
-      e instanceof PaymentNotYetSeen ||
-      e instanceof PaymentNotAsBuilt ||
-      e instanceof PaymentLandedUnrecorded ||
-      e instanceof MergeNotYetSeen ||
-      e instanceof MergeNotAsBuilt ||
-      e instanceof MergeLandedUnrecorded ||
-      e instanceof StepOvertaken ||
-      e instanceof PaymentRefusedOnChain
-    )
-      throw e;
-    throw s.words.notYetSeen(vault, sent.txRef, whyAfterTheSend(e));
+    if (SAID_ALREADY.some((said) => e instanceof said)) throw e;
+    throw s.words.notYetSeen(vault, whyAfterTheSend(e));
   }
+}
+
+/** A step handed over, looked for on the chain until it shows how it ended, then recorded; its record is kept until then. */
+async function waitedForAndRecorded(
+  doors: PayoutDoors,
+  vault: Hex,
+  s: StepSent,
+  { claim, record }: RecordKept,
+  sendFailed: string | undefined
+): Promise<{ readonly own: boolean; readonly createdIn: Hex | null }> {
+  doors.progress?.(s.words.waiting);
+  const byItsOwn = s.kept === null;
+  const heldSpent = byItsOwn ? await heldOfANote(doors, vault, s.notes[0]!) : null;
+  const keptOutput = s.kept === null ? '' : (await doors.builder.commitments({ vault, coin: s.kept })).output;
+  let unchecked: string | undefined;
+  const said = (why: string) => {
+    unchecked = why;
+  };
+  const look = async () =>
+    byItsOwn
+      ? ownPaymentLook(doors, vault, { record, heldSpent }, said)
+      : aKeptCoinLook(doors, vault, { record, keptOutput }, said);
+  /* Only a send that went through is waited for: one that did not is looked for once, and its record stays held. */
+  const confirmed = sendFailed === undefined ? await until(doors, look) : await look();
+  /* A record not let go here is settled by the next step, which reads the same ending off the chain. */
+  const letGo = () => Promise.allSettled([doors.inFlight.forget(vault, claim)]);
+  if (confirmed === null) throw s.words.notYetSeen(vault, sendFailed ?? unchecked);
+  if (confirmed.state === 'refused') {
+    await letGo();
+    throw s.words.refusedOnChain(vault, confirmed.transactionHash);
+  }
+  if (confirmed.state === 'overtaken') {
+    await letGo();
+    throw new StepOvertaken(vault, s.words.what);
+  }
+  if (confirmed.state === 'not-as-built') throw s.words.notAsBuilt(vault, '', confirmed.why);
+  const { createdIn } = confirmed;
+  await recordedAfterLanding(doors, vault, { claim, step: s, createdIn });
+  doors.progress?.('done');
+  return { own: byItsOwn || (await isTheOneSent(doors, vault, record, createdIn)), createdIn };
 }

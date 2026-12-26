@@ -1,4 +1,4 @@
-/** Why the wallet refused to pay for what a page asked. */
+/** Why this wallet refused to pay for a deposit. */
 
 export class BalanceRefused extends Error {
   constructor(message: string) {
@@ -15,21 +15,16 @@ export class ChainUnread extends BalanceRefused {
   }
 }
 
-/** What the wallet was about to add was not what the person approved, so it signed nothing. */
-export class NotAsApproved extends BalanceRefused {
-  constructor(message: string) {
-    super(message);
-    this.name = 'NotAsApproved';
-  }
-}
-
-/**
- * The payment was finished and the page had already been answered, so it was
- * not handed over and what it set aside was let go.
- */
-export class NotHandedOver extends BalanceRefused {
-  constructor(message: string) {
-    super(message);
-    this.name = 'NotHandedOver';
+/** The wallet holds enough of a public token and no one coin of it covers the deposit, which the chain takes from one coin only. */
+export class NoOneCoinCovers extends BalanceRefused {
+  constructor(
+    readonly token: string,
+    readonly amount: bigint
+  ) {
+    super(
+      `no single coin of your public balance covers this deposit, and the network takes one from one coin only. Send ` +
+        'that much to your own public address first, which makes one coin, then try again. Nothing has been paid.'
+    );
+    this.name = 'NoOneCoinCovers';
   }
 }

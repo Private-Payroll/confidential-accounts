@@ -444,6 +444,14 @@ const NOT_AN_ASSET_BECOMING_A_TOKEN: Record<string, { count: number; why: string
     count: 1,
     why: "a deposit's token as it arrived over the wire, checked as 64 hex characters and carried into the coin it makes"
   },
+  'packages/web-shared/src/leg-paid-here.ts owed[0]!.token': {
+    count: 1,
+    why: 'the token the leg was approved in, carried from its own payments into the plan of what is still owed'
+  },
+  'packages/web-shared/src/private-deposit-settled.ts token': {
+    count: 1,
+    why: 'the token of the coin a deposit kept on this device made, carried into what is said of it'
+  },
   'packages/web-shared/src/vault-deposit-chain.ts made.coin.token as Hex': {
     count: 1,
     why: "the token of the coin the device's builder made for this deposit, carried into the deposit the device files"
@@ -452,8 +460,12 @@ const NOT_AN_ASSET_BECOMING_A_TOKEN: Record<string, { count: number; why: string
     count: 3,
     why: 'the notes a test vault holds, in the one test token the test chose'
   },
-  'packages/web-shared/src/invitation-on-device.ts token': {
-    count: 4,
+  'packages/web-shared/src/invitation-payee-filed.ts token': {
+    count: 2,
+    why: "an invitation link's secret, handed back to whoever made the invitation"
+  },
+  'packages/web-shared/src/invitation-signer-filed.ts token': {
+    count: 2,
     why: "an invitation link's secret, handed back to whoever made the invitation, or kept by the device that raised a seat offered by address"
   },
   'packages/web-shared/src/keyring-entry-readers.ts z.string()': {
@@ -463,14 +475,6 @@ const NOT_AN_ASSET_BECOMING_A_TOKEN: Record<string, { count: number; why: string
   'packages/web-shared/src/invitation-taken-on-device.ts token': {
     count: 1,
     why: "an invitation link's secret, handed back to whoever opened the invitation"
-  },
-  'src/midnight/a-vault-ledger-on-a-fake-chain.test-support.ts GBP': {
-    count: 7,
-    why: 'the notes and coins a fake vault chain answers a test with, in the one test token the test chose'
-  },
-  'src/midnight/a-vault-ledger-on-a-fake-chain.test-support.ts toHex(made.color)': {
-    count: 1,
-    why: 'a fake chain carrying the token of the coin it was asked to make'
   },
   'src/server/a-company-of-two-seats.test-support.ts _t': {
     count: 1,
@@ -500,7 +504,6 @@ describe('§3 the census: no second place turns an asset into a ledger token', (
     const READ = [
       'packages/core/src/core/movement.ts',
       'packages/core/src/core/run-drawing.ts',
-      'packages/core/src/midnight/vault-ledger.ts',
       'packages/web-shared/src/vault-builder.ts'
     ];
     for (const f of READ) {

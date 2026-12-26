@@ -40,6 +40,8 @@ export interface AccountGovernance {
 export interface AccountHolders extends AccountSeats, AccountGovernance {
   /** Every vault the account has adopted and not retired, each 64 lower-case hex characters. */
   readonly adoptedVaults: readonly string[];
+  /** Every vault the account retired and has not adopted again, which may still hold money; absent from a reader that does not say. */
+  readonly retiredVaults?: readonly string[];
   /** The seat the account's deploy seated (its founding signer), read from the state the deploy left; it never changes. */
   readonly founding: string;
   /** The founding signer's own committee key: the only key a directory entry for the founding seat is believed under. */
@@ -130,7 +132,11 @@ const readHolders = (value: unknown): AccountHolders | null => {
   const v = value;
   if (seats === null || !isRecord(v) || !wholeAtLeast(v.approvals, 1) || !Array.isArray(v.adoptedVaults)) return null;
   const adoptedVaults: unknown[] = v.adoptedVaults;
-  if (!adoptedVaults.every(isHex64) || new Set(adoptedVaults).size !== adoptedVaults.length) return null;
+  const retiredVaults: unknown = v.retiredVaults === undefined ? [] : v.retiredVaults;
+  if (!Array.isArray(retiredVaults)) return null;
+  /* A vault is adopted or retired, never both, and each is named once. */
+  const vaults: unknown[] = [...adoptedVaults, ...(retiredVaults as unknown[])];
+  if (!vaults.every(isHex64) || new Set(vaults).size !== vaults.length) return null;
   const governance = readGovernance(v);
   if (governance === null) return null;
   if (typeof v.founding !== 'string' || !HEX64.test(v.founding)) return null;
@@ -144,7 +150,8 @@ const readHolders = (value: unknown): AccountHolders | null => {
   return Object.freeze({
     ...seats,
     ...governance,
-    adoptedVaults: Object.freeze([...adoptedVaults]),
+    adoptedVaults: Object.freeze(vaults.slice(0, adoptedVaults.length)),
+    ...(v.retiredVaults === undefined ? {} : { retiredVaults: Object.freeze(vaults.slice(adoptedVaults.length)) }),
     founding: v.founding,
     foundingCommittee: Object.freeze(foundingCommittee)
   });
@@ -216,6 +223,7 @@ export function holdersAnswerFor(
       policyBar: holders.policyBar,
       seatBar: holders.seatBar,
       adoptedVaults: Object.freeze([...holders.adoptedVaults]),
+      ...(holders.retiredVaults === undefined ? {} : { retiredVaults: Object.freeze([...holders.retiredVaults]) }),
       founding: holders.founding,
       foundingCommittee: frozenKeys(holders.foundingCommittee)
     }),

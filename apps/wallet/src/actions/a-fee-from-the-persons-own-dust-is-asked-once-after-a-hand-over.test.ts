@@ -1,16 +1,16 @@
-import { describe, expect, it } from 'vitest';
-import type { ActEnded, ActingChannel, StepAt } from 'midnight-identity/profile/channel';
+import type { ActEnded, ActingChannel } from 'midnight-identity/profile/channel';
 import type { ActRequest } from 'midnight-identity/profile/request';
-import { runAction } from './run.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import { describe, expect, it } from 'vitest';
+
+import type { Asks } from './action-run-shapes.js';
 import type { ActionDefinition, ActionStep, Held, StepContext, Words } from './definition.js';
+import { runAction } from './run.js';
 
-/*
- * **THE ONE QUESTION ASKED AFTER A HAND-OVER: WHETHER TO PAY A NETWORK FEE FROM THE PERSON'S OWN DUST.** The read
- * question (`confirm`) is refused once anything was handed over; the fee question is not, is asked at most once, says
- * which question it is to the window, and answers no when the window cannot ask.
- */
+/* The one question asked after a hand-over: whether to pay a network fee from the person's own DUST. It says which question
+ * it is, a no holds for the action, a yes covers later fees no larger, and a window that cannot ask answers no. */
 
-const held = { identity: {}, secret: new Uint8Array(32) } as unknown as Held;
+const held = standIn<Held>({ secret: new Uint8Array(32) });
 const request: ActRequest = {
   schema: 'midnight-identity/disclosure-request/v1',
   kind: 'act',
@@ -19,17 +19,16 @@ const request: ActRequest = {
   nonce: 'n1',
   expiresAt: Date.now() + 20 * 60_000,
   hearsProgress: true,
-  intent: { name: 'move-between-vaults' as never, fields: {} }
+  intent: { name: 'one-off-payment', fields: {} }
 };
 const channel = (ended: ActEnded[]) =>
-  ({
-    step: (_at: StepAt) => true,
-    relay: async () => 'relayed' as const,
-    answer: (a: unknown) => {
-      ended.push(a as ActEnded);
+  standIn<ActingChannel>({
+    step: () => true,
+    answer: (a: ActEnded) => {
+      ended.push(a);
       return true;
     }
-  }) as unknown as ActingChannel;
+  });
 const actionOf = (steps: readonly ActionStep[]): ActionDefinition => ({
   headline: 'ask.act.headline',
   shown: async () => [],
@@ -41,7 +40,7 @@ const LINES: readonly Words[] = [{ key: 'act.private-deposit.fee.own' }];
 
 const ranWith = async (
   step: (c: StepContext) => Promise<void>,
-  window?: (lines: readonly Words[], cut: AbortSignal, asks?: 'read' | 'fee') => Promise<boolean>
+  window?: (lines: readonly Words[], cut: AbortSignal, asks?: Asks) => Promise<boolean>
 ) => {
   const ended: ActEnded[] = [];
   await runAction({
@@ -57,11 +56,11 @@ const ranWith = async (
 
 describe('the fee question comes after a hand-over, once', () => {
   it("after a relay the fee is asked, as the fee question, and the person's answer is the step's", async () => {
-    const asked: Array<{ lines: readonly Words[]; asks: string | undefined }> = [];
+    const asked: { lines: readonly Words[]; asks: string | undefined }[] = [];
     const answers: boolean[] = [];
     const ended = await ranWith(
       async (c) => {
-        await c.relay('AAAA');
+        c.sentByTheWallet();
         answers.push(await c.confirmFee!(LINES));
       },
       async (lines, _cut, asks) => {
@@ -99,7 +98,7 @@ describe('the fee question comes after a hand-over, once', () => {
       const answers: boolean[] = [];
       await ranWith(
         async (c) => {
-          await c.relay('AAAA');
+          c.sentByTheWallet();
           for (const fee of [5n, 5n, 3n]) answers.push(await c.confirmFee!(LINES, fee));
         },
         async () => {
@@ -113,13 +112,50 @@ describe('the fee question comes after a hand-over, once', () => {
     }
   });
 
+  it('the question says that a yes also pays the later fees no larger, and an action that sends once says nothing of them', async () => {
+    const shown = async (sendsOnce: boolean): Promise<string[][]> => {
+      const asked: string[][] = [];
+      await runAction({
+        definition: {
+          ...actionOf([
+            {
+              title: { key: 'x' },
+              run: async (c) => {
+                c.sentByTheWallet();
+                for (const fee of sendsOnce ? [5n] : [5n, 3n, 9n]) await c.confirmFee!(LINES, fee);
+              }
+            }
+          ]),
+          ...(sendsOnce ? { sendsOnce } : {})
+        },
+        request,
+        channel: channel([]),
+        held,
+        stop: new AbortController().signal,
+        confirm: async (lines) => {
+          asked.push(lines.map((l) => l.key));
+          return true;
+        }
+      });
+      return asked;
+    };
+    const own = LINES.map((l) => l.key);
+    /* RED WHEN: one yes pays several fees and the window that took it said it pays no more than one, or a larger one is asked without it. */
+    expect(await shown(false)).toEqual([
+      [...own, 'act.fee.covers-the-rest'],
+      [...own, 'act.fee.covers-the-rest']
+    ]);
+    /* RED WHEN: a public deposit, which sends one transaction, is said to send more. */
+    expect(await shown(true)).toEqual([own]);
+  });
+
   it('a later fee larger than the one a yes was given for is asked again; a no still holds', async () => {
-    const asked: Array<bigint | undefined> = [];
+    const asked: (bigint | undefined)[] = [];
     const answers: boolean[] = [];
     let n = 0;
     await ranWith(
       async (c) => {
-        await c.relay('AAAA');
+        c.sentByTheWallet();
         for (const fee of [5n, 9n, 9n, undefined]) answers.push(await c.confirmFee!(LINES, fee));
       },
       async () => {
@@ -135,7 +171,7 @@ describe('the fee question comes after a hand-over, once', () => {
     const noAnswers: boolean[] = [];
     await ranWith(
       async (c) => {
-        await c.relay('AAAA');
+        c.sentByTheWallet();
         for (const fee of [5n, 9n]) noAnswers.push(await c.confirmFee!(LINES, fee));
       },
       async () => {
@@ -157,11 +193,28 @@ describe('the fee question comes after a hand-over, once', () => {
     expect(answers).toEqual([false]);
   });
 
+  it('the read question is asked once in an action: a second stops it, and the window is never opened again', async () => {
+    let asked = 0;
+    const ended = await ranWith(
+      async (c) => {
+        await c.confirm(LINES);
+        await c.confirm(LINES);
+      },
+      async () => {
+        asked += 1;
+        return true;
+      }
+    );
+    /* RED WHEN: an action asks again after a yes, so a person cannot tell which answer sends. */
+    expect(asked).toBe(1);
+    expect(ended).toEqual([expect.objectContaining({ ended: 'stopped', why: 'step-failed' })]);
+  });
+
   it('the read question is still refused after a hand-over', async () => {
     let asks = 0;
     const ended = await ranWith(
       async (c) => {
-        await c.relay('AAAA');
+        c.sentByTheWallet();
         await c.confirm(LINES);
       },
       async () => {

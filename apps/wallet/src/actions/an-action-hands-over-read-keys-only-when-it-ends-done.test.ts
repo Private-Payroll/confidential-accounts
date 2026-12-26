@@ -1,13 +1,10 @@
-/**
- * **AN ACTION HANDS A PAGE READ KEYS ONLY IN THE END ANSWER OF AN ACTION THAT RAN TO ITS END.** A step that has worked
- * out the read keys a reader's grant names hands them over (`releaseReadKeys`); an action that then stops hands over
- * nothing of them, and an end answer that would carry a secret this wallet watches is not sent at all.
- */
-import { beforeEach, describe, expect, it } from 'vitest';
+/** An action hands a page read keys only in the end answer of an action that ran to its end. */
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import type { ActEnded, ActingChannel } from 'midnight-identity/profile/channel';
-import type { ActRequest } from 'midnight-identity/profile/request';
 import type { ReadKeysReleased } from 'midnight-identity/profile/read-keys-release';
+import type { ActRequest } from 'midnight-identity/profile/request';
+import { beforeEach, describe, expect, it } from 'vitest';
+
 import { forgetWatched, watchFor } from '../keyring/nothing-secret-crosses.js';
 import type { ActionDefinition, ActionStep, Held } from './definition.js';
 import { runAction } from './run.js';
@@ -34,17 +31,15 @@ const ran = async (
   const ended: ActEnded[] = [];
   const channel: ActingChannel = {
     step: () => true,
-    relay: async () => 'relayed',
     keep: async () => ({ of: 'kept', version: 1 }),
     call: async () => ({ of: 'answered', status: 200, body: null }),
     answer: (a) => {
-      ended.push(a as ActEnded);
+      if ('ended' in a) ended.push(a);
       return true;
     },
     refuse: () => true,
-    progress: () => true,
     over: () => false,
-    stop: () => {}
+    stop: () => undefined
   };
   const definition: ActionDefinition = {
     headline: 'ask.act.headline',

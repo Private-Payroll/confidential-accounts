@@ -79,10 +79,6 @@ export type SealToSeatOnTheWire = Omit<SealToSeatInput, 'chain' | 'sealingKey'> 
 
 export type { AccountCallChainOnTheWire, PayoutChainOnTheWire } from 'vaults-core/midnight/one-block-read.js';
 import type { AccountCallChainOnTheWire, PayoutChainOnTheWire } from 'vaults-core/midnight/one-block-read.js';
-export interface SigningKeyOnTheWire {
-  readonly tag: string;
-  readonly value: string;
-}
 /** A new deposit's coin and sender scalar, with the two counts the vault's leaver check compares, as one block shows. */
 export interface DepositCoinOnTheWire {
   readonly coin: CoinOnTheWire;
@@ -118,7 +114,6 @@ export interface AccountPresenceOnTheWire {
 }
 
 export type VaultAsk =
-  | { id: number; network: string; ask: 'deploy'; account: string }
   /* A vault held by the company's committee from its first transaction, and the reading of its deploy before it is
      adopted: held by exactly that committee, this build's circuits, nothing written. */
   | { id: number; network: string; ask: 'born-held-vault'; account: string; holders: Committee }
@@ -128,18 +123,9 @@ export type VaultAsk =
       ask: 'vault-as-deployed';
       vault: string;
       account: string;
-      holders: Committee;
+      holders: Committee | 'at-its-deploy';
       again?: boolean;
       indexer: { indexerUri: string; indexerWsUri: string };
-    }
-  | {
-      id: number;
-      network: string;
-      ask: 'handover';
-      vault: string;
-      counter: string;
-      temporaryKey: SigningKeyOnTheWire;
-      to: Committee;
     }
   | { id: number; network: string; ask: 'deposit-coin'; vault: string; money: MoneyWire; chain: PayoutChainOnTheWire }
   | {
@@ -172,6 +158,8 @@ export type VaultAsk =
       ask: 'vault-on-chain';
       vault: string;
       account?: string;
+      /** Read as the newest block holds it, with that block's time, and never with `account`. */
+      atABlock?: true;
       indexer: { indexerUri: string; indexerWsUri: string };
     }
   /* Many vaults read together: their states, and the account's, in one request for each 256. */
@@ -216,9 +204,8 @@ export type VaultAsk =
       transaction: string;
       indexer: { indexerUri: string; indexerWsUri: string };
     }
-  | { id: number; network: string; ask: 'transaction-read'; transaction: string }
+  | { id: number; network: string; ask: 'transaction-read'; transaction: string; finish?: true }
   | { id: number; network: string; ask: 'own-seat'; material: SignerMaterial }
-  | { id: number; network: string; ask: 'warm-proving' }
   | { id: number; network: string; ask: 'secret-is-the-vaults'; vault: string; state: string; secret: string }
   | {
       id: number;
@@ -561,10 +548,8 @@ export interface SeatOpeningsAnswer {
 }
 
 export type VaultAnswer =
-  | Answered<'deploy', { vault: string; temporaryKey: SigningKeyOnTheWire; tx: string }>
-  | Answered<'born-held-vault', { vault: string; tx: string }>
+  | Answered<'born-held-vault', { vault: string; tx: string; landsBy: number }>
   | Answered<'vault-as-deployed', { refusal: string | null }>
-  | Answered<'handover', { tx: string }>
   | Answered<'deposit-coin', DepositCoinOnTheWire>
   | Answered<'deposit', { tx: string }>
   | Answered<'public-deposit', { tx: string }>
@@ -579,7 +564,6 @@ export type VaultAnswer =
   | Answered<'vault-call-on-chain', { seen: VaultCallOnChain }>
   | Answered<'transaction-read', { read: TransactionRead | null }>
   | Answered<'own-seat', { seat: string }>
-  | Answered<'warm-proving', unknown>
   | Answered<'secret-is-the-vaults', { matches: boolean }>
   | Answered<'own-chain-copy', { copy: OwnChainCopy }>
   | Answered<'secret-set-at', { removals: number }>
@@ -606,7 +590,7 @@ export type VaultAnswer =
   | Answered<'invited-seats', { seats: Record<string, string | null> }>
   | Answered<'seat-invited', { tx: string }>
   | Answered<'seal-to-seat', { tx: string }>
-  | Answered<'anchor', { tx: string }>
+  | Answered<'anchor', { tx: string; placement: AnchorPlacement }>
   | Answered<'recover-anchor', { tx: string; placement: AnchorPlacement }>
   | Answered<'account-call-chain', { chain: AccountCallChainOnTheWire | null }>
   | Answered<'account-presence', { presence: AccountPresenceOnTheWire }>
@@ -627,7 +611,7 @@ export type VaultAnswer =
   | Answered<'write-secret-copy', { tx: string }>
   | Answered<'retire', { tx: string }>
   | SuperAdminAnswer
-  | { id: number; ok: false; error: string; name?: string; kind?: string; nothingWasSent?: true };
+  | { id: number; ok: false; error: string; name?: string; kind?: string; nothingWasSent?: true; because?: string };
 
 type Without<T> = T extends unknown ? Omit<T, 'id' | 'network'> : never;
 export type VaultRequest = Without<VaultAsk>;
@@ -640,6 +624,8 @@ export type VaultOnChainOnTheWire =
   | { readonly onChain: false }
   | {
       readonly onChain: true;
+      /** The time of the block that dates this state, epoch ms; absent where the read named none. */
+      readonly blockTime?: number;
       readonly state: string;
       /** The commitments of the notes it holds, 64 hex each; absent where the state is not laid out as this build's vault. */
       readonly notes?: readonly string[];

@@ -8,6 +8,7 @@ import { recordsHeldHere } from 'vaults-web-shared/records-held-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
 import { type AnchorDoorsBare } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { foundingRecordsOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 
 import { anchorCallOf } from '../testing/an-anchor-call-as-a-test-chain-reads-it.js';
@@ -27,7 +28,7 @@ export const log: string[] = [];
 /** Run once when a device sends its anchor, before the chain applies it: what another device does meanwhile. */
 let meanwhile: (() => Promise<void>) | null = null;
 /** While set, a send fails before it reaches the chain. */
-let sendFails: string | null = null;
+let sendFails: string | Error | null = null;
 
 /** The anchor builder every device here uses: the record tree's own functions, sending on the test's chain. */
 export const builder: AnchorDoors['builder'] = {
@@ -58,20 +59,20 @@ export const doorsOf = (
   onChain: acmeChain.onChain,
   service: {
     callState: async () => ({ account: ADDRESS, accountState: head(), parameters: '', blockHash: 'b' }),
-    sendProven: async (_company, tx) => {
-      const { previous, batch, held, tag } = anchorCallOf(tx);
-      log.push(`${s.person} sent`);
-      const before = meanwhile;
-      meanwhile = null;
-      await before?.();
-      if (sendFails !== null) throw new Error(sendFails);
-      /* The account's compare-and-swap, as the chain applies it: a stale head refuses the whole call. */
-      acmeChain.move(previous, batch, held, tag);
-      log.push(`${s.person} anchored`);
-    },
     sealedProposals: async (company) => await readCompany((reads) => reads.listProposals(), company),
     foundingRecords: foundingRecordsOver(apiAs(s.person), CO)
   },
+  handOver: theWalletSends(async (tx) => {
+    const { previous, batch, held, tag } = anchorCallOf(tx);
+    log.push(`${s.person} sent`);
+    const before = meanwhile;
+    meanwhile = null;
+    await before?.();
+    if (sendFails !== null) throw typeof sendFails === 'string' ? new Error(sendFails) : sendFails;
+    /* The account's compare-and-swap, as the chain applies it: a stale head refuses the whole call. */
+    acmeChain.move(previous, batch, held, tag);
+    log.push(`${s.person} anchored`);
+  }),
   builder
 });
 /** Has `then` run once when the next anchor is sent, before the chain applies it: what another device does meanwhile. */
@@ -79,7 +80,7 @@ export const onTheNextSend = (then: (() => Promise<void>) | null): void => {
   meanwhile = then;
 };
 /** Fails every send with `why` before it reaches the chain, until called with null. */
-export const sendsFail = (why: string | null): void => {
+export const sendsFail = (why: string | Error | null): void => {
   sendFails = why;
 };
 /** Every kind of record these cases file, asked whole: what a read here holds. */

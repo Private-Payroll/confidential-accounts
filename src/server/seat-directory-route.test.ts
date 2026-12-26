@@ -29,11 +29,10 @@ import { openSeatProof, type SeatOpening } from 'vaults-core/core/seat-opening.j
 import { scopeOfRole } from 'vaults-core/core/seat-rights.js';
 import type { SealedAccount } from 'vaults-core/core/types.js';
 import { believedDirectory } from 'vaults-core/midnight/directory-replayed.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
 import { retirementDigestOf } from 'vaults-core/midnight/retirement-digest.js';
 import {
   type SealedCompanyRecord,
-  signCompanyFiling,
   toCompanyWire,
   verifiedCompanyFiler
 } from 'vaults-core/midnight/sealed-record-wire.js';
@@ -56,14 +55,11 @@ import { bodyField, bodyList } from 'vaults-core/testing/answer-body.js';
 import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { portOf } from 'vaults-core/testing/port-of.js';
 import { fileTheOwedDirectoryEntry, type OwedEntryFiled } from 'vaults-web-shared/directory-filed-here.js';
-import {
-  FilingNotBelieved,
-  type FreshJudge,
-  HttpCompanyRecordStore,
-  RecordWithheld
-} from 'vaults-web-shared/http-sealed-pool-store.js';
-import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-on-device.js';
+import { HttpCompanyRecordStore } from 'vaults-web-shared/http-company-record-store.js';
+import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-refusals.js';
 import { type OwedDirectoryEntry } from 'vaults-web-shared/keyring-blob.js';
+import type { FreshJudge } from 'vaults-web-shared/sealed-store-reach.js';
+import { FilingNotBelieved, RecordWithheld } from 'vaults-web-shared/sealed-store-refusals.js';
 import { leafOfTheContract, leavesOfTheContract, seatOpenedFor } from 'vaults-web-shared/testing/directory-seats.js';
 import { noRetirementOnChain } from 'vaults-web-shared/testing/directory-seats.js';
 import {
@@ -623,7 +619,7 @@ describe("A COMPANY'S OWN RECORDS, FILED BY ITS SEATS", () => {
   const put = (person: string, rec: SealedCompanyRecord, signer: Hex) =>
     sendAs(person)(`/api/accounts/${rec.company}/records/${rec.kind}/${rec.id}/${rec.version}`, {
       method: 'PUT',
-      body: JSON.stringify(toCompanyWire(signCompanyFiling(rec, signer)))
+      body: JSON.stringify(toCompanyWire(signedWithItsEntry(rec, signer)))
     });
 
   it('A SEAT FILES A RECORD AT THE NEXT VERSION, AND THE SERVER JUDGES NO KEY EPOCH', async () => {
@@ -660,7 +656,7 @@ describe("A COMPANY'S OWN RECORDS, FILED BY ITS SEATS", () => {
     expect((await put('bo', record({ kind: 'run', id: 'r1' }), BO.signing.secret)).status).toBe(201);
     expect((await put('bo', record({ id: 'p3' }), BO.signing.secret)).status).toBe(201);
     /* RED WHEN: the signature does not cover the record's id, so it can be moved onto another. */
-    const signed = signCompanyFiling(record({ id: 'p4' }), ADA.signing.secret);
+    const signed = signedWithItsEntry(record({ id: 'p4' }), ADA.signing.secret);
     const moved = { ...signed, id: 'p5' };
     const r = await sendAs('ada')(`/api/accounts/${CO}/records/proposal/p5/1`, {
       method: 'PUT',
@@ -724,7 +720,7 @@ describe("A COMPANY'S OWN RECORDS, FILED BY ITS SEATS", () => {
     /* RED WHEN: one read's view of who holds the company is kept for the next. */
     expect(reads).toBe(2);
     /* A store that hands back a version filed by nobody the directory names is not believed. */
-    await (await recordsUnderAda()).put(signCompanyFiling(record({ id: 'p9' }), newSigningKeypair().secret));
+    await (await recordsUnderAda()).put(signedWithItsEntry(record({ id: 'p9' }), newSigningKeypair().secret));
     /* RED WHEN: a record a seat did not sign is believed because the server served it. */
     await expect(device.get('proposal', 'p9')).rejects.toBeInstanceOf(FilingNotBelieved);
     /* RED WHEN: a version is believed from a seat whose own wallet has not attested the records key its entry names. */
@@ -854,12 +850,12 @@ describe('THE SERVER BELIEVES THE DIRECTORY A DEVICE BELIEVES, AGAINST THE CHAIN
   const put = (person: string, rec: SealedCompanyRecord, signer: Hex) =>
     sendAs(person)(`/api/accounts/${rec.company}/records/${rec.kind}/${rec.id}/${rec.version}`, {
       method: 'PUT',
-      body: JSON.stringify(toCompanyWire(signCompanyFiling(rec, signer)))
+      body: JSON.stringify(toCompanyWire(signedWithItsEntry(rec, signer)))
     });
   /** What a device whose wallet reads the chain as the server does now says of a version `seat` filed. */
   const deviceSays = async (seat: Seat, rec: SealedCompanyRecord): Promise<string | null> => {
     const c = chain!;
-    const signed = signCompanyFiling(rec, seat.signing.secret);
+    const signed = signedWithItsEntry(rec, seat.signing.secret);
     const judge = await directoryJudge({
       accountId: CO,
       label: LABEL,
@@ -952,10 +948,10 @@ describe('THE SERVER BELIEVES THE DIRECTORY A DEVICE BELIEVES, AGAINST THE CHAIN
     expect(
       (await directoryOf(store(), chainRead, await adasScope())).dir.seats.find((x) => x.seat === BO.seat)!.role
     ).toBeNull();
-    const byBo = signCompanyFiling(record('t5', 'run'), BO.signing.secret);
+    const byBo = signedWithItsEntry(record('t5', 'run'), BO.signing.secret);
     /* RED WHEN: the entry of a seat whose role may not file a run counts as the company naming one - the read judged by a directory where every filer is an admin. */
     await expect(readingWith(byBo, BO).get('run', 't5')).resolves.toBeNull();
-    const byAda = signCompanyFiling(record('t6', 'run'), ADA.signing.secret);
+    const byAda = signedWithItsEntry(record('t6', 'run'), ADA.signing.secret);
     /* RED WHEN: a run Ada's seat entered and the service does not give is read as absent. */
     await expect(readingWith(byAda, ADA).get('run', 't6')).rejects.toBeInstanceOf(RecordWithheld);
   });

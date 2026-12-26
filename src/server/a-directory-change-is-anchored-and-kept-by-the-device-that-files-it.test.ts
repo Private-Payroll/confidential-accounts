@@ -8,6 +8,7 @@ import { type AnchorDoors } from 'vaults-web-shared/records-anchored-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
 import { type AnchorDoorsBare, throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { foundingRecordsOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -84,13 +85,13 @@ const doorsOf = (s: Seat, file?: AnchorDoors['fileDirectory']): AnchorDoorsBare 
   onChain: acmeChain.onChain,
   service: {
     callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
-    sendProven: async (_c, tx) => {
-      const { previous, batch, held, tag } = anchorCallOf(tx);
-      acmeChain.move(previous, batch, held, tag);
-    },
     sealedProposals: (c) => readCompany((r) => r.listProposals(), c),
     foundingRecords: foundingRecordsOver(apiAs(s.person), CO)
   },
+  handOver: theWalletSends(async (tx) => {
+    const { previous, batch, held, tag } = anchorCallOf(tx);
+    acmeChain.move(previous, batch, held, tag);
+  }),
   builder: { ...anchorFunctions, anchor: anchorSentInATest }
 });
 
@@ -125,11 +126,11 @@ describe('A SIGNED CHANGE FILED FROM A DEVICE', () => {
     const refusing: AnchorDoorsBare = {
       ...working,
       service: {
-        ...working.service,
-        sendProven: async () => {
-          throw new Error('the node is down');
-        }
-      }
+        ...working.service
+      },
+      handOver: theWalletSends(async () => {
+        throw new Error('the node is down');
+      })
     };
     const filed = await directoryChangeFiledHere(throughAView(refusing), change, version);
     /* RED WHEN: an anchor refused after the change was filed is thrown, so a filing that landed reads as failed. */

@@ -575,11 +575,8 @@ export function refuseARetryOverAnotherRetry(input: {
       `${peopleNamed(shared)} ${isAre(shared)} already on retry ${r.proposalId} of the ${legName(leg, registry)} leg of run ${run.id}, ` +
         (round.raisedAt
           ? `which can still pay them until ${until}. Retry them once its window has closed.`
-          : round.txRef
-            ? `which was sent from a device and is not yet seen on chain. Send it again by retrying exactly ` +
-              `${peopleNamed(r.originalIndices)} with its window and vault, or retry them once its window closes at ${until}.`
-            : `which is written down and has not been sent. Send it by retrying exactly ${peopleNamed(r.originalIndices)} ` +
-              `with its window and vault, or retry them once its window closes at ${until}.`) +
+          : `which is written down and the chain does not show it. Send it by retrying exactly ` +
+            `${peopleNamed(r.originalIndices)} with its window and vault, or retry them once its window closes at ${until}.`) +
         ' Nothing was written down.'
     );
   }

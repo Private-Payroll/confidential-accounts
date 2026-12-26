@@ -8,15 +8,13 @@ import type { AccountHoldersRead, AccountPaymentFacts, AccountRoleEntry } from '
 import { REQUEST_SCHEMA, type UnlockRequest } from 'midnight-identity/profile/request';
 import { unlockKeyFor } from 'midnight-identity/profile/unlock';
 import { SERVED, servedOr } from 'vaults-core/core/company-records-served.js';
-import { type Hex, HEX64, randomBytes, signingPublicKeyOf, toHex, unwrapKey } from 'vaults-core/core/crypto.js';
-import { newProposalId } from 'vaults-core/core/proposal-filing.js';
-import type { SealedAccount, SealedProposal } from 'vaults-core/core/types.js';
+import { type Hex, HEX64, signingPublicKeyOf, toHex, unwrapKey } from 'vaults-core/core/crypto.js';
+import type { SealedAccount } from 'vaults-core/core/types.js';
 import { type ServiceOpener } from 'vaults-core/midnight/company-service-record.js';
 import type { OwnCopyOpener } from 'vaults-core/midnight/on-chain-seal.js';
 import { payKeyCircuitsHere } from 'vaults-core/midnight/pay-key-commitment.js';
 import type { OwnPayKeyOpener } from 'vaults-core/midnight/pay-key-wraps.js';
 import { anchorHeadsKept } from 'vaults-web-shared/builder-answers-kept.js';
-import type { GovernanceDoors } from 'vaults-web-shared/company-change-on-device.js';
 import {
   companyJudges,
   openAccountWith,
@@ -25,17 +23,11 @@ import {
 } from 'vaults-web-shared/company-judges.js';
 import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import type { ViewHeld } from 'vaults-web-shared/company-view.js';
-import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
-import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import { type HandOver, serviceNotReached } from 'vaults-web-shared/hand-over.js';
 import { type AccountKeys, type Keyring, type SavedAccountKeys, withNewSeat } from 'vaults-web-shared/keyring-blob.js';
-import type { ListsView } from 'vaults-web-shared/people-read-here.js';
-import { signerMaterialOf } from 'vaults-web-shared/private-state.js';
-import { manifestFollowing, type ManifestService, recordsEnteredFor } from 'vaults-web-shared/record-entered-here.js';
+import { RecordsNotReadYet } from 'vaults-web-shared/records-as-anchored.js';
 import type { CompanyRecordAsked, CompanyWrites } from 'vaults-web-shared/records-source.js';
-import { AccountNotServed, type RosterDoors, RosterNotBelieved } from 'vaults-web-shared/roster-here.js';
-import { firstFiledThrough } from 'vaults-web-shared/roster-through-the-view.js';
-import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
+import { AccountNotServed, RosterNotBelieved } from 'vaults-web-shared/roster-here.js';
 import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
 import { deviceSignerFrom } from 'vaults-web-shared/vault-page-doors.js';
 import type { AccountCallChainOnTheWire, VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
@@ -45,7 +37,6 @@ import type { OwnWalletDoors } from '../chain/sent-straight-to-the-chain.js';
 import { companyAnchorsOnChain, holdersOn, ownChainReadsOf, rolesOn } from '../chain/view-doors.js';
 import { FOUNDING_SEAT } from '../keyring/founding-seat.js';
 import { ownCopyOpenerFor, ownPayKeyOpenerFor } from '../keyring/own-copy-opener.js';
-import { approversHere, runsOutrunHere } from './approvers-here.js';
 import { pinTheJoiner } from './company-pin.js';
 import {
   companyReachHead,
@@ -56,10 +47,8 @@ import {
 } from './company-reach-head.js';
 import { companyServiceHere, serviceOpenerFor, type ServiceRead } from './company-service-read.js';
 import { type StepContext, StepRefused, type Words } from './definition.js';
-import { type Handed, handOverFor, handOverMarked, sponsorFor } from './hand-over-in-the-wallet.js';
-import { stopsFor } from './leaving-read-in-the-wallet.js';
+import { handOverOfAStep } from './hand-over-in-the-wallet.js';
 import { payKeysOnTheChainFor, type paymentRecordOf, paymentRecordOnce } from './payments-on-the-chain.js';
-import { policiesInTheWallet } from './policy-doors-in-the-wallet.js';
 
 /** The wallet's own reads of the chain an action on a company needs, none of them through the page. */
 export interface CompanyChain {
@@ -124,8 +113,8 @@ export interface CompanyReach {
   /** The step's vaults, read together once for the step and kept in its view, for every standing read of a vault. */
   readonly vaultsHere: VaultsReadOnce;
   readonly chain: CompanyChain;
-  /** Where every call this action finishes is handed over (`handOverFor`); absent, through our service. */
-  readonly handOver?: HandOver;
+  /** Where every call this action finishes is handed over (`handOverFor`). */
+  readonly handOver: HandOver;
   /** The company's choice of service as this wallet read it (`companyServiceHere`), or why it could not be read. */
   readonly service?: ServiceRead;
   /** Opens this seat's copy of a version of the company's choice of service, for an act that reads its versions. */
@@ -206,12 +195,16 @@ async function admittedFromWaiting(
  */
 export const RECORDS_UNREACHED: Words = Object.freeze({ key: 'act.reach.why.service-unreached' });
 
+/** The refusal on a wallet that holds no key it needs of the company yet, such as one whose seat waits to be admitted. */
+const RECORDS_NOT_READ_YET: Words = Object.freeze({ key: 'act.reach.why.records-not-read-yet' });
+
 /* A read of what only the company's service holds: when the service cannot be reached, the action is refused in words. */
 const onlyTheServiceHolds = async <T>(read: () => Promise<T>): Promise<T> => {
   try {
     return await read();
   } catch (e) {
     if (serviceNotReached(e)) throw new StepRefused(RECORDS_UNREACHED);
+    if (e instanceof RecordsNotReadYet) throw new StepRefused(RECORDS_NOT_READ_YET);
     throw e;
   }
 };
@@ -496,13 +489,7 @@ async function openedOver(ctx: StepContext, o: Seated): Promise<CompanyReach> {
     stepView: view,
     records,
     vaultsHere: vaultsReadInTheView(() => view.current(), builder),
-    handOver: handOverFor(
-      ctx,
-      chain,
-      service,
-      Date.now,
-      sponsorFor(ctx.intent, (w) => writesOfTheStep({ accountId, stepView: view })(accountId, w))
-    )
+    handOver: handOverOfAStep(ctx, { company: accountId, chain, service })
   });
 }
 
@@ -535,145 +522,5 @@ export function keptReach(readFor: (ctx: StepContext) => Promise<CompanyReach>) 
         () => undefined
       );
     }
-  };
-}
-
-/** The company's lists, records and hand-overs, each read through the step's view as it is when asked. */
-export const listsOfTheStep = (r: Pick<CompanyReach, 'stepView'>): ListsView =>
-  Object.freeze<ListsView>({
-    list: (kind) => r.stepView.current().list(kind),
-    records: (asked) => r.stepView.current().records(asked),
-    handovers: (people) => r.stepView.current().handovers(people),
-    vendorHandovers: (vendors) => r.stepView.current().vendorHandovers(vendors)
-  });
-
-/** The company's proposals, as the step's view lists them. */
-export const proposalsInTheView = (r: Pick<CompanyReach, 'stepView'>) => async (): Promise<SealedProposal[]> => {
-  const listed: unknown = await r.stepView.current().list('proposals');
-  return servedOr(
-    SERVED.proposals,
-    listed,
-    (cause) => new Error("the service did not answer with the company's proposals", { cause })
-  );
-};
-
-/** The company's payroll runs as the service serves them through the step's view, refused when it answers something else. */
-export const runsInTheView = (r: Pick<CompanyReach, 'stepView'>) => async () =>
-  servedOr(
-    SERVED.runs,
-    await r.stepView.current().list('runs'),
-    (cause) => new Error("the service did not answer with the company's payroll runs", { cause })
-  );
-
-/** The step's view's manifest, following the view the step holds now: what is entered through it moves the view's baseline. */
-export const manifestOfTheStep = (r: Pick<CompanyReach, 'stepView'>): ManifestService => manifestFollowing(r.stepView);
-
-/** What this seat files is entered as it files it, signed with its own key, through the step's view; nothing more once a removal of its seat is approved (`stopsFor`). */
-export const enteredFor = (r: CompanyReach) =>
-  recordsEnteredFor(manifestOfTheStep(r), r.accountId, r.seat.signingSecret, stopsFor(r));
-
-/**
- * The company's records as a change to who is seated reads them, the spending policies read and never filed; a payroll
- * run's own records are refused if asked.
- */
-export const governanceRecordsFor = (r: CompanyReach): CompanyRecordsHere => {
-  const notRead = (what: string) => (): never => {
-    throw new Error(`a change to who is seated reads no ${what}.`);
-  };
-  return {
-    directory: r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster),
-    people: notRead('person of the company'),
-    state: (id) => firstFiledThrough(r.stepView, r.accountId, 'state', id),
-    runs: runsInTheView(r),
-    proposals: proposalsInTheView(r),
-    roundsOnChain: (chainIds) =>
-      r.builder.roundsOnChain({ account: r.account, indexer: r.chain.indexer, chainIds, seat: r.seat.signingSecret }),
-    payments: {
-      paidOnceOf: notRead('payment'),
-      paidMovementOf: notRead('payment'),
-      read: notRead('payment'),
-      payKeyCircuits: {
-        earlierSecretOf: notRead('pay key'),
-        payKeyCommitmentOf: notRead('pay key'),
-        assetBlindingOf: notRead('pay key')
-      }
-    },
-    roundIdentity: { runPayload: notRead('payroll run'), proposalIdOf: notRead('payroll run') },
-    policy: notRead('payroll policy'),
-    /* `detailsOf` is a table, not a call: each entry refuses, as `open` and `treeOf`, its only readers, do. */
-    oneOffs: {
-      at: notRead('one-off payment'),
-      keys: r.companyKeys,
-      detailsOf: { shielded: notRead('one-off payment'), unshielded: notRead('one-off payment') },
-      open: notRead('one-off payment'),
-      treeOf: notRead('one-off payment')
-    },
-    /* Read, never filed: a removal counts each vault's approvers at the top band of its policies in force. */
-    spendingPolicies: policiesInTheWallet(r)
-  };
-};
-
-/**
- * The doors a change to who is seated is raised and approved through, from this wallet's own reach: each send marked in
- * `handed`, the chain read by this wallet, and nothing the page says believed.
- */
-export function governanceDoorsFor(
-  r: CompanyReach,
-  sleep: (ms: number) => Promise<void>,
-  handed: Handed = { over: false },
-  o: { readonly waitMs?: number; readonly everyMs?: number } = {}
-): GovernanceDoors & { readonly roster: RosterDoors } {
-  const service = governedCallServiceThrough(r.stepView);
-  const marked =
-    <A extends unknown[], R>(f: (...a: A) => Promise<R>) =>
-    (...a: A): Promise<R> => {
-      handed.over = true;
-      return f(...a);
-    };
-  const entered = enteredFor(r);
-  return {
-    service: {
-      ...service,
-      file: (accountId, body) => {
-        if (body.tx !== undefined) handed.over = true;
-        return service.file!(accountId, body);
-      },
-      approve: marked(service.approve),
-      send: marked(service.send),
-      ...(service.carry === undefined ? {} : { carry: marked(service.carry) }),
-      ...(service.cancel === undefined ? {} : { cancel: marked(service.cancel) }),
-      /* Not marked: `closed` only has the service record a proposal already closed on the chain; it sends nothing to it. */
-      ...(service.closed === undefined ? {} : { closed: service.closed })
-    },
-    builder: r.builder,
-    material: signerMaterialOf(r.seat),
-    accountId: r.accountId,
-    records: governanceRecordsFor(r),
-    leaves: r.judges.leavesFor(r.account),
-    handOver: handOverMarked(r.handOver, handed),
-    sleep,
-    ...(o.waitMs === undefined ? {} : { waitMs: o.waitMs }),
-    ...(o.everyMs === undefined ? {} : { everyMs: o.everyMs }),
-    filing: {
-      seat: r.leaf,
-      keyEpoch: r.companyKeys.epoch,
-      salt: () => toHex(randomBytes(32)),
-      newId: () => newProposalId(),
-      entered
-    },
-    approvers: () => approversHere(r, () => runsOutrunHere(r)),
-    vaultName: (vault) => vault,
-    roster: withCompanyKeys(
-      {
-        accountId: r.accountId,
-        signingSecret: r.seat.signingSecret as Hex,
-        label: r.label,
-        account: r.account,
-        reads: r.judges.rosterReadsFor(r.accountId, r.label, r.account),
-        entered,
-        view: r.stepView
-      },
-      r.companyKeys
-    )
   };
 }

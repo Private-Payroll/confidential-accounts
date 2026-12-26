@@ -32,6 +32,7 @@ import { companyRecordKey, filingRefusalOf } from 'vaults-core/midnight/seat-dir
 
 import { carriedEntriesEntered } from './carried-entries-entered.js';
 import { keysByPurpose } from './keys-by-purpose.js';
+import { ownFilingNeverEntered } from './own-filing-unentered.js';
 import type { RecordsEntered } from './record-entered-here.js';
 import { leftHere, pastItsBoundaryHere } from './record-refused-here.js';
 import { boundFrom, carriedOn } from './roster-entries-carried.js';
@@ -49,7 +50,7 @@ import {
 } from './roster-not-believed.js';
 import { type ProposalOpened, refuseASeatLeftOut, seatsWaitedFor, unnamedIn } from './roster-seat-left-out.js';
 import { rosterServiceOf, type RosterViewHeld } from './roster-through-the-view.js';
-import { directoryHere, type DirectoryHereDeps, filingRefusalCodeOf } from './vault-page-doors.js';
+import { directoryHere, type DirectoryHereDeps } from './vault-page-doors.js';
 
 export {
   ACCOUNT_NOT_READ,
@@ -174,21 +175,15 @@ const refusedForItsFilerOnly = (
  * This seat's own roster filing the company's records never named (its entry lost on the way), or null; every device
  * refuses it and none can follow an older one, so this seat enters it again. Read from the records, never a refusal.
  */
-const ownFilingNeverEntered = (
+const ownRosterNeverEntered = (
   here: Awaited<ReturnType<typeof directoryHere>>,
   roster: SealedCompanyRecord,
   own: { readonly signingPublicKey: string } | null
 ): OwnUnentered | null => {
   const filer = verifiedCompanyFiler(roster);
-  if (
-    roster.version === 1 ||
-    own === null ||
-    filer === null ||
-    filer.toLowerCase() !== own.signingPublicKey.toLowerCase()
-  )
-    return null;
-  const s = heldStandingOf(here.records, companyRecordEntry(roster), filer);
-  if (s.standing !== 'not-entered' || s.newest >= roster.version) return null;
+  if (roster.version === 1) return null;
+  const entry = companyRecordEntry(roster);
+  if (!ownFilingNeverEntered(here.records, here.dir.company, entry, filer, own?.signingPublicKey ?? null)) return null;
   return { roster, nothingAnchored: here.records.reached.seq < 0 && here.records.stopped === null };
 };
 
@@ -275,10 +270,10 @@ export async function rosterBelievedHere(
   const held: RosterReadHeld = { here, roster, refusedForItsFiler: false, opened, witnesses, waited };
   if (why !== null) {
     throw new RosterNotBelieved(
-      `This device does not believe the company's roster it was given (${why}).`,
+      `This device does not believe the company's roster it was given (${why.says}).`,
       roster.version !== 1 && refusedForItsFilerOnly(here, roster) ? { ...held, refusedForItsFiler: true } : null,
-      ownFilingNeverEntered(here, roster, d.own ?? null),
-      { check: ROSTER_CHECK.filerNotBelieved, because: filingRefusalCodeOf(why), records: here.records }
+      ownRosterNeverEntered(here, roster, d.own ?? null),
+      { check: ROSTER_CHECK.filerNotBelieved, because: why.code, records: here.records }
     );
   }
   refuseASeatLeftOut(opened, witnesses, waited, stopped, held, read);

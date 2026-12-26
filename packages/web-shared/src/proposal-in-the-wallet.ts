@@ -5,6 +5,7 @@ import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/com
 
 import { actOnACompanyInTheWallet } from './keyring.js';
 import type { ProposalAct } from './proposal-refusals-in-the-wallet.js';
+import { calledIn } from './vault-called.js';
 import type { ActOutcome } from './wallet-act.js';
 import { walletInThisPage } from './wallet-frame.js';
 import type { Openable } from './wallet-sign-in.js';
@@ -76,6 +77,7 @@ interface ProposalActAsk {
   readonly proposal: string;
   readonly kind: string;
   readonly asked?: ProposalAsked;
+  readonly called?: string;
 }
 
 /** Asks the person's wallet to act on one proposal, over one window; what was read for the wallet goes first so it cannot stand in for the act. */
@@ -91,6 +93,7 @@ export function proposalActInTheWallet(
   return actOnACompanyInTheWallet(
     {
       ...carried,
+      ...calledIn(ask),
       name: ask.act,
       record: ask.record,
       company: ask.company,
@@ -150,6 +153,7 @@ export function changeThresholdInTheWallet(
     readonly account: AccountAddress;
     readonly threshold: number;
     readonly vault?: string;
+    readonly called?: string;
   },
   walletOrigin: string,
   opts: { readonly onStep?: (at: StepAt) => void } = {},
@@ -162,7 +166,7 @@ export function changeThresholdInTheWallet(
       company: ask.company,
       account: ask.account,
       threshold: ask.threshold.toString(),
-      ...(ask.vault === undefined ? {} : { vault: ask.vault })
+      ...(ask.vault === undefined ? {} : { vault: ask.vault, ...calledIn(ask) })
     },
     walletOrigin,
     { ...(opts.onStep === undefined ? {} : { onStep: opts.onStep }) },
@@ -299,6 +303,7 @@ export function setSpendingPolicyInTheWallet(
     readonly company: CompanyLabel;
     readonly account: AccountAddress;
     readonly vault: string;
+    readonly called?: string;
     readonly token: string;
     readonly periodLimit: bigint;
     readonly periodStart: bigint;
@@ -316,6 +321,7 @@ export function setSpendingPolicyInTheWallet(
       company: ask.company,
       account: ask.account,
       vault: ask.vault,
+      ...calledIn(ask),
       token: ask.token,
       periodLimit: ask.periodLimit.toString(),
       periodStart: ask.periodStart.toString(),

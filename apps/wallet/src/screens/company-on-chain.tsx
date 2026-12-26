@@ -1,29 +1,17 @@
-import { useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
-import { companyFingerprint } from 'midnight-identity/profile/fingerprint';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { INDEXER_HOST, INDEXER_HTTP_URL } from '../config.js';
-import { fromIndexerAt, labelOnAccount } from '../chain/view-doors.js';
+import { companyFingerprint } from 'midnight-identity/profile/fingerprint';
+import type { ReactNode } from 'react';
+import { useEffect, useState } from 'react';
+
 import type { LabelOnAccount } from '../chain/view-doors.js';
+import { fromIndexerAt, labelOnAccount } from '../chain/view-doors.js';
 import { StatusAlert } from '../components/status.js';
+import { INDEXER_HOST, INDEXER_HTTP_URL } from '../config.js';
 import { BuildStamp } from './build-stamp.js';
 
 /**
- * **THE COMPANY, AS A PERSON CHECKS IT BEFORE THIS WALLET GIVES OR SIGNS
- * ANYTHING FOR IT.**
- *
- * A page names a company by its label and names the account it says carries
- * that label. This reads the account itself, over this wallet's own connection
- * to the chain, and shows one of two things: the company's fingerprint, which
- * covers the label and the account together, when the account carries the
- * label; or why nothing can be given, when it does not. **There is no state in
- * which this shows a fingerprint of the label alone**, because the same label
- * can be written into a second account, and a fingerprint that did not cover
- * the account would let that second company wear the first one's face.
- *
- * When the account carries the label, the section also shows which published build
- * the account's contract is, under the account. That line gives and refuses nothing
- * and never changes the fingerprint or what the screen lets through.
+ * The company, as a person checks it before this wallet gives or signs anything for it. A page names a company by its
+ * label and names the account it says carries that label.
  */
 
 /** How a screen asks the chain which label an account carries. Replaceable so a test can answer. */
@@ -74,19 +62,15 @@ export const accountCarriesTheLabel = (check: CompanyCheck, label: CompanyLabel 
   label !== null && check.of === 'carries' && check.label === label;
 
 /**
- * THE SECTION ITSELF. `fingerprintClass` lets each screen keep its own size for
- * the one thing a person compares; `doing` is what the screen would do for the
- * company - give its key, sign, or pay - so every sentence says that.
- * `compareWith` is who this person compares the fingerprint with, in the
- * screen's own words: always the person who invited them, never "the company"
- * and never this page, so a screen names one source and only one.
+ * The section itself. `fingerprintClass` lets each screen keep its own size for the one thing a person compares;
+ * `doing` is what the screen would do for the company - give its key, sign, or pay - so every sentence says that.
  */
 export function CompanyOnChain(props: {
   readonly label: CompanyLabel;
   readonly account: AccountAddress | null;
   readonly check: CompanyCheck;
   readonly fingerprintClass?: string;
-  readonly doing?: 'given' | 'signed' | 'paid';
+  readonly doing?: 'given' | 'signed';
   readonly compareWith: string;
 }): ReactNode {
   /* Announced as it changes, so a person who cannot see the screen hears why the button is held or let go. */
@@ -109,7 +93,7 @@ function CompanySection({
   readonly account: AccountAddress | null;
   readonly check: CompanyCheck;
   readonly fingerprintClass?: string;
-  readonly doing?: 'given' | 'signed' | 'paid';
+  readonly doing?: 'given' | 'signed';
   readonly compareWith: string;
 }): ReactNode {
   if (check.of === 'no-account-yet') {
@@ -136,28 +120,7 @@ function CompanySection({
   }
   if (check.of === 'carries' && check.label === label && account !== null) {
     return (
-      <div data-company-check="carries">
-        <p className={`m-0 font-mono tracking-wide text-foreground ${fingerprintClass}`} data-company-fingerprint>
-          {companyFingerprint(label, account)}
-        </p>
-        <p className="m-0 text-sm text-muted-foreground" data-compare-with>
-          {`Those twenty characters stand for this company and its account together, and are the same in every wallet, for ever. Check every character, not only the ends, against the fingerprint ${compareWith}.`}
-        </p>
-        <p className="m-0 text-sm text-muted-foreground" style={{ marginTop: '0.75rem' }}>
-          {`This wallet read the account from ${INDEXER_HOST} and it carries this company's label.`}
-        </p>
-        <p className="m-0 text-sm text-muted-foreground" style={{ marginTop: '0.5rem' }}>
-          The account, in full
-        </p>
-        <p className="m-0 font-mono break-all text-sm text-muted-foreground" data-company-account>
-          {account}
-        </p>
-        <BuildStamp address={account} contract="account" />
-        <p className="m-0 text-sm text-muted-foreground">The company&rsquo;s label, in full</p>
-        <p className="m-0 font-mono break-all text-sm text-muted-foreground" data-company-label>
-          {label}
-        </p>
-      </div>
+      <CarriedCompany label={label} account={account} fingerprintClass={fingerprintClass} compareWith={compareWith} />
     );
   }
   const nothing = `Nothing can be ${doing}.`;
@@ -186,5 +149,42 @@ function CompanySection({
         {says}
       </p>
     </StatusAlert>
+  );
+}
+
+function CarriedCompany({
+  label,
+  account,
+  fingerprintClass,
+  compareWith
+}: {
+  readonly label: CompanyLabel;
+  readonly account: AccountAddress;
+  readonly fingerprintClass: string;
+  readonly compareWith: string;
+}): ReactNode {
+  return (
+    <div data-company-check="carries">
+      <p className={`m-0 font-mono tracking-wide text-foreground ${fingerprintClass}`} data-company-fingerprint>
+        {companyFingerprint(label, account)}
+      </p>
+      <p className="m-0 text-sm text-muted-foreground" data-compare-with>
+        {`Those twenty characters stand for this company and its account together, and are the same in every wallet, for ever. Check every character, not only the ends, against the fingerprint ${compareWith}.`}
+      </p>
+      <p className="m-0 text-sm text-muted-foreground" style={{ marginTop: '0.75rem' }}>
+        {`This wallet read the account from ${INDEXER_HOST} and it carries this company's label.`}
+      </p>
+      <p className="m-0 text-sm text-muted-foreground" style={{ marginTop: '0.5rem' }}>
+        The account, in full
+      </p>
+      <p className="m-0 font-mono break-all text-sm text-muted-foreground" data-company-account>
+        {account}
+      </p>
+      <BuildStamp address={account} contract="account" />
+      <p className="m-0 text-sm text-muted-foreground">The company&rsquo;s label, in full</p>
+      <p className="m-0 font-mono break-all text-sm text-muted-foreground" data-company-label>
+        {label}
+      </p>
+    </div>
   );
 }

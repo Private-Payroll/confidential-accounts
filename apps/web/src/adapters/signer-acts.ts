@@ -306,7 +306,7 @@ function actedOf(act: SignerAct, ended: Ended): SignerActed {
     act,
     why,
     partial: PARTLY[act].has(why),
-    handedOver: ended.relayed > 0 || ended.unconfirmed > 0,
+    handedOver: ended.unconfirmed > 0,
     ...(ended.code === undefined ? {} : { code: ended.code })
   };
 }

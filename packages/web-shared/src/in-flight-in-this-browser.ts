@@ -1,28 +1,19 @@
-/**
- * Where this browser keeps a deposit, a payment or a charge on its way, until it sees it land: sealed records in the
- * browser's own IndexedDB, each sealed under the signer's own key before it reaches the store, so the store reads none
- * of them. Each change reads and writes inside one transaction, so two tabs never keep two records in one place.
- */
-import type { DepositInFlight, DepositsInFlight } from './vault-private-deposit.js';
-import type { PaymentInFlight, PaymentsInFlight } from './vault-payment-in-flight.js';
+/** Where this browser keeps what this signer sent and has not seen land: sealed records in its own IndexedDB, which the
+ * store cannot read. Each change reads and writes in one transaction, so two tabs never keep two records in one place. */
 import {
-  sealedOnThisDevice,
   type InFlightOpener,
   type InFlightRecords,
-  type SealedInFlight
+  type SealedInFlight,
+  sealedOnThisDevice
 } from './in-flight-on-this-device.js';
+import type { OneOffRaisedHere, OneOffsRaised } from './one-off-under-way.js';
+import type { DepositInFlight, DepositsInFlight } from './private-deposit-in-flight.js';
+import type { PublicDepositsInFlight, PublicDepositsKept } from './public-deposits-in-flight.js';
 import type { ChargeInFlight, ChargesInFlight } from './run-charged-here.js';
-/**
- * **WHERE THIS BROWSER KEEPS A DEPOSIT, A PAYMENT OR A CHARGE ON ITS WAY: SEALED RECORDS
- * IN INDEXEDDB, EACH CHANGE ONE TRANSACTION.**
- *
- * Every record is sealed before it reaches here (`in-flight-on-this-device.ts`),
- * so this store holds nothing it could read. Keeping a record where none is,
- * replacing one under its claim, and forgetting one under its claim each read
- * and write inside one IndexedDB transaction, and IndexedDB runs two
- * transactions on one store one after the other, so two tabs cannot both keep
- * a record in one place or lose each other's.
- */
+import type { VaultMadeHere, VaultsMadeHere } from './vault-made-here.js';
+import type { PaymentInFlight, PaymentsInFlight } from './vault-payment-in-flight.js';
+
+/** The sealed records in IndexedDB, each change one transaction. */
 export function browserInFlightRecords(factory: IDBFactory = indexedDB): InFlightRecords {
   const STORE = 'sealed';
   const open = () =>
@@ -35,7 +26,7 @@ export function browserInFlightRecords(factory: IDBFactory = indexedDB): InFligh
       req.onerror = () =>
         reject(
           new Error(
-            'this browser would not open its record of deposits, payments and charges on their way, ' +
+            'this browser would not open its record of deposits, payments, charges and vaults on their way, ' +
               'so nothing was sent and no money moved. Check that this browser lets this site store data (a private window ' +
               'may not), then try again.',
             { cause: req.error }
@@ -53,9 +44,9 @@ export function browserInFlightRecords(factory: IDBFactory = indexedDB): InFligh
         const tx = db.transaction(STORE, 'readwrite');
         const store = tx.objectStore(STORE);
         let answer: T;
-        const read = store.get(slot);
+        const read: IDBRequest<SealedInFlight | undefined> = store.get(slot);
         read.onsuccess = () => {
-          const decided = decide((read.result as SealedInFlight | undefined) ?? null);
+          const decided = decide(read.result ?? null);
           answer = decided.answer;
           if (decided.write === 'delete') store.delete(slot);
           else if (decided.write !== undefined) store.put({ ...decided.write }, slot);
@@ -64,7 +55,7 @@ export function browserInFlightRecords(factory: IDBFactory = indexedDB): InFligh
         const failed = () =>
           reject(
             new Error(
-              'this browser could not read or keep its record of a deposit, a payment or a charge on ' +
+              'this browser could not read or keep its record of a deposit, a payment, a charge or a vault on ' +
                 'its way, so nothing was sent and no money moved. Check that this browser lets this site store data (a ' +
                 'private window may not), then try again.',
               { cause: tx.error }
@@ -95,6 +86,13 @@ export function browserInFlightRecords(factory: IDBFactory = indexedDB): InFligh
 export const browserDepositsInFlight = (me: InFlightOpener, factory: IDBFactory = indexedDB): DepositsInFlight =>
   sealedOnThisDevice<DepositInFlight>(browserInFlightRecords(factory), me, 'deposit');
 
+/** Every public deposit this signer may have sent from this browser and has not yet seen end, sealed under their own key. */
+export const browserPublicDepositsInFlight = (
+  me: InFlightOpener,
+  factory: IDBFactory = indexedDB
+): PublicDepositsInFlight =>
+  sealedOnThisDevice<PublicDepositsKept>(browserInFlightRecords(factory), me, 'public-deposit');
+
 /** A payment this signer sent from this browser and has not yet seen land, sealed under their own key. */
 export const browserPaymentsInFlight = (me: InFlightOpener, factory: IDBFactory = indexedDB): PaymentsInFlight =>
   sealedOnThisDevice<PaymentInFlight>(browserInFlightRecords(factory), me, 'payment');
@@ -102,3 +100,11 @@ export const browserPaymentsInFlight = (me: InFlightOpener, factory: IDBFactory 
 /** A charge of a run to its vault's period this signer sent from this browser and has not yet seen land, sealed under their own key. */
 export const browserChargesInFlight = (me: InFlightOpener, factory: IDBFactory = indexedDB): ChargesInFlight =>
   sealedOnThisDevice<ChargeInFlight>(browserInFlightRecords(factory), me, 'charge');
+
+/** Which proposal this signer raised each one-off payment as from this browser, sealed under their own key. */
+export const browserOneOffsRaised = (me: InFlightOpener, factory: IDBFactory = indexedDB): OneOffsRaised =>
+  sealedOnThisDevice<OneOffRaisedHere>(browserInFlightRecords(factory), me, 'one-off');
+
+/** The vault this signer last made from this browser for each company, until the chain shows the company adopting it. */
+export const browserVaultsMade = (me: InFlightOpener, factory: IDBFactory = indexedDB): VaultsMadeHere =>
+  sealedOnThisDevice<VaultMadeHere>(browserInFlightRecords(factory), me, 'vault-made');

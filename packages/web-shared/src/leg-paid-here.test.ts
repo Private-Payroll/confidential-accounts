@@ -18,8 +18,9 @@ import { recordsServing } from './a-company-after-a-key-change.test-support.js';
 import { messageOf } from './company-view.test-support.js';
 import type { LegDoors, LegHere, LegPaid, LegStepSent } from './leg-paid-here.js';
 import type * as vaultNotesHereModule from './vault-notes-here.js';
-import { legDoorsServing } from './vault-operation.test-support.js';
+import { inFlightInMemory, legDoorsServing } from './vault-operation.test-support.js';
 import type * as vaultPayPrivatelyAndMergeModule from './vault-pay-privately-and-merge.js';
+import type { PaymentInFlight } from './vault-payment-in-flight.js';
 import type * as vaultPublicPayoutModule from './vault-public-payout.js';
 
 /* The leg's token and vault, read by the module stand-ins below as well as by the cases. */
@@ -41,6 +42,12 @@ let rebuiltTo: { nonce: string; value: bigint }[] | null = null;
 let rebuilds = 0;
 /* The payment, by index, whose send stops the leg after it may have gone, as a payment not yet seen does. */
 let stopsAt: number | null = null;
+/** What this browser keeps of an earlier step. */
+let keptStep: PaymentInFlight | null = null;
+/* Whether the kept step turns out over once asked about, so nothing of it is sent again. */
+let keptStepWasOver = false;
+/* Whether the step kept may still land when a leg found short asks what is on its way. */
+let stillOnItsWay = false;
 vi.mock('./payments-made-here.js', () => ({
   legToPayHere: async () => ({
     order: {
@@ -76,15 +83,34 @@ vi.mock('./vault-notes-here.js', async (real) => {
 });
 vi.mock('./vault-pay-privately-and-merge.js', async (real) => {
   const actual = await real<typeof vaultPayPrivatelyAndMergeModule>();
-  const { PaymentNotYetSeen } = await import('./vault-payment-in-flight.js');
+  const { PaymentNotYetSeen, PaymentStillInFlight } = await import('./vault-payment-in-flight.js');
   const coin = (nonce: string, value: bigint) => ({ nonce, token: TOKEN, value: value.toString() });
   return {
     ...actual,
+    keptStepEnded: async (_d: unknown, _v: string, kept: PaymentInFlight, of: PrivatePaymentOrderOnTheWire) => {
+      keptStep = null;
+      const notes = [kept.spent, ...(kept.further ?? [])];
+      const to = of.payments.find((p) => p.leaf === kept.pays?.leaf);
+      const what = to === undefined ? `merge of ${notes.length}` : `payment to ${to.index}`;
+      calls.push(`kept ${what} ${keptStepWasOver ? 'was over' : 'sent again'}`);
+      if (keptStepWasOver) return null;
+      if (to !== undefined) paidOnTheAccount.add(to.index);
+      const value = notes.reduce((t, n) => t + BigInt(n.value), 0n);
+      const change = to === undefined ? coin('e7'.repeat(32), value) : null;
+      return { transactionHash: 'dd'.repeat(32), change, seenAs: 'its-own-transaction' };
+    },
+    nothingStillOnItsWay: async (_d: unknown, _v: string, of: PrivatePaymentOrderOnTheWire) => {
+      calls.push('asked what is on its way');
+      if (stillOnItsWay)
+        throw new PaymentStillInFlight(VAULT, 1_760_000_000_000, undefined, {
+          named: `one beside ${of.proposal.slice(0, 2)}`
+        });
+      keptStep = null;
+    },
     mergeNotesInCompanyVault: async (_d: unknown, i: { notes: { nonce: string; value: string }[] }) => {
       calls.push(`merge ${i.notes.map((n) => `${n.nonce.slice(0, 2)}:${n.value}`).join('+')}`);
       const value = i.notes.reduce((t, n) => t + BigInt(n.value), 0n);
       return {
-        txRef: 'm',
         transactionHash: 'dc'.repeat(32),
         spent: i.notes.map((n) => n.nonce),
         kept: coin('e7'.repeat(32), value),
@@ -106,12 +132,11 @@ vi.mock('./vault-pay-privately-and-merge.js', async (real) => {
       calls.push(
         `pay ${i.payment.index} ${i.payment.amount} from ${i.notes.map((n) => `${n.nonce.slice(0, 2)}:${n.value}`).join('+')}`
       );
-      if (stopsAt === i.payment.index) throw new PaymentNotYetSeen(VAULT, 'o', 'the wallet stopped waiting');
+      if (stopsAt === i.payment.index) throw new PaymentNotYetSeen(VAULT, 'the wallet stopped waiting');
       if (!accountLags) paidOnTheAccount.add(i.payment.index);
       const left = i.notes.reduce((t, n) => t + BigInt(n.value), 0n) - BigInt(i.payment.amount);
       const named = !unnamed.has(i.payment.index);
       return {
-        txRef: 'o',
         transactionHash: named ? 'dd'.repeat(32) : '',
         spent: i.notes[0]!.nonce,
         change: left === 0n ? null : coin(`c${i.payment.index}`.padEnd(64, '0'), left),
@@ -129,9 +154,8 @@ vi.mock('./vault-public-payout.js', async (real) => {
       i: { payment: PrivatePaymentOnTheWire }
     ) => {
       calls.push(`pay publicly ${i.payment.index} ${i.payment.amount} asking ${String(await d.paidYet())}`);
-      if (stopsAt === i.payment.index) throw new actual.PublicPaymentNotYetSeen(VAULT, `u${i.payment.index}`);
+      if (stopsAt === i.payment.index) throw new actual.PublicPaymentNotYetSeen(VAULT);
       paidOnTheAccount.add(i.payment.index);
-      return { txRef: `u${i.payment.index}` };
     }
   };
 });
@@ -218,7 +242,11 @@ const aVault = async (notes: { nonce: string; value: bigint }[]) => {
     me: { signerId: 'ada', wrappingSecret: wrapping.secret, companyKey: new Uint8Array(32).fill(0x11) },
     signers,
     records,
-    paidYet
+    paidYet,
+    inFlight: {
+      ...inFlightInMemory<PaymentInFlight>(),
+      get: async () => (keptStep === null ? null : { ...keptStep, claim: 'earlier' })
+    }
   });
 };
 const leg: Leg = {
@@ -251,6 +279,122 @@ beforeEach(() => {
   rebuiltTo = null;
   rebuilds = 0;
   stopsAt = null;
+  keptStep = null;
+  keptStepWasOver = false;
+  stillOnItsWay = false;
+});
+
+describe('A STEP STILL ON ITS WAY WHEN THE LEG IS PAID AGAIN', () => {
+  const THREE = [
+    { nonce: 'a1'.repeat(32), value: 120n },
+    { nonce: 'a2'.repeat(32), value: 100n },
+    { nonce: 'a3'.repeat(32), value: 90n }
+  ];
+  const aKeptStep = (over: Partial<PaymentInFlight>): PaymentInFlight => ({
+    spent: { nonce: 'a1'.repeat(32), token: TOKEN, value: '120' },
+    amount: '50',
+    change: null,
+    recordedAt: 0,
+    ...over
+  });
+  const withLeaf = (p: PrivatePaymentOnTheWire, leaf: string) => ({ ...p, leaf: leaf.repeat(32) });
+
+  it('a payment of this leg goes first, whoever a new plan would name, and nobody is paid twice', async () => {
+    order = anOrder([withLeaf(aPayment(0, 20), 'c0'), withLeaf(aPayment(1, 50), 'c1')]);
+    keptStep = aKeptStep({ pays: { proposal: '0F'.repeat(32), leaf: 'c1'.repeat(32) } });
+    const done = await payAnApprovedLeg(await aVault(THREE), leg);
+    /* RED WHEN: the leg is planned afresh while a payment of its own may still land, so the press names another person and stops. */
+    expect(calls.slice(0, 2)).toEqual(['charge no-policy', 'kept payment to 1 sent again']);
+    expect(calls.filter((c) => c.startsWith('pay '))).toHaveLength(1);
+    expect(calls.at(-1)).toMatch(/^pay 0 20 /u);
+    expect([...done.paid].sort()).toEqual([0, 1]);
+  });
+
+  it('a merge goes on with the notes it named, before the leg is planned from what it left', async () => {
+    order = anOrder([aPayment(0, 20)]);
+    keptStep = aKeptStep({
+      merge: true,
+      further: [{ nonce: 'a3'.repeat(32), token: TOKEN, value: '90' }],
+      amount: '0'
+    });
+    await payAnApprovedLeg(await aVault(THREE), leg);
+    /* RED WHEN: a merge still on its way stops the run, or a plan of other notes is made beside it. */
+    expect(calls.slice(0, 2)).toEqual(['charge no-policy', 'kept merge of 2 sent again']);
+  });
+
+  it('one that is over already is let go, and the person it was for is paid by the plan', async () => {
+    order = anOrder([withLeaf(aPayment(0, 20), 'c0'), withLeaf(aPayment(1, 50), 'c1')]);
+    keptStep = aKeptStep({ pays: { proposal: '0F'.repeat(32), leaf: 'c1'.repeat(32) } });
+    keptStepWasOver = true;
+    const done = await payAnApprovedLeg(await aVault(THREE), leg);
+    expect(calls.slice(0, 2)).toEqual(['charge no-policy', 'kept payment to 1 was over']);
+    /* RED WHEN: a kept payment that can no longer land is counted as paid, or its person is left out of the plan. */
+    expect(calls.filter((c) => c.startsWith('pay ')).map((c) => c.slice(0, 5))).toEqual(['pay 0', 'pay 1']);
+    expect([...done.paid].sort()).toEqual([0, 1]);
+  });
+
+  it("another proposal's payment is not sent on by this leg", async () => {
+    order = anOrder([aPayment(0, 20)]);
+    keptStep = aKeptStep({ pays: { proposal: 'ee'.repeat(32), leaf: '0d'.repeat(32) } });
+    await payAnApprovedLeg(await aVault(THREE), leg);
+    /* RED WHEN: a press for one proposal sends another's payment. */
+    expect(calls.filter((c) => c.startsWith('kept'))).toEqual([]);
+  });
+});
+
+describe('A LEG PRESSED IN A SECOND WINDOW, WHILE A STEP OF THE FIRST HAS THE NOTES', () => {
+  /* The first window's payment of 700 out of a note of 810 has left the vault 110. */
+  const LEFT = [{ nonce: 'e8'.repeat(32), value: 110n }];
+  const taken = (over: Partial<PaymentInFlight>): PaymentInFlight => ({
+    spent: { nonce: 'a1'.repeat(32), token: TOKEN, value: '810' },
+    amount: '700',
+    change: { nonce: 'e8'.repeat(32), token: TOKEN, value: '110' },
+    recordedAt: 0,
+    ...over
+  });
+  const elsewhere = { proposal: 'ee'.repeat(32), leaf: '0d'.repeat(32) };
+
+  it('for another payment, says what is on its way and until when, and asks for no deposit', async () => {
+    order = anOrder([aPayment(0, 700)]);
+    keptStep = taken({ pays: elsewhere });
+    stillOnItsWay = true;
+    const e: unknown = await payAnApprovedLeg(await aVault(LEFT), leg).catch((x: unknown) => x);
+    /* RED WHEN: notes a payment on its way has taken are counted as missing, and a deposit nobody needs is asked for. */
+    expect(e).toMatchObject({ name: 'PaymentStillInFlight', until: 1_760_000_000_000 });
+    expect(String(e)).not.toMatch(/[Dd]eposit/u);
+    /* RED WHEN: the run is charged, or anything sent, before the refusal. */
+    expect(calls).toEqual(['asked what is on its way']);
+  });
+
+  it('for the same person, whose payment landed since the account was read, sends nothing and asks for no deposit', async () => {
+    order = anOrder([aPayment(0, 700)]);
+    const doors = await aVault(LEFT);
+    const get = async (): Promise<null> => {
+      paidOnTheAccount.add(0);
+      return null;
+    };
+    const done = await payAnApprovedLeg({ ...doors, inFlight: { ...doors.inFlight, get } }, leg);
+    /* RED WHEN: a payment that landed between two reads is told as money the vault is short of. */
+    expect(done).toMatchObject({ paid: [], alreadyPaid: [0], steps: [] });
+    expect(calls).toEqual([]);
+  });
+
+  it('truly short even with those notes back, still asks for the deposit', async () => {
+    order = anOrder([aPayment(0, 900)]);
+    keptStep = taken({ pays: elsewhere });
+    stillOnItsWay = true;
+    /* RED WHEN: a vault that could not pay whatever happens to the step on its way does not say what it needs. */
+    await expect(payAnApprovedLeg(await aVault(LEFT), leg)).rejects.toThrow(/holds 810 .* Deposit 90 more/u);
+    expect(calls).toEqual([]);
+  });
+
+  it('once the other step has ended, the leg is planned from what it left', async () => {
+    order = anOrder([aPayment(0, 700)]);
+    keptStep = taken({ pays: elsewhere });
+    await expect(payAnApprovedLeg(await aVault(LEFT), leg)).rejects.toThrow(/Deposit 590 more/u);
+    /* RED WHEN: a leg found short is read again without end. */
+    expect(calls).toEqual(['asked what is on its way']);
+  });
 });
 
 describe('PAYING AN APPROVED LEG', () => {
@@ -402,8 +546,8 @@ describe('PAYING AN APPROVED LEG', () => {
       'pay publicly 2 50 asking true'
     ]);
     const sent: StepSent[] = [
-      { kind: 'public-payment', index: 0, txRef: 'u0' },
-      { kind: 'public-payment', index: 2, txRef: 'u2' }
+      { kind: 'public-payment', index: 0 },
+      { kind: 'public-payment', index: 2 }
     ];
     expect(done.steps).toEqual(sent);
   });

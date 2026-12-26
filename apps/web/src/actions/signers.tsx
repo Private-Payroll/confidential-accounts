@@ -971,13 +971,11 @@ function OwedNow({ owed, records }: { owed: VaultSecretsOwed | null; records: Re
       </p>
     );
   const rows = records?.vaults?.of === READ.read ? records.vaults.value : [];
-  const named = (vaults: readonly string[]): string =>
-    listSaid(
-      vaults.map((address) => {
-        const at = rows.findIndex((v) => v.vault.toLowerCase() === address.toLowerCase());
-        return at < 0 ? address : t('vaults.tile.name', { number: at + 1 });
-      })
-    );
+  const saidOf = (address: string): string => {
+    const at = rows.findIndex((v) => v.vault.toLowerCase() === address.toLowerCase());
+    return at < 0 ? t('vaults.notListed') : t('vaults.tile.name', { number: at + 1 });
+  };
+  const named = (vaults: readonly string[]): string => listSaid([...new Set(vaults.map(saidOf))]);
   const removed = owed.owed.flatMap((o) => (o.why === OWED_ON_THE_CHAIN.removed ? [o.vault] : []));
   const uncopied = owed.owed.flatMap((o) => (o.why === OWED_ON_THE_CHAIN.uncopied ? [o.vault] : []));
   return (

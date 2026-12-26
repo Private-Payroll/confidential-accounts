@@ -1,47 +1,42 @@
-/**
- * **A VAULT'S SPENDING POLICY, AND THE APPROVALS ANY POLICY CHANGE NEEDS, AS KINDS OF THE ONE APPROVAL.** Another
- * seat raised the change; this wallet approves it with the person's seat and carries it out once the chain counts its
- * bar. A policy's terms are this wallet's own reading, never the page's: the page names the vault, and this wallet opens
- * the policy the proposal commits to from a version of its sealed record this seat believes, finds its currency by the
- * key the proposal commits to, shows the terms in its window for the person to confirm before anything is sent, and
- * approves exactly those. A bar is the page's number, approved only when the record the proposal opens to names the
- * same. Where each stands, and the bar it is carried out at, are read from the chain through the person's own wallet.
- * Every check is made by the shared code before each send: the policy in force and the one proposed open here, its
- * highest band leaves every vault enough signers who may approve its runs, no signer on their way out filed it.
- * Approving files nothing.
- */
+/** A vault's spending policy, and the approvals any policy change needs, as kinds of the one approval. A policy's terms are
+ * this wallet's own reading of the record the proposal commits to, never the page's, and exactly those are approved. */
 import type { ActIntent } from 'midnight-identity/profile/request';
 import {
-  assets as theAssets,
-  formatAmount,
   type Asset,
   type AssetId,
-  type AssetRegistry
+  type AssetRegistry,
+  assets as theAssets,
+  formatAmount
 } from 'vaults-core/core/assets.js';
-import type { GovernanceOnTheWire } from 'vaults-web-shared/governed-call-builder.js';
-import { nothingWasSentBy, withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
+import { HEX64 } from 'vaults-core/core/crypto.js';
+import { NOTHING_SENT } from 'vaults-core/core/nothing-was-sent.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import type { GovernedOutcome } from 'vaults-web-shared/company-change-on-device.js';
+import { nothingWasSentBy, withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
 import { ApprovalNotOwed, WithdrawnWhileSent } from 'vaults-web-shared/proposal-approved-on-device.js';
-import { seatsUnderARaisedRemovalHere } from 'vaults-web-shared/seats-leaving-here.js';
 import { openTheRoundHere } from 'vaults-web-shared/round-opened-here.js';
+import { seatsUnderARaisedRemovalHere } from 'vaults-web-shared/seats-leaving-here.js';
 import {
   approveSpendingPolicyOnDevice,
-  PolicyNotOpenedHere,
-  policyReadHere,
-  setPolicyBarOnDevice,
   type PolicyGovernanceDoors,
+  PolicyNotOpenedHere,
   type PolicyRead,
-  type PolicySteps
+  policyReadHere,
+  type PolicySteps,
+  setPolicyBarOnDevice
 } from 'vaults-web-shared/spending-policy-here.js';
-import { vaultInfoHere, vaultInfoRecordsFor, type VaultInfoRead } from 'vaults-web-shared/vault-info-here.js';
-import { readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
-import { governanceDoorsFor, type CompanyReach } from './company-reach.js';
+import type { VaultInfoRead } from 'vaults-web-shared/vault-info-here.js';
+
+import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
+import { governanceDoorsFor } from './company-doors-of-the-step.js';
+import { type CompanyReach } from './company-reach.js';
+import { codeOfError, type ShownLine, type StepContext, StepRefused, type Words } from './definition.js';
 import { type Handed } from './hand-over-in-the-wallet.js';
-import { policiesInTheWallet } from './policy-doors-in-the-wallet.js';
-import { codeOfError, StepRefused, type ShownLine, type StepContext, type Words } from './definition.js';
-import { carryStep, type ApprovalStop, type CarryOut, type ProposalKind, type RoundHere } from './proposal-kinds.js';
-import { ActionStopped } from './run.js';
 import { policyBarSet, policySet } from './holders-moved-here.js';
+import { policiesInTheWallet } from './policy-doors-in-the-wallet.js';
+import { type ApprovalStop, type CarryOut, carryStep, type ProposalKind, type RoundHere } from './proposal-kinds.js';
+import { ActionStopped } from './run.js';
+import { vaultCalled, vaultNamedLine, vaultNameHere } from './vault-named.js';
 
 /** What approving a policy or its bar needs beyond the company: how to wait between reads of the chain. */
 export interface PolicyKindsReach {
@@ -62,10 +57,9 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
 const KIND_WHY: Readonly<Record<string, string>> = { closed: 'carried-out', counted: 'already-counted' };
 const kindWhy = (stop: ApprovalStop | string, values?: Readonly<Record<string, string | number>>): Words =>
   why(KIND_WHY[stop] ?? stop, values);
-const said = (e: unknown): string => String((e as Error)?.message ?? e);
+const said = messageOf;
 const WHOLE = /^[1-9][0-9]{0,8}$/u;
 const DIGITS = /^[0-9]{1,39}$/u;
-const HEX64 = /^[0-9a-f]{64}$/u;
 /* The latest moment a date can name, in milliseconds. */
 const MOST_MS = 8_640_000_000_000_000n;
 const DAY = 86_400n;
@@ -93,37 +87,11 @@ const daysOf = (seconds: string): string => {
   return rest === '00' ? whole : `${whole}.${rest}`;
 };
 
-/**
- * The vault's name as the company's records hold it, opened in this wallet with the company's keys and judged as every
- * record it reads is. Never a refusal: a vault with no name filed, or one this wallet cannot read, is shown by its
- * address alone with a line saying which.
- */
-export const vaultNameHere = async (r: CompanyReach, vault: string): Promise<VaultInfoRead> => {
-  try {
-    const judge = r.judges.filingJudgeFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
-    return await vaultInfoHere(
-      { companyKeys: r.companyKeys, records: vaultInfoRecordsFor(r.accountId, null, judge, readsJoinedIn(r.stepView)) },
-      vault
-    );
-  } catch (e) {
-    if (e instanceof ActionStopped) throw e;
-    return { state: 'unread', why: said(e), version: null };
-  }
-};
-
-/** The line naming the vault and currency a policy is for: by the vault's name beside its address where the records name it. */
-export const policyVaultShown = (vault: string, token: string, named: VaultInfoRead): Words[] =>
-  named.state === 'named'
-    ? [{ key: 'act.approve-policy.shown.policy-named', values: { name: named.name, vault, token } }]
-    : [
-        { key: 'act.approve-policy.shown.policy', values: { vault, token } },
-        {
-          key:
-            named.state === 'none'
-              ? 'act.approve-policy.shown.vault-unnamed'
-              : 'act.approve-policy.shown.vault-name-unread'
-        }
-      ];
+/** The lines naming the vault a policy is for, by the name the company's records hold, and its currency. */
+export const policyVaultShown = (token: string, named: VaultInfoRead): Words[] => [
+  vaultNamedLine(named),
+  { key: 'act.approve-policy.shown.policy', values: { token } }
+];
 
 /**
  * The lines a policy's terms are shown in, in the currency's own units, or a refusal when they cannot be shown: other
@@ -171,30 +139,24 @@ export const termsShown = (t: PolicyRead['opening']['terms'], asset: Asset): Wor
 };
 
 /** The lines this wallet shows of the policy it read, for the person to confirm: the vault and currency, then its terms. */
-const readShown = (read: PolicyRead, asset: Asset, vault: string, named: VaultInfoRead): Words[] => [
-  ...policyVaultShown(vault, asset.symbol, named),
+const readShown = (read: PolicyRead, asset: Asset, named: VaultInfoRead): Words[] => [
+  ...policyVaultShown(asset.symbol, named),
   ...termsShown(read.opening.terms, asset)
 ];
 
+/** Whether what a round carries is a policy this wallet read: only the first step here ever writes it. */
+const isPolicyRead = (read: unknown): read is PolicyRead =>
+  typeof fieldOf(read, 'asset') === 'string' && typeof fieldOf(read, 'chainId') === 'string';
+
 /** What the first step read of a policy, as the approval and the carrying out are handed it; refused when nothing was read. */
 const policyReadOf = (round: RoundHere): PolicyRead => {
-  const read = round.read as PolicyRead | undefined;
-  if (
-    read === undefined ||
-    typeof read.asset !== 'string' ||
-    typeof read.chainId !== 'string' ||
-    read.chainId !== round.chainId
-  ) {
-    throw new StepRefused(why('not-read'));
-  }
+  const { read } = round;
+  if (!isPolicyRead(read) || read.chainId !== round.chainId) throw new StepRefused(why('not-read'));
   return read;
 };
 
-/**
- * The doors the shared code takes a policy change through: the governance doors of every change to the company, with
- * the company's spending policies read, and filed only with `files` (`policiesInTheWallet`), and the seats under a
- * raised removal read from the company's proposals, refusing when they cannot be read in full.
- */
+/** The doors the shared code takes a policy change through: every change's, with the spending policies read, filed only with
+ * `files`, and the seats under a raised removal, refused when they cannot be read in full. */
 export const policyDoorsFor = (
   r: CompanyReach,
   reach: Pick<PolicyKindsReach, 'pause' | 'waitMs' | 'everyMs'>,
@@ -242,16 +204,8 @@ const carriedOr = (out: GovernedOutcome): void => {
   }
 };
 
-/**
- * **ONE VAULT'S SPENDING POLICY FOR ONE CURRENCY.** The page names the vault, and may name a currency only to narrow
- * where this wallet looks. The first step reads the rest with the seat's keys (`policyReadHere`): the currency, by the
- * key the proposal commits to among those this wallet knows, and the terms, from a version of the policy's sealed
- * record this seat believes. It shows them in the window as it read them and goes on only on the person's Confirm. The
- * approval and the carrying out are handed exactly that reading, and the shared code opens the proposal again before
- * each send and refuses it unless it still sets those terms. Judged at the seat bar, the higher of the account's
- * threshold and the approvals a policy change needs, which is what `setPolicy` asks for when it is carried out, and the
- * bar the proposal was raised with.
- */
+/** One vault's spending policy for one currency: read with the seat's keys in the first step, confirmed as read, and
+ * approved and carried out only while the proposal still sets those terms, at the seat bar. */
 export function spendingPolicyKind(reach: PolicyKindsReach): ProposalKind {
   const registry = reach.assets ?? theAssets;
   const vaultOf = (intent: ActIntent): string => (intent.fields['vault'] ?? '').toLowerCase();
@@ -287,7 +241,8 @@ export function spendingPolicyKind(reach: PolicyKindsReach): ProposalKind {
     readsFirst: true,
     shown: async (intent): Promise<readonly ShownLine[]> => [
       { key: 'act.approve-policy.shown.proposal', values: { proposal: intent.fields['proposal'] ?? '' }, from: 'page' },
-      { key: 'act.approve-policy.shown.policy-vault', values: { vault: intent.fields['vault'] ?? '' }, from: 'page' },
+      vaultCalled(intent),
+      { key: 'act.approve-policy.shown.policy-vault', from: 'page' },
       { key: 'act.approve-policy.shown.read-here', from: 'action' },
       { key: 'act.approve-policy.shown.checks', from: 'action' },
       { key: 'act.approve-policy.shown.approve', from: 'action' }
@@ -324,7 +279,7 @@ export function spendingPolicyKind(reach: PolicyKindsReach): ProposalKind {
         id: intent.fields['proposal']!,
         chainId,
         read: { ...read, chainId },
-        confirm: readShown(read, asset, vaultOf(intent), await vaultNameHere(r, vaultOf(intent)))
+        confirm: readShown(read, asset, await vaultNameHere(r, vaultOf(intent)))
       };
     },
     needed: (round, held) => Math.max(round.needed ?? 0, held.seatBar),
@@ -352,7 +307,7 @@ export function spendingPolicyKind(reach: PolicyKindsReach): ProposalKind {
 const barRefusal = (bar: number, seats: number): string | null =>
   bar > seats
     ? `a change to a spending policy cannot need more approvals than the ${seats} signers the company has seated. Withdraw this proposal, ` +
-      'or seat more signers first. Nothing was sent.'
+      'or seat more signers first.'
     : null;
 
 /**
@@ -369,7 +324,7 @@ export const policyBarOnDevice = async (
 ): Promise<GovernedOutcome> => {
   const seated = async (): Promise<number> => (await r.holders()).seats.length;
   const no = barRefusal(bar, await seated());
-  if (no !== null) throw new StepRefused(why('refused', { says: no }));
+  if (no !== null) throw new StepRefused(why('refused', { says: `${no}${NOTHING_SENT}` }));
   return setPolicyBarOnDevice(
     policyDoorsFor(r, reach, ctx, handed),
     withCompanyKeys(
@@ -379,7 +334,7 @@ export const policyBarOnDevice = async (
         ...steps,
         before: async () => {
           const again = barRefusal(bar, await seated());
-          if (again !== null) throw new PolicyNotOpenedHere(again.replace(/ Nothing was sent\.$/u, ''));
+          if (again !== null) throw new PolicyNotOpenedHere(again);
         }
       },
       r.companyKeys
@@ -387,11 +342,8 @@ export const policyBarOnDevice = async (
   );
 };
 
-/**
- * **THE APPROVALS ANY CHANGE TO A SPENDING POLICY NEEDS.** Opened from the proposal and refused unless it sets the
- * number shown; refused while that number is more than the seats the chain holds, which `setPolicyBar` refuses when it
- * is carried out, checked again before every send. Judged at the seat bar, which `setPolicyBar` asks for.
- */
+/** The approvals any change to a spending policy needs: refused unless the proposal sets the number shown, and while that
+ * is more than the seats the chain holds. Judged at the seat bar. */
 export function policyBarKind(reach: PolicyKindsReach): ProposalKind {
   const barOf = (intent: ActIntent): number => {
     const f = intent.fields['bar'] ?? '';
@@ -424,7 +376,7 @@ export function policyBarKind(reach: PolicyKindsReach): ProposalKind {
     opened: async (ctx, r, intent) => {
       const bar = barOf(intent);
       const doors = policyDoorsFor(r, reach, ctx, { over: false });
-      let governance: GovernanceOnTheWire | undefined;
+      let governance: Awaited<ReturnType<typeof openTheRoundHere>>['governance'];
       let chainId: string;
       try {
         const opened = await openTheRoundHere(
@@ -438,7 +390,7 @@ export function policyBarKind(reach: PolicyKindsReach): ProposalKind {
           false,
           'set-policy-bar'
         );
-        governance = opened.governance as GovernanceOnTheWire | undefined;
+        governance = opened.governance;
         chainId = opened.chainId;
       } catch (e) {
         if (e instanceof ActionStopped) throw e;

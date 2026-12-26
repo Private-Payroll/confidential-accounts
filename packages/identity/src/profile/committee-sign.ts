@@ -1,8 +1,9 @@
 import type { Identity } from '../keys/derivation.js';
 import { committeeKeyFor, committeeSigningKeyFor } from './committee-key.js';
-import { usableOrigin } from './origin.js';
-import { readAccountAddress, readCompanyLabel } from './company-label.js';
 import type { AccountAddress, CompanyLabel } from './company-label.js';
+import { readAccountAddress, readCompanyLabel } from './company-label.js';
+import { contractNamed } from './contract-named.js';
+import { usableOrigin } from './origin.js';
 import type {
   CommitteeKeyOnTheWire,
   CommitteeOnTheWire,
@@ -11,31 +12,8 @@ import type {
   SuperAdminRequestAsk
 } from './request.js';
 
-/**
- * WHAT THIS WALLET CHECKS, SHOWS, AND THEN SIGNS, WHEN A PAGE ASKS IT TO SIGN A
- * CHANGE TO WHO HOLDS A COMPANY'S RULES.
- *
- * **THE CHAIN, NEVER THE PAGE.** Who holds each contract now, its counter, and
- * the account a vault is pinned to come from what this wallet read at its own
- * indexer (`ChainRead`); the page's word on any of them is never used. A
- * hand-over is signed only when the committee it installs is the one holding
- * the company's account on the chain. A change of the super admins is signed
- * only when its bytes, rebuilt here, are the bytes the page sent, the account
- * on the chain is held by the committee it replaces or the one it installs,
- * and every key it puts on a contract this wallet signs has signed those bytes
- * with its own key. A joining key signs the rebuilt bytes, and only when the
- * change installs it.
- *
- * **ONE CHANGE, AND THE WALLET MAKES IT.** Each contract's update is built here
- * (`committeeUpdateOf`, the one builder every party uses) at the counter the
- * chain holds, and signed at every place this person's key holds on that
- * contract's committee on the chain. Nothing here reads a seat, a signer, a
- * role or a roster.
- *
- * **THIS FILE LOADS NO WEBASSEMBLY.** The ledger's classes are handed in by the
- * screen, which loads them; the arithmetic of the key itself is
- * `committee-key.ts`'s.
- */
+/* What this wallet checks, shows and signs when asked to change who holds a company. Who holds each contract comes from
+ * this wallet's own read of the chain, never the page; no seat or roster is read, and no WebAssembly loads here. */
 
 export const COMMITTEE_SIGNATURES_SCHEMA = 'midnight-identity/committee-signatures/v1';
 export const COMMITTEE_JOIN_SCHEMA = 'midnight-identity/committee-join/v1';
@@ -63,18 +41,21 @@ const sameCommittee = (
 const wireKey = (k: Key): CommitteeKeyOnTheWire =>
   Object.freeze({ tag: 'schnorr', value: k.value.toLowerCase() }) as CommitteeKeyOnTheWire;
 
+/** This wallet's public committee key for a company. */
+const myKeyFor = (identity: Identity, company: CompanyLabel): CommitteeKeyOnTheWire =>
+  wireKey({ tag: 'schnorr', value: committeeKeyFor(identity, company).value });
+
+/** An answer from outside read loosely: every part of it is checked by whoever reads it. */
+const looselyRead = <T extends object>(answer: unknown): Partial<T> | null =>
+  typeof answer === 'object' ? (answer as Partial<T> | null) : null;
+
 /* ── A CHANGE OF THE SUPER ADMINS: ITS BYTES, AND A JOINING KEY'S SIGNATURE OVER THEM ── */
 
 /** The tag a change of the super admins' bytes begin with; nothing else a wallet signs begins with it. */
 export const SUPER_ADMIN_CHANGE_TAG = 'confidential-accounts:super-admin-change:v1';
 
-/**
- * **THE BYTES OF A CHANGE OF THE SUPER ADMINS**: the tag, the company's label,
- * the account, the salt, the committee it replaces, the committee it installs
- * and each contract with its counter, each part with its length. Every
- * joining key signs these bytes, and the change's identity is their hash. The
- * one definition: every device and every wallet makes them here.
- */
+/** The bytes every joining key signs for a change of the super admins, each part with its length; the change's identity is
+ * their hash. Every device and every wallet makes them here. */
 export function superAdminChangeBytes(
   company: string,
   account: string,
@@ -124,33 +105,28 @@ export interface SignatureCheck {
   verifySignature(key: never, data: Uint8Array, signature: never): boolean;
 }
 
-/**
- * Whether `signature` is `key`'s own signature over a change's bytes, checked
- * by the ledger's own signature check, as every committee key signs: a
- * wallet's signer hashes the bytes before it signs, so a check over the raw
- * bytes would refuse a real wallet's signature. Never throws.
- */
+/** Whether `signature` is `key`'s own over a change's bytes, by the ledger's own check: a wallet's signer hashes the bytes
+ * first, so a check over the raw bytes would refuse a real signature. Never throws. */
 export function joinedBy(ledger: SignatureCheck, bytes: Uint8Array, key: Key, signature: string): boolean {
   const tag = key.tag.toLowerCase();
   if (tag !== 'schnorr' || !HEX64.test(key.value.toLowerCase()) || !HEX128.test(signature.toLowerCase())) return false;
+  /* eslint-disable @typescript-eslint/no-unsafe-type-assertion -- the ledger's key and signature types cannot be named here */
   try {
     return ledger.verifySignature({ tag, value: key.value.toLowerCase() } as never, bytes, {
       tag,
       value: signature.toLowerCase()
     } as never);
   } catch {
+    /* a key or a signature the ledger cannot read has not signed */
     return false;
   }
+  /* eslint-enable @typescript-eslint/no-unsafe-type-assertion */
 }
 
 /* ── ONE BUILDER OF A COMMITTEE UPDATE ── */
 
-/**
- * The largest counter the chain holds for a contract's authority: it is a
- * 32-bit number, and the chain's next counter after it is itself, so a
- * contract at it would never move on and every signature over its updates
- * would stay good for ever. No update is built at it.
- */
+/** The largest counter the chain holds for a contract's authority. The one after it is itself, so a contract at it would
+ * never move on and every signature on its updates would stay good for ever: no update is built at it. */
 export const LARGEST_COUNTER = 0xffff_ffffn;
 
 /** Why no update is built at `counter`, which is `LARGEST_COUNTER` or above: the one sentence every builder gives. */
@@ -165,17 +141,8 @@ export interface CommitteeUpdateLedger {
   MaintenanceUpdate: new (address: string, updates: never[], counter: bigint) => { readonly dataToSign: Uint8Array };
 }
 
-/**
- * **THE ONE UPDATE THAT INSTALLS A COMMITTEE ON A CONTRACT**: the contract's
- * whole list of keys replaced with `to`, against the counter the chain holds
- * the contract at now; the new authority carries the next counter, so a
- * signature over it is worthless against any other counter, contract or list.
- * Every party builds the update with this - this wallet when it signs, a
- * device when it counts signatures, the service when it sends - so all of
- * them mean the same bytes. Refuses an address that is not a contract's and a
- * counter the chain cannot carry past. Which committee may be installed is the
- * caller's to check first.
- */
+/** The one update that installs a committee on a contract, against the counter the chain holds it at now. Every party builds
+ * it here, so all mean the same bytes; which committee may be installed is the caller's to check first. */
 export function committeeUpdateOf<P extends CommitteeUpdateLedger>(
   P: P,
   input: {
@@ -191,12 +158,14 @@ export function committeeUpdateOf<P extends CommitteeUpdateLedger>(
     throw new Error('a maintenance counter is never below zero.');
   if (input.counter >= LARGEST_COUNTER) throw new Error(largestCounterRefusal(input.counter));
   const committee = input.to.committee.map((k) => ({ tag: k.tag, value: k.value }));
+  /* eslint-disable @typescript-eslint/no-unsafe-type-assertion -- the ledger's classes cannot be named here */
   const authority = new P.ContractMaintenanceAuthority(committee as never[], input.to.threshold, input.counter + 1n);
   return new P.MaintenanceUpdate(
     address,
     [new P.ReplaceAuthority(authority as never) as never],
     input.counter
   ) as InstanceType<P['MaintenanceUpdate']>;
+  /* eslint-enable @typescript-eslint/no-unsafe-type-assertion */
 }
 
 /* ── WHAT THIS WALLET READ FROM THE CHAIN ── */
@@ -264,8 +233,11 @@ export interface CommitteeChangeShown {
   readonly contracts: readonly ContractChangeShown[];
 }
 
-const named = (address: string, account: string): string =>
-  address === account ? "the company's account" : `vault ${address}`;
+/** A contract as a person is told it, by the vaults the account lists where this wallet read them. */
+const namedOn = (chain: ChainRead, account: string, address: string): string => {
+  const held = chain.get(account);
+  return contractNamed(held?.of === 'read' ? held.vaults : undefined, account, address);
+};
 
 /** One contract read off the chain and judged: readable, the kind its address says, and a vault pinned to this account. */
 function onTheChain(chain: ChainRead, account: string, address: string): Extract<ContractOnTheChain, { of: 'read' }> {
@@ -273,37 +245,45 @@ function onTheChain(chain: ChainRead, account: string, address: string): Extract
   if (read === undefined || read.of !== 'read') {
     const why = read !== undefined && read.of === 'unreadable' ? ` (${read.why.replace(/\.$/u, '')})` : '';
     return refuse(
-      `this wallet could not read who holds ${named(address, account)} on the chain through its own indexer${why}.`
+      `this wallet could not read who holds ${namedOn(chain, account, address)} on the chain through its own indexer${why}.`
     );
   }
   if (address === account && read.pinnedTo !== null)
     return refuse("what this wallet read at the account's address is not the company's account.");
-  if (address !== account && read.pinnedTo !== account) {
+  if (address !== account && read.pinnedTo !== account)
     return refuse(
-      `vault ${address} is pinned to another account on the chain, not this company's, so this wallet will not sign for it.`
+      `${namedOn(chain, account, address)} is pinned to another account on the chain, not this company's, so this wallet will not sign for it.`
     );
-  }
-  if (address === account && read.counter < 1n) {
+  if (address === account && read.counter < 1n)
     return refuse(
       "the company's account is not finished being created on the chain, so who holds it cannot be changed yet."
     );
-  }
   return read;
 }
 
-/**
- * **WHAT THIS PERSON IS ASKED TO SIGN, IN THE TERMS THEY DECIDE ON, FROM THE
- * CHAIN**, or a refusal naming the first thing this wallet will not sign. Every
- * committee, counter and pinned account comes from `chain`; `L` checks the
- * joining keys' signatures.
- */
+type CommitteeHeld = Pick<CommitteeOnTheWire, 'threshold'> & { readonly committee: readonly Key[] };
+
+/** Whether a contract is held by other keys than the committee a change replaces: too few of those are on it to sign for
+ * it, and it does not hold the committee the change installs already. */
+export const othersHold = (now: CommitteeHeld, change: CommitteeHeld & { readonly from: CommitteeHeld }): boolean =>
+  !sameCommittee(now, change) && now.committee.filter((k) => keyIn(change.from.committee, k)).length < now.threshold;
+
+/** Whether a change a key joins can move this contract: not a vault pinned to another account, nor one other keys hold. */
+function moves(chain: ChainRead, join: Extract<CommitteeRequest, { press: 'join' }>, address: string): boolean {
+  const read = chain.get(address.toLowerCase());
+  if (address.toLowerCase() === join.account || read?.of !== 'read') return true;
+  return read.pinnedTo === join.account && !othersHold(read, { ...join.to, from: join.change.from });
+}
+
+/** What this person is asked to sign, every committee, counter and pinned account read from `chain`, or a refusal naming the
+ * first thing this wallet will not sign. `L` checks the joining keys' signatures. */
 export function committeeChangeShown(
   L: SignatureCheck,
   identity: Identity,
   request: CommitteeRequest,
   chain: ChainRead
 ): CommitteeChangeShown {
-  const mine = committeeKeyFor(identity, request.company) as unknown as CommitteeKeyOnTheWire;
+  const mine = myKeyFor(identity, request.company);
   const account = onTheChain(chain, request.account, request.account);
   if (request.press === 'hand-over') {
     if (!sameCommittee(request.to, account)) {
@@ -316,13 +296,8 @@ export function committeeChangeShown(
     const rebuilt = hexOf(superAdminChangeBytes(request.company, request.account, request.salt, request.change));
     if (rebuilt !== request.changeBytes)
       refuse('the bytes the page sent are not the change it asks to be signed, as this wallet rebuilt it.');
-    /*
-     * The account counter the change was raised at is in its bytes. The change
-     * is the account's next one only while the account still sits there, held
-     * by the committee it replaces, or has just taken it, one counter on: a
-     * change that ran or was turned down is never signed again, whatever
-     * committee the account has come back to since.
-     */
+    /* The change is the account's next only while the account sits at the counter it was raised at, held by the committee it
+     * replaces, or one counter on under the one it installs: one that ran or was turned down is never signed again. */
     const raisedAt = BigInt(request.change.contracts[0]!.counter);
     const atFrom = sameCommittee(account, request.change.from) && account.counter === raisedAt;
     const atTo = sameCommittee(account, request.to) && account.counter === raisedAt + 1n;
@@ -334,11 +309,11 @@ export function committeeChangeShown(
       );
     }
     /* Every change names every contract of the company, so landing it moves every counter and voids every older signature. */
-    const named = new Set(request.change.contracts.map((c) => c.address.toLowerCase()));
-    const left = (account.vaults ?? []).find((v) => !named.has(v.toLowerCase()));
+    const inTheChange = new Set(request.change.contracts.map((c) => c.address.toLowerCase()));
+    const left = (account.vaults ?? []).find((v) => !inTheChange.has(v.toLowerCase()));
     if (left !== undefined) {
       refuse(
-        `this change leaves out vault ${left}, which the company's account lists on the chain. Every change names every contract of the ` +
+        `this change leaves out ${namedOn(chain, request.account, left)}. Every change names every contract of the ` +
           'company, so that no update signed for an earlier change can still land on one it leaves out.'
       );
     }
@@ -348,19 +323,22 @@ export function committeeChangeShown(
       );
     }
   }
-  const asked = request.press === 'join' ? request.change.contracts : request.contracts;
+  const asked =
+    request.press === 'join'
+      ? request.change.contracts.filter((c) => moves(chain, request, c.address))
+      : request.contracts;
   const contracts = asked.map((c) => {
     const address = c.address.toLowerCase();
     const read = onTheChain(chain, request.account, address);
     if (request.press !== 'join' && c.counter !== read.counter.toString()) {
       refuse(
-        `the page names counter ${c.counter} for ${named(address, request.account)}, and the chain holds it at ${read.counter}, so the change would be signed against the wrong counter.`
+        `the page names counter ${c.counter} for ${namedOn(chain, request.account, address)}, and the chain holds it at ${read.counter}, so the change would be signed against the wrong counter.`
       );
     }
     const seats = read.committee.flatMap((k, i) => (sameKey(k, mine) ? [i] : []));
     if (request.press !== 'join' && seats.length === 0) {
       refuse(
-        `your key for this company is not on the committee that holds ${named(address, request.account)} on the chain, so this wallet cannot sign a change to it.`
+        `your key for this company is not on the committee that holds ${namedOn(chain, request.account, address)} on the chain, so this wallet cannot sign a change to it.`
       );
     }
     return Object.freeze({
@@ -382,7 +360,7 @@ export function committeeChangeShown(
         const signed = request.joined.find((j) => sameKey(j.key, k));
         if (signed === undefined || !joinedBy(L, bytes, k, signed.signature)) {
           refuse(
-            `key ${k.value} joins ${named(c.address, request.account)} and has not signed the change with its own key, so no key nobody holds ` +
+            `key ${k.value} joins ${namedOn(chain, request.account, c.address)} and has not signed the change with its own key, so no key nobody holds ` +
               "is put on the company's contracts."
           );
         }
@@ -448,12 +426,8 @@ export interface CommitteeJoinSignature {
 /** Any answer a committee ask's press hands back. */
 export type CommitteeSignatures = CommitteeUpdateSignatures | CommitteeJoinSignature;
 
-/**
- * **THE PRESS ON A HAND-OVER OR A CHANGE OF THE SUPER ADMINS.** Builds each
- * contract's update at the counter the chain holds and signs it at every
- * place this person's key holds on that contract's committee on the chain, in
- * order. The signing key is worked out here, used, and not kept or returned.
- */
+/** The press on a hand-over or a change of the super admins: signs each contract's update at every place this person's key
+ * holds on its committee on the chain, in order. The signing key is not kept or returned. */
 export function committeeSignaturesFor(
   L: CommitteeSigningLedger,
   identity: Identity,
@@ -471,6 +445,7 @@ export function committeeSignaturesFor(
   const signatures: CommitteeSeatSignature[] = [];
   for (const c of shown.contracts) {
     const update = committeeUpdateOf(L, { address: c.address, counter: BigInt(c.counter), to: request.to });
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the ledger's key type cannot be named here
     const signature = L.signData(signingKey as never, update.dataToSign);
     for (const seat of c.seats) {
       signatures.push(
@@ -496,11 +471,8 @@ export function committeeSignaturesFor(
   });
 }
 
-/**
- * **THE PRESS ON A JOINING KEY'S ASK**: after every check `committeeChangeShown`
- * makes, this person's committee key for the company signs the change's bytes
- * as rebuilt here, with the ledger's own signer, so `joinedBy` takes it.
- */
+/** THE PRESS ON A JOINING KEY'S ASK: after every check `committeeChangeShown` makes, this person's committee key for
+ * the company signs the change's bytes as rebuilt here, with the ledger's own signer, so `joinedBy` takes it. */
 export function committeeJoinFor(
   L: CommitteeSigningLedger,
   identity: Identity,
@@ -511,29 +483,26 @@ export function committeeJoinFor(
   if (!usableOrigin(request.requester.origin)) {
     throw new CommitteeSignError('this wallet could not tell who asked, so nothing has been signed.');
   }
-  if (request.press !== 'join') refuse("this asks for signatures on contracts, not for a joining key's own signature.");
+  if (request.press !== 'join')
+    return refuse("this asks for signatures on contracts, not for a joining key's own signature.");
   const shown = committeeChangeShown(L, identity, request, chain);
-  const join = request as Extract<CommitteeRequest, { press: 'join' }>;
-  const bytes = superAdminChangeBytes(join.company, join.account, join.salt, join.change);
-  const signature = L.signData(committeeSigningKeyFor(identity, join.company) as never, bytes);
+  const bytes = superAdminChangeBytes(request.company, request.account, request.salt, request.change);
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the ledger's key type cannot be named here
+  const signature = L.signData(committeeSigningKeyFor(identity, request.company) as never, bytes);
   return Object.freeze({
     schema: COMMITTEE_JOIN_SCHEMA,
-    origin: join.requester.origin,
-    company: join.company,
-    account: join.account,
-    nonce: join.nonce,
+    origin: request.requester.origin,
+    company: request.company,
+    account: request.account,
+    nonce: request.nonce,
     at,
     signer: shown.mine,
     signature: signature.value.toLowerCase()
   });
 }
 
-/**
- * **THE BYTES OF A SUPER ADMIN'S REQUEST TO THE COMPANY'S SERVICE**: the company as the service records it, the
- * person signed in there and the account on the chain whose label the wallet checked, under their own domain, as
- * sorted JSON. The wallet signs them with its key for the company,
- * and the service checks that signature with `joinedBy` before it lets the request in.
- */
+/** The bytes of a super admin's request to the company's service, which checks the signature on them with `joinedBy`: the
+ * company as it records it, the person signed in and the account, under their own domain, as sorted JSON. */
 export const SUPER_ADMIN_REQUEST_DOMAIN = 'confidential-accounts/super-admin-request/v1';
 export const superAdminRequestBytes = (company: string, userId: string, account: string): Uint8Array =>
   new TextEncoder().encode(
@@ -552,16 +521,13 @@ export interface CommitteeRequestSignature {
   readonly signature: string;
 }
 
-/**
- * **THE REQUEST PRESS.** Signs `superAdminRequestBytes(record, user, account)` with this wallet's key for the company. The
- * screen calls it only once the account on the chain carries the company's label. It signs no contract's update, so
- * nothing on the chain can change by it; the service still checks the key against the committee the chain holds.
- */
 /** A ledger that signs with a company's committee signing key: the wallet's own. */
 interface SignsWithTheCommitteeKey {
   signData(signingKey: ReturnType<typeof committeeSigningKeyFor>, data: Uint8Array): { tag: string; value: string };
 }
 
+/** The request press: signs `superAdminRequestBytes` with this wallet's key for the company, once the screen has checked the
+ * account carries its label. It signs no contract's update, so nothing on the chain can change by it. */
 export function committeeRequestFor(
   L: SignsWithTheCommitteeKey,
   identity: Identity,
@@ -582,7 +548,7 @@ export function committeeRequestFor(
     account: request.account,
     nonce: request.nonce,
     at,
-    signer: wireKey({ tag: 'schnorr', value: String(committeeKeyFor(identity, request.company).value) }),
+    signer: myKeyFor(identity, request.company),
     signature: signature.value.toLowerCase()
   });
 }
@@ -596,11 +562,8 @@ export type KeySignatureRead =
       readonly says: string;
     };
 
-/**
- * **A PAGE READS A JOINING KEY'S OR A REQUEST'S SIGNATURE**: the answer of the kind asked, for this page, this ask
- * and this company, with a key and a signature in the shapes a ledger checks. Whether the signature verifies is
- * checked where it is used: by the chain's committee and the service.
- */
+/** A page reads a joining key's or a request's signature: the answer of the kind asked, for this page, this ask and this
+ * company. Whether the signature verifies is checked where it is used. */
 export function readKeySignature(
   message: unknown,
   expecting: {
@@ -611,7 +574,7 @@ export function readKeySignature(
     readonly account: AccountAddress;
   }
 ): KeySignatureRead {
-  const body = message as Partial<CommitteeRequestSignature> | null;
+  const body = looselyRead<CommitteeRequestSignature>(message);
   if (typeof body !== 'object' || body === null || body.schema !== expecting.schema) {
     return { ok: false, code: 'not-an-answer', says: "that is not a key's signature this page asked for." };
   }
@@ -663,7 +626,7 @@ const placesInOrder = (list: readonly unknown[]): boolean => {
   const last = new Map<string, number>();
   for (let i = 0; i < list.length; i += 1) {
     if (!(i in list)) return false;
-    const s = list[i] as { address?: unknown; seat?: unknown } | null;
+    const s = looselyRead<{ address: unknown; seat: unknown }>(list[i]);
     if (typeof s !== 'object' || s === null || typeof s.seat !== 'number') return false;
     const at = String(s.address).toLowerCase();
     const before = last.get(at);
@@ -673,12 +636,8 @@ const placesInOrder = (list: readonly unknown[]): boolean => {
   return true;
 };
 
-/**
- * THE PAGE'S SIDE. Every expectation is the page's own: where it is, the nonce
- * it chose, the company, the committee it asked to install and the contracts
- * and counters it named. An answer signing anything else is refused, and so is
- * a list of signatures with a gap, or places on one contract out of order.
- */
+/** The page's side: an answer signing anything but what the page itself expected is refused, and so is a list of
+ * signatures with a gap, or places on one contract out of order. */
 export function readCommitteeSignatures(
   message: unknown,
   expecting: {
@@ -688,10 +647,10 @@ export function readCommitteeSignatures(
     readonly company: CompanyLabel;
     readonly account: AccountAddress;
     readonly to: CommitteeOnTheWire;
-    readonly contracts: ReadonlyArray<{ readonly address: string; readonly counter: string }>;
+    readonly contracts: readonly { readonly address: string; readonly counter: string }[];
   }
 ): CommitteeSignaturesRead {
-  const body = message as Partial<CommitteeUpdateSignatures> | null;
+  const body = looselyRead<CommitteeUpdateSignatures>(message);
   if (typeof body !== 'object' || body === null || body.schema !== COMMITTEE_SIGNATURES_SCHEMA) {
     return { ok: false, code: 'not-an-answer', says: 'that is not a signed committee change.' };
   }

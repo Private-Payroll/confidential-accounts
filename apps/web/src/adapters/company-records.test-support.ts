@@ -63,6 +63,8 @@ export const kr = {
   readHere: [] as string[],
   /* The vaults the company's account has adopted, as the wallet reads the chain. */
   adopted: [] as string[],
+  /* The vaults it retired and has not adopted again; undefined for a wallet that does not say. */
+  retired: [] as string[] | undefined,
   /* The approvals the company's account asks for, as the wallet reads the chain; undefined when the wallet cannot say. */
   approvals: 2 as number | undefined,
   /* The name the person gave each company this device holds a creation of (kept or set aside), by company. */
@@ -224,7 +226,7 @@ export const info = {
 };
 vi.mock('vaults-web-shared/vault-info-here.js', async (real) => ({
   ...(await real<typeof VaultInfoHere>()),
-  vaultInfoRecordsFor: (account: string) => ({ account }),
+  vaultInfoRecordsRead: (account: string) => ({ account }),
   vaultInfoHere: async (doors: { companyKeys: unknown; records: { account: string } }, vault: string) => {
     info.asked.push({ vault, keys: doors.companyKeys, account: doors.records.account });
     if (info.fails) throw new Error('the records could not be read');
@@ -291,6 +293,7 @@ vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
   holdersFromTheWallet: async () => ({
     holders: {
       adoptedVaults: kr.adopted,
+      ...(kr.retired === undefined ? {} : { retiredVaults: kr.retired }),
       threshold: 1,
       committee: [],
       seats: kr.seats,
@@ -440,6 +443,8 @@ export function everything() {
     indexerUri: 'https://indexer.wallet.example/api/v4/graphql',
     indexerWsUri: 'wss://indexer.wallet.example/api/v4/graphql/ws'
   };
+  kr.vaults = {};
+  kr.readHere = [];
   /* Both proposals carry the one identity on the chain; the chain holds it open at 1 of the 2 it was raised needing. */
   kr.named = { proposal: ['p1', 'p2'] };
   chain.rounds = { cc: { held: 'open', approvals: 1, needed: 2, raisedAt: Date.parse('2026-09-21T10:00:00.000Z') } };
@@ -449,6 +454,7 @@ export function everything() {
   chain.paidFails = false;
   chain.paidAnswer = null;
   kr.adopted = ['ab'.repeat(32), 'cd'.repeat(32)];
+  kr.retired = [];
   kr.approvals = 2;
   kr.answers[ROUTE('/runs')] = [
     sealedRun(
@@ -544,13 +550,8 @@ export function everything() {
   };
   kr.answers[ROUTE('/vaults')] = {
     rows: [
-      {
-        vault: 'ab'.repeat(32),
-        deployedAt: '2026-09-01T00:00:00.000Z',
-        state: 'held-by-committee',
-        why: 'a sentence the service wrote'
-      },
-      { vault: 'cd'.repeat(32), deployedAt: '2026-09-02T00:00:00.000Z', state: 'something new', why: null }
+      { vault: 'ab'.repeat(32), recordedAt: '2026-09-01T00:00:00.000Z' },
+      { vault: 'cd'.repeat(32), recordedAt: '2026-09-02T00:00:00.000Z' }
     ]
   };
   kr.answers[ROUTE('/invites')] = [

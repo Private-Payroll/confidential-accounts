@@ -13,6 +13,7 @@ import {
   withCompanyKeys
 } from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
+import { serviceNotReached } from 'vaults-web-shared/hand-over.js';
 import type { LegRaiseDoors } from 'vaults-web-shared/leg-raise-doors.js';
 import { payrollRoundsHere } from 'vaults-web-shared/payroll-rounds-here.js';
 import {
@@ -32,7 +33,8 @@ import {
 } from 'vaults-web-shared/run-drawn-here.js';
 import { keptRunHere, proposalsListedHere } from 'vaults-web-shared/run-rebuilt-here.js';
 
-import { type CompanyReach, companyReachFor, enteredFor, keptReach } from './company-reach.js';
+import { enteredFor } from './company-doors-of-the-step.js';
+import { type CompanyReach, companyReachFor, keptReach, RECORDS_UNREACHED } from './company-reach.js';
 import {
   companyRecordsFor,
   type CompanyRecordsInTheWallet,
@@ -67,6 +69,7 @@ import {
   windowOpenRefusal
 } from './run-shown.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
+import { vaultCalled } from './vault-named.js';
 
 /*
  * A payroll run raised in the wallet in one window and one passkey: drawn here when the page names none and confirmed, then
@@ -160,7 +163,8 @@ interface DrawnAndConfirmed {
 const drawnLines = (
   run: PayrollRun,
   shown: RunShown & Pick<RunAsked, 'opensAt' | 'closesAt'>,
-  registry: AssetRegistry
+  registry: AssetRegistry,
+  vault: Words
 ): Words[] => {
   const asset = registry.find(shown.asset);
   const privately = shown.form === 'shielded';
@@ -169,7 +173,7 @@ const drawnLines = (
     { key: 'act.raise-run.confirm.drawn', values: { run: run.id } },
     { key: shown.list === 'vendors' ? 'act.raise-run.confirm.list-vendors' : 'act.raise-run.confirm.list-employees' },
     { key: 'act.raise-run.confirm.period', values: { period: shown.period } },
-    { key: 'act.raise-run.confirm.vault', values: { vault: shown.vault } },
+    vault,
     asset === null
       ? {
           key: privately ? 'act.raise-run.confirm.token-raw-private' : 'act.raise-run.confirm.token-raw-public',
@@ -317,7 +321,12 @@ export function raiseRunAction(reach: RaiseRunReach): ActionDefinition {
             return refusedAfter(e, { over: false });
           }
           await ctx.confirm(
-            drawnLines(here.run, { ...here.shown, opensAt: asked.opensAt, closesAt: asked.closesAt }, registry)
+            drawnLines(
+              here.run,
+              { ...here.shown, opensAt: asked.opensAt, closesAt: asked.closesAt },
+              registry,
+              vaultCalled(intent)
+            )
           );
           drawn = here;
         }
@@ -404,6 +413,8 @@ const payrollWhy = (stop: ApprovalStop | string, values?: Readonly<Record<string
     (
       {
         closed: 'run-closed',
+        paid: 'run-paid',
+        expired: 'run-over',
         counted: 'run-already-counted',
         'not-raised': 'run-not-raised',
         'not-carried': 'not-approved'
@@ -474,6 +485,7 @@ export function payrollKind(reach: RaiseRunReach): ProposalKind {
         return { id: named, chainId: round.chainId };
       } catch (e) {
         if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
+        if (serviceNotReached(e)) throw new StepRefused(RECORDS_UNREACHED);
         throw new StepRefused(payrollWhy('not-a-run', { says: said(e) }));
       }
     },

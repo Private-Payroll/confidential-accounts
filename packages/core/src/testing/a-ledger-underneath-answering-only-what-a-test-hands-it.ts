@@ -10,11 +10,6 @@ export const aLedgerUnderneath = (answers: Partial<LedgerUnderneath>): LedgerUnd
   get wiring(): LedgerUnderneath['wiring'] {
     throw new Error("this test's ledger underneath is never asked for its wiring");
   },
-  get takesCompaniesFromTheirFoundingSigner(): boolean {
-    throw new Error(
-      "this test's ledger underneath is never asked whether it takes companies from their founding signer"
-    );
-  },
   address: notAsked('address'),
   status: notAsked('status'),
   holdsSigner: notAsked('holdsSigner'),

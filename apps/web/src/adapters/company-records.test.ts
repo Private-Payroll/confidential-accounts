@@ -168,7 +168,8 @@ describe('opening a company', () => {
     expect(await readCompany('u1', aViewOf('c1'))).toEqual({ of: 'no-keys-here' });
     kr.keys = true;
     kr.account = null;
-    expect(await readCompany('u1', aViewOf('c1'))).toEqual({ of: 'no-keys-here' });
+    /* RED WHEN: a person whose seat is saved here, waiting for the company's key, is told the company is not set up here. */
+    expect(await readCompany('u1', aViewOf('c1'))).toEqual({ of: 'refused', why: 'records-not-read-yet' });
     kr.account = {
       id: 'c1',
       name: 'Northwind',
@@ -221,11 +222,12 @@ describe('each read, on its own', () => {
     kr.answers[ROUTE('/people')] = new TypeError('fetch failed');
     const c = await readCompany('u1', aViewOf('c1'));
     if (c.of !== 'open') throw new Error('not open');
+    /* The vaults are the wallet's own read of the chain, whatever the service's list of them did. */
     expect([c.proposals.of, c.runs.of, c.people.of, c.vaults.of, c.invitations.of]).toEqual([
       'read',
       'read',
       'unreadable',
-      'unreadable',
+      'read',
       'read'
     ]);
   });
@@ -820,6 +822,7 @@ describe('each read, on its own', () => {
   /* RED WHEN: anything the service or a record wrote in words reaches a screen, or a code is handed on that is not one of its set. */
   it("hands on codes, ids, dates and names, never the service's words", async () => {
     const { readCompany } = await load();
+    kr.vaults = { ['ab'.repeat(32)]: { onChain: true, started: true } };
     const c = await readCompany('u1', aViewOf('c1'));
     const all = strings(c);
     expect(all.filter((s) => /sentence|wrote/.test(s))).toEqual([]);

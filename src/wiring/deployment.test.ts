@@ -1,17 +1,14 @@
 /** The deployment's facts refuse rather than guess: each refusal is reached by handing in a value, not a disk. */
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { NETWORK } from 'midnight-identity/network';
 import { describe, expect, it } from 'vitest';
 
-import { deployment, deploymentRecordPath, resolveDeployment, storeDir } from './deployment.js';
+import { deploymentRecordPath, resolveDeployment, storeDir } from './deployment.js';
 
 const ENDPOINTS = {
   indexerUrl: 'https://indexer.example/api/v4/graphql',
-  indexerWsUrl: 'wss://indexer.example/api/v4/graphql/ws',
-  nodeUrl: 'https://rpc.example'
+  indexerWsUrl: 'wss://indexer.example/api/v4/graphql/ws'
 };
 
 const good = {
@@ -19,10 +16,7 @@ const good = {
   record: { network: NETWORK, contractAddress: 'bcb61fef' },
   recordPath: `/somewhere/.midnight/${NETWORK}-contract.json`,
   endpoints: ENDPOINTS,
-  proverUrl: 'http://prover.invalid:1',
-  stateRoot: '/somewhere',
-  zkConfigPath: '/somewhere/contracts/managed',
-  vaultZkConfigPath: '/somewhere/contracts/managed-vault'
+  stateRoot: '/somewhere'
 };
 
 describe('a deployment resolves from one place or it refuses', () => {
@@ -31,15 +25,6 @@ describe('a deployment resolves from one place or it refuses', () => {
     expect(d.contractAddress).toBe('bcb61fef');
     expect(d.network).toBe(NETWORK);
     expect(d.indexerUrl).toBe(ENDPOINTS.indexerUrl);
-    expect(d.proverUrl).toBe('http://prover.invalid:1');
-    expect(d.privateStateId).toBe(`confidential-accounts-${NETWORK}`);
-  });
-
-  // RED WHEN the vault's assets are derived from, or equal to, the account's: it would check another contract's keys.
-  it("the account's compiled assets and the vault's are different directories", () => {
-    const d = resolveDeployment(good);
-    expect(d.zkConfigPath).toBe('/somewhere/contracts/managed');
-    expect(d.vaultZkConfigPath).toBe('/somewhere/contracts/managed-vault');
   });
 
   /*
@@ -53,7 +38,7 @@ describe('a deployment resolves from one place or it refuses', () => {
     expect(resolveDeployment(good).sealedStateRoot).toBe(join(storeDir('/somewhere', NETWORK), 'sealed'));
   });
 
-  it('the sealed root and the private state id both name the network', () => {
+  it('the sealed root names the network', () => {
     const compiled = resolveDeployment(good);
     const preview = resolveDeployment({
       ...good,
@@ -63,7 +48,6 @@ describe('a deployment resolves from one place or it refuses', () => {
     expect(compiled.sealedStateRoot).not.toBe(preview.sealedStateRoot);
     expect(compiled.sealedStateRoot).toContain(NETWORK);
     expect(preview.sealedStateRoot).toContain('preview');
-    expect(compiled.privateStateId).not.toBe(preview.privateStateId);
   });
 
   // RED WHEN a missing record is refused, or read as present: this service deploys none, so a new network has none.
@@ -71,12 +55,6 @@ describe('a deployment resolves from one place or it refuses', () => {
     const d = resolveDeployment({ ...good, record: null });
     expect(d.contractAddress).toBeNull();
     expect(d.network).toBe(NETWORK);
-  });
-
-  it('still refuses a missing proof server when no record is there either', () => {
-    expect(() => resolveDeployment({ ...good, record: null, proverUrl: undefined })).toThrow(
-      /no proof server is configured/
-    );
   });
 
   // RED WHEN the record's network is not compared: another chain's contract would be read as this one's.
@@ -111,48 +89,15 @@ describe('a deployment resolves from one place or it refuses', () => {
    * reading a chain nobody chose.
    */
   it('refuses a network with no endpoints rather than guessing one', () => {
-    expect(() => resolveDeployment({ ...good, endpoints: undefined })).toThrow(
-      `no indexer and node are known for "${NETWORK}"`
-    );
-  });
-
-  // RED WHEN proverUrl gets a default, such as a local port: the default is meant to be absent.
-  it('refuses a missing proof server rather than defaulting to a local port', () => {
-    expect(() => resolveDeployment({ ...good, proverUrl: undefined })).toThrow(
-      /no proof server is configured, and there is deliberately no default/
-    );
-    expect(() => resolveDeployment({ ...good, proverUrl: '' })).toThrow(/deliberately no default/);
+    expect(() => resolveDeployment({ ...good, endpoints: undefined })).toThrow(`no indexer is known for "${NETWORK}"`);
   });
 
   // RED WHEN resolveDeployment answers with values of its own rather than the ones it was given.
   it('carries the values it was given rather than values of its own', () => {
     const d = resolveDeployment({
       ...good,
-      record: { network: NETWORK, contractAddress: 'aaaa0000' },
-      proverUrl: 'http://prover.elsewhere:7777'
+      record: { network: NETWORK, contractAddress: 'aaaa0000' }
     });
     expect(d.contractAddress).toBe('aaaa0000');
-    expect(d.proverUrl).toBe('http://prover.elsewhere:7777');
-  });
-
-  /*
-   * RED WHEN either path the reader supplies is changed, or the two are made equal; both sides are built from the
-   * one unresolved root, as a resolved temp folder on macOS differs from the one asked for.
-   */
-  it('the reader points at contracts/managed and contracts/managed-vault', () => {
-    const root = mkdtempSync(join(tmpdir(), 'mn-s116-deploy-'));
-    mkdirSync(storeDir(root, NETWORK), { recursive: true });
-    writeFileSync(
-      deploymentRecordPath(root, NETWORK),
-      JSON.stringify({ network: NETWORK, contractAddress: 'bcb61fef' })
-    );
-
-    const d = deployment(root, {
-      MIDNIGHT_NETWORK_ID: NETWORK,
-      MIDNIGHT_PROVER_URL: 'http://prover.invalid:1'
-    });
-
-    expect(d.zkConfigPath).toBe(join(root, 'contracts', 'managed'));
-    expect(d.vaultZkConfigPath).toBe(join(root, 'contracts', 'managed-vault'));
   });
 });

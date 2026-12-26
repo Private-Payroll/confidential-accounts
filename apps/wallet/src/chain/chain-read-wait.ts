@@ -1,7 +1,7 @@
 /** Waits until the wallet has read the chain far enough to pay, and gives up when the chain stops or goes quiet. */
 
-import type { ReadingProgress, WalletPartForBalancing } from './balance-for-page.js';
 import { ChainUnread } from './balance-refused.js';
+import type { ReadingProgress, WalletPartForBalancing } from './deposit-paid-here.js';
 
 /**
  * How long the read may go without moving before the wallet gives up; every report that moved restarts it. Set well
@@ -27,12 +27,8 @@ export interface WaitingForTheChain {
   readonly onReading?: () => void;
   /** Called on every report that shows the read has moved. Never from a clock. */
   readonly onRead?: () => void;
-  /** Called once the wallet has read the chain and is about to add its coins: the last moment nothing is booked. */
-  readonly onBalancing?: () => void;
   /** Asked after the wait and before anything is booked: false stops here. */
   readonly stillWanted?: () => boolean;
-  /** Hands the finished transaction to the page and says whether it went; `false` (the page was answered already) lets the booked coins go. */
-  readonly handOver?: (finished: string) => boolean;
   readonly giveUpMs?: number;
   readonly timers?: {
     set(run: () => void, ms: number): unknown;

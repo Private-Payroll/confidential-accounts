@@ -3,7 +3,7 @@ import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import type { BoundariesAtTheRaise } from 'vaults-web-shared/boundary-at-the-raise.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
-import { FiledNotEntered } from 'vaults-web-shared/record-entered-here.js';
+import { SeatFilesNothingNow } from 'vaults-web-shared/record-entered-here.js';
 import { RosterNotBelieved } from 'vaults-web-shared/roster-here.js';
 import { leavingBoundariesHere, LeavingNotRead, type LeavingReads } from 'vaults-web-shared/seats-leaving-here.js';
 
@@ -76,13 +76,13 @@ export const LEAVING_SEAT_STOPPED =
 
 const READ_AGAIN =
   'Read the chain again and do this again: once this wallet has read who is leaving the company, ' +
-  'what is filed again is entered, unless your own seat is among those leaving.';
+  'it is filed, unless your own seat is among those leaving.';
 
 const stopsRead = new WeakMap<CompanyReach, Promise<string | null>>();
 
 /**
  * Why this seat enters nothing more, or null, read once for each reach of the company. A failed read is not kept and is
- * refused as `FiledNotEntered`, cleared by reading the chain again: nothing is entered while who is leaving is unread.
+ * refused as `SeatFilesNothingNow`, cleared by reading the chain again: nothing is entered while who is leaving is unread.
  */
 export const stopsFor = (r: CompanyReach) => async (): Promise<string | null> => {
   let read = stopsRead.get(r);
@@ -102,9 +102,10 @@ export const stopsFor = (r: CompanyReach) => async (): Promise<string | null> =>
     return await read;
   } catch (e) {
     if (e instanceof ActionStopped) throw e;
-    throw new FiledNotEntered(
+    throw new SeatFilesNothingNow(
       e instanceof LeavingNotRead ? e.message : `who is leaving the company could not be read: ${messageOf(e)}`,
-      { cause: e, again: READ_AGAIN }
+      READ_AGAIN,
+      { cause: e }
     );
   }
 };

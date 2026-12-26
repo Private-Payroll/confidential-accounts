@@ -1,8 +1,8 @@
 /** What a raise from this device writes down, proves and files: its proposal and run signed by this seat, entered and anchored. */
 import { type AssetId, assetIdBytes, sumChangeAmount } from 'vaults-core/core/assets.js';
 import { type KeysHeld, sealingWith } from 'vaults-core/core/company-key.js';
-import { type Hex, randomBytes } from 'vaults-core/core/crypto.js';
-import { DEVICE_RAISE_VERSION, type PaymentChecked, paymentsOnTheWire } from 'vaults-core/core/device-raise.js';
+import { fromHex, type Hex, randomBytes } from 'vaults-core/core/crypto.js';
+import { type PaymentChecked, paymentsOnTheWire } from 'vaults-core/core/device-raise.js';
 import {
   batchDigestOf,
   paysCommitmentOf,
@@ -18,13 +18,12 @@ import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
 import { vouchedFreshOf } from 'vaults-core/midnight/record-tree.js';
 
 import type { OpenedRound, RaiseRunOrder } from './governed-call-builder.js';
-import { builtOnTheChainNow, type RoundOnThePage, theRoundAsked } from './governed-call-on-device.js';
+import { builtOnTheChainNow, type RoundOnThePage } from './governed-call-on-device.js';
 import { handedOver } from './hand-over.js';
 import { DIGITS, hex, LegNotRaisedHere, type LegRaiseDoors } from './leg-raise-doors.js';
-import type { Filed } from './record-entered-here.js';
+import { type Filed, filedWithItsEntries } from './record-entered-here.js';
 import type { RunMadeHere, VouchedHere } from './what-this-device-made.js';
 
-const bytes = (h: string): Uint8Array => Uint8Array.from(h.match(/../gu) ?? [], (x) => Number.parseInt(x, 16));
 const ENTRY_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
 const entryId = (): string => `ent_${Array.from(randomBytes(10), (b) => ENTRY_ALPHABET[b & 63]).join('')}`;
 
@@ -65,7 +64,7 @@ const proposalWrittenHere = (doors: LegRaiseDoors, r: RaiseWritten, sealing: Ret
     recipientId: e.id
   }));
   /* Every run's salt names the leg it pays again, or none, so the id every signer approves says which it is. */
-  const salt = hex(doors.runs.retrySaltOf(bytes(r.legRoot), bytes(vouchedFreshOf(r.vouched.head, r.vouched.r))));
+  const salt = hex(doors.runs.retrySaltOf(fromHex(r.legRoot), fromHex(vouchedFreshOf(r.vouched.head, r.vouched.r))));
   /* What the salt is made from, sealed beside it: the proposal is the one record that holds both. */
   const change = {
     asset: r.asset,
@@ -81,9 +80,9 @@ const proposalWrittenHere = (doors: LegRaiseDoors, r: RaiseWritten, sealing: Ret
   const required = r.made.required;
   if (!DIGITS.test(required)) throw new LegNotRaisedHere('the approvals this run needs are not a whole number');
   const digest = hex(
-    doors.runs.runPayload(bytes(r.root), r.payees, r.window.opensAt, r.window.closesAt, BigInt(required))
+    doors.runs.runPayload(fromHex(r.root), r.payees, r.window.opensAt, r.window.closesAt, BigInt(required))
   );
-  const chainId = hex(doors.runs.proposalIdOf(bytes(digest), bytes(r.vault), bytes(salt)));
+  const chainId = hex(doors.runs.proposalIdOf(fromHex(digest), fromHex(r.vault), fromHex(salt)));
   const createdAt = (doors.now ?? (() => new Date()))().toISOString();
   /* What the proposal pays, committed to under a key the service is not given: the salt and the company's asset blinding. */
   const pays = {
@@ -185,35 +184,24 @@ export async function writtenProvedAndFiled(
   };
   const { account, tx } = await builtOnTheChainNow(doors, opened, order);
   doors.progress?.('sending');
-  const filed: readonly Filed[] = [{ store: 'run', run: runFiling }, proposalEntry(accountId, proposal)];
-  let round: RoundOnThePage;
-  try {
-    const file = service.file!;
-    round = theRoundAsked(
-      await handedOver(doors.handOver, {
-        tx,
-        call: { kind: 'account-call', contract: account, circuit: order.circuit },
-        viaService: () => file(accountId, { proposal, tx, version: DEVICE_RAISE_VERSION, salt, run: runFiling }),
-        before: () => file(accountId, { proposal, salt, run: runFiling }),
-        after: () => service.standing(proposal.id)
-      }),
-      proposal.id,
-      chainId
-    );
-  } catch (e) {
-    /*
-     * Written down and not sent is still written down: a send again reads them from the records, so their filer enters them
-     * now; one the service did not keep is refused as not filed, and the raise's own failure is what the person is told.
-     */
-    await doors.recorded.entered.enter(filed).catch(() => undefined);
-    throw e;
-  }
-  return enteredAndAnchored(doors, round, filed);
+  const file = service.file!;
+  await handedOver(doors.handOver, {
+    tx,
+    call: { kind: 'account-call', contract: account, circuit: order.circuit },
+    /* In one request with their entries: a run changed and not entered stops every run of the company. */
+    before: () =>
+      filedWithItsEntries(
+        doors.recorded.entered,
+        [{ store: 'run', run: runFiling }, proposalEntry(accountId, proposal)],
+        (entries) => file(accountId, { proposal, salt, run: runFiling, entries })
+      )
+  });
+  return enteredAndAnchored(doors, { id: proposal.id, chainId, status: 'open' }, []);
 }
 
 /**
- * What a raise ends with once the service has it (a one-off's too, `raiseOneOffHere`): its filings entered and anchored
- * from here. Neither undoes the raise the chain holds: a filing not entered or anchored stays so, and the raise says why.
+ * What a raise ends with once the service has it (a one-off's too, `raiseOneOffHere`): the company's records anchored
+ * from here, and before it a proposal written down earlier entered (`filed`). Neither undoes the raise the chain holds.
  */
 export async function enteredAndAnchored(
   doors: Pick<LegRaiseDoors, 'recorded'>,
