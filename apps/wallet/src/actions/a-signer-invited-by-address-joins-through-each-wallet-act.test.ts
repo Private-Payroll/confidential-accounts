@@ -389,7 +389,6 @@ const run = async (
   if (refused !== null) throw new Error(`the ${name} act refused before it ran: ${refused.key}`);
   const steps = def.steps(intent);
   for (const [i, s] of steps.entries()) {
-    if (s.notNeeded?.(told) === true) continue;
     try {
       await s.run(ctxOf(w, intent, i + 1, steps.length, told));
     } catch (e) {

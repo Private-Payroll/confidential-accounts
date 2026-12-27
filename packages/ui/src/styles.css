@@ -22,6 +22,8 @@
 @source "./";
 @source not "./**/*.test.*";
 @source not "./**/*.test-support.*";
+/* Its styles are in `trace.css`, for an application that draws it: they would weigh on every other one's first download. */
+@source not "./components/trace.tsx";
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 

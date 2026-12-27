@@ -256,12 +256,14 @@ export function grantReadAction(reach: GrantReadReach): ActionDefinition {
           const filed = await filedHere(r, asked);
           if (filed.state === 'waiting-for-signers') {
             ctx.tell({ state: GRANT_READ_STATE.waiting, filed: filed.by, needed: filed.needed });
-            return;
+            return 'needs-approvals';
           }
-          if (!(await readersHandedIn(r, filed))) ctx.show({ key: 'act.grant-read.left.readers-not-kept' });
-          if (filed.takesAway && !(await keyChangedAfter(ctx, read)))
-            ctx.show({ key: 'act.grant-read.left.key-not-changed' });
+          const kept = await readersHandedIn(r, filed);
+          if (!kept) ctx.show({ key: 'act.grant-read.left.readers-not-kept' });
+          const closed = !filed.takesAway || (await keyChangedAfter(ctx, read));
+          if (!closed) ctx.show({ key: 'act.grant-read.left.key-not-changed' });
           ctx.tell({ state: GRANT_READ_STATE.inForce, filed: filed.by, needed: filed.needed });
+          return kept && closed ? 'done' : 'not-finished';
         }
       };
       return [seat, upkeep.first, file, upkeep.last];

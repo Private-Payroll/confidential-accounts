@@ -180,8 +180,11 @@ const run = async (i: ActIntent, ctx: StepContext, r = reach()): Promise<void> =
   for (const step of approveProposalAction(r).steps(i)) await step.run(ctx);
 };
 const acts = () => t.shared.map((c) => c.act);
-const runAct = async (i: ActIntent, ctx: StepContext, r = reach()): Promise<void> => {
-  for (const step of retireVaultAction(r).steps(i)) await step.run(ctx);
+/* Runs the act's own steps, and gives how each said it ended. */
+const runAct = async (i: ActIntent, ctx: StepContext, r = reach()): Promise<Record<string, unknown>> => {
+  const ends: Record<string, unknown> = {};
+  for (const step of retireVaultAction(r).steps(i)) ends[step.title.key] = (await step.run(ctx)) ?? 'done';
+  return ends;
 };
 
 beforeEach(() => {
@@ -251,6 +254,18 @@ describe("A VAULT'S RETIRE IN THE WALLET", () => {
     /* RED WHEN: a retire already at its bar is left for another press, or carried under the name the page gave instead of the record raised. */
     expect(acts()).toEqual(['raise', 'carry']);
     expect(t.shared[1]!.named).toEqual({ vault: PAYROLL, proposal: 'prp_9' });
+  });
+
+  it('one another signer had raised is not said to be proposed, or approved, from here', async () => {
+    const i = intent({});
+    /* RED WHEN: a retire carried on with nothing sent is listed as this person's proposal, whose note counts it as their approval. */
+    expect(await runAct(i, ctxOf(i).ctx)).toMatchObject({
+      'act.retire-vault.step.raise': 'not-needed',
+      'act.retire-vault.step.carry': 'needs-approvals'
+    });
+    t.raisedHanded = true;
+    t.handOver = { path: 'chain', toChain: async () => undefined };
+    expect(await runAct(i, ctxOf(i).ctx)).toMatchObject({ 'act.retire-vault.step.raise': 'done' });
   });
 
   it('a raise the retire round refuses is told in its own words, and as nothing sent', async () => {

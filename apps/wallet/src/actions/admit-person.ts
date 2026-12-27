@@ -210,7 +210,7 @@ export function admitPersonAction(reach: AdmitPersonReach): ActionDefinition {
                 : (found.here.vendor.payeeCode ?? null) !== null;
             if (done) {
               ctx.tell({ state: ADMIT_PERSON_STATE.alreadyAdmitted });
-              return;
+              return 'not-needed';
             }
             const typed = rec.invitedAddress ?? null;
             const byClaim = typed !== null && !typedAddressIsShielded(typed);

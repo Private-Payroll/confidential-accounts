@@ -39,6 +39,7 @@ import {
   type ActionStep,
   type ShownLine,
   type StepContext,
+  type StepEnd,
   StepRefused,
   type Words
 } from './definition.js';
@@ -117,9 +118,10 @@ const refusalOf = (e: unknown, handed: Handed): Words => {
 };
 
 /** Says the run is paid and nothing was sent now. */
-const toldAsPaid = (ctx: StepContext): void => {
+const toldAsPaid = (ctx: StepContext): StepEnd => {
   ctx.show({ key: 'act.pay-run.already-paid' });
   ctx.tell({ state: PAY_RUN_STATE.alreadyPaid, paid: 0, owed: 0, charge: PAY_RUN_CHARGE.none });
+  return 'not-needed';
 };
 
 /** Opens the run's proposal through the payroll kind, and reads from the chain whether it may be paid now. */
@@ -182,10 +184,9 @@ function stoppedPartWay(ctx: StepContext, e: LegStopped): StepRefused {
 function payStep(reach: PayRunReach, read: ReadCompany, here: Paying): ActionStep {
   return {
     title: { key: 'act.pay-run.step.pay' },
-    notNeeded: (told) =>
-      told['state'] === PAY_RUN_STATE.awaitingApprovals || told['state'] === PAY_RUN_STATE.alreadyPaid,
     run: async (ctx) => {
-      if (here.round === null || here.short || here.paid) return;
+      if (here.paid) return 'not-needed';
+      if (here.round === null || here.short) return 'needs-approvals';
       const r: CompanyReach = await read.at(ctx);
       const pure = await pureCircuits();
       const records = companyRecordsFor(r, reach, pure);
@@ -222,8 +223,7 @@ function payStep(reach: PayRunReach, read: ReadCompany, here: Paying): ActionSte
         if (nowS >= BigInt(order.closesAt)) throw new StepRefused(why('window-closed'));
         if (order.payments.every((p) => p.paid === true)) {
           await keptPaymentSettled(ctx, r, reach, order.vault);
-          toldAsPaid(ctx);
-          return;
+          return toldAsPaid(ctx);
         }
         const pay = payDoorsFor(ctx, r, reach, handed);
         const doors: LegDoors = {
@@ -251,12 +251,13 @@ function payStep(reach: PayRunReach, read: ReadCompany, here: Paying): ActionSte
           ...counted,
           charge: done.steps.some((s) => s.kind === 'charge') ? PAY_RUN_CHARGE.charged : PAY_RUN_CHARGE.none
         });
+        return counted.owed === 0 ? 'done' : 'not-finished';
       } catch (e) {
         if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
         if (e instanceof LegStopped) throw stoppedPartWay(ctx, e);
         if (!handed.over && notEnoughApprovalsYet(e)) {
           ctx.tell({ state: PAY_RUN_STATE.awaitingApprovals });
-          return;
+          return 'needs-approvals';
         }
         /* Another window may have paid it since it was read above, and then there is nothing left to charge. */
         const since =

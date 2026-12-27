@@ -6,6 +6,7 @@ import { useText } from 'vaults-ui';
 import type { ShownState } from '../actions/act-said-in-its-window.js';
 import { ActWhatItDoes } from '../actions/act-said-in-its-window.js';
 import type { ActionDefinition } from '../actions/definition.js';
+import { WindowLines } from '../actions/window-lines.js';
 import { StatusAlert } from '../components/status.js';
 import { FirstSecretToConfirm } from './approve-records-key.js';
 
@@ -113,16 +114,16 @@ function DisclosureAskShown({ request }: { request: Extract<Ask, { kind: 'disclo
       <p className="lede" data-what-it-does>
         {t('ask.disclosure.lede')}
       </p>
-      <ul className="m-0 ps-6" data-asked-for>
+      <WindowLines data-asked-for>
         {request.wants.map((want) => {
           const label = REGISTRY.definitionOf(want.attribute)?.render.label ?? want.attribute;
           return (
-            <li key={want.attribute} className="text-sm">
+            <li key={want.attribute}>
               {t(want.required ? 'ask.disclosure.wants' : 'ask.disclosure.wants-optional', { label })}
             </li>
           );
         })}
-      </ul>
+      </WindowLines>
       {request.kind === 'join' && (
         <p className="m-0 text-sm break-all" data-inbox-key>
           {t('ask.join.sealed', { key: request.inboxPublicKey })}

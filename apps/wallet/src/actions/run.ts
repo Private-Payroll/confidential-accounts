@@ -25,9 +25,11 @@ import {
   REGISTRY_WRITE_MS,
   type RunEnded,
   type RunOf,
+  type RunState,
   thrown
 } from './action-run-shapes.js';
 import { actionSavedKeys } from './action-saved-keys.js';
+import { listedOnceOver, mustBeRead } from './how-it-ended.js';
 import { keysAtTheEnd, readKeysAtTheEnd } from './keys-at-the-end.js';
 export {
   ActionStopped,
@@ -48,7 +50,14 @@ import {
 } from 'vaults-web-shared/service-asks.js';
 
 import { checkedChannel, SecretWouldCross } from '../keyring/nothing-secret-crosses.js';
-import { type ActionDefinition, type Held, type StepContext, StepRefused, type Words } from './definition.js';
+import {
+  type ActionDefinition,
+  type Held,
+  type StepContext,
+  type StepEnd,
+  StepRefused,
+  type Words
+} from './definition.js';
 import {
   type CompanyReadAgain,
   gateRefusal,
@@ -83,6 +92,8 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
   let refusedCode: string | undefined;
   const shownAtTheEnd: Words[] = [];
   const told: Record<string, string | number> = {};
+  /* How each step ended, by its place, once it has. */
+  const seen: { readonly passed: StepEnd[]; proposingApproves?: boolean } = { passed: [] };
   /* The read keys a reader's action hands over, sent only when it ends done (`releaseReadKeys`). */
   let readKeys: ReadKeysReleased | null = null;
   /* Set once the action is ending: nothing is handed over after it. */
@@ -115,8 +126,13 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       ...(refusedCode !== undefined && ACT_REFUSED_CODE.test(refusedCode) ? { code: refusedCode } : {})
     };
   };
+  const endedAs = (n: number, end: StepEnd | void) => {
+    seen.passed[n - 1] = end ?? 'done';
+    return { of: 'ran' as const };
+  };
+  const where = (): RunState => ({ step: current, steps: total, ...seen, passed: [...seen.passed] });
   const watch = (): void => {
-    run.watch?.({ step: current, steps: total, told: { ...told } });
+    run.watch?.(where());
   };
   /* A message refused for holding a secret stops the action where it is: nothing more is sent for it. */
   const sending = <T>(send: () => T): T => {
@@ -175,10 +191,10 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     readAgain: CompanyReadAgain = 'as-it-starts'
   ): Promise<T> => {
     let handed = false;
-    let passed = false;
+    let readAgainNow = false;
     const ready = async (): Promise<void> => {
       await inTurn(() => gate(into, calls));
-      passed = true;
+      readAgainNow = true;
     };
     if (readAgain === 'as-it-starts') await ready();
     try {
@@ -186,7 +202,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
         ready,
         wentBefore: () => went > 0,
         handedOver: () => {
-          if (!passed) throw new Error('this wallet sends nothing before it has read the company again');
+          if (!readAgainNow) throw new Error('this wallet sends nothing before it has read the company again');
           handed = true;
           handedOver += 1;
           sentStraight += 1;
@@ -317,9 +333,16 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       ...keysAtTheEnd(saved.opened(), request, run.held.identity, saved.ownCompanyOf),
       ...readKeysAtTheEnd(request.intent.name, why, readKeys)
     });
-    let sent: ActEnded = answer;
+    const asItEnded = (end: ActEnded): RunEnded => ({
+      ended: end,
+      says: end.ended === 'done' ? (shownAtTheEnd[0] ?? null) : says,
+      more: end.ended === 'done' ? shownAtTheEnd.slice(1) : [],
+      abandoned: !stepSettled,
+      listed: listedOnceOver(definition, request, where(), end)
+    });
+    let sent: ActEnded = mustBeRead(asItEnded(answer)) ? Object.freeze({ ...answer, stays: true as const }) : answer;
     try {
-      channel.answer(answer);
+      channel.answer(sent);
     } catch (e) {
       if (!(e instanceof SecretWouldCross)) throw e;
       /* The end answer held a secret: it is not sent, and the page is told the action stopped, with nothing else. */
@@ -331,17 +354,12 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
         step,
         steps: total,
         unconfirmed: mayLandOnAStop,
-        why: 'step-failed' as const
+        why: 'step-failed' as const,
+        stays: true as const
       });
       channel.answer(sent);
     }
-    const done = sent.ended === 'done';
-    ended = Object.freeze({
-      ended: sent,
-      says: done ? (shownAtTheEnd[0] ?? null) : says,
-      more: done ? shownAtTheEnd.slice(1) : [],
-      abandoned: !stepSettled
-    });
+    ended = Object.freeze(asItEnded(sent));
     log(
       sent.ended === 'done'
         ? `done, ${sent.steps} of ${sent.steps} steps`
@@ -445,6 +463,10 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       confirm,
       confirmFee: feeOfItsOwn ? confirmItsOwnFee : confirmFee,
       sentByTheWallet,
+      proposingApproves: (approves) => {
+        seen.proposingApproves = approves;
+        watch();
+      },
       releaseReadKeys,
       viewFor: stepViews.viewFor,
       sendStraight,
@@ -522,7 +544,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       const ran: Promise<Raced> = Promise.resolve()
         .then(() => step.run(contextAt(at, stepViews)))
         .then(
-          () => ({ of: 'ran' as const }),
+          (end) => endedAs(at.step, end),
           (error: unknown) => {
             log(`step ${at.step} of ${at.steps} threw: ${thrown(error)}`);
             return { of: 'failed' as const, error };

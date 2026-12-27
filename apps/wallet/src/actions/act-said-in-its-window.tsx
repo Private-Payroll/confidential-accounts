@@ -5,7 +5,11 @@ import { useEffect, useState } from 'react';
 import { Section, useText } from 'vaults-ui';
 
 import { StatusAlert } from '../components/status.js';
-import type { ActionDefinition, ActionStep, ShownLine, Words } from './definition.js';
+import { ActionSteps } from './action-steps.js';
+import type { ActionDefinition, ShownLine } from './definition.js';
+import { stepsOf } from './how-it-ended.js';
+import { stepsShown } from './step-words.js';
+import { say, WindowLines } from './window-lines.js';
 
 export type ShownState =
   | { readonly of: 'reading' }
@@ -18,12 +22,12 @@ export function useShown(request: ActRequest | null, action: ActionDefinition | 
   useEffect(() => {
     if (request === null || action === null) return undefined;
     let alive = true;
-    const say = (shown: ShownState): void => {
+    const tellIt = (shown: ShownState): void => {
       if (alive) setFound({ request, action, shown });
     };
     action.shown(request.intent).then(
-      (lines) => say({ of: 'read', lines }),
-      () => say({ of: 'refused' })
+      (lines) => tellIt({ of: 'read', lines }),
+      () => tellIt({ of: 'refused' })
     );
     return () => {
       alive = false;
@@ -32,20 +36,6 @@ export function useShown(request: ActRequest | null, action: ActionDefinition | 
   /* What was read for another ask or action is not this one's. */
   return found !== null && found.request === request && found.action === action ? found.shown : { of: 'reading' };
 }
-
-/** An action's steps, or none when its definition cannot list them; the runner then ends it as a failed step. */
-export const stepsOf = (action: ActionDefinition, request: ActRequest): readonly ActionStep[] => {
-  try {
-    return action.steps(request.intent);
-  } catch {
-    /* The runner asks for the steps again, and says there that they could not be listed. */
-    return [];
-  }
-};
-
-/** An action's own words, in the window's language. */
-export const say = (t: (key: string, values?: Record<string, unknown>) => string, words: Words): string =>
-  t(words.key, { ...(words.values ?? {}) });
 
 /** What the action does, as its window shows it before the passkey and before it runs. */
 export function ActWhatItDoes({
@@ -79,9 +69,9 @@ export function ActWhatItDoes({
           </StatusAlert>
         )}
         {shown.of === 'read' && (
-          <ul className="m-0 ps-6" data-act-shown>
+          <WindowLines data-act-shown>
             {shown.lines.map((line, i) => (
-              <li key={i} className="text-sm break-words" data-shown-from={line.from}>
+              <li key={i} data-shown-from={line.from}>
                 {line.from === 'action'
                   ? say(t, line)
                   : t(line.from === 'page' ? 'ask.act.from-the-page' : 'ask.act.from-this-wallet', {
@@ -89,7 +79,7 @@ export function ActWhatItDoes({
                     })}
               </li>
             ))}
-          </ul>
+          </WindowLines>
         )}
       </Section>
       <Section
@@ -99,13 +89,7 @@ export function ActWhatItDoes({
         title={t('ask.act.steps-title')}
         description={t('ask.act.steps-why', { count: steps.length })}
       >
-        <ol className="m-0 ps-6" data-act-steps>
-          {steps.map((step, i) => (
-            <li key={i} className="text-sm break-words">
-              {say(t, step.title)}
-            </li>
-          ))}
-        </ol>
+        <ActionSteps steps={stepsShown(steps, () => null)} />
       </Section>
       {checks.length > 0 && (
         <Section
@@ -115,13 +99,11 @@ export function ActWhatItDoes({
           title={t('ask.act.checks-title')}
           description={t('ask.act.checks-why')}
         >
-          <ul className="m-0 ps-6" data-checked-after-the-passkey>
+          <WindowLines data-checked-after-the-passkey>
             {checks.map((check, i) => (
-              <li key={i} className="text-sm break-words">
-                {say(t, check)}
-              </li>
+              <li key={i}>{say(t, check)}</li>
             ))}
-          </ul>
+          </WindowLines>
         </Section>
       )}
     </>

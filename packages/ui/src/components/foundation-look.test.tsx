@@ -2,11 +2,13 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { InboxIcon } from '@hugeicons/core-free-icons';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { InboxIcon } from '@hugeicons/core-free-icons';
-import { KitProvider } from '../kit-provider.js';
+
 import { languagesFrom } from '../i18n/languages.js';
+import { KitProvider } from '../kit-provider.js';
 import { AmountLoading } from './amount.js';
 import { BalanceLoading } from './balance.js';
 import { Button } from './button.js';
@@ -19,26 +21,21 @@ import { Section, SectionLoading, SectionRow } from './section.js';
 import { SoonAction } from './soon-action.js';
 import { StatTile, StatTileLoading } from './stat-tile.js';
 
-/*
- * THE FOUNDATION'S LOOK, AS THE KIT DRAWS IT: an action outweighs Coming
- * soon; a section has its title, count, actions, rows and empty state; a
- * tile its figure and, only when given one, its change; the table its
- * filters, pages and chosen rows; and each layout sets the page's width.
- */
+/* The foundation's look, as the kit draws it: actions, sections, tiles, the table and the layouts. */
 afterEach(cleanup);
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe = vi.fn();
+  unobserve = vi.fn();
+  disconnect = vi.fn();
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= vi.fn();
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
 
-const EN = JSON.parse(
+const EN: Record<string, string> = JSON.parse(
   readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../../../apps/web/src/locales/en.json'), 'utf8')
-) as Record<string, string>;
+);
 const LANGUAGES = languagesFrom({ './locales/en.json': EN });
 const inKit = (ui: React.ReactNode) =>
   render(
@@ -46,8 +43,8 @@ const inKit = (ui: React.ReactNode) =>
       {ui}
     </KitProvider>
   );
-const q = (c: ParentNode, sel: string) => c.querySelector(sel) as HTMLElement | null;
-const all = (c: ParentNode, sel: string) => [...c.querySelectorAll(sel)] as HTMLElement[];
+const q = (c: ParentNode, sel: string) => c.querySelector<HTMLElement>(sel);
+const all = (c: ParentNode, sel: string) => [...c.querySelectorAll<HTMLElement>(sel)];
 
 /** How heavy an element's own classes draw it: its height, in Tailwind's steps, and its font weight. Classes behind a variant (`hover:`) are not its resting look. */
 const WEIGHTS = { normal: 400, medium: 500, semibold: 600, bold: 700 } as const;
@@ -75,11 +72,7 @@ describe('an action outweighs Coming soon', () => {
     expect(weightOf('h-5 h-4 font-medium font-normal')).toEqual({ height: 4, weight: 400 });
   });
 
-  /*
-   * RED WHEN: the Coming soon pill is as tall as, or taller than, the
-   * smallest button an action is drawn with; is written as heavy; is filled
-   * (any background at rest but none); or loses the muted colour at rest.
-   */
+  /* RED WHEN: the Coming soon pill is as tall, as heavy or as filled as an action beside it, or loses its muted colour. */
   it('draws the pill shorter, lighter and quieter than any action beside it', () => {
     const { container } = inKit(
       <>
@@ -483,13 +476,7 @@ describe('the table, what it adds for a page', () => {
   ];
   const columns = [{ id: 'name', header: 'Name', cell: (r: Row) => r.name }];
 
-  /*
-   * RED WHEN: a filter not built yet is hidden, can be chosen, is counted or
-   * keeps rows, loses its Coming soon pill or what the pill says, is drawn
-   * other than as the kit's disabled tab or does not look disabled, holds the
-   * pill (a button inside a tab, which holds nothing that can be pressed on
-   * its own), or the table opens on it rather than on the first filter built.
-   */
+  /* RED WHEN: a filter not built yet is hidden, can be chosen or counts rows, loses its pill, or is the one the table opens on. */
   it('shows a filter not built yet as a disabled tab with its Coming soon pill, never chosen', async () => {
     const { container } = inKit(
       <DataTable<Row>
@@ -538,12 +525,7 @@ describe('the table, what it adds for a page', () => {
     expect(q(container, '[data-t=empty]')).toBeNull();
   });
 
-  /*
-   * RED WHEN: pressing a row does not open it where the page asks, opens
-   * another, the row cannot be reached and opened with the keyboard (Enter or
-   * Space on the row itself), a key pressed inside the row opens it, or a
-   * table that does not ask draws its rows as pressable or reachable.
-   */
+  /* RED WHEN: a row cannot be opened by a press or the keyboard, opens for a key pressed inside it, or looks pressable unasked. */
   it('opens a row pressed, or chosen with the keyboard, only where the page asks', async () => {
     const opened = vi.fn();
     const { container } = inKit(
@@ -619,13 +601,7 @@ describe('the table, what it adds for a page', () => {
     expect(all(view.container, 'tbody tr')[0]!.dataset.row).toBe('m6');
   });
 
-  /*
-   * RED WHEN: on a phone a row is not drawn as a block of lines, one to a
-   * column with the column's heading beside its entry, so the table scrolls
-   * sideways there; the headings row is shown on a phone or taken from a
-   * screen reader; a cell keeps its words on one line on a phone; or from a
-   * tablet up the table is not drawn as a table with its words on one line.
-   */
+  /* RED WHEN: on a phone a row is not a block of lines, each entry with its heading, or from a tablet up it is not a table. */
   it('stacks each row on a phone, a line to a column with its heading, and is a table from a tablet up', () => {
     const { container } = inKit(
       <DataTable<Row>
@@ -676,11 +652,7 @@ describe('the table, what it adds for a page', () => {
 });
 
 describe('loading states', () => {
-  /**
-   * THE KIT'S FILES THAT DRAW NOTHING A PAGE WAITS TO READ, each with why. Every
-   * other component file draws something that loads, and exports a loading
-   * state shaped like it (`...Loading`).
-   */
+  /** The kit's files that draw nothing a page waits to read, each with why; every other one exports a loading state. */
   const DRAWN_WITHOUT_LOADING: Readonly<Record<string, string>> = {
     'alert.tsx': 'a message the page already has to say',
     'avatar.tsx': 'a picture or initials beside a name the page already has',
@@ -710,6 +682,7 @@ describe('loading states', () => {
     'select.tsx': 'choices the page already has',
     'separator.tsx': 'a rule between parts',
     'sheet.tsx': 'an overlay; what it holds has its own loading state',
+    'trace.tsx': 'the steps of work under way, which say for themselves which one runs',
     'sidebar.tsx': 'the menu, drawn from the list of pages the application holds before its first frame',
     'skeleton.tsx': 'the bar every loading state is made of',
     'spinner.tsx': 'the mark inside a button that a press has been taken, drawn while the press waits',
@@ -726,13 +699,8 @@ describe('loading states', () => {
   const loadingsOf = (name: string): string[] =>
     [...readFileSync(`${HERE}/${name}`, 'utf8').matchAll(/export function (\w+Loading)\b/g)].map((m) => m[1]!);
 
-  /*
-   * RED WHEN: a kit component that draws something a page waits to read has
-   * no loading state, or a file is let off without a reason, or one let off
-   * is gone, or a folder is added under the components, where the rule does
-   * not read. It reads a file, not each part in it: a new part added to a
-   * file let off is caught only by that file's reason no longer being true.
-   */
+  /* RED WHEN: a part that draws what a page waits for has no loading state, or a file is let off with no reason or is gone.
+   * It reads whole files: a new part in a file let off is caught only by that file's reason no longer being true. */
   it('gives every part that draws what loads a loading state of its own', () => {
     expect(FILES.length).toBeGreaterThan(30);
     /* The rule reads this folder alone; a part in a folder under it would not be read. */
@@ -781,13 +749,7 @@ describe('loading states', () => {
     BalanceLoading: { drawn: <BalanceLoading />, slot: 'balance-loading', bars: { label: 2, figure: 2 } }
   };
 
-  /*
-   * RED WHEN: a loading state is not marked busy, carries words or a figure
-   * that could be read as an answer, loses a bar of the shape it stands for
-   * (a heading, a title, a count, a row, a figure, a tagline, subtext, the
-   * filters, the heading row), draws a bar that is not the kit's skeleton, or
-   * a loading state the kit exports is not drawn here.
-   */
+  /* RED WHEN: a loading state is not marked busy, could be read as an answer, loses a bar of its shape, or is not drawn here. */
   it.each(Object.keys(SHAPES))('draws %s busy, wordless, and shaped like what loads', (name) => {
     const { drawn, slot, bars } = SHAPES[name]!;
     const { container } = inKit(<>{drawn}</>);
@@ -829,7 +791,7 @@ describe('loading states', () => {
             rowId={(r) => r.id}
             columns={columns}
             filters={[{ id: 'f', label: 'F', keeps: () => true }]}
-            onChosen={() => {}}
+            onChosen={vi.fn()}
             rowActions={() => null}
             empty={null}
             loading

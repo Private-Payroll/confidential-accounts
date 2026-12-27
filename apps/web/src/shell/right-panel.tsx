@@ -1,15 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from 'vaults-ui';
-import { Fault, FAULT } from '../faults.js';
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, useIsMobile } from 'vaults-ui';
 
-/**
- * THE RIGHT-HAND PANEL: the frame's one place for a detail or an action that
- * opens over the page and leaves the page behind it where it was. It is empty
- * until a page opens it; Esc, or its close button, closes it. In a
- * right-to-left language it opens from the left, because it opens from the
- * end of the line.
- */
+import { FAULT, Fault } from '../faults.js';
+
+/** The frame's one place for a detail or an action over the page: at the end of the line, or from the bottom on a phone. */
 export interface PanelContent {
   title: string;
   description?: string;
@@ -28,9 +23,8 @@ const PanelContext = createContext<Panel | null>(null);
 const FooterContext = createContext<HTMLElement | null | undefined>(undefined);
 
 /**
- * WHAT A PANEL KEEPS IN VIEW WHILE ITS BODY SCROLLS: the footer of the panel, below the body. A page puts the press that
- * finishes what the panel asks, and the words that refuse it, here, so neither is ever below the fold. Drawn in a panel, it
- * is in the panel's footer; drawn anywhere else, it is where it is written.
+ * What a panel keeps in view while its body scrolls: the press that finishes what it asks, and the words that refuse it.
+ * Drawn outside a panel, it is where it is written.
  */
 export function PanelFooter({ children }: { children?: ReactNode }) {
   const footer = useContext(FooterContext);
@@ -53,41 +47,69 @@ export function usePanel(): Panel {
   return panel;
 }
 
-/** The names of the browser events the panel hears before its own library does. */
-const HEARD = ['focusin', 'focusout'] as const;
+/** The browser's own names the panel uses: the events it hears, the fields it reads, and a scroll no further than it needs. */
+const HEARD = {
+  focus: ['focusin', 'focusout'],
+  resize: 'resize',
+  fields: 'input',
+  near: { block: 'nearest' }
+} as const;
 
 const inTheWalletWindow = (where: EventTarget | null): boolean =>
   where instanceof Element && where.closest('[data-account-frame]') !== null;
 
-/** A press or Esc in the wallet's window, which opens over the panel, is not a press outside the panel or Esc for it: it leaves the panel open. */
-const keepOpenForEscInTheWalletWindow = (e: { target: EventTarget | null; preventDefault: () => void }): void => {
+/** A press or Esc in the wallet's window, which opens over the panel, is that window's own and leaves the panel open. */
+const keepOpenForTheWalletWindow = (e: { target: EventTarget | null; preventDefault: () => void }): void => {
   if (inTheWalletWindow(e.target)) e.preventDefault();
 };
 
 /**
- * THE WALLET'S WINDOW IS NOT INSIDE THE PANEL'S FOCUS TRAP. A modal panel keeps focus inside itself: focus that goes
- * anywhere else is sent back, which would keep a keyboard out of the account's window opened over it. So focus
- * going into that window (or out of the panel to it) is the window's own and does not reach the panel, which keeps the
- * trap for everything else; Esc pressed in it does not close the panel. Heard before the panel hears them, on the window.
+ * Lets focus into the wallet's window over the panel, whose trap would send it back: focus going there is heard on the
+ * window before the panel hears it, and stopped.
  */
 function useLeaveTheWalletWindowItsOwn(): void {
   useEffect(() => {
     const own = (e: Event): void => {
-      const where = e.type === 'focusout' ? (e as FocusEvent).relatedTarget : e.target;
+      const where = e instanceof FocusEvent && e.type === 'focusout' ? e.relatedTarget : e.target;
       if (inTheWalletWindow(where)) e.stopPropagation();
     };
-    for (const type of HEARD) window.addEventListener(type, own, true);
+    for (const type of HEARD.focus) window.addEventListener(type, own, true);
     return () => {
-      for (const type of HEARD) window.removeEventListener(type, own, true);
+      for (const type of HEARD.focus) window.removeEventListener(type, own, true);
     };
   }, []);
 }
 
+/** Keeps the field being typed in on the screen when the page gets shorter, as when a keyboard opens over it on a phone
+ * whose browser gives the page less room; one that slides the page instead brings the field up itself. */
+function useKeepTheFieldInView(): void {
+  useEffect(() => {
+    const keep = (): void => {
+      const field = document.activeElement;
+      if (field?.closest('[data-panel]') != null) field.scrollIntoView(HEARD.near);
+    };
+    window.addEventListener(HEARD.resize, keep);
+    return () => window.removeEventListener(HEARD.resize, keep);
+  }, []);
+}
+
+type TypedIn = HTMLInputElement | HTMLTextAreaElement;
+
+/** Whether closing would lose something typed; a date typed in part says nothing of itself but that it cannot be read. */
+const holdsWhatWasTyped = (panel: HTMLElement | null, typedIn: ReadonlySet<TypedIn>): boolean =>
+  [...typedIn].some((field) => field.isConnected && field.value !== '') ||
+  [...(panel?.querySelectorAll(HEARD.fields) ?? [])].some((field) => field.validity.badInput);
+
 /** The panel itself, drawn by the frame once. */
 export function RightPanel() {
   const { shown, close } = usePanel();
+  const onAPhone = useIsMobile();
   const [footer, setFooter] = useState<HTMLElement | null>(null);
+  /* The fields typed in since the panel opened: a press beside the panel never throws away what one still holds. */
+  const typedIn = useRef(new Set<TypedIn>());
+  const panel = useRef<HTMLDivElement>(null);
   useLeaveTheWalletWindowItsOwn();
+  useKeepTheFieldInView();
   return (
     <Sheet
       open={shown !== null}
@@ -96,10 +118,17 @@ export function RightPanel() {
       }}
     >
       <SheetContent
-        side="end"
+        side={onAPhone ? 'bottom' : 'end'}
         data-panel
-        onInteractOutside={keepOpenForEscInTheWalletWindow}
-        onEscapeKeyDown={keepOpenForEscInTheWalletWindow}
+        ref={panel}
+        onInput={({ target }) => {
+          if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) typedIn.current.add(target);
+        }}
+        onInteractOutside={(e) => {
+          keepOpenForTheWalletWindow(e);
+          if (holdsWhatWasTyped(panel.current, typedIn.current)) e.preventDefault();
+        }}
+        onEscapeKeyDown={keepOpenForTheWalletWindow}
       >
         {shown === null ? null : (
           <>
@@ -108,8 +137,8 @@ export function RightPanel() {
               {shown.description === undefined ? null : <SheetDescription>{shown.description}</SheetDescription>}
             </SheetHeader>
             <FooterContext.Provider value={footer}>
-              <div className="flex-1 overflow-auto px-4 pb-4">{shown.body}</div>
-              <SheetFooter ref={setFooter} className="mt-0 border-t pt-3 empty:hidden" />
+              <div className="min-h-0 flex-1 overflow-auto p-4">{shown.body}</div>
+              <SheetFooter ref={setFooter} />
             </FooterContext.Provider>
           </>
         )}

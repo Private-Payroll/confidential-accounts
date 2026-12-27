@@ -172,6 +172,7 @@ export function chooseCompanyServiceAction(reach: ChooseCompanyServiceReach): Ac
             filed: asked.by,
             needed: asked.needed
           });
+          return asked.by >= asked.needed ? 'done' : 'needs-approvals';
         }
       };
       return [seat, upkeep.first, file, upkeep.last];

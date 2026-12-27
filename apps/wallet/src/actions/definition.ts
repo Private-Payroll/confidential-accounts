@@ -119,6 +119,8 @@ export interface StepContext {
     calls?: readonly { readonly circuit: string; readonly contract: string }[],
     readAgain?: CompanyReadAgain
   ): Promise<T>;
+  /** Says, once the step has read the person's seat, whether proposing counts as this seat's approval, so the window can say it does. */
+  proposingApproves?(approves: boolean): void;
   /** Says that this wallet itself handed one transaction to the chain or to the company's own service without the page, which cannot see it; it counts as handed over and not confirmed when the action stops, and closes `confirm`. */
   sentByTheWallet(): void;
   /** Adds to what the action's end tells the page: only the parts the action's entry lists, all of them public. */
@@ -151,11 +153,25 @@ export interface StepContext {
   readonly keyring: ActKeyring | null;
 }
 
+/** How a step that did not fail ended, said by the step where it decides it: what it left to others or to a later press is never said as done. */
+export type StepEnd =
+  | 'done'
+  /** There was nothing for it to do. */
+  | 'not-needed'
+  /** It did nothing here and is not over: another press runs it. */
+  | 'not-run'
+  /** What it does waits for more signers to approve or sign. */
+  | 'needs-approvals'
+  /** What it does is for one other signer to carry out or sign. */
+  | 'waits-for-signer'
+  /** Part of its work is left, though it stopped nothing. */
+  | 'not-finished';
+
 export interface ActionStep {
+  /** The step's short form, whose detail and note `step-words.ts` holds. */
   readonly title: Words;
-  /** Given what the action has told so far, whether this step, once passed, did nothing because nothing was owed: listed as not needed, not done. */
-  readonly notNeeded?: (told: Readonly<Record<string, string | number>>) => boolean;
-  run(context: StepContext): Promise<void>;
+  /** Runs the step; it is done unless it returns another end. */
+  run(context: StepContext): Promise<StepEnd | void>;
 }
 
 export interface ActionDefinition {

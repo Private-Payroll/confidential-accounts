@@ -27,7 +27,7 @@ import { isKeptChange, keptChangeFile } from 'vaults-web-shared/super-admins-on-
 import type { LabelOnAccount } from '../chain/view-doors.js';
 import { pinnedFor } from './company-pin.js';
 import type { CompanyChain } from './company-reach.js';
-import { type ActionDefinition, type StepContext, StepRefused, type Words } from './definition.js';
+import { type ActionDefinition, type StepContext, type StepEnd, StepRefused, type Words } from './definition.js';
 import { feesShownAs, handOverOfAStep } from './hand-over-in-the-wallet.js';
 
 /** What the action reads and sends with, each part this wallet's own. */
@@ -95,7 +95,7 @@ const shownLines = (c: SuperAdminChangeShown): readonly Words[] => {
 };
 
 /** How it ended, in the window and to the page: a plain done only when every contract of the company changed. */
-function toldAtTheEnd(ctx: StepContext, done: SuperAdminChangeSent): void {
+function toldAtTheEnd(ctx: StepContext, done: SuperAdminChangeSent): StepEnd {
   const { changed, left, notHeld } = done;
   const state =
     left.length > 0
@@ -108,6 +108,8 @@ function toldAtTheEnd(ctx: StepContext, done: SuperAdminChangeSent): void {
   if (notHeld.length > 0)
     ctx.show({ key: 'act.change-super-admins.end.others-hold', values: { vaults: notHeld.join(', ') } });
   if (left.length + notHeld.length === 0) ctx.show({ key: 'act.change-super-admins.end.changed' });
+  if (left.length > 0) return 'needs-approvals';
+  return notHeld.length > 0 ? 'not-finished' : 'done';
 }
 
 const doorsFor = (ctx: StepContext, reach: ChangeSuperAdminsReach, record: string): SuperAdminSendDoors => {
@@ -144,7 +146,7 @@ async function refuseAnotherAccount(
 }
 
 export function changeSuperAdminsAction(reach: ChangeSuperAdminsReach): ActionDefinition {
-  const run = async (ctx: StepContext): Promise<void> => {
+  const run = async (ctx: StepContext): Promise<StepEnd> => {
     const { record, company, account: named, change } = ctx.intent.fields;
     const label = readCompanyLabel(company);
     const account = readAccountAddress(named);
@@ -155,7 +157,10 @@ export function changeSuperAdminsAction(reach: ChangeSuperAdminsReach): ActionDe
     await refuseAnotherAccount(reach, account, label);
     const kept = await keptWithUs(ctx, record, account, change?.toLowerCase());
     try {
-      toldAtTheEnd(ctx, await superAdminChangeSent(doorsFor(ctx, reach, record), { company: label, account, ...kept }));
+      return toldAtTheEnd(
+        ctx,
+        await superAdminChangeSent(doorsFor(ctx, reach, record), { company: label, account, ...kept })
+      );
     } catch (e) {
       if (e instanceof SuperAdminChangeStopped) throw new StepRefused(why(e.why, e.values), e.why);
       throw e;

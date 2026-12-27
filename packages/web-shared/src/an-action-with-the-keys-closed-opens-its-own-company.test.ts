@@ -64,13 +64,18 @@ class Wallet implements Openable {
   /** When set, the end answer gives this company's key in place of the one the action is about, and this value for it. */
   givesTheKeyOf: string | null = null;
   givesTheValue: string | null = null;
+  /** Whether its end says the window must be read, and what the page then did with the window. */
+  stays = false;
+  readonly became: ('left to read' | 'closed')[] = [];
   private handler: ((event: MessageEvent) => void) | null = null;
   /* Its messages arrive from a port of their own, as a wallet in a frame's do: the page compares each one's source with it. */
   private readonly tab = {
     postMessage: (m: unknown) => {
       void this.onAsk(m);
     },
-    messageSource: new MessageChannel().port1
+    messageSource: new MessageChannel().port1,
+    close: () => void this.became.push('closed'),
+    leftToRead: () => void this.became.push('left to read')
   };
   open(): WalletWindow | null {
     return this.tab;
@@ -107,6 +112,7 @@ class Wallet implements Openable {
           schema: ACT_ENDED_SCHEMA,
           nonce: a.nonce,
           intent: a.intent.name,
+          ...(this.stays ? { stays: true } : {}),
           ended: 'done',
           step: 1,
           steps: 1,
@@ -228,6 +234,26 @@ describe('AN ACTION WITH THE KEYS CLOSED OPENS ITS OWN COMPANY, AND ONLY THAT', 
     /* RED WHEN: an end answer for one company's action replaces the key this tab holds for another. */
     expect(keyring.viewingKeyFor({ id: OTHER, wrappedKeys: [] })).toBe(VIEWING[OTHER]);
   });
+});
+
+describe('THE WINDOW OF AN ACTION IS CLOSED OR LEFT AS THE WALLET SAYS', () => {
+  it.each([
+    ['Create vault', createVault],
+    ['Finish', finish]
+  ])(
+    '%s leaves the window to a person who must read it, and closes it when there is nothing to read',
+    async (_, run) => {
+      for (const stays of [true, false]) {
+        aService();
+        signIn();
+        const wallet = new Wallet();
+        wallet.stays = stays;
+        await run(wallet);
+        /* RED WHEN: the page's own journey puts away a window the wallet said must be read, or leaves one it did not. */
+        expect(wallet.became).toEqual([stays ? 'left to read' : 'closed']);
+      }
+    }
+  );
 });
 
 describe('A PRIVATE DEPOSIT IS ASKED OF THE WALLET AS ONE ACTION', () => {

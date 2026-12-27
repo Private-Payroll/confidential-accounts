@@ -49,7 +49,9 @@ vi.mock('midnight-identity/profile/act-intents', async (importOriginal) => ({
       calls: [{ method: 'POST', path: '/api/invites/:invitation/accept-signer' }]
     },
     'confirms-twice': { fields: { vault: 'vault' } },
-    'fee-after-a-send': { fields: { vault: 'vault' } }
+    'fee-after-a-send': { fields: { vault: 'vault' } },
+    'reads-the-role': { fields: { vault: 'vault' } },
+    'left-over': { fields: { vault: 'vault' }, outcome: { approvals: 'count', needed: 'count' } }
   })
 }));
 
@@ -58,6 +60,10 @@ const gate = vi.hoisted(() => ({
   open: vi.fn(),
   wait: Promise.resolve() as Promise<void>,
   built: [] as number[],
+  /* What the first step says it read of whether proposing approves. */
+  approves: true,
+  /* What the last action leaves over: how its step ends, or `short` of its approvals by its own count. */
+  leaves: 'done',
   /* What each step sent from this wallet, and what a send waits on or fails with. */
   sent: [] as string[],
   sending: async (_n: number): Promise<void> => undefined
@@ -76,7 +82,10 @@ vi.mock('./registry.js', async () => {
     });
   const step = (n: number) => ({
     title: { key: 'act.vault.shown.called', values: { name: `step ${n}` } },
-    run: async (c: Sends & { signal: AbortSignal; show(w: unknown): void }) => {
+    run: async (
+      c: Sends & { signal: AbortSignal; show(w: unknown): void; proposingApproves?(approves: boolean): void }
+    ) => {
+      if (n === 1) c.proposingApproves?.(gate.approves);
       if (n === 2) await gate.wait;
       if (c.signal.aborted) throw new Error('stopped before it was built');
       gate.built.push(n);
@@ -161,6 +170,16 @@ vi.mock('./registry.js', async () => {
   const acts: Record<string, unknown> = {
     'three-transfers': action,
     'three-transfers-sent': action,
+    'left-over': withSteps([
+      {
+        title: { key: 'act.vault.shown.called', values: { name: 'left' } },
+        run: async (c: { tell(o: unknown): void }) => {
+          if (gate.leaves === 'short') c.tell({ approvals: 1, needed: 2 });
+          return gate.leaves === 'short' ? 'done' : gate.leaves;
+        }
+      }
+    ]),
+    'reads-the-role': withSteps([step(1), { ...step(2), title: { key: 'act.raise-run.step.raise' } }]),
     'read-then-sign': withSteps([reads, step(2)]),
     'read-fails': withSteps([fails, step(2)]),
     'confirm-after-a-send': withSteps([late, step(2)]),
@@ -290,6 +309,15 @@ const aPageOpeningTheWindow = () => {
 };
 const of = (schema: string) => posted.filter((m) => m['schema'] === schema);
 
+/** The state each step is listed in, in order. */
+const statesListed = () =>
+  [...document.querySelectorAll('[data-act-steps] [data-step]')].map((x) => x.getAttribute('data-step-state'));
+/** The folded words of a question, under their own line. */
+const howItWorks = (): HTMLElement =>
+  [...document.querySelectorAll<HTMLElement>('[data-slot="trace-collapsible"]')].find((x) =>
+    x.textContent?.startsWith((en as Record<string, string>)['act.confirm.how']!)
+  )!;
+
 let phaseNow = '';
 /* Every phase the wallet has been in, in order, so a wait can be on the lock having been set and not on the phase being seen at the moment it is polled. */
 const phases: string[] = [];
@@ -363,7 +391,7 @@ describe('an action runs whole in one window, on one passkey', () => {
     expect(own).not.toContain('Only the page says this');
     expect(own).not.toContain('This wallet read this itself');
     /* RED WHEN: the steps or what is checked after the passkey are not listed before Approve. */
-    expect(document.querySelectorAll('[data-act-steps] li')).toHaveLength(3);
+    expect(document.querySelectorAll('[data-act-steps] [data-step]')).toHaveLength(3);
     expect(document.querySelector('[data-checked-after-the-passkey]')).not.toBeNull();
     /* RED WHEN: the window lists an action's fixed checks where the ask it runs names checks of its own. */
     expect(document.querySelector('[data-checked-after-the-passkey]')?.textContent).toContain(`checked for ${VAULT}`);
@@ -399,6 +427,8 @@ describe('an action runs whole in one window, on one passkey', () => {
     await until(() => expect(document.querySelector('[data-act-ended="done"]')).not.toBeNull());
     /* RED WHEN: what a done action gave its window to show, a fingerprint to read out, is not shown there. */
     expect(document.querySelector('[data-act-shown-at-the-end]')?.textContent).toContain('K7QM-2XRT-9VBN-4HCD-PW3S');
+    /* RED WHEN: the page is not told that the window shows something, and puts it away. */
+    expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({ ended: 'done', stays: true });
     /* RED WHEN: what a done action shows in its window is also sent to the page. */
     expect(JSON.stringify(posted)).not.toContain('K7QM');
   });
@@ -414,6 +444,11 @@ describe('an action runs whole in one window, on one passkey', () => {
     await runFromTheWindow();
     await until(() => expect(gate.sent).toHaveLength(1));
     await until(() => expect(document.querySelector('[data-act-stop]')).not.toBeNull());
+    /* RED WHEN: the running window lists no steps, or does not say aloud which one it is at. */
+    expect(statesListed()).toEqual(['running', 'waiting', 'waiting']);
+    expect(document.querySelector('[data-act-said]')?.textContent).toMatch(/^Step 1 of 3: .*\. Running\.$/u);
+    /* RED WHEN: the press that approved has gone and the keyboard is left nowhere. */
+    expect(document.activeElement).toBe(document.querySelector('[data-act-running]'));
     fireEvent.click(document.querySelector<HTMLElement>('[data-act-stop]')!);
     /* The first step settles now: its transaction was sent before Stop. */
     landed();
@@ -431,6 +466,8 @@ describe('an action runs whole in one window, on one passkey', () => {
     });
     await until(() => expect(phaseNow).toBe('locked'));
     await until(() => expect(document.querySelector('[data-act-ended="stopped"]')).not.toBeNull());
+    /* RED WHEN: the steps go when the action ends, or the one the person stopped at is said not to have finished. */
+    expect(statesListed()).toEqual(['done', 'stopped', 'not-run']);
     /* RED WHEN: the stopped screen does not say how many transactions had already gone, or not what to do about them. */
     const unconfirmed = document.querySelector('[data-act-unconfirmed]')?.textContent;
     expect(unconfirmed).toBe((en as Record<string, string>)['act.over.unconfirmed_one']);
@@ -457,6 +494,46 @@ describe('an action runs whole in one window, on one passkey', () => {
       unconfirmed: 2
     });
     await until(() => expect(phaseNow).toBe('locked'));
+    await until(() => expect(document.querySelector('[data-act-ended="stopped"]')).not.toBeNull());
+    /* RED WHEN: the page is not told that a stopped action must be read. */
+    expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({ stays: true });
+    /* RED WHEN: a step that failed is listed as stopped by the person, or as done. */
+    expect(statesListed()).toEqual(['done', 'not-finished', 'not-run']);
+  });
+
+  it.each([
+    ['nothing, for a role that only starts runs', false, null],
+    ['that it counts, for a role that approves', true, 'counts-as-approval']
+  ])('says of proposing, once a step has read the role, %s', async (_, approves, note) => {
+    gate.approves = approves;
+    let go = (): void => undefined;
+    gate.wait = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    await runFromTheWindow('reads-the-role');
+    const second = () => document.querySelector('[data-step="2"]');
+    await until(() => expect(second()?.getAttribute('data-step-state')).toBe('running'));
+    /* RED WHEN: a person whose role only starts runs is told their proposal approves, or one whose role approves is told nothing. */
+    expect(second()?.getAttribute('data-step-note') ?? null).toBe(note);
+    go();
+    await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
+    await until(() => expect(phaseNow).toBe('locked'));
+  });
+
+  it.each([
+    ['needs-approvals', true],
+    ['not-finished', true],
+    ['not-run', true],
+    ['short', true],
+    ['done', false],
+    ['not-needed', false]
+  ])('an action done with its step %s tells the page whether its window stays: %s', async (leaves, stays) => {
+    gate.leaves = leaves;
+    await runFromTheWindow('left-over');
+    await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
+    /* RED WHEN: the page puts away a window that says something is still open, or keeps one that says nothing is. */
+    expect(of(ACT_ENDED_SCHEMA)[0]!['stays'] ?? false).toBe(stays);
+    await until(() => expect(phaseNow).toBe('locked'));
   });
 
   /*
@@ -479,6 +556,8 @@ describe('an action runs whole in one window, on one passkey', () => {
       intent: 'read-then-sign'
     });
     expect(gate.sent).toEqual(['dHg1', 'dHg2']);
+    /* RED WHEN: an action simply done tells the page to leave its window open. */
+    expect(of(ACT_ENDED_SCHEMA)[0]).not.toHaveProperty('stays');
     /* RED WHEN: confirming asks for the passkey again. */
     expect(mockUsePasskey).toHaveBeenCalledTimes(1);
     await until(() => expect(phaseNow).toBe('locked'));
@@ -490,8 +569,13 @@ describe('an action runs whole in one window, on one passkey', () => {
     const words = en as Record<string, string>;
     /* RED WHEN: the fee question says nothing was sent yet, as the read question does, or names another button. */
     expect(document.querySelector('[data-act-confirm]')?.textContent).toBe(words['act.confirm.fee-title']);
-    expect(document.querySelector('[data-act-confirm-lede]')?.textContent).not.toContain('sent to the network yet');
+    expect(document.querySelector('[data-act-confirm-lede]')?.textContent).not.toContain('Nothing is approved');
     expect(document.querySelector('[data-act-confirm-button]')?.textContent).toBe(words['act.confirm.fee-button']);
+    const how = howItWorks();
+    fireEvent.click(how.querySelector('button')!);
+    /* RED WHEN: the folded words are those of a question asked before anything was handed over. */
+    expect(how.textContent).not.toMatch(/signed or sent to the network yet/u);
+    expect(how.textContent!.length).toBeGreaterThan(words['act.confirm.how']!.length + 40);
     fireEvent.click(document.querySelector<HTMLElement>('[data-act-confirm-button]')!);
     await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
     expect(gate.built).toEqual([1]);
@@ -571,13 +655,16 @@ describe('an action runs whole in one window, on one passkey', () => {
     const bar = document.querySelector('[data-ask-actions]')!;
     expect(bar.querySelector('button')?.hasAttribute('data-act-stop')).toBe(true);
     await until(() => expect(document.activeElement).toBe(document.querySelector('[data-act-confirm]')));
-    expect(document.querySelector('[data-act-confirm-lede]')?.textContent).toMatch(
-      /^Step 1 of 2 of the same action\..*not another passkey/u
-    );
+    /* The line that nothing has gone yet always shows; the rest is one press away. */
     expect(document.querySelector('[data-act-confirm-lede]')?.textContent).toContain(
-      'Nothing has been approved, signed or sent to the network yet'
+      'Nothing is approved, signed or sent until you press Confirm'
     );
-    for (const li of document.querySelectorAll('[data-act-read] li')) expect(li.className).toContain('break-words');
+    const how = howItWorks();
+    fireEvent.click(how.querySelector('button')!);
+    expect(how.textContent).toMatch(/Step 1 of 2 of the same action\..*not another passkey/u);
+    /* The step that asks says it waits for the person. */
+    expect(document.querySelector('[data-step="1"]')?.getAttribute('data-step-state')).toBe('asking');
+    expect(document.querySelector('[data-act-read]')?.className).toContain('wrap-anywhere');
     fireEvent.click(document.querySelector<HTMLElement>('[data-act-stop]')!);
     await until(() => expect(of(ACT_ENDED_SCHEMA)).toHaveLength(1));
     await until(() => expect(phaseNow).toBe('locked'));
@@ -596,6 +683,7 @@ describe('an action runs whole in one window, on one passkey', () => {
         why: 'out-of-time'
       },
       says: null,
+      listed: [],
       abandoned: true
     } as const;
     render(<ActOver end={end} framed={false} />);
@@ -649,6 +737,7 @@ describe('the stopped window says truly what had left the wallet, and what press
       why
     },
     says: { key: 'act.private-deposit.why.not-yet-seen' },
+    listed: [],
     abandoned: false
   });
   const title = (): string => document.querySelector('[data-slot="alert-title"]')?.textContent ?? '';
@@ -709,6 +798,7 @@ describe('the stopped window says truly what had left the wallet, and what press
         outcome
       },
       says: null,
+      listed: [],
       abandoned: false
     });
     render(<ActOver end={ended({ state: 'awaiting-approvals', approvals: 1, needed: 2 })} framed={false} />);
@@ -716,17 +806,18 @@ describe('the stopped window says truly what had left the wallet, and what press
     expect(document.querySelector('[data-ask-over]')?.textContent).toBe(
       words['act.one-off-payment.over.awaiting-title']
     );
-    expect(document.querySelector('[data-act-awaiting]')?.textContent).toBe(
+    expect(document.querySelector('[data-act-left-to-do]')?.textContent).toBe(
       'Proposed. Not paid yet: the payment needs 2 approvals and has 1. Once the others approve, a signer carries it out.'
     );
-    expect(document.querySelector('[data-act-done]')).toBeNull();
     cleanup();
     render(<ActOver end={ended({ state: 'paid', approvals: 2, needed: 2 })} framed={false} />);
     /* RED WHEN: a payment carried out is not told as done. */
     expect(document.querySelector('[data-ask-over]')?.textContent).toBe(words['act.over.done-title']);
   });
 
-  it('a done action shows every set of words its steps gave, in order', () => {
+  it('a done action shows every set of words its steps gave, in order, and a link that can be copied', async () => {
+    const copied = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copied } });
     const end: EndedHere = {
       ended: {
         schema: ACT_ENDED_SCHEMA,
@@ -740,37 +831,21 @@ describe('the stopped window says truly what had left the wallet, and what press
       },
       says: { key: 'act.invite.over.link', values: { name: 'Dee', link: 'https://app.example/join/a#b' } },
       more: [{ key: 'act.upkeep.left.seat-rights-unread', values: { seats: 's1' } }],
+      listed: [],
       abandoned: false
     };
     render(<ActOver end={end} framed={false} />);
     /* RED WHEN: an invitation's link, or a warning shown after it, is not on the window once the action is done. */
-    expect([...document.querySelectorAll('[data-act-shown-at-the-end]')].map((p) => p.textContent)).toEqual([
-      words['act.invite.over.link']!.replace('{name}', 'Dee').replace('{link}', 'https://app.example/join/a#b'),
-      words['act.upkeep.left.seat-rights-unread']!.replace('{seats}', 's1')
-    ]);
-  });
-});
-
-describe('the running window lists a passed step that had nothing to do as not needed', () => {
-  it('lists passed steps done, or not needed when the step says nothing was owed of it', async () => {
-    const { stepStateOf } = await import('./runner-screen.js');
-    const step = {
-      title: { key: 'k' },
-      run: async () => undefined,
-      notNeeded: (told: Readonly<Record<string, string | number>>) => told['state'] === 'awaiting-approvals'
-    };
-    const at = (n: number, told?: Record<string, string | number>) => ({
-      step: n,
-      steps: 6,
-      ...(told ? { told } : {})
+    const [invitation, warning] = document.querySelectorAll('[data-act-shown-at-the-end]');
+    expect(invitation!.textContent).toContain(words['act.invite.over.link']!.replace('{name}', 'Dee'));
+    expect(warning!.textContent).toBe(words['act.upkeep.left.seat-rights-unread']!.replace('{seats}', 's1'));
+    /* RED WHEN: the link is cut, or cannot be taken from the window with one press. */
+    expect(invitation!.querySelector('input')!.value).toBe('https://app.example/join/a#b');
+    await act(async () => {
+      fireEvent.click(invitation!.querySelector('button')!);
     });
-    /* RED WHEN: a charge or payment the action never made, the payment awaiting approvals, is listed as done. */
-    expect(stepStateOf(step, 4, at(6, { state: 'awaiting-approvals' }))).toBe('not-needed');
-    /* RED WHEN: a step that ran is listed as not needed. */
-    expect(stepStateOf(step, 4, at(6, { state: 'paid' }))).toBe('done');
-    expect(stepStateOf({ title: { key: 'k' }, run: async () => undefined }, 4, at(6))).toBe('done');
-    expect(stepStateOf(step, 6, at(6))).toBe('running');
-    expect(stepStateOf(step, 6, at(5))).toBe('waiting');
+    expect(copied).toHaveBeenCalledWith('https://app.example/join/a#b');
+    expect(invitation!.textContent).toContain(words['act.over.link-copied']);
   });
 });
 

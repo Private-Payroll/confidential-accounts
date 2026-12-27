@@ -160,7 +160,8 @@ export async function payKeyRotatedHere(doors: PayKeyRotationDoors): Promise<Pay
 export async function payKeyTakenUp(
   ctx: Pick<StepContext, 'show'>,
   left: () => void,
-  rotated: () => Promise<PayKeyRotated>
+  rotated: () => Promise<PayKeyRotated>,
+  waits: () => void = () => undefined
 ): Promise<boolean> {
   let done: PayKeyRotated;
   try {
@@ -171,6 +172,7 @@ export async function payKeyTakenUp(
     return false;
   }
   if (done.state === 'in-force-not-held') left();
+  if (done.state === 'waiting-for-approvals') waits();
   if (done.state === 'waits-for-runs')
     ctx.show({ key: 'act.upkeep.left.pay-key-waits-for-runs', values: { runs: done.runs } });
   if (done.state === 'runs-not-closed')
@@ -185,21 +187,28 @@ export function payKeyChangedInTheUpkeep(
   upkeep: {
     readonly rotationDoorsIn: (r: CompanyReach) => Promise<RotationDoors>;
     readonly left: () => void;
+    /** Told when the change waits for other signers' approvals. */
+    readonly waits: () => void;
     readonly pause: (ms: number, signal: AbortSignal) => Promise<void>;
     readonly sealed: (key: Hex) => Promise<boolean>;
   }
 ): Promise<boolean> {
-  return payKeyTakenUp(ctx, upkeep.left, async () => {
-    const rotation = await upkeep.rotationDoorsIn(r);
-    const governance = governanceDoorsFor(r, (ms) => upkeep.pause(ms, ctx.signal));
-    return payKeyRotatedHere({
-      companyKey: () => companyKeyHere(rotation),
-      onChain: rotation.onChain,
-      leaf: async () => ownSeatIn(await rotation.records.directory(), rotation.material)?.seat,
-      payKeyOpened: rotation.payKeyOpened,
-      govern: (asked) => governOnDevice(governance, withCompanyKeys(asked, r.companyKeys)),
-      sealed: upkeep.sealed,
-      closedPastItsTime: closedFromTheOwnWallet(r)
-    });
-  });
+  return payKeyTakenUp(
+    ctx,
+    upkeep.left,
+    async () => {
+      const rotation = await upkeep.rotationDoorsIn(r);
+      const governance = governanceDoorsFor(r, (ms) => upkeep.pause(ms, ctx.signal));
+      return payKeyRotatedHere({
+        companyKey: () => companyKeyHere(rotation),
+        onChain: rotation.onChain,
+        leaf: async () => ownSeatIn(await rotation.records.directory(), rotation.material)?.seat,
+        payKeyOpened: rotation.payKeyOpened,
+        govern: (asked) => governOnDevice(governance, withCompanyKeys(asked, r.companyKeys)),
+        sealed: upkeep.sealed,
+        closedPastItsTime: closedFromTheOwnWallet(r)
+      });
+    },
+    upkeep.waits
+  );
 }

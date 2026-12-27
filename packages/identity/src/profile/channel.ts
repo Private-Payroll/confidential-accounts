@@ -141,6 +141,8 @@ export interface ActEnded {
   /** With `refused`, when the action names one: the kind of refusal, in `ACT_REFUSED_CODE`'s shape. */
   readonly code?: string;
   readonly outcome?: Readonly<Record<string, string | number>>;
+  /** Said when the wallet's window shows something a person must read or take: the page leaves it open for them to close. */
+  readonly stays?: true;
   /** When the action opened the saved keys: what they hold that is not secret (`KeysRead`); its one viewing key is the action's own company's, only when the ask handed that company's served keys in. */
   readonly keys?: KeysRead;
   /** On a `reader-keys` action that ended done only: the keys the read grant in force wraps to this reader for the action's one company; never a company key, seat secret or the reader's own key. */

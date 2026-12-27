@@ -1,6 +1,7 @@
 import type { NotAskedWhy, ProgressStage } from 'midnight-identity/profile/channel';
 import {
   ACT_CALL_SCHEMA,
+  ACT_ENDED_SCHEMA,
   ACT_KEEP_SCHEMA,
   NOT_ASKING_SCHEMA,
   PROGRESS_SCHEMA,
@@ -66,6 +67,10 @@ export interface WalletWindow {
   readonly closed?: boolean;
   /** The window its messages arrive from, when that is not this object: a wallet shown in a frame speaks from the frame's `contentWindow`. */
   readonly messageSource?: unknown;
+  /** Its ask is over and it is left as it is, for the person to read and then close. */
+  leftToRead?(): void;
+  /** Runs `run` once if the window is put away under the ask in it, as when the person closes it. */
+  whenPutAway?(run: () => void): void;
 }
 
 export interface Openable {
@@ -117,8 +122,9 @@ export interface WalletDialog {
   take(): WalletWindow | null;
   /** Says this window is for more than one ask, so an ask that settles does not close it: the caller then closes it itself. */
   moreThanOneAsk(): void;
-  /** One ask has finished with this window, which closes unless there is more to ask. */
-  askEnded(): void;
+  /** One ask has finished with this window, which closes unless there is more to ask, or the wallet said it `stays` for the
+   * person to read: then this page stops listening to it and leaves it to them. */
+  askEnded(stays?: boolean): void;
   /** Closes it and refuses whatever is in flight. Safe to call twice. */
   giveUp(): void;
   /** What `askWallet` runs when the person gives up. One at a time. */
@@ -162,14 +168,23 @@ export function openWalletDialog(view: Openable, walletOrigin: string): WalletDi
     hears?.(event);
   };
   if (wallet) view.addEventListener('message', fromTheWindow);
-  // Two paths reach this, an ask settling and the person giving up, and it closes once.
-  const closeNow = (): void => {
+  const finished = (then: 'close' | 'leftToRead'): void => {
     if (shut) return;
     shut = true;
     hears = null;
     view.removeEventListener('message', fromTheWindow);
-    wallet?.close?.();
+    wallet?.[then]?.();
   };
+  // Two paths reach this, an ask settling and the person giving up, and it closes once.
+  const closeNow = (): void => finished('close');
+  const giveUp = (): void => {
+    if (over) return;
+    over = true;
+    // Refused first, while the window is still there, then closed.
+    onCancel?.();
+    closeNow();
+  };
+  wallet?.whenPutAway?.(giveUp);
   return {
     get wallet(): WalletWindow | null {
       return wallet ?? null;
@@ -189,7 +204,7 @@ export function openWalletDialog(view: Openable, walletOrigin: string): WalletDi
       for (const watch of stageWatchers) watch(stage);
     },
     take(): WalletWindow | null {
-      if (!wallet) return null;
+      if (!wallet || shut) return null;
       if (wallet.closed === true) return null;
       if (!unasked) {
         // What comes back is taken: `null` is a browser refusing, and another window is one made because the person closed the first.
@@ -198,6 +213,7 @@ export function openWalletDialog(view: Openable, walletOrigin: string): WalletDi
         if (!reached) return null;
         wallet = reached;
         wallet.focus?.();
+        wallet.whenPutAway?.(giveUp);
         // A fresh document says it is listening once it has loaded; the window's listener starts again for it.
         view.removeEventListener('message', fromTheWindow);
         view.addEventListener('message', fromTheWindow);
@@ -228,16 +244,10 @@ export function openWalletDialog(view: Openable, walletOrigin: string): WalletDi
     moreThanOneAsk(): void {
       more = true;
     },
-    askEnded(): void {
-      if (!more) closeNow();
+    askEnded(stays = false): void {
+      if (!more) finished(stays ? 'leftToRead' : 'close');
     },
-    giveUp(): void {
-      if (over) return;
-      over = true;
-      // Refused first, while the window is still there, then closed.
-      onCancel?.();
-      closeNow();
-    },
+    giveUp,
     onGiveUp(run: () => void): void {
       onCancel = run;
       if (over) run();
@@ -378,13 +388,13 @@ export function askWallet<Answer = unknown>(
       );
     };
 
-    function stop(err?: Error): void {
+    function stop(err?: Error, stays = false): void {
       if (done) return;
       done = true;
       view.clearTimeout(timer);
       unhear();
       dialog.saw?.(null);
-      dialog.askEnded();
+      dialog.askEnded(stays);
       if (err) reject(err);
     }
 
@@ -445,7 +455,7 @@ export function askWallet<Answer = unknown>(
 
       // Handed on without being judged: the check that decides is where the answer is used.
       const answer: Answer = event.data;
-      stop();
+      stop(undefined, body.schema === ACT_ENDED_SCHEMA && body.stays === true);
       resolve(answer);
     }
 

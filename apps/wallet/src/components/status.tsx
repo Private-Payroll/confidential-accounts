@@ -1,26 +1,22 @@
 import type { HTMLAttributes, ReactNode } from 'react';
-import { cn } from 'vaults-ui/lib/utils';
 import { Alert, AlertDescription, AlertTitle, Badge } from 'vaults-ui';
-import { GLYPH, Glyph } from '../glyphs.js';
-import type { IconSvgElement } from '../glyphs.js';
+import { cn } from 'vaults-ui/lib/utils';
 
-/**
- * THE KIT'S ALERT AND BADGE, IN THE WALLET'S FOUR STATUSES.
- *
- * The kit draws an alert and a badge plainly or as destructive. The wallet
- * also has to say that something is a warning, went through, or is still
- * waiting, and a warning that an amount is public has to look like a warning.
- * So these take a tone and hand the kit's own parts the wallet's three status
- * colours; danger is the kit's `destructive` itself.
- */
+import type { IconSvgElement } from '../glyphs.js';
+import { GLYPH, Glyph } from '../glyphs.js';
+
+/** The kit's alert and badge in the wallet's own statuses, which the kit does not carry; danger is its `destructive`. */
 
 export type AlertTone = 'info' | 'success' | 'warning' | 'danger';
 
+/* On a tinted ground the muted grey is too faint to read, so the text there takes the page's own colour. */
+const READ_ON_A_TINT = 'text-foreground *:data-[slot=alert-description]:text-foreground';
+
 const TONE: Record<AlertTone, string> = {
   info: '*:[svg]:text-primary',
-  success: 'border-good/45 bg-good-dim *:[svg]:text-good',
-  warning: 'border-warn-border bg-warn-dim *:[svg]:text-warn',
-  danger: 'border-destructive/40 bg-destructive/10'
+  success: `border-good/45 bg-good-dim *:[svg]:text-good ${READ_ON_A_TINT}`,
+  warning: `border-warn-border bg-warn-dim *:[svg]:text-warn ${READ_ON_A_TINT}`,
+  danger: `border-destructive/40 bg-destructive/10 *:[svg]:text-destructive ${READ_ON_A_TINT}`
 };
 
 const SEVERITY_GLYPH: Record<AlertTone, IconSvgElement> = {
@@ -30,11 +26,7 @@ const SEVERITY_GLYPH: Record<AlertTone, IconSvgElement> = {
   danger: GLYPH.danger
 };
 
-/*
- * WHO HEARS IT AT ONCE. A danger interrupts; a warning is announced politely;
- * information and success are read in their place. A caller can say otherwise,
- * and `null` means no role at all.
- */
+/* A danger interrupts, a warning is announced politely, the rest is read in its place; `null` means no role at all. */
 const DEFAULT_ROLE: Record<AlertTone, string | undefined> = {
   info: undefined,
   success: undefined,

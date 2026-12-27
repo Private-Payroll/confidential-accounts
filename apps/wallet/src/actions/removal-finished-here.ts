@@ -20,6 +20,9 @@ export const removalUnfinishedIn = async (r: CompanyReach, leaf: string): Promis
   return here.dir.seats.some((x) => x.seat.toLowerCase() === leaf && x.retired === null);
 };
 
+/** Said in the window where the removal is done and a vault's secret is not changed yet. */
+const SECRETS_OWED = { key: 'act.remove-signer.end.secrets-owed' } as const;
+
 /**
  * The vault secrets changed on the company read again after a removal. The chain has carried the removal out, so a change that
  * could not start is told as not started, with the stop's code and never its message; the upkeep or a later press finishes it.
@@ -31,8 +34,11 @@ export const secretsChangedAfter = async (
   removed: Parameters<AfterRemovalCarried>[2]
 ): Promise<void> => {
   try {
-    ctx.tell({ ...(await afterCarried(ctx, await renewed(), removed)) });
+    const told = await afterCarried(ctx, await renewed(), removed);
+    ctx.tell({ ...told });
+    if (told.vaultsAwaiting + told.vaultsOwed + told.vaultsWaiting + told.vaultsNotChanged > 0) ctx.show(SECRETS_OWED);
   } catch (e) {
+    if (!(e instanceof ActionStopped)) ctx.show(SECRETS_OWED);
     ctx.tell(
       e instanceof ActionStopped
         ? { vaultSecrets: 'not-started' }

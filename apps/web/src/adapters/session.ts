@@ -7,7 +7,7 @@ import {
   mountWalletFrame,
   onWalletFrame,
   WALLET_FRAME_ALLOW,
-  walletFrameShown,
+  walletFrameState,
   walletInThisPage
 } from 'vaults-web-shared/wallet-frame.js';
 import {
@@ -546,7 +546,7 @@ export async function signOut(): Promise<SignedOut> {
 export const accountFrame = {
   mount: mountWalletFrame,
   close: closeWalletFrame,
-  onShown: onWalletFrame,
-  shown: walletFrameShown,
+  onState: onWalletFrame,
+  state: walletFrameState,
   allow: WALLET_FRAME_ALLOW
 } as const;

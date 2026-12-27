@@ -350,8 +350,9 @@ const RECORD = (over: Record<string, unknown> = {}) => ({
 const run = async (a: ActionDefinition, i: ActIntent = intent()) => {
   const steps = a.steps(i);
   const { ctx, told, calls } = ctxWith(i);
-  for (const s of [steps[0]!, steps[2]!, steps[3]!, steps[4]!]) await s.run(ctx);
-  return { told, calls };
+  const ends: unknown[] = [];
+  for (const s of [steps[0]!, steps[2]!, steps[3]!, steps[4]!]) ends.push((await s.run(ctx)) ?? 'done');
+  return { told, calls, ends };
 };
 
 beforeEach(() => {
@@ -1094,16 +1095,17 @@ describe('every step of the action runs in its order, and the company is read ag
 });
 
 describe('a step that is not reached says so, and no stop after a send reads as nothing handed over', () => {
-  it('marks the charge and the payment not needed when the payment awaits approvals, and the charge when the vault has no policy', async () => {
-    const steps = action().steps(intent());
-    /* RED WHEN: a payment still awaiting approvals is listed as charged and paid. */
-    expect(steps[3]!.notNeeded?.({ state: 'awaiting-approvals' })).toBe(true);
-    expect(steps[4]!.notNeeded?.({ state: 'awaiting-approvals' })).toBe(true);
+  it('says the charge and the payment need approvals while the payment waits for them, and the charge not needed when the vault has no policy', async () => {
     /* RED WHEN: a charge that was not needed, the vault having no policy, is listed as done. */
-    expect(steps[3]!.notNeeded?.({ state: 'paid', charge: 'none' })).toBe(true);
-    /* RED WHEN: a charge and a payment that were made are listed as not needed. */
-    expect(steps[3]!.notNeeded?.({ state: 'paid', charge: 'charged' })).toBe(false);
-    expect(steps[4]!.notNeeded?.({ state: 'paid', charge: 'charged' })).toBe(false);
+    expect((await run(action())).ends).toEqual(['done', 'done', 'not-needed', 'done']);
+    /* RED WHEN: a charge and a payment that were made are listed as anything but done. */
+    t.charge = async () => ({ state: 'charged', spentBefore: 0n });
+    expect((await run(action())).ends).toEqual(['done', 'done', 'done', 'done']);
+    t.charge = async () => ({ state: 'no-policy' });
+    /* RED WHEN: a payment short of its approvals is listed as charged or paid, or as needing neither. */
+    chainSays.now = [OPEN(1, 2)];
+    expect((await run(action())).ends).toEqual(['done', 'done', 'needs-approvals', 'needs-approvals']);
+    chainSays.now = [OPEN(1, 1)];
     /* RED WHEN: the charge step does not say whether there was a charge. */
     expect((await run(action())).told['charge']).toBe('none');
     t.charge = async () => ({ state: 'charged', spentBefore: 0n });
@@ -1230,6 +1232,5 @@ describe('a step that is not reached says so, and no stop after a send reads as 
     /* RED WHEN: the window ends a payment still awaiting approvals as done, or says pressing again carries this one on in raise mode. */
     expect(w('over.awaiting')).toMatch(/Not paid yet/u);
     expect(w('over.continue')).toMatch(/second payment/u);
-    expect(WORDS['act.step.not-needed']).toBeTypeOf('string');
   });
 });

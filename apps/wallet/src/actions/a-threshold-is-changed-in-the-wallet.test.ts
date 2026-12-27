@@ -217,11 +217,13 @@ const reach = () =>
     reachFor: async (ctx) => reachOf(ctx)
   });
 const run = async (
-  def: { steps(i: ActIntent): readonly { run(c: StepContext): Promise<void> }[] },
+  def: { steps(i: ActIntent): readonly { run(c: StepContext): Promise<unknown> }[] },
   i: ActIntent,
   ctx: StepContext
-): Promise<void> => {
-  for (const step of def.steps(i)) await step.run(ctx);
+): Promise<unknown[]> => {
+  const ends: unknown[] = [];
+  for (const step of def.steps(i)) ends.push((await step.run(ctx)) ?? 'done');
+  return ends;
 };
 const refusalOf = async (p: Promise<unknown>): Promise<{ key: string; says: string }> => {
   const e = await refusedAs(p);
@@ -288,7 +290,10 @@ describe("THE COMPANY'S THRESHOLD IS RAISED IN THE WALLET, AND CARRIED OUT AT IT
     company.seatBar = 3;
     const raise = intent('change-threshold', { ...BASE, threshold: '3' });
     const first = ctxOf(raise);
-    await run(changeThresholdAction(reach()), raise, first.ctx);
+    const ends = await run(changeThresholdAction(reach()), raise, first.ctx);
+    /* RED WHEN: a change that waits for other signers is listed as done or not needed. */
+    expect(ends).toContain('needs-approvals');
+    expect(ends).not.toContain('not-needed');
     /* RED WHEN: a change short of its bar is carried out, or the page is not told it waits for the others. */
     expect(t.onDevice.map((c) => c.input.carryOnly)).toEqual([undefined]);
     expect(first.told).toContainEqual({ state: 'waiting-for-approvals', approvals: 1, needed: 2 });

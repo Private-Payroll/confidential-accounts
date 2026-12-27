@@ -48,7 +48,7 @@ vi.mock('./remove-signer.js', async (real) => ({
           t.ran.push({ act: 'remove-signer', fields: { ...i.fields } });
         }
       },
-      { title: { key: 'act.remove-signer.step.carry' }, notNeeded: () => true, run: async () => undefined }
+      { title: { key: 'act.remove-signer.step.carry' }, run: async () => 'needs-approvals' }
     ]
   })
 }));
@@ -173,9 +173,13 @@ let saved: Saved = { accounts: {} };
 const keptToken = (): string => Object.values(saved.roleChangesKept ?? {})[0]!.token;
 const runOf = async (i: ActIntent, answer: () => void = () => undefined) => {
   const told: Record<string, unknown>[] = [];
+  const shown: string[] = [];
   const confirmed: (readonly { key: string }[])[] = [];
   const ctx = standIn<StepContext>({
     intent: i,
+    show: (w: { key: string }) => {
+      shown.push(w.key);
+    },
     held: { identity: identityFromSecret(newSecret()), account: 0 },
     signal: new AbortController().signal,
     tell: (x: Record<string, unknown>) => {
@@ -195,8 +199,9 @@ const runOf = async (i: ActIntent, answer: () => void = () => undefined) => {
   });
   const action = changeRoleAction(reach());
   expect(await action.check(i, ctx.held)).toBeNull();
-  for (const step of action.steps(i)) await step.run(ctx);
-  return { told, confirmed: confirmed.flat().map((l) => l.key) };
+  const ends: unknown[] = [];
+  for (const step of action.steps(i)) ends.push((await step.run(ctx)) ?? 'done');
+  return { told, ends, shown, confirmed: confirmed.flat().map((l) => l.key) };
 };
 const refusalOf = async (p: Promise<unknown>): Promise<{ key: string; says: string }> => {
   const e = await p.then(
@@ -334,6 +339,9 @@ describe("A SIGNER'S ROLE IS CHANGED BY THE SEAT'S REMOVAL, THEN AN INVITATION B
     const second = await runOf(intentOf('approver'));
     /* RED WHEN: the second press invites under any token but the one the first press kept, or the page is told it then. */
     expect(t.ran.map((x) => [x.act, x.token])).toEqual([['invite', made]]);
+    /* RED WHEN: at the second press the removal behind it is listed as not run, or the invitation as anything but done. */
+    expect(second.ends).toEqual(['done', 'not-needed', 'not-needed', 'not-needed', 'not-needed', 'done', 'done']);
+    expect(second.shown).toEqual([]);
     expect(JSON.stringify(second.told)).not.toContain(made);
   });
 
@@ -494,24 +502,15 @@ describe("A SIGNER'S ROLE IS CHANGED BY THE SEAT'S REMOVAL, THEN AN INVITATION B
       'act.invite.step.invite',
       'act.change-role.step.done'
     ]);
-    /* RED WHEN: a step of the act not decided on is listed as done, or one of the act decided on loses its own "not needed". */
-    expect(steps.map((x) => x.notNeeded?.({ stage: 'remove' }) ?? false)).toEqual([
-      false,
-      false,
-      false,
-      true,
-      true,
-      true,
-      true
-    ]);
-    expect(steps.map((x) => x.notNeeded?.({ stage: 'invite' }) ?? false)).toEqual([
-      false,
-      true,
-      true,
-      true,
-      true,
-      false,
-      false
+    /* RED WHEN: a step left for the second press is said as done or not needed, or the removal's own end is lost. */
+    expect((await runOf(intentOf('approver'))).ends).toEqual([
+      'done',
+      'done',
+      'done',
+      'needs-approvals',
+      'not-needed',
+      'not-run',
+      'not-run'
     ]);
     /* RED WHEN: the change's screen does not say, before the passkey, that the first step changes every vault's secret and holds deposits. */
     const shown = (await changeRoleAction(reach()).shown(intentOf('approver'))).map((l) => l.key);

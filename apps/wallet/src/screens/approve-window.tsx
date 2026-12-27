@@ -14,10 +14,13 @@ import { Button, Section, useText } from 'vaults-ui';
 import { allPasskeys } from '../accounts/passkey-records.js';
 import { useShown } from '../actions/act-said-in-its-window.js';
 import { actionFor } from '../actions/registry.js';
+import { HeadlineWithItsSite } from '../actions/window-lines.js';
+import { AskBar } from '../components/ask-bar.js';
 import { ErrorNote, StatusNote } from '../components/ui.js';
 import { approveBeforeThePasskey, type Consent, forgetApprovalBeforeThePasskey, useConsent } from '../framing.js';
 import { rememberPick } from '../lib/signed-in-here.js';
 import { type Session, useSession } from '../session.js';
+import { ConsentRefused } from './approve-consent-refused.js';
 import { isPayingAsk } from './approve-slot.js';
 import { headlineFor, Warnings, WhatItDoes } from './approve-window-says.js';
 import { useWalletThatOpens, WhichWalletOpens } from './approve-window-wallets.js';
@@ -147,37 +150,31 @@ function ApproveActions({
           {t('ask.approve-with-passkey')}
         </p>
       )}
-      {/* The buttons stay in sight at the bottom of the frame however long the window is; what must be read before
-       * Approve is above them. */}
-      <div
-        className="sticky bottom-0 z-10 -mx-1 flex flex-col gap-2 border-t border-border bg-background px-1 py-3"
-        data-ask-actions
+      <AskBar
+        buttons={
+          <>
+            <Button
+              size="lg"
+              type="button"
+              variant="default"
+              onClick={approve}
+              disabled={!canApprove}
+              data-approve
+              data-approve-window
+            >
+              {request.kind === 'committee'
+                ? t('ask.committee.approve')
+                : choosesAfter
+                  ? t('ask.disclosure.approve')
+                  : t('ask.approve')}
+            </Button>
+            <Button size="lg" type="button" variant="ghost" onClick={decline} disabled={busy !== null} data-decline>
+              {t('ask.decline')}
+            </Button>
+            <ConsentRefused consent={consent} />
+          </>
+        }
       >
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="lg"
-            type="button"
-            variant="default"
-            onClick={approve}
-            disabled={!canApprove}
-            data-approve
-            data-approve-window
-          >
-            {request.kind === 'committee'
-              ? t('ask.committee.approve')
-              : choosesAfter
-                ? t('ask.disclosure.approve')
-                : t('ask.approve')}
-          </Button>
-          <Button size="lg" type="button" variant="ghost" onClick={decline} disabled={busy !== null} data-decline>
-            {t('ask.decline')}
-          </Button>
-          {!consent.ok && (
-            <p className="m-0 w-full text-sm text-muted-foreground" data-consent-refused>
-              {consent.says.charAt(0).toUpperCase() + consent.says.slice(1)}
-            </p>
-          )}
-        </div>
         <StatusNote message={busy === null ? null : t('ask.waiting-for-passkey')} />
         <ErrorNote message={cannotOpen ?? error} />
         {tried && error !== null && busy === null && !refused && (
@@ -185,7 +182,7 @@ function ApproveActions({
             {t('ask.passkey-again')}
           </p>
         )}
-      </div>
+      </AskBar>
     </>
   );
 }
@@ -273,7 +270,7 @@ export function ApproveWindow({
   return (
     <>
       <h1 data-ask-window={request.kind} data-headline>
-        {headline}
+        <HeadlineWithItsSite site={origin}>{headline}</HeadlineWithItsSite>
       </h1>
       <WhatItDoes request={request} action={action} shown={shown} />
       <Warnings request={request} />

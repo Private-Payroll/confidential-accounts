@@ -311,7 +311,7 @@ const reach = (): RemoveSignerReach & ApproveProposalReach => ({
   beforeCarried: async (): Promise<void> => undefined
 });
 const run = async (
-  def: { steps(i: ActIntent): readonly { run(c: StepContext): Promise<void> }[] },
+  def: { steps(i: ActIntent): readonly { run(c: StepContext): Promise<unknown> }[] },
   i: ActIntent,
   ctx: StepContext
 ): Promise<void> => {
@@ -582,8 +582,8 @@ describe('A SIGNER IS REMOVED IN THE WALLET, AND THE REMOVAL CARRIED OUT AT ITS 
   it("the first step and the Confirm say what they do on both the raise and the approval, in the wallet's own words", () => {
     const raise = intent('remove-signer', { ...BASE, leaf: LEAVER });
     expect(removeSignerAction(reach()).steps(raise)[0]!.title.key).toBe('act.remove-signer.step.seat');
-    expect(WORDS['act.remove-signer.step.seat']).toMatch(
-      /whose seat this removal takes, and show it to you to confirm/u
+    expect(WORDS['act.remove-signer.step.seat.detail']).toMatch(
+      /whose seat this takes, then shows it to you\. Nothing is signed or sent until you confirm/u
     );
     expect(WORDS['act.remove-signer.confirm.removing']).toMatch(/nothing is approved, raised or sent/u);
     expect(WORDS['act.remove-signer.why.not-read-to-raise']).toMatch(/nothing was raised/u);
@@ -823,10 +823,12 @@ describe('A REMOVAL CARRIED OUT CHANGES THE VAULT SECRETS ON THE COMPANY READ AG
       }
     };
     const i = intent('remove-signer', { ...BASE, leaf: LEAVER });
-    const { ctx, told } = ctxOf(i);
+    const { ctx, told, showed } = ctxOf(i);
     await run(removeSignerAction(failing), i, ctx);
     /* RED WHEN: a removal the chain carried out is told as not carried, or the vault secrets left unchanged are not said. */
     expect(told).toContainEqual({ vaultSecrets: 'not-started', vaultSecretsWhy: 'error' });
+    /* RED WHEN: the person is shown a removal done, and never that the leaver may still open what the vaults hold. */
+    expect(showed.map((w) => w.key)).toContain('act.remove-signer.end.secrets-owed');
     expect(told.map((x) => x['state'])).toContain('carried-out');
   });
 

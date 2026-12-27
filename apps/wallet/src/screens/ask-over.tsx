@@ -1,15 +1,16 @@
 import type { ReactNode } from 'react';
 import { useEffect, useRef } from 'react';
-import { useText } from 'vaults-ui';
+import { CopyText, useText } from 'vaults-ui';
 
+import { ActionSteps } from '../actions/action-steps.js';
+import type { Words } from '../actions/definition.js';
 import type { EndedHere } from '../actions/ended-here.js';
+import { awaitingOf, doneLinesOf, doneTitleOf, mustBeRead } from '../actions/how-it-ended.js';
+import { say } from '../actions/window-lines.js';
 import { StatusAlert } from '../components/status.js';
 import { hrefOf } from '../routes.js';
 
-/**
- * WHAT THE WALLET SAYS ONCE A REQUEST HAS BEEN ANSWERED AND NOTHING MORE IS COMING - after Close, Do not pay, Do not
- * show them or any other answer that leaves nothing on screen.
- */
+/** What the wallet says once a request has been answered and nothing more is coming in this window. */
 export function AskOver({ framed }: { readonly framed: boolean }): ReactNode {
   const t = useText();
   const heading = useRef<HTMLHeadingElement | null>(null);
@@ -25,17 +26,16 @@ export function AskOver({ framed }: { readonly framed: boolean }): ReactNode {
       <p className="m-0 text-sm text-muted-foreground">{t(framed ? 'ask.over.framed' : 'ask.over.close')}</p>
       {!framed && (
         <p style={{ marginTop: '1.5rem' }}>
-          <a href={hrefOf('home')}>&larr; {t('ask.over.home')}</a>
+          <a href={hrefOf('home')}>
+            <span className="inline-block rtl:rotate-180">&larr;</span> {t('ask.over.home')}
+          </a>
         </p>
       )}
     </>
   );
 }
 
-/**
- * What pressing again on the page does, for an action where it differs from carrying on: a new vault, a new deposit, or
- * the proposal already raised.
- */
+/** What pressing again on the page does, for an action where it differs from carrying on. */
 const CONTINUE: Readonly<Record<string, string>> = Object.freeze({
   'create-vault': 'act.create-vault.over.continue',
   'private-deposit': 'act.private-deposit.over.continue',
@@ -45,98 +45,92 @@ const CONTINUE: Readonly<Record<string, string>> = Object.freeze({
   'remove-signer': 'act.remove-signer.over.continue'
 });
 
-/**
- * An action that can end with what it proposed still awaiting other signers' approvals: that end is titled and told as
- * not carried out yet, with the approvals it has and needs, never as every step done.
- */
-const AWAITING: Readonly<Record<string, string>> = Object.freeze({
-  'one-off-payment': 'act.one-off-payment.over.awaiting',
-  'approve-proposal': 'act.one-off-payment.over.awaiting'
-});
-
-/** The awaiting words for an end that is done with what it proposed still short of its approvals, else null. */
-export const awaitingOf = (
-  ended: EndedHere['ended']
-): { readonly key: string; readonly approvals: number; readonly needed: number } | null => {
-  const o = ended.outcome;
-  if (ended.ended !== 'done' || o === undefined || o['state'] !== 'awaiting-approvals') return null;
-  if (!Object.prototype.hasOwnProperty.call(AWAITING, ended.intent)) return null;
-  const { approvals, needed } = o;
-  return typeof approvals === 'number' && typeof needed === 'number'
-    ? { key: AWAITING[ended.intent]!, approvals, needed }
-    : null;
-};
-
-/**
- * The stopped window's title, from the runner's own count of the transactions that had left the wallet by then.
- */
+/** The stopped window's title, from the runner's own count of the transactions that had left the wallet by then. */
 const titleOf = (ended: EndedHere['ended']): string => {
   if (ended.why !== 'check-failed') return `act.why.${ended.why ?? 'step-failed'}`;
   if (ended.unconfirmed > 0) return 'act.over.refused-maybe-sent';
   return 'act.why.check-failed';
 };
 
-/** WHAT THE WALLET SAYS ONCE AN ACTION HAS ENDED, done or stopped. */
+/** What the wallet says once an action has ended, done or stopped: its steps as they were left, and why it stopped. */
 export function ActOver({ end, framed }: { readonly end: EndedHere; readonly framed: boolean }): ReactNode {
   const t = useText();
   const heading = useRef<HTMLHeadingElement | null>(null);
   useEffect(() => {
     heading.current?.focus();
   }, []);
-  const { ended, says } = end;
-  const shown = says === null ? [] : [says, ...(end.more ?? [])];
-  const shownAtTheEnd = shown.map((w, i) => (
-    <p key={i} className="m-0 font-mono" data-act-shown-at-the-end>
-      {t(w.key, { ...(w.values ?? {}) })}
-    </p>
-  ));
+  const { ended, says, listed } = end;
   const stopped = ended.ended === 'stopped';
   const awaiting = awaitingOf(ended);
   return (
     <>
-      <h1 ref={heading} tabIndex={-1} data-ask-over data-act-ended={ended.ended}>
+      <h1 ref={heading} tabIndex={-1} className="mb-0" data-ask-over data-act-ended={ended.ended}>
         {stopped
           ? t('act.over.stopped-title', { step: ended.step, steps: ended.steps })
-          : awaiting !== null
-            ? t(`${awaiting.key}-title`)
-            : t('act.over.done-title')}
+          : t(doneTitleOf(ended, listed))}
       </h1>
-      {stopped ? (
-        <StatusAlert tone="warning" title={t(titleOf(ended))}>
-          {says !== null && (
-            <p className="m-0" data-act-says>
-              {t(says.key, { ...(says.values ?? {}) })}
-            </p>
-          )}
-          {ended.unconfirmed > 0 && (
-            <p className="m-0" data-act-unconfirmed>
-              {t('act.over.unconfirmed', { count: ended.unconfirmed })}
-            </p>
-          )}
-          <p className="m-0" data-act-continue>
-            {t(
-              Object.prototype.hasOwnProperty.call(CONTINUE, ended.intent)
-                ? CONTINUE[ended.intent]!
-                : 'act.over.continue'
-            )}
+      {!stopped &&
+        doneLinesOf(ended, listed).map((w) => (
+          <p key={w.key} className="m-0 text-sm" data-act-left-to-do={w.key}>
+            {say(t, w)}
           </p>
-        </StatusAlert>
-      ) : awaiting !== null ? (
-        <p className="lede" data-act-awaiting>
-          {t(awaiting.key, { approvals: awaiting.approvals, needed: awaiting.needed })}
-        </p>
-      ) : (
-        <>
-          <p className="lede" data-act-done>
-            {t('act.over.done', { steps: ended.steps })}
-          </p>
-          {shownAtTheEnd}
-        </>
-      )}
-      <p className="m-0 text-sm text-muted-foreground" data-act-locked>
-        {t(end.abandoned ? 'act.over.locked-cut-off' : 'act.over.locked')}
+        ))}
+      <ActionSteps steps={listed} />
+      {stopped && <WhyItStopped end={end} />}
+      {!stopped &&
+        awaiting === null &&
+        says !== null &&
+        [says, ...(end.more ?? [])].map((w, i) => <ShownAtTheEnd key={i} words={w} />)}
+      <p className="m-0 text-xs text-muted-foreground" data-act-locked>
+        {t(end.abandoned ? 'act.over.locked-cut-off' : 'act.over.locked')}{' '}
+        {t(!framed ? 'ask.over.close' : mustBeRead(end) ? 'act.over.read-then-close' : 'ask.over.framed')}
       </p>
-      <p className="m-0 text-sm text-muted-foreground">{t(framed ? 'ask.over.framed' : 'ask.over.close')}</p>
     </>
+  );
+}
+
+/** What a done action gave its window to show; a link to hand on stands in a field of its own, with Copy beside it. */
+function ShownAtTheEnd({ words }: { readonly words: Words }): ReactNode {
+  const t = useText();
+  const link = words.values?.['link'];
+  if (typeof link !== 'string') {
+    return (
+      <p className="m-0 font-mono wrap-anywhere" data-act-shown-at-the-end>
+        {say(t, words)}
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2" data-act-shown-at-the-end>
+      <p className="m-0 text-sm wrap-anywhere">{say(t, words)}</p>
+      <CopyText
+        text={link}
+        label={t('act.over.copy-link')}
+        copied={t('act.over.link-copied')}
+        refused={t('act.over.link-not-copied')}
+      />
+    </div>
+  );
+}
+
+/** Why an action stopped, what of it may still reach the network, and what pressing again does. */
+function WhyItStopped({ end: { ended, says } }: { readonly end: EndedHere }): ReactNode {
+  const t = useText();
+  return (
+    <StatusAlert tone="warning" title={t(titleOf(ended))}>
+      {says !== null && (
+        <p className="m-0" data-act-says>
+          {say(t, says)}
+        </p>
+      )}
+      {ended.unconfirmed > 0 && (
+        <p className="m-0" data-act-unconfirmed>
+          {t('act.over.unconfirmed', { count: ended.unconfirmed })}
+        </p>
+      )}
+      <p className="m-0" data-act-continue>
+        {t(Object.hasOwn(CONTINUE, ended.intent) ? CONTINUE[ended.intent]! : 'act.over.continue')}
+      </p>
+    </StatusAlert>
   );
 }

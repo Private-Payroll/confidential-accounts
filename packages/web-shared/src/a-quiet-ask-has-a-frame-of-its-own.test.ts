@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { mountWalletFrame, walletFrameShown, walletQuietlyInThisPage } from './wallet-frame.js';
+import { mountWalletFrame, walletFrameState, walletQuietlyInThisPage } from './wallet-frame.js';
 
 const nothing = (): void => undefined;
 
@@ -22,7 +22,7 @@ describe('the wallet asked for public facts, in a frame nobody sees', () => {
     const one = quiet.open('https://wallet.example/?ask=1#/approve', 'n')!;
     const two = quiet.open('https://wallet.example/?ask=2#/approve', 'n')!;
     /* RED WHEN: a holders ask shows the wallet, or navigates the frame a person may be reading another ask in. */
-    expect(walletFrameShown()).toBe(false);
+    expect(walletFrameState()).toBe('away');
     expect(seen.src).toBe('');
     /* RED WHEN: two quiet asks share one frame, so the second cuts the first off. */
     const made = [...document.querySelectorAll('iframe')];
