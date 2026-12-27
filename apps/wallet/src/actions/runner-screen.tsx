@@ -276,7 +276,7 @@ export function ActionRunner({
   }
   const steps = stepsOf(action, request);
   const at = state ?? { step: 1, steps: Math.max(1, steps.length), passed: [] };
-  const listed = stepsShown(steps, stateWhileItRuns(at, asked !== null), at.proposingApproves);
+  const listed = stepsShown(steps, stateWhileItRuns(at, asked !== null), at.proposingApproves, at.doing);
   /* As tall as the window under the line that says whose wallet this is, so Stop stands in one place while steps run
    * and while one asks, and a press meant for it never lands on Confirm. */
   return (

@@ -38,6 +38,34 @@ export type ProjectionsDustConfiguration = ForkingDustConfiguration
 /** The wallet class `projectionsDustWallet` answers: ledger 8 synced by events, ledger 9 by projections. */
 export type ProjectionsDustWalletClass = ForkingDustWalletClass<V1Sync.WalletSyncUpdate, V2Sync.DustProjectionsUpdate, ProjectionsDustConfiguration>;
 
+/** How many blocks before the one the wallet had read are looked through again, in case the newest were replaced. */
+export const READ_AGAIN_BLOCKS = 600;
+
+/**
+ * The library's projections sync, looking for the wallet's own spends from the block it had read, not from block 0 each
+ * time: a coin it holds was unspent there, and a pass over the whole chain takes longer than the chain takes to move on.
+ */
+export async function spendsSinceTheLastRead(): Promise<typeof V2Sync.makeEventLessSyncService> {
+  const { SyncService } = await import('@midnightntwrk/wallet-sdk/dust/v2');
+  const { DustNullifierTransactions, DustNullifierTransactionsDocument } = await import('@midnightntwrk/wallet-sdk/indexer-client');
+  const { SubscriptionClient } = await import('@midnightntwrk/wallet-sdk/indexer-client/effect');
+  const { Stream } = await import('effect');
+  return (configuration) => {
+    const library = SyncService.makeEventLessSyncService(configuration);
+    return {
+      ...library,
+      updates: (state, secretKey) => {
+        const fromBlock = Math.max(0, Number(state.progress.highestIndex) - READ_AGAIN_BLOCKS);
+        return library.updates(state, secretKey).pipe(
+          Stream.provideService(DustNullifierTransactions.tag, (asked) =>
+            Stream.flatMap(SubscriptionClient, (client) =>
+              client.subscribe(DustNullifierTransactionsDocument, { ...asked, fromBlock }))),
+        );
+      },
+    };
+  };
+}
+
 /**
  * **THE SDK'S DUST WALLET WITH ITS LEDGER 9 VARIANT SYNCING BY PROJECTIONS**, composed as the library composes its
  * own (`DustWallet`) with only the sync changed: replaying every DUST event since the fork is millions of events,
@@ -57,12 +85,13 @@ export async function projectionsDustWallet(configuration: ProjectionsDustConfig
       sdk.ProtocolVersion.ProtocolVersion(await tipProtocolVersion(configuration.indexerClientConnection.indexerHttpUrl)),
   };
   const { v1, v2, migration } = sdk.dustVariantConfigurations(probed);
+  const sync = await spendsSinceTheLastRead();
   return sdk.CustomForkingDustWallet(
     probed,
     { builder: new V1Builder().withDefaults(), configuration: v1 },
     {
       builder: new V2Builder().withDefaults()
-        .withSync(SyncService.makeEventLessSyncService, SyncService.makeEventLessSyncCapability)
+        .withSync(sync, SyncService.makeEventLessSyncCapability)
         .withStartAuxDefaults()
         .withMigration(migration),
       configuration: v2,

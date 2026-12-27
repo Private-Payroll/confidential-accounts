@@ -4,7 +4,7 @@
 export const A_PAYER_ANSWERS_WITHIN_MS = 60_000;
 
 /** This application's own payer: its wait for the view, then a balance and a proof. */
-export const OUR_PAYER_ANSWERS_WITHIN_MS = 120_000;
+export const OUR_PAYER_ANSWERS_WITHIN_MS = 140_000;
 
 /** A person's wallet: longer than our service waits for its payer, with room for the checks the service makes first. */
 export const A_WALLET_WAITS_FOR_ITS_FEE_MS = OUR_PAYER_ANSWERS_WITHIN_MS + 30_000;

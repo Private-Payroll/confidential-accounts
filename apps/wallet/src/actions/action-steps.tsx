@@ -40,7 +40,7 @@ const LOOK: Readonly<
 /** One step: its mark, its short form and what always stands beside it, with its detail folded under it. */
 function StepRow({ step, n }: { readonly step: StepShown; readonly n: number }): ReactNode {
   const t = useText();
-  const { title, detail, note, state } = step;
+  const { title, detail, note, doing, state } = step;
   const look = state === null ? null : LOOK[state];
   const row = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -69,6 +69,11 @@ function StepRow({ step, n }: { readonly step: StepShown; readonly n: number }):
               {state !== null && look?.written === true && (
                 <TraceDescription {...(look.line === 'error' ? { className: 'text-destructive' } : {})}>
                   {t(`act.step.${state}`)}
+                </TraceDescription>
+              )}
+              {doing !== undefined && (
+                <TraceDescription role="status" data-step-doing={doing}>
+                  {t(`act.step.doing.${doing}`)}
                 </TraceDescription>
               )}
               {note !== null && <TraceDescription>{t(`act.step.note.${note}`)}</TraceDescription>}

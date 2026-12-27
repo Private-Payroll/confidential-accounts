@@ -21,8 +21,9 @@ import {
 } from 'vaults-core/midnight/sponsor.js';
 import type { SponsoredFeeSink } from 'vaults-core/midnight/sponsored-fees.js';
 
-import { dustIndexerHttpOf, dustNumbers, dustProgressOf, networkHeightAt } from './dust-wallet.js';
+import { dustIndexerHttpOf, dustNumbers, dustProgressOf } from './dust-wallet.js';
 import type { FeePayerHolder } from './fee-payer-held.js';
+import { networkHeightAt } from './indexer-answers.js';
 
 /** What a bring-up hands over: the testkit's wallet provider, which holds the keys, and the facade inside it. */
 export interface LiveWalletParts {

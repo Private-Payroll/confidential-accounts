@@ -22,10 +22,23 @@ let installReason: 'not-a-floor' | 'disagrees' | 'not-applied' | 'unreadable' | 
 let atTip: { ok: true; applied: bigint; tip: bigint } | { ok: false; why: string } = { ok: true, applied: 5n, tip: 5n };
 let tipAskedOf: string[] = [];
 
+/** Every call, in order, so a missing or misordered step is visible. */
+let trace: string[] = [];
+/** The builds whose first DUST read never ends. */
+let neverReads: number[] = [];
+let builds = 0;
+
 vi.mock('node:fs', async (orig) => ({
   ...(await orig<typeof import('node:fs')>()),
   rmSync: (p: string) => {
     removed.push(String(p));
+  }
+}));
+
+vi.mock('./indexer-answers.js', () => ({
+  networkHeightAt: async (url: string) => {
+    tipAskedOf.push(url);
+    return 5n;
   }
 }));
 
@@ -47,14 +60,11 @@ vi.mock('./dust-wallet.js', () => ({
   },
   registrationSidesSynced: async (facade: any, forkV9: bigint) => {
     trace.push(`sides at ${forkV9}`);
+    if (neverReads.includes(builds - 1)) return new Promise(() => undefined);
     return facade.waitForSyncedState();
   },
   dustCachePath: () => '/tmp/stub-dust-cache.state',
   dustIndexerHttpOf: () => 'https://indexer.example/graphql',
-  networkHeightAt: async (url: string) => {
-    tipAskedOf.push(url);
-    return 5n;
-  },
   describeDustView: (a: bigint | null, t: bigint | null) => `dust applied ${a} of ${t}`,
   waitForDustAtTip: async (_live: unknown, tipNow: () => Promise<bigint>) => {
     trace.push('wait for the DUST view');
@@ -63,8 +73,6 @@ vi.mock('./dust-wallet.js', () => ({
   }
 }));
 
-/** Every call, in order, so a missing or misordered step is visible. */
-let trace: string[] = [];
 /** The DUST each built wallet reports now; a registration may raise it, as generation would. */
 let dustNow: bigint[] = [];
 /** The DUST a registration makes appear, or none when the generated DUST never comes. */
@@ -86,7 +94,6 @@ vi.mock('vaults-core/midnight/dust-registration.js', () => ({
 let dustPerBuild: bigint[] = [];
 /** Whether the shielded scan reports itself caught up. `false` makes the wait run out. */
 let shieldedCaught = true;
-let builds = 0;
 
 vi.mock('@midnightntwrk/testkit-js', () => ({
   MidnightWalletProvider: {
@@ -145,7 +152,7 @@ vi.mock('@midnightntwrk/midnight-js-protocol/v9', () => ({
   unshieldedToken: () => ({ raw: 'NIGHT_TOKEN' })
 }));
 
-const { bringUpWallet, noDustAfterTheDeadline } = await import('./wallet-bringup.js');
+const { bringUpWallet, FIRST_READ_WITHIN_MS, noDustAfterTheDeadline } = await import('./wallet-bringup.js');
 
 const bring = (opts = {}) =>
   bringUpWallet({}, {}, 'seed', NETWORK, '/tmp', {
@@ -157,6 +164,7 @@ const bring = (opts = {}) =>
 beforeEach(() => {
   trace = [];
   builds = 0;
+  neverReads = [];
   dustPerBuild = [];
   removed.length = 0;
   dustNow = [];
@@ -258,6 +266,29 @@ describe('bringUpWallet', () => {
     expect(trace).toContain('build#1');
     expect(trace).toContain('start(false)#1');
     expect(live.dust()).toBe(9n);
+  });
+
+  it('reads afresh, and removes the file, when a restored wallet never ends its first read', async () => {
+    installHow = 'restored';
+    neverReads = [0];
+    dustPerBuild = [9n, 9n];
+    const live = await bring();
+    /* RED WHEN: a kept state that cannot read on stops this run, and every later one from the same file. */
+    expect(removed).toEqual(['/tmp/stub-dust-cache.state']);
+    expect(trace).toContain('stop#0');
+    expect(live.dust()).toBe(9n);
+  });
+
+  it('stops, and removes no file, when a wallet read from the chain never ends its first read', async () => {
+    neverReads = [0];
+    /* RED WHEN: a read from the chain that ran out is started again without end. */
+    await expect(bring()).rejects.toThrow(/did not answer within/);
+    expect(removed).toEqual([]);
+  });
+
+  it('gives a read from the chain half an hour, since a wallet that paid many fees outgrew twelve minutes', () => {
+    /* RED WHEN: the wait is cut back below what such a wallet needs. */
+    expect(FIRST_READ_WITHIN_MS.fromTheChain).toBeGreaterThanOrEqual(30 * 60_000);
   });
 
   it('INSTALLS DUST AGAIN ON THE RETRY, because the retry builds a new wallet', async () => {

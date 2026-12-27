@@ -2,7 +2,7 @@ import type { ActEnded, ActingChannel, ActStop } from 'midnight-identity/profile
 import type { ActRequest } from 'midnight-identity/profile/request';
 
 import type { KeyringMarks } from '../keyring/held-keyring.js';
-import type { ActionDefinition, Held, StepEnd, Words } from './definition.js';
+import type { ActionDefinition, Held, StepEnd, StepStage, Words } from './definition.js';
 import type { StepShown } from './step-words.js';
 
 /** A signal aborted at Stop, and abortable on its own when the action ends or runs out of time. */
@@ -88,6 +88,8 @@ export interface RunState {
   readonly passed: readonly StepEnd[];
   /** Whether proposing counts as this seat's approval; absent until a step has read the seat. */
   readonly proposingApproves?: boolean;
+  /** What the step running now is doing, where it says. */
+  readonly doing?: StepStage;
 }
 
 /** What a question is about: what a step read, a fee from DUST after a hand-over, or how an earlier deposit ended. */

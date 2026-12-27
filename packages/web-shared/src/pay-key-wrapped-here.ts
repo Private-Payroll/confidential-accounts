@@ -10,6 +10,8 @@ import {
   seatsOwedThePayKey
 } from 'vaults-core/midnight/pay-key-wraps.js';
 
+import { MayStillLand } from './hand-over.js';
+
 /** The wrap one `sealToSeat` call carries, as `buildSealToSeatCall` takes it. */
 export interface PayKeyWrap {
   readonly recipient: Hex;
@@ -85,8 +87,8 @@ async function ownedHere<T extends { readonly leaf: Hex; readonly sealed: Hex }>
   return owed.filter((x) => x.leaf === doors.leaf || selfSealing.get(x.leaf)?.toLowerCase() !== x.sealed);
 }
 
-/** Whether nothing says this seal was refused before it was sent: one that went may have failed on the chain. */
-const mayHaveGone = (e: unknown): boolean => !saysNothingWasSent(e);
+/** Whether this seal went and is over, so it may have failed on the chain; one that may still land would be paid for twice. */
+const mayHaveGone = (e: unknown): boolean => !saysNothingWasSent(e) && !(e instanceof MayStillLand);
 
 /**
  * Seals the newest pay key this seat holds, checked by its commitment, to itself and each seat owed it with no copy of its

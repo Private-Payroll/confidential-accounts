@@ -121,6 +121,8 @@ export interface StepContext {
   ): Promise<T>;
   /** Says, once the step has read the person's seat, whether proposing counts as this seat's approval, so the window can say it does. */
   proposingApproves?(approves: boolean): void;
+  /** Says what the step is doing now, one stage at a time, shown beside it while it runs; null for nothing to say. */
+  doing?(stage: StepStage | null): void;
   /** Says that this wallet itself handed one transaction to the chain or to the company's own service without the page, which cannot see it; it counts as handed over and not confirmed when the action stops, and closes `confirm`. */
   sentByTheWallet(): void;
   /** Adds to what the action's end tells the page: only the parts the action's entry lists, all of them public. */
@@ -152,6 +154,18 @@ export interface StepContext {
   /** The person's saved keys, or null when the ask carried none. */
   readonly keyring: ActKeyring | null;
 }
+
+/** What a running step is doing now, as the window says beside it. */
+export type StepStage =
+  | 'building-vault'
+  | 'awaiting-network'
+  | 'adopting-vault'
+  | 'opening-pool'
+  | 'setting-secret'
+  | 'checking-records'
+  | 'encrypting-secrets'
+  | 'encrypting-pay-key'
+  | 'anchoring-records';
 
 /** How a step that did not fail ended, said by the step where it decides it: what it left to others or to a later press is never said as done. */
 export type StepEnd =

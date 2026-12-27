@@ -5,7 +5,7 @@ import type { VaultDeployExpectations } from 'vaults-core/wiring/deploy-and-hand
 import { browserVaultsMade } from 'vaults-web-shared/in-flight-in-this-browser.js';
 import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
 import { createCompanyVault } from 'vaults-web-shared/vault-created-and-started.js';
-import { type CreateVaultDoors, type SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
+import type { CreateVaultDoors, SecretKeptHere, VaultStage } from 'vaults-web-shared/vault-doors.js';
 import { VaultInfoRefused } from 'vaults-web-shared/vault-info-here.js';
 import type { VaultsMadeHere } from 'vaults-web-shared/vault-made-here.js';
 import { retiredBy, RetireRefused } from 'vaults-web-shared/vault-retire-round.js';
@@ -22,7 +22,14 @@ import {
 
 import { vaultDeployExpected } from '../chain/vault-deploy-expected.js';
 import type { CompanyReach } from './company-reach.js';
-import { type ActionDefinition, type ActionStep, type StepContext, StepRefused, type Words } from './definition.js';
+import {
+  type ActionDefinition,
+  type ActionStep,
+  type StepContext,
+  StepRefused,
+  type StepStage,
+  type Words
+} from './definition.js';
 import { type VaultKeysReach, vaultKeysShown, vaultKeysSteps } from './give-vault-keys.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 import { recordsKeepingTheSecret, rosterChecksOut, vaultDoorsFor } from './vault-doors-here.js';
@@ -145,6 +152,28 @@ const makingDoors = (
   }
 });
 
+/** What the window says for each stage the vault's start names; a stage left out leaves the words before it standing. */
+const SAID_FOR: Partial<Record<VaultStage, StepStage | null>> = {
+  'checking the committee': 'building-vault',
+  'building the vault': 'building-vault',
+  'sending the vault': 'awaiting-network',
+  'waiting for the chain': 'awaiting-network',
+  'adopting the vault': 'adopting-vault',
+  'opening the pool': 'opening-pool',
+  'reading the secret back': 'setting-secret',
+  'setting the secret': 'setting-secret',
+  'writing the sealed copies': 'setting-secret',
+  'waiting for approvals': null,
+  done: null
+};
+/** Tells the window what the vault's start says it is doing. */
+export const saidAsItGoes =
+  (ctx: Pick<StepContext, 'doing'>) =>
+  (stage: VaultStage): void => {
+    const said = SAID_FOR[stage];
+    if (said !== undefined) ctx.doing?.(said);
+  };
+
 /** Create a vault: the seat's vault keys given first, then the vault built, started and its secret set, in one action. */
 export function createVaultAction(reach: CreateVaultReach): ActionDefinition {
   return Object.freeze({
@@ -214,6 +243,7 @@ export function createVaultAction(reach: CreateVaultReach): ActionDefinition {
       const start: ActionStep = {
         title: { key: 'act.create-vault.step.start' },
         run: async (ctx) => {
+          ctx.doing?.('building-vault');
           /* The keys the wallet gave in the step before; the company is this step's own read, taken after that step's roster write. */
           await keys.given(ctx);
           const r = await keys.company(ctx);
@@ -225,7 +255,7 @@ export function createVaultAction(reach: CreateVaultReach): ActionDefinition {
           const info = title === undefined ? undefined : { name: title, description: intent.fields['about'] ?? '' };
           try {
             const doors = await adoptedAgainFrom(
-              makingDoors(vaultDoorsFor(ctx, r, reach), reach, r),
+              { ...makingDoors(vaultDoorsFor(ctx, r, reach), reach, r), progress: saidAsItGoes(ctx) },
               vault as Hex | undefined,
               intent.fields['retired']
             );

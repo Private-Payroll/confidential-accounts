@@ -218,6 +218,15 @@ describe('the launcher hands the pair over before the server exists', () => {
     );
   });
 
+  /* RED WHEN: the wallet is opened before the indexer is asked, or its long read is not kept before a fee is paid. */
+  it('asks the indexer before it opens the wallet, and keeps what the wallet read', () => {
+    const ask = launcher.indexOf('await refuseAnIndexerThatDoesNotAnswer(');
+    const opened = launcher.indexOf('await bringUpPayer()');
+    expect(ask).toBeGreaterThan(-1);
+    expect(ask).toBeLessThan(opened);
+    expect(launcher.indexOf('await saveWalletState(')).toBeGreaterThan(opened);
+  });
+
   /*
    * RED WHEN: the launcher brings up a company wallet again, or hands the
    * product a company side that holds keys.

@@ -104,6 +104,7 @@ export type FacadeForBalancing = Pick<
   | 'finalizeRecipe'
   | 'estimateTransactionFee'
   | 'submitTransaction'
+  | 'submissionService'
   | 'revert'
 >;
 

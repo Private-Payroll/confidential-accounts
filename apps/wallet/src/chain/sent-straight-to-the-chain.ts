@@ -2,12 +2,15 @@
  * The one way a transaction leaves this wallet: finished here, its fee added by a fee payer or paid from the person's own
  * DUST, sent by the wallet, and its ending read from the chain.
  */
-import type { FinalizedTx, SignSegment } from '@midnightntwrk/wallet-sdk';
+import { Transaction } from '@midnightntwrk/ledger-v9';
+import { DefaultForkSchedule, type FinalizedTx, type SignSegment, WalletTransaction } from '@midnightntwrk/wallet-sdk';
 import { fromBase64, toBase64 } from 'vaults-core/core/base64-bytes.js';
+import { redactSecrets } from 'vaults-core/core/redact-secrets.js';
 import type { SubmittedTransaction } from 'vaults-core/midnight/account-deploy.js';
 import { deadlineOf } from 'vaults-core/midnight/intent-lifetime.js';
 import { callNoLongerRuns, dustWasJustUsed, poolRefusalOf } from 'vaults-core/midnight/node-refusal.js';
 import { A_WALLET_WAITS_FOR_ITS_FEE_MS, withinItsTime } from 'vaults-core/midnight/payer-time.js';
+import { causesOf, submissionRejectionOf } from 'vaults-core/midnight/wallet-sdk-failure.js';
 import {
   type CallKept,
   type ChainCall,
@@ -18,6 +21,7 @@ import {
 } from 'vaults-web-shared/hand-over.js';
 
 import { onlyTheFeeAddedRefusal } from './a-sponsored-call-held-to-its-fee-only.js';
+import { actsOnThisWalletsLedger } from './carried.js';
 import type { BalanceDoors } from './deposit-paid-here.js';
 import { fieldOf } from './fields-read-off-unknown-values.js';
 import { FeeRefused, OwnFeeNotPaid, type OwnWalletFacade, paidFromOwnDust, said } from './paid-from-own-dust.js';
@@ -31,23 +35,50 @@ export interface LedgerForSending {
   };
 }
 
+/** A connection to the node: it takes a finished transaction, as base64, and is closed after the send. */
+export interface NodeForSending {
+  readonly send: (paid: string) => Promise<unknown>;
+  readonly close: () => Promise<void>;
+}
+
 /** What sending asks of the person's own wallet. */
 export interface OwnWalletDoors {
   readonly ledger: () => Promise<LedgerForSending>;
   readonly facade: () => Promise<OwnWalletFacade>;
   readonly signSegment: () => SignSegment;
   readonly stop?: () => Promise<void>;
+  /** The node alone, for a call finished and paid for elsewhere: no wallet is opened and nothing of the chain is read. */
+  readonly node?: () => Promise<NodeForSending>;
   /** The chain read beside a send, from the wallet's own indexer. Absent, only the submission itself says how it ended. */
   readonly chain?: ChainReader;
   /** How often the chain is read beside a send, and how long a send with no answer is waited for. */
   readonly pace?: { readonly lookEveryMs: number; readonly noAnswerAfterMs: number };
 }
 
+/** Finished bytes as the node's client takes them, read with this wallet's ledger. */
+const readAsFinished = (bytes: Uint8Array): FinalizedTx =>
+  WalletTransaction.adopt(
+    'Finalized',
+    Transaction.deserialize('signature', 'proof', 'binding', bytes),
+    DefaultForkSchedule.v9
+  );
+
 /** The paying account's wallet with its DUST part started too, since a fee is paid in DUST. */
 export const ownWalletFrom = (doors: BalanceDoors): OwnWalletDoors => ({
   ledger: doors.ledger,
   signSegment: doors.signSegment,
   ...(doors.stop === undefined ? {} : { stop: doors.stop }),
+  node: async () => {
+    const [{ makeDefaultSubmissionService }, { NODE_RPC_URL }] = await Promise.all([
+      import('@midnightntwrk/wallet-sdk/capabilities/submission'),
+      import('./facade.js')
+    ]);
+    const service = makeDefaultSubmissionService<FinalizedTx>({ relayURL: new URL(NODE_RPC_URL) });
+    return {
+      send: async (paid) => service.submitTransaction(readAsFinished(fromBase64(paid)), 'Finalized'),
+      close: () => service.close()
+    };
+  },
   facade: async () => {
     const f = await doors.facade();
     await f.dust.start(doors.dustKeys());
@@ -90,6 +121,15 @@ export interface Handed {
 
 /** A send with no answer is waited for this long before the person is told it may still land. */
 const PACE = { lookEveryMs: LOOK_EVERY_MS, noAnswerAfterMs: 10 * 60_000 };
+
+/** Why a send ended: the last cause beneath what was thrown, since the library's own words name none, with no address in it. */
+const whySending = (e: unknown): string =>
+  redactSecrets(
+    said(causesOf(submissionRejectionOf(e)).at(-1) ?? e).replace(/\b(?:wss?|https?):\/\/\S+/gu, 'the node')
+  );
+
+/** How long the chain is still watched once sending has ended in an error that does not say whether it was sent. */
+const WATCHED_AFTER_AN_ERROR_MS = 90_000;
 
 /** One finished transaction on its way: its bytes, what the chain knows it by, and which parts of it are its own. */
 interface OnItsWay {
@@ -207,7 +247,9 @@ export async function submittedAndSeen(
     lookEveryMs
   );
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopWatching: (late: 'late') => void = () => undefined;
   const late = new Promise<'late'>((resolve) => {
+    stopWatching = resolve;
     timer = setTimeout(() => resolve('late'), noAnswerAfterMs);
   });
   try {
@@ -221,10 +263,20 @@ export async function submittedAndSeen(
       if (refusal !== null) return await refusedUnlessSeen(refusal, watch.answered, noAnswerAfterMs);
       if (o.chain === undefined) throw new MayStillLand(said(first.error), { cause: first.error });
     }
+    const why = typeof first === 'object' && !first.ok ? whySending(first.error) : null;
+    if (why !== null) {
+      console.warn(`sending a call ended in an error, so the chain is watched a little longer: ${why}`);
+      clearTimeout(timer);
+      timer = setTimeout(() => stopWatching('late'), Math.min(WATCHED_AFTER_AN_ERROR_MS, noAnswerAfterMs));
+    }
     const then = typeof first === 'object' ? await Promise.race([watch.answered, late]) : first;
     if (then === 'failed') throw failedOnTheChain();
     if (then === 'landed') return { landed: true };
-    throw new MayStillLand('the network has not said whether it took this call');
+    throw new MayStillLand(
+      why === null
+        ? 'the network has not said whether it took this call'
+        : `the network does not show this call, and sending it ended in an error (${why})`
+    );
   } finally {
     clearTimeout(timer);
     watch.stop();
@@ -260,11 +312,24 @@ const handOver = (s: Sending): void => {
 export const networkSaid = (refusal: { readonly text: string }): string =>
   `the network did not take it (${refusal.text})`;
 
+/**
+ * Sends a call finished elsewhere. Until a wallet just opened has read past the fork, its facade refuses these bytes, so
+ * they go to the node by the facade's own client: the call spends nothing of this wallet and need not wait for that read.
+ */
+export const sentAsFinished = async (
+  f: Pick<OwnWalletFacade, 'state' | 'adoptTransaction' | 'submitTransaction' | 'submissionService'>,
+  paid: string
+): Promise<unknown> => {
+  const bytes = fromBase64(paid);
+  if (await actsOnThisWalletsLedger(f, 0)) return f.submitTransaction(f.adoptTransaction(bytes, 'Finalized'));
+  return f.submissionService.submitTransaction(readAsFinished(bytes), 'Finalized');
+};
+
 /** The paid transaction handed to whoever submits it. */
 const submitPaid = async (s: Sending, facade: () => Promise<OwnWalletFacade>, paid: string, tx: FinalizedTx | null) => {
   const straight = async (): Promise<unknown> => {
     const f = await facade();
-    return f.submitTransaction(tx ?? f.adoptTransaction(fromBase64(paid), 'Finalized'));
+    return tx === null ? sentAsFinished(f, paid) : f.submitTransaction(tx);
   };
   if (s.way.submit === undefined) return straight();
   return submittedOrStraight(s, paid, straight);
@@ -302,6 +367,11 @@ const onlyItsFee = (s: Sending, back: string): { readonly refused: string } | { 
   }
 };
 
+const reached = (node: NonNullable<OwnWalletDoors['node']>): Promise<NodeForSending> =>
+  node().catch((e: unknown) => {
+    throw nothing(`this wallet could not get ready to send the call (${said(e)})`);
+  });
+
 const opened = (s: Sending): Promise<OwnWalletFacade> =>
   s.o.facade().catch((e: unknown) => {
     throw nothing(`this wallet could not be opened to send the call (${said(e)})`);
@@ -314,7 +384,23 @@ const opened = (s: Sending): Promise<OwnWalletFacade> =>
 async function paidByThePayer(s: Sending, sponsor: NonNullable<FeeAndSubmit['sponsor']>): Promise<PayerPart> {
   if (!s.stillWanted()) throw nothing('the window was stopped before the call was sent');
   /* Opened before anybody is asked: a wallet that cannot send must not have a fee paid for it. */
-  const facade = s.way.submit === undefined ? await opened(s) : null;
+  const node = s.way.submit === undefined && s.o.node !== undefined ? await reached(s.o.node) : null;
+  try {
+    return await paidAndSent(s, sponsor, node);
+  } finally {
+    await node?.close().catch((e: unknown) => {
+      console.warn(`the connection to the node did not close: ${whySending(e)}`);
+    });
+  }
+}
+
+/** The payer's part, sent by `node` when there is one, and by the wallet opened whole when there is not. */
+async function paidAndSent(
+  s: Sending,
+  sponsor: NonNullable<FeeAndSubmit['sponsor']>,
+  node: NodeForSending | null
+): Promise<PayerPart> {
+  const facade = s.way.submit === undefined && node === null ? await opened(s) : null;
   await s.way.ready?.();
   /* When a fee would end is kept before the payer is asked, so no second press asks for another while it can land. */
   await s.way.kept?.feeAdded(null).catch((e: unknown) => {
@@ -344,7 +430,7 @@ async function paidByThePayer(s: Sending, sponsor: NonNullable<FeeAndSubmit['spo
   if (paid.until !== null) await Promise.allSettled([s.way.kept?.feeAdded(paid.until)]);
   if (!s.stillWanted()) throw new MayStillLand('the window was stopped before this wallet sent the call');
   const ended = await submittedAndSeen(s.o, s.mine, () =>
-    submitPaid(s, async () => facade ?? s.o.facade(), back.tx, null)
+    node === null ? submitPaid(s, async () => facade ?? s.o.facade(), back.tx, null) : node.send(back.tx)
   );
   if ('landed' in ended) return ended;
   /* An anchor the account outran is made again, so nobody is asked to pay for this one. */

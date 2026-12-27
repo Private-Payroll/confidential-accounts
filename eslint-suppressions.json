@@ -6509,9 +6509,6 @@
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 2
     },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 4
-    },
     "comments/at-most-two-lines": {
       "count": 10
     },

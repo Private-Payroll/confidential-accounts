@@ -32,39 +32,6 @@ export const DUST_FEE_FLOOR_PROBLEM = REQUESTED_FEE_FLOOR.problem;
 export const dustCachePath = (root: string, network: string, masterSeed: string) =>
   join(root, '.wallet-state', `dust-projections-${network}-${masterSeed.slice(0, 16)}.state`);
 
-/** How the indexer is asked over HTTP: a POST, answered with a body read as JSON. */
-type IndexerPost = (url: string, init: RequestInit) => Promise<{ json(): Promise<unknown> }>;
-
-/** The newest block the indexer holds, read now: `fields` of it, by GraphQL over HTTP. */
-async function newestBlock(
-  indexerHttpUrl: string,
-  fields: string,
-  post: IndexerPost
-): Promise<Readonly<Record<string, unknown>>> {
-  const answer = await post(indexerHttpUrl, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ query: `query { block { ${fields} } }` })
-  });
-  const held = (of: unknown, name: string): unknown =>
-    typeof of === 'object' && of !== null ? Reflect.get(of, name) : undefined;
-  const block = held(held(await answer.json(), 'data'), 'block');
-  if (typeof block !== 'object' || block === null) throw new Error('the indexer named no newest block');
-  return Object.fromEntries(Object.entries(block));
-}
-
-/**
- * The height of the newest block the indexer holds, read now: what a DUST view must cover before a fee is paid from it.
- *
- * @throws when the indexer does not answer or names no block
- */
-export async function networkHeightAt(indexerHttpUrl: string, post: IndexerPost = fetch): Promise<bigint> {
-  const height = (await newestBlock(indexerHttpUrl, 'height', post)).height;
-  if (typeof height !== 'number' && typeof height !== 'string') throw new Error('the indexer named no newest block');
-  /* A height BigInt cannot read throws here. */
-  return BigInt(height);
-}
-
 /** A sub-wallet whose state can be watched; anything less is reported as unknown progress. */
 interface Watched {
   readonly state?: {
@@ -109,7 +76,12 @@ export function reportSync(
     }
     const applied = field(latest, 'appliedIndex') ?? '?';
     const highest = field(latest, 'highestRelevantWalletIndex') ?? '?';
-    note(`  ${seconds}s  ${label} syncing: ${String(applied)} of ${String(highest)}`);
+    /* The DUST wallet reports nothing until its whole first read has ended, however well the indexer answers. */
+    note(
+      String(highest) === '0' || highest === '?'
+        ? `  ${seconds}s  ${label} reading; it says how far only once it has finished`
+        : `  ${seconds}s  ${label} syncing: ${String(applied)} of ${String(highest)}`
+    );
   }, everyMs);
   timer.unref();
   function stop(): void {
@@ -205,12 +177,8 @@ export const walletCachePath = (
   surface: 'shielded' | 'unshielded'
 ) => join(root, '.wallet-state', `${surface}-${network}-${masterSeed.slice(0, 16)}.state`);
 
-/** The age past which a DUST cache is not used: a stale view builds spend proofs the node refuses (error 170). A shielded or
- * unshielded state resumes from where it was saved at any age. */
-const maxDustCacheAgeMs = (): number => Number(process.env.MIDNIGHT_DUST_CACHE_MAX_AGE_MS || 3 * 60 * 60_000);
-
-/** Starts a wallet from its cache when the cache is young enough and the library accepts it, otherwise afresh. A cache the
- * library refuses is named: the file is what is wrong, and this run's save replaces it. */
+/** Starts a wallet from its cache when the library accepts it, at any age, otherwise afresh: whoever pays with it first waits
+ * for the newest block. A refused cache is named: the file is what is wrong, and this run's save replaces it. */
 async function fromCache<Wallet extends object>(
   what: string,
   cache: string,
@@ -220,26 +188,20 @@ async function fromCache<Wallet extends object>(
   let why = '';
   if (existsSync(cache)) {
     const ageMs = Date.now() - statSync(cache).mtimeMs;
-    if (what === 'DUST' && ageMs > maxDustCacheAgeMs()) {
+    const saved = readFileSync(cache, 'utf8');
+    try {
+      const restored = saved.trim() ? restore(saved) : null;
+      if (restored)
+        return {
+          wallet: restored,
+          how: 'restored',
+          detail: `resumed from a state ${(ageMs / 60_000).toFixed(0)} min old`
+        };
+    } catch (e) {
       why =
-        `the cached ${what} state was ${(ageMs / 3_600_000).toFixed(1)}h old and was NOT used — a stale view ` +
-        'builds a proof the node rejects (error 170), so this run resyncs';
-    } else {
-      const saved = readFileSync(cache, 'utf8');
-      try {
-        const restored = saved.trim() ? restore(saved) : null;
-        if (restored)
-          return {
-            wallet: restored,
-            how: 'restored',
-            detail: `resumed from a state ${(ageMs / 60_000).toFixed(0)} min old`
-          };
-      } catch (e) {
-        why =
-          `the cached ${what} state in ${cache} was refused by the wallet library (${String(field(e, 'message') ?? e).slice(0, 120)}); ` +
-          'the file is what is wrong, not the wallet or the fee floor. It was not used, this run resyncs, and ' +
-          'its save replaces the file; to keep it, move it aside before then';
-      }
+        `the cached ${what} state in ${cache} was refused by the wallet library (${String(field(e, 'message') ?? e).slice(0, 120)}); ` +
+        'the file is what is wrong, not the wallet or the fee floor. It was not used, this run resyncs, and ' +
+        'its save replaces the file; to keep it, move it aside before then';
     }
   }
   const wallet = await start();
@@ -516,7 +478,7 @@ export async function waitForDustAtTip(
   note: (s: string) => void,
   o: AtTipOptions = {}
 ): Promise<AtTipOutcome> {
-  const stallMs = o.stallMs ?? 60_000;
+  const stallMs = o.stallMs ?? 3 * 60_000;
   const totalMs = o.totalMs ?? 20 * 60_000;
   const pollMs = o.pollMs ?? 1_000;
   const printMs = o.printMs ?? 10_000;

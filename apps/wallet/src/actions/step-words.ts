@@ -1,6 +1,6 @@
 /** The one place a step's words are put together: its short form, the detail folded under it and the note always beside it. */
 import type { RunState } from './action-run-shapes.js';
-import type { ActionStep, StepEnd, Words } from './definition.js';
+import type { ActionStep, StepEnd, StepStage, Words } from './definition.js';
 
 /** What stands beside a step whatever becomes of it, never folded away. */
 export type StepNote =
@@ -44,11 +44,16 @@ export const STEP_NOTES: Readonly<Record<string, StepNote | 'counts-where-the-ro
   'act.withdraw-proposal.step.withdraw': 'cannot-be-undone'
 });
 
+/** The steps that say what they are doing while they run: their note is said before the action is approved, and never after. */
+const SAYS_WHAT_IT_DOES: ReadonlySet<string> = new Set(['act.create-vault.step.start', 'act.upkeep.step.last']);
+
 /** One step as the window lists it; without a state before the action is approved. */
 export interface StepShown {
   readonly title: Words;
   readonly detail: Words;
   readonly note: StepNote | null;
+  /** What it is doing now, only while it runs. */
+  readonly doing?: StepStage;
   readonly state: StepState | null;
 }
 
@@ -63,14 +68,22 @@ const noteOf = (key: string, proposingApproves: boolean | undefined): StepNote |
 export const stepsShown = (
   steps: readonly ActionStep[],
   of: (n: number) => StepState | null,
-  proposingApproves?: boolean
+  proposingApproves?: boolean,
+  doing?: StepStage
 ): readonly StepShown[] =>
   steps.map(({ title }, i) => {
     const state = of(i + 1);
     const note = noteOf(title.key, proposingApproves);
     /* A proposal somebody else had raised, or one never reached, took no approval from here. */
     const none = note === 'counts-as-approval' && (state === 'not-needed' || state === 'not-run');
-    return { title, detail: { ...title, key: `${title.key}.detail` }, note: none ? null : note, state };
+    const saidBefore = state !== null && SAYS_WHAT_IT_DOES.has(title.key);
+    return {
+      title,
+      detail: { ...title, key: `${title.key}.detail` },
+      note: none || saidBefore ? null : note,
+      ...(state === 'running' && doing !== undefined ? { doing } : {}),
+      state
+    };
   });
 
 /** Where step `n` is while the action runs, or while its one question waits for the person. */
