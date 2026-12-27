@@ -1,32 +1,30 @@
 import { useState } from 'react';
 import { AlertDescription, Button, useText } from 'vaults-ui';
+
+import type { RunLeg, RunRow } from '../adapters/company-rows.js';
 import {
   PAY_RUN_WHY,
   payRun,
-  PROPOSAL_ACTED,
-  WHY,
   type PayRunActed,
-  type PayRunWhy
+  type PayRunWhy,
+  PROPOSAL_ACTED,
+  WHY
 } from '../adapters/proposal-acts.js';
-import type { RunLeg, RunRow } from '../adapters/company-rows.js';
 import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
 import { useMonth } from '../records/parts.js';
-import { ActDone, ActOutcome, ActStopped, type ActPhase } from '../records/proposal-act.js';
+import { ActDone, ActOutcome, type ActPhase, ActStopped } from '../records/proposal-act.js';
 import { PublicFacts } from '../records/public-facts.js';
-import { PanelFooter } from '../shell/right-panel.js';
+import { useVaultCalled } from '../records/vault-names.js';
 import { useSession } from '../session.js';
+import { PanelFooter } from '../shell/right-panel.js';
 
-/**
- * PAY ONE LEG OF AN APPROVED RUN, in the shell's panel: it shows the run and what paying makes public on the network (`PublicFacts`)
- * before Pay, asks the wallet once for the leg shown when Pay is pressed, and keeps the wallet's own answer on screen: how many were
- * paid and are still owed, a leg the network already shows paid, one still waiting for approvals, or the reason it stopped. It is
- * drawn in the panel and never under the page's records: they are read again after a payment and stand empty while they read, which
- * would take the result with them.
- */
-export function PayRun({ run, leg, vaultName }: { run: RunRow; leg: RunLeg; vaultName: string }) {
+/** Pays one leg of an approved run, in the panel: what paying makes public is shown before Pay, the wallet is asked once, and
+ * its answer stays while the records are read again. `vaultName` is what the vault is called where the company's list has none. */
+export function PayRun({ run, leg, vaultName: numbered }: { run: RunRow; leg: RunLeg; vaultName: string }) {
   const view = useCompanyView();
   const t = useText();
   const month = useMonth();
+  const vaultName = useVaultCalled()(leg.vault) ?? numbered;
   const { person, company } = useSession();
   const { reload } = useCompanyRecords();
   const [phase, setPhase] = useState<ActPhase>(null);

@@ -1,15 +1,8 @@
 /** What a transaction proved on a signer's device may do before the service pays to send it. */
 import type { Binding, PreBinding, Proof, SignatureEnabled, Transaction } from '@midnightntwrk/ledger-v9';
 
-import {
-  bare,
-  movesNoPrivateCoin,
-  movesNoPublicCoin,
-  nameOf,
-  paysNoFeeOfItsOwn,
-  type SubmittedTransaction
-} from '../midnight/account-deploy.js';
-import { privateOffersOf } from './what-a-transaction-carries.js';
+import { bare, type SubmittedTransaction } from '../midnight/account-deploy.js';
+import { callsAloneIn, callsIn } from './what-a-transaction-carries.js';
 
 const CALLS_NOTHING =
   "this transaction calls nothing, so there is nothing of this company's to send. " +
@@ -26,34 +19,21 @@ const MOVES_COINS =
  * @param contractAddress the company's contract, in any spelling of it
  */
 export function refusalForProven(tx: SubmittedTransaction, contractAddress: string): string | null {
-  if (!privateOffersOf(tx).every(movesNoPrivateCoin)) return MOVES_COINS;
-  const own = bare(contractAddress);
-  let calls = 0;
-  for (const intent of tx.intents?.values() ?? []) {
-    if (
-      !movesNoPublicCoin(intent.guaranteedUnshieldedOffer) ||
-      !movesNoPublicCoin(intent.fallibleUnshieldedOffer) ||
-      !paysNoFeeOfItsOwn(intent)
-    ) {
-      return MOVES_COINS;
-    }
-    for (const action of intent.actions) {
-      if (!('entryPoint' in action)) {
-        return (
-          "this transaction does something other than call this company's contract, and " +
-          'the product pays only for those calls. Nothing was sent.'
-        );
-      }
-      if (bare(action.address) !== own) {
-        return (
-          "this transaction calls a contract that is not this company's, and the product " +
-          "pays only for calls to the company's own. Nothing was sent."
-        );
-      }
-      calls += 1;
-    }
+  const calls = callsAloneIn(tx);
+  if (calls === 'not-a-call') {
+    return (
+      "this transaction does something other than call this company's contract, and " +
+      'the product pays only for those calls. Nothing was sent.'
+    );
   }
-  return calls === 0 ? CALLS_NOTHING : null;
+  if (typeof calls === 'string') return MOVES_COINS;
+  if (calls.some((call) => !call.startsWith(`${bare(contractAddress)}/`))) {
+    return (
+      "this transaction calls a contract that is not this company's, and the product " +
+      "pays only for calls to the company's own. Nothing was sent."
+    );
+  }
+  return calls.length === 0 ? CALLS_NOTHING : null;
 }
 
 /**
@@ -61,10 +41,8 @@ export function refusalForProven(tx: SubmittedTransaction, contractAddress: stri
  * `circuit`: a record must never say one call while the chain is handed another, or two.
  */
 export function refusalUnlessOnlyACallTo(tx: SubmittedTransaction, circuit: string): string | null {
-  const names = [...(tx.intents?.values() ?? [])].flatMap((intent) =>
-    intent.actions.map((action) => ('entryPoint' in action ? nameOf(action.entryPoint) : null))
-  );
-  if (names.length === 1 && names[0] === circuit) return null;
+  const calls = callsIn([...(tx.intents?.values() ?? [])].flatMap((intent) => intent.actions));
+  if (calls?.length === 1 && calls[0]?.endsWith(`/${circuit}`) === true) return null;
   return (
     `this transaction is not the one call to "${circuit}" it was sent as, so it was not paid for and ` +
     'nothing was written down. Nothing was sent.'

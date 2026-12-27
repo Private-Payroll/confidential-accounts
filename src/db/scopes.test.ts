@@ -348,8 +348,8 @@ describe('an invitation is read and written under its token alone', () => {
     expect(await store.openInvitation(inviteKeyOf('tok-none'))).toBeNull();
   });
 
-  it('a seat is not requested by someone already on the company, nor held once its invitation is taken back', async () => {
-    // RED WHEN: a member's seat request is filed, or a revoked invitation's seat is held.
+  it('a seat is not requested by someone already on the company', async () => {
+    // RED WHEN: a member's seat request is filed.
     const { store, scopes } = await opened(account('c1'));
     const c1 = store.at(scopes[0]!);
     await c1.write((ops) => ops.putInvite(invite('tok-1'), 0));
@@ -358,10 +358,6 @@ describe('an invitation is read and written under its token alone', () => {
     expect(await at.fileSeatRequest(waiting('sgn_9', 'usr_a'), read, read)).toBe('already-on-this-account');
     expect(await at.fileSeatRequest(waiting('sgn_1', 'usr_n'), read, { ...read, subjectId: 'sgn_1' })).toBe('filed');
     expect(await at.waitsFor('sgn_1', 'usr_n')).toBe(true);
-    expect(typeof (await at.holdSeat(60_000))).toBe('number');
-    const now = (await at.invite())!;
-    await c1.write((ops) => ops.putInvite({ ...now, revokedAt: 'x' }, versionOf(now)));
-    expect(await at.holdSeat(60_000)).toBe('taken-back');
   });
 
   it('a link writes only its own invitation, never another of the same company', async () => {

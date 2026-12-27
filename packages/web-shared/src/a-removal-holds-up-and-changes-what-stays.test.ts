@@ -56,7 +56,7 @@ const chargeDoorsOver = (records: CompanyRecordsHere): Parameters<typeof chargeT
   records,
   accountId: ACC,
   viewingKey: KEY,
-  filer: 'f1'.repeat(32),
+  handOver: { path: 'chain' },
   account: accountAddressFrom('cc'.repeat(32)),
   indexer: async () => null,
   builder: aWorkerAnswering({}),

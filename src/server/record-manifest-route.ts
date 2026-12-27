@@ -19,7 +19,6 @@ import {
   proposalEntry,
   recordKeyOf,
   runEntry,
-  supersededSaid,
   vaultRecordEntry
 } from 'vaults-core/midnight/record-manifest.js';
 import {
@@ -33,10 +32,10 @@ import { COMPANY_RECORD_KINDS, WIRE_RECORDS } from 'vaults-core/midnight/sealed-
 import { filerSeatIn, FILING_REFUSAL } from 'vaults-core/midnight/seat-directory.js';
 import { z } from 'zod';
 
-import type { ManifestRefusal } from '../db/company-store/manifest.js';
 import type { PostgresStore } from '../db/postgres-store.js';
 import { aReaderMay, type CompanyWriteScopeOf } from '../db/scopes.js';
 import type { PostgresCompanyRecords } from '../db/vault-records.js';
+import { notEnteredSaid } from './entered-with-its-filing.js';
 import { readerAskedBeyondItsKinds, readerKindsOf } from './readers-route.js';
 import { companyScopeOf, readHere } from './request-scope.js';
 import {
@@ -108,37 +107,6 @@ export const filedAsIn =
         return null;
     }
   };
-
-/** The answer to entries the store would not enter, in words that say what to do. */
-const notEnteredAnswer = (
-  notNext: ManifestRefusal
-): { readonly status: number; readonly body: Record<string, unknown> } => {
-  const { entry, why } = notNext;
-  if (why === 'superseded') {
-    return {
-      status: 409,
-      body: { refused: 'superseded', error: `${supersededSaid(entry, notNext.newest)}. Nothing was entered.` }
-    };
-  }
-  return {
-    status: 409,
-    body:
-      why === 'rolled-back'
-        ? {
-            refused: 'rolled-back',
-            error:
-              `the entry for version ${entry.version} of ${entry.store} record ${entry.id} names the bytes an ` +
-              'earlier version of it already names, and a record never goes back to older bytes. File it as it is now, then enter that. ' +
-              'Nothing was entered.'
-          }
-        : {
-            refused: 'not-a-newer-version',
-            error:
-              `the entry for version ${entry.version} of ${entry.store} ` +
-              `record ${entry.id} is not newer than every version the company's records name. Reload the page and file it again. Nothing was entered.`
-          }
-  };
-};
 
 export const recordManifestRoutes = (deps: {
   readonly signedIn: express.RequestHandler;
@@ -246,8 +214,7 @@ export const recordManifestRoutes = (deps: {
     }
     const notNext = await at.write((ops) => ops.enterInManifest(entries));
     if (notNext !== null) {
-      const a = notEnteredAnswer(notNext);
-      res.status(a.status).json(a.body);
+      res.status(409).json(notEnteredSaid(notNext, 'Nothing was entered.'));
       return;
     }
     res.status(201).json({ entered: entries.map(entryIdOf) });
@@ -340,8 +307,7 @@ export const recordManifestRoutes = (deps: {
       }
       const refused = await deps.store.at(companyScopeOf(res)).write((ops) => ops.fileTreeHeader(header, given));
       if (refused !== null && typeof refused !== 'string') {
-        const { status, body } = notEnteredAnswer(refused);
-        res.status(status).json(body);
+        res.status(409).json(notEnteredSaid(refused, 'Nothing was entered.'));
         return;
       }
       if (refused !== null) {

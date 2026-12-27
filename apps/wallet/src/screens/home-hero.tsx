@@ -1,40 +1,26 @@
-import { useContext, useEffect, useRef, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
 import type { Identity, Secret } from 'midnight-identity';
-import { INDEXER_HOST } from '../config.js';
+import type { CSSProperties, ReactNode } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { Button, Card, CardContent, CardDescription, CardHeader, Input, Label, Separator, Skeleton } from 'vaults-ui';
+
+import type { OwnedAddress } from '../accounts/owned-address.js';
+import { defaultNameOf, hueOf, MAIN_ACCOUNT } from '../accounts/subwallets.js';
+import { dustFromSpecks, exactSpecks, exactStars, nightFromStars } from '../chain/amount.js';
 import type { BalanceState, StopBalance } from '../chain/balance.js';
 import { BalanceEnginesContext } from '../chain/balance-context.js';
-import { dustFromSpecks, exactSpecks, exactStars, nightFromStars } from '../chain/amount.js';
 import { otherTokenLines, shortColour, smallestUnits } from '../chain/shielded-tokens.js';
-import type { OwnedAddress } from '../accounts/owned-address.js';
-import { MAIN_ACCOUNT, defaultNameOf, hueOf } from '../accounts/subwallets.js';
-import { WalletSwitcher } from '../shell/switcher.js';
-import { FAUCET_NAME } from './network-words.js';
-import { Mark } from '../shell/mark.js';
-import { Button, Card, CardContent, CardDescription, CardHeader, Input, Label, Separator, Skeleton } from 'vaults-ui';
 import { StatusBadge } from '../components/status.js';
+import { INDEXER_HOST } from '../config.js';
 import { GLYPH, Glyph } from '../glyphs.js';
-
-/* ----------------------------------------------------------------- the hero */
+import { Mark } from '../shell/mark.js';
+import { WalletSwitcher } from '../shell/switcher.js';
+import { DustActions } from './home-dust.js';
+import { FAUCET_NAME } from './network-words.js';
 
 const asClock = (ms: number): string =>
   new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
-/* `asMoment` MOVED to `shell/wallet-balances.tsx` with the rows that call it.
- * It was never the money card's — the card's own clock is `asClock` above —
- * and the freeze is on the card, whose bytes are unchanged. */
-
-/**
- * THE TOKEN LIST, AS DATA. *"build the list so more rows
- * slot in."* A third token is an entry here; it is not a redesign.
- *
- * THE ORDER IS DELIBERATE. Unshielded first, because that is the address the
- * ordinary route pays and the one the faucet pays — the wallet spent a whole
- * milestone showing a shielded zero over money that had arrived unshielded.
- *
- * `hero` IS TRUE FOR EXACTLY ONE OF THEM. Two display-sized numbers on one
- * screen is not a hierarchy.
- */
+/** The three balances, in the order they are shown. Unshielded first: it is the kind an ordinary transfer pays. */
 const TOKEN_LINES: readonly {
   readonly kind: 'unshielded' | 'shielded' | 'dust';
   readonly title: string;
@@ -52,23 +38,7 @@ const TOKEN_LINES: readonly {
   { kind: 'dust', title: 'DUST — pays transaction fees', hero: false }
 ];
 
-/**
- * THE HERO — which wallet is open, what is in it, and the two controls that
- * change either.
- *
- * IT IS KEYED BY ACCOUNT in `Home`, so switching wallets remounts it: the old
- * wallet's sync stops in cleanup and the new wallet starts from the honest "not
- * asked" state. A number must never linger over a different wallet's name.
- *
- * THE SWITCH OPENS THE SAME SWITCHER THE SIDEBAR FOOTER USES —
- * `shell/switcher.tsx`, one implementation, two doors. A second list here would
- * be that shape moved into the chrome.
- *
- * THE PENCIL IS NOT COSMETIC. Mechanically the ten
- * slots always exist, but to a person a slot with no name and no history is not
- * an account — **so naming is the act of creation**, and on an unnamed slot the
- * control reads *"Name this wallet"* rather than *"Rename"*.
- */
+/** The open wallet: its name, its balances, and what changes either. `Home` keys it by account, so a switch starts it afresh. */
 export function HeroCard({
   identity,
   secret,
@@ -96,8 +66,7 @@ export function HeroCard({
   const stopShielded = useRef<StopBalance | null>(null);
   const stopUnshielded = useRef<StopBalance | null>(null);
   const stopDust = useRef<StopBalance | null>(null);
-  /* Mounted per wallet, so this cleanup is what guarantees at most one wallet
-   * is ever syncing live — the one on screen. */
+  /* Stops the reading when another wallet opens, so at most one is ever read live. */
   useEffect(
     () => () => {
       stopShielded.current?.();
@@ -107,10 +76,7 @@ export function HeroCard({
     []
   );
 
-  /* The press reads both kinds of NIGHT, and the fee tank too. A
-   * wallet that read only the shielded balance was showing zero over money that
-   * arrived the ordinary way — and a wallet that never reads DUST cannot say
-   * why sending is impossible. */
+  /* Every balance is read by the one press: money can arrive as either kind of NIGHT, and DUST pays the fees. */
   const check = (): void => {
     stopShielded.current?.();
     stopUnshielded.current?.();
@@ -126,6 +92,7 @@ export function HeroCard({
   const stateOf = (kind: 'unshielded' | 'shielded' | 'dust'): BalanceState | null =>
     kind === 'dust' ? dust : kind === 'shielded' ? shielded : unshielded;
 
+  const hue: CSSProperties & Record<'--wallet-hue', string> = { '--wallet-hue': String(hueOf(account)) };
   const asked = shielded !== null || unshielded !== null || dust !== null;
   const anyFailed = shielded?.name === 'failed' || unshielded?.name === 'failed' || dust?.name === 'failed';
   const anySynced = shielded?.name === 'synced' || unshielded?.name === 'synced' || dust?.name === 'synced';
@@ -134,7 +101,7 @@ export function HeroCard({
     <Card
       data-hero=""
       data-account={account}
-      style={{ '--wallet-hue': String(hueOf(account)) } as CSSProperties}
+      style={hue}
       className="border-l-4 border-l-[hsl(var(--wallet-hue)_65%_62%)]"
     >
       <HeroHeader
@@ -166,6 +133,8 @@ export function HeroCard({
           anySynced={anySynced}
           anyFailed={anyFailed}
         />
+        <Separator decorative />
+        <DustActions identity={identity} account={account} />
       </CardContent>
     </Card>
   );
@@ -194,8 +163,7 @@ function HeroHeader({
   return (
     <>
       <CardHeader>
-        {/* THE OWNER LINE: a number never appears without the wallet it
-         * belongs to, and a personal name never travels without its slot. */}
+        {/* A number never appears without the wallet it belongs to. */}
         <div className="wallet-owner flex flex-wrap items-center gap-2">
           <Mark address={owned.address.bech32} account={account} size={28} />
           <StatusBadge tone="accent" data-wallet-name="">
@@ -350,21 +318,7 @@ function HeroBalances({
   );
 }
 
-/**
- * ONE LINE OF THE TOKEN LIST, unchanged.
- *
- * Zero and "I do not know" are different facts: `synced` is the ONLY state that
- * renders a number, it says which moment it was true of, and the failed state
- * says out loud that it is not a zero.
- *
- * `hero` CHANGES THE SIZE AND NOTHING ELSE. The same states, the same
- * sentences, the same `data-kind` hook — a line that said less because it was
- * smaller would be a second, quieter version of the honesty this card is for.
- *
- * THE SKELETON IS ONLY EVER SHOWN WHILE SOMETHING IS ARRIVING: a dead
- * network may never read as a wait that never ends, so `failed` has words and
- * no skeleton, and the sentence beside every skeleton says what is happening.
- */
+/** One balance. Only `synced` shows a number: a wait or a failure is never told as a zero. */
 function BalanceLine({
   kind,
   title,
@@ -378,9 +332,6 @@ function BalanceLine({
   readonly state: BalanceState | null;
   readonly owner: string;
 }): ReactNode {
-  /* One state shape, two tokens: the state's atomic amount renders in the
-   * line's own unit — STARs → tNIGHT, SPECKs → tDUST — always exactly, always
-   * with the atomic figure beside it (§7.17). */
   const arriving = state?.name === 'connecting' || state?.name === 'syncing';
   return (
     <div data-kind={kind} aria-busy={arriving ? 'true' : undefined}>
@@ -467,12 +418,7 @@ function SyncedFigure({
       {kind !== 'dust' &&
         state.others !== undefined &&
         otherTokenLines(state.others).map(([colour, amount]) => (
-          /* EVERY OTHER TOKEN THIS LINE HOLDS, private on the shielded line
-           * and public on the unshielded one, one plain line each, after
-           * NIGHT's. The wallet has no name and no scale for these, so the
-           * amount is in the token's smallest unit and the token is named by
-           * its colour: short, with the whole colour beside it. Only held
-           * tokens get a line; there is no zero line for a token not held. */
+          /* No name or scale is known for these, so each is told in its smallest unit and named by its colour. */
           <p key={colour} className="m-0 mt-1 text-sm text-foreground" data-token={colour}>
             {smallestUnits(amount)} of token{' '}
             <span className="font-mono" title={colour}>
@@ -482,21 +428,14 @@ function SyncedFigure({
           </p>
         ))}
       {kind === 'shielded' && state.others === undefined && (
-        /* A SAVED FIGURE FROM BEFORE OTHER TOKENS WERE RECORDED. It knows
-         * NIGHT and nothing else, so it says that, rather than showing no
-         * other token as if there were none. */
+        /* The figure was saved before other tokens were recorded, so it says so instead of showing none. */
         <p className="m-0 mt-1 text-xs text-muted-foreground" data-others="not-recorded">
           Other private tokens are not recorded in this saved figure. A completed check of this wallet&rsquo;s balance
           reads them.
         </p>
       )}
       {kind === 'shielded' && (
-        /* THE PRIVATE BALANCE LINE, and the copy is the point of it. Private
-         * value on this ledger is minted by a contract; there is no step that
-         * moves public NIGHT in. A mint writes its amount into the public
-         * record even though the coin it makes is private, so the sentence
-         * says so rather than calling everything on this line private from
-         * the start. A zero is what the last completed read found. */
+        /* A mint writes its amount in public though its coin is private, so this line says so. */
         <p className="m-0 mt-1 text-xs text-muted-foreground">
           Money sent to you privately appears here: NIGHT above, and any other token on its own line, in that
           token&rsquo;s smallest unit. Private value on this ledger is minted by a contract, and the amount of a mint is
@@ -506,9 +445,9 @@ function SyncedFigure({
       )}
       {kind === 'dust' && state.night === 0n && (
         <p className="m-0 mt-1 text-xs text-muted-foreground">
-          A real zero, not an unknown: DUST is not paid in — it grows over time from NIGHT that has been{' '}
-          <strong>registered</strong> for generation, and this wallet has registered none yet. Without DUST no fee can
-          be paid, so nothing can be sent.
+          A real zero, not an unknown: DUST is not paid in. It grows over time from NIGHT that has been{' '}
+          <strong>registered</strong> for it. If this wallet has registered none yet, turn your NIGHT into DUST below.
+          Without DUST no fee can be paid from this wallet.
         </p>
       )}
     </>

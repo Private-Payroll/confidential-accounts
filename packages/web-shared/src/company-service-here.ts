@@ -1,30 +1,30 @@
-/*
- * THE COMPANY'S CHOICE OF SERVICE, READ BY ONE FUNCTION FOR THE WALLET AND THE PAGE. Each version filed is judged
- * against the company's directory as this device believes it, opened with this seat's key or the company's key, and
- * counted only while its filer is seated; a choice that cannot be read whole is said as unread, never taken as ours.
- */
-import { canonical, unwrapKey, type Hex } from 'vaults-core/core/crypto.js';
-import {
-  fromCompanyWire,
-  verifiedCompanyFiler,
-  type SealedCompanyRecord
-} from 'vaults-core/midnight/sealed-record-wire.js';
-import type { CompanyRecordAsked } from './records-source.js';
+/* The company's choice of service, read the same way for the wallet and the page: each version judged against the
+ * directory this device believes. A choice that cannot be read whole is said as unread, never taken as ours. */
+import { canonical, type Hex, unwrapKey } from 'vaults-core/core/crypto.js';
+import { becauseOf } from 'vaults-core/core/refused-because.js';
 import {
   COMPANY_SERVICE_RECORD,
+  type CompanyService,
   openCompanyService,
   openedWithTheCompanyKey,
-  serviceInForce,
-  type CompanyService,
   type ServiceInForce,
+  serviceInForce,
   type ServiceOpener,
   type ServiceVersion
 } from 'vaults-core/midnight/company-service-record.js';
-import { companyRecordKey } from 'vaults-core/midnight/seat-directory.js';
 import { companyRecordEntry, recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
-import type { CompanyKeyHere } from './company-key-here.js';
+import {
+  fromCompanyWire,
+  type SealedCompanyRecord,
+  verifiedCompanyFiler
+} from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordKey } from 'vaults-core/midnight/seat-directory.js';
+
 import type { companyJudges } from './company-judges.js';
-import { filingRefusalCodeOf, judgeIn, seatNotBelievedHere, type DirectoryHere } from './vault-page-doors.js';
+import type { CompanyKeyHere } from './company-key-here.js';
+import type { FilingRefusal } from './record-refused-here.js';
+import type { CompanyRecordAsked } from './records-source.js';
+import { type DirectoryHere, judgeIn, seatNotBelievedHere } from './vault-page-doors.js';
 
 type DirectoryHereFor = ReturnType<typeof companyJudges>['directoryHereFor'];
 
@@ -41,12 +41,8 @@ export interface ServiceReach {
   readonly opener: ServiceOpener;
 }
 
-/**
- * How this seat opens a version of the company's choice of service: its own copy with `keyOf`, which the caller makes
- * from the secret it holds, and the company's copy with the company's key at the version's epoch, as this device holds
- * it (`keyAt`, which throws for an epoch it holds no key for). The keys stay with the caller; the record is handed only
- * the opened copy.
- */
+/** How this seat opens a version of the choice: its own copy with `keyOf`, and the company's copy with `keyAt`, which
+ * throws for an epoch this device holds no key for. The keys stay with the caller. */
 export const serviceOpenerFor = (
   accountId: string,
   signerId: string,
@@ -58,10 +54,8 @@ export const serviceOpenerFor = (
   companyCopy: openedWithTheCompanyKey(accountId, (epoch) => companyKeys.keyAt(epoch))
 });
 
-/**
- * The opener of a page that holds the device's signer for the company (`deviceSignerFrom`, made from the company's key and
- * not a seat's own secret): its own copy is opened with that signer's wrapping key, here and nowhere else on the page.
- */
+/** The opener of a page that holds the device's signer for the company (`deviceSignerFrom`), not a seat's own secret: its
+ * copy is opened with that signer's wrapping key, here and nowhere else on the page. */
 export const serviceOpenerOfSigner = (
   accountId: string,
   me: { readonly signerId: string; readonly wrappingSecret: Hex },
@@ -72,21 +66,36 @@ export const serviceOpenerOfSigner = (
 /** The company's choice of service as read, or why it could not be read whole. */
 export type ServiceRead = ServiceInForce | { readonly unread: string };
 
-const whyOf = (e: unknown): string =>
-  String((e as Error)?.message ?? e)
-    .replace(/\s*Nothing was [a-z ]+\.?/giu, '')
-    .replace(/\.\s*$/u, '');
+const whyOf = (e: unknown): string => becauseOf(e).replace(/\.\s*$/u, '');
 
-/**
- * The versions of the company's choice of service this seat counts, read as `companyServiceHere` reads them, for
- * an act that files the next version: it seals and counts from what this returns. Any read that fails is unread.
- */
+/** Every version of the company's choice of service its anchored records name: those anchored, and those entered since. */
+export const versionsNamedIn = (
+  records: Pick<DirectoryHere['records'], 'history' | 'notYetAnchored'>
+): readonly number[] => {
+  const key = recordKeyOf({ store: 'company', ...COMPANY_SERVICE_RECORD });
+  return [
+    ...(records.history.get(key) ?? []).map((v) => v.version),
+    ...records.notYetAnchored.filter((e) => recordKeyOf(e) === key).map((e) => e.version)
+  ];
+};
+
+/** Why the company's records say the record was withheld; a judge that cannot say is taken as withholding it. */
+const withheldIn = (
+  judge: ReturnType<typeof judgeIn>,
+  read: { readonly store: 'company'; readonly kind: string; readonly id: string }
+): string | null =>
+  judge.withheld === undefined
+    ? "this wallet cannot tell which versions the company's records hold"
+    : judge.withheld(read);
+
+/** The versions of the company's choice of service this seat counts, read as `companyServiceHere` reads them, for
+ * an act that files the next version: it seals and counts from what this returns. Any read that fails is unread. */
 export async function companyServiceFiledHere(r: ServiceReach): Promise<ServiceFiled | ServiceUnread> {
   const { kind, id } = COMPANY_SERVICE_RECORD;
   try {
-    const [b] = (await r.records([{ kind, id, every: true }])) as readonly (
-      { versions?: unknown } | null | undefined
-    )[];
+    const answered = await r.records([{ kind, id, every: true }]);
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the service's answer, whose versions are each checked below
+    const [b] = answered as readonly ({ versions?: unknown } | null | undefined)[];
     const served = Array.isArray(b?.versions)
       ? b!.versions.map((m) => fromCompanyWire(m, { company: r.accountId, kind, id }).sealed)
       : [];
@@ -101,7 +110,7 @@ export async function companyServiceFiledHere(r: ServiceReach): Promise<ServiceF
     const named = versionsNamedIn(here.records);
     return serviceVersionsFrom(served, {
       company: r.accountId,
-      judge,
+      refusal: judge.refusal,
       needed: here.holders.policyBar ?? here.holders.approvals,
       me: r.opener,
       named,
@@ -116,26 +125,6 @@ export async function companyServiceFiledHere(r: ServiceReach): Promise<ServiceF
   }
 }
 
-/** Why the company's records say the record was withheld; a judge that cannot say is taken as withholding it. */
-const withheldIn = (
-  judge: ReturnType<typeof judgeIn>,
-  read: { readonly store: 'company'; readonly kind: string; readonly id: string }
-): string | null =>
-  judge.withheld === undefined
-    ? "this wallet cannot tell which versions the company's records hold"
-    : judge.withheld(read);
-
-/** Every version of the company's choice of service its anchored records name: those anchored, and those entered since. */
-export const versionsNamedIn = (
-  records: Pick<DirectoryHere['records'], 'history' | 'notYetAnchored'>
-): readonly number[] => {
-  const key = recordKeyOf({ store: 'company', ...COMPANY_SERVICE_RECORD });
-  return [
-    ...(records.history.get(key) ?? []).map((v) => v.version),
-    ...records.notYetAnchored.filter((e) => recordKeyOf(e) === key).map((e) => e.version)
-  ];
-};
-
 /** The versions of the company's choice of service a seat counts, the seats a choice needs, and the highest served. */
 export interface ServiceFiled {
   readonly versions: readonly ServiceVersion[];
@@ -146,11 +135,8 @@ export interface ServiceFiled {
   readonly unentered?: SealedCompanyRecord;
 }
 
-/**
- * The choice could not be read whole. `fileOver` is set when the only reasons are ones a seat resolves by filing the
- * next version: the newest served was never entered, a version this seat cannot open is passed over below the bar,
- * or the choice agreed is no longer agreed by the signers seated now. It holds what this seat counts after them.
- */
+/** The choice could not be read whole. `fileOver` is what this seat counts, set only when filing the next version is
+ * what resolves it. */
 export interface ServiceUnread {
   readonly unread: string;
   readonly fileOver?: ServiceFiled;
@@ -159,14 +145,14 @@ export interface ServiceUnread {
 /** What `serviceVersionsFrom` is given beside the versions served. */
 interface ServiceReadDoors {
   readonly company: string;
-  readonly judge: (
+  readonly refusal: (
     filer: Hex | null,
     kind: 'policy',
     recordKey: string,
     read: ReturnType<typeof companyRecordEntry>,
     newest: boolean,
     sealedAt?: number
-  ) => string | null;
+  ) => FilingRefusal | null;
   readonly needed: number;
   readonly me: ServiceOpener;
   /** Every version the company's anchored records name, anchored or entered since. */
@@ -187,23 +173,8 @@ const NO_LONGER_AGREED =
   "the company's choice of service was agreed by signers who are no longer seated, and the signers " +
   'seated now have not filed it as many times as it needs, so it is not read as ours. A seated signer files the choice again';
 
-/**
- * The versions this seat counts among those served, or why the choice cannot be read whole:
- * - every version the company's anchored records name must be served, and none withheld;
- * - each version is judged before it is opened, the highest served as the newest there is. A version the anchored
- *   records do not name is dropped unopened (never entered, or passed over by the records); the highest refused only
- *   as never entered is not counted and leaves the choice unread until a later version is filed over it. A version
- *   they name refused for any other reason leaves the choice unread, so a service cannot take a filing out of the count.
- *   A version filed by a seat whose role may not file it is passed over at any version; one past its boundary is
- *   passed over only below the highest; one by a seat no longer seated is not counted;
- * - a believed version this seat cannot open (filed in the old form, wrapped to the seats alone, before it was
- *   seated; sealed at an epoch whose company key this device does not hold; or whose copies will not open) is
- *   passed over, with every version before it, only when the versions after it agree a choice by themselves;
- *   otherwise the choice is unread. The choice those later versions agree is the one all of them agree, since a
- *   count only grows with earlier versions and the choice in force is the newest one agreed;
- * - a choice the company agreed that the signers seated now no longer agree, because seats that filed it have
- *   left, is unread, never ours: our service is the answer only for a company whose seats never agreed a choice.
- */
+/** The versions this seat counts, or why the choice cannot be read whole. A version the anchored records name and this
+ * device refuses leaves it unread, so a service cannot take a filing out of the count. */
 export function serviceVersionsFrom(
   served: readonly SealedCompanyRecord[],
   d: ServiceReadDoors
@@ -228,19 +199,26 @@ export function serviceVersionsFrom(
     const filer = verifiedCompanyFiler(rec);
     const ours = rec.company === d.company && rec.kind === kind && rec.id === id;
     const refused = ours
-      ? d.judge(filer, kind, companyRecordKey(kind, id), companyRecordEntry(rec), rec.version === highest, rec.keyEpoch)
-      : 'it is filed for another record';
+      ? d.refusal(
+          filer,
+          kind,
+          companyRecordKey(kind, id),
+          companyRecordEntry(rec),
+          rec.version === highest,
+          rec.keyEpoch
+        )
+      : { code: 'other', says: 'it is filed for another record' };
     let left = false;
     if (refused !== null) {
-      const code = filingRefusalCodeOf(refused);
+      const { code, says } = refused;
       if (rec.version === highest && code === 'not-entered' && !named.has(rec.version)) {
-        unentered = { rec, why: refused };
+        unentered = { rec, why: says };
         continue;
       }
       if (rec.version === highest && code !== 'seat-not-seated' && code !== 'role-may-not-file')
-        return { unread: refused };
+        return { unread: says };
       if (!named.has(rec.version) || code === 'past-its-boundary' || code === 'role-may-not-file') continue;
-      if (code !== 'seat-not-seated') return { unread: refused };
+      if (code !== 'seat-not-seated') return { unread: says };
       left = true;
     }
     if (filer === null) continue;

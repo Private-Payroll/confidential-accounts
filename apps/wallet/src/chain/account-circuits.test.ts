@@ -109,7 +109,7 @@ const aVaultOnAnAccount = async () => {
 };
 
 /**
- * Starts a vault, makes a deposit into it, pays one payee of an approved run privately and one publicly, and merges
+ * Starts a vault, makes a private and a public deposit into it, pays one payee of an approved run privately and one publicly, and merges
  * two notes, as the wallet does, and says which account circuits each call reached.
  */
 const accountCircuitsMoneyCallsReach = async (): Promise<Record<string, string[]>> => {
@@ -162,6 +162,7 @@ const accountCircuitsMoneyCallsReach = async (): Promise<Record<string, string[]
     noFurtherNote()
   );
   const night = new Uint8Array(32).fill(0xab);
+  await call('depositUnshielded', night, 500n);
   const run = await approvedRun(night, vaultPure.unshieldedPayoutDetails, 0xc2);
   held.publicMoney = 500n;
   await call('payoutUnshielded', run, payee, night, 250n, blinding);

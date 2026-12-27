@@ -40,8 +40,9 @@ import { seatBlinding, type SeatOpening } from 'vaults-core/core/seat-opening.js
 import type { Employee, PayrollRun, RosterEmployee, SealedRun } from 'vaults-core/core/types.js';
 import { assetBlindingOf } from 'vaults-core/midnight/commitments.js';
 import { buildRun } from 'vaults-core/midnight/payout-tree.js';
+import { signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
 import { vouchedFreshOf } from 'vaults-core/midnight/record-tree.js';
-import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import type { DirectoryFiling, RetireChange } from 'vaults-core/midnight/seat-directory.js';
 import { directoryEntryMade } from 'vaults-core/midnight/seat-directory.js';
 import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
@@ -414,7 +415,7 @@ describe('THE FOUNDING SEAT IS THE ONE THE FIRST ANCHOR NAMES, WHOEVER HOLDS THE
     if (read.of !== 'read') throw new Error('the wallet did not read the account');
     const { filedBy: _f, ...unsigned } = STATE;
     /* D holds the first slot and the account: a first state it signed is the one a slot-0 anchor would have believed. */
-    const byD = signCompanyFiling(unsigned, signing.D.secret);
+    const byD = signedWithItsEntry(unsigned, signing.D.secret);
     /* RED WHEN: the seat holding the first slot now makes a first state believed. */
     await expect(
       runRebuiltHere(recordsOver(await directory(sim, { ...read.holders, account: ACCOUNT }), byD), CO, 'prp_1', KEY)
@@ -763,7 +764,7 @@ describe("THE DIRECTORY REPLAYED FROM THE SEATS' FILINGS NAMES THE FOUNDING SIGN
     const { filedBy: _f, ...unsignedState } = STATE;
     await expect(
       signedStateHere(
-        recordsOver(here, signCompanyFiling(unsignedState, xSigning.secret), STATE, filings.slice(0, 2)),
+        recordsOver(here, signedWithItsEntry(unsignedState, xSigning.secret), STATE, filings.slice(0, 2)),
         CO,
         KEY
       )

@@ -16,6 +16,7 @@ import { readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js'
 import { assert, describe, expect, it } from 'vitest';
 
 import { proposalsKeptInATest } from './a-vaults-start-proposals.test-support.js';
+import { ReadRanOutOfTime } from './read-bound.js';
 import { createCompanyVault } from './vault-created-and-started.js';
 import { type CreateVaultDoors, type SecretReaderSources } from './vault-doors.js';
 import {
@@ -31,6 +32,7 @@ import {
   pacing,
   readOnTheDevice,
   serviceFrom,
+  theWalletOver,
   VAULT,
   view,
   walletRead,
@@ -262,7 +264,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       const service = serviceFrom([heldByThem], log);
       const e = await createCompanyVault(
         { ...pacing, ...walletReadsTheVault, ...a, account: ACCOUNT, service, builder: approved },
-        VAULT
+        { resume: VAULT }
       ).catch((x) => x);
       expect(log).not.toContain('built set');
       expect(e.message).toMatch(
@@ -316,7 +318,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
           service,
           builder: builderHere
         },
-        VAULT
+        { resume: VAULT }
       ).catch((x) => x);
       expect(e.message).toMatch(/not laid out the way this version of the product reads one/);
       expect((await a.records('nonce-secret').get(VAULT))!.version).toBe(1);
@@ -407,8 +409,9 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
           builder: { ...builder(log), secretIsTheVaults: async (i) => i.secret === theVaults },
           pay: async () => {
             log.push('paid');
-            return { transaction: 'X', leaves: [] };
-          }
+            return 'X';
+          },
+          handOver: theWalletOver({ deposit: async () => undefined })
         },
         VAULT,
         { token: 'ab'.repeat(32), value: 7n }
@@ -458,7 +461,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
         raisedAt: f.createdAt
       };
     };
-    const adoptionRecord = (vault = VAULT) =>
+    const adoptionRecord = (vault = VAULT, again?: string) =>
       filed(
         'prp_adoptionOfAb',
         ADOPTION.proposal,
@@ -469,7 +472,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
           kind: 'adopt-vault',
           summary: 'Add a new vault to the company',
           noVault: ADOPTION.named as Hex,
-          body: { vault },
+          body: { vault, ...(again === undefined ? {} : { again }) },
           change: { asset: NO_ASSET, amount: 0n, batchDigest: '00'.repeat(32) as Hex, salt: ADOPTION.salt as Hex },
           proposedBy: 'bo'
         })
@@ -509,6 +512,10 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
         earlier?: { secret: string } | { unheld: true } | null;
         held?: string;
         noRun?: boolean;
+        retired?: boolean;
+        everStarted?: boolean;
+        /* Why the vault is not one the company held from its first transaction, or not one it holds now, asked `again`. */
+        notHeld?: (again: boolean) => string | null;
       } = {}
     ) => {
       const log: string[] = [];
@@ -569,6 +576,11 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
           log.push('built copy');
           return { tx: 'C' };
         },
+        roundsOnChain: async (i) => Object.fromEntries(i.chainIds.map((id) => [id, { held: 'never', approvals: 0 }])),
+        vaultAsDeployed: async (i) => {
+          log.push(`read who held it ${i.again === true ? 'now' : 'from the start'}`);
+          return { refusal: over.notHeld?.(i.again === true) ?? null };
+        },
         startStanding: async (i) => {
           if (chain.closeShowsIn > 0 && --chain.closeShowsIn === 0) chain.adoptionOpen = false;
           const mine = (i.readers ?? [])[0] ?? '';
@@ -580,6 +592,8 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
           return {
             standing: {
               adopted: chain.adopted,
+              retired: over.retired ?? false,
+              everStarted: over.everStarted ?? chain.copied,
               removals: 0,
               adoption: {
                 ...ADOPTION,
@@ -650,7 +664,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       };
       const service = serviceFrom([heldByThem], log, {
         startAccountCall: async (_v, body) => {
-          log.push(`sent ${body.step} ${body.call}`);
+          log.push(`sent ${body.call}`);
           if (body.call === 'approve') {
             chain.approvals += 1;
             chain.mine = true;
@@ -686,6 +700,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
         ...a,
         account: ACCOUNT,
         service,
+        handOver: theWalletOver(service, async () => undefined),
         builder: b,
         proposals,
         ...(over.approvers === undefined ? {} : { approvers: over.approvers })
@@ -717,14 +732,107 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       const t = await start();
       /* RED WHEN: a second signer cannot approve a vault's adoption outside the vault's own setup. */
       expect(await approveStartRoundHere(t.doors, ADOPT)).toBe('approved');
-      expect(t.sent()).toEqual(['sent adoption approve']);
+      expect(t.sent()).toEqual(['sent approve']);
       /* RED WHEN: the adoption is carried out with no step of its own reading the chain's count first. */
       expect(await carryStartRoundHere(t.doors, ADOPT)).toEqual({ state: 'carried-out', said: null });
-      expect(t.sent()).toEqual(['sent adoption approve', 'sent adoption adopt']);
+      expect(t.sent()).toEqual(['sent approve', 'sent adopt']);
       /* RED WHEN: the adoption the chain carried out stays open in the company's records. */
       expect(t.kept.kept.find((r) => r.id === ADOPT.proposal)?.status).toBe('executed');
       /* RED WHEN: approving or carrying out a round of the start files a version of the vault's secret or pool. */
       expect(await t.filedSince()).toEqual([0, null]);
+    });
+
+    describe("A VAULT NOT YET IN USE IS HELD BY THE COMPANY'S SUPER ADMINS FROM ITS FIRST TRANSACTION, OR NO SIGNER ACTS ON IT", () => {
+      const OTHER_KEYS = 'this is not a vault this company can use: it is held by other keys.';
+      const ACTS = [startRoundOpenedHere, approveStartRoundHere, carryStartRoundHere];
+
+      it('one first held by other keys is refused when its adoption is opened, approved and carried out, the service answering yes to all of it', async () => {
+        for (const act of ACTS) {
+          const t = await start({ needed: 1, notHeld: () => OTHER_KEYS });
+          const e: unknown = await act(t.doors, ADOPT).catch((x: unknown) => x);
+          /* RED WHEN: a signer's wallet opens, approves or carries out the adoption of a vault held by one person's own keys. */
+          expect(e).toBeInstanceOf(StartRoundRefused);
+          expect(e).toMatchObject({
+            nothingWasSent: true,
+            message: expect.stringMatching(/held by other keys\. Nothing was sent\. Do not approve it/u)
+          });
+          expect(t.log.filter((l) => l.startsWith('built') || l.startsWith('sent '))).toEqual([]);
+        }
+      });
+
+      it('one that cannot be read is neither opened, approved nor carried out', async () => {
+        for (const act of ACTS) {
+          const t = await start({
+            needed: 1,
+            notHeld: () => {
+              throw new Error('the indexer did not answer');
+            }
+          });
+          /* RED WHEN: a vault whose first transaction could not be read is approved as if it had been read. */
+          await expect(act(t.doors, ADOPT)).rejects.toThrow(/the indexer did not answer/u);
+          expect(t.sent()).toEqual([]);
+        }
+      });
+
+      it('one no read answered for in time is refused as nothing sent, never as something this signer sent', async () => {
+        for (const act of ACTS) {
+          const t = await start({
+            needed: 1,
+            notHeld: () => {
+              throw new ReadRanOutOfTime('no answer');
+            }
+          });
+          const e: unknown = await act(t.doors, ADOPT).catch((x: unknown) => x);
+          /* RED WHEN: a signer who opens or approves another's vault is told that a send of theirs may be on its way. */
+          expect(e).toMatchObject({
+            nothingWasSent: true,
+            message: expect.stringMatching(/could not read the chain in time/u)
+          });
+          expect(String(e)).not.toMatch(/it was sent/u);
+          expect(t.sent()).toEqual([]);
+        }
+      });
+
+      it('a first secret approved before the super admins changed starts no vault after it: refused when opened, approved and carried out', async () => {
+        for (const act of ACTS) {
+          const t = await start({ adopted: true, needed: 1, notHeld: () => OTHER_KEYS });
+          /* RED WHEN: approvals given before a change of super admins set a vault's first secret after it. */
+          await expect(act(t.doors, SECRET)).rejects.toThrow(/held by other keys\. Nothing was sent\./u);
+          expect(t.sent()).toEqual([]);
+        }
+      });
+
+      it('a first secret is acted on only once the chain shows the vault adopted', async () => {
+        for (const act of ACTS) {
+          const t = await start({ needed: 1 });
+          /* RED WHEN: a first secret is approved for a vault the company's account has not adopted, to be set whenever it is. */
+          await expect(act(t.doors, SECRET)).rejects.toThrow(/has adopted.* Approve its adoption first\./u);
+          expect(t.log.filter((l) => l.startsWith('built') || l.startsWith('sent '))).toEqual([]);
+        }
+      });
+
+      it('a vault already in use is not asked who held it: its adoption is written down and its secret still changes after the super admins did', async () => {
+        const adopted = await start({ adopted: true, notHeld: () => OTHER_KEYS });
+        /* RED WHEN: work the chain already shows done is refused, so it is never written down. */
+        expect(await carryStartRoundHere(adopted.doors, ADOPT)).toEqual({ state: 'carried-out', said: null });
+        const inUse = await start({ adopted: true, everStarted: true, notHeld: () => OTHER_KEYS });
+        /* RED WHEN: a change of super admins stops a later secret of a vault the company already uses. */
+        expect(await approveStartRoundHere(inUse.doors, SECRET)).toBe('approved');
+        for (const t of [adopted, inUse]) expect(t.log.filter((l) => l.startsWith('read who held it'))).toEqual([]);
+      });
+
+      it('one named as adopted again is held to who holds it now only when the chain shows the company retired it', async () => {
+        const heldNowAlone = (again: boolean) => (again ? null : OTHER_KEYS);
+        const again = [adoptionRecord(VAULT, 'c7'.repeat(32)), secretRecord()];
+        const retired = await start({ records: again, retired: true, notHeld: heldNowAlone });
+        /* RED WHEN: a vault the company retired is never adopted again once its super admins changed. */
+        expect(await approveStartRoundHere(retired.doors, ADOPT)).toBe('approved');
+        const never = await start({ records: again, retired: false, notHeld: heldNowAlone });
+        /* RED WHEN: a record's own word that the company once retired the vault lets one it never held be adopted. */
+        await expect(approveStartRoundHere(never.doors, ADOPT)).rejects.toThrow(/held by other keys/u);
+        expect(never.log).toContain('read who held it from the start');
+        expect(never.sent()).toEqual([]);
+      });
     });
 
     it('an approval the chain already counts builds nothing, and a round short of its bar is not carried out', async () => {
@@ -755,7 +863,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
         /* RED WHEN: a signer who only approves or carries leaves the voided adoption open until the setter's device returns. */
         expect(t.log.filter((l) => l.startsWith('built') || l.startsWith('sent '))).toEqual([
           'built closeDeadProposal',
-          'sent adoption closeDeadProposal'
+          'sent closeDeadProposal'
         ]);
         /* RED WHEN: the stop comes before the chain shows the adoption closed, so a page offers to raise it over an open one. */
         expect(t.chain.adoptionOpen).toBe(false);
@@ -798,6 +906,8 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
         /* RED WHEN: the raise goes out before the copies tree is kept in this wallet. */
         expect(order).toEqual(['kept']);
         expect(t.log).toContain('built propose');
+        /* RED WHEN: the service is not told the chain holds the raise, so it never writes the change down as carried out. */
+        expect(t.kept.log).toContain(`told ${rec.id}`);
       });
 
       it("A FUNDED RETIRED VAULT'S SECRET IS REPLACED THROUGH THE SAME READ, RAISE AND APPROVAL, READ AS HELD FOR THE CHANGE ALONE", async () => {
@@ -837,7 +947,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
           "Change the vault's secret"
         );
         /* The approval is this seat's, counted on the chain: the run then stands at the bar it needs. */
-        expect(t.sent()).toContain('sent secret-run approve');
+        expect(t.sent()).toContain('sent approve');
         expect(at.standing.secret?.run?.approvedHere).toBe(true);
         /* RED WHEN: a vault the account never retired is admitted too. */
         await expect(theVaultAsItsSignersHoldIt(doors, 'dd'.repeat(32) as Hex)).rejects.toThrow(
@@ -1006,7 +1116,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
     });
 
     it('a secret run raised before a signer was removed is neither approved nor carried out, and its words say raising it again clears it', async () => {
-      const t = await start({ beforeARemoval: true });
+      const t = await start({ adopted: true, beforeARemoval: true });
       for (const act of [approveStartRoundHere, carryStartRoundHere]) {
         const e = await act(t.doors, SECRET).then(
           () => null,
@@ -1052,6 +1162,8 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       /* This device's seat: Ada's, whose own copy her wallet opens. */
       const replacement = async (over: Parameters<typeof start>[0] = {}) =>
         start({
+          adopted: true,
+          everStarted: true,
           ...over,
           records: [adoptionRecord(), replacing(ADA.seat)]
         });
@@ -1077,7 +1189,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
         expect(keptRuns.length).toBe(1);
         /* RED WHEN: the kept tree leaves out the commitment the run replaces, so its copies cannot be written from it. */
         expect(keptRuns[0]).toHaveProperty('previous', PREVIOUS);
-        expect(t.sent()).toEqual(['sent secret-run approve']);
+        expect(t.sent()).toEqual(['sent approve']);
       });
 
       it('carried out, the secret is set carrying the one the vault last had every copy written for', async () => {
@@ -1151,7 +1263,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
     });
 
     it('another signer approves the first secret run, with every check the start makes, and carries it out: set, copied and written down', async () => {
-      const t = await start();
+      const t = await start({ adopted: true });
       const shown: unknown[] = [];
       const reads = t.doors.secretReaders.read;
       t.doors.secretReaders = {
@@ -1164,10 +1276,10 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       expect(await approveStartRoundHere(t.doors, SECRET)).toBe('approved');
       /* RED WHEN: the run is approved without the wallet shown the vault and every reader its secret is sealed to. */
       expect(shown).toEqual([undefined, { readers: [{ key: t.doors.mine, name: 'Ada' }] }]);
-      expect(t.sent()).toEqual(['sent secret-run approve']);
+      expect(t.sent()).toEqual(['sent approve']);
       expect(await carryStartRoundHere(t.doors, SECRET)).toEqual({ state: 'carried-out', said: null });
       /* RED WHEN: carrying the run out sets the secret and leaves the signers' sealed copies unwritten, or sends anything else. */
-      expect(t.sent()).toEqual(['sent secret-run approve', 'sent secret', 'sent copy']);
+      expect(t.sent()).toEqual(['sent approve', 'sent secret', 'sent copy']);
       /* RED WHEN: the first secret run, carried out on the chain, stays open in the company's records. */
       expect(t.carried).toEqual([
         {
@@ -1191,7 +1303,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
     });
 
     it('a first secret run is written down only once the chain shows the vault started: on opening it after, and never before', async () => {
-      const t = await start({ needed: 3 });
+      const t = await start({ adopted: true, needed: 3 });
       /* RED WHEN: a run the chain has not carried out is written down as carried out. */
       expect(await startRoundOpenedHere(t.doors, SECRET)).toEqual({ chainId: RUN.proposal, said: null });
       expect(await carryStartRoundHere(t.doors, SECRET)).toEqual({ state: 'waiting', said: null });
@@ -1210,7 +1322,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
     });
 
     it('a carrying out cut off between the set and the last sealed copy is finished by the next press, and only then written down', async () => {
-      const t = await start({ needed: 1, copyFails: 1 });
+      const t = await start({ adopted: true, needed: 1, copyFails: 1 });
       /* The set lands; the copy's send fails, and the press stops. */
       await expect(carryStartRoundHere(t.doors, SECRET)).rejects.toThrow(/the page was closed/u);
       expect(t.chain.set).toBe(true);
@@ -1221,17 +1333,18 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       expect(t.sent()).toEqual(['sent secret', 'sent copy']);
       expect(t.carried.map((c) => c.id)).toEqual([SECRET.proposal]);
       /* RED WHEN: the copies of a set secret are written by the carry step without the reader checks. */
-      const u = await start({ set: true });
+      const u = await start({ adopted: true, set: true });
       u.doors.secretReaders = { ...u.doors.secretReaders, read: async () => null };
       await expect(carryStartRoundHere(u.doors, SECRET)).rejects.toBeInstanceOf(StartRoundRefused);
       expect(u.sent()).toEqual([]);
       /* RED WHEN: a run that closed without its secret set is finished as carried out. */
-      expect(await finishedSecretRunHere((await start()).doors, SECRET)).toBeNull();
+      expect(await finishedSecretRunHere((await start({ adopted: true })).doors, SECRET)).toBeNull();
     });
 
     it('a run for the same secret over another window that the service refuses does not stop the run that set it being written down', async () => {
       const twin = secretRecord({ opensAt: '1', closesAt: '3' }, 'ee'.repeat(32), 'prp_secretTwinAA');
       const t = await start({
+        adopted: true,
         records: [twin, adoptionRecord(), secretRecord()],
         refuse: 'prp_secretTwinAA',
         set: true
@@ -1246,7 +1359,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
     });
 
     it('a first secret run whose window has passed is not approved', async () => {
-      const t = await start({ inWindow: false });
+      const t = await start({ adopted: true, inWindow: false });
       /* RED WHEN: a run the account would refuse to carry out is approved. */
       await expect(approveStartRoundHere(t.doors, SECRET)).rejects.toThrow(/has passed/u);
       expect(t.log.filter((l) => l.startsWith('built') || l.startsWith('sent '))).toEqual([]);

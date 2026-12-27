@@ -14,12 +14,16 @@ vi.mock('vaults-web-shared/vault-page-doors.js', async (importOriginal) => {
     ...real,
     judgeIn: (here: Parameters<typeof real.judgeIn>[0]) => {
       const judge = real.judgeIn(here);
-      return Object.assign((...args: Parameters<typeof judge>) => {
-        const sealedAt = args[5];
-        if (oneCheck.inForce !== null && typeof sealedAt === 'number' && sealedAt < oneCheck.inForce)
-          return 'it is sealed under an older key than the one in force';
-        return judge(...args);
-      }, judge);
+      const refused = (sealedAt: number | undefined): string | null =>
+        oneCheck.inForce !== null && typeof sealedAt === 'number' && sealedAt < oneCheck.inForce
+          ? 'it is sealed under an older key than the one in force'
+          : null;
+      return Object.assign((...args: Parameters<typeof judge>) => refused(args[5]) ?? judge(...args), judge, {
+        refusal: (...args: Parameters<typeof judge.refusal>) => {
+          const says = refused(args[5]);
+          return says === null ? judge.refusal(...args) : { code: 'sealed-under-an-older-key', says };
+        }
+      });
     }
   };
 });
@@ -30,8 +34,8 @@ import { type Hex, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js'
 import { type RosterSecrets, sealRoster, signedFoundingRoster } from 'vaults-core/core/roster-record.js';
 import type { Account, Signer } from 'vaults-core/core/types.js';
 import { signVaultKeys, vaultKeyIndexOf } from 'vaults-core/core/vault-keys.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
-import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { fileTheRosterFollowedHere, foldOffersHere, offerVaultKeysHere } from 'vaults-web-shared/roster-filed-here.js';
 import { rosterBelievedHere, type RosterDoors, rosterHere } from 'vaults-web-shared/roster-here.js';
 import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
@@ -156,7 +160,7 @@ const doorsOf = (s: Seat, api = apiAs(s.person)): RosterDoors => ({
 /** `by`'s device files the roster's next version as `next` says, through the service's own roster route, and enters it. */
 const files = async (by: Seat, next: RosterSecrets) => {
   const version = ((await served()).roster?.version ?? 0) + 1;
-  const rec = signCompanyFiling(sealRoster(CO, next, version, 0, KEY), by.signingSecret as Hex);
+  const rec = signedWithItsEntry(sealRoster(CO, next, version, 0, KEY), by.signingSecret as Hex);
   const r = await sendAs(by.person)(`/api/accounts/${CO}/roster`, {
     method: 'POST',
     body: JSON.stringify({
@@ -320,7 +324,7 @@ describe('A VERSION THE SERVICE SERVES SHORT, OR AS OTHER BYTES, IS NEVER FOLLOW
     const versions = await keptNow.at(CO).read((reads) => reads.rosterVersions());
     const top = versions.at(-1)!;
     const older = versions.at(-2)!;
-    const otherBytes = signCompanyFiling(
+    const otherBytes = signedWithItsEntry(
       sealRoster(CO, { name: 'Acme', signers: (await newest()).signers }, top.version, 0, KEY),
       ADA.signingSecret as Hex
     );

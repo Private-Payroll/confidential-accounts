@@ -1,6 +1,6 @@
 /**
  * A deployment's facts, each from its one home: the network from `theNetwork`, the address from the deployment record
- * (checked against that network, never a second source of it), the indexer and node from the endpoint table, the prover set.
+ * (checked against that network, never a second source of it), the indexer from the endpoint table.
  */
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -19,16 +19,8 @@ export interface Deployment {
   readonly contractAddress: string | null;
   readonly indexerUrl: string;
   readonly indexerWsUrl: string;
-  readonly nodeUrl: string;
-  readonly proverUrl: string;
   /** Where sealed blobs live, with the network in the path: blobs are filed under one constant commitment, so two chains would collide. */
   readonly sealedStateRoot: string;
-  /** The private-state store's key, per network: private state read on another chain is a witness against the wrong contract. */
-  readonly privateStateId: string;
-  /** The compiled circuit assets the proof server is given. */
-  readonly zkConfigPath: string;
-  /** The vault's compiled assets: another contract's, so another directory, named here once like every other endpoint. */
-  readonly vaultZkConfigPath: string;
 }
 
 /** What a deploy writes, of which this module reads two fields. */
@@ -70,13 +62,10 @@ export function resolveDeployment(input: {
   network: NetworkName;
   record: DeploymentRecord | null;
   recordPath: string;
-  endpoints: { indexerUrl: string; indexerWsUrl: string; nodeUrl: string } | undefined;
-  proverUrl: string | undefined;
+  endpoints: { indexerUrl: string; indexerWsUrl: string } | undefined;
   stateRoot: string;
-  zkConfigPath: string;
-  vaultZkConfigPath: string;
 }): Deployment {
-  const { network, record, recordPath, endpoints, proverUrl } = input;
+  const { network, record, recordPath, endpoints } = input;
 
   if (record && (typeof record.network !== 'string' || record.network !== network)) {
     throw new Error(
@@ -99,19 +88,9 @@ export function resolveDeployment(input: {
 
   if (!endpoints) {
     throw new Error(
-      `no indexer and node are known for "${network}". The endpoint table is keyed by ` +
+      `no indexer is known for "${network}". The endpoint table is keyed by ` +
         'the network this deployment is compiled for, so a network with no entry cannot ' +
         'be reached at all rather than reached at a guess.'
-    );
-  }
-
-  // No default on purpose: a defaulted prover comes up looking healthy and fails at the first round anybody raises.
-  if (proverUrl === undefined || proverUrl.trim() === '') {
-    throw new Error(
-      'no proof server is configured, and there is deliberately no default. Set ' +
-        'MIDNIGHT_PROVER_URL to the proof server this deployment should use. It is ' +
-        'required rather than assumed because a deployment that guesses wrong comes up ' +
-        'looking healthy and fails at the first round anybody raises.'
     );
   }
 
@@ -120,20 +99,12 @@ export function resolveDeployment(input: {
     contractAddress: typeof address === 'string' ? address : null,
     indexerUrl: endpoints.indexerUrl,
     indexerWsUrl: endpoints.indexerWsUrl,
-    nodeUrl: endpoints.nodeUrl,
-    proverUrl,
-    sealedStateRoot: join(storeDir(input.stateRoot, network), 'sealed'),
-    privateStateId: `confidential-accounts-${network}`,
-    zkConfigPath: input.zkConfigPath,
-    vaultZkConfigPath: input.vaultZkConfigPath
+    sealedStateRoot: join(storeDir(input.stateRoot, network), 'sealed')
   };
 }
 
 /** The reader. I/O, then the rules above. */
-export function deployment(
-  root: string,
-  settings: Pick<Settings, 'MIDNIGHT_NETWORK_ID' | 'MIDNIGHT_PROVER_URL'> = settingsFrom()
-): Deployment {
+export function deployment(root: string, settings: Pick<Settings, 'MIDNIGHT_NETWORK_ID'> = settingsFrom()): Deployment {
   const network = theNetwork(settings);
   const recordPath = deploymentRecordPath(root, network);
 
@@ -158,9 +129,6 @@ export function deployment(
     record,
     recordPath,
     endpoints: ENDPOINTS[network],
-    proverUrl: settings.MIDNIGHT_PROVER_URL,
-    stateRoot: root,
-    zkConfigPath: join(root, 'contracts', 'managed'),
-    vaultZkConfigPath: join(root, 'contracts', 'managed-vault')
+    stateRoot: root
   });
 }

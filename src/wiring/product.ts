@@ -1,5 +1,5 @@
 /** The set the product runs, assembled where a deployment can be read, and the refusal printed when it cannot be. */
-import type { Ledger, ProofSystem } from 'vaults-core/core/ledger.js';
+import type { Ledger } from 'vaults-core/core/ledger.js';
 
 import type { ContractBook } from './account-contract.js';
 import { chainWiring } from './chain.js';
@@ -63,8 +63,7 @@ export function assembleFor(d: Deployment, book: ContractBook, capability?: Writ
   return {
     name: selected.name,
     commitments: selected.commitments,
-    createLedger: () => chain.createLedger(),
-    createProofSystem: () => chain.createProofSystem()
+    createLedger: () => chain.createLedger()
   };
 }
 
@@ -95,24 +94,13 @@ export function unconfiguredLedger(refusal: string, _name: Wiring['name']): Ledg
   } as Ledger;
 }
 
-/** The same, for the proof system. Nothing is proved without a proof server. */
-export function unconfiguredProofSystem(refusal: string): ProofSystem {
-  const no = (what: string): Promise<never> => Promise.reject(new Error(`${what} cannot be done: ${refusal}`));
-  return {
-    prove: () => no('proving a circuit'),
-    verify: () => no('verifying a proof'),
-    describe: () => 'no proof system: this deployment has not been told where its proof server is'
-  };
-}
-
 /** The whole set for a process that could not resolve a deployment; the commitment scheme is still the real one. */
 export function unconfiguredWiring(refusal: string): Wiring {
   const selected = wiring();
   return {
     name: selected.name,
     commitments: selected.commitments,
-    createLedger: () => unconfiguredLedger(refusal, selected.name),
-    createProofSystem: () => unconfiguredProofSystem(refusal)
+    createLedger: () => unconfiguredLedger(refusal, selected.name)
   };
 }
 

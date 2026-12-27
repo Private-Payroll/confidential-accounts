@@ -30,7 +30,8 @@ import {
   WORDS
 } from './a-company-reach.test-support.js';
 import { type StepContext } from './definition.js';
-import { viewOverItsApi } from './step-views.test-support.js';
+import type { MovingSend } from './step-views.js';
+import { throughTheGate, viewOverItsApi } from './step-views.test-support.js';
 import type * as UpkeepModule from './upkeep.js';
 
 /**
@@ -53,10 +54,18 @@ vi.mock('vaults-web-shared/company-change-on-device.js', async (real) => ({
   ...(await real<typeof CompanyChangeOnDeviceModule>()),
   changeThresholdOnDevice: async (...[doors, input]: ThresholdAsked) => {
     t.onDevice.push({ kind: 'threshold', input, doors });
+    if (input.carryOnly)
+      await doors.handOver.toChain?.('CARRY', { kind: 'account-call', contract: ACCOUNT, circuit: 'setThreshold' });
     return t.outcome!('threshold', input);
   },
   changeVaultThresholdOnDevice: async (...[doors, input]: VaultThresholdAsked) => {
     t.onDevice.push({ kind: 'vault-threshold', input, doors });
+    if (input.carryOnly)
+      await doors.handOver.toChain?.('CARRY', {
+        kind: 'account-call',
+        contract: ACCOUNT,
+        circuit: 'setVaultThreshold'
+      });
     return t.outcome!('vault-threshold', input);
   }
 }));
@@ -117,7 +126,7 @@ let company: {
   rights: (SeatRights | undefined)[];
   proposals: unknown[];
 };
-const reachOf = () =>
+const reachOf = (ctx: StepContext) =>
   viewOverItsApi({
     ...aCompanyReachServing({
       accountId: 'acc_1',
@@ -168,7 +177,8 @@ const reachOf = () =>
         companyWide: async () => WIDE,
         runsOutrun: async () => t.outrun
       }),
-      chain: aChainServing({ callState: async () => null })
+      chain: aChainServing({ callState: async () => null }),
+      handOver: throughTheGate(ctx)
     }),
     api: async (path: string, init?: RequestInit) => {
       t.called.push(`${init?.method ?? 'GET'} ${path}`);
@@ -179,15 +189,14 @@ const reachOf = () =>
 const HOLDERS = { ...holdersAdopting([]), seats: ['aa', 'bb', 'cc'], approvals: 1, policyBar: 2 as number | null };
 const ctxOf = (i: ActIntent) => {
   const told: Record<string, unknown>[] = [];
-  const moves: { carry: boolean; chain: unknown[]; left: typeof HOLDERS }[] = [];
+  const moves: { sends: readonly MovingSend[]; left: typeof HOLDERS }[] = [];
   const ctx = aStepContext({
     intent: i,
     steps: 5,
     keys: { accounts: {} },
     movesWhoHolds: (sends, move) => {
       moves.push({
-        carry: sends.some((s) => 'proposal' in s && s.proposal === 'prp_1'),
-        chain: sends.flatMap((s) => ('circuit' in s ? [s.circuit] : [])),
+        sends,
         left: move({ ...HOLDERS })
       });
     },
@@ -205,7 +214,7 @@ const reach = () =>
   anApprovalReach({
     pause: async () => undefined,
     commitments: async () => MidnightCommitments,
-    reachFor: async () => reachOf()
+    reachFor: async (ctx) => reachOf(ctx)
   });
 const run = async (
   def: { steps(i: ActIntent): readonly { run(c: StepContext): Promise<void> }[] },
@@ -295,7 +304,9 @@ describe("THE COMPANY'S THRESHOLD IS RAISED IN THE WALLET, AND CARRIED OUT AT IT
     ]);
     expect(second.told).toContainEqual({ state: 'carried-out', approvals: 2, needed: 2 });
     /* RED WHEN: carrying the change out does not say it sets the account's threshold to the number asked, and only that, or says it of another send. */
-    expect([...first.moves, ...second.moves]).toEqual([{ carry: true, chain: [], left: { ...HOLDERS, approvals: 3 } }]);
+    expect([...first.moves, ...second.moves]).toEqual([
+      { sends: [{ circuit: 'setThreshold', contract: ACCOUNT }], left: { ...HOLDERS, approvals: 3 } }
+    ]);
   });
 
   it("carrying a vault's threshold out says it sets that vault's row and raises the approvals a policy change needs to it", async () => {
@@ -314,8 +325,7 @@ describe("THE COMPANY'S THRESHOLD IS RAISED IN THE WALLET, AND CARRIED OUT AT IT
     /* RED WHEN: a vault's threshold carried out is taken for another signer's change, its row or the policy bar it raises left as they were. */
     expect(moves).toEqual([
       {
-        carry: true,
-        chain: [],
+        sends: [{ circuit: 'setVaultThreshold', contract: ACCOUNT }],
         left: { ...HOLDERS, vaultThresholds: [{ vault: PAYROLL.toLowerCase(), threshold: 3 }], policyBar: 3 }
       }
     ]);
@@ -482,9 +492,9 @@ describe('THE WALLET ASKS THE PAGE ONLY FOR THE CALLS EACH ACT LISTS, IN WORDS I
   it('every call a raise, an approval and a carrying out make is one its act lists, and every word it says is written', async () => {
     const i = intent('change-threshold', { ...BASE, threshold: '2' });
     await run(changeThresholdAction(reach()), i, ctxOf(i).ctx);
-    const carry = '/api/accounts/acc_1/proposals/:proposal/carry';
+    const carry = '/api/accounts/acc_1/proposals/:proposal/closed';
     for (const name of ['change-threshold', 'approve-proposal']) {
-      /* RED WHEN: the act cannot carry a change out because its route is not one the page lets it call. */
+      /* RED WHEN: the act cannot say a change it carried out is done because its route is not one the page lets it call. */
       expect(routeOf(intentShapeOf(name)!, 'POST', carry.replace(':proposal', 'prp_1')), name).not.toBeNull();
     }
     for (const c of t.called)

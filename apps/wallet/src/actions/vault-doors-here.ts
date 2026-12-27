@@ -10,24 +10,25 @@ import { rosterRefusalOf } from 'vaults-core/midnight/secret-readers.js';
 import type { SealedPool } from 'vaults-core/midnight/vault-pool.js';
 import type { DeviceRecords } from 'vaults-web-shared/deposit-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
-import { readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
+import type { CallKept, ChainCall, HandOver } from 'vaults-web-shared/hand-over.js';
 import { signerMaterialOf } from 'vaults-web-shared/private-state.js';
-import type { RecordWrite, VaultStartStep } from 'vaults-web-shared/records-source.js';
+import type { RecordWrite } from 'vaults-web-shared/records-source.js';
+import { readsJoinedIn } from 'vaults-web-shared/sealed-store-reach.js';
 import type { CreateVaultDoors, SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
-import { vaultInfoRecordsFor } from 'vaults-web-shared/vault-info-here.js';
+import { vaultInfoRecordsFor } from 'vaults-web-shared/vault-info-records-filed.js';
 import { unnamedKeptIn } from 'vaults-web-shared/vault-notes-here.js';
-import { deviceRecordsFor, deviceSignerFrom, readersIn } from 'vaults-web-shared/vault-page-doors.js';
-import type { VaultService } from 'vaults-web-shared/vault-service.js';
+import { deviceSignerFrom, readersIn } from 'vaults-web-shared/vault-page-doors.js';
+import { deviceRecordsFor } from 'vaults-web-shared/vault-records-filed-here.js';
 import { vaultServiceThrough } from 'vaults-web-shared/vault-service-through-the-view.js';
 
 import { fromIndexerAt, vaultOnChain } from '../chain/view-doors.js';
 import { approversHere, runsOutrunHere } from './approvers-here.js';
 import { chainTimeOf } from './chain-time.js';
-import { type CompanyReach, enteredFor, proposalsInTheView, writesOfTheStep } from './company-reach.js';
+import { enteredFor, proposalsInTheView } from './company-doors-of-the-step.js';
+import { type CompanyReach, writesOfTheStep } from './company-reach.js';
 import { type StepContext, StepRefused, type Words } from './definition.js';
-import { adopted, CARRIED_BY } from './holders-moved-here.js';
+import { adopted } from './holders-moved-here.js';
 import { stopsFor } from './leaving-read-in-the-wallet.js';
-import type { MovingSend } from './step-views.js';
 
 /** Where a vault's secret is kept in this wallet, how the doors pause between reads, and the indexer they read vaults at. */
 export interface VaultDoorsReach {
@@ -77,22 +78,24 @@ export const recordsKeepingTheSecret =
     });
   };
 
-/**
- * The sends a vault's adoption may go by, declared as one move: the account's call of the vault's start written through
- * the view, or, when the service took nothing of it, the account's own adopt sent straight to the chain.
- */
-export const adoptionSends = (account: string, vault: string): readonly MovingSend[] => [
-  { start: vault },
-  { circuit: CARRIED_BY['adopt-vault'].circuit, contract: account.toLowerCase() }
-];
+/** The hand-over with the move an adoption makes declared as it is sent, so the step's next send is not refused for it,
+ * and a new vault told to the page once it is sent. */
+const adoptionDeclared = (ctx: StepContext, over: HandOver): HandOver => {
+  const { toChain } = over;
+  if (toChain === undefined) return over;
+  return Object.freeze({
+    ...over,
+    toChain: async (tx: string, call: ChainCall, kept?: CallKept): Promise<void> => {
+      const { adopts, circuit, contract } = call;
+      if (adopts !== undefined) ctx.movesWhoHolds([{ circuit, contract }], adopted(adopts));
+      await toChain(tx, call, kept);
+      if (call.kind === 'vault-deploy') ctx.tell({ vault: contract });
+    }
+  });
+};
 
 /* What the service answered for one write through the step's view, refused as the service refused it. */
 const writtenThrough = (r: CompanyReach, w: RecordWrite): Promise<unknown> => writesOfTheStep(r)(r.accountId, w);
-
-type Started = Awaited<ReturnType<NonNullable<VaultService['startSecret']>>>;
-
-const isStarted = (v: unknown): v is Started =>
-  typeof v === 'object' && v !== null && 'txRef' in v && typeof v.txRef === 'string';
 
 /** The doors `createCompanyVault` runs on in the wallet: every read the wallet's own or judged, every write signed here. */
 export function vaultDoorsFor(ctx: StepContext, r: CompanyReach, reach: VaultDoorsReach): CreateVaultDoors {
@@ -105,37 +108,13 @@ export function vaultDoorsFor(ctx: StepContext, r: CompanyReach, reach: VaultDoo
   const directory = r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   const judge = r.judges.filingJudgeFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   const entered = enteredFor(r);
-  const started = async (vault: string, step: VaultStartStep, body: unknown): Promise<Started> => {
-    const answer = await writtenThrough(r, { to: 'vault-start', vault, step, body });
-    if (!isStarted(answer))
-      throw new TypeError('the service answered a vault start step with no transaction reference');
-    return answer;
-  };
-  const base = vaultServiceThrough(r.stepView);
-  const service: VaultService = {
-    ...base,
-    startAccountCall: (vault, body) => {
-      if (body.call === 'adopt') ctx.movesWhoHolds(adoptionSends(r.account, vault), adopted(vault));
-      return started(vault, 'account', body);
-    },
-    startSecret: (vault, tx) => started(vault, 'secret', { tx }),
-    startCopy: (vault, tx, place) => started(vault, 'copy', { tx, place })
-  };
   const proposals = governedCallServiceThrough(r.stepView);
-  const builder = {
-    ...r.builder,
-    bornHeldVault: async (input: Parameters<NonNullable<typeof r.builder.bornHeldVault>>[0]) => {
-      const built = await r.builder.bornHeldVault!(input);
-      ctx.tell({ vault: built.vault.toLowerCase() });
-      return built;
-    }
-  } as typeof r.builder;
   return {
     sleep: (ms) => reach.pause(ms, ctx.signal),
     account: r.account,
-    service,
-    builder,
-    ...(r.handOver === undefined ? {} : { handOver: r.handOver }),
+    service: vaultServiceThrough(r.stepView),
+    builder: r.builder,
+    handOver: adoptionDeclared(ctx, r.handOver),
     material: signerMaterialOf(r.seat),
     me: deviceSignerFrom(r.leaf, r.companyKey, r.ownCopy),
     myRecordsKey: recordsKeypairFrom(fromHex(r.companyKey)).publicKey as Hex,
@@ -156,8 +135,8 @@ export function vaultDoorsFor(ctx: StepContext, r: CompanyReach, reach: VaultDoo
       carried: (id, body) => writtenThrough(r, { to: 'carried', id, body }),
       service: {
         callState: proposals.callState,
-        send: proposals.send,
         file: proposals.file!,
+        standing: proposals.standing,
         sealedProposals: proposalsInTheView(r),
         ...(proposals.cancel === undefined ? {} : { cancel: proposals.cancel })
       }
@@ -178,6 +157,6 @@ export function vaultDoorsFor(ctx: StepContext, r: CompanyReach, reach: VaultDoo
       roster: async () => rosterVaultKeys(await r.roster())
     },
     approvers: () => approversHere(r, () => runsOutrunHere(r)),
-    vaultName: (vault) => vault
+    vaultName: (vault) => `the one whose address ends in ${vault.slice(-6)}`
   };
 }

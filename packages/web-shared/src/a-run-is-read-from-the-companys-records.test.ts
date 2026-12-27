@@ -41,7 +41,6 @@ import { payeeFor } from 'vaults-core/testing/payees.js';
 import { describe, expect, it } from 'vitest';
 
 import { foundedOnChainHere } from './founding-seat-here.js';
-import { RecordWithheld } from './http-sealed-pool-store.js';
 import { payrollRoundsHere, roundClosesAtHere, unheldPastItsWindow } from './payroll-rounds-here.js';
 import type { PeopleHere } from './people-on-device.js';
 import { factsHere, RAISE_CHECKS } from './raise-checks-here.js';
@@ -54,6 +53,7 @@ import {
   runRebuiltHere,
   standingOnChainHere
 } from './run-rebuilt-here.js';
+import { RecordWithheld } from './sealed-store-refusals.js';
 import { noOneOffsHere } from './testing/no-one-offs.js';
 import {
   anchoredOver,

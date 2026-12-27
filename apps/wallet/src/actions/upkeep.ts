@@ -10,35 +10,37 @@ import { type KeyRotated } from 'vaults-web-shared/company-key-here.js';
 import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
 import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
 import { grantsWrappedAgainHere } from 'vaults-web-shared/grants-filed-here.js';
-import { readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
 import { browserInFlightRecords } from 'vaults-web-shared/in-flight-in-this-browser.js';
 import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
 import { withoutOwedEntry } from 'vaults-web-shared/keyring-blob.js';
 import { sealPoliciesToNewSignersHere } from 'vaults-web-shared/policies-resealed-here.js';
 import { keepRecoveryWindowHere, recoveryWindowHere } from 'vaults-web-shared/recovery-window-here.js';
+import { readsJoinedIn } from 'vaults-web-shared/sealed-store-reach.js';
 import { publishedKeysOnce } from 'vaults-web-shared/sealing-keys-here.js';
 import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
 import { type CoinsKeptHere, coinsKeptOnThisDevice } from 'vaults-web-shared/vault-coins-kept-here.js';
 import { ownEntryFiled, rosterFollowed } from 'vaults-web-shared/vault-keys-given.js';
 import { type RebuildDoors, seatHereIn, unnamedKeptIn, vaultNotesHere } from 'vaults-web-shared/vault-notes-here.js';
 import {
-  deviceRecordsFor,
   deviceSignerFrom,
   type DirectoryHere,
   type DirectoryRead,
   readersIn
 } from 'vaults-web-shared/vault-page-doors.js';
+import { deviceRecordsFor } from 'vaults-web-shared/vault-records-filed-here.js';
 import { VaultRecordsHeld } from 'vaults-web-shared/vault-records-filed-together.js';
 import { giveEachVaultSecretHere } from 'vaults-web-shared/vault-secret-given.js';
 
 import { seatsWithNoRightsRead } from './approvers-here.js';
-import { type CompanyReach, enteredFor, governanceRecordsFor } from './company-reach.js';
+import { enteredFor, governanceRecordsFor } from './company-doors-of-the-step.js';
+import { type CompanyReach } from './company-reach.js';
 import { type ActionStep, type ShownLine, type StepContext, StepRefused, type Words } from './definition.js';
 import { grantsFilingDoorsIn } from './grant-read.js';
 import { stopsFor } from './leaving-read-in-the-wallet.js';
 import { payKeyChangedInTheUpkeep } from './pay-key-rotated-here.js';
 import { payKeySealedHere } from './pay-key-sealed-here.js';
 import { policiesInTheWallet } from './policy-doors-in-the-wallet.js';
+import { removalsFinishedInTheUpkeep } from './removal-finished-here.js';
 import { retiredVaultsKeptHere } from './retired-vaults-here.js';
 import { ActionStopped } from './run.js';
 import { anchorDoorsIn, anchoredAtTheEnd } from './upkeep-anchor-doors.js';
@@ -284,6 +286,20 @@ const vaultRecordsDeclared = async (r: CompanyReach, vaults: readonly string[]):
   }
 };
 
+/** What `read` answers, or `otherwise` with the step told as left for later where it fails; only a stop is thrown. */
+const orLeft = <T>(read: Promise<T>, otherwise: T, left: () => void): Promise<T> =>
+  read.catch((e: unknown) => {
+    if (e instanceof ActionStopped) throw e;
+    left();
+    return otherwise;
+  });
+
+/** Names to the person each offer of vault keys the fold refused, and each seat whose rights this wallet cannot read yet. */
+const whatIsLeftShown = (ctx: StepContext, offers: readonly string[], seats: readonly string[]): void => {
+  if (offers.length > 0) ctx.show({ key: 'act.upkeep.left.vault-keys-refused', values: { offers: offers.join('; ') } });
+  if (seats.length > 0) ctx.show({ key: 'act.upkeep.left.seat-rights-unread', values: { seats: seats.join(', ') } });
+};
+
 const ROTATED: ReadonlySet<KeyRotated['state']> = new Set(['rotated', 'rotated-elsewhere']);
 const LEFT_FOR_LATER: ReadonlySet<KeyRotated['state']> = new Set(['not-rotated', 'filed-not-anchored', 'waits']);
 const NOT_YET_ANCHORED = /not yet anchored/u;
@@ -339,6 +355,14 @@ export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { rea
           left();
         }
         w.rethrow();
+      }
+      /* Before the key is changed: a change made over a seat nobody retired leaves its person unable to be seated again. */
+      const finished = await removalsFinishedInTheUpkeep(ctx, r, signingPublicKeyOf(r.seat.signingSecret as Hex), left);
+      w.rethrow();
+      if (finished) {
+        changed = true;
+        company.renew();
+        r = w.watching(await company.reach(ctx));
       }
       const rotate = async (): Promise<KeyRotated | null> => {
         try {
@@ -402,19 +426,11 @@ export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { rea
       }
       w.rethrow();
       /* A seat whose rights this wallet cannot read yet is counted on no vault; the person is told which, and what clears it. */
-      const unread = await seatsWithNoRightsRead(r).catch((e: unknown) => {
-        if (e instanceof ActionStopped) throw e;
-        left();
-        return [];
-      });
+      const unread = await orLeft(seatsWithNoRightsRead(r), [], left);
       w.rethrow();
       if (changed) company.renew();
       ctx.tell({ upkeep: partial ? UPKEEP.partial : UPKEEP.done });
-      if (offersRefused.length > 0)
-        ctx.show({ key: 'act.upkeep.left.vault-keys-refused', values: { offers: offersRefused.join('; ') } });
-      if (unread.length > 0)
-        ctx.show({ key: 'act.upkeep.left.seat-rights-unread', values: { seats: unread.join(', ') } });
-      if (w.seen.unconfirmed > 0) throw new StepRefused(why('not-confirmed'));
+      whatIsLeftShown(ctx, offersRefused, unread);
     }
   };
 
@@ -481,7 +497,6 @@ export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { rea
       if (window?.unread !== undefined) left();
       w.rethrow();
       ctx.tell({ upkeep: partial ? UPKEEP.partial : UPKEEP.done, anchored });
-      if (w.seen.unconfirmed > 0) throw new StepRefused(why('not-confirmed'));
     }
   };
 
@@ -492,6 +507,7 @@ export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { rea
 export const upkeepShown = (o: { readonly ownEntry?: boolean } = {}): ShownLine[] => [
   { key: 'act.upkeep.shown.may', from: 'action' },
   ...(o.ownEntry === true ? [{ key: 'act.upkeep.shown.entry', from: 'action' as const }] : []),
+  { key: 'act.upkeep.shown.retirement', from: 'action' },
   { key: 'act.upkeep.shown.rotation', from: 'action' },
   { key: 'act.upkeep.shown.pay-key-change', from: 'action' },
   { key: 'act.upkeep.shown.roster', from: 'action' },

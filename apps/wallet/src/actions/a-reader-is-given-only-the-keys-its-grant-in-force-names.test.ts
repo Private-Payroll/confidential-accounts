@@ -19,7 +19,7 @@ import { keysByPurpose } from 'vaults-web-shared/keys-by-purpose.js';
 import { readerKeysHere } from 'vaults-web-shared/purpose-wraps.js';
 import { readerDirectoryFor } from 'vaults-web-shared/reader-directory-here.js';
 import { heldFromRelease } from 'vaults-web-shared/reader-keys-released.js';
-import type { AnsweredCall } from 'vaults-web-shared/records-source.js';
+import type { AnsweredCall } from 'vaults-web-shared/service-asks.js';
 import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import { describe, expect, it } from 'vitest';
 
@@ -92,10 +92,8 @@ async function rheaReads(as = 'ada'): Promise<ReadKeysReleased | Words | null> {
     held: { identity: RHEAS_WALLET, secret: new Uint8Array(32).fill(9) },
     at: { step: 1, steps: 1 },
     signal: new AbortController().signal,
-    relay: unused,
     call: callAs(as),
     sentByTheWallet: unused,
-    seenOnTheChain: unused,
     tell: unused,
     show: unused,
     confirm: unused,

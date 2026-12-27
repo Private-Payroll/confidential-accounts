@@ -7,14 +7,17 @@ import type {
   PrivatePaymentOrderOnTheWire
 } from 'vaults-core/midnight/private-payment-wire.js';
 
-import { handedOver, type HandOver, refusedBeforeSending } from './hand-over.js';
+import {
+  handedOver,
+  type HandOver,
+  refusedBeforeSending,
+  saysNothingWasSent,
+  THE_CHAIN_IS_THE_RECORD
+} from './hand-over.js';
 import { refuseUnlessPayableNow } from './payment-payable-now.js';
 import { type ChainHereDoors, type Pacing, until, type VaultOnChainDoors } from './vault-doors.js';
 import { fundableOrThrow } from './vault-fundable-here.js';
 import { chainAtOneBlockHere } from './vault-read-here.js';
-import type { VaultService } from './vault-service.js';
-import { sentNothing } from './vault-start-stops.js';
-import { NAMED_BY_NOTHING } from './vault-step-reads.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
 
 /** A public payment may have been sent and this device has not seen it recorded; raised for every failure after the
@@ -22,11 +25,10 @@ import type { VaultBuilderClient } from './vault-worker-client.js';
 export class PublicPaymentNotYetSeen extends Error {
   constructor(
     readonly vault: Hex,
-    readonly txRef: string,
     why?: string
   ) {
     super(
-      `the payment may have been sent${txRef === '' ? '' : ` (${txRef})`} and this device has not seen it land` +
+      'the payment may have been sent and this device has not seen it land' +
         `${why === undefined ? '' : ` (${why})`}, so it may still land. Do not pay this person again: open the run ` +
         'later, and it shows them paid once the chain does.'
     );
@@ -35,9 +37,8 @@ export class PublicPaymentNotYetSeen extends Error {
 }
 
 interface PublicPayoutDoors extends Pacing {
-  readonly service: VaultService;
-  /** Where the payout goes: through the service (the default), or straight to the chain from the person's wallet. */
-  readonly handOver?: HandOver;
+  /** Where the payout goes: from the person's own wallet, or through the service the company hosts itself. */
+  readonly handOver: HandOver;
   readonly builder: VaultBuilderClient;
   readonly account: AccountAddress;
   readonly onChain: VaultOnChainDoors['onChain'];
@@ -53,7 +54,7 @@ interface PublicPayoutDoors extends Pacing {
 export async function payPubliclyFromCompanyVault(
   doors: PublicPayoutDoors,
   input: { readonly order: PrivatePaymentOrderOnTheWire; readonly payment: PrivatePaymentOnTheWire }
-): Promise<{ txRef: string }> {
+): Promise<void> {
   const { order, payment } = input;
   const vault = order.vault.toLowerCase() as Hex;
   if (payment.kind !== 'unshielded') {
@@ -95,29 +96,30 @@ export async function payPubliclyFromCompanyVault(
   });
 
   doors.progress?.('sending the payment');
-  let sent: { txRef: string; transactionHash: string | null };
   try {
-    const tx = built.tx;
-    sent = await handedOver(doors.handOver, {
-      tx,
+    await handedOver(doors.handOver, {
+      tx: built.tx,
       call: { kind: 'public-payout', contract: vault, circuit: 'payoutUnshielded', account: doors.account },
-      viaService: () => doors.service.payoutPublicly(vault, tx),
-      after: async () => NAMED_BY_NOTHING
+      before: THE_CHAIN_IS_THE_RECORD
     });
   } catch (e) {
-    if (sentNothing(e)) throw e;
-    throw new PublicPaymentNotYetSeen(vault, '', messageOf(e));
+    if (saysNothingWasSent(e)) throw e;
+    /* It may have left all the same: the account's own record says whether this person is paid. */
+    if (await recordedAsPaid(doors)) return;
+    throw new PublicPaymentNotYetSeen(vault, messageOf(e));
   }
 
   /* ---- from here the money may have moved, and every failure says so ---- */
-  try {
-    doors.progress?.('waiting for the payment');
-    const recorded = await until(doors, async () => ((await doors.paidYet().catch(() => null)) === true ? true : null));
-    if (recorded === null) throw new PublicPaymentNotYetSeen(vault, sent.txRef);
-    doors.progress?.('done');
-    return { txRef: sent.txRef };
-  } catch (e) {
-    if (e instanceof PublicPaymentNotYetSeen) throw e;
-    throw new PublicPaymentNotYetSeen(vault, sent.txRef, messageOf(e));
-  }
+  doors.progress?.('waiting for the payment');
+  const recorded = await until(doors, async () => ((await recordedAsPaid(doors)) ? true : null)).catch((e: unknown) => {
+    throw new PublicPaymentNotYetSeen(vault, messageOf(e));
+  });
+  if (recorded === null) throw new PublicPaymentNotYetSeen(vault);
+  doors.progress?.('done');
+}
+
+/** Whether the company's account shows this payment made now; a read that failed is not a yes. */
+async function recordedAsPaid(doors: Pick<PublicPayoutDoors, 'paidYet'>): Promise<boolean> {
+  const [read] = await Promise.allSettled([doors.paidYet()]);
+  return read.status === 'fulfilled' && read.value === true;
 }

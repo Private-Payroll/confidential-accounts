@@ -42,12 +42,19 @@ import { DIRECTORY, newestAnchored } from 'vaults-core/midnight/records-held.js'
 import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
 
-import { chainAfterARace, chainNowOf, freshViewAfter, heldHere, throughTheView } from './anchored-through-the-view.js';
+import { chainAfterARace, freshViewAfter, heldHere, throughTheView } from './anchored-through-the-view.js';
 import type { BoundariesAtTheRaise } from './boundary-at-the-raise.js';
 import type { ViewHeld } from './company-view.js';
 import { inParts } from './company-view-batch.js';
 import type { AnchorsOnChain, VouchedRunOnTheWire } from './governed-call-builder.js';
-import { handedOver, type HandOver, refusedBeforeSending, saysNothingWasSent } from './hand-over.js';
+import {
+  callWasOutrun,
+  handedOver,
+  type HandOver,
+  RECORDED_ALREADY,
+  refusedBeforeSending,
+  saysNothingWasSent
+} from './hand-over.js';
 import type { VouchedRunHere } from './payroll-rounds-here.js';
 import type { SignerMaterial } from './private-state.js';
 import { enteredOnThisPage, letGoOfEntered, type ManifestService, type TreeService } from './record-entered-here.js';
@@ -99,8 +106,6 @@ export interface AnchorDoors {
      * believed; a state holding another head than this device read is refused by the account's circuit before any proof.
      */
     callState(accountId: string): Promise<AccountCallChainOnTheWire & { readonly account: string }>;
-    /** A call this device proved, sent. */
-    sendProven(accountId: string, tx: string): Promise<unknown>;
     /** The company's proposals, as the service keeps them. */
     sealedProposals(accountId: string): Promise<readonly SealedProposal[]>;
     /** The first version of the company's state and of its roster, as the service keeps them; null for one it keeps none of. */
@@ -109,8 +114,8 @@ export interface AnchorDoors {
     ): Promise<{ readonly state: SealedCompanyRecord | null; readonly roster: SealedCompanyRecord | null }>;
   };
   readonly builder: Pick<VaultBuilderClient, 'anchorHeads' | 'anchor' | 'anchorTag'>;
-  /** Where the proven anchor goes: through the service (the default), or straight to the chain from the person's wallet. */
-  readonly handOver?: HandOver;
+  /** Where the proven anchor goes: from the person's own wallet, or through the service the company hosts itself. */
+  readonly handOver: HandOver;
   /**
    * Which seat each tag is, from the openings in the directory this device believes (`tagSeatsHere`): a header naming one seat's
    * key and another's tag is false. Absent, no tag is mapped.
@@ -118,47 +123,11 @@ export interface AnchorDoors {
   readonly tagSeats?: (here: DirectoryBelieved) => Promise<ReadonlyMap<string, string>>;
   readonly now?: () => Date;
   /**
-   * How often the account's history is read again while a send has not answered, and how this device waits between reads;
-   * absent, every `ANCHOR_SEND_WATCH_MS` on the page's own clock.
-   */
-  readonly watch?: { readonly everyMs: number; readonly sleep: (ms: number) => Promise<void> };
-  /**
    * The step's one read of the company: every door above that reads or writes it is the current view's (`throughTheView`),
    * every write probed first; an attempt after a race reads from a fresh view.
    */
   readonly view: ViewHeld<unknown>;
 }
-
-/** How often, while an anchor's send has not answered, the account's history is read again for where its head went. */
-const ANCHOR_SEND_WATCH_MS = 5_000;
-
-/**
- * Where a sent anchor went, read from the account's history while its send has not answered: `landed` at this batch's head,
- * `superseded` at any head but the one the call names, never resolved while the head is unmoved; `settled` stops the reads.
- */
-export const whereTheSendWent = (
-  doors: Pick<AnchorDoors, 'onChain' | 'watch'>,
-  from: string,
-  to: string,
-  settled: { done: boolean }
-): Promise<'landed' | 'superseded'> => {
-  const everyMs = doors.watch?.everyMs ?? ANCHOR_SEND_WATCH_MS;
-  const sleep =
-    doors.watch?.sleep ??
-    ((ms: number) =>
-      new Promise<void>((r) => {
-        setTimeout(r, ms);
-      }));
-  return (async () => {
-    for (;;) {
-      await sleep(everyMs);
-      if (settled.done) return new Promise<never>(() => undefined);
-      const head = headOn((await doors.onChain()).landed);
-      if (head === to.toLowerCase()) return 'landed';
-      if (head !== from.toLowerCase()) return 'superseded';
-    }
-  })();
-};
 
 /**
  * The account's history, read in the page's vault worker at the indexer the person's own wallet named (`indexer`) and
@@ -430,7 +399,7 @@ async function anchorAttempt(doors: AnchorDoors, mayRetry: boolean): Promise<Att
   }
   const made = await batchMadeHere(doors, read, judged);
   if (made === null) return { anchored: 0, head: records.head, ...told };
-  return anchorSent(doors, records.head, made.header, made.batch, judged, told);
+  return anchorSent(doors, records.head, made.header, made.batch, judged, told, mayRetry);
 }
 
 /** **THE BATCH THIS ATTEMPT ANCHORS**: its header made from the read, kept on this device and filed before anything is sent. */
@@ -493,13 +462,14 @@ async function anchorSent(
   header: TreeHeader,
   batch: ReturnType<typeof treeBatchOf>,
   judged: BatchHolders,
-  told: Pick<Anchored, 'superseded'>
+  told: Pick<Anchored, 'superseded'>,
+  mayRetry: boolean
 ): Promise<Attempted> {
   const company = doors.accountId;
   const held = { approvals: header.held.approvals, signerRoot: header.held.signerRoot };
   try {
     const chain = await doors.service.callState(company);
-    const { tx } = await doors.builder.anchor({
+    const { tx, placement } = await doors.builder.anchor({
       account: chain.account,
       material: doors.material,
       chain,
@@ -509,25 +479,17 @@ async function anchorSent(
     });
     const after = await doors.builder.anchorHeads({ after: [headStepOf(header)] });
     const ours = after.after[0]! as Hex;
-    /* The send's answer, or where the head went while it gave none: a call the head moved past is not waited on. */
-    const settled = { done: false };
-    const went = await Promise.race([
-      handedOver(doors.handOver, {
-        tx,
-        call: { kind: 'account-call', contract: chain.account, circuit: 'anchor' },
-        viaService: () => doors.service.sendProven(company, tx),
-        after: async () => undefined
-      }).then(() => 'answered' as const),
-      whereTheSendWent({ ...doors, onChain: chainNowOf(doors) }, head, ours, settled)
-    ]).finally(() => {
-      settled.done = true;
+    /* The wallet reads the chain beside its own send, so its end is waited for: another anchor of this head shows below. */
+    await handedOver(doors.handOver, {
+      tx,
+      call: { kind: 'account-call', contract: chain.account, circuit: 'anchor' },
+      before: RECORDED_ALREADY
     });
-    if (went === 'superseded')
-      throw new Error(
-        'the head moved on while this anchor was being sent: another anchor of its head landed, or this one did and another after it'
-      );
-    const sent = new Set(header.changes.map((c) => c.leaf.entryId));
-    letGoOfEntered(company, (e) => sent.has(entryIdOf(e)));
+    /* A beaten call in the fallible section may be told as sent, so its entries are kept until a read shows them anchored. */
+    if (placement !== 'fallible') {
+      const sent = new Set(header.changes.map((c) => c.leaf.entryId));
+      letGoOfEntered(company, (e) => sent.has(entryIdOf(e)));
+    }
     return { anchored: header.changes.length, head: ours, ...told };
   } catch (e) {
     /*
@@ -542,7 +504,8 @@ async function anchorSent(
       headOn(again.landed) !== head ||
       again.now.approvals !== judged.approvals ||
       again.now.signerRoot !== judged.signerRoot;
-    if (!moved) {
+    /* A charge that lands meanwhile makes the account's settings dearer to read, so the network refuses the gas worked out before. */
+    if (!moved && !(mayRetry && callWasOutrun(e))) {
       const notMade = new AnchorNotMade(`the anchor was not sent (${messageOf(e)}). Reload the page and anchor again`, {
         cause: e
       });

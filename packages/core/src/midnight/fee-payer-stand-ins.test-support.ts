@@ -14,7 +14,6 @@ const STEPS = [
   'ledgerTransactionOf',
   'balanceFinalizedTransaction',
   'finalizeRecipe',
-  'submitTransaction',
   'revert',
   'estimateFee',
   'paidFee',
@@ -75,6 +74,21 @@ export function refusedAtTheDoor(code: number, data?: string): Promise<unknown> 
     cause: answer
   });
   return rejectionOf(new SubmissionError({ message: 'Transaction submission error', cause: inner }));
+}
+
+/**
+ * The error a submission rejects with when the node lets go of a transaction it had already taken in.
+ *
+ * @param as Whether the node says it is invalid now, or that another took its place.
+ * @returns The rejection, as the wallet SDK's promise gives it.
+ */
+export function letGoLater(as: 'invalid' | 'usurped'): Promise<unknown> {
+  const said = { message: `the transaction was ${as}`, txData: SerializedTransaction.of(new Uint8Array(1)) };
+  const cause =
+    as === 'invalid'
+      ? new NodeClientError.TransactionInvalidError(said)
+      : new NodeClientError.TransactionUsurpedError(said);
+  return rejectionOf(new SubmissionError({ message: 'Transaction submission error', cause }));
 }
 
 /**

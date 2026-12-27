@@ -95,7 +95,6 @@ describe("AN ACTION'S END ANSWER SAYS WHAT THE SAVED KEYS HOLD THAT IS NOT SECRE
     ended: 'done',
     step: 1,
     steps: 1,
-    relayed: 0,
     unconfirmed: 0,
     ...(keys === undefined ? {} : { keys })
   });
@@ -338,5 +337,29 @@ describe("A KEYRING ASK HANDS IN ITS SEAT'S SEALED_PAY_KEY PAY-KEY COPIES, AND T
       null,
       null
     ]);
+  });
+});
+
+describe('A WALLET THAT OPENS THE SAVED KEYS SAYS WHERE IT READS THE CHAIN', () => {
+  const INDEXER = { indexerUri: 'https://indexer.example/graphql', indexerWsUri: 'wss://indexer.example/graphql/ws' };
+  const read = (over: Record<string, unknown>) =>
+    readKeysRead({
+      seats: {},
+      viewing: {},
+      metadata: {},
+      holder: 'aa'.repeat(32),
+      resealed: null,
+      unread: [],
+      readOnly: false,
+      ...over
+    });
+
+  it('reads both addresses, nothing where the wallet did not say, and no answer that names one it cannot use', () => {
+    /* RED WHEN: the page is left without the indexer the wallet named, so it has nowhere to read a creation from. */
+    expect(read({ indexer: INDEXER })?.indexer).toEqual(INDEXER);
+    expect(read({})).not.toBeNull();
+    expect(read({})?.indexer).toBeUndefined();
+    /* RED WHEN: half an indexer is taken in. */
+    expect(read({ indexer: { indexerUri: INDEXER.indexerUri } })).toBeNull();
   });
 });

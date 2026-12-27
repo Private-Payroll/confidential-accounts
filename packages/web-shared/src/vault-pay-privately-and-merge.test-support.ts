@@ -1,24 +1,18 @@
 import { vaultNoteCommitment } from 'vaults-core/midnight/note-index.js';
 import type { PrivatePaymentOnTheWire } from 'vaults-core/midnight/private-payment-wire.js';
 
-import { aPrivatePaymentOut, paymentEvents, type TestView, VAULT } from './vault-operation.test-support.js';
-import { type VaultService } from './vault-service.js';
-import { type VaultBuilderClient } from './vault-worker-client.js';
+import {
+  aPrivatePaymentOut,
+  ownOnChain,
+  paymentEvents,
+  type TestView,
+  VAULT,
+  type VaultCallsTaken
+} from './vault-operation.test-support.js';
 
 export const aPrivatePaymentWithMerges = () => {
   const { wrapping, signers, TOKEN, PAID_IN, NOTE, CHANGE, NOW, order, setUp, landsWhenSent } = aPrivatePaymentOut();
 
-  /** A builder whose output commitments are the ledger's own, so the vault's history can be searched by them. */
-  const withRealOutputs = (b: VaultBuilderClient): VaultBuilderClient => ({
-    ...b,
-    commitments: async (i) => ({
-      output: await vaultNoteCommitment(
-        { nonce: i.coin.nonce, token: i.coin.token, value: BigInt(i.coin.value) },
-        VAULT
-      ),
-      held: `h${i.coin.nonce.slice(1)}`
-    })
-  });
   /** The notes a test's view says the chain holds. */
   const chainNotesOf = (v: TestView): readonly string[] => {
     if (v.notes === undefined) throw new Error('this view names no notes');
@@ -26,7 +20,7 @@ export const aPrivatePaymentWithMerges = () => {
   };
   const heldChange = `h${CHANGE.nonce.slice(1)}`;
   const second = (over: Partial<PrivatePaymentOnTheWire> = {}) => {
-    const o = order({}, { index: 1, amount: '100', ...over });
+    const o = order({}, { index: 1, amount: '100', leaf: '1d'.repeat(32), ...over });
     return { order: { ...o.order, payments: [o.payment] }, payment: o.payment };
   };
 
@@ -56,13 +50,10 @@ export const aPrivatePaymentWithMerges = () => {
       }
     }
   ];
-  const mergeLandsWhenSent = (payingSomebody = false): Partial<VaultService> => ({
+  const mergeLandsWhenSent = (payingSomebody = false): Pick<VaultCallsTaken, 'merge'> => ({
     merge: async () => {
       paymentEvents.set(MERGED_IN, await eventsOfAMerge(MERGED_IN, MERGED, payingSomebody));
-      return {
-        txRef: 'm',
-        transactionHash: MERGED_IN
-      };
+      ownOnChain.set('M', { of: 'landed', transactionHash: MERGED_IN });
     }
   });
   const twoNotes = () => setUp([B, A], [`h${A.nonce.slice(1)}`, `h${B.nonce.slice(1)}`]);
@@ -77,7 +68,6 @@ export const aPrivatePaymentWithMerges = () => {
     order,
     setUp,
     landsWhenSent,
-    withRealOutputs,
     heldChange,
     chainNotesOf,
     second,

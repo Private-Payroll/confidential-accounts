@@ -3,6 +3,7 @@ import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/com
 
 import { actOnACompanyInTheWallet } from './keyring.js';
 import { PAY_RUN } from './proposal-refusals-in-the-wallet.js';
+import { calledIn } from './vault-called.js';
 import type { ActOutcome } from './wallet-act.js';
 import { walletInThisPage } from './wallet-frame.js';
 import type { Openable } from './wallet-sign-in.js';
@@ -14,6 +15,8 @@ interface CompanyNamed {
   readonly record: string;
   readonly company: CompanyLabel;
   readonly account: AccountAddress;
+  /** The name the page gives the vault the act names, when it has one. */
+  readonly called?: string;
 }
 
 type ActOptions = { readonly onStep?: (at: StepAt) => void };
@@ -27,7 +30,7 @@ const askedOfTheWallet = (
   view: Openable
 ): Promise<ActOutcome> =>
   actOnACompanyInTheWallet(
-    { name, record: ask.record, company: ask.company, account: ask.account, ...fields },
+    { name, record: ask.record, company: ask.company, account: ask.account, ...calledIn(ask), ...fields },
     walletOrigin,
     { ...(opts.onStep === undefined ? {} : { onStep: opts.onStep }) },
     view

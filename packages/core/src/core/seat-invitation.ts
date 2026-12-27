@@ -3,7 +3,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 
 import { canonical, type Hex, HEX64, HEX128, sign, signingPublicKeyOf, toHex, utf8, verify } from './crypto.js';
-import { NothingWasSent } from './jobs.js';
+import { NothingWasSent } from './nothing-was-sent.js';
 import { isReaderRole, isRole, type Role } from './roles.js';
 import { seatScopeRefusal, vaultsRefusal } from './seat-rights.js';
 import { messageOf } from './what-was-thrown.js';

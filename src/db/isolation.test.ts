@@ -75,10 +75,7 @@ const twoCompanies = async () => {
     await ops.putInvite(invite('one'), 0);
     await ops.putInvite(invite('two'), 0);
     const vault = 'ab'.repeat(32) as Hex;
-    await ops.putCompanyVault(
-      { accountId: 'A', vault, deployedAt: 'now', deployRef: 'tx', intended: { committee: [], threshold: 1 } },
-      0
-    );
+    await ops.putCompanyVault({ accountId: 'A', vault, recordedAt: 'now' }, 0);
     await ops.takeClaim('a-claim', 60_000);
   });
   const tables = (await companyTablesIn(db.owner)).filter((t) => t !== 'companies' && t !== 'users').sort();
@@ -234,7 +231,9 @@ describe('the second wall: row-level security under the service login', () => {
     // RED WHEN: a policy an invitation writes under drops its company clause, so the same token reaches company B.
     const { sql, owner } = await twoCompanies();
     const one = inviteKeyOf('one');
-    await owner`INSERT INTO company_claims (company, key, position) VALUES ('B', ${`seat ${one}`}, 0)`;
+    /* RED WHEN: an invitation holds or lets go a claim again, its own company's included: its wallet takes the seat on the chain. */
+    for (const company of ['A', 'B'])
+      await owner`INSERT INTO company_claims (company, key, position) VALUES (${company}, ${`seat ${one}`}, 0)`;
     const wrote = await under(sql, { 'app.invitation': one }, async (tx) => ({
       companies: (await tx`UPDATE companies SET position = 0`).count,
       pending: (await tx`UPDATE company_pending_signers SET position = 0`).count,
@@ -284,15 +283,15 @@ describe('the second wall: row-level security under the service login', () => {
     expect(reclaimed).toStrictEqual({ claimed: 0, company: ['A'] });
   });
 
-  it("AN INVITATION HOLDS ONLY ITS OWN SEAT'S CLAIM, NEVER A MEMBER'S SEND CLAIM", async () => {
-    // RED WHEN: an invitation's transaction reads, takes or releases a claim other than its own seat's.
-    const { owner, store } = await twoCompanies();
-    const [held] = await owner<{ position: string }[]>`
-      SELECT position FROM company_claims WHERE company = 'A' AND key = 'a-claim'`;
-    const seat = store.invitation((await store.openInvitation(inviteKeyOf('one')))!.scope);
-    await seat.releaseClaim('a-claim', Number(held!.position));
-    expect(typeof (await seat.holdSeat(60_000))).toBe('number');
+  it("AN INVITATION NEITHER READS NOR RELEASES A MEMBER'S SEND CLAIM", async () => {
+    // RED WHEN: an invitation's transaction reads or releases a claim a member's request holds.
+    const { sql, owner } = await twoCompanies();
+    const reached = await under(sql, { 'app.invitation': inviteKeyOf('one') }, async (tx) => ({
+      read: (await tx`SELECT key FROM company_claims`).length,
+      released: (await tx`DELETE FROM company_claims`).count
+    }));
+    expect(reached).toStrictEqual({ read: 0, released: 0 });
     const kept = await owner<{ key: string }[]>`SELECT key FROM company_claims WHERE company = 'A' ORDER BY key`;
-    expect(kept.map((r) => r.key)).toStrictEqual(['a-claim', seat.seatKey]);
+    expect(kept.map((r) => r.key)).toStrictEqual(['a-claim']);
   });
 });

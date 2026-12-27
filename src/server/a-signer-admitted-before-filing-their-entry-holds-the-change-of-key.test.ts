@@ -5,13 +5,13 @@
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor, committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
 import type { Hex } from 'vaults-core/core/crypto.js';
+import { ROSTER_ID } from 'vaults-core/core/roster-record.js';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import { aJoinersWallet } from 'vaults-core/testing/a-joiners-wallet.js';
 import { newSeatKeys } from 'vaults-web-shared/accept-seat.js';
 import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
 import { acceptAsSignerHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import type { PendingSeat } from 'vaults-web-shared/keyring.js';
-import { FiledNotEntered, type RecordsEntered } from 'vaults-web-shared/record-entered-here.js';
 import { admitSignerHere } from 'vaults-web-shared/roster-filed-here.js';
 import { rosterHere } from 'vaults-web-shared/roster-here.js';
 import { removeSignerOnDevice } from 'vaults-web-shared/signer-removed-on-device.js';
@@ -19,7 +19,7 @@ import { leafOfTheContract } from 'vaults-web-shared/testing/directory-seats.js'
 import { writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { describe, expect, it } from 'vitest';
 
-import { ACME, fromAda, keptNow, ORIGIN } from './a-company-of-two-seats.test-support.js';
+import { ACME, fileDatabaseOwner, fromAda, keptNow, ORIGIN } from './a-company-of-two-seats.test-support.js';
 import {
   aCompanyWhoseSignersChange,
   ADA,
@@ -152,18 +152,9 @@ describe('A ROSTER VERSION WHOSE ENTRY WAS LOST', () => {
         seats: [...held.seats.seats, leaf]
       }
     });
-    const lost: RecordsEntered = {
-      enter: async () => {
-        throw new FiledNotEntered('the service did not keep it');
-      }
-    };
-    await expect(
-      admitSignerHere(
-        { ...rosterDoorsOf(ADA), entered: lost },
-        { signerId: accepted.signerId!, readOut: accepted.fingerprint }
-      )
-    ).rejects.toBeInstanceOf(FiledNotEntered);
+    await admitSignerHere(rosterDoorsOf(ADA), { signerId: accepted.signerId!, readOut: accepted.fingerprint });
     const filed = (await keptNow.at(CO).read((reads) => reads.newestRoster()))!;
+    await fileDatabaseOwner()`DELETE FROM manifest_entries WHERE company = ${CO} AND record_key = ${`company:roster:${ROSTER_ID}`} AND version = ${filed.version}`;
 
     const read = await rosterHere(rosterDoorsOf(BO));
     /* RED WHEN: only the seat that filed a roster version can enter it again, so every other device refuses or passes over it until that seat acts. */

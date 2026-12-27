@@ -1,11 +1,10 @@
 import * as L from '@midnightntwrk/ledger-v9';
 import { CommitteeChain } from 'vaults-contracts/test/a-chain-holding-contracts-under-a-committee';
 import { committeeDifference, contractsOwingAChange, seatsOf } from 'vaults-core/midnight/committee-change.js';
-import { buildCommitteeChange } from 'vaults-core/midnight/company-authority.js';
+import { buildCommitteeChange, committeeSignaturesCounted } from 'vaults-core/midnight/company-authority.js';
 import { type AuthorityRead, authorityShapeOf, type OnChainAuthority } from 'vaults-core/midnight/ledger.js';
+import { refusalForCommitteeChange } from 'vaults-core/wiring/deploy-and-handover-submission.js';
 import { describe, expect, it } from 'vitest';
-
-import { refusalForCommitteeChange, refusalForHandover } from '../wiring/deploy-and-handover-submission.js';
 
 /* A company's committee changes after its contracts were created held by it: which contracts owe the change, how it is
  * put together from signatures made one at a time, and what the fee payer pays for, applied by the ledger's own state machine. */
@@ -72,43 +71,34 @@ describe('WHO JOINS, WHO LEAVES, AND WHICH CONTRACTS OWE THE CHANGE', () => {
     expect([d.thresholdNow, d.thresholdAfter]).toEqual([1, 2]);
   });
 
-  it('OWES A CHANGE ONLY WHERE A CONTRACT BORN HELD CARRIES A COMMITTEE OTHER THAN THE ONE IT MUST HOLD, AND SAYS WHY FOR THE REST', () => {
+  it('OWES A CHANGE ONLY WHERE A CONTRACT CARRIES A COMMITTEE OTHER THAN THE ONE IT MUST HOLD, AND SAYS WHY FOR THE REST', () => {
     const company = { committee: sorted(1, 2), threshold: 2 };
     const { owed, notChangeable } = contractsOwingAChange(
       [
-        { contract: 'account', read: read(A, sorted(1, 2), 2, 1n), bornHeld: true },
-        { contract: 'vault', read: read(B, sorted(1), 1, 1n), bornHeld: true },
+        { contract: 'account', read: read(A, sorted(1, 2), 2, 1n) },
+        { contract: 'vault', read: read(B, sorted(1), 1, 1n) },
         /* A vault still held by the founding seat's one key: owed once the super admins change. */
-        { contract: 'vault', read: read('c3'.repeat(32), sorted(1), 1, 0n), bornHeld: true },
-        { contract: 'vault', read: read('d4'.repeat(32), sorted(1, 2), 0, 3n), bornHeld: true },
-        { contract: 'vault', read: read('d5'.repeat(32), sorted(1, 2), 3, 3n), bornHeld: true },
-        { contract: 'vault', read: { state: 'unreachable', address: 'e5'.repeat(32), why: 'down' }, bornHeld: true },
+        { contract: 'vault', read: read('c3'.repeat(32), sorted(1), 1, 0n) },
+        { contract: 'vault', read: read('d4'.repeat(32), sorted(1, 2), 0, 3n) },
+        { contract: 'vault', read: read('d5'.repeat(32), sorted(1, 2), 3, 3n) },
+        { contract: 'vault', read: { state: 'unreachable', address: 'e5'.repeat(32), why: 'down' } },
         /* Same keys, other order: not the company's value, so it owes the change. */
-        { contract: 'vault', read: read('f6'.repeat(32), [...sorted(1, 2)].reverse(), 2, 1n), bornHeld: true },
-        /* Held by a key outside the company, and not born held: never offered. */
-        { contract: 'vault', read: read('a7'.repeat(32), sorted(9), 1, 0n), bornHeld: false }
+        { contract: 'vault', read: read('f6'.repeat(32), [...sorted(1, 2)].reverse(), 2, 1n) }
       ],
       company
     );
     /* RED WHEN: a contract already holding the company's committee is offered a change, or one that does not hold it is not. */
-    /* RED WHEN: a born-held one-key contract at counter 0 is left out (the super admins' first change could never reach it). */
+    /* RED WHEN: a one-key contract at counter 0 is left out (the super admins' first change could never reach it). */
     expect(owed.map((o) => [o.address, o.counter])).toEqual([
       [B, 1n],
       ['c3'.repeat(32), 0n],
       ['f6'.repeat(32), 1n]
     ]);
     expect(owed[0]!.now).toEqual({ committee: sorted(1), threshold: 1 });
-    expect(notChangeable.map((n) => n.address)).toEqual([
-      'd4'.repeat(32),
-      'd5'.repeat(32),
-      'e5'.repeat(32),
-      'a7'.repeat(32)
-    ]);
+    expect(notChangeable.map((n) => n.address)).toEqual(['d4'.repeat(32), 'd5'.repeat(32), 'e5'.repeat(32)]);
     expect(notChangeable[0]!.why).toMatch(/anybody can change/);
     expect(notChangeable[1]!.why).toMatch(/nobody can ever sign a change/);
     expect(notChangeable[2]!.why).toMatch(/could not be asked/);
-    /* RED WHEN: a contract the record does not hold as born held is offered a change. */
-    expect(notChangeable[3]!.why).toMatch(/was not created here held by the company's committee/);
   });
 
   it('A CONTRACT HOLDING PART OF THE COMMITTEE, OR MORE THAN IT, AT THE SAME THRESHOLD OWES THE CHANGE', () => {
@@ -117,9 +107,9 @@ describe('WHO JOINS, WHO LEAVES, AND WHICH CONTRACTS OWE THE CHANGE', () => {
     const prefix = sorted(1, 2).slice(0, 1);
     const { owed } = contractsOwingAChange(
       [
-        { contract: 'account', read: read(A, prefix, 1, 0n), bornHeld: true },
-        { contract: 'vault', read: read(B, prefix, 1, 0n), bornHeld: true },
-        { contract: 'vault', read: read('c3'.repeat(32), [...sorted(1, 2), ...sorted(3)], 1, 2n), bornHeld: true }
+        { contract: 'account', read: read(A, prefix, 1, 0n) },
+        { contract: 'vault', read: read(B, prefix, 1, 0n) },
+        { contract: 'vault', read: read('c3'.repeat(32), [...sorted(1, 2), ...sorted(3)], 1, 2n) }
       ],
       severalAtOne
     );
@@ -192,6 +182,34 @@ describe('THE CHANGE PUT TOGETHER FROM SIGNATURES MADE ONE AT A TIME, AND APPLIE
       })
     ).toThrow(/will not be changed/);
   });
+
+  it('IS COUNTED FOR THE SERVICE EXACTLY AS THE WALLET BUILDS IT, WITH NO TRANSACTION IN THE ANSWER', () => {
+    const now = read(A, sorted(1, 2), 2, 4n);
+    const to = { committee: sorted(1, 3), threshold: 1 };
+    const [first, second] = now.state === 'read' ? now.authority.committee : [];
+    const keyOf = (k: { value: string } | undefined) => (k?.value === vk(1).value ? sk(1) : sk(2));
+    const signedAt = (counter: bigint) => {
+      const { dataToSign } = replacing(A, to.committee, to.threshold, counter);
+      return [first, second].map((k, index) => ({ index, signature: L.signData(keyOf(k), dataToSign) }));
+    };
+    const asked = { read: now, to, label: 'the vault' };
+    for (const signatures of [[], signedAt(4n).slice(0, 1), signedAt(4n), signedAt(3n)]) {
+      const { unproven, ...whole } = buildCommitteeChange(L, { ...asked, signatures, network: NET, ttl: ttl() });
+      /* RED WHEN: the service counts a signature the wallet's own build does not, or hands a transaction on. */
+      expect(committeeSignaturesCounted(L, { ...asked, signatures })).toEqual(whole);
+      expect(unproven === null).toBe(whole.have < 2);
+    }
+    /* RED WHEN: signatures made at a counter the chain has left are kept. */
+    expect(committeeSignaturesCounted(L, { ...asked, signatures: signedAt(3n) }).have).toBe(0);
+    /* RED WHEN: counting alone drops a refusal the build makes. */
+    const unread: AuthorityRead = { state: 'unreachable', address: A, why: 'down' };
+    expect(() => committeeSignaturesCounted(L, { ...asked, read: unread, signatures: [] })).toThrow(
+      /could not be asked/
+    );
+    expect(() => committeeSignaturesCounted(L, { ...asked, to: { ...to, threshold: 3 }, signatures: [] })).toThrow(
+      /will not be changed/
+    );
+  });
 });
 
 describe('WHAT THE FEE PAYER PAYS FOR', () => {
@@ -239,16 +257,6 @@ describe('WHAT THE FEE PAYER PAYS FOR', () => {
     expect(
       refusalForCommitteeChange(tx(A, severalAtOne.committee, 1, 4n), { ...expected, to: severalAtOne })
     ).toBeNull();
-  });
-
-  it('THE OLD HANDOVER DOOR INSTALLS WHAT THE COMMITTEE CHANGE DOOR INSTALLS, SEVERAL KEYS AT ONE AMONG THEM', () => {
-    const severalAtOne = { committee: sorted(1, 2), threshold: 1 };
-    const atDeploy = authorityOf(sorted(9), 1, 0n);
-    /* RED WHEN: the handover door refuses what the committee change door installs. */
-    expect(
-      refusalForHandover(tx(A, severalAtOne.committee, 1, 0n), { vault: A, to: severalAtOne, onChain: atDeploy })
-    ).toBeNull();
-    expect(refusalForHandover(tx(A, to.committee, 2, 0n), { vault: A, to, onChain: atDeploy })).toBeNull();
   });
 
   it("PAYS FOR THE FIRST CHANGE OF A ONE-SIGNER COMPANY BORN HELD, SIGNED BY ITS FOUNDING SIGNER'S KEY, AND THE LEDGER APPLIES IT", () => {

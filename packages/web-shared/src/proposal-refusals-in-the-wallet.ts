@@ -77,7 +77,7 @@ const REFUSED: Readonly<Record<ProposalAct, Readonly<Record<string, ProposalWhy>
     [WHY.notApproved]: ['not-approved', 'refused', 'not-found', 'cannot-show', 'not-read'],
     [WHY.alreadyCounted]: ['already-counted', 'run-already-counted'],
     [WHY.carriedOut]: ['carried-out'],
-    [WHY.closed]: ['closed', 'run-closed'],
+    [WHY.closed]: ['closed', 'run-closed', 'run-paid', 'run-over', 'paid', 'expired', 'unsaid'],
     [WHY.withdrawn]: ['withdrawn'],
     [WHY.notRaised]: ['not-raised', 'run-not-raised'],
     [WHY.outrun]: ['outrun'],

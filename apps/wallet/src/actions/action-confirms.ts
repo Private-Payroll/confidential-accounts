@@ -1,12 +1,12 @@
 /* The person's answers in the wallet's window during one action: the one Confirm of what a step read, and its fees. */
 import type { ActStop } from 'midnight-identity/profile/channel';
 
-import { ActionStopped, type RunOf } from './action-run-shapes.js';
+import { ActionStopped, type Asks, type RunOf } from './action-run-shapes.js';
 import type { Words } from './definition.js';
 
 /** What one action's questions are handed by the run that owns them. */
 export interface ActionConfirmsDoors {
-  readonly run: Pick<RunOf, 'confirm' | 'stop'>;
+  readonly run: Pick<RunOf, 'confirm' | 'stop'> & { readonly definition: Pick<RunOf['definition'], 'sendsOnce'> };
   /** Aborted when the action ends or is stopped: an open question then answers no. */
   readonly cut: AbortSignal;
   readonly now: () => number;
@@ -22,10 +22,13 @@ export interface ActionConfirmsDoors {
 
 /** One action's questions, as a step reaches them. */
 export interface ActionConfirms {
-  confirm(lines: readonly Words[]): Promise<void>;
+  confirm(lines: readonly Words[], about?: 'earlier'): Promise<void>;
   confirmFee(lines: readonly Words[], fee?: bigint): Promise<boolean>;
   confirmItsOwnFee(lines: readonly Words[]): Promise<boolean>;
 }
+
+/** Said with a fee question whose yes also pays the action's later fees. */
+const COVERS_THE_REST: Words = { key: 'act.fee.covers-the-rest' };
 
 /** The questions of the action `doors` describe. */
 export function actionConfirms(doors: ActionConfirmsDoors): ActionConfirms {
@@ -37,9 +40,9 @@ export function actionConfirms(doors: ActionConfirmsDoors): ActionConfirms {
     if (doors.closed() || stop.aborted) throw new ActionStopped('stopped');
   };
   /* The one Confirm comes before anything is handed over to be sent or written, and is asked once; Stop, the end and
-   * the deadline answer no. A keep of the person's own sealed saved keys is not counted: it sends nothing out. */
+   * the deadline answer no. Not counted: a keep of the person's own sealed saved keys, and an entry of what was filed before. */
   let confirmAsked = false;
-  const askedInTheWindow = async (lines: readonly Words[], asks: 'read' | 'fee'): Promise<boolean> => {
+  const askedInTheWindow = async (lines: readonly Words[], asks: Asks): Promise<boolean> => {
     const yes = await new Promise<boolean>((resolve) => {
       if (cut.aborted) {
         resolve(false);
@@ -58,11 +61,11 @@ export function actionConfirms(doors: ActionConfirmsDoors): ActionConfirms {
     if (now() >= deadline) throw new ActionStopped('out-of-time');
     return true;
   };
-  const confirm = async (lines: readonly Words[]): Promise<void> => {
+  const confirm = async (lines: readonly Words[], about?: 'earlier'): Promise<void> => {
     stoppedYet();
     if (confirmAsked || doors.handedOver() > 0 || asked === undefined) throw new ActionStopped('step-failed');
     confirmAsked = true;
-    if (!(await askedInTheWindow(lines, 'read'))) throw new ActionStopped('stopped');
+    if (!(await askedInTheWindow(lines, about ?? 'read'))) throw new ActionStopped('stopped');
     doors.log(`${doors.where()}: confirmed in the window`);
   };
   /* The one ask after a hand-over, a fee from the person's own DUST: a no answers every later ask no, a yes covers
@@ -76,7 +79,9 @@ export function actionConfirms(doors: ActionConfirmsDoors): ActionConfirms {
       if (fee !== undefined && feeAnswer.fee !== undefined && fee <= feeAnswer.fee) return true;
     }
     feeAnswer = { yes: false, fee };
-    const yes = await askedInTheWindow(lines, 'fee');
+    /* What a yes covers is said with the question, where the action may send again. */
+    const covers = fee === undefined || doors.run.definition.sendsOnce === true ? [] : [COVERS_THE_REST];
+    const yes = await askedInTheWindow([...lines, ...covers], 'fee');
     feeAnswer = { yes, fee };
     doors.log(`${doors.where()}: the fee ${yes ? 'confirmed' : 'declined'} in the window`);
     return yes;

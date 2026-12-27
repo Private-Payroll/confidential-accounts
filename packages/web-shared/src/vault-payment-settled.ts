@@ -3,34 +3,34 @@
  * vault's record of notes advanced for it.
  */
 import { bare, type Hex } from 'vaults-core/core/crypto.js';
-import { messageOf } from 'vaults-core/core/what-was-thrown.js';
-import type { VaultCallOnChain } from 'vaults-core/midnight/note-index.js';
+import { canNoLongerLand } from 'vaults-core/midnight/intent-lifetime.js';
 import { attemptKey, PaymentJournalInStore, stepOfLine } from 'vaults-core/midnight/vault-journal.js';
-import { isALostPoolRace, SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
+import { isALostPoolRace } from 'vaults-core/midnight/vault-pool.js';
 
+import { ownCallOnChain, type OwnCallSeen } from './own-call-on-chain.js';
 import type { NoteOnTheWire } from './vault-builder.js';
 import type { VaultChainView } from './vault-doors.js';
 import {
+  A_MERGE_CALL,
   A_PAYOUT,
   noteOf,
   type PaymentInFlight,
   paymentLandsBy,
   type PaymentSettled,
+  type PaymentSettlingDoors,
   PaymentStillInFlight,
-  type PayoutDoors,
   wireOf
 } from './vault-payment-in-flight.js';
-import { theWalletsIndexer } from './vault-read-here.js';
+import { poolOf } from './vault-record-opened.js';
 import { keptOnTheChainUnder, secretsToTry } from './vault-secret-to-spend.js';
-import { coinOnTheWire, creatingTransactionOfOutput, lowerOf, notesAsThisDeviceReadsThem } from './vault-step-reads.js';
-import { VaultAskFailed } from './vault-worker-client.js';
+import { coinOnTheWire, creatingTransactionOfOutput, lowerOf, notesAtABlockHere } from './vault-step-reads.js';
 
 /**
  * Advances the vault's record for one payment against the record as it stands at each attempt: its spent notes go and
  * its change is added under the transaction that made it. A record holding only some of its notes is refused.
  */
 export async function recordPayment(
-  doors: PayoutDoors,
+  doors: PaymentSettlingDoors,
   vault: Hex,
   spent: Hex,
   further: readonly Hex[],
@@ -38,11 +38,7 @@ export async function recordPayment(
   change: NoteOnTheWire | null,
   createdIn: Hex | null
 ): Promise<void> {
-  const pool = new SealedNotePool(
-    doors.records('pool'),
-    { signerId: doors.me.signerId, wrappingSecret: doors.me.wrappingSecret },
-    doors.signers
-  );
+  const pool = poolOf(doors);
   const ATTEMPTS = 5;
   for (let attempt = 1; ; attempt += 1) {
     const now = await pool.load(vault);
@@ -66,41 +62,24 @@ export async function recordPayment(
   }
 }
 
-/**
- * What the chain says of a payment's own transaction: `vaultCallOnChain`'s answer, `unnamed` when the record names none,
- * or `cannot` when the chain could not be asked, which says nothing about whether it landed.
- */
-type OwnPaymentSeen = VaultCallOnChain | { readonly of: 'unnamed' } | { readonly of: 'cannot'; readonly why: string };
+/** What the chain says of a payment's own transaction, or `unnamed` when the record names none. */
+type OwnPaymentSeen = OwnCallSeen | { readonly of: 'unnamed' };
 
 /**
- * Names a failure after a step was sent without a failed worker ask's own try-again sentence, which a notice that must
- * stop a second payment may never say.
+ * Looks for a step's own transaction on the chain, at the wallet's indexer by the identifiers the record kept, which any
+ * fee added to it leaves as they were.
  */
-export const whyAfterTheSend = (e: unknown): string =>
-  e instanceof VaultAskFailed
-    ? `this page's check of it did not finish (${e.reason}${e.reason === 'answered' && e.workerName !== undefined ? `, ${e.workerName}` : ''})`
-    : messageOf(e);
-
-/**
- * Looks for a payment's own transaction on the chain, at the wallet's indexer by the identifiers the record kept; a hash
- * the service answered with is never asked for.
- */
-export async function ownPaymentOnChain(doors: PayoutDoors, vault: Hex, p: PaymentInFlight): Promise<OwnPaymentSeen> {
+export async function ownPaymentOnChain(
+  doors: PaymentSettlingDoors,
+  vault: Hex,
+  p: PaymentInFlight
+): Promise<OwnPaymentSeen> {
   if (!Array.isArray(p.identifiers) || p.identifiers.length === 0 || typeof p.transaction !== 'string')
     return { of: 'unnamed' };
-  if (typeof doors.builder.vaultCallOnChain !== 'function') {
-    return { of: 'cannot', why: 'this page cannot ask the chain about a payment by its own transaction' };
-  }
-  try {
-    return await doors.builder.vaultCallOnChain({
-      vault,
-      entryPoints: [...A_PAYOUT],
-      transaction: p.transaction,
-      indexer: await theWalletsIndexer(doors, vault)
-    });
-  } catch (e) {
-    return { of: 'cannot', why: whyAfterTheSend(e) };
-  }
+  return ownCallOnChain(doors, vault, {
+    transaction: p.transaction,
+    entryPoints: p.merge === true ? [A_MERGE_CALL] : A_PAYOUT
+  });
 }
 
 /**
@@ -108,7 +87,7 @@ export async function ownPaymentOnChain(doors: PayoutDoors, vault: Hex, p: Payme
  * only when its coin is on the chain, none of its notes are, and this payment's own change is absent.
  */
 async function overtakenBy(
-  doors: PayoutDoors,
+  doors: PaymentSettlingDoors,
   vault: Hex,
   p: PaymentInFlight,
   onChain: ReadonlySet<string>,
@@ -180,13 +159,11 @@ async function overtakenBy(
       doors,
       vault,
       output,
-      null,
       "the coin of the step that spent this payment's note"
     );
     if (found.state !== 'found') {
       throw new PaymentStillInFlight(
         vault,
-        p.txRef,
         until,
         "a step that spent the note it would spend has landed, and the transfer that made that step's coin cannot be read yet",
         { unread: true }
@@ -208,7 +185,7 @@ async function overtakenBy(
  * this one; `true` when there was one. `notLanded` as `overtakenBy` takes it.
  */
 export async function recordedIfOvertaken(
-  doors: PayoutDoors,
+  doors: PaymentSettlingDoors,
   vault: Hex,
   p: PaymentInFlight,
   onChain: ReadonlySet<string>,
@@ -235,9 +212,9 @@ export async function recordedIfOvertaken(
  * chain and its own transaction is there.
  */
 async function settledWithNoChange(
-  doors: PayoutDoors,
+  doors: PaymentSettlingDoors,
   vault: Hex,
-  p: NonNullable<Awaited<ReturnType<PayoutDoors['inFlight']['get']>>>,
+  p: NonNullable<Awaited<ReturnType<PaymentSettlingDoors['inFlight']['get']>>>,
   {
     notes,
     state,
@@ -262,7 +239,7 @@ async function settledWithNoChange(
       await forget();
       return { state: 'never-landed' };
     }
-    throw new PaymentStillInFlight(vault, p.txRef, until, 'a note it spends is still held on the chain');
+    throw new PaymentStillInFlight(vault, until, 'a note it spends is still held on the chain');
   }
   /* Only its own transaction says it landed. */
   const own = await ownPaymentOnChain(doors, vault, p);
@@ -295,7 +272,6 @@ async function settledWithNoChange(
   }
   throw new PaymentStillInFlight(
     vault,
-    p.txRef,
     until,
     own.of === 'cannot' || own.of === 'not-known'
       ? own.why
@@ -307,45 +283,57 @@ async function settledWithNoChange(
 }
 
 /**
+ * Whether the chain took a kept step and refused what it does, for a step whose notes the vault still held when read.
+ * Held, and never sent again, where its own transaction landed since or the chain could not be asked.
+ */
+async function refusedByTheChain(
+  doors: PaymentSettlingDoors,
+  vault: Hex,
+  p: PaymentInFlight,
+  until: number
+): Promise<boolean> {
+  const own = await ownPaymentOnChain(doors, vault, p);
+  if (own.of === 'refused') return true;
+  if (own.of === 'landed') {
+    throw new PaymentStillInFlight(vault, until, 'it has just landed, and the vault is not read past it yet');
+  }
+  if (own.of === 'cannot') throw new PaymentStillInFlight(vault, until, own.why, { unread: true });
+  return false;
+}
+
+/**
  * Settles a payment this browser sent and has not yet recorded, by what the chain shows: landed, overtaken by another
  * step, or never landed. Nothing is recorded that the chain does not show.
  */
-export async function settlePaymentInFlight(
-  doors: PayoutDoors,
-  vault: Hex,
-  view?: VaultChainView
-): Promise<PaymentSettled> {
+export async function settlePaymentInFlight(doors: PaymentSettlingDoors, vault: Hex): Promise<PaymentSettled> {
   const p = await doors.inFlight.get(vault);
   if (p === null) return { state: 'none' };
   const forget = () =>
     doors.inFlight.forget(vault, p.claim).catch(() => {
       /* the next look settles it again */
     });
-  const pool = new SealedNotePool(
-    doors.records('pool'),
-    { signerId: doors.me.signerId, wrappingSecret: doors.me.wrappingSecret },
-    doors.signers
-  );
+  const pool = poolOf(doors);
   if (!(await pool.load(vault)).notes.some((n) => n.nonce.toLowerCase() === p.spent.nonce.toLowerCase())) {
     await forget();
     return { state: 'already-recorded' };
   }
-  const seen = view ?? (await notesAsThisDeviceReadsThem(doors, vault));
+  /* The notes and the time are one block's, so a block past its end that still shows its notes says it never lands. */
+  const [read] = await Promise.allSettled([notesAtABlockHere(doors, vault)]);
+  const seen = read.status === 'fulfilled' ? read.value : undefined;
   const until = paymentLandsBy(p);
-  const past = (doors.now ?? (() => new Date()))().getTime() > until;
   /* Only a view that read the vault's notes can say the note it spent has left. */
-  if (seen.onChain !== true || !Array.isArray(seen.notes)) {
-    throw new PaymentStillInFlight(vault, p.txRef, until, "the vault's notes could not be read just now", {
-      unread: true
-    });
+  if (seen?.onChain !== true || !Array.isArray(seen.notes) || seen.blockTime === undefined) {
+    throw new PaymentStillInFlight(vault, until, "the vault's notes could not be read just now", { unread: true });
   }
+  const { blockTime } = seen;
+  const past = p.timeToLive === undefined ? blockTime > until : canNoLongerLand(p.timeToLive, blockTime);
   const { held } = await doors.builder.commitments({ vault, coin: p.spent });
   if (seen.notes.some((n) => n.toLowerCase() === held.toLowerCase())) {
-    if (past) {
+    if (past || (await refusedByTheChain(doors, vault, p, until))) {
       await forget();
       return { state: 'never-landed' };
     }
-    throw new PaymentStillInFlight(vault, p.txRef, until);
+    throw new PaymentStillInFlight(vault, until, undefined, { mayGoAgain: { step: p, blockTime } });
   }
   const onChain = new Set(seen.notes.map(lowerOf));
   if (await recordedIfOvertaken(doors, vault, p, onChain, until, false, seen.state)) {
@@ -355,7 +343,7 @@ export async function settlePaymentInFlight(
   if (p.change === null)
     return settledWithNoChange(doors, vault, p, { notes: seen.notes, state: seen.state, onChain, until, past, forget });
   const { output, held: heldChange } = await doors.builder.commitments({ vault, coin: p.change });
-  const found = await creatingTransactionOfOutput(doors, vault, output, p.transactionHash, "this payment's change");
+  const found = await creatingTransactionOfOutput(doors, vault, output, "this payment's change");
   if (found.state === 'found') {
     await recordPayment(
       doors,
@@ -373,7 +361,8 @@ export async function settlePaymentInFlight(
   const changeOnChain =
     (seen.notes ?? []).some((n) => bare(n) === bare(heldChange)) ||
     (seen.everCreated ?? []).some((c) => bare(c) === bare(output));
-  if (found.listed === 'none' && past && !changeOnChain) {
+  const listedNowhere = found.state === 'not-yet' && found.listed === 'none';
+  if (listedNowhere && past && !changeOnChain) {
     await forget();
     return { state: 'spent-elsewhere' };
   }
@@ -386,11 +375,10 @@ export async function settlePaymentInFlight(
   /* Only an answer the time can settle names the time: one still waiting on a read, or on a change the chain holds, does not. */
   throw new PaymentStillInFlight(
     vault,
-    p.txRef,
     until,
     found.state === 'unknown'
       ? found.why
       : 'the chain no longer holds the note it spent, and the transfer that made its change cannot be read yet',
-    { unread: found.state !== 'unknown' && (found.listed !== 'none' || changeOnChain) }
+    { unread: found.state !== 'unknown' && (!listedNowhere || changeOnChain) }
   );
 }

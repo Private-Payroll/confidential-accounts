@@ -1,14 +1,30 @@
 import { canonical } from 'vaults-core/core/crypto.js';
-import { whyThisOfferIsNotSigned, type SignedOffer, type SignerOffer } from 'vaults-core/core/invitation.js';
-import type { Keyring } from './keyring-blob.js';
-import type { KeptSeatInvitation } from './invitation-on-device.js';
+import { type SignedOffer, whyThisOfferIsNotSigned } from 'vaults-core/core/invitation.js';
 
-/**
- * The keyring with a seat offered by address kept under its invitation's id, and every kept one that has expired by
- * `now` let go. Refuses to write over another invitation kept under the same id: the one kept first may be the only
- * copy of a proposal already raised. The one exception is the same invitation signed again for a new inbox key (see
- * `signedAgain`), which replaces the one kept.
- */
+import type { KeptSeatInvitation } from './invitation-refusals.js';
+import type { Keyring } from './keyring-blob.js';
+
+/** The offer with what a new company key changes taken out: the inbox key and the seat proof's secret. */
+const apartFromTheKey = (signed: SignedOffer): string => {
+  const o = signed.offer;
+  const nonce = o.for.kind === 'signer' ? o.for.seat?.nonce : undefined;
+  return canonical({ ...o, inboxPublicKey: null, for: { ...o.for, seat: { nonce } } });
+};
+
+/** Whether `now` is `was` signed again for a new company key: the same in every word apart from those two,
+ * and a signature that verifies for the seat that invited. */
+const signedAgain = (was: KeptSeatInvitation, now: KeptSeatInvitation): boolean =>
+  was.token === now.token &&
+  was.link === now.link &&
+  was.company === now.company &&
+  was.offer.offer.for.kind === 'signer' &&
+  now.offer.offer.for.kind === 'signer' &&
+  was.offer.offer.inboxPublicKey !== now.offer.offer.inboxPublicKey &&
+  apartFromTheKey(was.offer) === apartFromTheKey(now.offer) &&
+  whyThisOfferIsNotSigned(now.offer) === null;
+
+/** The keyring with a seat offered by address kept under its invitation's id, expired ones let go.
+ * Never writes over another one kept there, unless it is the same invitation signed again for a new inbox key. */
 export function withSeatInvitationKept(k: Keyring, kept: KeptSeatInvitation, now: number): Keyring {
   const held = k.seatInvitationsKept ?? {};
   const was = held[kept.id];
@@ -22,28 +38,6 @@ export function withSeatInvitationKept(k: Keyring, kept: KeptSeatInvitation, now
   );
   return { ...k, seatInvitationsKept: { ...live, [kept.id]: kept } };
 }
-
-/** The offer with the two things a new company key changes taken out: the inbox key and the seat proof's secret. */
-const apartFromTheKey = (signed: SignedOffer): string => {
-  const o = signed.offer;
-  const forWhom = o.for as SignerOffer;
-  return canonical({ ...o, inboxPublicKey: null, for: { ...forWhom, seat: { nonce: forWhom.seat?.nonce } } });
-};
-
-/**
- * Whether `now` is `was` signed again for a new company key: the same token, link, company and offer in every word,
- * the inbox key and the seat proof's secret apart (both are made from the company key), the nonce the same, and a
- * signature that verifies for the seat that invited.
- */
-const signedAgain = (was: KeptSeatInvitation, now: KeptSeatInvitation): boolean =>
-  was.token === now.token &&
-  was.link === now.link &&
-  was.company === now.company &&
-  was.offer.offer.for.kind === 'signer' &&
-  now.offer.offer.for.kind === 'signer' &&
-  was.offer.offer.inboxPublicKey !== now.offer.offer.inboxPublicKey &&
-  apartFromTheKey(was.offer) === apartFromTheKey(now.offer) &&
-  whyThisOfferIsNotSigned(now.offer) === null;
 
 /** The keyring without the kept invitations under these ids. */
 export function withoutSeatInvitationsKept(k: Keyring, ids: readonly string[]): Keyring {
@@ -60,13 +54,8 @@ interface KeptByAddress {
   readonly passedOver: readonly string[];
 }
 
-/**
- * The invitation this device kept for a seat offered at `address` on `company`, found without the page's token, so a
- * page that lost its token takes up the invitation already raised instead of starting a second one. Only invitations
- * not yet expired at `now` count, and `open` says of each whether it still can be taken: one that is not (its link
- * used or withdrawn, or its proposal closed) is passed over and named in `passedOver`. More than one open is a refusal
- * in words, because there is no telling which the person meant.
- */
+/** The one live kept invitation for `address`, found without the page's token; only unexpired ones `open` still takes.
+ * More than one is refused in words, as there is no telling which the person meant. */
 export async function keptSeatInvitationForAddress(
   k: Keyring,
   company: string,

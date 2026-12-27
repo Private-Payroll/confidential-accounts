@@ -6,7 +6,8 @@ import { authorityIn } from 'midnight-identity/profile/contract-authority';
 import { operationsFromContractState, verifierKeysMatch } from 'midnight-identity/profile/contract-keys';
 import { whyNotInstallable } from 'midnight-identity/profile/request';
 
-import { HEX64 } from '../core/crypto.js';
+import { fromHex, HEX64, toHex } from '../core/crypto.js';
+import { NOTHING_SENT } from '../core/nothing-was-sent.js';
 import { bare } from './account-deploy.js';
 import { accountCircuitsFor, DEPLOYED_CIRCUITS } from './deferral.js';
 import { type Committee, sameCommittee } from './vault-committee.js';
@@ -48,7 +49,6 @@ interface Sized {
   size(): bigint;
 }
 
-const hexOf = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 const total = (maps: readonly Sized[]): bigint => maps.reduce((n, m) => n + m.size(), 0n);
 
 /** The vault's compiled ledger, reduced to what a new vault must hold. */
@@ -77,11 +77,11 @@ export const startingLedgerFrom = (l: {
   readonly depositKeys: Sized;
   readonly secretRemovals: Sized;
 }): VaultStartingLedger => ({
-  account: hexOf(l.account.bytes),
+  account: toHex(l.account.bytes),
   notes: l.notes.size(),
   payments: l.payments,
-  nonceCommitment: hexOf(l.nonceCommitment),
-  copiesWritten: hexOf(l.copiesWritten),
+  nonceCommitment: toHex(l.nonceCommitment),
+  copiesWritten: toHex(l.copiesWritten),
   splitJournal: l.splitJournal.size(),
   secretCopies: total([l.copiesRoot, l.copiesCount, l.copiesLeft, l.earlierSecrets, l.copies]),
   deposits: total([l.deposits, l.depositKeys, l.secretRemovals]),
@@ -101,27 +101,28 @@ function circuitThatIsNotWanted(
   digest: (bytes: Uint8Array) => Uint8Array,
   what: string,
   whose: string,
-  builtBy: string
+  builtBy: string,
+  after = NOTHING_SENT
 ): { readonly why: string; readonly circuit: string | null } | null {
   let names: string[];
   try {
     names = operationsOf(state).map(nameOf).sort();
   } catch {
-    return { why: `${what}: its circuits cannot be read. Nothing was sent.`, circuit: null };
+    return { why: `${what}: its circuits cannot be read.${after}`, circuit: null };
   }
   const sorted = [...expected.keys()].sort();
   if (names.length !== sorted.length || names.some((n, i) => n !== sorted[i])) {
-    return { why: `${what}: it has circuits other than ${whose} own. Nothing was sent.`, circuit: null };
+    return { why: `${what}: it has circuits other than ${whose} own.${after}`, circuit: null };
   }
   const read = operationsFromContractState(state, what);
   const verdict = verifierKeysMatch(read, expected, digest);
   if (verdict.verdict === 'agree') return null;
   const circuit = read.state === 'unreadable' ? (read.entryPoint ?? null) : ([...verdict.mismatched].sort()[0] ?? null);
-  if (circuit === null) return { why: `${what}: its circuits' keys cannot be read. Nothing was sent.`, circuit: null };
+  if (circuit === null) return { why: `${what}: its circuits' keys cannot be read.${after}`, circuit: null };
   return {
     why:
       `${what}: its '${circuit}' circuit is not the one ${builtBy} compiled, ` +
-      'so it would accept proofs this product never made. Nothing was sent.',
+      `so it would accept proofs this product never made.${after}`,
     circuit
   };
 }
@@ -151,7 +152,6 @@ export function accountCircuitsIn(state: unknown, creation: readonly string[] = 
 }
 
 const asIs = (bytes: Uint8Array): Uint8Array => bytes;
-const fromHex = (h: string): Uint8Array => Uint8Array.from(h.match(/../gu) ?? [], (x) => Number.parseInt(x, 16));
 
 /**
  * The vault's circuits are this build's, byte for byte, in every key slot, or the sentence that says not; read on a
@@ -162,7 +162,8 @@ export function circuitsRefusal(
   verifierKeys: ReadonlyMap<string, Uint8Array>,
   what: string,
   circuits: readonly string[] = VAULT_CIRCUITS,
-  whose = "the vault's"
+  whose = "the vault's",
+  after = NOTHING_SENT
 ): string | null {
   const expected = new Map(
     circuits.map((name) => {
@@ -170,7 +171,7 @@ export function circuitsRefusal(
       return [name, compiled === undefined ? [] : [compiled]] as [string, Uint8Array[]];
     })
   );
-  return circuitThatIsNotWanted(state, expected, asIs, what, whose, "this service's build")?.why ?? null;
+  return circuitThatIsNotWanted(state, expected, asIs, what, whose, "this service's build", after)?.why ?? null;
 }
 
 /**
@@ -200,12 +201,12 @@ export function circuitsNotThisBuilds(
 }
 
 /** A contract's state at deploy starts with no money, any token at all refusing it, or the sentence that says not. */
-export function startsHoldingMoney(initialState: unknown, what: string): string | null {
+export function startsHoldingMoney(initialState: unknown, what: string, after = NOTHING_SENT): string | null {
   const balance: unknown =
     typeof initialState === 'object' && initialState !== null && 'balance' in initialState
       ? initialState.balance
       : undefined;
-  return balance instanceof Map && balance.size > 0 ? `${what}: it would start holding money. Nothing was sent.` : null;
+  return balance instanceof Map && balance.size > 0 ? `${what}: it would start holding money.${after}` : null;
 }
 
 /** What a vault born held must be, as it was deployed. */
@@ -216,6 +217,8 @@ export interface VaultBornHeldExpectations {
   readonly holders: Committee;
   /** Every vault circuit's verifying key as this build compiled it, by circuit name. */
   readonly verifierKeys: ReadonlyMap<string, Uint8Array>;
+  /** Why a state's circuits are none this product published, or null; given for a vault an earlier build may have made. */
+  readonly published?: (state: unknown) => string | null;
   /** What a vault's state holds, read through the vault's own compiled ledger. Throws for a state that is not a vault's. */
   readonly startingLedgerOf: (initialState: unknown) => VaultStartingLedger;
 }
@@ -235,7 +238,7 @@ export function authorityOfState(contractState: unknown): (Committee & { readonl
 }
 
 /** Why a vault's deploy is not held by exactly `holders`, untouched since, or null. */
-function bornHeldByRefusal(state: unknown, holders: Committee, what: string): string | null {
+function bornHeldByRefusal(state: unknown, holders: Committee, what: string, after: string): string | null {
   const authority = authorityOfState(state);
   if (
     authority === null ||
@@ -244,14 +247,14 @@ function bornHeldByRefusal(state: unknown, holders: Committee, what: string): st
   ) {
     return (
       `this is not ${what}: a vault is held from its first transaction by the company's committee, at the ` +
-      "company's threshold, and this one is held by other keys, at another threshold, or was changed. Nothing was sent."
+      `company's threshold, and this one is held by other keys, at another threshold, or was changed.${after}`
     );
   }
   return null;
 }
 
 /** Why a vault's state today is not held by exactly `holders`, the committee the company holds now, or null. */
-function heldNowByRefusal(state: unknown, holders: Committee, what: string): string | null {
+function heldNowByRefusal(state: unknown, holders: Committee, what: string, after: string): string | null {
   const authority = authorityOfState(state);
   if (
     authority === null ||
@@ -260,7 +263,7 @@ function heldNowByRefusal(state: unknown, holders: Committee, what: string): str
     return (
       `this is not ${what}: it is held now by other keys, or at another threshold, than your company's super admins hold. ` +
       'Have the super admins make their change again, which moves every vault the company holds or retired, then adopt it ' +
-      'again. Nothing was sent.'
+      `again.${after}`
     );
   }
   return null;
@@ -270,52 +273,60 @@ function heldNowByRefusal(state: unknown, holders: Committee, what: string): str
  * A vault as deployed is born held, or the sentence that says not: held by exactly the company's committee, never
  * changed, no money, this build's circuits, pinned to this company's account, and nothing only approved runs write.
  * @param now the vault's state today, for a retired vault adopted again: who holds it and its circuits are read off it.
+ * @param after what the caller says came of it, a sentence of its own after a space, or nothing
  */
 export function vaultBornHeldRefusal(
   initialState: unknown,
   expect: VaultBornHeldExpectations,
   what: string,
-  now?: { readonly state: unknown }
+  now?: { readonly state: unknown },
+  after = NOTHING_SENT
 ): string | null {
   const state = initialState;
   const held =
     now === undefined
-      ? bornHeldByRefusal(state, expect.holders, what)
-      : heldNowByRefusal(now.state, expect.holders, what);
+      ? bornHeldByRefusal(state, expect.holders, what, after)
+      : heldNowByRefusal(now.state, expect.holders, what, after);
   if (held !== null) return held;
   const notInstallable = whyNotInstallable(expect.holders);
-  if (notInstallable !== null) return `this is not ${what}: ${notInstallable} Nothing was sent.`;
-  const money = startsHoldingMoney(state, `this is not ${what}`);
+  if (notInstallable !== null) return `this is not ${what}: ${notInstallable}${after}`;
+  const money = startsHoldingMoney(state, `this is not ${what}`, after);
   if (money !== null) return money;
-  const circuits = circuitsRefusal(now === undefined ? state : now.state, expect.verifierKeys, `this is not ${what}`);
-  if (circuits !== null) return circuits;
+  const circuits = circuitsRefusal(
+    now === undefined ? state : now.state,
+    expect.verifierKeys,
+    `this is not ${what}`,
+    undefined,
+    undefined,
+    after
+  );
+  if (circuits !== null && (expect.published === undefined || expect.published(state) !== null)) return circuits;
   let start: VaultStartingLedger;
   try {
     start = expect.startingLedgerOf(state);
   } catch {
-    return `this is not ${what}: its state is not a vault's. Nothing was sent.`;
+    return `this is not ${what}: its state is not a vault's.${after}`;
   }
   const pinned = bare(start.account);
-  if (!HEX64.test(pinned)) return `this is not ${what}: its state is not a vault's. Nothing was sent.`;
+  if (!HEX64.test(pinned)) return `this is not ${what}: its state is not a vault's.${after}`;
   if (pinned !== bare(expect.account)) {
     return (
       `this is not ${what}: it is pinned to a different company's account, so this company could ` +
-      'never pay out of it. Nothing was sent.'
+      `never pay out of it.${after}`
     );
   }
   if (start.notes !== 0n || start.payments !== 0n || start.deposits !== 0n) {
     return (
       `this is not ${what}: it starts with records a new vault does not have - notes, payments ` +
-      'or deposits already written - so its pool could never match it. Nothing was sent.'
+      `or deposits already written - so its pool could never match it.${after}`
     );
   }
   if (start.retired) {
-    return `this is not ${what}: it starts marked retired, so it would never take a deposit. Nothing was sent.`;
+    return `this is not ${what}: it starts marked retired, so it would never take a deposit.${after}`;
   }
   if (start.converterSet) {
     return (
-      `this is not ${what}: it starts with a converter set, which only the company's approved governance sets. ` +
-      'Nothing was sent.'
+      `this is not ${what}: it starts with a converter set, which only the company's approved governance sets.` + after
     );
   }
   /* A vault takes money only once a run the account approved gave it a secret: a deploy that wrote any of these
@@ -330,8 +341,8 @@ export function vaultBornHeldRefusal(
   ) {
     return (
       `this is not ${what}: it starts with a secret, a sealed copy, a split or a reserved entry already ` +
-      "written, which only the company's approved runs may write, so it could take money nobody approved. " +
-      'Nothing was sent.'
+      "written, which only the company's approved runs may write, so it could take money nobody approved." +
+      after
     );
   }
   return null;

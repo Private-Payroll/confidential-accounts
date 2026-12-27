@@ -24,6 +24,7 @@ import { rotateTheCompanyKeyHere } from './company-key-sealed.js';
 import { sameGovernance } from './governance-compared.js';
 import { HEX64 } from './governed-call-on-device.js';
 import { refusedBeforeSending } from './hand-over.js';
+import { removedNotRetired } from './key-change-owed.js';
 import {
   EVERY_RECORD_ASKED,
   leaversPendingIn,
@@ -81,6 +82,18 @@ export class RemovalRaisedAgain extends Error {
         'anchored for this seat stays, and is not signed again.'
     );
     this.name = 'RemovalRaisedAgain';
+  }
+}
+
+/** The removal's proposal is closed, and the account this wallet reads still seats the signer: they are not said to be gone. */
+export class SeatStillHeld extends Error {
+  readonly nothingWasSent = false;
+  constructor() {
+    super(
+      "the removal was sent, and the company's account, as this wallet reads it, still holds this signer's seat. They are " +
+        'not removed until it does not. Open the company again in a minute, and finish the removal from there.'
+    );
+    this.name = 'SeatStillHeld';
   }
 }
 
@@ -199,6 +212,51 @@ async function retirementFinishedHere(
     ),
     { name: 'NoRetirementToFile' }
   );
+}
+
+/**
+ * A removal the chain carried out and nobody finished, finished from this device: the retirement filed and anchored where
+ * the directory does not hold it, then the company's key changed. Nothing is raised, approved or sent for the removal.
+ * @throws SeatStillHeld while the account, as this wallet reads it, still holds the seat
+ */
+export async function carriedRemovalFinishedHere(
+  doors: RemovalDoors,
+  viewingKey: KeysHeld,
+  leaf: string
+): Promise<RemovalOutcome> {
+  if (doors.records === undefined)
+    throw new NotOpenedOnThisDevice(
+      "This page cannot read the company's records, so it cannot finish a removal. Reload the page to get the current version."
+    );
+  const here = await doors.records.directory(EVERY_RECORD_ASKED);
+  if (here.holders.seats.includes(leaf)) throw new SeatStillHeld();
+  return removalFinishedHere(doors, viewingKey, leaf, here);
+}
+
+/**
+ * The retirement of every seat the chain removed that the directory does not hold yet, each filed and anchored from this
+ * device; one it cannot file is named in `left` with why, and holds up no other.
+ */
+export async function retirementsOwedFiledHere(
+  doors: RemovalDoors,
+  viewingKey: KeysHeld,
+  here: DirectoryHere
+): Promise<{
+  readonly filed: readonly string[];
+  readonly left: readonly { readonly seat: string; readonly why: string }[];
+}> {
+  const filed: string[] = [];
+  const left: { seat: string; why: string }[] = [];
+  for (const seat of removedNotRetired(here)) {
+    try {
+      await retirementFinishedHere(doors, viewingKey, seat, here);
+      filed.push(seat);
+    } catch (e) {
+      left.push({ seat, why: messageOf(e) });
+    }
+  }
+  if (filed.length > 0) await directoryAnchoredFirst(doors);
+  return { filed, left };
 }
 
 /** The leaf and the approvals a removal asks for, each checked before anything is read; refused in words otherwise. */
@@ -337,5 +395,7 @@ export async function removeSignerOnDevice(
     throw e;
   }
   if (outcome.state !== 'done') return outcome;
-  return removalFinishedHere(doors, input.viewingKey, leaf, await records.directory(EVERY_RECORD_ASKED));
+  const now = await records.directory(EVERY_RECORD_ASKED);
+  if (now.holders.seats.includes(leaf)) throw new SeatStillHeld();
+  return removalFinishedHere(doors, input.viewingKey, leaf, now);
 }

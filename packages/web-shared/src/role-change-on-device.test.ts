@@ -18,6 +18,8 @@ describe('A ROLE CHANGE GOES ON TO ITS NEXT STEP AS THE CHAIN AND THE DIRECTORY 
     /* RED WHEN: a seat the chain no longer holds is removed again instead of the person being invited at the new role. */
     expect(roleChangeStageOf([{ seat: LEAF, retired: true }], [OTHER], LEAF)).toBe('invite');
     expect(roleChangeStageOf([], [OTHER], LEAF)).toBe('invite');
+    /* RED WHEN: a seat off the chain whose removal nobody finished is invited again, so no device believes the new entry. */
+    expect(roleChangeStageOf([{ seat: LEAF, retired: null }], [OTHER], LEAF)).toBe('finish-removal');
   });
 });
 

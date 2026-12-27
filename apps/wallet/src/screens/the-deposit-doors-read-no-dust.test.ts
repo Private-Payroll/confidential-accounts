@@ -1,17 +1,13 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Buffer as PolyfillBuffer } from 'buffer/';
 import { IDBFactory } from 'fake-indexeddb';
 import { identityFromSecret, newSecret } from 'midnight-identity';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * THE DOORS THE DEPOSIT SCREEN PAYS THROUGH (`liveBalanceDoors`), WITH ONLY THE
- * SDK'S FACADE REPLACED. The helpers they are made of are pinned on their own;
- * here it is the doors themselves: the facade they assemble is restored from
- * this wallet's own checkpoint, and the parts they start are the private part,
- * the public part and the transaction lifecycle. DUST starts only when the
- * person pays a deposit's fee from it, once, on the same facade.
- */
+import type * as FacadeModule from '../chain/facade.js';
+
+/* The doors a deposit is paid through (`liveBalanceDoors`), with only the SDK's facade replaced: restored from this
+ * wallet's own checkpoint, starting its private and public parts and never DUST. */
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
@@ -20,7 +16,7 @@ const asked: { account: number; restoreShieldedFrom?: string }[] = [];
 const started: string[] = [];
 
 vi.mock('../chain/facade.js', async (original) => {
-  const real = await original<typeof import('../chain/facade.js')>();
+  const real = await original<typeof FacadeModule>();
   return {
     ...real,
     facadeFor: async (
@@ -82,7 +78,7 @@ describe("THE DEPOSIT SCREEN'S DOORS", () => {
     await doors.facade();
     /* RED WHEN: the doors read the private chain from the beginning although this wallet has its own checkpoint. */
     expect(asked).toEqual([{ account: 0, restoreShieldedFrom: snapshot }]);
-    /* RED WHEN: the doors start DUST beside the private read, which a page's deposit never pays from and which doubled the wait. */
+    /* RED WHEN: the doors start DUST beside the private read, which a deposit's coins never come from and which doubled the wait. */
     expect(started.sort()).toEqual(['lifecycle', 'shielded', 'unshielded']);
     await doors.stop();
     expect(started).toContain('stopped');
@@ -95,17 +91,5 @@ describe("THE DEPOSIT SCREEN'S DOORS", () => {
     /* RED WHEN: another wallet's checkpoint, or anything but none, is handed in. */
     expect(asked).toEqual([{ account: 0, restoreShieldedFrom: undefined }]);
     expect(started.sort()).toEqual(['lifecycle', 'shielded', 'unshielded']);
-  });
-
-  it('start DUST only when a fee is paid from it, once, on the same facade', async () => {
-    const identity = identityFromSecret(newSecret());
-    const doors = liveBalanceDoors(identity, 0);
-    const facade = await doors.facade();
-    expect(started).not.toContain('dust');
-    /* RED WHEN: the fee is paid from a second wallet of the same account, or DUST is started twice. */
-    expect(await doors.ownFee()).toBe(facade);
-    expect(await doors.ownFee()).toBe(facade);
-    expect(started.filter((s) => s === 'dust')).toEqual(['dust']);
-    expect(asked).toHaveLength(1);
   });
 });

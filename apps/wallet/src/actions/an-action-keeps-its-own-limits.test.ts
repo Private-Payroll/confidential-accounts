@@ -1,20 +1,18 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ActEnded, ActingChannel, StepAt } from 'midnight-identity/profile/channel';
 import { MOST_ACT_STEPS } from 'midnight-identity/profile/channel';
-import type { ActEnded, ActingChannel, Relayed, StepAt } from 'midnight-identity/profile/channel';
 import type { ActRequest } from 'midnight-identity/profile/request';
-import { DEADLINE_MARGIN_MS, HEARTBEAT_MS, RELAY_PATIENCE_MS, runAction } from './run.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 import type { ActionDefinition, ActionStep, Held } from './definition.js';
 import { StepRefused } from './definition.js';
+import { DEADLINE_MARGIN_MS, HEARTBEAT_MS, runAction } from './run.js';
 
-/*
- * **AN ACTION KEEPS ITS OWN LIMITS, WHATEVER THE PAGE DOES.** The runner is driven here on a clock the test moves,
- * over a channel that records what the wallet would post: it says its step on a clock while a step builds, stops at
- * its own deadline, stops when the page does not answer a transaction in time, and builds nothing when a check after
- * the passkey does not hold.
- */
+/* An action keeps its own limits, whatever the page does: the runner is driven on a clock the test moves, over a channel
+ * that records what the wallet would post. */
 
 const START = 1_755_000_000_000;
-const held = { identity: {}, secret: new Uint8Array(32) } as unknown as Held;
+const held = standIn<Held>({ identity: {}, secret: new Uint8Array(32) });
 
 const request = (minutes = 20): ActRequest => ({
   schema: 'midnight-identity/disclosure-request/v1',
@@ -24,24 +22,22 @@ const request = (minutes = 20): ActRequest => ({
   nonce: 'n1',
   expiresAt: START + minutes * 60_000,
   hearsProgress: true,
-  intent: { name: 'move-between-vaults' as never, fields: {} }
+  intent: { name: 'one-off-payment', fields: {} }
 });
 
-const channelThat = (answer: (n: number) => Promise<Relayed | 'gone'>) => {
+const aChannel = () => {
   const said: StepAt[] = [];
   const ended: ActEnded[] = [];
-  let n = 0;
-  const channel = {
+  const channel = standIn<ActingChannel>({
     step: (at: StepAt) => {
       said.push(at);
       return true;
     },
-    relay: () => answer((n += 1)),
-    answer: (a: unknown) => {
-      ended.push(a as ActEnded);
+    answer: (a) => {
+      if ('ended' in a) ended.push(a);
       return true;
     }
-  } as unknown as ActingChannel;
+  });
   return { channel, said, ended };
 };
 
@@ -55,7 +51,7 @@ const actionOf = (
   check,
   steps: () => steps
 });
-const never = (): Promise<void> => new Promise(() => {});
+const never = (): Promise<void> => new Promise(() => undefined);
 
 beforeEach(() => {
   vi.useFakeTimers({ now: START });
@@ -64,149 +60,41 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const handedOver = () => {
-  const answers: Array<(r: Relayed) => void> = [];
-  const { channel, said, ended } = channelThat(
-    () =>
-      new Promise((resolve) => {
-        answers.push(resolve);
-      })
-  );
-  return { channel, said, ended, answers };
-};
 const turn = async (): Promise<void> => {
   await vi.advanceTimersByTimeAsync(0);
 };
 
-describe('a transaction the page refuses or does not answer stops the action, whatever the step does', () => {
-  it('a step that catches a refusal and hands over another is stopped at that step, and nothing more goes', async () => {
-    const { channel, ended, answers } = handedOver();
-    const tried: string[] = [];
-    const done = runAction({
-      definition: actionOf([
-        {
-          title: { key: 'x' },
-          run: async (c) => {
-            try {
-              await c.relay('AAAA');
-            } catch {
-              tried.push('caught');
-            }
-            try {
-              await c.relay('BBBB');
-            } catch {
-              tried.push('caught again');
-            }
-          }
-        },
-        {
-          title: { key: 'y' },
-          run: async (c) => {
-            await c.relay('CCCC');
-          }
-        }
-      ]),
+describe('what this wallet sent is counted where an action stops', () => {
+  const endedAfter = async (run: ActionStep['run']) => {
+    const { channel } = aChannel();
+    return runAction({
+      definition: actionOf([{ title: { key: 'x' }, run }]),
       request: request(),
       channel,
       held,
       stop: new AbortController().signal
     });
-    await turn();
-    answers[0]!('refused');
-    const end = await done;
-    /* RED WHEN: after a refusal the next transaction is handed over because the step caught the error. */
-    expect(answers).toHaveLength(1);
-    expect(tried).toEqual(['caught', 'caught again']);
-    /* RED WHEN: a step that swallowed the refusal is counted as finished and the action runs on, or ends done. */
-    expect(end.ended).toMatchObject({ ended: 'stopped', why: 'relay-refused', step: 1, steps: 2, relayed: 0 });
-    expect(ended).toHaveLength(1);
-  });
+  };
 
-  it('a step that says why its refused transaction was refused keeps its words, and the end still says it was refused', async () => {
-    const { channel, answers } = handedOver();
-    const done = runAction({
-      definition: actionOf([
-        {
-          title: { key: 'x' },
-          run: async (c) => {
-            try {
-              await c.relay('AAAA');
-            } catch {
-              throw new StepRefused({ key: 'act.why.the-clock', values: { minutes: 20 } });
-            }
-          }
-        }
-      ]),
-      request: request(),
-      channel,
-      held,
-      stop: new AbortController().signal
+  it('a transaction sent before a step refused may land, and is counted so; one sent by an action that ran to its end is not', async () => {
+    const stopped = await endedAfter(async (c) => {
+      c.sentByTheWallet();
+      throw new StepRefused({ key: 'act.why.the-clock', values: { minutes: 20 } });
     });
-    await turn();
-    answers[0]!('refused');
-    const end = await done;
-    /* RED WHEN: what the step says about a refusal is dropped, or it turns the refusal into a check that failed. */
-    expect(end.ended).toMatchObject({ ended: 'stopped', why: 'relay-refused' });
-    expect(end.says).toEqual({ key: 'act.why.the-clock', values: { minutes: 20 } });
-  });
-
-  it('two transactions handed over together go one at a time: the second only once the first is answered', async () => {
-    const { channel, ended, answers } = handedOver();
-    const done = runAction({
-      definition: actionOf([
-        {
-          title: { key: 'x' },
-          run: async (c) => {
-            await Promise.all([c.relay('AAAA'), c.relay('BBBB')]);
-          }
-        }
-      ]),
-      request: request(),
-      channel,
-      held,
-      stop: new AbortController().signal
+    /* RED WHEN: a stop after a send is told as having sent nothing, or what the step says of it is dropped. */
+    expect(stopped.ended).toMatchObject({ ended: 'stopped', why: 'check-failed', unconfirmed: 1 });
+    expect(stopped.says).toEqual({ key: 'act.why.the-clock', values: { minutes: 20 } });
+    const done = await endedAfter(async (c) => {
+      c.sentByTheWallet();
     });
-    await turn();
-    /* RED WHEN: a second transaction goes to the page before the page has answered the first. */
-    expect(answers).toHaveLength(1);
-    answers[0]!('relayed');
-    await turn();
-    expect(answers).toHaveLength(2);
-    answers[1]!('relayed');
-    await done;
-    expect(ended).toEqual([expect.objectContaining({ ended: 'done', relayed: 2, unconfirmed: 0 })]);
-  });
-
-  it('a transaction refused or not answered is counted as handed over and not confirmed, never as not sent', async () => {
-    const refused = handedOver();
-    const one = runAction({
-      definition: actionOf([{ title: { key: 'x' }, run: (c) => c.relay('AAAA') }]),
-      request: request(),
-      channel: refused.channel,
-      held,
-      stop: new AbortController().signal
-    });
-    await turn();
-    refused.answers[0]!('refused');
-    /* RED WHEN: a transaction the page answered refused is counted as never handed over, though the page holds it. */
-    expect((await one).ended).toMatchObject({ relayed: 0, unconfirmed: 1 });
-    const quiet = handedOver();
-    const two = runAction({
-      definition: actionOf([{ title: { key: 'x' }, run: (c) => c.relay('AAAA') }]),
-      request: request(),
-      channel: quiet.channel,
-      held,
-      stop: new AbortController().signal
-    });
-    await vi.advanceTimersByTimeAsync(RELAY_PATIENCE_MS);
-    /* RED WHEN: a transaction the page never answered is left out of the end answer's counts. */
-    expect((await two).ended).toMatchObject({ why: 'no-relay-answer', relayed: 0, unconfirmed: 1 });
+    /* RED WHEN: an action that read back what it sent ends with it still in doubt. */
+    expect(done.ended).toMatchObject({ ended: 'done', unconfirmed: 0 });
   });
 });
 
 describe("an action that ends cuts its steps off from the wallet's keys", () => {
   it('a step still running at the deadline is aborted, cannot read the keys afterwards, and the end says it was abandoned', async () => {
-    const { channel } = channelThat(async () => 'relayed');
+    const { channel } = aChannel();
     let context: Parameters<ActionStep['run']>[0] | null = null;
     const done = runAction({
       definition: actionOf([
@@ -234,7 +122,11 @@ describe("an action that ends cuts its steps off from the wallet's keys", () => 
   });
 
   it('a step finishing what it handed over when Stop is pressed keeps the keys until it settles, and ends done', async () => {
-    const { channel, ended, answers } = handedOver();
+    const { channel, ended } = aChannel();
+    let sent = (): void => undefined;
+    const landed = new Promise<void>((resolve) => {
+      sent = resolve;
+    });
     const stop = new AbortController();
     let keysReadAfterStop = false;
     const done = runAction({
@@ -242,7 +134,8 @@ describe("an action that ends cuts its steps off from the wallet's keys", () => 
         {
           title: { key: 'x' },
           run: async (c) => {
-            await c.relay('tx');
+            c.sentByTheWallet();
+            await landed;
             keysReadAfterStop = c.held.secret instanceof Uint8Array;
           }
         }
@@ -255,7 +148,7 @@ describe("an action that ends cuts its steps off from the wallet's keys", () => 
     await turn();
     stop.abort();
     await turn();
-    answers[0]!('relayed');
+    sent();
     const end = await done;
     /* RED WHEN: the keys are let go as Stop is pressed, before the step that is finishing what it handed over has settled. */
     expect(keysReadAfterStop).toBe(true);
@@ -265,7 +158,7 @@ describe("an action that ends cuts its steps off from the wallet's keys", () => 
   });
 
   it('a definition that cannot list its steps still gets one answer, and nothing is thrown', async () => {
-    const { channel, ended } = channelThat(async () => 'relayed');
+    const { channel, ended } = aChannel();
     const broken = {
       ...actionOf([]),
       steps: () => {
@@ -287,7 +180,7 @@ describe("an action that ends cuts its steps off from the wallet's keys", () => 
 
 describe('an action keeps its own limits whatever the page does', () => {
   it('a step that builds for minutes is said again and again, so the page keeps waiting', async () => {
-    const { channel, said, ended } = channelThat(async () => 'relayed');
+    const { channel, said, ended } = aChannel();
     const done = runAction({
       definition: actionOf([
         {
@@ -316,7 +209,7 @@ describe('an action keeps its own limits whatever the page does', () => {
   });
 
   it("a step that never ends is stopped at the wallet's own deadline, a little before the page's", async () => {
-    const { channel, ended } = channelThat(async () => 'relayed');
+    const { channel, ended } = aChannel();
     const done = runAction({
       definition: actionOf([{ title: { key: 'x' }, run: never }]),
       request: request(10),
@@ -330,34 +223,12 @@ describe('an action keeps its own limits whatever the page does', () => {
     await vi.advanceTimersByTimeAsync(1);
     await done;
     /* RED WHEN: the wallet keeps no deadline of its own and waits on a dead step for as long as the page does. */
-    expect(ended).toEqual([
-      expect.objectContaining({ ended: 'stopped', why: 'out-of-time', step: 1, steps: 1, relayed: 0 })
-    ]);
-  });
-
-  it('a transaction the page does not answer in time stops the action at that step', async () => {
-    const { channel, ended } = channelThat(() => new Promise(() => {}));
-    const done = runAction({
-      definition: actionOf([
-        { title: { key: 'x' }, run: (c) => c.relay('AAAA') },
-        { title: { key: 'y' }, run: async () => {} }
-      ]),
-      request: request(),
-      channel,
-      held,
-      stop: new AbortController().signal
-    });
-    await vi.advanceTimersByTimeAsync(RELAY_PATIENCE_MS);
-    await done;
-    /* RED WHEN: the wallet waits for ever on a page that took a transaction and never said what it did with it. */
-    expect(ended).toEqual([
-      expect.objectContaining({ ended: 'stopped', why: 'no-relay-answer', step: 1, steps: 2, relayed: 0 })
-    ]);
+    expect(ended).toEqual([expect.objectContaining({ ended: 'stopped', why: 'out-of-time', step: 1, steps: 1 })]);
   });
 
   it('an action with more steps than any action may have runs none of them', async () => {
-    const ran = vi.fn(async () => {});
-    const { channel, ended, said } = channelThat(async () => 'relayed');
+    const ran = vi.fn(async () => undefined);
+    const { channel, ended, said } = aChannel();
     const steps = Array.from({ length: MOST_ACT_STEPS + 1 }, () => ({ title: { key: 'x' }, run: ran }));
     await runAction({
       definition: actionOf(steps),
@@ -373,8 +244,8 @@ describe('an action keeps its own limits whatever the page does', () => {
   });
 
   it('a check after the passkey that does not hold builds nothing, and says why', async () => {
-    const ran = vi.fn(async () => {});
-    const { channel, ended } = channelThat(async () => 'relayed');
+    const ran = vi.fn(async () => undefined);
+    const { channel, ended } = aChannel();
     const end = await runAction({
       definition: actionOf([{ title: { key: 'x' }, run: ran }], async () => ({ key: 'ask.act.unread' })),
       request: request(),
@@ -384,13 +255,13 @@ describe('an action keeps its own limits whatever the page does', () => {
     });
     /* RED WHEN: the steps run although the check after the passkey did not hold. */
     expect(ran).not.toHaveBeenCalled();
-    expect(ended).toEqual([expect.objectContaining({ ended: 'stopped', why: 'check-failed', relayed: 0 })]);
+    expect(ended).toEqual([expect.objectContaining({ ended: 'stopped', why: 'check-failed' })]);
     expect(end.says).toEqual({ key: 'ask.act.unread' });
   });
 
   it('a check that could not finish builds nothing, and says so in words of its own, not the title again', async () => {
-    const ran = vi.fn(async () => {});
-    const { channel, ended } = channelThat(async () => 'relayed');
+    const ran = vi.fn(async () => undefined);
+    const { channel, ended } = aChannel();
     const end = await runAction({
       definition: actionOf([{ title: { key: 'x' }, run: ran }], async () => {
         throw new Error('the read failed');
@@ -401,7 +272,7 @@ describe('an action keeps its own limits whatever the page does', () => {
       stop: new AbortController().signal
     });
     expect(ran).not.toHaveBeenCalled();
-    expect(ended).toEqual([expect.objectContaining({ ended: 'stopped', why: 'check-failed', relayed: 0 })]);
+    expect(ended).toEqual([expect.objectContaining({ ended: 'stopped', why: 'check-failed' })]);
     /* RED WHEN: the window's body repeats the stopped window's title instead of saying the checks could not finish. */
     expect(end.says).toEqual({ key: 'act.over.check-threw' });
   });
@@ -409,8 +280,8 @@ describe('an action keeps its own limits whatever the page does', () => {
 
 describe('the running window is shown what the action has told so far', () => {
   it('hands the watcher what each step told, so a later step can be listed as not needed', async () => {
-    const { channel } = channelThat(async () => 'gone' as never);
-    const seen: Array<Readonly<Record<string, string | number>> | undefined> = [];
+    const { channel } = aChannel();
+    const seen: (Readonly<Record<string, string | number>> | undefined)[] = [];
     await runAction({
       definition: actionOf([
         {
@@ -419,7 +290,7 @@ describe('the running window is shown what the action has told so far', () => {
             c.tell({ state: 'awaiting-approvals' });
           }
         },
-        { title: { key: 'y' }, run: async () => {} }
+        { title: { key: 'y' }, run: async () => undefined }
       ]),
       request: request(),
       channel,

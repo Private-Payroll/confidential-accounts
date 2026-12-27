@@ -28,6 +28,7 @@ describe('A CHANGE PAST ITS DEADLINE', () => {
       threshold: 2n,
       removals: 0n,
       vaults: { member: () => false },
+      retiredAt: { member: () => false },
       proposals: { member: () => true, lookup: () => record },
       approvalCounts: { lookup: () => ({ read: () => 2n }) }
     });

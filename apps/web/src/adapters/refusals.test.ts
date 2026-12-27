@@ -1,11 +1,13 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WalletClosed, type WalletRefusal } from 'vaults-web-shared/wallet-sign-in.js';
-import * as keyring from 'vaults-web-shared/keyring.js';
-import * as transport from 'vaults-web-shared/service-transport.js';
-import { ReadRanOutOfTime } from 'vaults-web-shared/read-bound.js';
 import { ServiceNotReached } from 'vaults-web-shared/hand-over.js';
-import { ACT_REFUSAL, refusalOf } from './refusals.js';
+import * as keyring from 'vaults-web-shared/keyring.js';
+import { ReadRanOutOfTime } from 'vaults-web-shared/read-bound.js';
+import { RecordsNotReadYet } from 'vaults-web-shared/records-as-anchored.js';
 import { RosterNotBelieved } from 'vaults-web-shared/roster-here.js';
+import * as transport from 'vaults-web-shared/service-transport.js';
+import { WalletClosed, type WalletRefusal } from 'vaults-web-shared/wallet-sign-in.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { ACT_REFUSAL, refusalOf } from './refusals.js';
 
 /*
  * WHAT A WALLET'S REFUSAL BECOMES ON A SCREEN: each way a wallet can end an
@@ -55,15 +57,6 @@ describe('a wallet that did not answer, ran out, or could not read', () => {
   it('tells a request the wallet would not take as that', () => {
     expect(refusalOf(closed({ of: 'unreadable' }))).toBe(ACT_REFUSAL.unreadable);
   });
-
-  /* RED WHEN: a payment the wallet could not make is told as one that did not finish, or two reasons share one kind. */
-  it('tells each reason a payment failed by its own kind', () => {
-    const kinds = (['chain-unreadable', 'not-enough', 'not-as-approved', 'did-not-finish'] as const).map((why) =>
-      refusalOf(closed({ of: 'failed', why }))
-    );
-    expect(new Set(kinds).size).toBe(4);
-    expect(kinds).not.toContain(ACT_REFUSAL.didNotFinish);
-  });
 });
 
 describe('a read that ran out of time', () => {
@@ -92,13 +85,6 @@ describe('a fee that could not be paid, told by the service with a code', () => 
     expect(ACT_REFUSAL.feeNotPaid).not.toBe(ACT_REFUSAL.didNotFinish);
   });
 
-  /* RED WHEN: a 422 that says the network refused the step, nothing sent, is told as "it did not finish", or as the fee refusal. */
-  it('a step the network refused, with nothing sent, is shown to the person as that and not as the fee message', async () => {
-    const e = await refusedWith(422, { nothingWasSent: true, code: 'network-refused', error: 'the node refused it' });
-    expect(refusalOf(e)).toBe(ACT_REFUSAL.networkRefused);
-    expect(ACT_REFUSAL.networkRefused).not.toBe(ACT_REFUSAL.feeNotPaid);
-  });
-
   /* RED WHEN: a 502, where something may have been sent, is told as a fee that was not paid, or a 422 with no known code is told as anything but "it did not finish". */
   it('keeps "it did not finish" for a 502 and for a 422 with no known code', async () => {
     expect(refusalOf(await refusedWith(502, { nothingWasSent: false, code: 'fee-not-paid', error: 'x' }))).toBe(
@@ -110,6 +96,15 @@ describe('a fee that could not be paid, told by the service with a code', () => 
     expect(refusalOf(await refusedWith(422, { nothingWasSent: true, error: 'x' }))).toBe(ACT_REFUSAL.didNotFinish);
     expect(refusalOf(await refusedWith(422, { nothingWasSent: true, code: 'other', error: 'x' }))).toBe(
       ACT_REFUSAL.didNotFinish
+    );
+  });
+});
+
+describe('records this device holds no key for yet', () => {
+  /* RED WHEN: somebody waiting for their seat is told an act did not finish and to contact support. */
+  it('are told as that', () => {
+    expect(refusalOf(new RecordsNotReadYet({ stop: 'unreadable', seq: 24, anchoredBy: null }))).toBe(
+      ACT_REFUSAL.recordsNotReadYet
     );
   });
 });

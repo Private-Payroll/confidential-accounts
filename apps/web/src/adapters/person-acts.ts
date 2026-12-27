@@ -1,23 +1,21 @@
 import { tidyFingerprint } from 'midnight-identity/profile/fingerprint';
+import { type AssetId, assets } from 'vaults-core/core/assets.js';
+import { EMPLOYEE_CLASSIFICATIONS } from 'vaults-core/core/invitation.js';
 import { admitPersonInTheWallet, changePersonInTheWallet } from 'vaults-web-shared/person-in-the-wallet.js';
-import { assets, type AssetId } from 'vaults-core/core/assets.js';
-import { EMPLOYEE_CLASSIFICATIONS, type EmployeeClassification } from 'vaults-core/core/invitation.js';
+
 import { ADMIT_BY, type AdmitBy } from './company-rows.js';
+import type { PageView } from './filing-judge.js';
 import { MADE, PROBLEM as AMOUNT_PROBLEM, TERMS, unitsOf } from './invite.js';
 import { namedBefore } from './named-before.js';
-import type { PageView } from './filing-judge.js';
-import { refusalOf, type ActRefusal } from './refusals.js';
+import { type ActRefusal, refusalOf } from './refusals.js';
 import { ACCOUNT_ORIGIN } from './session.js';
 
 /** The two acts a person's or a vendor's record goes through in the wallet. */
 export const PERSON_ACT = { admit: 'admit-person', change: 'change-person' } as const;
 export type PersonAct = (typeof PERSON_ACT)[keyof typeof PERSON_ACT];
 
-/**
- * Why an act stopped, in the page's own terms. A stop the page prevents by what it asks (a person named wrongly, a status asked
- * with details, an amount missing) is `askedWrongly`: the page cannot get there by a press, and says only that the wallet would not.
- * A stop the wallet gave in a key this page does not know, or none at all, is `other` or `stopped`.
- */
+/** Why an act stopped, in the page's own terms. `askedWrongly` is a stop the page prevents by what it asks; a key this
+ * page does not know is `other`, and none at all is `stopped`. */
 export const WHY = {
   notACompany: 'not-a-company',
   noSavedKeys: 'no-saved-keys',
@@ -35,8 +33,6 @@ export const WHY = {
   notChanged: 'not-changed',
   dateRaised: 'date-raised',
   termsRaised: 'terms-raised',
-  filedNotEntered: 'filed-not-entered',
-  filedNotEnteredNorAnchored: 'filed-not-entered-nor-anchored',
   askedWrongly: 'asked-wrongly',
   stopped: 'stopped',
   other: 'other'
@@ -53,9 +49,7 @@ const SEAT: Readonly<Record<string, PersonWhy>> = {
   'not-believed': WHY.notBelieved,
   'not-found': WHY.notFound,
   'not-as-shown': WHY.notAsShown,
-  'not-filed': WHY.notFiled,
-  'filed-not-entered': WHY.filedNotEntered,
-  'filed-not-entered-nor-anchored': WHY.filedNotEnteredNorAnchored
+  'not-filed': WHY.notFiled
 };
 const WRONGLY = ['not-a-person', 'no-person'] as const;
 /** Each wallet key, after `act.<act>.why.`, as the page's code; a key not listed for the act is `other`. */
@@ -91,13 +85,8 @@ const CODE_OF: Readonly<Record<PersonAct, Readonly<Record<string, PersonWhy>>>> 
   }
 };
 
-/** A stop that may have filed the record or left it not yet entered in the company's records: a second press finishes it, so the page reads again. */
-const PARTLY: ReadonlySet<PersonWhy> = new Set<PersonWhy>([
-  WHY.filedNotEntered,
-  WHY.filedNotEnteredNorAnchored,
-  WHY.stopped,
-  WHY.other
-]);
+/** A stop that may have filed the record: a second press finishes it, so the page reads again. */
+const PARTLY: ReadonlySet<PersonWhy> = new Set<PersonWhy>([WHY.stopped, WHY.other]);
 
 const KEY = /^act\.([a-z-]+)\.why\.([a-z-]+)$/u;
 
@@ -160,19 +149,15 @@ function actedOf(act: PersonAct, ended: Ended): PersonActed {
     act,
     why,
     partial: PARTLY.has(why),
-    handedOver: ended.relayed > 0 || ended.unconfirmed > 0
+    handedOver: ended.unconfirmed > 0
   };
 }
 
 const steps = (onStep?: (step: number, steps: number) => void) =>
   onStep === undefined ? {} : { onStep: (at: { step: number; steps: number }) => onStep(at.step, at.steps) };
 
-/**
- * Admit a person or a vendor (`kind`, an employee when none is given) who handed their code over. One admitted on a fingerprint is
- * sent the one typed, tidied the way the wallet reads it, or nothing is asked of the wallet when none was typed or it is not one;
- * one admitted on their wallet's signed claim is sent none, whatever was typed, since the wallet refuses a fingerprint it would
- * check against nothing.
- */
+/** Admits a person or a vendor who handed their code over. One admitted on a fingerprint is sent the one typed, tidied as
+ * the wallet reads it; one admitted on their wallet's signed claim is sent none, whatever was typed. */
 export async function admitPerson(
   personId: string,
   view: PageView,
@@ -243,11 +228,8 @@ const AMOUNT_PROBLEMS: Readonly<Record<string, PersonProblem>> = {
   [AMOUNT_PROBLEM.tooManyDecimals]: PROBLEM.tooManyDecimals
 };
 
-/**
- * Change one thing about a person, in their own token for pay. The amount is read in the token's decimals into its smallest unit;
- * a day is a calendar date; a date taken off is cleared, never sent empty; marking a person as left is a status on its own,
- * with a leaving date only when one was typed. The wallet checks the months already raised.
- */
+/** Changes one thing about a person, in their own token for pay: amounts in its smallest unit, days as calendar dates, and
+ * a date taken off cleared rather than sent empty. The wallet checks the months already raised. */
 export async function changePerson(
   personId: string,
   view: PageView,
@@ -266,12 +248,12 @@ export async function changePerson(
       if (wrong !== null) return problem(wrong);
       asked = { pay: { amount: got.units, asset: asset.code, from: change.from } };
     } else if (change.kind === CHANGE.classification) {
-      const kinds: readonly string[] = EMPLOYEE_CLASSIFICATIONS;
-      if (!kinds.includes(change.classification)) return problem(PROBLEM.noClassification);
+      const classification = EMPLOYEE_CLASSIFICATIONS.find((c) => c === change.classification);
+      if (classification === undefined) return problem(PROBLEM.noClassification);
       const wrong = dayProblem(change.from);
       if (wrong !== null) return problem(wrong);
       asked = {
-        classification: { classification: change.classification as EmployeeClassification, from: change.from }
+        classification: { classification, from: change.from }
       };
     } else if (change.kind === CHANGE.leave) {
       const wrong = change.day === '' ? null : dayProblem(change.day);
@@ -307,11 +289,8 @@ export type VendorChange =
     }
   | { readonly kind: typeof VENDOR_CHANGE.endDate; readonly day: string | null };
 
-/**
- * Change one thing about a vendor. Monthly terms are read in the named token's decimals into its smallest unit, and name a token
- * this app knows; one-off terms carry no amount; an end date is a calendar date, and one taken off is cleared, never sent empty.
- * The wallet refuses terms once any month is raised, and an end date in or before a raised month.
- */
+/** Changes one thing about a vendor: one-off terms carry no amount, and an end date taken off is cleared, never sent
+ * empty. The wallet refuses terms once a month is raised, and an end date in or before a raised month. */
 export async function changeVendor(
   personId: string,
   view: PageView,

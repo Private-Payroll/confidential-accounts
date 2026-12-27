@@ -1,24 +1,21 @@
-import { describe, expect, it } from 'vitest';
 import { base64 } from '@scure/base';
 import { identityFromSecret } from 'midnight-identity/keys/derivation';
 import { companyLabelOf } from 'midnight-identity/profile/company-label';
 import { openEntry, sealEntry, tagAt } from 'midnight-identity/profile/private-registry';
 import type { ChainCall, HandOver } from 'vaults-web-shared/hand-over.js';
 import type { Keyring, RegistryMark } from 'vaults-web-shared/keyring-blob.js';
-import type { AccountBuilding } from '../chain/account-builder-client.js';
+import { describe, expect, it } from 'vitest';
+
+import type { AccountBuilding, AskOfTheBuilder } from '../chain/account-builder-client.js';
 import {
   registryEntryOwed,
   registryEntryWritten,
-  SENT_HOLDS_MS,
   type RegistryWriteDoors,
-  type SeatToEnter
+  type SeatToEnter,
+  SENT_HOLDS_MS
 } from './registry-entry.js';
 
-/*
- * **ONE SIGNER SEAT'S ENTRY IN THE PRIVATE REGISTRY**: owed only for the pinned account and a seat seated now; written
- * at the lowest of this person's tags nobody holds; marked written only when a read of the registry finds it; and a
- * write handed over and not yet found holds a second one back for a day.
- */
+/* One signer seat's entry in the private registry: owed, written once at the lowest free tag, and marked from the chain alone. */
 
 const identity = identityFromSecret(new Uint8Array(32).fill(5));
 const NET = 'preprod' as const;
@@ -39,23 +36,35 @@ const valueAt = (i: number, over: Partial<SeatToEnter> = {}) => {
   return sealEntry(identity, NET, i, { label: s.label, account: s.account, n: s.n, scope: s.scope });
 };
 
+/** A builder answering each ask in the fields a registry write reads. */
+const builderAnswering = (answer: (ask: AskOfTheBuilder) => object): AccountBuilding => {
+  const building = async (ask: AskOfTheBuilder): Promise<object> => answer(ask);
+  const isBuilder = (x: unknown): x is AccountBuilding => x === building;
+  if (!isBuilder(building)) throw new Error('unreachable');
+  return building;
+};
+
 /** A registry holding `held` at the person's tags of those indexes, a builder over it, a hand-over and saved keys, all recorded. */
 const world = (
   held: Record<number, Uint8Array>,
   way: { readonly sendFails?: boolean; readonly mayHaveSent?: boolean; readonly hangs?: boolean } = {}
 ) => {
   const byTag = new Map(Object.entries(held).map(([i, v]) => [tagAt(identity, NET, Number(i)), v]));
-  const sent: Array<{ tx: string; call: ChainCall }> = [];
-  const built: Array<{ tag: string; value: string }> = [];
-  let k = {
+  const sent: { tx: string; call: ChainCall }[] = [];
+  const built: { tag: string; value: string }[] = [];
+  let k: Keyring = {
     accounts: { acc_1: { signerId: 's', signingSecret: '', wrappingSecret: '', blinding: '', scope: 'b2'.repeat(32) } }
-  } as unknown as Keyring;
-  const build = (async (ask: { ask: string; tags?: string[]; tag?: string; value?: string }) => {
-    if (ask.ask === 'registry-values')
-      return { values: ask.tags!.map((t) => (byTag.has(t) ? base64.encode(byTag.get(t)!) : null)) };
-    built.push({ tag: ask.tag!, value: ask.value! });
+  };
+  const valueOf = (tag: string): string | null => {
+    const value = byTag.get(tag);
+    return value === undefined ? null : base64.encode(value);
+  };
+  const build = builderAnswering((ask) => {
+    if (ask.ask === 'registry-values') return { values: ask.tags.map(valueOf) };
+    if (ask.ask !== 'registry-put') throw new Error('this builder reads and puts registry entries alone');
+    built.push({ tag: ask.tag, value: ask.value });
     return { tx: 'VFg=' };
-  }) as unknown as AccountBuilding;
+  });
   const handOver: HandOver = {
     path: 'chain',
     toChain: async (tx, call) => {
@@ -157,16 +166,16 @@ describe('A WRITE HANDED OVER AND NOT YET FOUND', () => {
   it('holds a second write back, and stops holding it once a day old', async () => {
     const leaf = 'c3'.repeat(32);
     const fresh = world({});
-    /* RED WHEN: a write sent an hour ago is sent again before a read finds it. */
+    /* RED WHEN: a write that can still land is sent again before a read finds it. */
     expect(
       await registryEntryWritten(
         fresh.doors,
-        seat({ leaf, sent: { index: 0, at: new Date(NOW - 60 * 60_000).toISOString() } })
+        seat({ leaf, sent: { index: 0, at: new Date(NOW - 10 * 60_000).toISOString() } })
       )
     ).toEqual({ of: 'held', index: 0 });
     expect(fresh.sent).toEqual([]);
     const old = world({});
-    /* RED WHEN: a note a day old still holds the write back for ever. */
+    /* RED WHEN: a write that can no longer land still holds the next one back. */
     expect(
       await registryEntryWritten(
         old.doors,

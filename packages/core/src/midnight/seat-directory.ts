@@ -242,6 +242,11 @@ export interface Directory {
   readonly seats: readonly DirectorySeat[];
   /** Every change of the company's key a member's device believed, oldest first; absent until one is. */
   readonly rotations?: readonly DirectoryRotation[];
+  /**
+   * The filing keys of the entries a member's device could not open while it lacks a key of the company: nothing is
+   * believed of them, and nothing is said against them. Absent on a device that holds every key.
+   */
+  readonly unopened?: readonly Hex[];
 }
 
 export const emptyDirectory = (company: string): Directory => ({ company, version: 0, seats: [] });
@@ -375,6 +380,8 @@ export type EntryJudge =
       readonly invitedLeafOf?: (proposal: string) => string | null;
       /** The proposal an invitation's own salt makes, worked out on this device; absent where it cannot be. */
       readonly proposalMadeBy?: (invited: SignedSeatInvitation) => string | null;
+      /** Whether this device lacks a key of the company as `dir` holds its key's changes; absent, it holds every one. */
+      readonly lacksAKey?: (dir: Directory) => boolean;
     };
 
 /** The service's judge, believing a retirement from its own read of the account. */
@@ -412,7 +419,8 @@ export const asAMember = (
   founding: string | null,
   retiredOnChain: RetiredOnChain,
   invitedLeafOf?: (proposal: string) => string | null,
-  proposalMadeBy?: (invited: SignedSeatInvitation) => string | null
+  proposalMadeBy?: (invited: SignedSeatInvitation) => string | null,
+  lacksAKey?: (dir: Directory) => boolean
 ): EntryJudge => ({
   by: 'a-member',
   retiredOnChain,
@@ -420,5 +428,6 @@ export const asAMember = (
   leafOf,
   founding: typeof founding === 'string' ? founding.toLowerCase() : null,
   ...(invitedLeafOf === undefined ? {} : { invitedLeafOf }),
-  ...(proposalMadeBy === undefined ? {} : { proposalMadeBy })
+  ...(proposalMadeBy === undefined ? {} : { proposalMadeBy }),
+  ...(lacksAKey === undefined ? {} : { lacksAKey })
 });

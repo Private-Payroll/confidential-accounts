@@ -24,7 +24,8 @@ import { inboxPublicKey, sealToInbox } from 'vaults-core/core/sealed-records.js'
 import { invitationSecret } from 'vaults-core/core/seat-invite-proof.js';
 import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
 import { CompanyKeyBeingChanged } from 'vaults-web-shared/company-key-here.js';
-import { type InvitationSend, inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { type InvitationSend } from 'vaults-web-shared/invitation-refusals.js';
 import {
   acceptAsPayeeHere,
   acceptAsSignerHere,

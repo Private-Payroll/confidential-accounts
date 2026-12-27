@@ -7,11 +7,9 @@ import { isReaderRole, isSignerRole, mayFile, type Role, type SignerRole } from 
 
 import { type Keyring, roleChangeKeyOf } from './keyring-blob.js';
 
-/**
- * `remove` while the chain holds the seat and the directory has not retired it, `removal-under-way` once retired there
- * until the chain drops it, and `invite` once the chain no longer holds it.
- */
-type RoleChangeStage = 'remove' | 'removal-under-way' | 'invite';
+/** `remove` and `removal-under-way` while the chain holds the seat; once it does not, `finish-removal` until the directory has
+ * retired it, since no device believes the person's new entry before that, then `invite`. */
+type RoleChangeStage = 'remove' | 'removal-under-way' | 'finish-removal' | 'invite';
 
 /** Which step a role change of `leaf` is at, from the directory's seats as believed here and the seats the chain holds. */
 export const roleChangeStageOf = (
@@ -20,8 +18,9 @@ export const roleChangeStageOf = (
   leaf: string
 ): RoleChangeStage => {
   const l = leaf.toLowerCase();
-  if (!held.some((x) => x.toLowerCase() === l)) return 'invite';
   const entry = seats.find((x) => x.seat.toLowerCase() === l);
+  if (!held.some((x) => x.toLowerCase() === l))
+    return entry !== undefined && entry.retired === null ? 'finish-removal' : 'invite';
   return entry !== undefined && entry.retired !== null ? 'removal-under-way' : 'remove';
 };
 

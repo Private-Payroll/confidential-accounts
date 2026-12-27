@@ -2,10 +2,12 @@ import type * as ActIntentsModule from 'midnight-identity/profile/act-intents';
 import type { ActEnded, CalledOver } from 'midnight-identity/profile/channel';
 import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
 import { bodyList } from 'vaults-core/testing/answer-body.js';
-import { SentStraightNotRecorded } from 'vaults-web-shared/hand-over.js';
+import type { RoundOnChain } from 'vaults-web-shared/governed-call-builder.js';
+import { MayStillLand } from 'vaults-web-shared/hand-over.js';
 import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import EN from '../locales/en.json' with { type: 'json' };
 import {
   ACCOUNT,
   aCompanyOfOneSeat,
@@ -18,12 +20,14 @@ import {
 import type { ActionDefinition, StepContext } from './definition.js';
 import { CARRIED_BY, type MovingKind, thresholdSet } from './holders-moved-here.js';
 import {
+  approveStep,
   approving,
   type CarryOut,
   carryStep,
   isChainOnly,
   type ProposalKind,
-  proposalKinds
+  proposalKinds,
+  stopOfAClose
 } from './proposal-kinds.js';
 import { runAction } from './run.js';
 import { viewOverHolders } from './step-views.test-support.js';
@@ -39,7 +43,6 @@ vi.mock('midnight-identity/profile/act-intents', async (importOriginal) => {
         calls: [
           { method: 'GET', path: '/api/accounts/:company/directory' },
           { method: 'POST', path: '/api/accounts/:company/manifest/newest', reads: true },
-          { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/carry', sends: true },
           { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/closed' }
         ]
       }
@@ -48,7 +51,7 @@ vi.mock('midnight-identity/profile/act-intents', async (importOriginal) => {
 });
 
 /**
- * A carry moves what the step read by its kind's own move, by whichever way it goes; a call that moves who holds the
+ * A carry moves what the step read by its kind's own move; a call that moves who holds the
  * company and is not the kind's own carry is never sent straight from a carry.
  */
 
@@ -58,8 +61,8 @@ const request = anActRequest(
   START + 20 * 60_000
 );
 
-/** The company on the chain as this test moves it, every call the page was handed, and how the service answers a carry. */
-const aCompany = () => {
+/** The company on the chain as this test moves it, and every call the page was handed. */
+const aCompany = (round: RoundOnChain = { held: 'open', approvals: 2, needed: 2 }) => {
   const chain = {
     ...holdersAdopting([]),
     seats: ['aa', 'bb'],
@@ -67,7 +70,6 @@ const aCompany = () => {
   };
   const posted: string[] = [];
   const ended: ActEnded[] = [];
-  const service = { takesTheCarry: false };
   const answer = (path: string, body?: string): CalledOver => {
     if (path.endsWith('/directory')) return { of: 'answered', status: 200, body: { filings: [] } };
     if (path.endsWith('/manifest/newest'))
@@ -76,8 +78,6 @@ const aCompany = () => {
         status: 200,
         body: { versions: bodyList(JSON.parse(body!), 'records').map(() => 0) }
       };
-    if (path.endsWith('/carry') && !service.takesTheCarry)
-      return { of: 'answered', status: 503, body: { nothingWasSent: true, error: 'the service could not send it' } };
     return { of: 'answered', status: 200, body: {} };
   };
   const channel = anActingChannel({
@@ -93,12 +93,12 @@ const aCompany = () => {
     at: async (ctx: StepContext) =>
       aCompanyOfOneSeat({
         holders,
-        builder: aWorkerAnswering({ roundsOnChain: async () => ({ ch_1: { held: 'open', approvals: 2, needed: 2 } }) }),
+        builder: aWorkerAnswering({ roundsOnChain: async () => ({ ch_1: round }) }),
         stepView: viewOverHolders(ctx, 'acc_1', { holders })
       }),
     renew: () => undefined
   };
-  return { chain, posted, ended, channel, service, read };
+  return { chain, posted, ended, channel, read };
 };
 
 const kindOf = (carries?: ProposalKind['carries']): ProposalKind => ({
@@ -114,28 +114,19 @@ const kindOf = (carries?: ProposalKind['carries']): ProposalKind => ({
   ...(carries === undefined ? {} : { carries })
 });
 
-/* The kind's carry as the shared code sends it: through the view first, straight to the chain when the service took nothing, then its close written. */
+/* The kind's carry as the shared code sends it: from this wallet, then its close written once the chain shows it. */
 const carriedAs =
   (circuit: string, chainMoves: () => void): CarryOut =>
   async (ctx, r) => {
     const view = r.stepView;
     await view.current().holders();
-    const sent = await view
-      .current()
-      .write([{ to: 'proposal', id: 'prp_1', act: 'carry', body: {} }])
-      .then(
-        () => true,
-        () => false
-      );
-    if (!sent) {
-      await ctx.sendStraight(
-        async (door) => {
-          door.handedOver();
-        },
-        [],
-        [{ circuit, contract: ACCOUNT.toUpperCase() }]
-      );
-    }
+    await ctx.sendStraight(
+      async (door) => {
+        door.handedOver();
+      },
+      [],
+      [{ circuit, contract: ACCOUNT.toUpperCase() }]
+    );
     chainMoves();
     await view.current().write([{ to: 'proposal', id: 'prp_1', act: 'closed', body: {} }]);
   };
@@ -165,27 +156,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("a carry moves what the step read by its kind's own move, by whichever way it goes", () => {
+describe("a carry moves what the step read by its kind's own move", () => {
   const threshold = kindOf(() => ({ kind: 'threshold', move: thresholdSet(2) }));
 
-  it("writes the close after a carry the service took, the company moved by the kind's move and by nothing more", async () => {
-    for (const to of [2, 3]) {
-      const c = aCompany();
-      c.service.takesTheCarry = true;
-      await go(
-        c,
-        threshold,
-        carriedAs('setThreshold', () => {
-          c.chain.approvals = to;
-        })
-      );
-      /* RED WHEN: the carry step declares no move for the carry written through the view, or a change beyond it passes. */
-      expect(c.posted.includes('POST /api/accounts/acc_1/proposals/prp_1/closed'), String(to)).toBe(to === 2);
-      expect(c.ended[0], String(to)).toMatchObject(to === 2 ? { ended: 'done' } : { ended: 'stopped' });
-    }
-  });
-
-  it('writes the close after a carry the service took nothing of and the wallet sent straight to the chain', async () => {
+  it("writes the close after a carry the wallet sent, the company moved by the kind's move and by nothing more", async () => {
     for (const to of [2, 3]) {
       const c = aCompany();
       await go(
@@ -195,8 +169,7 @@ describe("a carry moves what the step read by its kind's own move, by whichever 
           c.chain.approvals = to;
         })
       );
-      expect(c.posted).toContain('POST /api/accounts/acc_1/proposals/prp_1/carry');
-      /* RED WHEN: the service's refusal drops the move, so the carry the wallet sent itself is taken for another signer's change. */
+      /* RED WHEN: the carry step declares no move for the carry it sends, so its own change is taken for another signer's, or a change beyond it passes. */
       expect(c.posted.includes('POST /api/accounts/acc_1/proposals/prp_1/closed'), String(to)).toBe(to === 2);
       expect(c.ended[0], String(to)).toMatchObject(to === 2 ? { ended: 'done' } : { ended: 'stopped' });
     }
@@ -233,8 +206,7 @@ describe("a carry moves what the step read by its kind's own move, by whichever 
         return thresholdSet(2)(h);
       }
     }));
-    /* The company's hand-over goes straight to the chain: the service is never asked to carry it. */
-    const straightOnly: CarryOut = async (ctx, r) => {
+    const once: CarryOut = async (ctx, r) => {
       const view = r.stepView;
       await view.current().holders();
       await ctx.sendStraight(
@@ -247,7 +219,7 @@ describe("a carry moves what the step read by its kind's own move, by whichever 
       c.chain.approvals = 2;
       await view.current().write([{ to: 'proposal', id: 'prp_1', act: 'closed', body: {} }]);
     };
-    await go(c, counted, straightOnly);
+    await go(c, counted, once);
     expect(c.ended[0]).toMatchObject({ ended: 'done' });
     /* RED WHEN: the close written on the proposal after a straight carry takes the carry's move again. */
     expect(applied).toBe(1);
@@ -255,15 +227,23 @@ describe("a carry moves what the step read by its kind's own move, by whichever 
 
   it('says a carry that may be on the chain may have been sent, never that it was not carried', async () => {
     const c = aCompany();
-    const onTheChain: CarryOut = async () => {
-      throw new SentStraightNotRecorded('the service did not answer', 'on-chain');
+    const onItsWay: CarryOut = async (ctx, _r, _intent, _round, handed) => {
+      await ctx.sendStraight(
+        async (door) => {
+          door.handedOver();
+          handed.over = true;
+        },
+        [],
+        [{ circuit: 'setThreshold', contract: ACCOUNT }]
+      );
+      throw new MayStillLand('the chain your wallet reads has not shown it');
     };
     await go(
       c,
       kindOf(() => ({ kind: 'threshold', move: thresholdSet(2) })),
-      onTheChain
+      onItsWay
     );
-    /* RED WHEN: a carry the chain may hold, which the wallet did not hand over itself, is said as not carried out. */
+    /* RED WHEN: a carry the wallet handed over and the chain has not shown is said as not carried out. */
     expect(c.ended[0]).toMatchObject({ ended: 'stopped', refused: 'act.carry-it.why.may-be-sent' });
   });
 
@@ -294,6 +274,71 @@ describe("a carry moves what the step read by its kind's own move, by whichever 
         if (!isMoving(name)) throw new Error(`${name} is listed by the table and has no fields here`);
         expect(kind.carries!({ name: 'approve-proposal', fields: fields[name] }, round).kind, name).toBe(name);
       }
+    }
+  });
+});
+
+describe('A PROPOSAL THE CHAIN CLOSED IS SAID AS IT CLOSED', () => {
+  it('one that pays is said to be paid only when the chain closed it by paying, and unsaid when its close does not say', () => {
+    const pays = { changesTheCompany: false };
+    for (const [closedBy, stop] of [
+      [['recordPaymentFromVault'], 'paid'],
+      [['recordBatchFromVault'], 'paid'],
+      [['closeDeadProposal'], 'expired'],
+      [['cancel'], 'withdrawn'],
+      [['cancel', 'recordPaymentFromVault'], 'closed'],
+      [[], 'closed']
+    ] as const)
+      /* RED WHEN: a payment made is said to have ended unpaid, or one whose close does not say is said either way. */
+      expect(stopOfAClose(pays, { held: 'closed', approvals: 1, closedBy }), closedBy.join()).toBe(stop);
+    /* RED WHEN: a change whose close says nothing is told in no words, or in those of one carried out. */
+    for (const [name, kind] of Object.entries(proposalKinds(anApprovalReach())))
+      if (!isChainOnly(kind) && kind.changesTheCompany) {
+        expect(Object.keys(EN), name).toContain(kind.why('unsaid').key);
+        expect(kind.why('unsaid').key, name).not.toBe(kind.why('closed').key);
+      }
+    /* RED WHEN: a stop a payment can end on has no words of its own. */
+    const kinds = proposalKinds(anApprovalReach());
+    for (const name of ['payroll', 'one-off'] as const)
+      for (const stop of ['paid', 'expired', 'closed', 'withdrawn'] as const) {
+        const kind = kinds[name];
+        if (kind === undefined || isChainOnly(kind)) throw new Error(`${name} is no kind a signer approves`);
+        expect(Object.keys(EN), `${name} ${stop}`).toContain(kind.why(stop).key);
+      }
+  });
+
+  it('past its time or withdrawn is never said to be carried out, approving it or carrying it', async () => {
+    for (const [closedBy, stop] of [
+      [['closeDeadProposal'], 'expired'],
+      [['cancel'], 'withdrawn'],
+      [['setThreshold'], 'closed'],
+      [[], 'unsaid'],
+      [['cancel', 'setThreshold'], 'unsaid'],
+      [['notOneThisWalletKnows'], 'unsaid']
+    ] as const) {
+      const round: RoundOnChain = { held: 'closed', approvals: 1, needed: 2, closedBy };
+      const carried = aCompany(round);
+      await go(carried, kindOf(), async () => undefined);
+      /* RED WHEN: a change the chain closed because its time passed is told as done, so nobody raises it again. */
+      expect(carried.ended[0]).toMatchObject({ ended: 'stopped', refused: `act.carry-it.why.${stop}` });
+      const approved = aCompany(round);
+      const kind = { ...kindOf(), afterClosed: async () => (stop === 'closed' ? null : 'finished-here') };
+      await runAction({
+        definition: {
+          headline: 'ask.act.headline',
+          shown: async () => [],
+          checks: [],
+          check: async () => null,
+          steps: () => [approveStep(kind, request.intent, approved.read, approving(), { key: 'ask.act.headline' })]
+        },
+        request,
+        channel: approved.channel,
+        held: HELD,
+        stop: new AbortController().signal,
+        now: () => START
+      });
+      /* RED WHEN: what is owed after a carrying out is done after a close that carried nothing. */
+      expect(approved.ended[0]).toMatchObject({ ended: 'stopped', refused: `act.carry-it.why.${stop}` });
     }
   });
 });

@@ -197,6 +197,7 @@ export const treeHeaderFilingRefusal = (
     seatOf: () => 'judged by each device'
   });
   if (stop === null) return null;
+  if (stop.stop === 'unreadable') return 'it names a signer whose entry is not opened';
   return stop.stop === 'not-given' ? `it needs ${stop.what}, which this service does not hold` : stop.why;
 };
 

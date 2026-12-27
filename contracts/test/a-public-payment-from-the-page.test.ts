@@ -81,6 +81,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       vaultZk,
       vaultCompiled,
       service,
+      handOver,
       records,
       walletReads,
       signers,
@@ -95,10 +96,10 @@ describe.skipIf(!KEYS_ON_DISK)(
     let company: ThisTest['company'];
     let me: ThisTest['me'];
     let arrivals: ThisTest['arrivals'];
-    let readByTheService: ThisTest['readByTheService'];
+    let readAsHandedOver: ThisTest['readAsHandedOver'];
     let founder: ThisTest['founder'];
     beforeEach(() => {
-      ({ chain, company, me, arrivals, readByTheService, founder } = page.thisTest());
+      ({ chain, company, me, arrivals, readAsHandedOver, founder } = page.thisTest());
     });
 
     /**
@@ -142,12 +143,11 @@ describe.skipIf(!KEYS_ON_DISK)(
       const before = chain.applied.length;
       const notesBefore = [...vaultLedgerOf(chain.held(vault)).notes].map((c: Uint8Array) => hex(c));
 
-      const done = await payPubliclyFromCompanyVault(publicDoors(run), { order, payment: order.payments[0]! });
+      await payPubliclyFromCompanyVault(publicDoors(run), { order, payment: order.payments[0]! });
 
       /* RED WHEN: the payment does not reach the chain through the public door, or the chain refuses it. */
       expect(chain.applied.slice(before).map((a) => [a.ok, a.error])).toEqual([[true, '']]);
-      expect(arrivals.at(-1)).toBe('proven-moving-the-vaults-own-coins');
-      expect(done.txRef).toBe(String(chain.applied.at(-1)!.tx.identifiers()[0]));
+      expect(arrivals.at(-1)).toBe('public-payout');
       const tx = chain.applied.at(-1)!.tx;
       /* RED WHEN: a public payee is paid through anything but the vault's public payout. */
       expect([...(tx.intents?.values() ?? [])][0]!.actions.map(calledAt).sort()).toEqual(
@@ -171,7 +171,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       expect(run.order().payments.map((p) => p.paid)).toEqual([true]);
       /* RED WHEN: the service's reader for a public payment stops matching what the SDK builds, or its reader for a
        * private payment would take a public one. */
-      const read = readByTheService.at(-1)!;
+      const read = readAsHandedOver.at(-1)!;
       expect(refusalForPublicPayout(read, { vault, account: company })).toBeNull();
       expect(refusalForPayout(read, { vault, account: company })).toMatch(
         /^this is not a private payment out of this company's vault/
@@ -231,7 +231,15 @@ describe.skipIf(!KEYS_ON_DISK)(
         })
       ).rejects.toThrow(/that payee is not in the approved run/);
       /* RED WHEN: the device's public builder takes a payment the leg names private, whatever the page asked. */
-      const chainNow = await service.payoutState(vault);
+      const chainNow = await builder().chainAtOneBlock({
+        vault,
+        account: company,
+        indexer: {
+          indexerUri: 'https://indexer.example/api/v3/graphql',
+          indexerWsUri: 'wss://indexer.example/api/v3/graphql/ws'
+        }
+      });
+      if (chainNow === null) throw new Error('the chain holds no such vault');
       const { payments: _p, ...round } = priv;
       await expect(
         builder().payoutPublicly({ vault, account: company, order: round, payment: priv.payments[0]!, chain: chainNow })
@@ -242,6 +250,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       const pub = publicRun.order();
       const privateDoors = {
         ...pacing,
+        handOver,
         service,
         me,
         myRecordsKey: recordsKeypairFrom(me.companyKey).publicKey,
@@ -522,6 +531,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       const before = chain.applied.length;
       const privateDoors = () => ({
         ...pacing,
+        handOver,
         service,
         me,
         myRecordsKey: recordsKeypairFrom(me.companyKey).publicKey,

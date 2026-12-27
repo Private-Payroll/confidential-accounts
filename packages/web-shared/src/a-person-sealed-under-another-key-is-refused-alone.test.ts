@@ -1,59 +1,64 @@
 /**
- * **A PERSON IS READ UNDER THE PEOPLE KEY, OR UNDER THE PAYROLL KEY THEIR RECORD WAS SEALED UNDER BEFORE.** A holder of
- * the company key reads a person sealed under the payroll key before people had their own, and the next filing of that
- * person seals them under the people key. A holder given purposes alone never reads a person through the payroll key.
- * A record that opens under neither is refused alone, named with why, and everybody else is still read.
+ * A person is read under the people key, or under the payroll key their record was sealed under before. One that opens under
+ * neither is refused alone, named with why, and everybody else is still read.
  */
-import { describe, expect, it, vi } from 'vitest';
-import { readPeopleHere } from './people-read-here.js';
-import { setStatusHere } from './people-on-device.js';
-import { newSigningKeypair, signingPublicKeyOf, type Hex } from 'vaults-core/core/crypto.js';
-import { openRecord, purposeKey, sealRecord, type PurposeKeys } from 'vaults-core/core/sealed-records.js';
+import { companyLabelOf } from 'midnight-identity/profile/company-label';
+import { type Hex, newSigningKeypair, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import { openPerson, sealPerson } from 'vaults-core/core/person-record.js';
+import { openRecord, purposeKey, type PurposeKeys, sealRecord } from 'vaults-core/core/sealed-records.js';
+import type { RosterEmployee } from 'vaults-core/core/types.js';
 import {
+  type CompanyWireVersion,
   fromCompanyWire,
   signCompanyFiling,
-  toCompanyWire,
-  type CompanyWireVersion
+  toCompanyWire
 } from 'vaults-core/midnight/sealed-record-wire.js';
-import type { RosterEmployee } from 'vaults-core/core/types.js';
-import { serviceCallOf, type RecordWrite } from './records-source.js';
-import { viewOver } from './testing/writes-over-a-send.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
+import { describe, expect, it, vi } from 'vitest';
+
+import { type PeopleDevice, setStatusHere } from './people-on-device.js';
+import { readPeopleHere } from './people-read-here.js';
+import { type RecordWrite } from './records-source.js';
+import { serviceCallOf } from './service-asks.js';
+import { enteringInto } from './testing/records-entered.js';
 import { readRoutesOver } from './testing/service-routes-in-memory.js';
+import { viewOver } from './testing/writes-over-a-send.js';
+import type * as PageDoors from './vault-page-doors.js';
 
 /* The company's records believe every filing here, and this seat may file people, so a read turns only on whether each record opens. */
 vi.mock('./vault-page-doors.js', async (real) => ({
-  ...(await real<typeof import('./vault-page-doors.js')>()),
+  ...(await real<typeof PageDoors>()),
   judgeIn: () => () => null,
   namedHere: () => []
 }));
 vi.mock('./may-file-here.js', () => ({ mayFileHere: async () => null }));
 
 const CO = 'c1';
+const LABEL = companyLabelOf(new Uint8Array(32).fill(0xc1));
 const KEY = '44'.repeat(32) as Hex;
 const KEYS = { epoch: 0, newest: 0, key: KEY, keyAt: () => KEY, sealing: () => ({ key: KEY, epoch: 0 }) };
 const SEAT = newSigningKeypair().secret;
-const someone = (id: string, name: string): RosterEmployee =>
-  ({
-    id,
-    accountId: CO,
-    name,
-    email: null,
-    title: 'Designer',
-    asset: 'NIGHT',
-    baseAmount: 1n,
-    startDate: '2026-02-01',
-    status: 'pending',
-    invitedAddress: null,
-    address: null,
-    wrappingPublicKey: null,
-    handedOverBy: null,
-    payeeCode: null,
-    admittedBy: null,
-    admittedAt: null,
-    madeBy: signingPublicKeyOf(SEAT),
-    madeAt: '2026-09-01T00:00:00Z'
-  }) as never;
+const someone = (id: string, name: string): RosterEmployee => ({
+  id,
+  accountId: CO,
+  name,
+  email: null,
+  title: 'Designer',
+  asset: 'NIGHT',
+  baseAmount: 1n,
+  startDate: '2026-02-01',
+  status: 'pending',
+  invitedAddress: null,
+  address: null,
+  wrappingPublicKey: null,
+  handedOverBy: null,
+  payeeCode: null,
+  admittedBy: null,
+  admittedAt: null,
+  madeBy: signingPublicKeyOf(SEAT),
+  madeAt: '2026-09-01T00:00:00Z',
+  selfRaised: false
+});
 
 const ana = someone('emp_00000000000000000001', 'Ana');
 const bo = someone('emp_00000000000000000002', 'Bo');
@@ -80,22 +85,29 @@ const serviceOf = (people: readonly unknown[]) => async (path: string, init?: { 
   }
   return { status: 404, body: {} };
 };
-const device = (people: readonly unknown[]) => {
+const device = (people: readonly unknown[]): PeopleDevice => {
   const held = viewOver(
     readRoutesOver(serviceCallOf(serviceOf(people)), { directory: 'empty', newest: 'none-entered' }),
     CO
   );
   return {
-    company: { id: CO, label: 'acme', viewingKey: KEYS, keyEpoch: 0 },
+    company: {
+      id: CO,
+      name: 'Acme',
+      label: LABEL,
+      account: accountAddressFrom('ac'.repeat(32)),
+      viewingKey: KEYS,
+      keyEpoch: 0
+    },
     network: 'stagenet',
     claimRefusal: async () => null,
     signingSecret: SEAT,
     signedInAs: 'usr_1',
-    directory: async () => ({}),
-    entered: { enter: async () => undefined },
+    directory: vi.fn().mockResolvedValue({}),
+    entered: enteringInto(async () => undefined),
     view: held.current(),
     writes: async (_company: string, w: RecordWrite) => (await held.current().write([w]))[0]
-  } as never;
+  };
 };
 
 const only = (purpose: 'roster' | 'payroll'): PurposeKeys => ({

@@ -32,7 +32,7 @@ import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
 import { bodyField, bodyList, bodyString } from 'vaults-core/testing/answer-body.js';
 import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import type * as InvitationOnDeviceModule from 'vaults-web-shared/invitation-on-device.js';
-import type { KeptSeatInvitation } from 'vaults-web-shared/invitation-on-device.js';
+import type { KeptSeatInvitation } from 'vaults-web-shared/invitation-refusals.js';
 import { withSeatInvitationKept } from 'vaults-web-shared/kept-seat-invitations.js';
 import { type Keyring, metadataOf } from 'vaults-web-shared/keyring-blob.js';
 import { FiledNotEntered } from 'vaults-web-shared/record-entered-here.js';
@@ -133,7 +133,7 @@ vi.mock('./upkeep.js', async (real) => {
 });
 
 const { inviteAction, INVITE_STATE } = await import('./invite.js');
-const { InvitationRaisedNotFiled } = await import('vaults-web-shared/invitation-on-device.js');
+const { InvitationRaisedNotFiled } = await import('vaults-web-shared/invitation-signer-filed.js');
 
 const NET = 'undeployed' as const;
 const secret = newSecret();

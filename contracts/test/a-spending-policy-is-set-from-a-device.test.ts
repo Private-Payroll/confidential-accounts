@@ -36,6 +36,8 @@ import { spendingPolicyHere } from 'vaults-web-shared/spending-policy-read-here.
 import { workerDepsWith } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { noOneOffsHere } from 'vaults-web-shared/testing/no-one-offs.js';
 import { type FiledBy, heldEntering, roundsOnATestChain } from 'vaults-web-shared/testing/record-tree-double.js';
+import { enteringInto } from 'vaults-web-shared/testing/records-entered.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import type { DirectoryBelieved } from 'vaults-web-shared/vault-page-doors.js';
 import type { Provable } from 'vaults-web-shared/vault-proof-workers.js';
 import type { AccountCallChainOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
@@ -56,6 +58,7 @@ import {
   privateStateFor,
   raiseHeadOf
 } from './simulator.js';
+import { type Applied, closedByTheNewestCall } from './the-calls-that-closed-a-proposal.js';
 import { callsTheProductBuilds, readFrom } from './the-calls-the-product-builds.js';
 
 const NET = 'undeployed';
@@ -119,6 +122,8 @@ describe.skipIf(!KEYS_ON_DISK)(
       accountState: b64(chain.contract(company).serialize()),
       parameters: b64(L.LedgerParameters.initialParameters().serialize())
     });
+    /* Every call a device sent, as the indexer's history names what closed a proposal. */
+    const sentHere: Applied[] = [];
     const send = (tx: string): void => {
       const read = L.Transaction.deserialize<L.SignatureEnabled, L.PreProof, L.PreBinding>(
         'signature',
@@ -129,6 +134,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       const refusal = refusalForProven(read, company);
       if (refusal !== null) throw new Error(`the service refused it: ${refusal}`);
       const applied = chain.apply(read);
+      sentHere.push({ ok: applied.ok, tx: read });
       if (!applied.ok) throw new Error(`the chain refused it: ${applied.error}`);
     };
     const keyringOf = (s: AccountPrivateState): SignerMaterial => ({
@@ -220,21 +226,8 @@ describe.skipIf(!KEYS_ON_DISK)(
     const byId = (id: string) => counted(proposals.find((p) => p.id === id)!);
     const service: GovernedCallService = {
       callState: async () => ({ ...callState(), account: company }),
-      send: async () => {
-        throw new Error('every proposal here is filed with its raise');
-      },
-      approve: async (id, { tx }) => {
-        send(tx);
-        return round(byId(id));
-      },
       standing: async (id) => round(byId(id)),
-      carry: async (id, { tx }) => {
-        send(tx);
-        return round(byId(id));
-      },
       file: async (_account, body) => {
-        if (body.tx === undefined) throw new Error('a raise is filed with the transaction that carries it');
-        send(body.tx);
         const f = body.proposal;
         const p: SealedProposal = {
           id: f.id,
@@ -261,28 +254,30 @@ describe.skipIf(!KEYS_ON_DISK)(
     let enteredBy: FiledBy[] = [];
     /* Where each proposal stands, as the wallet's indexer shows this chain: its approvals, and the seats whose approval
      * marker the account holds for it. */
-    const watching = roundsOnATestChain(async () => {
-      const l = ledgerNow();
-      const approvedBy = (id: Uint8Array) =>
-        [founder, blake]
-          .filter((s) =>
-            l.approvals.lookup(id).member(circuits.approvalNullifierOf(s.secretKey, Buffer.from(company, 'hex'), id))
-          )
-          .map((s) => hex(s.secretKey));
-      return [...l.proposals].map(([id]: [Uint8Array, unknown]) => ({
-        id: hex(id),
-        approvals: Number(l.approvalCounts.lookup(id).read()),
-        approvedBy: approvedBy(id)
-      }));
-    });
-    const enteredAs = (who: AccountPrivateState): RecordsEntered => ({
-      enter: async (filed) => {
+    const watching = roundsOnATestChain(
+      async () => {
+        const l = ledgerNow();
+        const approvedBy = (id: Uint8Array) =>
+          [founder, blake]
+            .filter((s) =>
+              l.approvals.lookup(id).member(circuits.approvalNullifierOf(s.secretKey, Buffer.from(company, 'hex'), id))
+            )
+            .map((s) => hex(s.secretKey));
+        return [...l.proposals].map(([id]: [Uint8Array, unknown]) => ({
+          id: hex(id),
+          approvals: Number(l.approvalCounts.lookup(id).read()),
+          approvedBy: approvedBy(id)
+        }));
+      },
+      closedByTheNewestCall(() => sentHere)
+    );
+    const enteredAs = (who: AccountPrivateState): RecordsEntered =>
+      enteringInto(async (filed) => {
         for (const e of filed) {
           if ('run' in e) throw new Error('no run is filed from a device in this file');
           enteredBy.push({ entry: e, signingSecret: hex(who.secretKey) });
         }
-      }
-    });
+      });
     const seatOf = (s: AccountPrivateState, person: 'ada' | 'blake') => ({
       seat: hex(leafOfDevice(s)),
       person,
@@ -387,6 +382,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       builder: builder(),
       material: keyringOf(who),
       accountId: company,
+      handOver: theWalletSends((tx) => send(tx)),
       records: recordsFor(who, person),
       filing: {
         seat: hex(leafOfDevice(who)),

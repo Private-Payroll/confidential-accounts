@@ -177,6 +177,7 @@ const raisingOn = (s: Seat): LegRaiseDoors => {
     service: device.service,
     builder: device.builder,
     material: device.material,
+    handOver: device.handOver,
     accountId: CO,
     records: recordsOf(s),
     holdings: aVaultHolding(),

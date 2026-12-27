@@ -47,6 +47,7 @@ import {
   ACME_INBOX,
   aCompanyOfTwoSeats,
   ADA,
+  BO,
   chains,
   CO,
   DANA,
@@ -440,6 +441,36 @@ describe('A CODE ENDS WHERE A LINK DOES: THE SAME PACKAGE, THE SAME SEAT REQUEST
       (await fromAda(`/api/invites/${made.id}/accept-signer`, { method: 'POST', body: body('jo') })).body
     ).toMatchObject({ refused: 'not-yours-to-accept-for' });
     expect((await readCompany((r) => r.invitationById(made.id)))!.acceptedAt).toBeUndefined();
+  });
+
+  it('A SIGNER TAKEN OFF THE CHAIN IS SEATED AGAIN, AND ONE STILL ON IT IS NOT', async () => {
+    const made = await inviteHere(
+      ACME,
+      ADA,
+      'signer',
+      { name: 'Bo', role: 'approver', person: 'bo' },
+      ORIGIN,
+      writesOver(fromAda)
+    );
+    const accept = () =>
+      sendAs('bo')(`/api/invites/${made.id}/accept-signer`, {
+        method: 'POST',
+        body: JSON.stringify({
+          acceptance: acceptanceProofOf(tokenOfLink(made.link)!),
+          waiting: sealToInbox({}, ACME_INBOX)
+        })
+      });
+    /* RED WHEN: somebody whose seat the chain holds is given a second one. */
+    expect((await accept()).body).toMatchObject({ refused: 'already-on-this-account' });
+    const now = chains.get(CO)!;
+    chains.set(CO, { ...now, seats: { ...now.seats, seats: now.seats.seats.filter((x) => x !== BO.seat) } });
+    try {
+      const again = await accept();
+      /* RED WHEN: a signer once removed can never be seated again, so no change of role can be finished. */
+      expect(again).toMatchObject({ status: 201, body: { id: expect.stringMatching(/^sgn_/u) } });
+    } finally {
+      chains.set(CO, now);
+    }
   });
 
   it("A PAYEE'S CODE AND A PAYEE'S LINK HAND OVER THE SAME PACKAGE", async () => {

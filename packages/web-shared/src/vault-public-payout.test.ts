@@ -1,31 +1,33 @@
-import { payPrivatelyFromCompanyVault } from './vault-pay-privately-and-merge.js';
-import { type PaymentInFlight } from './vault-payment-in-flight.js';
-import { PublicPaymentNotYetSeen, payPubliclyFromCompanyVault } from './vault-public-payout.js';
-import { type VaultService } from './vault-service.js';
+import { seatBarOf } from 'midnight-identity/profile/records-key';
 import { newWrappingKeypair } from 'vaults-core/core/crypto.js';
-import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire
 } from 'vaults-core/midnight/private-payment-wire.js';
+import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
 import { describe, expect, it } from 'vitest';
-import { seatBarOf } from 'midnight-identity/profile/records-key';
+
 import {
-  type ChainBehind,
-  type TestView,
-  VAULT,
-  aServiceThatLies,
   builder,
+  type ChainBehind,
   hereAndThere,
-  inFlightInMemory,
   indexerOf,
+  inFlightInMemory,
   pacing,
   serviceFrom,
+  type StandInService,
+  type TestView,
   theServiceNeverAsked,
+  theWalletOver,
+  VAULT,
+  type VaultCallsTaken,
   view,
   walletKey,
   walletReadsTheVault
 } from './vault-operation.test-support.js';
+import { payPrivatelyFromCompanyVault } from './vault-pay-privately-and-merge.js';
+import { type PaymentInFlight } from './vault-payment-in-flight.js';
+import { payPubliclyFromCompanyVault, PublicPaymentNotYetSeen } from './vault-public-payout.js';
 
 describe('A PUBLIC PAYMENT OUT', () => {
   const NOW = new Date(1_800_000_000_000);
@@ -63,8 +65,8 @@ describe('A PUBLIC PAYMENT OUT', () => {
   };
   const doorsFor = (
     log: string[],
-    answers: Array<boolean | null>,
-    over: Partial<VaultService> & Partial<ChainBehind> = {},
+    answers: (boolean | null)[],
+    over: Partial<StandInService> & Partial<VaultCallsTaken> & Partial<ChainBehind> = {},
     seen: TestView = view({ heldByCommittee: true, started: true })
   ) => {
     let i = 0;
@@ -74,6 +76,7 @@ describe('A PUBLIC PAYMENT OUT', () => {
       ...walletReadsTheVault,
       now: () => NOW,
       service,
+      handOver: theWalletOver(service),
       indexer: indexerOf(service),
       builder: builder(log),
       paidYet: async () => {
@@ -87,7 +90,7 @@ describe('A PUBLIC PAYMENT OUT', () => {
     const log: string[] = [];
     const d = {
       ...doorsFor(log, [false]),
-      onChain: async (v: string) => ({
+      onChain: async () => ({
         holders: {
           committee: [],
           threshold: 1,
@@ -107,31 +110,27 @@ describe('A PUBLIC PAYMENT OUT', () => {
     expect(log.filter((l) => l.startsWith('build') || l.startsWith('sent'))).toEqual([]);
   });
 
-  it("A PUBLIC PAYMENT IS BUILT ON THE BLOCK THIS DEVICE READ AT THE WALLET'S INDEXER; WHAT THE SERVICE WOULD SERVE IS NEVER ASKED", async () => {
+  it("A PUBLIC PAYMENT IS BUILT ON THE BLOCK THIS DEVICE READ AT THE WALLET'S INDEXER", async () => {
     const log: string[] = [];
-    const asked: string[] = [];
-    const d = doorsFor(log, [false, true]);
-    await payPubliclyFromCompanyVault({ ...d, service: aServiceThatLies(d.service, asked) }, order());
-    /* RED WHEN: the block a public payment is built on is asked of the service. */
-    expect(asked).toEqual([]);
+    await payPubliclyFromCompanyVault(doorsFor(log, [false, true]), order());
+    /* RED WHEN: a public payment is built on another block than the one this device read. */
     expect(log.filter((l) => l.startsWith('build'))).toEqual(['build public payout of 250 to mn_addr_x at B1']);
   });
 
   it("A PUBLIC PAYMENT OUT OF A VAULT WHOSE COMMITTEE DIFFERS FROM THE ACCOUNT'S GOES AHEAD WHILE THE VAULT IS PINNED TO THE ACCOUNT", async () => {
     const log: string[] = [];
     /* Started and pinned to the company's account, and held by other keys than the account is, as the chain shows both. */
-    const done = await payPubliclyFromCompanyVault(
+    await payPubliclyFromCompanyVault(
       doorsFor(log, [false, true], {}, view({ heldByCommittee: false, started: true })),
       order()
     );
     /* RED WHEN: a public payment reads who holds the vault - a committee change the service leaves half done would then stop it. */
-    expect(done).toEqual({ txRef: 'u' });
     expect(log).toContain('sent public payout');
   });
 
   it("BUILDS THE VAULT'S PUBLIC PAYOUT, SENDS IT THROUGH THE PUBLIC DOOR, AND IS DONE WHEN THE ACCOUNT RECORDS IT", async () => {
     const log: string[] = [];
-    const done = await payPubliclyFromCompanyVault(doorsFor(log, [false, true]), order());
+    await payPubliclyFromCompanyVault(doorsFor(log, [false, true]), order());
     /* RED WHEN: a public payment chooses a note, reads a note's events, goes out through the private door, or
      * reports done before the company's account records it. */
     expect(log).toEqual([
@@ -141,7 +140,6 @@ describe('A PUBLIC PAYMENT OUT', () => {
       'asked the account',
       'asked the account'
     ]);
-    expect(done).toEqual({ txRef: 'u' });
   });
 
   it('A PRIVATE PAYMENT IS NEVER PAID PUBLICLY, AND A PUBLIC ONE NEVER PRIVATELY', async () => {
@@ -161,6 +159,7 @@ describe('A PUBLIC PAYMENT OUT', () => {
           now: () => NOW,
           me: { signerId: 'ada', wrappingSecret: wrapping.secret, companyKey: new Uint8Array(32) },
           myRecordsKey: 'ff'.repeat(32),
+          handOver: theWalletOver({}),
           records: () => new MemorySealedPoolStore(),
           seatHere: async () => null,
           signers: async () => [],
@@ -211,7 +210,7 @@ describe('A PUBLIC PAYMENT OUT', () => {
     const e = await payPubliclyFromCompanyVault(doorsFor(log, [false]), order()).catch((x) => x);
     expect(e).toBeInstanceOf(PublicPaymentNotYetSeen);
     expect(e.message).toMatch(
-      /^the payment may have been sent \(u\) and this device has not seen it land, so it may still land\. Do not pay this person again/
+      /^the payment may have been sent and this device has not seen it land, so it may still land\. Do not pay this person again/
     );
     /* A refusal before anything was sent says so, and is not dressed up as a payment that may have moved. */
     const refused = Object.assign(new Error('this is not a public payment. Nothing was sent.'), {
@@ -227,8 +226,19 @@ describe('A PUBLIC PAYMENT OUT', () => {
         order()
       )
     ).rejects.toBe(refused);
+    /* RED WHEN: a payment the account already records is told as one that may still land. */
+    await expect(
+      payPubliclyFromCompanyVault(
+        doorsFor([], [true], {
+          payoutPublicly: async () => {
+            throw new Error('the socket closed');
+          }
+        }),
+        order()
+      )
+    ).resolves.toBeUndefined();
     const lost = await payPubliclyFromCompanyVault(
-      doorsFor([], [true], {
+      doorsFor([], [false], {
         payoutPublicly: async () => {
           throw new Error('the socket closed');
         }

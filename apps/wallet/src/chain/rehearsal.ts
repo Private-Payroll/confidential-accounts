@@ -1,107 +1,64 @@
-import { Effect, Either, Exit, Scope, Stream } from 'effect';
-import {
-  V9,
-  makeV9SimulatorBlockDataFetcher,
-  makeV9SimulatorProvingService,
-  makeV9SimulatorSubmissionService
-} from '@midnightntwrk/wallet-sdk/capabilities';
-import type {
-  AnyVersionUnboundTransaction,
-  SubmissionService,
-  SubmissionServiceEffect
-} from '@midnightntwrk/wallet-sdk/capabilities';
+import type { ProofErasedTransaction } from '@midnightntwrk/ledger-v9';
+import { nativeToken, shieldedToken, Transaction } from '@midnightntwrk/ledger-v9';
+import type { FinalizedTx, WalletSeeds } from '@midnightntwrk/wallet-sdk';
 import {
   InMemoryTransactionHistoryStorage,
   NoOpTransactionHistoryStorage,
   ProtocolVersion,
   WalletFacade
 } from '@midnightntwrk/wallet-sdk';
-import type { FinalizedTx, WalletSeeds } from '@midnightntwrk/wallet-sdk';
+import type {
+  AnyVersionUnboundTransaction,
+  SubmissionEvent,
+  SubmissionEventCases,
+  SubmissionService,
+  SubmissionServiceEffect
+} from '@midnightntwrk/wallet-sdk/capabilities';
+import {
+  makeV9SimulatorBlockDataFetcher,
+  makeV9SimulatorProvingService,
+  makeV9SimulatorSubmissionService,
+  V9
+} from '@midnightntwrk/wallet-sdk/capabilities';
+import { CustomDustWallet } from '@midnightntwrk/wallet-sdk/dust';
+import * as DustV2 from '@midnightntwrk/wallet-sdk/dust/v2';
 import { CustomShieldedWallet } from '@midnightntwrk/wallet-sdk/shielded';
 import * as ShieldedV2 from '@midnightntwrk/wallet-sdk/shielded/v2';
 import { CustomUnshieldedWallet, PublicKey } from '@midnightntwrk/wallet-sdk/unshielded';
 import * as UnshieldedV2 from '@midnightntwrk/wallet-sdk/unshielded/v2';
-import { CustomDustWallet } from '@midnightntwrk/wallet-sdk/dust';
-import * as DustV2 from '@midnightntwrk/wallet-sdk/dust/v2';
-import { Transaction, nativeToken, shieldedToken } from '@midnightntwrk/ledger-v9';
-import type { ProofErasedTransaction } from '@midnightntwrk/ledger-v9';
+import { Effect, Either, Exit, Scope, Stream } from 'effect';
 import type { Identity } from 'midnight-identity';
+import { registerNightForDust } from 'vaults-core/midnight/dust-registration.js';
+
 import { NETWORK } from '../config.js';
 import { secretKeysFor } from './balance.js';
 import { carriedBy } from './carried.js';
-import { registerNightForDust } from 'vaults-core/midnight/dust-registration.js';
-import { unshieldedKeystoreFor } from './unshielded.js';
-import { throwawayPendingGuard } from './pending.js';
 import { dustSecretKeyFor } from './dust.js';
-import { seedsFor, type FacadeProving } from './facade.js';
+import { type FacadeProving, seedsFor } from './facade.js';
+import { throwawayPendingGuard } from './pending.js';
 import type { SendDoors } from './send.js';
+import { unshieldedKeystoreFor } from './unshielded.js';
 
 /**
- * A PRETEND CHAIN THAT RUNS THE REAL WALLET — the whole method.
- *
- * The send flow is built against the SDK's simulator prover first, so it can
- * be tested and photographed in milliseconds. This file goes exactly as far as
- * the SDK itself goes and no further: everything here is the SDK's OWN
- * simulation stack — its in-memory ledger-v9 chain (`V9.Simulator`), its
- * simulator sync services for all three wallets, its simulator transacting
- * capabilities, its simulator submission service, its simulator block-data
- * fetcher and its simulator proving service — composed through the same seams
- * the live wallets use. Nothing of the facade is re-implemented; the
- * `WalletFacade` in a rehearsal is the real class, and the wallets it composes
- * are started from THIS identity's real keys, so the wallet that pays on the
- * pretend chain is derived exactly like the wallet the screens display.
- *
- * WHAT A REHEARSAL IS FOR, and what it is not: it exercises every joint of a
- * send — build, balance, confirm, prove, validate, submit, land in a block
- * under the ledger's real rules (the simulator's default block producer
- * enforces balancing, signatures and limits) — while touching no network and
- * moving no real money.
- *
- * THE SIMULATED LEDGER RUNS THE REAL RULES. `immediateBlockProducer` (the
- * default) applies post-genesis strictness — a rehearsal transaction that
- * does not pay its fee is rejected by the same well-formedness checks the
- * chain runs. That is why DUST exists here the honest way: the rehearsal
- * REGISTERS its NIGHT through `facade.registerNightUtxosForDustGeneration` —
- * the same call a live wallet makes — and generation accrues on the
- * simulator's own clock, fast-forwarded because a rehearsal should not take
- * hours to earn a fee.
- *
- * The simulated chain is on ledger-v9 from its first block, so the facade's
- * fork schedule puts ledger-v9 at the lowest protocol version: the version
- * the simulator and the single-ledger wallets below stamp what they build with.
+ * A pretend chain that runs the real wallet: the SDK's own simulator behind the facade's own seams, started from this
+ * account's real keys, so a send is exercised end to end under the ledger's rules with no network and no real money.
  */
 
-/* Anything in a rehearsal that tried to dial out would be a defect, so the
- * endpoints a configuration shape demands are hosts that cannot resolve —
- * `.invalid` is reserved (RFC 2606) — and a dial fails loudly by name. */
+/* A rehearsal dials nothing: these hosts are reserved never to resolve, so an attempt fails by name. */
 const NOWHERE_HTTP = 'https://rehearsal.invalid/graphql';
 const NOWHERE_WS = 'wss://rehearsal.invalid/graphql/ws';
 
 /** The facade's fork schedule over the simulated chain: ledger-v9 from the start. */
 const REHEARSAL_FORKS = { v9: ProtocolVersion.MinSupportedVersion };
 
-/* THE ONE PLACE THIS REPOSITORY KEEPS A FACT ABOUT A PAYMENT, and why it is
- * allowed to: the SDK's simulator history services WRITE each finalized
- * rehearsal transaction into the configured storage and READ it back while
- * syncing the block that carries it, so with the app's usual no-op storage
- * the first sync fails and the facade never reports itself synced. So a
- * rehearsal uses the SDK's OWN in-memory storage, holding only PRETEND
- * transactions on a pretend chain, discarded with the rehearsal. Nothing
- * about a real payment can enter it: no real transaction ever reaches a
- * rehearsal facade. The live wallets keep their no-op storage untouched. */
+/*
+ * The simulator writes each pretend transaction to its history and reads it back as it syncs, so a rehearsal keeps the
+ * SDK's in-memory store, dropped with it; no real payment reaches it, and the live wallets store nothing.
+ */
 
 /*
- * THE SDK'S SIMULATOR SYNC FOR THE PUBLIC WALLET NEVER SAYS IT IS DONE. It
- * advances `appliedId` with every block but leaves `highestTransactionId` at
- * zero, so its `isStrictlyComplete()` (connected, and applied equal to
- * highest) stays false and `waitForSyncedState()` on it never resolves. The
- * private and DUST wallets' simulator sync records both figures itself.
- *
- * So the rehearsal finishes the bookkeeping for the public wallet: the wrapper
- * below delegates the whole apply to the SDK's own capability and then records
- * what is true of a simulator by construction — the wallet has applied
- * everything there is (the simulator's state is the whole chain). This is
- * bookkeeping over the SDK's result, not a re-implementation of syncing.
+ * The SDK's simulator sync for the public wallet never says it is done: it leaves the highest transaction at zero. The
+ * simulator's state is the whole chain, so what was applied is recorded as the highest.
  */
 const unshieldedSimSyncCapability = (): ReturnType<typeof UnshieldedV2.Sync.makeSimulatorSyncCapability> => {
   const inner = UnshieldedV2.Sync.makeSimulatorSyncCapability();
@@ -116,22 +73,8 @@ const unshieldedSimSyncCapability = (): ReturnType<typeof UnshieldedV2.Sync.make
 };
 
 /*
- * THE SDK'S SIMULATOR SYNC FOR THE PRIVATE AND DUST WALLETS REPORTS THE START
- * AS ITS PROTOCOL VERSION AFTER IT HAS SYNCED. A wallet records the version of
- * the blocks it applies, but what it tells the facade is one state behind: the
- * state goes out first, and the version change that follows it is only
- * carried by the next state. The simulator sends the DUST wallet nothing more
- * once it has the last block, and the private wallet nothing more until the
- * clock moves, so each stays on the start and, on a fork schedule that puts
- * ledger-v9 later, the facade reads the whole wallet as on the earlier ledger
- * and refuses to act. (The public wallet's simulator sync sends a state for
- * every change, so it is never behind.)
- *
- * So these two wrappers hand each update to the SDK's own sync twice. The
- * second changes nothing in the wallet, because the first has moved its cursor
- * past what the update carries; it is the state that carries the version the
- * first one recorded. Nothing is re-implemented: the service and the capability
- * inside are the SDK's own.
+ * The simulator sync of the private and DUST wallets tells the facade its protocol version one state late, and sends
+ * nothing more after the last block. Each update is handed over twice: the second only carries the version.
  */
 const eachUpdateTwice =
   <Args extends unknown[], Update, Failure, Needs>(updates: (...args: Args) => Stream.Stream<Update, Failure, Needs>) =>
@@ -152,43 +95,38 @@ const dustSimSyncService = (
   return { ...inner, updates: eachUpdateTwice(inner.updates) };
 };
 
-/**
- * The simulator's own clock, exposed the way the facade wants a clock. The
- * dust wallet projects generation from `clock.now()`, so the facade and the
- * ledger must agree on what time it is — both read the simulator.
- */
+/** The simulator's own clock, as the facade takes one: the DUST wallet projects generation from it, so both must agree. */
 const simulatorClock = (simulator: V9.Simulator): { now: () => Date } => ({
   now: () => Effect.runSync(Effect.map(simulator.getLatestState(), V9.getCurrentTime))
 });
 
-/**
- * The SDK's simulator submission service speaks Effect; the facade's
- * injection seam wants promises. This adapter only translates the calling
- * convention — the service inside is the SDK's own, and the transaction
- * lands in the simulated mempool and then a block.
- */
-const asPromiseSubmission = <T>(service: SubmissionServiceEffect<T>): SubmissionService<T> => ({
-  submitTransaction: ((tx: T, waitForStatus?: 'Submitted' | 'InBlock' | 'Finalized') =>
-    Effect.runPromise(service.submitTransaction(tx, waitForStatus))) as SubmissionService<T>['submitTransaction'],
-  close: () => Effect.runPromise(service.close())
-});
+/** The SDK's simulator submission service with promises for the facade's seam, in place of effects. */
+const asPromiseSubmission = <T>(service: SubmissionServiceEffect<T>): SubmissionService<T> => {
+  function submitTransaction(tx: T, waitForStatus: 'Submitted'): Promise<SubmissionEventCases.Submitted>;
+  function submitTransaction(tx: T, waitForStatus?: 'InBlock'): Promise<SubmissionEventCases.InBlock>;
+  function submitTransaction(tx: T, waitForStatus: 'Finalized'): Promise<SubmissionEventCases.Finalized>;
+  function submitTransaction(tx: T, waitForStatus?: 'Submitted' | 'InBlock' | 'Finalized'): Promise<SubmissionEvent>;
+  function submitTransaction(tx: T, waitForStatus?: 'Submitted' | 'InBlock' | 'Finalized'): Promise<SubmissionEvent> {
+    return Effect.runPromise(service.submitTransaction(tx, waitForStatus));
+  }
+  return { submitTransaction, close: () => Effect.runPromise(service.close()) };
+};
+
+const standsForAProvenOne = (tx: unknown): tx is AnyVersionUnboundTransaction => tx instanceof Transaction;
+const isProofErased = (tx: unknown): tx is ProofErasedTransaction => tx instanceof Transaction;
 
 /**
- * THE ONE PLACE A REHEARSAL NAMES A TRANSACTION WHAT IT IS NOT. The simulator's
- * prover makes PROOF-ERASED transactions — that is what "no real proof" means
- * — and the facade's types are written over proven ones; the two are the same
- * ledger `Transaction` class at different type states, and the facade's code
- * paths call only what both have. So the simulator's prover is handed to the
- * facade as the prover it stands in for, and a finished transaction is handed
- * to the simulator as the proof-erased one it is. Anything that is not a
- * ledger-v9 transaction is refused before either is asked.
+ * The simulator's prover, which makes proof-erased transactions, handed to the facade as the prover it stands in for: the
+ * same ledger class at another type state. Anything that is not a ledger-v9 transaction is refused.
  */
 const simulatorProving = (): FacadeProving => {
   const inner = makeV9SimulatorProvingService();
   return {
     prove: async (tx) => {
       if (!(tx instanceof Transaction)) throw new Error('the rehearsal proves only ledger-v9 transactions.');
-      return (await inner.prove(tx)) as unknown as AnyVersionUnboundTransaction;
+      const proved: unknown = await inner.prove(tx);
+      if (!standsForAProvenOne(proved)) throw new Error('the simulator proved no ledger-v9 transaction.');
+      return proved;
     }
   };
 };
@@ -196,8 +134,8 @@ const simulatorProving = (): FacadeProving => {
 /** What a finished handle carries, as the simulator takes it. */
 const proofErasedIn = (handle: unknown): ProofErasedTransaction => {
   const carried = carriedBy(handle);
-  if (!(carried instanceof Transaction)) throw new Error('the rehearsal submits only ledger-v9 transactions.');
-  return carried as ProofErasedTransaction;
+  if (!isProofErased(carried)) throw new Error('the rehearsal submits only ledger-v9 transactions.');
+  return carried;
 };
 
 /** The SDK's simulator submission service, taking the facade's finished handles. */
@@ -221,18 +159,18 @@ export interface RehearsalOptions {
   /** The prover. Defaults to the SDK's simulator prover — no real proof,
    * milliseconds. The live path swaps this one value for the WASM prover. */
   readonly provingService?: FacadeProving;
-  /** The submission door. Defaults to the SDK's simulator submission
-   * service over the simulated mempool. A rehearsal of the DANGEROUS MIDDLE
-   * — the proof succeeds and the submission fails — injects a refusing one
-   * here, through the facade's own seam. */
+  /**
+   * The submission door; the SDK's simulator submission by default. A failing one is injected here, through the facade's
+   * own seam, to rehearse a proof that succeeds and a submission that does not.
+   */
   readonly submissionService?: SubmissionService<FinalizedTx>;
   /** Skip the DUST registration step — for tests that exercise exactly the
    * cannot-pay-a-fee refusal. */
   readonly withoutDust?: boolean;
-  /** The protocol version where the facade's fork schedule puts ledger-v9.
-   * Defaults to the start, the way the pretend chain runs; the live schedule
-   * puts it later, and a rehearsal that sets it there catches a wallet that
-   * never learned the chain had reached it. */
+  /**
+   * Where the facade's fork schedule puts ledger-v9; the start by default. Set later, as the live schedule has it, it
+   * catches a wallet that never learned the chain had reached it.
+   */
   readonly ledgerNineFrom?: ProtocolVersion.ProtocolVersion;
   /** The protocol version the pretend chain's blocks carry. Defaults to the
    * start. */
@@ -260,12 +198,10 @@ function simulatedWallets(
   keystore: ReturnType<typeof unshieldedKeystoreFor>,
   shieldedKeys: ReturnType<typeof secretKeysFor>
 ) {
-  /* THE THREE WALLETS, rebuilt over the simulator's seams. Each builder
-   * line swaps exactly one capability for the SDK's simulator flavour of
-   * the same capability; everything else is the SDK's default. The keys
-   * they start from are the app's own derivations — the same
-   * `secretKeysFor` / `unshieldedKeystoreFor` / `dustSecretKeyFor` the
-   * live doors use. */
+  /*
+   * The three wallets over the simulator's seams: one capability of each is the SDK's simulator one, and the keys are
+   * derived as the live doors derive them.
+   */
   const shielded = CustomShieldedWallet(
     {
       networkId: NETWORK,
@@ -337,24 +273,20 @@ async function registeredForDust(
   keystore: ReturnType<typeof unshieldedKeystoreFor>,
   fastForward: (seconds: bigint) => Promise<void>
 ): Promise<void> {
-  /* DUST THE HONEST WAY — the registration every wallet runs
-   * (`registerNightForDust`), re-run against the pretend chain: estimate, wait
-   * until projected generation covers the fee, register with the unshielded
-   * key, prove (simulated), submit, and let generation accrue. The only
-   * liberty a rehearsal takes is with the clock, which is the simulator's to
-   * move: a day of pretend time first, so the projection the SDK computes
-   * from the coin's age already covers the fee. */
+  /*
+   * The registration every wallet runs, against the pretend chain. A day of pretend time first, so the generation the SDK
+   * projects from the coin's age already covers the fee.
+   */
   await fastForward(86_400n);
   const done = await registerNightForDust(
     facade,
     { verifyingKey: keystore.getPublicKey(), sign: keystore.signDataAsync },
     {
       waitMs: 10_000,
-      /* The SETUP registration is proved and submitted by the simulator
-       * DIRECTLY, not through the facade's injected services — because a
-       * rehearsal scenario may deliberately inject a prover or a
-       * submission door that fails, and the failure being rehearsed is
-       * the SEND's, not the scaffolding's. */
+      /*
+       * Proved and submitted by the simulator directly, not through the facade: an injected failure is the send's to meet,
+       * not this registration's.
+       */
       send: async (registration) => {
         const unproven = carriedBy(registration.transaction);
         if (!(unproven instanceof Transaction))
@@ -373,9 +305,8 @@ async function registeredForDust(
 }
 
 /**
- * A running rehearsal for ONE account: the simulated chain funded at
- * genesis, all three wallets synced from it, DUST registered and generating
- * so fees are payable — the state the real wallet was in when registration finished.
+ * A running rehearsal for one account: the simulated chain funded at genesis, the three wallets synced from it, and
+ * DUST registered and generating, so fees can be paid.
  */
 export async function startRehearsal(
   identity: Identity,
@@ -470,21 +401,9 @@ export async function startRehearsal(
   }
 }
 
-/* --------------------------------------------------------------- the doors */
-
 /**
- * What a rehearsal lets a person practise. Each scenario is honest about
- * what it changes and changes it ONLY through the facade's own seams:
- *
- *  - `ordinary`         the simulator prover and the simulated mempool;
- *  - `slow-proving`     the same, with the proof deliberately taking as
- *                       long as a real in-browser proof MAY take (unmeasured
- *                       until later) — so the waiting the send screen was built
- *                       for can be seen, rehearsed and photographed;
- *  - `submission-fails` the proof succeeds and the network never accepts —
- *                       the dangerous middle, rehearsed on purpose, because
- *                       the first time a person sees that screen must not be
- *                       the time it is true.
+ * What a rehearsal practises: a send as it goes; one whose proof takes as long as a real one may; and one the network
+ * never answers after its proof succeeded.
  */
 export type RehearsalScenario = 'ordinary' | 'slow-proving' | 'submission-fails';
 
@@ -506,14 +425,10 @@ const slowSimulatorProving = (delayMs: number): FacadeProving => {
   };
 };
 
-/** A submission door where the network never answers well — after the
- * proof has already succeeded. What it says is what a dropped connection
- * looks like from a browser. */
+/** A submission door where the network never answers, after the proof has succeeded, as a dropped connection reads. */
 const refusingSubmission: SubmissionService<FinalizedTx> = {
-  submitTransaction: (() =>
-    Promise.reject(
-      new Error('the connection to the node closed before any answer arrived')
-    )) as SubmissionService<FinalizedTx>['submitTransaction'],
+  submitTransaction: (): Promise<never> =>
+    Promise.reject(new Error('the connection to the node closed before any answer arrived')),
   close: () => Promise.resolve()
 };
 
@@ -523,10 +438,8 @@ export interface RehearsalDoors extends SendDoors {
 }
 
 /**
- * Send doors over a rehearsal chain for ONE account — what the send screen
- * plugs into `startSend`. The rehearsal starts on first use and is
- * shared by every send until `stop`. The live path replaces this function, at this
- * seam, with doors over the live facade and the WASM prover (`liveDoors`).
+ * Send doors over a rehearsal chain for one account, started on first use and shared by every send until `stop`; the
+ * live doors take this place on a network.
  */
 export function rehearsalDoors(
   identity: Identity,
@@ -544,18 +457,15 @@ export function rehearsalDoors(
   };
   return {
     facade: async () => (await rehearsal()).facade,
-    /* The unshielded signer, derived per call. The keystore's own
-     * `signDataAsync` IS the SDK's `SignSegment` shape, the same function
-     * the DUST registration above hands over. */
+    /* The unshielded signer, derived per call: the keystore's own signing has the shape the SDK asks for. */
     signSegment: () => unshieldedKeystoreFor(identity, account).signDataAsync,
     ownUnshieldedHex: unshieldedKeystoreFor(identity, account).getAddress(),
-    /* THE PENDING RECORD IN REHEARSAL: the same written-down middle, on a THROWAWAY store
-     * — a pretend payment must never reach the real home screen — and a
-     * chain that never answers, so the worst case rehearses exactly what a
-     * person would see: the watched middle, refusing a duplicate, ending
-     * only when the (real) TTL would end it. */
+    /*
+     * The pending record on a throwaway store, so a pretend payment never reaches the home screen, and a chain that finds
+     * nothing: the watched middle, ended only by the transaction's own deadline.
+     */
     pending: throwawayPendingGuard(),
-    transactionStatus: async () => ({ found: false }) as const,
+    chain: { status: async () => ({ found: false }) as const, newestBlockTime: async () => Date.now() },
     stop: async () => {
       if (!running) return;
       const r = await running.catch(() => null);

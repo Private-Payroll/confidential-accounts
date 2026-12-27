@@ -1,33 +1,26 @@
-import { recordsKeyAnswerFor, type RecordsKeyAnswer } from 'midnight-identity/profile/records-key';
+import { type RecordsKeyAnswer, recordsKeyAnswerFor } from 'midnight-identity/profile/records-key';
 import type { RecordsKeyRequest } from 'midnight-identity/profile/request';
-import { ownEntryFiled, vaultKeysOfferedAndFolded, type HeldForTheSeat } from 'vaults-web-shared/vault-keys-given.js';
-import { withOwedEntry, withoutOwedEntry } from 'vaults-web-shared/keyring-blob.js';
-import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
-import { companyReachFor, enteredFor, keptReach, type CompanyChain, type CompanyReach } from './company-reach.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { withoutOwedEntry, withOwedEntry } from 'vaults-web-shared/keyring-blob.js';
+import { type HeldForTheSeat, ownEntryFiled, vaultKeysOfferedAndFolded } from 'vaults-web-shared/vault-keys-given.js';
+import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+
+import { enteredFor } from './company-doors-of-the-step.js';
 import { pinHeldFor } from './company-pin.js';
+import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import {
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
-import { UPKEEP_CHECK, upkeepShown, upkeepSteps, type UpkeepReach } from './upkeep.js';
+import { UPKEEP_CHECK, type UpkeepReach, upkeepShown, upkeepSteps } from './upkeep.js';
 
-/*
- * GIVE YOUR VAULT KEYS, IN THE WALLET. The wallet signs this seat's records key
- * and its directory entry itself, for the seat its own keys hold and the chain
- * seats; keeps the entry in the person's saved keys before it is filed, so an
- * entry the page did not file is filed on a later press; files it, offers the
- * company the seat's vault keys unless the roster already holds them and the
- * entry as signed, and folds the offers into the roster - each filing
- * signed here with the seat's own key and sent through the page, and each read
- * the service answers judged against the chain and the directory first. The
- * action starts with what the company is owed of this seat and ends by filing
- * each vault's records again and anchoring (`upkeepSteps`).
- */
+/* Gives this seat's vault keys: the entry is kept in the saved keys before it is filed, so a later press files it, and
+ * each read the service answers is judged against the chain and the directory first. */
 
 /** Where the action reads the chain and builds what it proves; the wallet's own, or a test's. */
 export interface VaultKeysReach extends UpkeepReach {
@@ -71,7 +64,7 @@ export function vaultKeysSteps(
     if (named!.toLowerCase() !== r.leaf) refuse('not-your-seat');
     const holders = await r.holders();
     const seats = { committee: holders.committee, threshold: holders.threshold, seats: holders.seats };
-    const request = {
+    const request: RecordsKeyRequest = {
       schema: 'midnight-identity/disclosure-request/v1',
       kind: 'records-key',
       requester: ctx.asker,
@@ -82,14 +75,14 @@ export function vaultKeysSteps(
       account: r.account,
       seat: r.leaf,
       signingKey: signingPublicKeyOf(r.seat.signingSecret).toLowerCase()
-    } as unknown as RecordsKeyRequest;
+    };
     /* The reach's head held the page's account to the pin for the label; the records key is signed for that pin alone. */
     const pinned = pinHeldFor(ctx, r.label, r.account) ?? refuse('account-not-kept');
     let signed: RecordsKeyAnswer;
     try {
       signed = recordsKeyAnswerFor(ctx.held.identity, request, seats, reach.now(), undefined, pinned.account);
     } catch (e) {
-      throw new StepRefused(why('records-key-refused', { says: (e as Error).message }));
+      throw new StepRefused(why('records-key-refused', { says: messageOf(e) }));
     }
     given = { reach: r, signed, held: own! };
     return given;
@@ -108,7 +101,7 @@ export function vaultKeysSteps(
         ...(r.seat.opening === undefined ? {} : { opening: r.seat.opening }),
         ...(r.seat.invited === undefined ? {} : { invited: r.seat.invited })
       };
-      await ctx.keyring!.keep((k) => withOwedEntry(k, r.accountId, owed as never));
+      await ctx.keyring!.keep((k) => withOwedEntry(k, r.accountId, owed));
       const filed = await ownEntryFiled(
         r.accountId,
         {
@@ -144,7 +137,7 @@ export function vaultKeysSteps(
         signingSecret: r.seat.signingSecret,
         companyKey: r.companyKey,
         companyKeys: r.companyKeys,
-        committeeKey: signed.committeeKey as never,
+        committeeKey: signed.committeeKey,
         recordsKey: signed.statement,
         entry: signed.entry!,
         held,

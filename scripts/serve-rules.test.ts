@@ -291,7 +291,7 @@ describe('the read-only command cannot come to hold a wallet', () => {
     for (const f of files) {
       const text = code(f);
       expect(text, `${f} names a wallet hand-over`).not.toMatch(/handInFundedParties|handed-in-wallets/);
-      expect(text, `${f} names a wallet construction`).not.toMatch(/fundedPartiesOver|funded-wallets|WalletFeeSponsor/);
+      expect(text, `${f} names a wallet construction`).not.toMatch(/funded-wallets|WalletFeeSponsor/);
       expect(text, `${f} brings a wallet up`).not.toMatch(/bringUpWallet|wallet-bringup/);
       expect(text, `${f} names a seed`).not.toMatch(/\.seed\b/);
     }

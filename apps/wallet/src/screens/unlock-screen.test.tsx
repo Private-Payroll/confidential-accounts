@@ -1005,6 +1005,21 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
       expect.objectContaining({ iv: expect.any(String), tag: expect.any(String), body: expect.any(String) })
     );
     expect(release.ifVersion).toBe(0);
+    /* RED WHEN: a founder's page is not told where to read the chain until some account of theirs has been read. */
+    expect(release.read?.indexer).toEqual({ indexerUri: INDEXER_HTTP_URL, indexerWsUri: INDEXER_WS_URL });
+  });
+
+  it('OPENING THE SAVED KEYS names where this wallet reads the chain', async () => {
+    await someone();
+    const channel = open(keyring({ signedInAs: mine(), keyring: { sealed: null, version: 0 } }));
+    await saying('Who is asking');
+    await settle();
+    await press(channel);
+    /* RED WHEN: a founder whose company has no account yet can never start it again, for want of an indexer to ask. */
+    expect(keyringReleaseFrom(channel.sent).read?.indexer).toEqual({
+      indexerUri: INDEXER_HTTP_URL,
+      indexerWsUri: INDEXER_WS_URL
+    });
   });
 
   it('STARTING A COMPANY: the founding is written down before it is answered', async () => {

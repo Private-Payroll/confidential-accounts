@@ -1,34 +1,16 @@
-/**
- * **ONE APPROVED LEG'S PAYMENTS, AS THE SERVICE HANDS THEM TO A SIGNER'S DEVICE
- * AND AS THE DEVICE'S BUILDER READS THEM BACK.**
- *
- * Every value is a string: the chain's own 64-bit and 128-bit integers do not
- * survive JSON as numbers, and a payee's path in the run's sum tree travels as
- * byte strings of fixed widths, three per level, read back into exactly the
- * shape the account's circuit takes.
- *
- * **WHAT THIS CARRIES IS WHAT THE COMPANY ALREADY READS WITH ITS VIEWING KEY**:
- * who is paid, in what and how much, and the blinding, nonce and path each
- * payment's leaf was built from. It carries no key that opens a note, and none
- * that signs anything - but those three values, beside the run's, are all a
- * vault asks for, so whoever holds them can send that approved payment, to its
- * approved payee and to nobody else. They are handed only to a signed-in member
- * of the company who presents its viewing key.
- */
-import { fromHex, toHex, type Hex } from '../core/crypto.js';
+/** One approved leg's payments as a signer's device hands them to its builder, every value a string. It carries no
+ * key, but each payment's blinding, nonce and path are all a vault asks for to send it to its approved payee. */
 import { symbolOf } from '../core/assets.js';
-import { PAYOUT_TREE_DEPTH, type PaymentFacts, type PayrollRun, type SumStep } from './payout-tree.js';
+import { fromHex, type Hex, toHex } from '../core/crypto.js';
+import { type PaymentFacts, PAYOUT_TREE_DEPTH, type PayrollRun, type SumStep } from './payout-tree.js';
 import type { RunWindow } from './run-status.js';
 
 /** One person's payment in an approved leg. */
 export interface PrivatePaymentOnTheWire {
   /** Their position in the leg, as the tree was built. */
   readonly index: number;
-  /**
-   * How they are paid, which is the kind of their address: `shielded` through
-   * the vault's private payout, `unshielded` through its public one. Read off
-   * the payment the leg was raised with, never chosen.
-   */
+  /** How they are paid, which is the kind of their address: `shielded` through the vault's private payout,
+   * `unshielded` through its public one. Read off the payment the leg was raised with, never chosen. */
   readonly kind: 'shielded' | 'unshielded';
   /** Their address, as they registered it, private or public as `kind` says. */
   readonly payee: string;
@@ -61,12 +43,8 @@ export interface PrivatePaymentOrderOnTheWire {
   /** Seconds since the Unix epoch, as decimal digits. */
   readonly opensAt: string;
   readonly closesAt: string;
-  /**
-   * The approvals the proposal was raised needing, as decimal digits: what its
-   * identity binds beside the root and the window, and what the account makes
-   * that identity again with when the vault pays and when the run is charged.
-   * Absent for a round raised needing none beyond its vault's own.
-   */
+  /** The approvals the proposal was raised needing, as decimal digits: the account makes its identity again with them.
+   * Absent for a round raised needing none beyond its vault's own. */
   readonly required?: string;
   readonly payments: readonly PrivatePaymentOnTheWire[];
 }
@@ -78,7 +56,10 @@ const WIDTHS = [32, 16, 1] as const;
 const intToHex = (n: bigint, width: number): Hex => {
   const out = new Uint8Array(width);
   let v = n;
-  for (let i = 0; i < width; i++) { out[i] = Number(v & 0xffn); v >>= 8n; }
+  for (let i = 0; i < width; i++) {
+    out[i] = Number(v & 0xffn);
+    v >>= 8n;
+  }
   if (v !== 0n || n < 0n) throw new Error(`a value on a payment's path does not fit ${width} bytes`);
   return toHex(out);
 };
@@ -89,13 +70,17 @@ const intOf = (bytes: Uint8Array): bigint => bytes.reduceRight((acc, b) => (acc 
 /** A payee's path, as the payout tree hands it out, onto the wire. */
 export const pathToWire = (path: readonly SumStep[]): Hex[] =>
   path.flatMap((step) => [
-    intToHex(step.sibling, WIDTHS[0]), intToHex(step.siblingSum, WIDTHS[1]), step.goesLeft ? '01' : '00',
+    intToHex(step.sibling, WIDTHS[0]),
+    intToHex(step.siblingSum, WIDTHS[1]),
+    step.goesLeft ? '01' : '00'
   ]);
 
 /** What every refusal of a damaged path says, with the reason in the middle. */
-const damaged = (reason: string): Error => new Error(
-  `the payment details this device received are damaged (${reason}), so nothing was sent. ` +
-    'Open the run\'s payments again; if this repeats, the service is sending a bad record.');
+const damaged = (reason: string): Error =>
+  new Error(
+    `the payment details this device received are damaged (${reason}), so nothing was sent. ` +
+      "Open the run's payments again; if this repeats, the service is sending a bad record."
+  );
 
 /** A payee's path back off the wire, in the shape the account's circuit takes. Refuses anything but that shape. */
 export const pathFromWire = (hex: readonly string[]): SumStep[] => {
@@ -108,13 +93,14 @@ export const pathFromWire = (hex: readonly string[]): SumStep[] => {
   }
   const path: SumStep[] = [];
   for (let level = 0; level < PAYOUT_TREE_DEPTH; level++) {
-    const [node, sum, side] = WIDTHS.map((width, k) => {
-      const bytes = fromHex(hex[level * WIDTHS.length + k] as Hex);
-      if (bytes.length !== width) {
+    const at = (k: 0 | 1 | 2): Uint8Array => {
+      const bytes = fromHex(hex[level * WIDTHS.length + k]!);
+      if (bytes.length !== WIDTHS[k]) {
         throw damaged(`level ${level} of the path has a value of the wrong width`);
       }
       return bytes;
-    }) as [Uint8Array, Uint8Array, Uint8Array];
+    };
+    const [node, sum, side] = [at(0), at(1), at(2)];
     if (side[0] !== 0 && side[0] !== 1) {
       throw damaged(`level ${level} of the path names no side`);
     }
@@ -123,24 +109,19 @@ export const pathFromWire = (hex: readonly string[]): SumStep[] => {
   return path;
 };
 
-/**
- * **ONE APPROVED LEG'S PAYMENTS, ASSEMBLED ONLY WHEN THEY ARE THE ONES ITS
- * SIGNERS APPROVED.**
- *
- * `built` is the run rebuilt from the leg's recorded facts and the account's
- * payout seed of the generation the leg was raised under. It is answered only
- * when its leaves are the leaves recorded when the leg was raised, its root is
- * the recorded root, and those leaves rebuild the identity the chain opened the
- * round under. Anything else is a refusal, and nothing is offered to pay:
- * a payment built from leaves nobody approved is refused by the account after
- * the network fee is spent, and a payment built from leaves somebody else
- * approved pays the wrong people.
- */
+/** One leg's payments, answered only when `built` has the leaves and root recorded at its raise and they make the
+ * identity the chain opened it under: any others pay people nobody approved. */
 export function assemblePrivatePayments(input: {
   readonly order: {
-    readonly asset: string; readonly form: 'shielded' | 'unshielded';
-    readonly vault: Hex; readonly proposal: Hex; readonly salt: Hex;
-    readonly root: Hex; readonly payees: bigint; readonly opensAt: bigint; readonly closesAt: bigint;
+    readonly asset: string;
+    readonly form: 'shielded' | 'unshielded';
+    readonly vault: Hex;
+    readonly proposal: Hex;
+    readonly salt: Hex;
+    readonly root: Hex;
+    readonly payees: bigint;
+    readonly opensAt: bigint;
+    readonly closesAt: bigint;
   };
   /** The leaves recorded when the leg was raised, in tree order. A retry is raised over the same tree. */
   readonly leaves: readonly Hex[];
@@ -151,48 +132,39 @@ export function assemblePrivatePayments(input: {
   readonly facts: readonly PaymentFacts[];
   /** The leaves the account records paid, or `null` when this deployment cannot say. */
   readonly paid: ReadonlySet<string> | null;
-  /**
-   * **FOR A RETRY: EACH PAYMENT'S POSITION IN THE LEG IT RETRIES**, in the
-   * order the retry named them, so every payment is reported against the person
-   * the leg numbers it as. A retry is raised over the leg's own tree and pays
-   * only these. Absent for a leg's own round, which pays every leaf.
-   */
+  /** For a retry, each payment's position in the leg it retries, in the order the retry named them. Absent for a leg's
+   * own round, which pays every leaf. */
   readonly indices?: readonly number[];
 }): { readonly order: PrivatePaymentOrderOnTheWire } | { readonly refusal: string } {
   const { order, built } = input;
   const leaves = built.tree.leaves;
-  const same = leaves.length === input.leaves.length
-    && leaves.every((leaf, i) => leaf === input.leaves[i])
-    && built.tree.root === order.root
-    && built.tree.payees === order.payees
-    && input.facts.length === (input.indices?.length ?? leaves.length)
-    && input.idFrom([...leaves], input.window) === order.proposal;
+  const same =
+    leaves.length === input.leaves.length &&
+    leaves.every((leaf, i) => leaf === input.leaves[i]) &&
+    built.tree.root === order.root &&
+    built.tree.payees === order.payees &&
+    input.facts.length === (input.indices?.length ?? leaves.length) &&
+    input.idFrom([...leaves], input.window) === order.proposal;
   const positions = input.indices;
   if (!same || (positions !== undefined && positions.length !== input.facts.length)) {
     return {
-      refusal: 'the payments this run would make now are not the ones its signers approved, so nothing is '
-        + 'offered to pay. Nothing was sent.',
+      refusal:
+        'the payments this run would make now are not the ones its signers approved, so nothing is ' + 'offered to pay.'
     };
   }
-  /*
-   * **EACH PAYMENT GOES OUT IN THE FORM ITS PAYEE'S ADDRESS IS.** The leaf each
-   * one is paid against was built by that same kind, so the private payout
-   * cannot pay a public payee's leaf and the public payout cannot pay a
-   * private one; the device decodes the address again and refuses one whose
-   * kind disagrees with this.
-   */
-  /*
-   * **EVERY PAYMENT IS THE LEG'S TOKEN, IN THE LEG'S FORM.** A payment in
-   * another token or another form is one this proposal's root does not commit to,
-   * so nothing is offered to pay.
-   */
-  const mixed = input.facts.some((fact, i) =>
-    fact.payee.kind !== order.form || built.payeeArgs(i).token.toLowerCase() !== order.asset);
+  /* Each payment goes out in the form its payee's address is: its leaf was built by that kind, and the device refuses
+   * an address whose kind disagrees. */
+  /* EVERY PAYMENT IS THE LEG'S TOKEN, IN THE LEG'S FORM. A payment in another token or another form is one this
+   * proposal's root does not commit to, so nothing is offered to pay. */
+  const mixed = input.facts.some(
+    (fact, i) => fact.payee.kind !== order.form || built.payeeArgs(i).token.toLowerCase() !== order.asset
+  );
   if (mixed) {
     return {
-      refusal: `a payment on this leg is not ${symbolOf(order.asset)} paid `
-        + `${order.form === 'shielded' ? 'privately' : 'publicly'}, and one leg pays one token in one form, `
-        + 'so nothing is offered to pay. Nothing was sent.',
+      refusal:
+        `a payment on this leg is not ${symbolOf(order.asset)} paid ` +
+        `${order.form === 'shielded' ? 'privately' : 'publicly'}, and one leg pays one token in one form, ` +
+        'so nothing is offered to pay.'
     };
   }
   const payments = input.facts.map((fact, i): PrivatePaymentOnTheWire => {
@@ -207,7 +179,7 @@ export function assemblePrivatePayments(input: {
       nonce: args.nonce,
       leaf: args.leaf,
       path: pathToWire(args.path),
-      paid: input.paid === null ? null : input.paid.has(args.leaf),
+      paid: input.paid === null ? null : input.paid.has(args.leaf)
     };
   });
   return {
@@ -222,7 +194,7 @@ export function assemblePrivatePayments(input: {
       payees: order.payees.toString(),
       opensAt: order.opensAt.toString(),
       closesAt: order.closesAt.toString(),
-      payments,
-    },
+      payments
+    }
   };
 }

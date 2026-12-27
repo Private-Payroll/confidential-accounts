@@ -1,27 +1,12 @@
 import * as L from '@midnightntwrk/ledger-v9';
 import { schnorr } from '@noble/curves/secp256k1.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { identityFromWords, newWords } from 'midnight-identity';
-import { committeeKeyFor, committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
-import {
-  type ChainRead,
-  committeeJoinFor,
-  committeeSignaturesFor,
-  joinedBy,
-  SUPER_ADMIN_CHANGE_TAG,
-  superAdminChangeBytes
-} from 'midnight-identity/profile/committee-sign';
-import { companyLabelOf, readAccountAddress } from 'midnight-identity/profile/company-label';
-import {
-  type CommitteeRequest,
-  parseAsk,
-  REQUEST_SCHEMA,
-  type SuperAdminChangeOnTheWire
-} from 'midnight-identity/profile/request';
+import { committeeSigningKeyFor } from 'midnight-identity/profile/committee-key';
+import { joinedBy, SUPER_ADMIN_CHANGE_TAG, superAdminChangeBytes } from 'midnight-identity/profile/committee-sign';
+import type { SuperAdminChangeOnTheWire } from 'midnight-identity/profile/request';
 import { describe, expect, it } from 'vitest';
 
 import { EVERY_SUPER_ADMIN_NEEDED, ONE_SUPER_ADMIN_LEFT, type SuperAdminShown } from './committee-here.js';
-import { type AccountVaultsView, committeeReadsOf } from './committee-reads.js';
 import {
   approveFromAFile,
   fileCheckedAgainstTheChain,
@@ -34,323 +19,102 @@ import {
   proposalFileRead,
   proposalFileText,
   raiseFromTheChain,
-  resumeFromAFile,
   signatureListRefusal,
   type SuperAdminChangeApproved,
-  type SuperAdminChangeProgress,
-  type SuperAdminChangeRaised,
-  type SuperAdminContractStanding,
+  superAdminChangeStands,
   type SuperAdminDoors,
-  type SuperAdminsAskedFor,
   type SuperAdminSignature
 } from './governance-from-the-chain.js';
 import { governancePayloadOf } from './governed-call-builder.js';
-import { superAdminLedgerOf } from './super-admin-ledger.js';
+import {
+  A,
+  ACCOUNT,
+  ACCOUNT_ADDRESS,
+  ADD_CAROL,
+  ADOPTED,
+  alice,
+  approvedBy,
+  B,
+  bob,
+  bytes,
+  C,
+  carol,
+  changeOf,
+  companyOnChain,
+  CREATED,
+  doorsOf,
+  failed,
+  hex,
+  joinedByAll,
+  joinSignatureOf,
+  keyOf,
+  LABEL,
+  noSeat,
+  O,
+  olga,
+  PEOPLE,
+  type person,
+  raise,
+  REMOVE_CAROL,
+  RETIRED,
+  S,
+  sentBy,
+  statesOf,
+  stranger,
+  updateData,
+  walletOf,
+  world
+} from './super-admins-over-a-test-chain.test-support.js';
 
-// A change of the super admins carried from device to device as a file: raised, joined, approved by each wallet, sent account first.
-const LABEL = companyLabelOf(new Uint8Array(32).fill(0xc1));
-const ACCOUNT = 'a0'.repeat(32);
-const ADOPTED = 'b1'.repeat(32);
-const RETIRED = 'b2'.repeat(32);
-const CREATED = 'b3'.repeat(32);
-const failed = (why: string): never => {
-  throw new Error(why);
-};
-const ACCOUNT_ADDRESS = readAccountAddress(ACCOUNT) ?? failed('the account address is not one');
-const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
-const bytes = (h: string) => Uint8Array.from(Buffer.from(h, 'hex'));
-
-type Key = { tag: string; value: string };
-const ledgerKey = (k: Key): L.SignatureVerifyingKey =>
-  k.tag === 'schnorr' || k.tag === 'ecdsa' ? { tag: k.tag, value: k.value } : failed('not a ledger key');
-const person = () => identityFromWords(newWords().join(' '));
-const alice = person();
-const bob = person();
-const carol = person();
-const olga = person();
-const stranger = person();
-const keyOf = (who: ReturnType<typeof person>): Key => {
-  const k = committeeKeyFor(who, LABEL);
-  return { tag: k.tag, value: k.value.toLowerCase() };
-};
-const [A, B, C, O, S] = [keyOf(alice), keyOf(bob), keyOf(carol), keyOf(olga), keyOf(stranger)];
-
-interface Contract {
-  committee: Key[];
-  threshold: number;
-  counter: bigint;
-  view?: AccountVaultsView & Record<string, unknown>;
-}
-
-/** The company on the chain: Alice and Bob hold the account and two vaults at two; a vault it created is still held by Olga alone. */
-const companyOnChain = (): Record<string, Contract> => ({
-  [ACCOUNT]: {
-    committee: [A, B],
-    threshold: 2,
-    counter: 3n,
-    view: { vaults: [bytes(ADOPTED)], retiredAt: [[bytes(RETIRED), 1n]] }
-  },
-  [ADOPTED]: { committee: [A, B], threshold: 2, counter: 1n },
-  [RETIRED]: { committee: [A, B], threshold: 2, counter: 5n },
-  [CREATED]: { committee: [O], threshold: 1, counter: 0n }
-});
-
-/** The update the chain checks a signature against: the wallet's own construction, made here independently. */
-const updateData = (address: string, to: { committee: readonly Key[]; threshold: number }, counter: bigint) =>
-  new L.MaintenanceUpdate(
-    address,
-    [
-      new L.ReplaceAuthority(
-        new L.ContractMaintenanceAuthority(to.committee.map(ledgerKey), to.threshold, counter + 1n)
-      )
-    ],
-    counter
-  ).dataToSign;
-
-/** The chain as a person's own wallet reads it at its indexer: every vault here is pinned to the company's account. */
-let seenByTheWallets: () => ChainRead = () => new Map();
-
-/** The chain, and the company's service, which applies an update only when its signatures verify as the chain checks them. */
-function world(contracts = companyOnChain()) {
-  seenByTheWallets = () =>
-    new Map(
-      Object.entries(contracts).map(([address, c]) => [
-        address,
-        {
-          of: 'read' as const,
-          committee: c.committee,
-          threshold: c.threshold,
-          counter: c.counter,
-          pinnedTo: address === ACCOUNT ? null : ACCOUNT
-        }
-      ])
-    );
-  const sends: {
-    address: string;
-    indexes: number[];
-    change?: { company: string; salt: string; joined: number };
-  }[] = [];
-  const drop = new Set<string>();
-  const stateOf = (address: string) => {
-    const c = contracts[address]!;
-    return {
-      maintenanceAuthority: {
-        committee: c.committee.map((k) => ({ ...k })),
-        threshold: c.threshold,
-        counter: c.counter
-      },
-      data: c.view ?? {}
-    };
-  };
-  const readers = {
-    runtimeState: { deserialize: (b: Uint8Array) => stateOf(hex(b)) },
-    accountLedger: (data: AccountVaultsView) => data
-  };
-  const chain = {
-    contractState: async (address: string) =>
-      contracts[address] === undefined ? null : { serialize: () => bytes(address) }
-  };
-  const service: NonNullable<SuperAdminDoors['service']> = {
-    send: async (update) => {
-      sends.push({
-        address: update.address,
-        indexes: update.signatures.map((s) => s.index),
-        ...(update.change === undefined
-          ? {}
-          : {
-              change: { company: update.change.company, salt: update.change.salt, joined: update.change.joined.length }
-            })
-      });
-      if (drop.has(update.address)) return { state: 'sent' };
-      const c = contracts[update.address]!;
-      if (update.counter !== c.counter.toString()) throw new Error('the counter moved');
-      const data = updateData(update.address, update.to, c.counter);
-      const good = update.signatures.filter(
-        (s, i, all) =>
-          (i === 0 || s.index > all[i - 1]!.index) &&
-          L.verifySignature(ledgerKey(c.committee[s.index]!), data, ledgerKey(s.signature))
-      );
-      if (good.length !== update.signatures.length || good.length < c.threshold)
-        throw new Error('the chain refused it');
-      contracts[update.address] = {
-        ...c,
-        committee: update.to.committee.map((k) => ({ ...k })),
-        threshold: update.to.threshold,
-        counter: c.counter + 1n
-      };
-      return { state: 'sent' };
-    }
-  };
-  return { contracts, sends, drop, readers, chain, service };
-}
-
-const askOf = (fields: Record<string, unknown>): CommitteeRequest => {
-  const ask = parseAsk(
-    {
-      schema: REQUEST_SCHEMA,
-      kind: 'committee',
-      requester: { name: 'payroll', rdns: 'example.payroll' },
-      purpose: 'Change the super admins.',
-      nonce: 'n',
-      expiresAt: Date.now() + 60_000,
-      ...fields
-    },
-    'https://pay.example',
-    Date.now()
-  );
-  if (ask.kind !== 'committee' || ask.press === 'request') return failed('the ask is not a committee request');
-  return ask;
-};
-
-const walletOf = (
-  who: ReturnType<typeof person>,
-  over: Partial<SuperAdminDoors['wallet']> = {}
-): SuperAdminDoors['wallet'] => ({
-  key: async () => keyOf(who),
-  signUpdates: async (ask) => {
-    const request = askOf({
-      company: ask.company,
-      account: ask.account,
-      change: ask.change,
-      salt: ask.salt,
-      changeBytes: hex(ask.bytes),
-      joined: ask.joined,
-      contracts: ask.contracts
-    });
-    const signed = committeeSignaturesFor(L, who, request, seenByTheWallets(), Date.now());
-    return { signer: signed.signer, signatures: signed.signatures };
-  },
-  signJoin: async (ask) => {
-    const request = askOf({
-      company: ask.company,
-      account: ask.account,
-      change: ask.change,
-      salt: ask.salt,
-      changeBytes: hex(ask.bytes),
-      joining: true
-    });
-    const signed = committeeJoinFor(L, who, request, seenByTheWallets(), Date.now());
-    return { signer: signed.signer, signature: signed.signature };
-  },
-  ...over
-});
-
-const joinSignatureOf = (who: ReturnType<typeof person>, b: Uint8Array): string =>
-  L.signData(committeeSigningKeyFor(who, LABEL), b).value;
-
-type World = ReturnType<typeof world>;
-const doorsOf = (w: World, who: ReturnType<typeof person>, over: Partial<SuperAdminDoors> = {}): SuperAdminDoors => ({
-  chain: committeeReadsOf(w.readers, w.chain),
-  ledger: superAdminLedgerOf(L),
-  createdByTheCompany: [CREATED],
-  seats: [{ seat: 's'.repeat(64), person: 'alice', committeeKey: A }],
-  wallet: walletOf(who),
-  service: w.service,
-  watch: { everyMs: 1, withinMs: 2, sleep: async () => undefined },
-  random: (n) => new Uint8Array(n).fill(7),
-  ...over
-});
-/* Bob holds no seat, no records and no session with the service: only his wallet and its indexer. */
-const noSeat = (w: World, over: Partial<SuperAdminDoors> = {}) =>
-  doorsOf(w, bob, { seats: [], createdByTheCompany: [], service: undefined, ...over });
-
-const ADD_CAROL: SuperAdminsAskedFor['change'] = { kind: 'super-admins', committee: [A, B, C], threshold: 2 };
-const raise = (w: World, change: SuperAdminsAskedFor['change'] = ADD_CAROL): Promise<SuperAdminChangeRaised> =>
-  raiseFromTheChain(doorsOf(w, alice), {
-    change,
-    company: LABEL,
-    account: ACCOUNT,
-    summary: 'Carol joins the super admins'
-  });
-const PEOPLE = [alice, bob, carol, olga, stranger];
-async function joinedByAll(w: World, file: ProposalFile, joining: readonly Key[]): Promise<ProposalFile> {
-  let f = file;
-  for (const k of joining)
-    f = await joinFromAFile(
-      doorsOf(
-        w,
-        PEOPLE.find((p) => keyOf(p).value === k.value)!
-      ),
-      f
-    );
-  return f;
-}
-const changeOf = (file: ProposalFile): SuperAdminChangeOnTheWire =>
-  file.change.kind === 'super-admins' ? file.change : failed('the file carries no change of the super admins');
+// A change of the super admins carried from device to device as a file: raised, joined and approved by each wallet, sending nothing.
 const withAGap = (first: SuperAdminSignature, third: SuperAdminSignature): SuperAdminSignature[] => {
   const list = new Array<SuperAdminSignature>(3);
   list[0] = first;
   list[2] = third;
   return list;
 };
-const statesOf = (p: SuperAdminChangeProgress): SuperAdminContractStanding['state'][] =>
-  p.contracts.map((c) => c.state);
 
-describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED, APPROVED AND FINISHED FROM THE CHAIN', () => {
-  it("a half-changed company is finished from another super admin's device", async () => {
+describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED AND APPROVED FROM THE CHAIN', () => {
+  it('a change is raised, joined and approved with nothing sent, and names a vault other keys hold without waiting on it', async () => {
     const w = world();
     const { file, joining } = await raise(w);
-    /* RED WHEN: the keys that must sign as joining keys are read from the committee the file says it replaces, not from each contract's committee on the chain. */
-    expect(joining).toEqual([A, B, C]);
+    /* RED WHEN: a key of the change that a contract these super admins hold lacks is not asked to join, or a vault other keys hold makes everyone join. */
+    expect(joining).toEqual([C]);
     /* RED WHEN: a contract the account lists as adopted or retired, or the company's records say it created, is left out of the change. */
     expect(changeOf(file).contracts.map((c) => c.address)).toEqual([ACCOUNT, ADOPTED, RETIRED, CREATED]);
     const joined = await joinedByAll(w, proposalFileRead(proposalFileText(file)), joining);
     const carols: JoiningSignature = joined.joined!.find((j) => j.key.value === C.value)!;
+    const signed = superAdminChangeBytes(LABEL, ACCOUNT, file.salt, changeOf(file));
     /* RED WHEN: a joining key's signature is over anything but the change's own bytes, which begin with their own tag. */
-    expect(joinedBy(L, superAdminChangeBytes(LABEL, ACCOUNT, file.salt, changeOf(file)), C, carols.signature)).toBe(
-      true
-    );
+    expect(joinedBy(L, signed, C, carols.signature)).toBe(true);
     expect(
-      Buffer.from(superAdminChangeBytes(LABEL, ACCOUNT, file.salt, changeOf(file)))
+      Buffer.from(signed)
         .subarray(4, 4 + SUPER_ADMIN_CHANGE_TAG.length)
         .toString()
     ).toBe(SUPER_ADMIN_CHANGE_TAG);
     const byAlice: SuperAdminChangeApproved = await approveFromAFile(doorsOf(w, alice), joined);
-    /* One of two signatures on the account and the two vaults Alice holds; Olga's vault has none. */
     expect(byAlice.contracts.map((c) => [c.state, c.have])).toEqual([
       ['waiting', 1],
       ['waiting', 1],
       ['waiting', 1],
-      ['waiting', 0]
+      ['not-held', 0]
     ]);
-    const byOlga = await approveFromAFile(doorsOf(w, olga), byAlice.file);
-    expect(byOlga.asked).toBe(true);
-    /* RED WHEN: a change is sent before every contract still to move has its committee's threshold of signatures. */
-    expect(w.sends).toEqual([]);
-    w.drop.add(ADOPTED);
-    const byBob = await approveFromAFile(doorsOf(w, bob), byOlga.file);
-    expect(w.sends.map((s) => s.address)).toEqual([ACCOUNT, ADOPTED]);
-    expect(byBob.done).toBe(false);
-    /* RED WHEN: a send is believed because the service answered, and not because the contract's counter moved on the chain. */
-    expect(statesOf(byBob)).toEqual(['sent', 'not-shown', 'ready', 'ready']);
-    expect(w.contracts[ACCOUNT]!.committee).toEqual([A, B, C]);
-    expect(w.contracts[ADOPTED]!.committee).toEqual([A, B]);
-    w.drop.clear();
-    /* RED WHEN: a device holding the file cannot send what is left of a half-changed company. */
-    const finished = await resumeFromAFile(doorsOf(w, alice), byBob.file);
-    expect(finished.done).toBe(true);
-    expect(w.sends.map((s) => s.address)).toEqual([ACCOUNT, ADOPTED, ADOPTED, RETIRED, CREATED]);
-    /* RED WHEN: a send leaves out the change and its joining signatures - the service then cannot refuse an update whose joins are not all signed. */
-    for (const sent of w.sends) expect(sent.change).toEqual({ company: LABEL, salt: file.salt, joined: 3 });
-    for (const a of [ACCOUNT, ADOPTED, RETIRED, CREATED]) expect(w.contracts[a]!.committee).toEqual([A, B, C]);
-    expect(finished.seen.behind).toEqual([]);
+    expect(byAlice.ready).toBe(false);
+    const byBob = await approveFromAFile(doorsOf(w, bob), byAlice.file);
+    /* RED WHEN: a vault other keys hold keeps the change from being ready, or is not named as one these super admins do not hold. */
+    expect([byBob.ready, byBob.done, byBob.held, byBob.notHeld]).toEqual([true, false, null, [CREATED]]);
+    expect(statesOf(byBob)).toEqual(['ready', 'ready', 'ready', 'not-held']);
   });
 
-  it("a change that already landed is never sent again: the chain's counter says so", async () => {
+  it('a change that landed reads as done from the chain, less the vaults other keys hold', async () => {
     const w = world();
-    const { file, joining } = await raise(w);
-    let f = await joinedByAll(w, file, joining);
-    for (const who of [alice, olga, bob]) f = (await approveFromAFile(doorsOf(w, who, { service: undefined }), f)).file;
-    for (const a of [ACCOUNT, ADOPTED, RETIRED, CREATED]) {
-      const c = w.contracts[a]!;
-      w.contracts[a] = { ...c, committee: [A, B, C], threshold: 2, counter: c.counter + 1n };
-    }
-    /* RED WHEN: a contract that already reads current is sent again, or taken as still to move. */
-    const again = await resumeFromAFile(doorsOf(w, bob), f);
-    expect(again.done).toBe(true);
-    expect(w.sends).toEqual([]);
+    const f = await approvedBy(w, ADD_CAROL, [alice, bob]);
+    for (const a of [ACCOUNT, ADOPTED, RETIRED])
+      w.contracts[a] = { ...w.contracts[a]!, committee: [A, B, C], counter: w.contracts[a]!.counter + 1n };
+    const now = await superAdminChangeStands(doorsOf(w, bob), f);
+    /* RED WHEN: a contract that reads changed is taken as still to move, or a vault other keys hold is not named once the rest is done. */
+    expect([now.done, now.ready, now.notHeld]).toEqual([true, false, [CREATED]]);
   });
-
   it('a super admin with no seat signs by file, and another device counts the signatures', async () => {
     const w = world();
     const { file, joining } = await raise(w);
@@ -359,24 +123,12 @@ describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED, APPROVED AND FINISHED FR
     const byBob = await approveFromAFile(noSeat(w), joined);
     expect(byBob.asked).toBe(true);
     expect(byBob.held).toMatch(/not every contract still to move has enough/);
-    expect(byBob.contracts[3]!.why).toMatch(/not one this device can confirm as the company's/);
-    /* RED WHEN: a vault only the company's records name is signed from a device that does not hold them. */
-    expect(
-      (await approveFromAFile(doorsOf(w, olga, { createdByTheCompany: [], service: undefined }), joined)).asked
-    ).toBe(false);
-    const counted = await resumeFromAFile(doorsOf(w, alice, { service: undefined }), byBob.file);
+    const counted = await superAdminChangeStands(doorsOf(w, alice), byBob.file);
     /* RED WHEN: a signature carried by file is not counted on another device. */
     expect(counted.contracts.map((c) => c.have)).toEqual([1, 1, 1, 0]);
     /* RED WHEN: a committee key no seat proves is not shown as a super admin, or a seat's name is not shown beside the key it proves. */
     expect(counted.seen.shown.map((s: SuperAdminShown) => s.seat?.person ?? null)).toEqual(['alice', null]);
     expect(counted.seen.iAmOne).toBe(true);
-    const byOlga = (await approveFromAFile(doorsOf(w, olga, { service: undefined }), byBob.file)).file;
-    const withAlice = (await approveFromAFile(doorsOf(w, alice, { service: undefined }), byOlga)).file;
-    const sentByBob = await resumeFromAFile(noSeat(w, { service: w.service }), withAlice);
-    /* RED WHEN: a vault only the company's records name is sent from a device that does not hold them. */
-    expect(w.sends.map((x) => x.address)).toEqual([ACCOUNT, ADOPTED, RETIRED]);
-    expect(sentByBob.held).toMatch(/a device holding the company's records sends it/);
-    expect((await resumeFromAFile(doorsOf(w, alice), withAlice)).done).toBe(true);
   });
 
   it("a signature from a key not on that contract's committee never counts, and a key holds standing only where it sits", async () => {
@@ -399,38 +151,14 @@ describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED, APPROVED AND FINISHED FR
       /* Alice's signature on Olga's vault, which Alice does not hold. */
       { address: CREATED, counter: '0', index: 0, signature: sign(alice, CREATED, 0n) }
     ];
-    const got = await resumeFromAFile(doorsOf(w, alice), { ...joined, signatures: forged });
+    const got = await superAdminChangeStands(doorsOf(w, alice), { ...joined, signatures: forged });
     /* RED WHEN: a signature counts where it does not verify under that contract's committee on the chain, at its counter. */
     expect(got.contracts.map((c) => c.have)).toEqual([0, 0, 0, 0]);
-    expect(w.sends).toEqual([]);
-    /* Olga is on no committee of the account, and holds her vault: her press signs that vault alone, and it counts. */
-    const asked: string[][] = [];
-    const byOlga = await approveFromAFile(
-      doorsOf(w, olga, {
-        wallet: walletOf(olga, {
-          signUpdates: async (ask) => {
-            asked.push(ask.contracts.map((c) => c.address));
-            return walletOf(olga).signUpdates(ask);
-          }
-        })
-      }),
-      joined
-    );
-    /* RED WHEN: standing to sign a contract's update is read from anything but that contract's committee on the chain. */
-    expect(asked).toEqual([[CREATED]]);
-    expect(byOlga.contracts.map((c) => c.have)).toEqual([0, 0, 0, 1]);
-    /* RED WHEN: a wallet holding no place on any contract still to move is asked to sign. */
-    const byStranger = await approveFromAFile(
-      doorsOf(w, stranger, {
-        wallet: walletOf(stranger, {
-          signUpdates: async () => {
-            throw new Error("the stranger's wallet was asked");
-          }
-        })
-      }),
-      joined
-    );
-    expect(byStranger.asked).toBe(false);
+    /* RED WHEN: a wallet holding no place on any contract the change moves is asked to sign: Olga holds only the vault that is not these super admins'. */
+    for (const who of [olga, stranger]) {
+      const wallet = walletOf(who, { signUpdates: async () => failed('the wallet was asked') });
+      expect((await approveFromAFile(doorsOf(w, who, { wallet }), joined)).asked).toBe(false);
+    }
   });
 
   it('a sparse signature list is refused, from a file and from the service alike', async () => {
@@ -449,41 +177,17 @@ describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED, APPROVED AND FINISHED FR
     ).toThrow(/signature in the file cannot be read/);
     const bobs = (await approveFromAFile(noSeat(w), joined)).file.signatures!;
     const fromService = withAGap(bobs[0]!, bobs[1]!);
-    const got = await resumeFromAFile(
-      doorsOf(w, alice, { service: { ...w.service, collected: async () => fromService } }),
-      { ...joined, signatures: one }
-    );
+    const withCollected = (collected: () => Promise<readonly SuperAdminSignature[]>) =>
+      superAdminChangeStands(doorsOf(w, alice, { service: { collected } }), { ...joined, signatures: one });
     /* RED WHEN: any signature of a list from the service with a gap in it is counted. */
-    expect(got.contracts.map((c) => c.have)).toEqual([1, 1, 1, 0]);
-    const byOlga = (await approveFromAFile(doorsOf(w, olga, { service: undefined }), { ...joined, signatures: one }))
-      .file;
-    const done = await resumeFromAFile(
-      doorsOf(w, alice, { service: { ...w.service, collected: async () => bobs } }),
-      byOlga
-    );
-    expect(done.done).toBe(true);
-    /* RED WHEN: a list handed to the service is out of order. */
-    expect(w.sends.map((s) => s.indexes)).toEqual([[0, 1], [0, 1], [0, 1], [0]]);
+    expect((await withCollected(async () => fromService)).contracts.map((c) => c.have)).toEqual([1, 1, 1, 0]);
+    /* RED WHEN: a service that cannot be asked stops the file's own signatures counting. */
+    expect((await withCollected(async () => failed('no answer'))).contracts.map((c) => c.have)).toEqual([1, 1, 1, 0]);
+    /* RED WHEN: signatures the service hands over are not counted beside the file's. */
+    expect((await withCollected(async () => bobs)).ready).toBe(true);
   });
 
-  it("no vault's update is sent before the account reads current", async () => {
-    const w = world();
-    const { file, joining } = await raise(w);
-    let f = await joinedByAll(w, file, joining);
-    for (const who of [alice, olga]) f = (await approveFromAFile(doorsOf(w, who), f)).file;
-    w.drop.add(ACCOUNT);
-    const byBob = await approveFromAFile(doorsOf(w, bob), f);
-    /* RED WHEN: a vault's change is sent while the account does not read as changed at the wallet's indexer. */
-    expect(w.sends.map((s) => s.address)).toEqual([ACCOUNT]);
-    expect(byBob.contracts[0]!.state).toBe('not-shown');
-    expect(byBob.held).toMatch(/does not show on the chain yet/);
-    w.drop.clear();
-    const done = await resumeFromAFile(doorsOf(w, bob), byBob.file);
-    expect(w.sends.map((s) => s.address)).toEqual([ACCOUNT, ACCOUNT, ADOPTED, RETIRED, CREATED]);
-    expect(done.done).toBe(true);
-  });
-
-  it('a proposal adding a key that has not signed the change is never signed by a wallet, counted ready or sent', async () => {
+  it('a proposal adding a key that has not signed the change is never signed by a wallet or counted ready', async () => {
     const w = world();
     const { file, joining } = await raise(w);
     /* RED WHEN: a wallet is asked to sign any contract's update while a key the change adds has not signed the change itself. */
@@ -498,21 +202,21 @@ describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED, APPROVED AND FINISHED FR
         }),
         file
       )
-    ).rejects.toThrow(/have not signed the change with their own key/);
+    ).rejects.toThrow(/has not signed the change with its own key/);
     const joined = await joinedByAll(w, file, joining);
     const asks: Parameters<SuperAdminDoors['wallet']['signUpdates']>[0][] = [];
     let f = joined;
-    for (const who of [alice, olga, bob]) {
+    for (const who of [alice, bob]) {
       const wallet = walletOf(who, {
         signUpdates: async (ask) => {
           asks.push(ask);
           return walletOf(who).signUpdates(ask);
         }
       });
-      f = (await approveFromAFile(doorsOf(w, who, { service: undefined, wallet }), f)).file;
+      f = (await approveFromAFile(doorsOf(w, who, { wallet }), f)).file;
     }
     /* RED WHEN: the wallet's ask does not carry the change's exact bytes and the joining keys' signatures over them. */
-    expect(asks.length).toBe(3);
+    expect(asks.length).toBe(2);
     for (const ask of asks) {
       expect(hex(ask.bytes)).toBe(hex(superAdminChangeBytes(LABEL, ACCOUNT, file.salt, changeOf(file))));
       expect(ask.joined).toEqual(joined.joined);
@@ -524,15 +228,13 @@ describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED, APPROVED AND FINISHED FR
     await expect(walletOf(alice).signUpdates({ ...lastAsk, joined: [] })).rejects.toThrow(
       /has not signed the change with its own key/
     );
-    const got = await resumeFromAFile(doorsOf(w, alice), { ...f, joined: [] });
-    /* RED WHEN: a change is sent, or a contract counted ready, before every key it adds has signed it with its own key. */
-    expect(w.sends).toEqual([]);
-    expect(got.joinsMissing).toEqual([A, B, C]);
-    expect(got.held).toMatch(/joining keys have not signed the change with their own key/);
-    expect(statesOf(got)).toEqual(['waiting', 'waiting', 'waiting', 'waiting']);
+    const got = await superAdminChangeStands(doorsOf(w, alice), { ...f, joined: [] });
+    /* RED WHEN: a contract is counted ready before every key the change adds has signed it with its own key. */
+    expect(got.joinsMissing).toEqual([C]);
+    expect(got.held).toMatch(/joining key has not signed the change with its own key/);
+    expect(statesOf(got)).toEqual(['waiting', 'waiting', 'waiting', 'not-held']);
     /* RED WHEN: the joining keys' own signatures do not release the same file. */
-    const done = await resumeFromAFile(doorsOf(w, alice), f);
-    expect(done.done).toBe(true);
+    expect((await superAdminChangeStands(doorsOf(w, alice), f)).ready).toBe(true);
   });
 
   it("a joining key's signature over other bytes is refused", async () => {
@@ -544,19 +246,22 @@ describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED, APPROVED AND FINISHED FR
     const right = superAdminChangeBytes(LABEL, ACCOUNT, file.salt, change);
     /* RED WHEN: a joining signature over another change is believed. */
     await expect(
-      resumeFromAFile(doorsOf(w, alice), { ...file, joined: [{ key: C, signature: carolSigns(other) }] })
-    ).rejects.toThrow(/is not its signature over this change/);
+      superAdminChangeStands(doorsOf(w, alice), { ...file, joined: [{ key: C, signature: carolSigns(other) }] })
+    ).rejects.toThrow(/a joining key's signature is not over it/);
     /* RED WHEN: a key the change does not add can stand in for one it does. */
     await expect(
-      resumeFromAFile(doorsOf(w, alice), { ...file, joined: [{ key: O, signature: joinSignatureOf(olga, right) }] })
+      superAdminChangeStands(doorsOf(w, alice), {
+        ...file,
+        joined: [{ key: O, signature: joinSignatureOf(olga, right) }]
+      })
     ).rejects.toThrow(/from a key the change does not add/);
     /* RED WHEN: a joining signature is checked over the raw bytes rather than as the ledger checks a signature, so a real wallet's signature is refused and another scheme's believed. */
     await expect(
-      resumeFromAFile(doorsOf(w, alice), {
+      superAdminChangeStands(doorsOf(w, alice), {
         ...file,
         joined: [{ key: C, signature: hex(schnorr.sign(right, bytes(committeeSigningKeyFor(carol, LABEL).value))) }]
       })
-    ).rejects.toThrow(/is not its signature over this change/);
+    ).rejects.toThrow(/a joining key's signature is not over it/);
     expect(joinedBy(L, right, C, carolSigns(right))).toBe(true);
     /* RED WHEN: a wallet's joining signature is added without being checked over the change's bytes. */
     await expect(
@@ -570,9 +275,9 @@ describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED, APPROVED AND FINISHED FR
     /* RED WHEN: a key the change does not add is asked to sign as a joining key. */
     await expect(joinFromAFile(doorsOf(w, olga), file)).rejects.toThrow(/not one this change adds/);
     /* RED WHEN: a change altered after it was raised is read under the identity it was raised with. */
-    await expect(resumeFromAFile(doorsOf(w, alice), { ...file, change: { ...change, threshold: 3 } })).rejects.toThrow(
-      /not the one its identity names/
-    );
+    await expect(
+      superAdminChangeStands(doorsOf(w, alice), { ...file, change: { ...change, threshold: 3 } })
+    ).rejects.toThrow(/what our service holds is not the change that was signed/);
     /* RED WHEN: a key already on a contract's committee on the chain is asked to join it, or a key a contract lacks is not. */
     expect(joiningKeys(change.committee, [{ committee: [A, B] }])).toEqual([C]);
     expect(joiningKeys(change.committee, [{ committee: [A, B] }, { committee: [O] }])).toEqual([A, B, C]);
@@ -659,23 +364,23 @@ describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED, APPROVED AND FINISHED FR
     const lone = await raise(w, { kind: 'super-admins', committee: [A], threshold: 1 });
     /* RED WHEN: one key left is refused, or passes without a word. */
     expect(lone.warnings).toContain(ONE_SUPER_ADMIN_LEFT);
-    /* Olga's vault is put under Alice's key, so Alice's key joins it. */
-    expect(lone.joining).toEqual([A]);
+    /* RED WHEN: a key every contract these super admins hold has already is asked to join, for the sake of a vault other keys hold. */
+    expect(lone.joining).toEqual([]);
     /* RED WHEN: a device shows a lone super admin's key without the warning. */
     const w1 = world({
       ...companyOnChain(),
       [ACCOUNT]: { ...companyOnChain()[ACCOUNT]!, committee: [A], threshold: 1 }
     });
-    const seen = await resumeFromAFile(doorsOf(w1, alice), (await raise(w1)).file);
+    const seen = await superAdminChangeStands(doorsOf(w1, alice), (await raise(w1)).file);
     expect(seen.seen.warning).toBe(ONE_SUPER_ADMIN_LEFT);
     /* RED WHEN: a committee that needs every one of its keys is shown or raised without the warning, or is refused. */
     const all = await raise(w, { ...ADD_CAROL, threshold: 3 });
     expect(all.warnings).toContain(EVERY_SUPER_ADMIN_NEEDED);
-    expect((await resumeFromAFile(doorsOf(w, alice), all.file)).seen.warning).toBe(EVERY_SUPER_ADMIN_NEEDED);
+    expect((await superAdminChangeStands(doorsOf(w, alice), all.file)).seen.warning).toBe(EVERY_SUPER_ADMIN_NEEDED);
     expect((await raise(w)).warnings).toEqual([]);
   });
 
-  it('the keys that must join are read from each contract on the chain, so a removed key is never put back unsigned', async () => {
+  it('the keys that must join are read from each contract these super admins hold, so a removed key is never put back unsigned', async () => {
     const w = world();
     const noRecords = { createdByTheCompany: [] as string[] };
     const { file, joining } = await raiseFromTheChain(doorsOf(w, alice, noRecords), {
@@ -689,16 +394,32 @@ describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED, APPROVED AND FINISHED FR
     /* After the change was raised, another change takes Bob off the adopted vault. */
     w.contracts[ADOPTED] = { committee: [A], threshold: 1, counter: 2n };
     /* RED WHEN: a key a contract's committee on the chain does not hold is put back on it without that key's own signature. */
-    expect((await resumeFromAFile(doorsOf(w, alice, noRecords), joined)).joinsMissing).toEqual([B]);
+    expect((await superAdminChangeStands(doorsOf(w, alice, noRecords), joined)).joinsMissing).toEqual([B]);
     await expect(approveFromAFile(doorsOf(w, alice, noRecords), joined)).rejects.toThrow(/joining key has not signed/);
     let f = await joinFromAFile(doorsOf(w, bob, noRecords), joined);
     for (const who of [alice, bob]) f = (await approveFromAFile(doorsOf(w, who, noRecords), f)).file;
+    await sentBy(w, f);
     for (const a of [ACCOUNT, ADOPTED, RETIRED]) expect(w.contracts[a]!.committee).toEqual([A, B, C]);
+  });
+
+  it("a vault is these super admins' own while enough of them are on it to sign, whoever else is", async () => {
+    const w = world({ ...companyOnChain(), [ADOPTED]: { committee: [A, B, S], threshold: 2, counter: 1n } });
+    const f = await approvedBy(w, ADD_CAROL, [alice, bob]);
+    /* RED WHEN: a vault they can sign for is left behind as another's because one more key is on it. */
+    expect((await superAdminChangeStands(doorsOf(w, alice), f)).notHeld).toEqual([CREATED]);
+    w.contracts[ADOPTED] = { committee: [A, O, S], threshold: 2, counter: 1n };
+    /* RED WHEN: a vault too few of them are on to ever sign for holds the change up. */
+    expect((await superAdminChangeStands(doorsOf(w, alice), f)).notHeld).toEqual([ADOPTED, CREATED]);
+    const swapped = world({ ...companyOnChain(), [CREATED]: { committee: [A, C], threshold: 2, counter: 0n } });
+    const { file } = await raise(swapped, { kind: 'super-admins', committee: [A, C], threshold: 2 });
+    const now = await superAdminChangeStands(doorsOf(swapped, alice), file);
+    /* RED WHEN: a vault already at the change's committee, which the replaced super admins cannot sign for, is waited on for ever. */
+    expect([statesOf(now), now.notHeld]).toEqual([['waiting', 'waiting', 'waiting', 'current'], []]);
   });
 
   it('a file that misstates who holds the account is refused before any wallet is asked, whatever its counter', async () => {
     const w = world();
-    const crafted = (from: Key[], counter: string): ProposalFile => {
+    const crafted = (from: (typeof A)[], counter: string): ProposalFile => {
       const change: SuperAdminChangeOnTheWire = {
         kind: 'super-admins',
         from: { committee: from, threshold: 2 },
@@ -736,21 +457,21 @@ describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED, APPROVED AND FINISHED FR
       /not held by the committee this change says it replaces/
     );
     /* RED WHEN: a file whose committee it replaces is not the account's committee on the chain is read at all. */
-    await expect(resumeFromAFile(doorsOf(w, bob), crafted([A, B, S], '3'))).rejects.toThrow(
+    await expect(superAdminChangeStands(doorsOf(w, bob), crafted([A, B, S], '3'))).rejects.toThrow(
       /not held by the committee this change says it replaces/
     );
     const told = crafted([A, B], '3');
-    expect((await resumeFromAFile(doorsOf(w, bob), told)).joinsMissing).toEqual([A, B, S]);
+    expect((await superAdminChangeStands(doorsOf(w, bob), told)).joinsMissing).toEqual([S]);
     await expect(approveFromAFile(doorsOf(w, bob, never), told)).rejects.toThrow(/joining keys? ha(s|ve) not signed/);
     const { file } = await raise(w);
     w.contracts[ACCOUNT] = { ...w.contracts[ACCOUNT]!, committee: [A], threshold: 1, counter: 4n };
-    await expect(resumeFromAFile(doorsOf(w, alice), file)).rejects.toThrow(
+    await expect(superAdminChangeStands(doorsOf(w, alice), file)).rejects.toThrow(
       /not held by the committee this change says it replaces/
     );
   });
 
-  it('a change file that leaves out a contract of the company is refused on the device, before its wallet is asked or anything is sent', async () => {
-    const w = world();
+  it('a change file that leaves out a vault these super admins hold is refused on the device before its wallet is asked, and one other keys hold is only named', async () => {
+    const w = world({ ...companyOnChain(), [CREATED]: { committee: [A, B], threshold: 2, counter: 0n } });
     const noRecords = { createdByTheCompany: [] };
     const { file, joining } = await raiseFromTheChain(doorsOf(w, alice, noRecords), {
       change: ADD_CAROL,
@@ -770,8 +491,7 @@ describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED, APPROVED AND FINISHED FR
         f
       );
     f = (await approveFromAFile(doorsOf(w, alice, noRecords), f)).file;
-    const sendsBefore = w.sends.length;
-    /* RED WHEN: a device signs or sends a change that leaves out a contract, and only reports it. */
+    /* RED WHEN: a device signs a change that leaves out a vault its super admins hold, and only reports it. */
     let asked = false;
     const bobs = doorsOf(w, bob, {
       wallet: walletOf(bob, {
@@ -781,36 +501,42 @@ describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED, APPROVED AND FINISHED FR
         }
       })
     });
-    await expect(approveFromAFile(bobs, f)).rejects.toThrow(new RegExp(`leaves out vault ${CREATED}`));
-    await expect(resumeFromAFile(doorsOf(w, bob), f)).rejects.toThrow(new RegExp(`leaves out vault ${CREATED}`));
-    await expect(joinFromAFile(doorsOf(w, carol), file)).rejects.toThrow(new RegExp(`leaves out vault ${CREATED}`));
+    await expect(approveFromAFile(bobs, f)).rejects.toThrow(/leaves out a vault the company's account does not list/);
+    await expect(superAdminChangeStands(doorsOf(w, bob), f)).rejects.toThrow(
+      /leaves out a vault the company's account does not list/
+    );
+    await expect(joinFromAFile(doorsOf(w, carol), file)).rejects.toThrow(
+      /leaves out a vault the company's account does not list/
+    );
     expect(asked).toBe(false);
-    expect(w.sends).toHaveLength(sendsBefore);
+    w.contracts[CREATED] = { committee: [O], threshold: 1, counter: 0n };
+    const now = await superAdminChangeStands(doorsOf(w, bob), f);
+    /* RED WHEN: a vault other keys hold, left out of the raise, stops the change for good, or is not named. */
+    expect([now.held, now.notHeld]).toEqual([expect.stringMatching(/not every contract still to move/), [CREATED]]);
+    w.unread.add(CREATED);
+    /* RED WHEN: a left-out vault that cannot be read is passed over, or the refusal does not say to try again. */
+    await expect(superAdminChangeStands(doorsOf(w, bob), f)).rejects.toThrow(
+      /could not be asked who holds .*Try again/
+    );
   });
 
-  const landed = async (
-    w: World,
-    change: SuperAdminsAskedFor['change'],
-    approvers: ReturnType<typeof person>[]
-  ): Promise<ProposalFile> => {
-    const { file, joining } = await raise(w, change);
-    let f = await joinedByAll(w, file, joining);
-    for (const who of approvers) f = (await approveFromAFile(doorsOf(w, who), f)).file;
-    return f;
-  };
-  const REMOVE_CAROL: SuperAdminsAskedFor['change'] = { kind: 'super-admins', committee: [A, B], threshold: 2 };
+  it('a raise is refused when any contract of the company cannot be read on the chain', async () => {
+    const w = world(Object.fromEntries(Object.entries(companyOnChain()).filter(([a]) => a !== ADOPTED)));
+    /* RED WHEN: a contract the chain cannot be asked about is left out of the change with a warning, not refused. */
+    await expect(raise(w)).rejects.toThrow(/could not be asked who holds vault 1 of the 2 on the company's account/);
+  });
 
-  it('a change that ran is never signed or sent again after the account came back to the committee it replaced', async () => {
+  it('a change that ran is never signed again after the account came back to the committee it replaced', async () => {
     const w = world();
-    const added = await landed(w, ADD_CAROL, [alice, olga, bob]);
-    await landed(w, REMOVE_CAROL, [alice, bob]);
+    const added = await approvedBy(w, ADD_CAROL, [alice, bob]);
+    await sentBy(w, added);
+    await sentBy(w, await approvedBy(w, REMOVE_CAROL, [alice, bob]));
     expect(w.contracts[ACCOUNT]).toMatchObject({ committee: [A, B], counter: 5n });
-    const sends = w.sends.length;
     /* RED WHEN: the old change, with Carol's old joining signature, is taken again by a device because the account holds its `from` once more. */
     await expect(approveFromAFile(doorsOf(w, alice), added)).rejects.toThrow(
       /not held by the committee this change says it replaces, at the counter/
     );
-    await expect(resumeFromAFile(doorsOf(w, alice), added)).rejects.toThrow(
+    await expect(superAdminChangeStands(doorsOf(w, alice), added)).rejects.toThrow(
       /not held by the committee this change says it replaces, at the counter/
     );
     /* RED WHEN: a wallet signs it, trusting the page that shows it again. */
@@ -826,55 +552,6 @@ describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED, APPROVED AND FINISHED FR
         contracts: [{ contract: 'account', address: ACCOUNT, counter: '5' }]
       })
     ).rejects.toThrow(/raised when the account was at counter 3/);
-    expect(w.sends.length).toBe(sends);
     expect(w.contracts[ACCOUNT]!.committee).toEqual([A, B]);
-  });
-
-  it('every change names every contract of the company, so an update held back from an earlier change can no longer land', async () => {
-    const w = world();
-    const { file, joining } = await raise(w);
-    let f = await joinedByAll(w, file, joining);
-    w.drop.add(ADOPTED);
-    for (const who of [alice, olga, bob]) f = (await approveFromAFile(doorsOf(w, who), f)).file;
-    w.drop.clear();
-    expect(w.contracts[ADOPTED]).toMatchObject({ committee: [A, B], counter: 1n });
-    const heldBack = f
-      .signatures!.filter((s) => s.address === ADOPTED && s.counter === '1')
-      .sort((a, b) => a.index - b.index)
-      .map((s) => ({ index: s.index, signature: s.signature }));
-    expect(heldBack.length).toBeGreaterThanOrEqual(2);
-    const removal = await raise(w, REMOVE_CAROL);
-    /* RED WHEN: a contract already holding the committee a change installs is left out of it. */
-    expect(changeOf(removal.file).contracts.map((c) => c.address)).toEqual([ACCOUNT, ADOPTED, RETIRED, CREATED]);
-    let r = await joinedByAll(w, removal.file, removal.joining);
-    let last: SuperAdminChangeApproved | null = null;
-    for (const who of [alice, olga, bob]) {
-      last = await approveFromAFile(doorsOf(w, who), r);
-      r = last.file;
-    }
-    expect(last!.done).toBe(true);
-    expect(w.contracts[ADOPTED]).toMatchObject({ committee: [A, B], counter: 2n });
-    /* RED WHEN: the update held back from the earlier change still lands on the vault, putting Carol back on it. */
-    await expect(
-      w.service.send({
-        address: ADOPTED,
-        counter: '1',
-        to: { committee: [A, B, C], threshold: 2 },
-        signatures: heldBack,
-        change: {
-          company: LABEL,
-          salt: removal.file.salt,
-          change: changeOf(removal.file),
-          joined: []
-        }
-      })
-    ).rejects.toThrow();
-    expect(w.contracts[ADOPTED]!.committee).toEqual([A, B]);
-  });
-
-  it('a raise is refused when any contract of the company cannot be read on the chain', async () => {
-    const w = world(Object.fromEntries(Object.entries(companyOnChain()).filter(([a]) => a !== ADOPTED)));
-    /* RED WHEN: a contract the chain cannot be asked about is left out of the change with a warning, not refused. */
-    await expect(raise(w)).rejects.toThrow(/could not be asked who holds vault/);
   });
 });

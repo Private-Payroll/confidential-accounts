@@ -7,7 +7,12 @@ import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/
 import { joinCodeAnswerFor, writeJoinCode } from 'midnight-identity/profile/join-code';
 import { type JoinCodeRequest, REQUEST_SCHEMA } from 'midnight-identity/profile/request';
 import { of } from 'rxjs';
-import { dustSpentOn, theFeeFor } from 'vaults-core/testing/a-call-with-only-its-fee-added.test-support.js';
+import {
+  dustSpentOn,
+  type Finished,
+  finishedFrom,
+  theFeeFor
+} from 'vaults-core/testing/a-call-with-only-its-fee-added.test-support.js';
 import {
   type Beside,
   callsIn,
@@ -17,14 +22,15 @@ import { ACCOUNT_IN_A_TEST } from 'vaults-web-shared/testing/record-tree-double.
 import { vi } from 'vitest';
 
 import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
+import type { OwnWalletFacade } from '../chain/paid-from-own-dust.js';
+import type { OwnWalletDoors } from '../chain/sent-straight-to-the-chain.js';
 import { ownJoinKeysOf } from '../screens/join-code-reader-key.js';
-import type { OwnWalletDoors, OwnWalletFacade } from './recovery.js';
 
 const FACADE_CALLS = [
   'state',
   'adoptTransaction',
   'estimateTransactionFee',
-  'balanceUnboundTransaction',
+  'balanceFinalizedTransaction',
   'signRecipe',
   'finalizeRecipe',
   'submitTransaction',
@@ -39,24 +45,35 @@ export const facadeOf = (fake: Record<string, unknown>): OwnWalletFacade => {
   return fake;
 };
 
-/** The words each transaction a wallet read was written as, so the chain is handed those words. */
-const wordsOf = new WeakMap<object, string>();
+/** The words each transaction a wallet read was written as, by the names the chain knows it by. */
+const wordsOf = new Map<string, string>();
+const namesOf = (tx: { identifiers(): readonly string[] }): string => tx.identifiers().join(',');
 
 /**
  * A proven call as the ledger reads it: the one call its words name, by its circuit or its order's, to `account`, moving
  * nothing, unless `over` sends it elsewhere or adds to it; the ledger's own transaction, the same one each time it is read.
  */
-const callReader = (account: string, over: CallOver = {}): ((raw: string) => Unproven) => {
+const callReader = (
+  account: string,
+  over: CallOver = {},
+  reads: NonNullable<Over['reads']> = () => null
+): ((raw: string) => Unproven) => {
   const read = new Map<string, Unproven>();
   return (raw) => {
     const known = read.get(raw);
     if (known !== undefined) return known;
+    const own = reads(raw);
+    if (own !== null) {
+      read.set(raw, own);
+      wordsOf.set(namesOf(own), raw);
+      return own;
+    }
     const t: unknown = JSON.parse(Buffer.from(raw, 'base64').toString());
     const circuit = fieldOf(t, 'circuit') ?? fieldOf(fieldOf(t, 'order'), 'circuit');
     if (typeof circuit !== 'string') throw new Error('the call names no circuit');
     const tx = callsIn([[over.to ?? account, circuit]], over.beside);
     read.set(raw, tx);
-    wordsOf.set(tx, raw);
+    wordsOf.set(namesOf(tx), raw);
     return tx;
   };
 };
@@ -70,8 +87,13 @@ export interface CallOver {
 /** What a test changes of the wallet and the company it sends for; `approvals` and `carryFails` are the company's. */
 export interface Over {
   call?: CallOver;
+  /** A call of the test's own shape read first; null for one read as the call its words name. */
+  reads?: (raw: string) => Unproven | null;
   adds?: Beside;
   noDust?: boolean;
+  noPayer?: boolean;
+  /** Where the names of each call sent are kept, for a chain that shows it. */
+  landed?: Set<string>;
   approvals?: number;
   carryFails?: boolean;
   account?: string;
@@ -82,7 +104,7 @@ export interface TakesCalls {
 }
 /** The person's own wallet: pays each call's fee with one DUST spend and hands it to the chain; `adds` is anything more it would add. */
 export const ownWalletOver = (chain: TakesCalls, log: string[], o: Over = {}): OwnWalletDoors => {
-  const callRead = callReader(o.account ?? ACCOUNT_IN_A_TEST, o.call);
+  const callRead = callReader(o.account ?? ACCOUNT_IN_A_TEST, o.call, o.reads);
   return {
     ledger: async () => ({
       Transaction: {
@@ -104,10 +126,10 @@ export const ownWalletOver = (chain: TakesCalls, log: string[], o: Over = {}): O
           }
         },
         state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
-        /* A handle the facade adopts carries the call its bytes are, read as the ledger reads them. */
-        adoptTransaction: (raw: Uint8Array) => callRead(Buffer.from(raw).toString('base64')),
-        estimateTransactionFee: async (call: Unproven) => dustSpentOn(call),
-        balanceUnboundTransaction: async (call: Unproven, options: { tokenKindsToBalance?: 'all' | string[] }) => {
+        /* A handle the facade adopts carries the finished call its bytes are, read as the ledger reads them. */
+        adoptTransaction: (raw: Uint8Array) => finishedFrom(raw),
+        estimateTransactionFee: async (call: Finished) => dustSpentOn(call),
+        balanceFinalizedTransaction: async (call: Finished, options: { tokenKindsToBalance?: 'all' | string[] }) => {
           /* The DUST wallet's own refusal, failed through Effect and handed to a promise as the facade hands it on. */
           if (o.noDust === true)
             await Effect.runPromise(
@@ -116,18 +138,18 @@ export const ownWalletOver = (chain: TakesCalls, log: string[], o: Over = {}): O
           const kinds = options.tokenKindsToBalance;
           log.push(`fee in ${kinds === undefined || kinds === 'all' ? 'dust,shielded,unshielded' : kinds.join(',')}`);
           return {
-            baseTransaction: call,
+            originalTransaction: call,
             balancingTransaction: o.adds === undefined ? theFeeFor(call) : callsIn([], o.adds)
           };
         },
         signRecipe: async (r: never) => r,
         finalizeRecipe: async (r: never) => r,
-        submitTransaction: async (r: never) => {
-          const base = fieldOf(r, 'baseTransaction');
-          const raw = typeof base === 'object' && base !== null ? wordsOf.get(base) : undefined;
+        submitTransaction: async (r: { readonly originalTransaction: Finished }) => {
+          const raw = wordsOf.get(namesOf(r.originalTransaction));
           if (raw === undefined) throw new Error('the wallet sent a call it never read');
           log.push('own wallet sent');
           await chain.takes(raw);
+          for (const id of r.originalTransaction.identifiers()) o.landed?.add(id);
         },
         revert: async () => {
           log.push('fee undone');

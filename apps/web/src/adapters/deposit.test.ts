@@ -4,15 +4,13 @@ import type * as CheckWhatThisBrowserSent from 'vaults-web-shared/check-what-thi
 import type * as InFlightInThisBrowser from 'vaults-web-shared/in-flight-in-this-browser.js';
 import type * as Keyring from 'vaults-web-shared/keyring.js';
 import type * as ServiceTransport from 'vaults-web-shared/service-transport.js';
-import type * as VaultPrivateDeposit from 'vaults-web-shared/vault-private-deposit.js';
-import type * as VaultPublicDeposit from 'vaults-web-shared/vault-public-deposit.js';
 import type * as WalletAsks from 'vaults-web-shared/wallet-asks.js';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type * as CompanyVaultsRead from './company-vaults-read.js';
 import type {
   AmountRefusal,
   AmountToPutIn,
-  DepositKind,
   DepositMethod,
   DepositNow,
   DepositPick,
@@ -22,8 +20,8 @@ import type {
 } from './deposit.js';
 import { aViewOf } from './page-view.test-support.js';
 
-/* Putting money into a vault from a screen, through the adapter: the wallet, the service, this device's seat and the two
- * deposit steps are stood in for; the amount, each deposit's input, the holders ask and the tab's deposit are the adapter's. */
+/* Putting money into a vault from a screen, through the adapter: the wallet, the service and this device's seat are stood
+ * in for; the amount, what the wallet is asked and the tab's deposit are the adapter's. */
 const VAULT = 'ab'.repeat(32);
 const OTHER_VAULT = 'cd'.repeat(32);
 const LABEL = `co_${'c1'.repeat(32)}`;
@@ -47,34 +45,21 @@ const HOLDERS = {
   account: ACCOUNT
 };
 const HASH = 'ee'.repeat(32);
-/** The hash the service answers with: never what the chain shows. */
-const SERVICE_HASH = 'ff'.repeat(32);
 
-type Doors = Record<string, unknown> & {
-  progress: (stage: string) => void;
-  indexer: () => Promise<unknown>;
-  onChain: (v: string) => Promise<unknown>;
-  pay: (ask: unknown) => Promise<unknown>;
-};
+type Doors = Record<string, unknown>;
 const st = vi.hoisted(() => ({
   signedIn: true,
   companyKey: null as string | null,
   released: 0,
   holdersAsked: 0,
-  holdersFail: 0,
-  paid: [] as unknown[],
-  runs: [] as { kind: 'private' | 'public'; doors: Doors; vault: string; money: { token: string; value: bigint } }[],
-  privateRun: null as
-    null | ((doors: Doors, vault: string, money: { token: string; value: bigint }) => Promise<unknown>),
-  publicRun: null as
-    null | ((doors: Doors, vault: string, money: { token: string; value: bigint }) => Promise<unknown>),
   check: null as null | ((doors: Doors, vault: string) => Promise<unknown>),
   seat: null as null | ((personId: string, companyId: string, release?: () => Promise<unknown>) => Promise<unknown>),
-  /* Every private deposit asked of the wallet, as the page names it, and how the wallet's action ends. */
+  /* What the company's records call the vault, as this page reads them. */
+  called: 'Payroll' as string | undefined,
+  /* Every deposit asked of the wallet, as the page names it, and how the wallet's action ends. */
   acts: [] as Record<string, unknown>[],
   act: null as
-    null | ((ask: Record<string, unknown>, onStep: (at: { step: number; steps: number }) => void) => Promise<unknown>),
-  checkedHow: [] as unknown[]
+    null | ((ask: Record<string, unknown>, onStep: (at: { step: number; steps: number }) => void) => Promise<unknown>)
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
   ...(await real<typeof Keyring>()),
@@ -84,8 +69,8 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
     st.companyKey = COMPANY_KEY;
     return { companyKey: COMPANY_KEY };
   },
-  /* The person's wallet, running the private deposit whole: what it is asked, and how its action ends. */
-  privateDepositInTheWallet: async (
+  /* The person's wallet, running the deposit whole: what it is asked, and how its action ends. */
+  depositInTheWallet: async (
     ask: Record<string, unknown>,
     _origin: string,
     opts: { onStep?: (at: { step: number; steps: number }) => void } = {}
@@ -98,15 +83,7 @@ vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
   ...(await real<typeof WalletAsks>()),
   holdersFromTheWallet: async () => {
     st.holdersAsked += 1;
-    if (st.holdersFail > 0) {
-      st.holdersFail -= 1;
-      throw new Error('the wallet did not answer');
-    }
     return { holders: HOLDERS, vault: null, indexer: INDEXER };
-  },
-  payIntoAVaultFromTheWallet: async (_origin: string, ask: unknown) => {
-    st.paid.push(ask);
-    return { transaction: 'cGFpZA==', leaves: [] };
   }
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
@@ -118,6 +95,10 @@ vi.mock('vaults-web-shared/service-transport.js', async (real) =>
     }
   })
 );
+vi.mock('./company-vaults-read.js', async (real) => ({
+  ...(await real<typeof CompanyVaultsRead>()),
+  readVaultName: async () => st.called
+}));
 vi.mock('./keyring-person.js', () => ({ keyringFor: async () => st.signedIn }));
 vi.mock('./vault-builder.js', () => ({ theVaultBuilder: async () => ({ isTheBuilder: true }) }));
 vi.mock('vaults-web-shared/in-flight-in-this-browser.js', async (real) => ({
@@ -131,29 +112,9 @@ vi.mock('vaults-web-shared/vault-coins-kept-here.js', () => ({
 vi.mock('./vault-private-money.js', () => ({
   seatAndRecordsHere: (...a: [string, string, (() => Promise<unknown>)?]) => st.seat!(...a)
 }));
-vi.mock('vaults-web-shared/vault-private-deposit.js', async (real) => ({
-  ...(await real<typeof VaultPrivateDeposit>()),
-  depositIntoCompanyVault: (doors: Doors, vault: string, money: { token: string; value: bigint }) => {
-    st.runs.push({ kind: 'private', doors, vault, money });
-    return st.privateRun!(doors, vault, money);
-  }
-}));
-vi.mock('vaults-web-shared/vault-public-deposit.js', async (real) => ({
-  ...(await real<typeof VaultPublicDeposit>()),
-  depositPubliclyIntoCompanyVault: (doors: Doors, vault: string, money: { token: string; value: bigint }) => {
-    st.runs.push({ kind: 'public', doors, vault, money });
-    return st.publicRun!(doors, vault, money);
-  }
-}));
 vi.mock('vaults-web-shared/check-what-this-browser-sent.js', async (real) => ({
   ...(await real<typeof CheckWhatThisBrowserSent>()),
-  checkWhatThisBrowserDeposited: (doors: Doors, vault: string, how?: unknown) => {
-    st.checkedHow.push(how);
-    return st.check!(doors, vault);
-  },
-  checkWhatThisBrowserSent: async () => {
-    throw new Error('a payment this browser kept was read');
-  }
+  checkTheDepositsFiled: (doors: Doors, vault: string) => st.check!(doors, vault)
 }));
 
 /** The seat this device holds for the company: what a private deposit is given is built from it. */
@@ -173,25 +134,25 @@ const HERE = {
   unread: new Map<string, unknown>()
 };
 
-/** The wallet's private deposit, ended done: its two steps told, one transaction relayed, and what it got to. */
+/** The wallet's deposit, ended done: its two steps told, and what it got to. */
 const aWalletDeposit =
   (outcome: Record<string, string> = { vault: VAULT, state: 'recorded', created: HASH }) =>
   async (_ask: Record<string, unknown>, onStep: (at: { step: number; steps: number }) => void): Promise<unknown> => {
     onStep({ step: 1, steps: 2 });
     onStep({ step: 2, steps: 2 });
-    return { of: 'done', steps: 2, relayed: 1, outcome };
+    return { of: 'done', steps: 2, outcome };
   };
-/** The wallet's private deposit, stopped at step `step` with `relayed` and `unconfirmed` counted and `outcome` told. */
+/** The wallet's deposit, stopped at step `step` with `unconfirmed` counted, and `outcome` and the stop's `code` told. */
 const aStoppedDeposit =
-  (why: string, step: number, relayed: number, unconfirmed: number, outcome?: Record<string, string>) =>
+  (why: string, step: number, unconfirmed: number, outcome?: Record<string, string | number>, code?: string) =>
   async (): Promise<unknown> => ({
     of: 'stopped',
     step,
     steps: 2,
-    relayed,
     unconfirmed,
     why,
-    ...(outcome === undefined ? {} : { outcome })
+    ...(outcome === undefined ? {} : { outcome }),
+    ...(code === undefined ? {} : { code, refused: 'act.a-deposit.why.renamed' })
   });
 
 const asset = (symbol: string, decimals: number, shielded: string | null, unshielded: string | null): Asset => ({
@@ -224,50 +185,13 @@ const flush = async () => {
   await aTurn();
 };
 
-/** A private deposit as the shared step runs one: each stage reported, the wallet's holders and indexer read at every read, the wallet paying. */
-const aPrivateDeposit =
-  (answer: Record<string, unknown> = { txRef: 'r1', transactionHash: SERVICE_HASH, note: { createdIn: HASH } }) =>
-  async (doors: Doors, vault: string): Promise<unknown> => {
-    for (const stage of ['checking the vault', 'choosing the coin', 'building the deposit', 'asking your wallet']) {
-      doors.progress(stage);
-      await doors.indexer();
-      await doors.onChain(vault);
-    }
-    await doors.pay({ vault });
-    doors.progress('sending the deposit');
-    doors.progress('recording the deposit');
-    await Promise.all(Array.from({ length: 5 }, () => doors.indexer()));
-    doors.progress('done');
-    return answer;
-  };
-const aPublicDeposit =
-  () =>
-  async (doors: Doors, vault: string, money: { token: string; value: bigint }): Promise<unknown> => {
-    for (const stage of ['checking the vault', 'building the deposit', 'asking your wallet']) {
-      doors.progress(stage);
-      await doors.indexer();
-      await doors.onChain(vault);
-    }
-    await doors.pay({ vault });
-    doors.progress('sending the deposit');
-    doors.progress('waiting for the chain');
-    doors.progress('done');
-    return { txRef: 'r2', transactionHash: HASH, token: money.token, value: money.value };
-  };
-
 /** A view of the company as the page under test opens it: from the modules each load reads afresh. */
 let opened: (company: string) => ReturnType<typeof aViewOf> = aViewOf;
 
 async function load() {
   vi.resetModules();
   opened = (await import('./page-view.test-support.js')).aViewOf;
-  return {
-    m: await import('./deposit.js'),
-    op: {
-      ...(await import('vaults-web-shared/vault-private-deposit.js')),
-      ...(await import('vaults-web-shared/vault-public-deposit.js'))
-    }
-  };
+  return { m: await import('./deposit.js') };
 }
 /* The adapter and the shared code under it take seconds to compile the first time; that is spent here, not in the first test's time. Each test still loads them afresh. */
 beforeAll(async () => {
@@ -278,15 +202,10 @@ beforeEach(() => {
   st.companyKey = COMPANY_KEY;
   st.released = 0;
   st.holdersAsked = 0;
-  st.holdersFail = 0;
-  st.paid = [];
-  st.runs = [];
-  st.privateRun = aPrivateDeposit();
-  st.publicRun = aPublicDeposit();
   st.check = null;
+  st.called = 'Payroll';
   st.acts = [];
   st.act = aWalletDeposit();
-  st.checkedHow = [];
   st.seat = async (_p, _c, release) => {
     if (st.companyKey === null && release !== undefined) await release();
     return HERE;
@@ -392,75 +311,65 @@ describe('the amount a person types', () => {
   });
 });
 
-describe("a private deposit is asked of the person's wallet by intent, and made there whole", () => {
-  it('asks the wallet once, naming only the company, the vault, the token and the amount, and reads, builds and signs nothing here', async () => {
+/** Presses Put money in with `pick` and answers how it ended, the deposit put away. */
+const pressed = async (
+  m: Awaited<ReturnType<typeof load>>['m'],
+  pick: DepositPick = PRIVATE_TDUST,
+  typed = '1'
+): Promise<Exclude<DepositNow, { of: 'running' }>> => {
+  const r = m.putMoneyIn('u1', opened('c1'), VAULT, pick, typed, 5_000_000n, REG);
+  if (r.of !== m.PUT_IN.started) throw new Error('it starts');
+  const end = await r.ended;
+  m.putAwayEndedDeposit(VAULT);
+  if (end.of === 'running') throw new Error('it ends');
+  return end;
+};
+
+describe("a deposit is asked of the person's wallet by intent, and made there whole", () => {
+  it('asks the wallet once, naming only ids, the amount and what the vault is called, whichever way it goes in', async () => {
     const { m } = await load();
     st.companyKey = null;
-    const r = m.putMoneyIn('u1', opened('c1'), VAULT, PRIVATE_TDUST, '1.5', 5_000_000n, REG);
-    if (r.of !== m.PUT_IN.started) throw new Error('it starts');
-    expect(await r.ended).toMatchObject({ of: 'done', kind: 'private', chainTransaction: HASH });
-    /* RED WHEN: the page asks the wallet for anything but the deposit by intent, or names more than ids and the amount. */
+    const where = { record: 'c1', company: LABEL, account: ACCOUNT, vault: VAULT, called: 'Payroll' };
+    expect(await pressed(m, PRIVATE_TDUST, '1.5')).toMatchObject({
+      of: 'done',
+      kind: 'private',
+      chainTransaction: HASH
+    });
+    st.act = aWalletDeposit({ vault: VAULT, state: 'landed', landed: HASH });
+    expect(await pressed(m, PUBLIC_PUB, '2.5')).toMatchObject({ of: 'done', kind: 'public', chainTransaction: HASH });
+    /* RED WHEN: the page asks the wallet for another kind, token or amount than the row picked, or names a transaction. */
     expect(st.acts).toEqual([
-      { record: 'c1', company: LABEL, account: ACCOUNT, vault: VAULT, token: TDUST, units: 1_500_000n }
+      { ...where, kind: 'private', token: TDUST, units: 1_500_000n },
+      { ...where, kind: 'public', token: PUB, units: 250n }
     ]);
-    /* RED WHEN: a private deposit builds the deposit here, asks the balance window, opens the seat or records here, or reads the vault itself. */
-    expect([st.runs, st.paid, st.holdersAsked]).toEqual([[], [], 0]);
-    /* RED WHEN: a private deposit opens a second wallet window to release the company key (the prompt count rises). */
-    expect(st.released).toBe(0);
+    /* RED WHEN: a deposit reads who holds the vault here, or opens a second wallet window to release the company key. */
+    expect([st.holdersAsked, st.released]).toEqual([0, 0]);
   });
 
-  it('asks the wallet again after a public ask that failed, and never keeps the failure', async () => {
+  it('asks all the same for a vault the records here give no name', async () => {
     const { m } = await load();
-    st.holdersFail = 1;
-    st.publicRun = async (doors) => {
-      await doors.indexer().catch(() => null);
-      await doors.indexer();
-      await doors.onChain(VAULT);
-      return { txRef: 'r', transactionHash: HASH };
-    };
-    const r = m.putMoneyIn('u1', opened('c1'), VAULT, PUBLIC_PUB, '1', 500n, REG);
-    if (r.of !== m.PUT_IN.started) throw new Error('it starts');
-    /* RED WHEN: a failed answer from the wallet is kept, so the deposit fails every read after it; or a good answer is asked again. */
-    expect(await r.ended).toMatchObject({ of: 'done' });
-    expect(st.holdersAsked).toBe(2);
+    st.called = undefined;
+    await pressed(m);
+    /* RED WHEN: a vault with no name takes no money, or is given one the records do not hold. */
+    expect(st.acts[0]).toMatchObject({ vault: VAULT, called: undefined });
   });
-});
 
-describe('the way money goes in is the row the person picked', () => {
-  it('never deposits a private pick publicly, and gives a public deposit only what a public deposit needs', async () => {
+  it('never puts a private pick in publicly', async () => {
     const { m } = await load();
     /* RED WHEN: a private pick of a token with no private form is put in publicly, or anything at all is started. */
     expect(
       m.putMoneyIn('u1', opened('c1'), VAULT, { code: PUB, kind: m.DEPOSIT_KIND.private }, '1', 500n, REG)
     ).toEqual({ of: 'refused', why: m.AMOUNT_REFUSAL.noPrivateForm });
-    expect([st.runs, st.paid, st.acts]).toEqual([[], [], []]);
-    const priv = m.putMoneyIn('u1', opened('c1'), VAULT, PRIVATE_TDUST, '1', 5_000_000n, REG);
-    if (priv.of !== m.PUT_IN.started) throw new Error('it starts');
-    await priv.ended;
-    /* RED WHEN: a private pick is put in by the public deposit, or of another token or amount. */
-    expect(st.runs).toEqual([]);
-    expect(st.acts.map((x) => [x['token'], x['units']])).toEqual([[TDUST, 1_000_000n]]);
-    m.putAwayEndedDeposit(VAULT);
-    const pub = m.putMoneyIn('u1', opened('c1'), VAULT, PUBLIC_PUB, '2.5', 1_000n, REG);
-    if (pub.of !== m.PUT_IN.started) throw new Error('it starts');
-    expect(await pub.ended).toMatchObject({ of: 'done', kind: 'public', chainTransaction: HASH });
-    /* RED WHEN: a public pick is put in privately, or of another token or amount. */
-    expect(st.runs.map((x) => [x.kind, x.money])).toEqual([['public', { token: PUB, value: 250n }]]);
-    expect(st.acts).toHaveLength(1);
-    /* RED WHEN: the public deposit is handed this signer's seat, records or keeping as well as what a public deposit needs. */
-    expect(Object.keys(st.runs[0]!.doors).sort()).toEqual([
-      'account',
-      'builder',
-      'company',
-      'indexer',
-      'onChain',
-      'pay',
-      'progress',
-      'service',
-      'sleep'
-    ]);
-    /* RED WHEN: a public deposit's reads of the vault and of the indexer ask the wallet who holds the vault more than once. */
-    expect(st.holdersAsked).toBe(1);
+    expect(st.acts).toEqual([]);
+  });
+
+  it('asks nothing for somebody not signed in', async () => {
+    const { m } = await load();
+    st.signedIn = false;
+    for (const pick of [PRIVATE_TDUST, PUBLIC_PUB])
+      /* RED WHEN: a deposit starts for somebody not signed in, or asks the wallet. */
+      expect(await pressed(m, pick)).toMatchObject({ of: 'failed', mayHaveBeenSent: false, refusal: 'not-signed-in' });
+    expect(st.acts).toEqual([]);
   });
 });
 
@@ -474,7 +383,7 @@ describe('a deposit runs in this tab, whatever the screen does', () => {
       await new Promise<void>((r) => {
         finish = r;
       });
-      return { of: 'done', steps: 2, relayed: 1, outcome: { vault: VAULT, state: 'recorded', created: HASH } };
+      return { of: 'done', steps: 2, outcome: { vault: VAULT, state: 'recorded', created: HASH } };
     };
     const seen: (string | undefined)[] = [];
     const stop = m.watchDeposit(VAULT, () => {
@@ -486,7 +395,7 @@ describe('a deposit runs in this tab, whatever the screen does', () => {
     /* RED WHEN: a running deposit is not shown at the step its wallet action is on, as step n of the kind's steps. */
     expect(m.depositNow(VAULT)).toMatchObject({
       of: m.DEPOSITED.running,
-      step: m.DEPOSIT_STEP.provingTheDeposit,
+      step: m.DEPOSIT_STEP.makingTheDeposit,
       n: 2,
       steps: { length: 2 }
     });
@@ -512,7 +421,7 @@ describe('a deposit runs in this tab, whatever the screen does', () => {
       await new Promise<void>((r) => {
         finish = r;
       });
-      return { of: 'done', steps: 2, relayed: 1, outcome: { vault: VAULT, state: 'recorded' } };
+      return { of: 'done', steps: 2, outcome: { vault: VAULT, state: 'recorded' } };
     };
     const first: PutMoneyIn = m.putMoneyIn('u1', opened('c1'), VAULT, PRIVATE_TDUST, '1', 5_000_000n, REG);
     /* RED WHEN: a second press while the first runs starts another deposit, asks the wallet or sends anything. */
@@ -524,7 +433,7 @@ describe('a deposit runs in this tab, whatever the screen does', () => {
     finish();
     if (first.of !== m.PUT_IN.started) throw new Error('it starts');
     await first.ended;
-    expect([st.acts.length, st.runs.length]).toEqual([1, 0]);
+    expect(st.acts).toHaveLength(1);
     st.act = aWalletDeposit();
     expect(m.putMoneyIn('u1', opened('c1'), OTHER_VAULT, PRIVATE_TDUST, '1', 5_000_000n, REG).of).toBe('started');
     expect(m.putMoneyIn('u1', opened('c1'), VAULT, PRIVATE_TDUST, '1', 5_000_000n, REG).of).toBe('started');
@@ -533,53 +442,15 @@ describe('a deposit runs in this tab, whatever the screen does', () => {
 });
 
 describe('the steps a deposit shows', () => {
-  it('lists one step for each stage the deposit reports, in order, each with its usual time or none', async () => {
+  it('offers one way in, for either kind', async () => {
     const { m } = await load();
-    /* RED WHEN: a private deposit's steps are not the two its wallet action runs through: the window, then the deposit made in the wallet. */
-    expect(m.depositSteps('private', true)).toEqual(['paying-in-your-wallet', 'proving-the-deposit']);
-    /* RED WHEN: a public deposit's steps are not the five it runs through, in order. */
-    expect(m.depositSteps('public', true)).toEqual([
-      'checking-the-vault',
-      'proving-the-deposit',
-      'paying-in-your-wallet',
-      'sending',
-      'waiting-for-the-chain'
-    ]);
-    /* RED WHEN: a private deposit in a tab with no company key names a second wallet window: the wallet opens the records itself. */
-    expect(m.depositSteps('private', false)).toEqual(m.depositSteps('private', true));
-    expect(m.depositSteps('public', false)).toEqual(m.depositSteps('public', true));
-    for (const kind of ['private', 'public'] as const satisfies readonly DepositKind[]) {
-      /* RED WHEN: a private deposit made whole in the wallet shows the page's old proving time, which was never measured for it. */
-      for (const s of m.depositSteps(kind, false))
-        expect(m.usualSecondsOf(kind, s), `${kind} ${s}`).toBe(
-          s === 'proving-the-deposit' && kind === 'public' ? 2 : null
-        );
-    }
     expect(m.DEPOSIT_METHODS).toEqual([{ id: 'from-your-wallet', kinds: ['private', 'public'] }]);
     expect(m.DEPOSIT_METHODS.map((x): DepositMethod => x.id)).toEqual(['from-your-wallet']);
   });
 
   it('moves through the steps as the deposit reports them', async () => {
     const { m } = await load();
-    for (const [pick, want] of [
-      [
-        PRIVATE_TDUST,
-        [
-          [1, 'paying-in-your-wallet'],
-          [2, 'proving-the-deposit']
-        ]
-      ],
-      [
-        PUBLIC_PUB,
-        [
-          [1, 'checking-the-vault'],
-          [2, 'proving-the-deposit'],
-          [3, 'paying-in-your-wallet'],
-          [4, 'sending'],
-          [5, 'waiting-for-the-chain']
-        ]
-      ]
-    ] as const) {
+    for (const pick of [PRIVATE_TDUST, PUBLIC_PUB]) {
       const steps: [number, DepositStep][] = [];
       const stop = m.watchDeposit(VAULT, () => {
         const now = m.depositNow(VAULT);
@@ -591,336 +462,137 @@ describe('the steps a deposit shows', () => {
       stop();
       m.putAwayEndedDeposit(VAULT);
       /* RED WHEN: a step the deposit reports is not shown as its step, or a step is shown out of order or with the wrong number. */
-      expect(steps, pick.kind).toEqual(want);
+      expect(steps, pick.kind).toEqual([
+        [1, 'paying-in-your-wallet'],
+        [2, 'making-the-deposit']
+      ]);
     }
   });
 });
 
 describe('how a deposit ended, and whether anything may have been sent', () => {
-  it('shows the transaction the wallet saw the chain make a private deposit in, and none while the chain cannot name it', async () => {
+  it('shows the transaction the wallet saw the chain make the deposit in, and none while the chain cannot name it', async () => {
     const { m } = await load();
-    const r = m.putMoneyIn('u1', opened('c1'), VAULT, PRIVATE_TDUST, '1', 5_000_000n, REG);
-    if (r.of !== m.PUT_IN.started) throw new Error('it starts');
-    expect(await r.ended).toMatchObject({ of: 'done', chainTransaction: HASH, notYetSpendable: false });
-    m.putAwayEndedDeposit(VAULT);
+    expect(await pressed(m)).toMatchObject({ of: 'done', chainTransaction: HASH, notYetSpendable: false });
     st.act = aWalletDeposit({ vault: VAULT, state: 'not-yet-spendable' });
-    const unnamed = m.putMoneyIn('u1', opened('c1'), VAULT, PRIVATE_TDUST, '1', 5_000_000n, REG);
-    if (unnamed.of !== m.PUT_IN.started) throw new Error('it starts');
-    /* RED WHEN: a deposit whose note the chain holds and whose transaction it cannot name yet shows any transaction, or is said to be payable out. */
-    expect(await unnamed.ended).toMatchObject({ of: 'done', chainTransaction: null, notYetSpendable: true });
+    /* RED WHEN: a deposit whose transaction the chain cannot name yet shows any transaction, or is said to be payable out. */
+    expect(await pressed(m)).toMatchObject({ of: 'done', chainTransaction: null, notYetSpendable: true });
   });
 
-  it('names which refusal the wallet stopped a private deposit with, as the wallet really sends it, and prints no key or code', async () => {
+  it('names which stop of the wallet it was, for either kind, and prints no key or code', async () => {
     const { m } = await load();
-    const stopped =
-      (extra: Record<string, unknown>, unconfirmed: number, outcome?: Record<string, string>) =>
-      async (): Promise<unknown> => ({
-        of: 'stopped',
-        step: 3,
-        steps: 4,
-        relayed: 0,
-        unconfirmed,
-        why: 'check-failed',
-        ...(outcome === undefined ? {} : { outcome }),
-        ...extra
-      });
-    const K = 'act.private-deposit.why.';
-    /* A held refusal arrives after the wallet told state not-yet-seen, with the 422 deposit POST counted as handed over. */
-    const held = { vault: VAULT, state: 'not-yet-seen' };
-    const cases: [
-      Record<string, unknown>,
-      number,
-      Record<string, string> | undefined,
-      string | undefined,
-      boolean,
-      string
-    ][] = [
-      [
-        { refused: `${K}not-made`, code: 'not-made' },
-        0,
-        undefined,
-        'not-made',
-        false,
-        'a refused build step reaches the page as the same unexplained failure'
-      ],
-      [
-        { refused: `${K}held.declined`, code: 'declined' },
-        1,
-        held,
-        'declined',
-        true,
-        'a fee the person said no to is not told apart'
-      ],
-      [
-        { refused: `${K}held.too-little-dust`, code: 'too-little-dust' },
-        1,
-        held,
-        'too-little-dust',
-        true,
-        'too little DUST is not told apart'
-      ],
-      [
-        { refused: `${K}held.not-paid`, code: 'not-paid' },
-        1,
-        held,
-        'not-paid',
-        true,
-        'a fee not paid is not told apart'
-      ],
-      [
-        { refused: `${K}held.network-refused`, code: 'network-refused' },
-        1,
-        held,
-        'network-refused',
-        true,
-        'a network refusal is not told apart'
-      ],
-      [
-        { refused: `${K}held.something-new`, code: 'something-new' },
-        1,
-        held,
-        undefined,
-        true,
-        'a key the page has no words for is given words of its own'
-      ],
-      [{ refused: `${K}not-yet-seen` }, 1, held, undefined, true, 'another refusal is given the held words'],
-      [{}, 0, undefined, undefined, false, 'a stop with no refusal is given a refusal kind']
+    const nothing = { vault: VAULT, state: 'not-sent' };
+    const mayLand = { vault: VAULT, state: 'not-yet-seen' };
+    const cases: readonly (readonly [string, Record<string, string>, string | undefined, boolean])[] = [
+      ['not-made', nothing, 'not-made', false],
+      ['not-enough', nothing, 'not-enough', false],
+      ['no-one-coin', nothing, 'no-one-coin', false],
+      ['declined', mayLand, 'declined', true],
+      ['too-little-dust', mayLand, 'too-little-dust', true],
+      ['just-used', mayLand, 'just-used', true],
+      ['not-paid', mayLand, 'not-paid', true],
+      ['something-new', mayLand, undefined, true],
+      ['not-yet-seen', mayLand, undefined, true],
+      /* RED WHEN: a deposit that is in the vault, its record not written, reads as never sent, with a button to try again. */
+      ['not-made', { vault: VAULT, state: 'landed-not-recorded' }, 'not-made', true]
     ];
-    for (const [extra, unconfirmed, outcome, kind, maybe, redWhen] of cases) {
-      st.act = stopped(extra, unconfirmed, outcome);
-      const r = m.putMoneyIn('u1', opened('c1'), VAULT, PRIVATE_TDUST, '1', 5_000_000n, REG);
-      if (r.of !== m.PUT_IN.started) throw new Error('it starts');
-      const end: DepositNow = await r.ended;
-      if (end.of !== 'failed') throw new Error('it fails');
-      /* RED WHEN: ${redWhen}. */
-      expect(end.stopped, redWhen).toBe(kind);
-      /* RED WHEN: naming the refusal changes whether the deposit may have been sent. */
-      expect(end.mayHaveBeenSent, redWhen).toBe(maybe);
-      /* RED WHEN: a key or a code of the wallet's is handed on as a reason, so the page prints it. */
-      expect(end.reasons, redWhen).toEqual([]);
-      expect(end.refusal).toBe('did-not-finish');
-      m.putAwayEndedDeposit(VAULT);
+    for (const pick of [PRIVATE_TDUST, PUBLIC_PUB])
+      for (const [key, outcome, stopped, maybe] of cases) {
+        st.act = aStoppedDeposit('check-failed', 3, 0, outcome, key);
+        const end = await pressed(m, pick);
+        if (end.of !== 'failed') throw new Error('it fails');
+        /* RED WHEN: a stop the page has words for is not told apart, or one it has none for is given another's. */
+        expect(end.stopped, key).toBe(stopped);
+        /* RED WHEN: a deposit that may still land reads as not sent, or one never sent as one that may have been. */
+        expect(end.mayHaveBeenSent, key).toBe(maybe);
+        expect(end.reasons, key).toEqual([]);
+      }
+  });
+
+  it('says until when a deposit may still arrive, as the wallet said it', async () => {
+    const { m } = await load();
+    st.act = aStoppedDeposit('check-failed', 2, 0, { vault: VAULT, state: 'not-yet-seen', untilMinute: 30_000_000 });
+    /* RED WHEN: the time the person is told not to put the money in again before is one this page made up. */
+    for (const pick of [PRIVATE_TDUST, PUBLIC_PUB])
+      expect(await pressed(m, pick)).toMatchObject({ mayHaveBeenSent: true, until: 30_000_000 * 60_000 });
+  });
+
+  it('says a deposit the chain refused is over, with nothing in the vault', async () => {
+    const { m } = await load();
+    for (const pick of [PRIVATE_TDUST, PUBLIC_PUB]) {
+      st.act = aStoppedDeposit('check-failed', 2, 1, { vault: VAULT, state: 'refused' });
+      /* RED WHEN: a deposit the chain refused is held back as one that may still arrive. */
+      expect(await pressed(m, pick)).toMatchObject({
+        of: 'failed',
+        mayHaveBeenSent: false,
+        chainRefused: 'refused-not-known'
+      });
+      st.act = aStoppedDeposit('check-failed', 2, 1, { vault: VAULT, state: 'refused' }, 'refused-retired');
+      /* RED WHEN: a retired vault that refused the deposit is told as one not known to take no more. */
+      expect(await pressed(m, pick)).toMatchObject({ chainRefused: 'refused-retired' });
     }
   });
 
   it('says a stop with no outcome may have sent the deposit when anything was handed over, and not when nothing was', async () => {
     const { m } = await load();
-    const cases: [number, number, boolean][] = [
-      [1, 0, true],
-      [0, 1, true],
-      [2, 1, true],
-      [0, 0, false]
-    ];
-    for (const [relayed, unconfirmed, maybe] of cases) {
-      st.act = async () => ({ of: 'stopped', step: 3, steps: 4, relayed, unconfirmed, why: 'went-quiet' });
-      const r = m.putMoneyIn('u1', opened('c1'), VAULT, PRIVATE_TDUST, '1', 5_000_000n, REG);
-      if (r.of !== m.PUT_IN.started) throw new Error('it starts');
-      const end: DepositNow = await r.ended;
-      /* RED WHEN: a wallet window that ended with no answer, after the deposit was handed to the service, is said to have sent nothing. */
-      expect(end.of === 'failed' ? end.mayHaveBeenSent : end.of, `relayed ${relayed}, unconfirmed ${unconfirmed}`).toBe(
-        maybe
-      );
-      m.putAwayEndedDeposit(VAULT);
+    for (const [unconfirmed, maybe] of [
+      [1, true],
+      [0, false]
+    ] as const) {
+      st.act = aStoppedDeposit('went-quiet', 3, unconfirmed);
+      /* RED WHEN: a wallet window that ended with no answer after something was handed over is said to have sent nothing. */
+      expect(await pressed(m), `${unconfirmed}`).toMatchObject({ mayHaveBeenSent: maybe });
+      st.act = aStoppedDeposit('check-failed', 3, unconfirmed, { vault: VAULT }, 'not-made');
+      /* RED WHEN: the name of a stop, and not what the wallet handed over, decides whether money may have moved. */
+      expect(await pressed(m), `named, ${unconfirmed}`).toMatchObject({ mayHaveBeenSent: maybe });
     }
   });
 
-  it('says something may have been sent whenever the wallet relayed the deposit or could not tell, and never when nothing left', async () => {
-    const { m, op } = await load();
+  it("takes neither a no in the window nor a send of the company's records for the deposit", async () => {
+    const { m } = await load();
     const { WalletClosed } = await import('vaults-web-shared/wallet-sign-in.js');
-    const at = (stages: string[], e: unknown) => async (doors: Doors) => {
-      for (const s of stages) doors.progress(s);
-      throw e;
+    st.act = async () => {
+      throw new WalletClosed({ of: 'declined' }, 'declined');
     };
-    const SENDING = ['checking the vault', 'building the deposit', 'asking your wallet', 'sending the deposit'];
-    const privateCases: [string, NonNullable<typeof st.act>, boolean, string, string][] = [
-      [
-        'declined in the window',
-        async () => {
-          throw new WalletClosed({ of: 'declined' }, 'declined');
-        },
-        false,
-        'declined',
-        'a deposit declined in the wallet is said to have sent money'
-      ],
-      [
-        'refused before the send',
-        aStoppedDeposit('check-failed', 2, 0, 0),
-        false,
-        'did-not-finish',
-        'a refusal before anything was relayed sends the person to check a deposit that never left'
-      ],
-      [
-        'relayed, not yet seen',
-        aStoppedDeposit('check-failed', 3, 1, 0, { vault: VAULT, state: 'not-yet-seen' }),
-        true,
-        'did-not-finish',
-        'a deposit relayed and not yet seen lets the person try again'
-      ],
-      [
-        'refused relay',
-        aStoppedDeposit('check-failed', 3, 0, 1, { vault: VAULT }),
-        true,
-        'did-not-finish',
-        'a deposit the page said it did not send is believed: the page may hold it'
-      ],
-      [
-        'relayed in the deposit step',
-        aStoppedDeposit('no-relay-answer', 3, 1, 0, { vault: VAULT }),
-        true,
-        'did-not-finish',
-        'a deposit relayed with no answer after is said to have sent nothing'
-      ],
-      [
-        'an anchor first, unconfirmed',
-        aStoppedDeposit('check-failed', 2, 0, 1, { upkeep: 'partial' }),
-        false,
-        'did-not-finish',
-        "a send the action made before the deposit's own step, the anchor of the company's records, is taken for the deposit, and the person waits out a deposit that was never built"
-      ],
-      [
-        'window gone',
-        aStoppedDeposit('stopped', 2, 0, 0, { vault: VAULT, state: 'landed-not-recorded' }),
-        true,
-        'did-not-finish',
-        'a deposit the wallet saw land and not yet recorded is said to have sent nothing'
-      ]
-    ];
-    for (const [name, act, maybe, refusal, redWhen] of privateCases) {
-      st.act = act;
-      const r = m.putMoneyIn('u1', opened('c1'), VAULT, PRIVATE_TDUST, '1', 5_000_000n, REG);
-      if (r.of !== m.PUT_IN.started) throw new Error('it starts');
-      const end: DepositNow = await r.ended;
-      expect(
-        end.of === 'failed' ? [end.mayHaveBeenSent, end.refusal] : end.of,
-        `RED WHEN: ${redWhen} (${name})`
-      ).toEqual([maybe, refusal]);
-      expect(end, name).not.toHaveProperty('until');
-      m.putAwayEndedDeposit(VAULT);
-    }
-    for (const [state, why] of [
-      ['recorded', 'check-failed'],
-      ['not-yet-spendable', 'out-of-time']
+    /* RED WHEN: a deposit declined in the wallet is said to have sent money. */
+    expect(await pressed(m)).toMatchObject({ mayHaveBeenSent: false, refusal: 'declined' });
+    st.act = aStoppedDeposit('check-failed', 2, 1, { state: 'not-sent', upkeep: 'partial' });
+    /* RED WHEN: a send the action made before the deposit's own step is taken for the deposit. */
+    expect(await pressed(m)).toMatchObject({ mayHaveBeenSent: false });
+  });
+
+  it('may have sent the deposit when the wallet is cut off while it makes it, and not before', async () => {
+    const { m } = await load();
+    for (const [reached, maybe] of [
+      [1, false],
+      [2, true]
     ] as const) {
-      st.act = aStoppedDeposit(why, 4, 2, 1, { vault: VAULT, state, created: HASH });
-      const r = m.putMoneyIn('u1', opened('c1'), VAULT, PRIVATE_TDUST, '1', 5_000_000n, REG);
-      if (r.of !== m.PUT_IN.started) throw new Error('it starts');
-      /* RED WHEN: a deposit the wallet recorded, whose action stopped afterwards in its upkeep, is said to have failed, so the person puts the money in again. */
-      expect(await r.ended, state).toMatchObject({
-        of: 'done',
-        kind: 'private',
-        chainTransaction: HASH,
-        notYetSpendable: state === 'not-yet-spendable'
+      st.act = async (_ask, onStep) => {
+        onStep({ step: reached, steps: 2 });
+        throw new Error('the wallet went away', { cause: new Error('the frame closed') });
+      };
+      /* RED WHEN: a wallet closed while it sends the deposit is told as nothing sent, though the wallet itself sends it. */
+      expect(await pressed(m, PUBLIC_PUB), String(reached)).toMatchObject({
+        mayHaveBeenSent: maybe,
+        reasons: ['the wallet went away', 'the frame closed']
       });
-      m.putAwayEndedDeposit(VAULT);
-    }
-    const publicCases: [string, (doors: Doors) => Promise<unknown>, boolean, string][] = [
-      [
-        'public not yet seen, its stage unsaid',
-        at([], new op.PublicDepositNotYetSeen(VAULT, 1)),
-        true,
-        'a public deposit that may still arrive is said to have sent nothing because its stage was not reported'
-      ],
-      [
-        'public not yet seen',
-        at(SENDING, new op.PublicDepositNotYetSeen(VAULT, 1, new Error('the indexer did not answer'))),
-        true,
-        'a public deposit that may still arrive lets the person try again'
-      ],
-      [
-        'public refused before the send',
-        at(['checking the vault'], new Error('this vault is not adopted')),
-        false,
-        'a public refusal before the send is said to have sent money'
-      ]
-    ];
-    for (const [name, run, maybe, redWhen] of publicCases) {
-      st.publicRun = run;
-      const r = m.putMoneyIn('u1', opened('c1'), VAULT, PUBLIC_PUB, '1', 5_000_000n, REG);
-      if (r.of !== m.PUT_IN.started) throw new Error('it starts');
-      const end: DepositNow = await r.ended;
-      expect(end.of === 'failed' ? end.mayHaveBeenSent : end.of, `RED WHEN: ${redWhen} (${name})`).toBe(maybe);
-      m.putAwayEndedDeposit(VAULT);
     }
   });
 
-  it("hands on the shared code's own reasons, causes and all, and a code for a screen to word", async () => {
-    const { m, op } = await load();
-    st.publicRun = async (doors) => {
-      doors.progress('sending the deposit');
-      throw new op.PublicDepositNotYetSeen(VAULT, 1, new Error('the indexer did not answer'));
-    };
-    const r = m.putMoneyIn('u1', opened('c1'), VAULT, PUBLIC_PUB, '1', 500n, REG);
-    if (r.of !== m.PUT_IN.started) throw new Error('it starts');
-    const end = await r.ended;
-    if (end.of !== 'failed') throw new Error('it fails');
-    expect(end.reasons).toEqual([
-      expect.stringMatching(/^the public deposit may have been sent/),
-      'the indexer did not answer'
-    ]);
-    expect(end.refusal).toBe('did-not-finish');
-    /* RED WHEN: Try again and the time the person is told not to put the money in again before leave out the margin for a device clock ahead of the chain's, which the page waits out before it says a deposit never landed. */
-    expect(end.until).toBe(1 + op.DEPOSIT_CLOCKS_MAY_DIFFER_MS);
-    expect(end.until).toBe(op.publicDepositCannotLandAfter(1));
-    m.putAwayEndedDeposit(VAULT);
-    st.publicRun = async (doors) => {
-      doors.progress('sending the deposit');
-      throw new op.PublicDepositSignedNotSent(VAULT, 7, new Error('not exactly this'));
-    };
-    const signed = m.putMoneyIn('u1', opened('c1'), VAULT, PUBLIC_PUB, '1', 500n, REG);
-    if (signed.of !== m.PUT_IN.started) throw new Error('it starts');
-    const signedEnd = await signed.ended;
-    if (signedEnd.of !== 'failed') throw new Error('it fails');
-    /* RED WHEN: a deposit the wallet signed and the service did not send reads as nothing sent, or with another time than the one it can still be sent until. */
-    expect(signedEnd.mayHaveBeenSent).toBe(true);
-    expect(signedEnd.until).toBe(op.publicDepositCannotLandAfter(7));
-    /* RED WHEN: a deposit the wallet signed and this page did not send is not told apart from one that may have been sent without the page being told. */
-    expect(signedEnd.signedNotSent).toBe(true);
-    expect(end).not.toHaveProperty('signedNotSent');
-    m.putAwayEndedDeposit(VAULT);
-    st.publicRun = async (doors) => {
-      doors.progress('sending the deposit');
-      throw new Error('the connection closed');
-    };
-    const lost = m.putMoneyIn('u1', opened('c1'), VAULT, PUBLIC_PUB, '1', 500n, REG);
-    if (lost.of !== m.PUT_IN.started) throw new Error('it starts');
-    const lostEnd = await lost.ended;
-    if (lostEnd.of !== 'failed') throw new Error('it fails');
-    /* RED WHEN: a public deposit whose time to live was never read is given one the page made up from its own clock. */
-    expect(lostEnd.mayHaveBeenSent).toBe(true);
-    expect(lostEnd).not.toHaveProperty('until');
-    m.putAwayEndedDeposit(VAULT);
-    for (const [why, e, said, until] of [
-      ['the chain refused it', new op.PublicDepositRefused(VAULT, 'c4'.repeat(32)), m.CHAIN_SAID.refused, undefined],
-      ['it never landed', new op.PublicDepositNeverLanded(VAULT, 9), m.CHAIN_SAID.neverLanded, 9]
+  it('is done when the wallet recorded or saw the deposit land, whatever its action stopped in afterwards', async () => {
+    const { m } = await load();
+    for (const [pick, state, hash] of [
+      [PRIVATE_TDUST, 'recorded', 'created'],
+      [PRIVATE_TDUST, 'not-yet-spendable', 'created'],
+      [PUBLIC_PUB, 'landed', 'landed']
     ] as const) {
-      st.publicRun = async (doors) => {
-        doors.progress('sending the deposit');
-        throw e;
-      };
-      const ended = m.putMoneyIn('u1', opened('c1'), VAULT, PUBLIC_PUB, '1', 500n, REG);
-      if (ended.of !== m.PUT_IN.started) throw new Error('it starts');
-      const end2 = await ended.ended;
-      if (end2.of !== 'failed') throw new Error('it fails');
-      /* RED WHEN: a public deposit the chain answered for, with nothing in the vault, is held back as one that may still arrive, or loses what the chain said. */
-      expect([end2.mayHaveBeenSent, end2.chainSaid, end2.until], why).toEqual([false, said, until]);
-      m.putAwayEndedDeposit(VAULT);
+      st.act = aStoppedDeposit('out-of-time', 4, 3, { vault: VAULT, state, [hash]: HASH });
+      /* RED WHEN: a deposit that landed is said to have failed, so the person puts the money in again. */
+      expect(await pressed(m, pick), state).toMatchObject({ of: 'done', chainTransaction: HASH });
     }
-    /* RED WHEN: a private deposit starts for somebody not signed in, or asks the wallet. */
-    st.signedIn = false;
-    const s = m.putMoneyIn('u1', opened('c1'), VAULT, PRIVATE_TDUST, '1', 5_000_000n, REG);
-    if (s.of !== m.PUT_IN.started) throw new Error('it starts');
-    expect(await s.ended).toMatchObject({
-      of: 'failed',
-      mayHaveBeenSent: false,
-      refusal: 'not-signed-in',
-      reasons: []
-    });
-    expect(st.acts).toEqual([]);
-    m.putAwayEndedDeposit(VAULT);
-    const p = m.putMoneyIn('u1', opened('c1'), VAULT, PUBLIC_PUB, '1', 500n, REG);
-    if (p.of !== m.PUT_IN.started) throw new Error('it starts');
-    expect(await p.ended).toMatchObject({ of: 'failed', mayHaveBeenSent: false, refusal: 'not-signed-in' });
-    expect(st.runs.filter((x) => x.kind === 'public')).toHaveLength(5);
+    st.act = aStoppedDeposit('stopped', 2, 0, { vault: VAULT, state: 'landed-not-recorded' });
+    /* RED WHEN: a deposit the wallet saw land and not yet recorded is said to have sent nothing. */
+    expect(await pressed(m)).toMatchObject({ of: 'failed', mayHaveBeenSent: true });
   });
 });
 
@@ -930,40 +602,34 @@ describe('check my last deposit', () => {
     const given: Doors[] = [];
     st.check = async (doors) => {
       given.push(doors);
-      return { deposit: { state: 'still-on-its-way', until: 1234 }, named: 0, unnamed: 2, toName: 1 };
+      return { deposit: { state: 'journalled-not-seen', until: 1234 }, unnamed: 2, toName: 1, alsoJournalled: [] };
     };
     const found: LastDepositChecked = await m.checkMyLastDeposit('u1', aViewOf('c1'), VAULT);
     expect(found).toMatchObject({
       of: m.CHECKED.checked,
-      deposit: 'still-on-its-way',
+      deposit: 'journalled-not-seen',
       until: 1234,
-      notYetSpendable: false,
-      named: 0,
       unnamed: 2,
       toName: 1
     });
     expect(given).toHaveLength(1);
     expect('payments' in given[0]!).toBe(false);
-    /* RED WHEN: the page's check files what it finds, signing on the page, instead of leaving it to a signer's wallet. */
-    expect(st.checkedHow).toEqual([{ files: false }]);
-    /* RED WHEN: the check is handed a way to pay or a seat's secret. */
     expect(given[0]).toMatchObject({
       me: MINE,
-      records: HERE.records,
-      inFlight: { isDepositsInFlight: true, opener: MINE }
+      records: HERE.records
     });
-    await expect((given[0]!.pay as (a: unknown) => Promise<unknown>)({})).rejects.toThrow(/web-12-deposit-check-pays/);
+    /* RED WHEN: the check is handed a way to pay or to send, or what this browser keeps, which only the wallet holds. */
+    for (const door of ['pay', 'handOver', 'inFlight', 'kept']) expect(door in given[0]!, door).toBe(false);
     expect(found.of === 'checked' ? found.forSupport : '').toMatch(/has not reached the vault yet/);
     st.check = async () => ({
       deposit: { state: 'journalled-not-seen', until: 5678 },
-      named: 0,
       unnamed: 0,
       toName: 0,
       alsoJournalled: [
         {
           state: 'journalled-not-seen',
           until: 4321,
-          checked: { from: 'the-vaults-journal', token: TDUST, value: 1_500_000n }
+          checked: { token: TDUST, value: 1_500_000n }
         }
       ]
     });
@@ -976,7 +642,12 @@ describe('check my last deposit', () => {
         ? journalled.earlier.map((e) => [e.deposit, e.until, e.deposited?.symbol, e.unshown])
         : []
     ).toEqual([['journalled-not-seen', 4321, 'TDUST', null]]);
-    st.check = async () => ({ deposit: { state: 'landed-owed-its-record' }, named: 0, unnamed: 0, toName: 0 });
+    st.check = async () => ({
+      deposit: { state: 'landed-owed-its-record' },
+      unnamed: 0,
+      toName: 0,
+      alsoJournalled: []
+    });
     /* RED WHEN: a landed deposit owed its record is not handed on as such. */
     expect(await m.checkMyLastDeposit('u1', aViewOf('c1'), VAULT)).toMatchObject({
       of: 'checked',
@@ -1003,12 +674,12 @@ describe('check my last deposit', () => {
     const { visibilityOf, formatTokenAmount } = await import('vaults-ui/format/token-amount');
     const judged = (checked: unknown) => async () => ({
       deposit: { state: 'already-recorded' },
-      named: 0,
       unnamed: 0,
       toName: 0,
+      alsoJournalled: [],
       checked
     });
-    st.check = judged({ from: 'the-vaults-journal', token: TDUST.toUpperCase(), value: 1_500_000n });
+    st.check = judged({ token: TDUST.toUpperCase(), value: 1_500_000n });
     const found = await m.checkMyLastDeposit('u1', aViewOf('c1'), VAULT, REG);
     if (found.of !== m.CHECKED.checked || found.deposited === null) throw new Error('it read a deposit with an amount');
     /* RED WHEN: the check says a deposit is in the record without saying what it was, or as another token, amount or side. */
@@ -1019,12 +690,12 @@ describe('check my last deposit', () => {
       found.unshown
     ]).toEqual(['private', 'TDUST', '1.5', null]);
     /* RED WHEN: a deposit of a token the registry does not list is shown with a made-up amount, or with no reason. */
-    st.check = judged({ from: 'the-vaults-journal', token: 'ee'.repeat(32), value: 2n });
+    st.check = judged({ token: 'ee'.repeat(32), value: 2n });
     expect(await m.checkMyLastDeposit('u1', aViewOf('c1'), VAULT, REG)).toMatchObject({
       deposited: null,
       unshown: m.AMOUNT_UNSHOWN.tokenNotListed
     });
-    st.check = async () => ({ deposit: { state: 'none' }, named: 0, unnamed: 0, toName: 0 });
+    st.check = async () => ({ deposit: { state: 'none' }, unnamed: 0, toName: 0, alsoJournalled: [] });
     expect(await m.checkMyLastDeposit('u1', aViewOf('c1'), VAULT, REG)).toMatchObject({
       deposited: null,
       unshown: null
@@ -1038,7 +709,7 @@ describe('check my last deposit', () => {
       if (st.companyKey === null && release !== undefined) await release();
       return st.companyKey === null ? 'no-keys-here' : HERE;
     };
-    st.check = async () => ({ deposit: { state: 'none' }, named: 0, unnamed: 0, toName: 0 });
+    st.check = async () => ({ deposit: { state: 'none' }, unnamed: 0, toName: 0, alsoJournalled: [] });
     expect(await m.checkMyLastDeposit('u1', aViewOf('c1'), VAULT)).toMatchObject({ of: 'checked', deposit: 'none' });
     expect(st.released).toBe(1);
   });
@@ -1048,7 +719,7 @@ describe('check my last deposit', () => {
     let checked = 0;
     st.check = async () => {
       checked += 1;
-      return { deposit: { state: 'none' }, named: 0, unnamed: 0, toName: 0 };
+      return { deposit: { state: 'none' }, unnamed: 0, toName: 0, alsoJournalled: [] };
     };
     st.seat = async () => ({
       ...HERE,
@@ -1062,64 +733,4 @@ describe('check my last deposit', () => {
     });
     expect(checked).toBe(0);
   });
-});
-
-describe('a vault the service says it refuses stops the deposit before the wallet is asked', () => {
-  const REFUSED = [
-    'start-owed',
-    'not-on-chain-yet',
-    'not-fundable',
-    'account-not-handed-over',
-    'account-not-fundable',
-    'held-by-other-keys'
-  ] as const;
-  const nothingAsked = () => [st.acts, st.runs, st.paid, st.holdersAsked, st.released];
-
-  /* RED WHEN: a vault whose standing says the service refuses it still asks the wallet, builds a deposit, holds the company key or starts a deposit, private or public. */
-  it.each(REFUSED)(
-    'stops a private and a public deposit into a vault that stands %s, with nothing built, claimed or sent',
-    async (standing) => {
-      const { m } = await load();
-      st.companyKey = null;
-      expect(m.putMoneyIn('u1', opened('c1'), VAULT, PRIVATE_TDUST, '1', 5_000_000n, REG, standing)).toEqual({
-        of: 'vault-refused',
-        standing
-      });
-      expect(m.putMoneyIn('u1', opened('c1'), VAULT, PUBLIC_PUB, '1', 500n, REG, standing)).toEqual({
-        of: 'vault-refused',
-        standing
-      });
-      await flush();
-      expect(nothingAsked()).toEqual([[], [], [], 0, 0]);
-      expect(m.depositNow(VAULT)).toBeNull();
-    }
-  );
-
-  /* RED WHEN: any standing the vaults can be reported in, other than the one the service funds and an unreadable answer, is not refused by the page, so a standing added later slips past it. */
-  it('refuses every standing a vault can have except the funded one and unknown', async () => {
-    const { m } = await load();
-    const { VAULT: STANDS } = await import('vaults-core/core/vault-standing.js');
-    const standings = Object.values(STANDS);
-    expect(standings).toHaveLength(8);
-    for (const standing of standings) {
-      const lets = standing === STANDS.held || standing === STANDS.unknown;
-      expect(
-        m.serviceRefusesVault(standing),
-        `RED WHEN: the page's answer for ${standing} differs from the service's`
-      ).toBe(!lets);
-    }
-    expect(m.serviceRefusesVault(undefined)).toBe(false);
-  });
-
-  /* RED WHEN: a vault the service funds, or one with no answer or an unreadable one, is stopped, so the deposit no longer goes on to the checks that follow. */
-  it.each(['held-by-committee', 'unknown', undefined] as const)(
-    'lets a deposit into a vault with the answer %s go on as before',
-    async (standing) => {
-      const { m } = await load();
-      const r = m.putMoneyIn('u1', opened('c1'), VAULT, PRIVATE_TDUST, '1', 5_000_000n, REG, standing);
-      if (r.of !== m.PUT_IN.started) throw new Error('it starts');
-      expect(await r.ended).toMatchObject({ of: 'done', kind: 'private' });
-      expect(st.acts).toHaveLength(1);
-    }
-  );
 });

@@ -30,12 +30,12 @@ import {
   type JudgeView,
   type OpenedInOrder
 } from './company-view-judges.js';
-import type { FreshJudge } from './http-sealed-pool-store.js';
 import type { AccountKeys } from './keyring-blob.js';
+import { payKeyCopiesIn } from './pay-key-copies-asked.js';
 import { vouchedRunsHere } from './payroll-rounds-here.js';
 import { revokedAtHere } from './purpose-wraps.js';
 import type { AnchorDoors } from './records-anchored-here.js';
-import { AnchorNotMade } from './records-as-anchored.js';
+import { AnchorNotMade, RecordsNotReadYet } from './records-as-anchored.js';
 import {
   type BelievedAccount,
   ROSTER_CHECK,
@@ -44,6 +44,7 @@ import {
   type RosterReads,
   seatsAdmittedHere
 } from './roster-here.js';
+import type { FreshJudge } from './sealed-store-reach.js';
 import { type InvitedSeatsRead, NoIndexerToReadTheChain, seatsAskedTogether } from './seat-not-read-on-the-chain.js';
 import { tagSeatsHere } from './seat-openings-here.js';
 import { type TreeKept, treeKeptInMemory } from './tree-kept-here.js';
@@ -180,6 +181,42 @@ const NO_ACCOUNT_TO_READ_SIGNERS_BY =
 /* A served answer a run's vouching cannot read is the anchor's refusal, zod's error kept as its cause. */
 const vouchingNotRead = (cause: unknown): AnchorNotMade => new AnchorNotMade(VOUCHING_NOT_READ, { cause });
 
+/** Whether an error, or any error it was thrown from, is the refusal for a copy of the company's key the wallet has not released. */
+const notOpenedIn = (e: unknown): boolean => {
+  for (let at: unknown = e, depth = 0; at instanceof Error && depth < 8; at = at.cause, depth += 1)
+    if (at instanceof CompanyKeyNotOpened) return true;
+  return false;
+};
+
+/** This seat's served copy of the company's key, or null where the wallet gave none. */
+const servedHere = (d: RosterDoors, rec: SealedWithRoster): Hex | null => {
+  let served: Hex | null = null;
+  try {
+    served = d.servedKeyFor(rec);
+  } catch {
+    /* No served copy is an answer here: a seat's own copies in the changes of the key may still open the company. */
+  }
+  return served;
+};
+
+/**
+ * Whether the company's keys open with no served copy, from this seat's own copies in the changes of the key; a key only the
+ * wallet can open yet, or that nobody gave it, is told as that and not as a device with no keys for the company.
+ */
+const openedWithNoServedCopy = async (
+  rec: SealedAccount,
+  companyKeys: ((rec: SealedAccount) => Promise<KeysHeld>) | undefined
+): Promise<boolean> => {
+  if (companyKeys === undefined) return false;
+  try {
+    await companyKeys(rec);
+    return true;
+  } catch (e) {
+    if (notOpenedIn(e) || e instanceof RecordsNotReadYet) throw e;
+    return false;
+  }
+};
+
 /**
  * The arguments a roster is read with here: without `invitedSeats` a seat taken on an invitation by address is left out
  * until Finish adding admits it; without `identity` no such directory entry is believed, nor such a seat admitted.
@@ -195,18 +232,14 @@ async function rosterReadWith(
   identity?: ProposalIdentityOf
 ): Promise<Parameters<typeof rosterBelievedHere> | null> {
   const keys = d.keysFor(rec.id);
-  let served: Hex;
-  try {
-    if (keys === null) return null;
-    served = d.servedKeyFor(rec);
-  } catch {
-    return null;
-  }
+  if (keys === null) return null;
+  const served = servedHere(d, rec);
+  if (served === null && !(await openedWithNoServedCopy(rec, companyKeys))) return null;
   const label = readCompanyLabel(rec.companyLabel ?? null);
   const account = readAccountAddress(rec.contractAddress ?? null);
   if (label === null || account === null)
     throw new RosterNotBelieved(NO_ACCOUNT_TO_READ_SIGNERS_BY, null, null, { check: ROSTER_CHECK.noAccount });
-  const viewingKey = companyKeys === undefined ? served : await companyKeys(rec);
+  const viewingKey = companyKeys === undefined ? served! : await companyKeys(rec);
   return [
     rec,
     viewingKey,
@@ -265,13 +298,6 @@ export async function seatsAdmittedWith(
     throw new Error('this device holds no keys for the company, so it cannot read who its roster admitted.');
   return seatsAdmittedHere(...read);
 }
-
-/** Whether an error, or any error it was thrown from, is the refusal for a copy of the company's key the wallet has not released. */
-const notOpenedIn = (e: unknown): boolean => {
-  for (let at: unknown = e, depth = 0; at instanceof Error && depth < 8; at = at.cause, depth += 1)
-    if (at instanceof CompanyKeyNotOpened) return true;
-  return false;
-};
 
 /** The company's label and account on the chain, or null when its account names none yet. */
 const whereOf = (
@@ -495,6 +521,36 @@ function openedWithOf(d: CompanyJudgeDoors, c: ChainReads) {
 }
 
 /**
+ * The company's records as `anchored` reads them, a stop for want of a key told as that: while a copy of a newer key was not
+ * asked of the wallet (`notAsked`) the person is offered to open the company; once every one was, the wallet had none.
+ */
+const readableHere =
+  (anchored: DirectoryHereDeps['anchored'], notAsked: () => Promise<boolean>): DirectoryHereDeps['anchored'] =>
+  async (directory, asked) => {
+    const records = await anchored(directory, asked);
+    if (records.stopped?.stop !== 'unreadable') return records;
+    throw (await notAsked()) ? new CompanyKeyNotOpened() : new RecordsNotReadYet(records.stopped);
+  };
+
+/** Whether the wallet was not asked yet on this visit for a copy of a newer key of the company this seat may hold. */
+const copyNotAskedIn = async (
+  d: Pick<CompanyJudgeDoors, 'payKeyOpened'>,
+  companyId: string,
+  filings: Parameters<typeof payKeyCopiesIn>[0],
+  signingPublicKey: string
+): Promise<boolean> => {
+  for (const copy of payKeyCopiesIn(filings, signingPublicKey)) {
+    try {
+      await payKeyOpenedFor(d, companyId, false)({ seat: copy.seat, sealed: copy.sealed as Hex });
+    } catch (e) {
+      if (e instanceof CompanyKeyNotOpened) return true;
+      throw e;
+    }
+  }
+  return false;
+};
+
+/**
  * What this seat builds on the company's directory in the one order (`inOrder`): directory, keys found and believed, roster,
  * directory with roster. The seat is found by its key or that key's public half; a quiet read never asks the wallet.
  */
@@ -510,8 +566,12 @@ const openingOfFor =
     const quietly = unreleased === 'not-opened';
     const released = quietly ? async (): Promise<Hex | null> => d.released(companyId) : dd.releasedOnceHere(companyId);
     const { material, signingPublicKey } = seat;
-    const deps = (viewingKey: CompanyKeys, roster: () => Promise<Pick<Account, 'signers'>>) =>
-      dd.directoryDeps(companyId, where.company, where.account, viewingKey, roster);
+    const notAsked = async (): Promise<boolean> =>
+      quietly && copyNotAskedIn(d, companyId, await c.readsFor(companyId).filings(), signingPublicKey);
+    const deps = (viewingKey: CompanyKeys, roster: () => Promise<Pick<Account, 'signers'>>): DirectoryHereDeps => {
+      const read = dd.directoryDeps(companyId, where.company, where.account, viewingKey, roster);
+      return { ...read, anchored: readableHere(read.anchored, notAsked) };
+    };
     return inOrder<OpenedAccount | null>(
       c.readsFor(companyId, where),
       `${unreleased ?? 'asked'}:${'signingPublicKey' in material ? 'shown' : 'signs'}:${signingPublicKey}`,

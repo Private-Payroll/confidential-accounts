@@ -2,6 +2,7 @@
  * holds runs on the chain exactly as its role allows, and no more. */
 import { fromHex, toHex } from 'vaults-core/core/crypto.js';
 import { COMPANY_WIDE } from 'vaults-core/core/seat-rights.js';
+import { recordForOneCall } from 'vaults-web-shared/governed-call-builder.js';
 import { describe, expect, it } from 'vitest';
 
 import { pureCircuits } from '../managed/contract/index.js';
@@ -16,7 +17,6 @@ const TREASURY = fill(0xb2);
 const NOW = 1_800_000_000;
 const OPENS = BigInt(NOW - 3_600);
 const CLOSES = BigInt(NOW + 3_600);
-const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
 
 const A = privateStateFor(1);
 
@@ -61,10 +61,14 @@ const raiseRun = async (sim: AccountSimulator, by: Device, vault: Uint8Array, se
   return { id, c, payload, vault, pay };
 };
 
-const knowing = (d: Device, run: Run): Device => ({
-  ...d,
-  runOpenings: { ...(d.runOpenings ?? {}), [hex(run.id)]: { payload: run.payload, vault: run.vault, salt: run.c.salt } }
-});
+/** The signer's record with the run's opening as the product's own builder hands it to an approval. */
+const knowing = (d: Device, run: Run): Device => {
+  const signer = { signingSecret: toHex(d.secretKey), blinding: toHex(d.blinding), scope: toHex(d.scope) };
+  const opened = { digest: toHex(run.payload), vault: toHex(run.vault), salt: toHex(run.c.salt), summary: 'a run' };
+  const id = toHex(run.id);
+  const { runOpenings } = recordForOneCall({ circuit: 'approve', proposal: id }, signer, { chainId: id, ...opened });
+  return { ...d, ...(runOpenings === undefined ? {} : { runOpenings }) };
+};
 
 const NOT_RAISE = /your seat does not let you propose payments from that vault or finish setting it up/;
 const NOT_APPROVE = /your seat does not let you approve payments from that vault or finish setting it up/;

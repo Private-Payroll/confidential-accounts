@@ -33,14 +33,10 @@ import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
 import { addressSeatedOrInvitedRefusal } from 'vaults-web-shared/address-seated-or-invited.js';
 import { governOnDevice } from 'vaults-web-shared/company-change-on-device.js';
 import { fileTheOwedDirectoryEntry } from 'vaults-web-shared/directory-filed-here.js';
-import {
-  firstAskRefusal,
-  InvitationNotMade,
-  InvitationRaisedNotFiled,
-  inviteHere,
-  type InviteSpecs,
-  type KeptSeatInvitation
-} from 'vaults-web-shared/invitation-on-device.js';
+import { firstAskRefusal } from 'vaults-web-shared/invitation-asked-again.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { InvitationNotMade, type InviteSpecs, type KeptSeatInvitation } from 'vaults-web-shared/invitation-refusals.js';
+import { InvitationRaisedNotFiled } from 'vaults-web-shared/invitation-signer-filed.js';
 import { openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import { type OwedDirectoryEntry } from 'vaults-web-shared/keyring-blob.js';
 import { admitSignerHere } from 'vaults-web-shared/roster-filed-here.js';

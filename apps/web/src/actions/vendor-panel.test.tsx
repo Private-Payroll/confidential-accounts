@@ -22,7 +22,7 @@ vi.hoisted(() => {
 });
 const kr = vi.hoisted(() => ({
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   steps: [] as { step: number; steps: number }[],
   hold: null as Promise<void> | null,
   company: null as unknown,
@@ -206,7 +206,7 @@ beforeEach(() => {
   kr.user = { id: 'u1' };
   kr.company = records();
   kr.after = null;
-  kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'changed' } };
+  kr.ended = { of: 'done', steps: 4, outcome: { state: 'changed' } };
 });
 afterEach(cleanup);
 
@@ -438,7 +438,7 @@ describe('admitting a vendor from the panel', () => {
   /* RED WHEN: a vendor is admitted as an employee, the fingerprint typed is not what is sent, or the answer is lost when the records are read again. */
   it('asks the wallet to admit the vendor open, as a vendor, with the fingerprint typed, and keeps saying so after the records are read again', async () => {
     kr.company = records({ vendorsBelief: belief([waiting()]) });
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'admitted' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'admitted' } };
     kr.after = () => {
       kr.company = records({ vendorsBelief: belief([vendor({ admittedAt: '2026-10-29T10:00:00.000Z' })]) });
     };
@@ -545,7 +545,6 @@ describe("changing a vendor's terms and dates from the panel", () => {
       of: 'stopped',
       step: 3,
       steps: 4,
-      relayed: 0,
       unconfirmed: 0,
       why: 'check-failed',
       refused: 'act.change-person.why.terms-raised'

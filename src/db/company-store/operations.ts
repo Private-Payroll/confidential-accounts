@@ -128,12 +128,12 @@ const writesIn = (s: CompanyWrite) => ({
   dropVaultKeysOffers: on(s, vaults.dropVaultKeysOffers),
   fileDirectory: on(s, log.fileDirectory),
   enterInManifest: on(s, manifest.enterInManifest),
+  enterWithItsFiling: on(s, manifest.enterWithItsFiling),
   fileTreeHeader: on(s, log.fileTreeHeader),
   putCommitteeSignatures: owning(s, committee.putCommitteeSignatures),
   setSuperAdminChanges: on(s, committee.setSuperAdminChanges),
   putCompanyRecord: on(s, fileCompanyRecordIn),
   takeClaim: on(s, claims.takeClaim),
-  renewClaim: on(s, claims.renewClaim),
   releaseClaim: on(s, claims.releaseClaim)
 });
 

@@ -1,45 +1,45 @@
-/**
- * **TAKING AN INVITATION ON THE INVITEE'S OWN DEVICE.** The invitee's device
- * opens the link, believes the offer only when the seat that invited signed it,
- * and accepts as a payee or as a signer, or makes a signer's code, or keeps a
- * re-issued invitation, sending the service only what is sealed to the
- * company's inbox. Sending an invitation is in `invitation-on-device.ts`.
- */
+/** Taking an invitation on the invitee's device, sending the service only what is sealed to the company's inbox.
+ * Sending an invitation is in `invitation-on-device.ts`. */
+import { typedAddressIsShielded } from 'midnight-identity/profile/address-claim';
+import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
+import { payeeCodeFingerprint, seatKeyFingerprint } from 'midnight-identity/profile/fingerprint';
+import { type JoinCode, type SignerParts, writeJoinCode } from 'midnight-identity/profile/join-code';
 import { type KeysHeld } from 'vaults-core/core/company-key.js';
 import { canonical, type Hex, type Sealed } from 'vaults-core/core/crypto.js';
-import { sealToInbox } from 'vaults-core/core/sealed-records.js';
 import {
   acceptanceProofOf,
   invitationIdOf,
+  type InvitationKind,
   InvitationNotOpened,
+  type InvitationOffer,
+  type Inviter,
   offerExpiredRefusal,
   openOffer,
   replacedBy,
-  SUPER_ADMIN_JOINS_BY_THE_COMMITTEE,
-  tokenOfLink,
-  type InvitationKind,
-  type InvitationOffer,
-  type Inviter,
   type SignedOffer,
-  type SignedSeatInvitation
+  type SignedSeatInvitation,
+  SUPER_ADMIN_JOINS_BY_THE_COMMITTEE,
+  tokenOfLink
 } from 'vaults-core/core/invitation.js';
-import type { PendingSignerPayload } from 'vaults-core/core/types.js';
-import type { LeafScheme } from 'vaults-core/core/signer-leaf.js';
 import type { SealedHandover } from 'vaults-core/core/invite-handover.js';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { writeJoinCode, type JoinCode, type PayeeParts, type SignerParts } from 'midnight-identity/profile/join-code';
-import { payeeCodeFingerprint, seatKeyFingerprint } from 'midnight-identity/profile/fingerprint';
-import { seatRequestFingerprint } from './seat-request-fingerprint.js';
-import { acceptSeatOnThisDevice, type AcceptedSeat, type SeatDoors } from './accept-seat.js';
+import { sealToInbox } from 'vaults-core/core/sealed-records.js';
+import { type InviteAddressOf, type SeatAddress, seatAddressSignedFor } from 'vaults-core/core/seat-address.js';
 import type { WalletKey } from 'vaults-core/core/seat-opening.js';
-import { seatAddressSignedFor, type InviteAddressOf, type SeatAddress } from 'vaults-core/core/seat-address.js';
-import { typedAddressIsShielded } from 'midnight-identity/profile/address-claim';
-import { answered, replacedFor, type InvitationSend, type Reissued } from './invitation-on-device.js';
-import { invitationSource, type InvitationSource } from './records-source.js';
+import type { LeafScheme } from 'vaults-core/core/signer-leaf.js';
+import type { PendingSignerPayload } from 'vaults-core/core/types.js';
+
+import { type AcceptedSeat, acceptSeatOnThisDevice, type SeatDoors } from './accept-seat.js';
+import { answered, type InvitationSend } from './invitation-refusals.js';
+import { type Reissued, replacedFor } from './invitation-refusals.js';
+import { seatRequestFingerprint } from './seat-request-fingerprint.js';
+import { type InvitationSource, invitationSource } from './service-asks.js';
 
 /** The invitation's own asks, made over `send`. */
 const asksOver = (send: InvitationSend): InvitationSource =>
   invitationSource((method, path, body) => send(path, { method, ...(body === undefined ? {} : { body }) }));
+
+/** Whether the service sent an offer at all; `openOffer` is what checks its shape. */
+const wasSent = (offer: unknown): offer is Sealed => offer !== undefined;
 
 /** An invitation this device opened: the token its link carried, the offer its inviter signed, and which kind it is. */
 interface OpenedInvitation {
@@ -56,13 +56,8 @@ const refuseAnExpiredOffer = (offer: InvitationOffer): void => {
   if (why !== null) throw new InvitationNotOpened(why);
 };
 
-/**
- * **AN INVITATION OPENED ON THE INVITEE'S DEVICE.** Believed only when the seat
- * that invited signed the offer, for the company's label and account it names.
- * Whether that seat is on that account, and its opening shows it was made for
- * the inviter's wallet key, is asked of the chain by the invitee's own wallet
- * before anything is signed for it.
- */
+/** Opens an invitation, believed only when the seat that invited signed the offer for the company it names.
+ * Whether that seat is on the account is asked of the chain by the invitee's wallet before anything is signed. */
 export async function openInvitationHere(link: string, send: InvitationSend): Promise<OpenedInvitation> {
   return openInvitationThrough(link, asksOver(send));
 }
@@ -75,8 +70,8 @@ export async function openInvitationThrough(
   const token = tokenOfLink(link);
   if (token === null) throw new InvitationNotOpened('it is not a whole invitation link');
   const b = answered(await asks.offer(invitationIdOf(token)), 200);
-  const offer = b.offer as Sealed | undefined;
-  if (offer === undefined || typeof b.expiresAt !== 'string')
+  const offer = b.offer;
+  if (!wasSent(offer) || typeof b.expiresAt !== 'string')
     throw new InvitationNotOpened('the service sent no sealed offer');
   const signed = openOffer(offer, token);
   refuseAnExpiredOffer(signed.offer);
@@ -86,18 +81,19 @@ export async function openInvitationThrough(
   return { token, signed, expiresAt: b.expiresAt, kind };
 }
 
-/**
- * **A PAYEE ACCEPTS, AN EMPLOYEE OR A VENDOR, HANDING OVER THEIR CODE.**
- * `code` is the one their own wallet signed for this company
- * (`askWalletForAJoinCode`), the same package a pasted code hands over; it is
- * sealed here to the inbox key the signed offer names and sent with the proof
- * only the token gives. Returns the fingerprint of the address they are paid
- * at, for them to read to whoever admits them. An employee added by a shielded
- * address accepts this way too, with a code for exactly that address; one added
- * by an unshielded address claims from their wallet instead (`claimIntentOf`).
- * Refuses a seat's offer, and a super admin's, which joins under the committee's
- * own rules.
- */
+/** Whether a code is of the kind asked for, which its parts say. */
+export const isCodeOf = <K extends JoinCode['parts']['kind']>(
+  code: JoinCode,
+  kind: K
+): code is JoinCode & { parts: Extract<JoinCode['parts'], { kind: K }> } => code.parts.kind === kind;
+
+/** What a payee hands over, whether they accept a link or are added from a pasted code: their code, sealed to the inbox.
+ * An admitting device opens one package either way. */
+export const payeeHandoverOf = (code: JoinCode, inboxPublicKey: Hex): SealedHandover =>
+  sealToInbox(code, inboxPublicKey);
+
+/** A payee accepts, handing over the code their wallet signed, sealed to the inbox key the signed offer names.
+ * Refuses a seat's offer and a super admin's; returns the fingerprint they read to whoever admits them. */
 export async function acceptAsPayeeHere(
   opened: OpenedInvitation,
   code: JoinCode,
@@ -108,7 +104,7 @@ export async function acceptAsPayeeHere(
   if (o.for.kind !== 'employee' && o.for.kind !== 'vendor')
     throw new Error('that invitation offers a seat, not pay, so it is not accepted as a payee.');
   refuseAnExpiredOffer(o);
-  if (code.parts.kind !== 'payee' || code.company !== o.label) {
+  if (!isCodeOf(code, 'payee') || code.company !== o.label) {
     throw new Error("that code is not a payee's code for the company this invitation is from, so nothing was sent.");
   }
   const typed = o.for.kind === 'employee' ? (o.for as { address?: unknown }).address : undefined;
@@ -117,7 +113,7 @@ export async function acceptAsPayeeHere(
       'this invitation was made by the public address you gave, so it is claimed from the wallet that holds that address, with no code to read out. Nothing was sent.'
     );
   }
-  if (typeof typed === 'string' && (code.parts as PayeeParts).address !== typed) {
+  if (typeof typed === 'string' && code.parts.address !== typed) {
     throw new Error(
       'this invitation was made by the private address you gave, and the code names another address, so nothing was sent. Hand over a code for the address you gave.'
     );
@@ -130,16 +126,11 @@ export async function acceptAsPayeeHere(
     }),
     201
   );
-  return { fingerprint: payeeCodeFingerprint(code as JoinCode & { parts: PayeeParts }) };
+  return { fingerprint: payeeCodeFingerprint(code) };
 }
 
-/**
- * What a person or vendor added by an unshielded address asks their wallet to do (`claim-by-address`): the company,
- * its record, the invitation's token and the address that was typed. The wallet opens the inviter-signed offer itself
- * with the token and takes the inbox key, the record and the address from it; nothing here is trusted beyond naming
- * what to claim. Throws for an invitation not made by address, and for one made by a shielded address, which is
- * accepted with the wallet's code and the fingerprint read out (`acceptAsPayeeHere`).
- */
+/** The `claim-by-address` ask for a payee added by an unshielded address; the wallet reads the offer itself by the token.
+ * Throws for an invitation made any other way; a shielded address is accepted with the wallet's code instead. */
 export function claimIntentOf(
   opened: OpenedInvitation
 ): { readonly name: 'claim-by-address' } & Readonly<Record<string, string>> {
@@ -168,15 +159,12 @@ export function claimIntentOf(
   });
 }
 
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === 'object' && v !== null;
+
 /** The company a signer's invitation was filed to, as the service holds it; null when it holds none. */
 type FiledTo = { readonly id: string; readonly label: string | null; readonly account: string | null } | null;
 
-/**
- * **WHY THIS DEVICE MAKES NO SEAT FOR AN OFFER**: the offer names another
- * company id, label or account than the company its seat request would be
- * filed to, so the leaf would be made for one company and the request sent to
- * another. Null when they are the same.
- */
+/** Why no seat is made for an offer naming another company than the one its seat request would be filed to, or null. */
 const offerNotForTheCompanyRefusal = (o: SignedOffer['offer'], filedTo: FiledTo): string | null =>
   filedTo !== null &&
   filedTo.id === o.company &&
@@ -193,8 +181,8 @@ const filedToOf = async (opened: OpenedInvitation, send: InvitationSend): Promis
     await asksOver(send).filedTo(invitationIdOf(opened.token), { acceptance: acceptanceProofOf(opened.token) }),
     200
   );
-  const c = b.company as Record<string, unknown> | null | undefined;
-  return typeof c === 'object' && c !== null && typeof c.id === 'string'
+  const c = b.company;
+  return isRecord(c) && typeof c.id === 'string'
     ? {
         id: c.id,
         label: typeof c.label === 'string' ? c.label : null,
@@ -203,24 +191,20 @@ const filedToOf = async (opened: OpenedInvitation, send: InvitationSend): Promis
     : null;
 };
 
-/**
- * **A SIGNER ACCEPTS, THROUGH THE ONE SEAT PATH.** Their keys are made and kept
- * on this device (`doors.newKeys`, `doors.seal`), the leaf committing to the
- * wallet key their own wallet gives for the company the offer names
- * (`walletKey`, asked with the offer's label and account) - once the company
- * the seat request is filed to is the one the offer names
- * (`offerNotForTheCompanyRefusal`), and only for the person the invitation
- * names; the public halves, the leaf and its opening, the proof of their keys,
- * the name and role the offer gave them, and who the seat is for as the
- * inviting seat signed it, and the address their own wallet signed that they
- * take the seat with (`seatAddress`), are sealed here to the company's inbox
- * key and filed as the seat request. An address the wallet did not sign for
- * this seat, or that its coin key does not make, is refused before anything
- * is sent.
- * Returns, with the seat, the fingerprint of the keys for the person to read
- * to whoever seats them. Refuses an offer of pay, and a super admin's, which
- * joins under the committee's own rules.
- */
+/** Why a seat request is not sent when the wallet's address for it does not check, and what clears it. */
+const WALLET_SIGNED_NO_ADDRESS =
+  'your wallet did not sign, for this seat, an address made from its own coin key, so no seat ' +
+  'request was sent. No wallet signs that address yet; that comes with joining by a link in the wallet. Ask whoever invited you ' +
+  'to invite you by your private address instead.';
+
+/** Why no code is made when the wallet's address for the seat does not check, and what clears it. */
+const WALLET_SIGNED_NO_ADDRESS_IN_A_CODE =
+  'your wallet did not sign, for this seat, an address made from its own coin key, so no code ' +
+  'was made. No wallet adds that address to a code yet; that comes with joining by a code in the wallet. Ask the company to ' +
+  'invite you by your private address instead.';
+
+/** A signer accepts: seat keys are made here and the request, sealed to the inbox, carries the wallet's signed address.
+ * Refused before anything is sent for pay, a super admin, another sign-in, another company or an unsigned address. */
 export async function acceptAsSignerHere(
   opened: OpenedInvitation,
   commitments: LeafScheme & { readonly inviteAddressOf: InviteAddressOf },
@@ -234,12 +218,7 @@ export async function acceptAsSignerHere(
     readonly label: CompanyLabel;
     readonly account: AccountAddress;
   }) => Promise<WalletKey>,
-  /**
-   * The address the person's own wallet takes the seat with: its coin key and a salt, signed under `walletKey` for the
-   * company and the seat's leaf, the address made from them (`signSeatAddress`). The chain seats whoever holds the
-   * address the proposal names, so it is never anybody else's to choose; this device works it out again from the coin
-   * key (`commitments.inviteAddressOf`) and checks the signature before anything is sent.
-   */
+  /** The address the person's wallet takes the seat with, signed under `walletKey`; the chain seats whoever holds it. */
   seatAddress: (company: { readonly accountId: string }, leaf: Hex) => Promise<SeatAddress>
 ): Promise<AcceptedSeat & { readonly fingerprint: string }> {
   const o = opened.signed.offer;
@@ -311,37 +290,10 @@ export async function acceptAsSignerHere(
   return { ...seated, fingerprint };
 }
 
-/** Why a seat request is not sent when the wallet's address for it does not check, and what clears it. */
-const WALLET_SIGNED_NO_ADDRESS =
-  'your wallet did not sign, for this seat, an address made from its own coin key, so no seat ' +
-  'request was sent. No wallet signs that address yet; that comes with joining by a link in the wallet. Ask whoever invited you ' +
-  'to invite you by your private address instead.';
-
-/** Why no code is made when the wallet's address for the seat does not check, and what clears it. */
-const WALLET_SIGNED_NO_ADDRESS_IN_A_CODE =
-  'your wallet did not sign, for this seat, an address made from its own coin key, so no code ' +
-  'was made. No wallet adds that address to a code yet; that comes with joining by a code in the wallet. Ask the company to ' +
-  'invite you by your private address instead.';
-
 /* ------------------------------------------------------------------ codes */
 
-/**
- * **WHAT A PAYEE HANDS OVER, WHICHEVER WAY THEY JOIN**: their code, sealed to
- * the company's inbox key. Accepting a link hands it over from the payee's own
- * device; adding them from a pasted code hands over the same code from the
- * device that pasted it. An admitting device opens one package either way.
- */
-export const payeeHandoverOf = (code: JoinCode, inboxPublicKey: Hex): SealedHandover =>
-  sealToInbox(code, inboxPublicKey);
-
-/**
- * **A SIGNER'S CODE, MADE ON THEIR OWN DEVICE THROUGH THE ONE SEAT PATH.** The
- * keys are made and kept here (`doors`); their public halves and leaf go out
- * as a code their wallet signs (`sign`), with the leaf's opening and the
- * address their wallet signed for the seat (`seatAddress`) beside it,
- * instead of as a seat request: the seat request is filed by whoever pastes
- * the code. Returns the code and the fingerprint the person reads to them.
- */
+/** A signer's code made on their own device: the same seat keys, signed by their wallet instead of filed as a request.
+ * Whoever pastes the code files the seat request; the fingerprint returned is read out to them. */
 export async function makeSignerCodeHere(
   accountId: string,
   commitments: LeafScheme & { readonly inviteAddressOf: InviteAddressOf },
@@ -391,15 +343,8 @@ export async function makeSignerCodeHere(
 
 /* ------------------------------------------------------------------ an inviter who left */
 
-/**
- * **THE SEAT HANDED TO A PERSON'S WALLET AS THEIR INVITER**: of the one this
- * device kept from the invitation it accepted (or a re-issue of it) and the
- * one the proposal that seated them carries, the first whose seat the account
- * holds now, as the person's own wallet read it (`onTheChain`); the kept one
- * when neither is. An inviter who has left is passed over for one who has
- * not, and a person added from a code, who kept none, is handed the seat that
- * raised their proposal.
- */
+/** The inviter handed to a person's wallet: the kept or carried one whose seat the account holds now, else the kept one.
+ * So an inviter who left is passed over, and a person added from a code is handed who raised their proposal. */
 export const inviterForTheWallet = (
   kept: Inviter | undefined,
   carried: Inviter | null,
@@ -414,15 +359,8 @@ export const inviterForTheWallet = (
   return kept ?? carried ?? undefined;
 };
 
-/**
- * **A RE-ISSUED INVITATION, TAKEN ON THE PERSON'S OWN DEVICE.** Taken only for
- * the person signed in and for this device's own seat: the seat that signed it
- * and the invitation are kept together (`keep`), in place of the inviter and
- * invitation this device kept, for their wallet's next records-key ask and
- * their own directory entry. Refused when the seat that re-issued it is not
- * one the chain holds now, so an inviter who left after sending it is never
- * kept. Nothing is sent.
- */
+/** Keeps a re-issued invitation, only for this person and seat, and only while its signer's seat is on the account.
+ * Nothing is sent; what is kept serves the person's next records-key ask and directory entry. */
 export async function takeTheReissueHere(
   opened: OpenedInvitation,
   mine: { readonly accountId: string; readonly person: string; readonly seat: string; readonly companyKeys: KeysHeld },

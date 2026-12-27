@@ -12,10 +12,7 @@ import type { DirectoryBelieved } from './vault-page-doors.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
 
 /** The reads of the company on the chain a device may answer from its own doors (`ViewDoors.chain`). */
-export type OwnChainReads = Pick<
-  RecordSource,
-  'callState' | 'vaultChain' | 'payoutState' | 'authority' | 'committeeChange'
->;
+export type OwnChainReads = Pick<RecordSource, 'callState' | 'authority' | 'committeeChange'>;
 
 /** The doors a view is given. `H` is how this device reads who holds the company. */
 export interface ViewDoors<H> {

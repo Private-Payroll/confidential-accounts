@@ -1,28 +1,31 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { KitProvider, languagesFrom, privateAmount, publicAmount } from 'vaults-ui';
 import type { AddressesAndBalancesShown } from 'midnight-identity/profile/addresses-and-balances';
-import { NIGHT, StaticAssetRegistry, type Asset } from 'vaults-core/core/assets.js';
-import { CHAIN_SAID, DEPOSIT_STEP, type DepositNow, type LastDepositChecked } from '../adapters/deposit.js';
-import type { VaultStanding } from '../adapters/company-rows.js';
+import { type Asset, NIGHT, StaticAssetRegistry } from 'vaults-core/core/assets.js';
+import { KitProvider, languagesFrom, privateAmount, publicAmount } from 'vaults-ui';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as AccountBalancesModule from '../adapters/account-balances.js';
+import type * as DepositModule from '../adapters/deposit.js';
+import { DEPOSIT_STEP, type DepositNow, type LastDepositChecked } from '../adapters/deposit.js';
 import { ACT_REFUSAL } from '../adapters/refusals.js';
-import { SessionProvider, type Session } from '../session.js';
+import { ENGLISH } from '../english.test-support.js';
 import { VIEWS } from '../pages.js';
 import { DEFAULT_PREFERENCES } from '../preferences.js';
+import type * as CompanyRecordsModule from '../records/company-records.js';
+import { type Session, SessionProvider } from '../session.js';
 import { PanelProvider, RightPanel, usePanel } from '../shell/right-panel.js';
-import { ENGLISH } from '../english.test-support.js';
 
-/*
- * THE DEPOSIT PANEL, DRAWN WITH ITS REAL PARTS: the account's tokens, the adapter's amount check and its steps. Only what
- * reaches outside is replaced: the wallet's answer about the account, and the deposit the adapter keeps for the vault,
- * which a test sets and changes as the adapter would, and which records every press that reaches it.
- */
+/* The deposit panel, drawn with its real parts: the account's tokens, the adapter's amount check and its steps. */
 const dp = vi.hoisted(() => ({
   now: null as unknown,
   watchers: new Set<() => void>(),
   put: [] as unknown[][],
   started: 0,
+  running(): boolean {
+    return typeof this.now === 'object' && this.now !== null && 'of' in this.now && this.now.of === 'running';
+  },
   away: 0,
   checks: [] as unknown[][],
   checkAnswer: null as unknown,
@@ -35,11 +38,11 @@ const dp = vi.hoisted(() => ({
 const kr = vi.hoisted(() => ({ asked: [] as unknown[][], next: null as Promise<unknown> | null }));
 /* The panel is shown without the page's frame, so the view the frame would hand it is handed here. */
 vi.mock('../records/company-records.js', async (real) => ({
-  ...(await real<typeof import('../records/company-records.js')>()),
+  ...(await real<typeof CompanyRecordsModule>()),
   useCompanyView: (await import('../adapters/page-view.test-support.js')).useTheViewOfTheTest
 }));
 vi.mock('../adapters/account-balances.js', async (real) => ({
-  ...(await real<typeof import('../adapters/account-balances.js')>()),
+  ...(await real<typeof AccountBalancesModule>()),
   askForAccountBalances: async (...args: unknown[]) => {
     kr.asked.push(args);
     return kr.next;
@@ -69,7 +72,7 @@ const ROWS: Asset[] = [
 ];
 const registry = new StaticAssetRegistry(ROWS);
 vi.mock('../adapters/deposit.js', async (real) => {
-  const r = await real<typeof import('../adapters/deposit.js')>();
+  const r = await real<typeof DepositModule>();
   return {
     ...r,
     depositNow: () => dp.now,
@@ -83,12 +86,11 @@ vi.mock('../adapters/deposit.js', async (real) => {
     putMoneyIn: (...args: Parameters<typeof r.putMoneyIn>) => {
       dp.put.push(args);
       const [, , , pick, entry, held] = args;
-      if (r.serviceRefusesVault(args[7])) return { of: 'vault-refused', standing: args[7] };
       const checked = r.amountToPutIn(entry, pick, held, registry);
       if (checked.of === 'refused') return checked;
-      if ((dp.now as { of?: string } | null)?.of === 'running') return { of: 'already-running' };
+      if (dp.running()) return { of: 'already-running' };
       dp.started += 1;
-      const steps = r.depositSteps(pick.kind, dp.keyHeld);
+      const steps = Object.values(r.DEPOSIT_STEP);
       dp.set({
         of: 'running',
         kind: pick.kind,
@@ -96,10 +98,9 @@ vi.mock('../adapters/deposit.js', async (real) => {
         steps,
         step: steps[0],
         n: 1,
-        since: Date.now(),
-        proofs: []
+        since: Date.now()
       });
-      return { of: 'started', ended: new Promise(() => {}) };
+      return { of: 'started', ended: new Promise(() => undefined) };
     },
     putAwayEndedDeposit: () => {
       dp.away += 1;
@@ -114,14 +115,19 @@ vi.mock('../adapters/deposit.js', async (real) => {
 
 const { Deposit } = await import('./deposit.js');
 const { accountBalancesFrom } = await import('../adapters/account-balances.js');
-const { depositSteps } = await import('../adapters/deposit.js');
 
 const EN = ENGLISH;
 const LANGUAGES = languagesFrom({ './locales/en.json': EN });
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    /* nothing to do in a test */
+  }
+  unobserve() {
+    /* nothing to do in a test */
+  }
+  disconnect() {
+    /* nothing to do in a test */
+  }
 };
 
 const VAULT = 'ab'.repeat(32);
@@ -137,7 +143,7 @@ const shown = (): AddressesAndBalancesShown => ({
   ],
   read: { private: MINUTES_AGO(2), public: MINUTES_AGO(1) }
 });
-const session = {
+const session = standIn<Session>({
   person: { id: 'u1', name: 'Priya' },
   companies: [],
   company: 'c-1',
@@ -148,19 +154,19 @@ const session = {
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {})
-} as unknown as Session;
+  companiesChanged: vi.fn(async () => undefined)
+});
 
 const changed = vi.fn();
 const lead = vi.fn();
-const panel = (checked: LastDepositChecked | null = null, standing?: VaultStanding) => (
+const panel = (checked: LastDepositChecked | null = null) => (
   <KitProvider languages={LANGUAGES} pick="en">
     <SessionProvider session={session}>
-      <Deposit company="c-1" vault={VAULT} standing={standing} leadTo={lead} onChanged={changed} checked={checked} />
+      <Deposit company="c-1" vault={VAULT} leadTo={lead} onChanged={changed} checked={checked} />
     </SessionProvider>
   </KitProvider>
 );
-const draw = (checked: LastDepositChecked | null = null, standing?: VaultStanding) => render(panel(checked, standing));
+const draw = (checked: LastDepositChecked | null = null) => render(panel(checked));
 const q = (c: ParentNode, sel: string) => c.querySelector<HTMLElement>(sel);
 const all = (c: ParentNode, sel: string) => [...c.querySelectorAll<HTMLElement>(sel)];
 const click = async (el: HTMLElement | null) => {
@@ -178,8 +184,8 @@ const settle = async () => {
 };
 
 /** The panel at the amount: the way from the wallet chosen, the tokens shown, and a row picked. */
-async function atTheAmount(row: 'private' | 'public' = 'private', standing?: VaultStanding) {
-  const view = draw(null, standing);
+async function atTheAmount(row: 'private' | 'public' = 'private') {
+  const view = draw(null);
   await click(q(view.container, '[data-action=choose-method]'));
   await click(q(view.container, '[data-action=show-account-tokens]'));
   await settle();
@@ -192,11 +198,11 @@ const type = async (c: HTMLElement, value: string) => {
     fireEvent.change(q(c, '[data-field=deposit-amount]')!, { target: { value } });
   });
 };
-const putButton = (c: HTMLElement) => q(c, '[data-action=put-money-in]') as HTMLButtonElement;
+const putButton = (c: HTMLElement) => c.querySelector<HTMLButtonElement>('[data-action=put-money-in]')!;
 
 const privateAmountOf = (units: bigint) => privateAmount(units, 6, 'PRV');
-const running = (n: number, kind: 'private' | 'public' = 'private', keyHeld = true): DepositNow => {
-  const steps = depositSteps(kind, keyHeld);
+const running = (n: number, kind: 'private' | 'public' = 'private'): DepositNow => {
+  const steps = Object.values(DEPOSIT_STEP);
   return {
     of: 'running',
     kind,
@@ -204,8 +210,7 @@ const running = (n: number, kind: 'private' | 'public' = 'private', keyHeld = tr
     steps,
     step: steps[n - 1]!,
     n,
-    since: Date.now(),
-    proofs: []
+    since: Date.now()
   };
 };
 const failed = (over: Partial<Extract<DepositNow, { of: 'failed' }>>): DepositNow => ({
@@ -290,38 +295,6 @@ describe('the ways to put money in', () => {
     await settle();
     expect(q(view.container, '[data-deposit-amount]')).toBeNull();
   });
-});
-
-describe('a vault the service says it refuses', () => {
-  /* RED WHEN: pressing Put money in on a vault the service's answer says it refuses starts a deposit, or does not say the answer's own words and that the wallet was not asked, in the panel's footer. */
-  it.each(['private', 'public'] as const)(
-    "stops a %s deposit at the press and says the answer's own words",
-    async (row) => {
-      const view = await atTheAmount(row, 'held-by-other-keys');
-      await type(view.container, '1');
-      await click(putButton(view.container));
-      expect(dp.started).toBe(0);
-      expect(dp.now).toBeNull();
-      expect(dp.put[0]![7]).toBe('held-by-other-keys');
-      const stopped = q(view.container, '[data-deposit-footer] [data-vault-refused=held-by-other-keys]')!;
-      expect(stopped.textContent).toContain(EN['deposit.refused.vaultTitle']);
-      expect(stopped.textContent).toContain(EN['vaults.standing.heldByOtherKeys']);
-      expect(stopped.textContent).toContain(EN['deposit.refused.notAsked']);
-      expect(putButton(view.container).disabled).toBe(false);
-    }
-  );
-
-  /* RED WHEN: a vault the service funds, or one with no answer, no longer goes on to start the deposit at the press. */
-  it.each(['held-by-committee', undefined] as const)(
-    'lets a deposit into a vault with the answer %s start',
-    async (standing) => {
-      const view = await atTheAmount('private', standing);
-      await type(view.container, '1');
-      await click(putButton(view.container));
-      expect(dp.started).toBe(1);
-      expect(q(view.container, '[data-vault-refused]')).toBeNull();
-    }
-  );
 });
 
 describe('the amount', () => {
@@ -456,29 +429,27 @@ describe('what the panel says before the press', () => {
     );
   });
 
-  /* RED WHEN: the one window a private deposit opens is not named before the press, with the records it signs, or a second window is named for it in a tab that holds no company key. */
+  /* RED WHEN: the one window a deposit opens is not named before the press, or a second window is named for it in a tab that holds no company key. */
   it('names the one wallet window before it opens, whether or not this tab holds the company key', async () => {
     const PRIVATE_WINDOW =
-      "Your wallet opens to make this deposit from this account: it lists the vault's records it signs for it, and this service pays the network fee. In your wallet, press Approve.";
-    dp.keyHeld = false;
-    const view = await atTheAmount('private');
-    const named = all(view.container, '[data-wallet-window-named]').filter(
-      (n) => !n.closest('[data-account-tokens-ask]')
-    );
-    expect(named.map((n) => n.textContent)).toEqual([PRIVATE_WINDOW]);
+      "Your wallet opens to make this deposit from this account: it lists the vault's records it signs for it, and what it asks before it pays. In your wallet, press Approve.";
+    const PUBLIC_WINDOW =
+      'Your wallet opens to make this deposit from this account, and says what it asks before it pays. In your wallet, press Approve.';
+    for (const keyHeld of [false, true])
+      for (const [side, words] of [
+        ['private', PRIVATE_WINDOW],
+        ['public', PUBLIC_WINDOW]
+      ] as const) {
+        dp.keyHeld = keyHeld;
+        const view = await atTheAmount(side);
+        const named = all(view.container, '[data-deposit-amount] [data-wallet-window-named]');
+        expect(
+          named.map((n) => n.textContent),
+          `${side} ${keyHeld}`
+        ).toEqual([words]);
+        cleanup();
+      }
     expect(dp.put).toHaveLength(0);
-    cleanup();
-    dp.keyHeld = true;
-    const held = await atTheAmount('private');
-    expect(all(held.container, '[data-deposit-amount] [data-wallet-window-named]').map((n) => n.textContent)).toEqual([
-      PRIVATE_WINDOW
-    ]);
-    cleanup();
-    dp.keyHeld = false;
-    const pub = await atTheAmount('public');
-    expect(all(pub.container, '[data-deposit-amount] [data-wallet-window-named]').map((n) => n.textContent)).toEqual([
-      'Your wallet opens to pay this deposit from this account. This service pays the network fee. In your wallet, press Pay publicly into the vault.'
-    ]);
   });
 
   /* RED WHEN: a press is not shown as taken at once (the button busy and disabled), or a second press sends a second deposit. */
@@ -509,84 +480,53 @@ describe('the steps', () => {
       q(view.container, '[data-step-of]')!.textContent,
       q(view.container, '[data-step-name]')!.textContent
     ];
-    expect(at()).toEqual(['Step 1 of 2', 'Paying in your wallet']);
-    await act(async () => {
-      dp.set(running(2));
-    });
-    expect(at()).toEqual(['Step 2 of 2', 'Proving the deposit on this device']);
-    await act(async () => {
-      dp.set(running(2, 'public'));
-    });
-    expect(at()).toEqual(['Step 2 of 5', 'Proving the deposit on this device']);
-    await act(async () => {
-      dp.set(running(4, 'public'));
-    });
-    expect(at()).toEqual(['Step 4 of 5', 'Sending the deposit to the network']);
-    await act(async () => {
-      dp.set(running(1, 'private', false));
-    });
-    expect(at()).toEqual(['Step 1 of 2', 'Paying in your wallet']);
-    expect(all(view.container, '[data-slot=progress-mark]').map((m) => m.dataset.filled)).toEqual(['false', 'false']);
-    await act(async () => {
-      dp.set(running(2, 'private', false));
-    });
-    expect(all(view.container, '[data-slot=progress-mark]').map((m) => m.dataset.filled)).toEqual(['true', 'false']);
+    const marks = () => all(view.container, '[data-slot=progress-mark]').map((m) => m.dataset.filled);
+    for (const kind of ['private', 'public'] as const) {
+      await act(async () => {
+        dp.set(running(1, kind));
+      });
+      expect(at(), kind).toEqual(['Step 1 of 2', 'Approving in your wallet']);
+      expect(marks(), kind).toEqual(['false', 'false']);
+      await act(async () => {
+        dp.set(running(2, kind));
+      });
+      expect(at(), kind).toEqual(['Step 2 of 2', 'Your wallet is making the deposit']);
+      expect(marks(), kind).toEqual(['true', 'false']);
+    }
   });
 
-  /* RED WHEN: a step with no measured usual time says how long it usually takes (or that it depends on other signers), the running time is missing, or a step with one does not say it. */
-  it('shows the running time of every step and the usual time only where there is one', async () => {
+  /* RED WHEN: a step says how long it usually takes, which was never measured for the wallet, or the running time is missing. */
+  it('shows the running time of every step, and no usual time', async () => {
     dp.now = running(1);
     const view = draw();
-    expect(q(view.container, '[data-elapsed]')!.textContent).toBe('Running for 0:00.');
-    expect(q(view.container, '[data-usual]')).toBeNull();
-    expect(view.container.textContent).not.toContain(EN['stageProgress.noUsual']);
-    await act(async () => {
-      dp.set(running(2));
-    });
-    expect(q(view.container, '[data-usual]')).toBeNull();
-    await act(async () => {
-      dp.set(running(2, 'public'));
-    });
-    expect(q(view.container, '[data-usual]')!.textContent).toBe('This usually takes about 2 seconds.');
-    await act(async () => {
-      dp.set(running(3, 'public'));
-    });
-    expect(q(view.container, '[data-usual]')).toBeNull();
+    for (const n of [1, 2]) {
+      await act(async () => {
+        dp.set(running(n));
+      });
+      expect(q(view.container, '[data-elapsed]')!.textContent).toBe('Running for 0:00.');
+      expect(q(view.container, '[data-usual]')).toBeNull();
+      expect(view.container.textContent).not.toContain(EN['stageProgress.noUsual']);
+    }
   });
 
-  /* RED WHEN: while a public deposit is being proved the panel does not name the wallet window that opens next, the amount and token it pays, the press, and who pays the fee; or a private deposit's panel names a window still to come once it was approved. */
-  it('names the payment window while proving, with what it pays and what to press', async () => {
-    dp.now = running(1);
-    const priv = draw();
-    expect(q(priv.container, '[data-wallet-open]')!.textContent).toBe(
-      'Your wallet is open. Press Approve there to pay.'
-    );
-    await act(async () => {
-      dp.set(running(2));
-    });
-    expect(q(priv.container, '[data-next-window]')).toBeNull();
-    expect(q(priv.container, '[data-wallet-makes]')!.textContent).toBe(EN['deposit.walletMakes']);
-    cleanup();
-    dp.now = { ...running(2, 'public'), amount: privateAmountOf(1_250_000n) };
-    const view = draw();
-    expect(q(view.container, '[data-next-window]')!.textContent).toBe(
-      'Your wallet opens next to pay 1.25 PRV. You press Pay publicly into the vault there. This service pays the network fee.'
-    );
-    /* One phrase that flows as text: the sentence's own text and the amount are the paragraph's direct content, not items of a row, so its full stop stays on the amount's line. */
-    const next = q(view.container, '[data-next-window]')!;
-    expect(next.className).not.toMatch(/(^|\s)(flex|inline-flex|grid)(\s|$)/u);
-    const parts = [...next.childNodes]
-      .map((n) => (n.nodeType === Node.TEXT_NODE ? 'text' : (n as HTMLElement).dataset.slot))
-      .filter((x, i, xs) => x !== 'text' || xs[i - 1] !== 'text');
-    expect(parts).toEqual(['text', 'amount', 'text']);
-    expect(next.lastChild!.textContent!.startsWith('.')).toBe(true);
-    await act(async () => {
-      dp.set(running(3, 'public'));
-    });
-    expect(q(view.container, '[data-next-window]')).toBeNull();
-    expect(q(view.container, '[data-wallet-open]')!.textContent).toBe(
-      'Your wallet is open. Press Pay publicly into the vault there to pay.'
-    );
+  /* RED WHEN: the panel does not say what to press while the wallet is open, or what the wallet does once it was approved. */
+  it('says what to press while the wallet is open, then what the wallet is doing', async () => {
+    for (const [kind, makes] of [
+      ['private', 'deposit.walletMakes'],
+      ['public', 'deposit.walletMakesPublic']
+    ] as const) {
+      dp.now = running(1, kind);
+      const view = draw();
+      expect(q(view.container, '[data-wallet-open]')!.textContent).toBe(
+        'Your wallet is open. Press Approve there to pay.'
+      );
+      await act(async () => {
+        dp.set(running(2, kind));
+      });
+      expect(q(view.container, '[data-wallet-open]')).toBeNull();
+      expect(q(view.container, '[data-wallet-makes]')!.textContent).toBe(EN[makes]);
+      cleanup();
+    }
   });
 
   /* RED WHEN: closing the panel and opening it again does not show the deposit that is running, or loses where it is up to, or shows the form while one runs. */
@@ -608,29 +548,24 @@ describe('the steps', () => {
 });
 
 describe('how it ended', () => {
-  const SERVICE_HASH = 'ff'.repeat(32);
-
-  /* RED WHEN: a finished deposit shows anything but the transaction the chain shows, or shows the service's hash, or invents a hash when the chain has not named one. */
-  it("shows the transaction the chain shows and never the service's hash, and says so when the chain has not named one", async () => {
+  /* RED WHEN: a finished deposit shows anything but the transaction the chain shows, or invents a hash when the chain has not named one. */
+  it('shows the transaction the chain shows, and says so when the chain has not named one', async () => {
     dp.now = {
       of: 'done',
       kind: 'private',
       amount: privateAmountOf(1_250_000n),
       chainTransaction: HASH_ON_CHAIN,
-      notYetSpendable: false,
-      earlier: null
+      notYetSpendable: false
     };
     const view = draw();
     expect(q(view.container, '[data-chain-transaction]')!.textContent).toBe(HASH_ON_CHAIN);
-    expect(view.container.textContent).not.toContain(SERVICE_HASH);
     await act(async () => {
       dp.set({
         of: 'done',
         kind: 'private',
         amount: privateAmountOf(1_250_000n),
         chainTransaction: null,
-        notYetSpendable: true,
-        earlier: null
+        notYetSpendable: true
       });
     });
     expect(q(view.container, '[data-chain-transaction]')).toBeNull();
@@ -643,24 +578,22 @@ describe('how it ended', () => {
     expect(view.container.textContent).not.toMatch(/[0-9a-f]{64}/u);
   });
 
-  /* RED WHEN: the vault's balances are not read again when a deposit finishes, are read again at every redraw, or the earlier deposit found on the way is not said. */
+  /* RED WHEN: the vault's balances are not read again when a deposit finishes, are read again at every redraw. */
   /* RED WHEN: the panel, as well as the vault page's line about the deposit, tells the page that the deposit finished, so the company's records and the vault's balances are both read again for one deposit. */
   it("leaves telling the page that the deposit finished to the vault page's own line, so one deposit is read for once", async () => {
-    dp.now = running(6);
-    const view = draw();
+    dp.now = running(2);
+    draw();
     const done: DepositNow = {
       of: 'done',
       kind: 'private',
       amount: privateAmountOf(1n),
       chainTransaction: HASH_ON_CHAIN,
-      notYetSpendable: false,
-      earlier: 'recorded'
+      notYetSpendable: false
     };
     await act(async () => {
       dp.set(done);
     });
     expect(changed).not.toHaveBeenCalled();
-    expect(q(view.container, '[data-earlier=recorded]')).not.toBeNull();
   });
 
   /* RED WHEN: putting more money in after a deposit ends does not put the ended deposit away, or offers the earlier tokens without the account's own refresh press. */
@@ -673,8 +606,7 @@ describe('how it ended', () => {
         kind: 'private',
         amount: privateAmountOf(1_000_000n),
         chainTransaction: HASH_ON_CHAIN,
-        notYetSpendable: false,
-        earlier: null
+        notYetSpendable: false
       },
       'put-more-in'
     ],
@@ -707,8 +639,7 @@ describe('how it ended', () => {
       kind: 'private',
       amount: privateAmountOf(1_250_000n),
       chainTransaction: HASH_ON_CHAIN,
-      notYetSpendable: false,
-      earlier: null
+      notYetSpendable: false
     };
     const view = draw();
     await click(q(view.container, '[data-action=put-more-in]'));
@@ -731,163 +662,120 @@ describe('how it ended', () => {
     );
     expect(q(view.container, '[data-nothing-sent]')).toBeNull();
     await act(async () => {
-      dp.set(failed({ mayHaveBeenSent: false, reasons: ['no money was found'], refusal: ACT_REFUSAL.payNotEnough }));
+      dp.set(failed({ mayHaveBeenSent: false, reasons: ['no'], refusal: ACT_REFUSAL.declined }));
     });
     expect(q(view.container, '[data-failed-words]')).toBeNull();
     expect(view.container.textContent).not.toContain('Before you try again, press Check my last deposit');
-    expect(q(view.container, '[data-refusal=pay-not-enough]')!.textContent).toContain(EN['act.refused.payNotEnough']);
+    expect(q(view.container, '[data-refusal=declined]')!.textContent).toContain(EN['act.refused.declined']);
     expect(q(view.container, '[data-nothing-sent]')!.textContent).toBe(
       'Nothing was sent to the network, so no money moved.'
     );
     expect(q(view.container, '[data-action=check-last-deposit]')).toBeNull();
   });
 
-  /* RED WHEN: a private deposit the wallet stopped for a held refusal, which the page keeps as maybe sent, does not show that refusal's own sentence with the check button; says nothing was sent or no money moved; leaves out that it may still arrive within 80 minutes or that this vault takes no new deposit from this browser until then; or shows a key or a code of the wallet's. */
-  it('words each held stop inside the may-have-been-sent case, and prints no key or code', () => {
-    const tail =
-      ' The deposit may still arrive until its window closes, within 80 minutes. This vault takes no new deposit from this browser until then.';
-    const sentences = {
-      declined: 'Your wallet stopped because you said no to its network fee.' + tail,
-      'too-little-dust': 'Your wallet stopped because it does not hold enough DUST to pay its network fee.' + tail,
-      'not-paid': 'Your wallet stopped because its network fee could not be paid.' + tail,
-      'network-refused': 'Your wallet stopped because the network refused the deposit.' + tail
-    } as const;
-    for (const kind of Object.keys(sentences) as Array<keyof typeof sentences>) {
-      dp.now = failed({ mayHaveBeenSent: true, reasons: [], stopped: kind });
+  const publicly = { kind: 'public', amount: publicAmount(4_000_000n, 6, 'NIGHT') } as const;
+
+  /* RED WHEN: a stop after a fee payer was asked says nothing was sent, leaves out that the deposit may still arrive, or shows a key or a code of the wallet's. */
+  it('words each stop of a deposit that may still arrive, for either kind, and prints no key or code', () => {
+    const sentences = [
+      ['declined', 'You said no to the network fee in your wallet, so your wallet did not send the deposit.'],
+      [
+        'too-little-dust',
+        'Your wallet does not hold enough DUST to pay the network fee, so it did not send the deposit. If your NIGHT already makes DUST, wait a moment and try again; if not, open your wallet and press "Turn NIGHT into DUST".'
+      ],
+      [
+        'just-used',
+        "Your wallet's DUST was just used for another fee, so the network did not take the deposit from it."
+      ],
+      ['not-paid', 'The network fee could not be paid, so your wallet did not send the deposit.']
+    ] as const;
+    for (const over of [{}, publicly])
+      for (const [stopped, words] of sentences) {
+        dp.now = failed({ mayHaveBeenSent: true, stopped, until: Date.now() + 3_600_000, ...over });
+        const view = draw();
+        const said = q(view.container, `[data-stopped=${stopped}]`)!.textContent!;
+        expect(said, stopped).toContain(words);
+        expect(said, stopped).toMatch(
+          /may still arrive until .*20\d\d.*, so do not put the same money in again before/u
+        );
+        expect(view.container.textContent, stopped).not.toMatch(/nothing was sent|no money moved/iu);
+        expect(view.container.textContent, stopped).not.toMatch(/act\.|too-little-dust|just-used|not-paid|held\./u);
+        cleanup();
+      }
+  });
+
+  /* RED WHEN: a deposit that was never sent does not say so with its own reason, or a person whose coins are each too small is not told how to make one coin. */
+  it('says a deposit the wallet could not make was not sent, and why', () => {
+    for (const [stopped, says] of [
+      ['not-made', /^This deposit could not be made\./u],
+      ['not-enough', /holds too little of this token for the deposit\./u],
+      ['no-one-coin', /send that much of this token to the same account's own public address first/u]
+    ] as const) {
+      dp.now = failed({ mayHaveBeenSent: false, stopped });
       const view = draw();
-      expect(q(view.container, `[data-stopped=${kind}]`)!.textContent, kind).toContain(sentences[kind]);
-      expect(q(view.container, '[data-action=check-last-deposit]'), kind).not.toBeNull();
-      expect(view.container.textContent, kind).not.toMatch(/nothing was sent|no money moved/iu);
-      expect(view.container.textContent, kind).not.toContain('act.private-deposit');
-      expect(view.container.textContent, kind).not.toMatch(/too-little-dust|not-paid|network-refused|held\./u);
+      const said = q(view.container, `[data-stopped=${stopped}] [data-failed-words]`)!.textContent!;
+      expect(said, stopped).toMatch(says);
+      expect(said, stopped).toContain('Nothing was sent to the network, so no money moved.');
+      expect(q(view.container, '[data-action=try-again]'), stopped).not.toBeNull();
+      expect(q(view.container, '[data-action=check-last-deposit]'), stopped).toBeNull();
       cleanup();
     }
   });
 
-  /* RED WHEN: a build step that was refused with nothing sent shows anything but its own sentence, or the same words are shown for a deposit that may have been sent. */
-  it('words a refused build step only where nothing may have been sent', () => {
-    dp.now = failed({ mayHaveBeenSent: false, reasons: [], stopped: 'not-made' });
-    let view = draw();
-    expect(q(view.container, '[data-stopped=not-made]')!.textContent).toContain(
-      'This deposit could not be made, and nothing was sent. No money moved.'
-    );
-    expect(view.container.textContent).not.toContain('act.private-deposit');
-    cleanup();
-    dp.now = failed({ mayHaveBeenSent: true, reasons: [], stopped: 'not-made' });
-    view = draw();
-    expect(q(view.container, '[data-stopped]')).toBeNull();
-    expect(view.container.textContent).not.toContain('could not be made');
-    expect(q(view.container, '[data-action=check-last-deposit]')).not.toBeNull();
-  });
-
-  /* RED WHEN: a refusal where the vault cannot take money does not lead to the setup steps, or leads there for one that setup cannot mend. */
-  /* RED WHEN: a public deposit that may have been sent is led with the words for a private one (press Check my last deposit), offers Check my last deposit, which finds only private deposits, or offers Try again before the time until which the same money must not be put in again; or leaves out that time, or that the person looks at the wallet's public balance. */
-  it('leads a public deposit that may have been sent with the time not to put the same money in before, and holds Try again until then', async () => {
-    const until = Date.now() + 250;
-    const sent = (over: Partial<Extract<DepositNow, { of: 'failed' }>>) =>
-      failed({
-        kind: 'public',
-        amount: publicAmount(4_000_000n, 6, 'NIGHT'),
-        mayHaveBeenSent: true,
-        reasons: ['the public deposit may have been sent, and so on', 'the indexer did not answer'],
-        ...over
+  /* RED WHEN: a deposit that may still arrive offers Try again before it no longer can, leaves out that time, or a public one offers Check my last deposit, which finds only private ones. */
+  it.each([
+    ['private', {}, true],
+    ['public', publicly, false]
+  ] as const)(
+    'leads a %s deposit that may have been sent with the time, and holds Try again until then',
+    async (_kind, over, checks) => {
+      const sent = (more: Partial<Extract<DepositNow, { of: 'failed' }>>) =>
+        failed({ mayHaveBeenSent: true, ...over, ...more });
+      dp.now = sent({ until: Date.now() + 250 });
+      const view = draw();
+      expect(q(view.container, '[data-failed-words]')!.textContent).toMatch(
+        /may still arrive until .*20\d\d.*, so do not put the same money in again before then\. If it has not arrived by then, it never will\./u
+      );
+      expect(q(view.container, '[data-action=check-last-deposit]') !== null).toBe(checks);
+      expect(q(view.container, '[data-action=try-again]')).toBeNull();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 400));
       });
-    dp.now = sent({ until });
-    const view = draw();
-    const words = q(view.container, '[data-failed-words]')!.textContent!;
-    expect(words).toMatch(
-      /^This public deposit may have been sent, and this page was not told whether it arrived\. Do not put the same money in again before .*20\d\d.*\. If it has not arrived by then, it never will\. Open your wallet: if its public balance has dropped by this amount and you spent nothing else from it, the vault has it\./u
-    );
-    expect(words).toContain(
-      '"Check my last deposit" finds only private deposits, so it cannot tell you about this one.'
-    );
-    expect(words).not.toContain('Before you try again, press Check my last deposit');
-    expect(q(view.container, '[data-details]')!.textContent).toBe('Details for support: the indexer did not answer.');
-    expect(q(view.container, '[data-action=check-last-deposit]')).toBeNull();
-    expect(q(view.container, '[data-action=try-again]')).toBeNull();
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 400));
-    });
-    expect(q(view.container, '[data-action=try-again]')).not.toBeNull();
-    expect(q(view.container, '[data-action=check-last-deposit]')).toBeNull();
-    await act(async () => {
-      dp.set(sent({ until: Date.now() - 1000 }));
-    });
-    expect(q(view.container, '[data-action=try-again]')).not.toBeNull();
-    expect(q(view.container, '[data-action=check-last-deposit]')).toBeNull();
-    await act(async () => {
-      dp.set(sent({ until: Date.now() + 3_600_000 }));
-    });
-    expect(q(view.container, '[data-action=try-again]')).toBeNull();
-    await act(async () => {
-      dp.set(sent({}));
-    });
-    expect(q(view.container, '[data-failed-words]')!.textContent).toContain(
-      'Do not put the same money in again until you have looked at your wallet'
-    );
-    expect(q(view.container, '[data-action=check-last-deposit]')).toBeNull();
-    await act(async () => {
-      dp.set(failed({ mayHaveBeenSent: true, reasons: ['x'] }));
-    });
-    expect(q(view.container, '[data-action=check-last-deposit]')).not.toBeNull();
-    expect(q(view.container, '[data-action=try-again]')).not.toBeNull();
-  });
-
-  /* RED WHEN: a public deposit the wallet signed and this page did not send is said to be one that may have been sent and that the page was not told of, leaves out the time until which it can still be sent, offers Try again or Check my last deposit before then, or drops the page's own reason from the details. */
-  it('says a public deposit the wallet signed and this page did not send was not sent here, until when it can still be sent, and why', async () => {
-    const until = Date.now() + 3_600_000;
-    dp.now = failed({
-      kind: 'public',
-      amount: publicAmount(4_000_000n, 6, 'NIGHT'),
-      mayHaveBeenSent: true,
-      until,
-      signedNotSent: true,
-      reasons: [
-        'this page did not send the public deposit, because your wallet handed back a deposit other than the one this device built',
-        'the service refused it'
-      ]
-    });
-    const view = draw();
-    const words = q(view.container, '[data-failed-words]')!.textContent!;
-    expect(words).toMatch(
-      /^This page did not send this public deposit\. Your wallet already signed it, so until .*20\d\d.* anyone who holds it can still send it\. Do not put money in again before .*20\d\d.*\./u
-    );
-    expect(words).not.toContain('may have been sent');
-    expect(words).not.toContain('was not told whether it arrived');
-    expect(q(view.container, '[data-details]')!.textContent).toBe(
-      'Details for support: this page did not send the public deposit, because your wallet handed back a deposit other than the one this device built; the service refused it.'
-    );
-    expect(q(view.container, '[data-action=try-again]')).toBeNull();
-    expect(q(view.container, '[data-action=check-last-deposit]')).toBeNull();
-  });
-
-  /* RED WHEN: a public deposit the chain refused, or that never landed, says nothing was sent, offers the setup steps or Check my last deposit, holds Try again back, or leaves out the time it stopped being valid. */
-  it('says a public deposit the chain refused or that never landed put nothing in, never that nothing was sent, and lets the person put money in again', async () => {
-    const ended = (over: Partial<Extract<DepositNow, { of: 'failed' }>>) =>
-      failed({
-        kind: 'public',
-        amount: publicAmount(4_000_000n, 6, 'NIGHT'),
-        mayHaveBeenSent: false,
-        reasons: ['the chain refused this public deposit'],
-        ...over
+      expect(q(view.container, '[data-action=try-again]')).not.toBeNull();
+      await act(async () => {
+        dp.set(sent({ until: Date.now() + 3_600_000 }));
       });
-    dp.now = ended({ chainSaid: CHAIN_SAID.refused });
+      expect(q(view.container, '[data-action=try-again]')).toBeNull();
+    }
+  );
+
+  it('tells a public deposit cut off with no time not to be put in again, and that the wallet looks for it first', () => {
+    dp.now = failed({ mayHaveBeenSent: true, reasons: ['the wallet went away'], ...publicly });
     const view = draw();
-    expect(q(view.container, '[data-failed-words]')!.textContent).toBe(EN['deposit.failed.publicRefused']);
-    expect(q(view.container, '[data-refusal=chain][data-chain-refused=true]')).not.toBeNull();
-    expect(q(view.container, '[data-nothing-sent]')).toBeNull();
-    expect(q(view.container, '[data-lead-to]')).toBeNull();
-    expect(q(view.container, '[data-action=check-last-deposit]')).toBeNull();
-    expect(q(view.container, '[data-action=try-again]')).not.toBeNull();
-    await act(async () => {
-      dp.set(ended({ chainSaid: CHAIN_SAID.neverLanded, until: Date.now() - 60_000 }));
-    });
     const words = q(view.container, '[data-failed-words]')!.textContent!;
     expect(words).toMatch(
-      /^This public deposit did not reach the network before .*20\d\d.*, when it stopped being valid, so it never will and nothing went into the vault\. You can put money in again now\.$/u
+      /^This public deposit may have been sent, and may still arrive, so do not put the same money/u
     );
-    expect(q(view.container, '[data-nothing-sent]')).toBeNull();
-    expect(q(view.container, '[data-action=try-again]')).not.toBeNull();
+    expect(words).toContain('your wallet looks for it on the network first and tells you if it may still arrive');
+    expect(words).toContain('"Check my last deposit" finds only private deposits');
+  });
+
+  /* RED WHEN: a deposit the chain refused says nothing was sent, offers the setup steps or Check my last deposit, or invites another into a vault not known to take one. */
+  it('says a deposit the chain refused put nothing in, and invites another only where the vault takes one', () => {
+    const base = EN['deposit.failed.chainRefused'];
+    for (const [chainRefused, words, again] of [
+      ['refused-takes-deposits', `${base} ${EN['deposit.failed.chainRefusedAgain']}`, true],
+      ['refused-retired', `${base} ${EN['vault.retire.again']}`, false],
+      ['refused-not-known', base, true]
+    ] as const) {
+      dp.now = failed({ mayHaveBeenSent: false, chainRefused, ...(again ? {} : publicly) });
+      const view = draw();
+      expect(q(view.container, '[data-refusal=chain] [data-failed-words]')!.textContent).toBe(words);
+      for (const absent of ['[data-nothing-sent]', '[data-lead-to]', '[data-action=check-last-deposit]'])
+        expect(q(view.container, absent), absent).toBeNull();
+      expect(q(view.container, '[data-action=try-again]') !== null).toBe(again);
+      cleanup();
+    }
   });
 
   /* RED WHEN: in a tab that holds no company key, Check my last deposit opens the person's wallet on the first press without saying so first, or does not check on the press that follows the naming. */
@@ -898,8 +786,6 @@ describe('how it ended', () => {
       of: 'checked',
       deposit: 'none',
       until: null,
-      notYetSpendable: false,
-      named: 0,
       unnamed: 0,
       toName: 0,
       forSupport: '',
@@ -949,10 +835,8 @@ describe('how it ended', () => {
     dp.now = failed({ mayHaveBeenSent: true, reasons: ['x'] });
     dp.checkAnswer = {
       of: 'checked',
-      deposit: 'still-on-its-way',
+      deposit: 'journalled-not-seen',
       until: Date.UTC(2026, 9, 23, 12, 0),
-      notYetSpendable: false,
-      named: 0,
       unnamed: 0,
       toName: 0,
       forSupport: 'for support',
@@ -979,8 +863,6 @@ describe('Check my last deposit, as the panel says it', () => {
     of: 'checked',
     deposit: 'none',
     until: null,
-    notYetSpendable: false,
-    named: 0,
     unnamed: 0,
     toName: 0,
     forSupport: '',
@@ -990,27 +872,18 @@ describe('Check my last deposit, as the panel says it', () => {
     ...over
   });
 
-  /* RED WHEN: the panel does not say what the check reads (the newest private deposit filed for the vault, and one this browser kept from before) and that a public deposit is checked in the wallet. */
-  it('says that a public deposit is checked in the wallet', () => {
+  /* RED WHEN: the panel does not say what the check reads (the private deposits filed for the vault) and where a deposit made from this device is told. */
+  it('says that the wallet tells of the deposits it made from this device', () => {
     const view = draw(checked({}));
     expect(q(view.container, '[data-private-only]')!.textContent).toBe(
-      'This checks the newest private deposit filed for this vault, and one this browser kept from before your wallet made deposits. A public deposit is checked in your wallet, not here.'
+      'This checks the private deposits filed for this vault. Your wallet tells you of any deposit it made from this device, private or public, when you next put money in.'
     );
   });
 
   /* RED WHEN: any answer of the check is said as another, or an answer with money not yet usable, or deposits not yet matched, leaves that out. */
   it.each([
-    ['none', 'This browser has no deposit into this vault waiting to be seen.'],
+    ['none', 'No private deposit filed for this vault is waiting to be seen.'],
     ['already-recorded', "The deposit checked is already in the vault's record."],
-    [
-      'never-landed',
-      'Your last deposit from this browser never reached the vault, and now it never will. No money moved.'
-    ],
-    ['recorded', 'Your last deposit from this browser has reached the vault and is now in its record.'],
-    [
-      'landed-not-recorded',
-      'Your last deposit from this browser is in the vault, and this page cannot yet read the transfer that brought it in. Check again in a minute.'
-    ],
     [
       'landed-owed-its-record',
       "The deposit is in the vault, and not yet in its record. The vault's deposit journal names it, so it is not lost; a check here files nothing. Do not put the same money in again."
@@ -1029,12 +902,9 @@ describe('Check my last deposit, as the panel says it', () => {
     expect(q(view.container, '[data-check-says]')!.textContent).toBe(words);
   });
 
-  /* RED WHEN: a deposit on its way does not say when to stop waiting, or an answer hides that its money is not usable yet, how many deposits are unmatched, or what support needs. */
-  it('says what is left to say: when to stop waiting, money not yet usable, unmatched deposits, and the details for support', () => {
-    const view = draw(
-      checked({ deposit: 'recorded', notYetSpendable: true, unnamed: 2, forSupport: 'Everything the check read.' })
-    );
-    expect(q(view.container, '[data-not-spendable]')!.textContent).toBe('It cannot be used for a payment yet.');
+  /* RED WHEN: a deposit on its way does not say when to stop waiting, or an answer hides how many deposits are unmatched, or what support needs. */
+  it('says what is left to say: when to stop waiting, unmatched deposits, and the details for support', () => {
+    const view = draw(checked({ deposit: 'already-recorded', unnamed: 2, forSupport: 'Everything the check read.' }));
     expect(q(view.container, '[data-unnamed]')!.textContent).toBe(
       '2 deposits in the vault are not yet matched to their transactions.'
     );
@@ -1045,11 +915,6 @@ describe('Check my last deposit, as the panel says it', () => {
     const owed = draw(checked({ deposit: 'none', toName: 1 }));
     expect(q(owed.container, '[data-to-name]')!.textContent).toBe(
       "1 deposit in the vault can be used for payments once a signer's wallet next files this vault's records."
-    );
-    cleanup();
-    const waiting = draw(checked({ deposit: 'still-on-its-way', until: Date.UTC(2026, 9, 23, 12, 0) }));
-    expect(q(waiting.container, '[data-check-says]')!.textContent).toMatch(
-      /^Your last deposit from this browser has not reached the vault yet\. If it has not arrived by .*2026.*, it never will and no money moved\. Do not put the same money in again\.$/u
     );
   });
 
@@ -1107,28 +972,5 @@ describe('Check my last deposit, as the panel says it', () => {
     expect(q(view.container, '[data-details]')!.textContent).toBe('Details for support: no session.');
     await click(q(view.container, '[data-action=back-to-deposit]'));
     expect(q(view.container, '[data-deposit-methods]')).not.toBeNull();
-  });
-});
-
-describe('the deposit steps and their words', () => {
-  /* RED WHEN: a step the adapter lists has no words of its own on the panel. */
-  it('has words for every step', async () => {
-    const seen = new Set<string>();
-    dp.now = running(1, 'public');
-    const view = draw();
-    for (const [kind, count] of [
-      ['public', 5],
-      ['private', 2]
-    ] as const) {
-      for (let n = 1; n <= count; n += 1) {
-        await act(async () => {
-          dp.set(running(n, kind));
-        });
-        const name = q(view.container, '[data-step-name]')!.textContent!;
-        expect(name.length).toBeGreaterThan(5);
-        seen.add(name);
-      }
-    }
-    expect(seen.size).toBe(Object.values(DEPOSIT_STEP).length);
   });
 });

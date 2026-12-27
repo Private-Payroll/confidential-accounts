@@ -88,7 +88,10 @@ const NOT_A_CONTRACT_BALANCE: Record<string, { count: number; why: string }> = {
     count: 2,
     why: "the wallet's own balance doors that open its wallet, not a contract state"
   },
-  'packages/core/src/core/proof-system.ts': { count: 1, why: "a proof's witness, not a contract state" },
+  'apps/wallet/src/actions/public-deposit.ts': {
+    count: 2,
+    why: "the wallet's own balance doors that open its wallet, not a contract state"
+  },
   'packages/core/src/midnight/public-balance.ts': { count: 1, why: 'the one reader' },
   'packages/core/src/midnight/vault-circuits.ts': {
     count: 1,
@@ -134,12 +137,11 @@ describe('the census can see what it looks for', () => {
     expect(kept).toContain('state.balance');
     /* And a character outside the basic plane in a string moves nothing after it. */
     expect(withoutStrings('x.ts', "const a = '\u{1F600}'; state.balance.get(k);")).toContain('state.balance.get(k);');
-    /* And it walked the tree: the reader and its two callers are among what it read. */
+    /* And it walked the tree: the reader and its caller are among what it read. */
     expect(FILES.map((f) => f.file)).toEqual(
       expect.arrayContaining([
         'packages/core/src/midnight/public-balance.ts',
-        'packages/core/src/midnight/vault-chain-reads.ts',
-        'src/server/vault-creation-and-deposit-routes.ts',
+        'packages/web-shared/src/vault-on-chain-here.ts',
         'apps/wallet/src/chain/dust.ts'
       ])
     );
@@ -159,12 +161,10 @@ describe("a vault's public balance has one way in", () => {
     );
   });
 
-  it("the reader is named by the vault client, by the service's vault view and by the device's read of a vault, and by nothing else", () => {
+  it("the reader is named by the device's read of a vault, and by nothing else", () => {
     /* RED WHEN a caller reads the balance off a state itself instead of asking the one reader. */
     expect(where(READER_NAMED).filter((f) => f !== 'packages/core/src/midnight/public-balance.ts')).toEqual([
-      'packages/core/src/midnight/vault-chain-reads.ts',
-      'packages/web-shared/src/vault-on-chain-here.ts',
-      'src/server/vault-creation-and-deposit-routes.ts'
+      'packages/web-shared/src/vault-on-chain-here.ts'
     ]);
   });
 

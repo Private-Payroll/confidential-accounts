@@ -65,15 +65,11 @@ export const governedCallServiceThrough = (held: GovernedView): GovernedCallServ
     },
     standing: async (id) =>
       servedAs(roundOnThePage, await held.current().standing(id), 'a proposal as the page shows it'),
-    send: step('send'),
-    approve: step('approve'),
     cancel: step('cancel'),
-    carry: step('carry'),
-    charge: step('charge'),
     closed: step('closed'),
-    file: async (accountId, body) => {
+    file: async (accountId, { entries, ...body }) => {
       ours(accountId);
-      return written({ to: 'proposal-filed', body });
+      return written({ to: 'proposal-filed', body, entering: entries });
     },
     sealedProposals: async (accountId) => {
       ours(accountId);

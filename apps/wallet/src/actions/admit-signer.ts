@@ -9,13 +9,8 @@ import { SeatNotReadOnTheChain } from 'vaults-web-shared/seat-not-read-on-the-ch
 import { WaitingIdTaken } from 'vaults-web-shared/seat-request-here.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 
-import {
-  type CompanyChain,
-  type CompanyReach,
-  companyReachFor,
-  governanceDoorsFor,
-  keptReach
-} from './company-reach.js';
+import { governanceDoorsFor } from './company-doors-of-the-step.js';
+import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import {
   type ActionDefinition,
   type ActionStep,

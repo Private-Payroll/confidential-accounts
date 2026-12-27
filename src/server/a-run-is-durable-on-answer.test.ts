@@ -47,7 +47,7 @@ useOnlyTheseSettings({
 });
 const ORIGIN = 'https://payroll.example';
 /** The routes run over a simulated ledger handed in before the entry point is imported: these cases are no evidence about a chain. */
-const { SimulatedLedger, SimulatedProofSystem } = await import('vaults-core/core/ledger.js');
+const { SimulatedLedger } = await import('vaults-core/core/ledger.js');
 const { MidnightCommitments } = await import('vaults-core/midnight/commitments.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 const { theNetwork } = await import('../network-setting.js');
@@ -73,7 +73,6 @@ handInWiring({
   name: 'simulated',
   commitments: MidnightCommitments,
   createLedger: () => ledger,
-  createProofSystem: () => new SimulatedProofSystem(),
   directoryChain: founding.directoryChain
 });
 const { app } = await importTheServer();

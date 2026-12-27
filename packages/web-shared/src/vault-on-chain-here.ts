@@ -5,7 +5,13 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { toBase64 } from 'vaults-core/core/base64-bytes.js';
 import { type Hex, toHex } from 'vaults-core/core/crypto.js';
-import { type AccountPresence, accountPresenceAt as presenceAt } from 'vaults-core/midnight/account-presence.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import {
+  type AccountPresence,
+  accountPresenceAt as presenceAt,
+  newestBlockNamed
+} from 'vaults-core/midnight/account-presence.js';
+import { deployBlockOf } from 'vaults-core/midnight/contract-deploy-block.js';
 import { decodedState } from 'vaults-core/midnight/decoded-state.js';
 import { askIndexer } from 'vaults-core/midnight/indexer-asked.js';
 import { HISTORIES_AT_ONCE, indexerVaultHistories, type VaultHistories } from 'vaults-core/midnight/indexer-queries.js';
@@ -36,8 +42,9 @@ import { assertVaultLedgerIsThisBuilds } from 'vaults-core/midnight/vault-ledger
 import { outputsMadeFor, vaultOutputHistoryFrom } from 'vaults-core/midnight/vault-output-history.js';
 
 import { inParts } from './company-view-batch.js';
+import type { DecodedContractState } from './contract-states-decoded.js';
 import { type IndexerEndpoints, publicDataProviderFor, refuseEndpointsThatCannotWork } from './public-data.js';
-import { boundedRead } from './read-bound.js';
+import { boundedRead, SERVICE_READ_BOUND_MS } from './read-bound.js';
 import type { VaultOnChainOnTheWire } from './vault-worker-client.js';
 export { accountAtOneBlockOver, accountCallChainOf, atOneBlockOver, payoutChainOf };
 export type { AccountAtOneBlock, BlockReader, VaultAtOneBlock };
@@ -50,9 +57,11 @@ const NO_MONEY = 'no money goes in or out of this vault';
 export interface VaultChainSource {
   contractState(address: string): Promise<{ serialize(): Uint8Array } | null | undefined>;
   /** The states of many contracts read in one request, in the order asked; null where it holds none. Absent, each is read alone. */
-  contractStates?(addresses: readonly string[]): Promise<readonly ({ serialize(): Uint8Array } | null)[]>;
+  contractStates?(addresses: readonly string[]): Promise<readonly ServedState[]>;
   /** The state the contract's deploy left at `address`, as the chain recorded it; null when it holds no deploy there. */
-  deployState(address: string): Promise<unknown>;
+  deployState(address: string): Promise<DecodedContractState | null>;
+  /** The state `account` held at the block that holds the deploy of `address`; null when it was not there yet. */
+  stateWhenDeployed?(address: string, account: string): Promise<DecodedContractState | null>;
   readonly transactions: VaultTransactions;
   readonly events: NoteEvents;
   /** Every transaction of many vaults with its events, in one request; without it each vault's history is read alone. */
@@ -65,6 +74,8 @@ export interface VaultChainSource {
     readonly account: { serialize(): Uint8Array };
     readonly parameters: { serialize(): Uint8Array };
   } | null>;
+  /** The vault's state at the newest block and that block's time, read as of it; null while it holds none there. */
+  vaultAtABlock?(vault: string): Promise<{ readonly state: DecodedContractState; readonly blockTime: number } | null>;
   /** Whether the indexer holds a contract at `account`, with the time of the newest block it names in the same answer. */
   accountPresence?(account: string): Promise<AccountPresence>;
 }
@@ -81,30 +92,30 @@ export const accountPresenceAt = (
 export const vaultChainSourceAt = (indexer: IndexerEndpoints): VaultChainSource => {
   refuseEndpointsThatCannotWork(indexer);
   const reader = publicDataProviderFor(indexer);
+  const statesDecoded = async () =>
+    (await import('./contract-states-decoded.js')).contractStatesOver(reader, (address) =>
+      deployBlockOf(indexer.indexerWsUri, address, SERVICE_READ_BOUND_MS)
+    );
   return {
-    /* Decoded here with the contract runtime, so a refusal can read the state's authority and circuits. */
-    contractState: async (address) =>
-      (await import('vaults-core/midnight/contract-state-at.js')).contractStateAt(await reader, address),
+    /* Decoded with the contract runtime, so a refusal can read a state's authority and circuits. */
+    contractState: async (address) => (await statesDecoded()).contractState(address),
     contractStates: (addresses) => contractStatesAt(indexer.indexerUri, addresses),
-    deployState: async (address) => {
-      const read = await (await reader).queryDeployContractState(address);
-      if (read === null) return null;
-      const { ContractState } = await import('@midnight-ntwrk/compact-runtime');
-      return decodedState(read.contractState, ContractState);
-    },
+    deployState: async (address) => (await statesDecoded()).deployState(address),
+    stateWhenDeployed: async (address, account) => (await statesDecoded()).stateWhenDeployed(address, account),
     transactions: indexerVaultTransactions(indexer.indexerUri, indexer.indexerWsUri),
     events: indexerNoteEvents(indexer.indexerUri),
     histories: indexerVaultHistories(indexer.indexerUri),
     /* The reader is made once with the source and awaited by every read, never opened again. */
     atOneBlock: async (vault, account) => atOneBlockOver(await reader, vault, account),
     accountAtOneBlock: async (account) => accountAtOneBlockOver(await reader, account),
+    vaultAtABlock: async (vault) =>
+      (await import('./contract-states-decoded.js')).stateAtATimedBlock(
+        () => boundedRead('The network indexer', (signal) => newestBlockNamed(indexer.indexerUri, signal)),
+        await reader,
+        vault
+      ),
     accountPresence: (account) => accountPresenceAt(indexer.indexerUri, account)
   };
-};
-
-const messageOf = (e: unknown): string => {
-  const message: unknown = typeof e === 'object' && e !== null && 'message' in e ? e.message : undefined;
-  return typeof message === 'string' ? message : String(e);
 };
 
 /**
@@ -122,6 +133,19 @@ export async function readVaultOnChain(
   const accountCircuits =
     accountAddress === undefined ? undefined : accountCircuitsFrom(d, await source.contractState(accountAddress));
   return vaultReadFrom(d, source, vault, served, accountCircuits);
+}
+
+/** One vault as the newest block holds it, with that block's time: the read a judgement that rests on time is made from. */
+export async function readVaultAtABlock(
+  d: VaultReadDeps,
+  source: VaultChainSource,
+  vault: string
+): Promise<VaultOnChainOnTheWire> {
+  if (source.vaultAtABlock === undefined) throw new Error('this reader cannot read a vault at one block.');
+  const at = await source.vaultAtABlock(vault);
+  if (at === null) return { onChain: false };
+  const read = await vaultReadFrom(d, source, vault, at.state, undefined);
+  return read.onChain ? { ...read, blockTime: at.blockTime } : read;
 }
 
 /** A vault's ledger as this build reads it: what its start is read from, and its notes and lists. */
@@ -284,7 +308,7 @@ export async function readCreatedBy(
   return found === null ? null : { transactionHash: found.transactionHash, events: found.events.map(eventOnTheWire) };
 }
 
-/** A contract's state as the indexer served it, decoded with the contract runtime, or null where it holds none. */
+/** A contract's state as the indexer served it, decoded with the contract runtime; null where it holds none. */
 type ServedState = { serialize(): Uint8Array } | null;
 
 const LEFT_OUT = "the indexer's answer left a contract out, so nothing of it is used.";
@@ -402,7 +426,7 @@ interface VaultReadOnTheWire {
 const statesOf = (
   source: VaultChainSource,
   asked: readonly string[]
-): Promise<readonly ({ serialize(): Uint8Array } | null | undefined)[]> => {
+): Promise<readonly (ServedState | undefined)[]> => {
   const together = source.contractStates;
   return together !== undefined
     ? inParts(asked, (part) => together(part))

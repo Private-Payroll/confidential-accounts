@@ -1,17 +1,14 @@
-import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
+import { useEffect, useRef } from 'react';
 import { useText } from 'vaults-ui';
-import { hrefOf } from '../routes.js';
-import { StatusAlert } from '../components/status.js';
+
 import type { EndedHere } from '../actions/ended-here.js';
+import { StatusAlert } from '../components/status.js';
+import { hrefOf } from '../routes.js';
 
 /**
- * **WHAT THE WALLET SAYS ONCE A REQUEST HAS BEEN ANSWERED AND NOTHING MORE IS
- * COMING** - after Close, Do not pay, Do not show them or any other answer
- * that leaves nothing on screen. Saying it is still waiting for the request
- * would be false: the page has its answer, and this window will not be asked
- * again. Focus moves to the heading, so a person using a keyboard or a screen
- * reader is told where they are rather than left on the page's body.
+ * WHAT THE WALLET SAYS ONCE A REQUEST HAS BEEN ANSWERED AND NOTHING MORE IS COMING - after Close, Do not pay, Do not
+ * show them or any other answer that leaves nothing on screen.
  */
 export function AskOver({ framed }: { readonly framed: boolean }): ReactNode {
   const t = useText();
@@ -36,13 +33,13 @@ export function AskOver({ framed }: { readonly framed: boolean }): ReactNode {
 }
 
 /**
- * What pressing again on the page does, for an action where it differs from carrying on: Create vault starts a new
- * vault, putting money in again makes a new deposit, and changing the approvals needed or removing a signer again finds
- * the proposal raised.
+ * What pressing again on the page does, for an action where it differs from carrying on: a new vault, a new deposit, or
+ * the proposal already raised.
  */
 const CONTINUE: Readonly<Record<string, string>> = Object.freeze({
   'create-vault': 'act.create-vault.over.continue',
   'private-deposit': 'act.private-deposit.over.continue',
+  'public-deposit': 'act.public-deposit.over.continue',
   'one-off-payment': 'act.one-off-payment.over.continue',
   'change-threshold': 'act.change-threshold.over.continue',
   'remove-signer': 'act.remove-signer.over.continue'
@@ -71,28 +68,15 @@ export const awaitingOf = (
 };
 
 /**
- * The stopped window's title. A check or step that did not hold is titled by what had left the wallet by then, from
- * the runner's own counts: no transaction handed over, transactions the page confirmed it handed over, or one not
- * confirmed that may still land, whether handed to the page or sent by this wallet itself. Every other stop is titled
- * by why it stopped.
+ * The stopped window's title, from the runner's own count of the transactions that had left the wallet by then.
  */
 const titleOf = (ended: EndedHere['ended']): string => {
   if (ended.why !== 'check-failed') return `act.why.${ended.why ?? 'step-failed'}`;
   if (ended.unconfirmed > 0) return 'act.over.refused-maybe-sent';
-  if (ended.relayed > 0) return 'act.over.refused-sent';
   return 'act.why.check-failed';
 };
 
-/**
- * **WHAT THE WALLET SAYS ONCE AN ACTION HAS ENDED**, done or stopped. A stopped
- * action is never said to be finished: it says the step it stopped at, why,
- * how many transactions the page confirmed it handed over, how many it was
- * handed and did not confirm, which may still land, and what pressing again on
- * the page does. A done action shows what its steps gave this window to show.
- * The wallet has locked itself by now, and says so; when a step was still
- * running it says that step is cut off from the keys, never that its work is
- * over.
- */
+/** WHAT THE WALLET SAYS ONCE AN ACTION HAS ENDED, done or stopped. */
 export function ActOver({ end, framed }: { readonly end: EndedHere; readonly framed: boolean }): ReactNode {
   const t = useText();
   const heading = useRef<HTMLHeadingElement | null>(null);
@@ -124,9 +108,6 @@ export function ActOver({ end, framed }: { readonly end: EndedHere; readonly fra
               {t(says.key, { ...(says.values ?? {}) })}
             </p>
           )}
-          <p className="m-0" data-act-relayed>
-            {t('act.over.relayed', { relayed: ended.relayed })}
-          </p>
           {ended.unconfirmed > 0 && (
             <p className="m-0" data-act-unconfirmed>
               {t('act.over.unconfirmed', { count: ended.unconfirmed })}
@@ -146,8 +127,8 @@ export function ActOver({ end, framed }: { readonly end: EndedHere; readonly fra
         </p>
       ) : (
         <>
-          <p className="lede" data-act-relayed>
-            {t('act.over.done', { steps: ended.steps, relayed: ended.relayed })}
+          <p className="lede" data-act-done>
+            {t('act.over.done', { steps: ended.steps })}
           </p>
           {shownAtTheEnd}
         </>

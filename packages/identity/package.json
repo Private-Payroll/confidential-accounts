@@ -118,11 +118,6 @@
       "types": "./lib/profile/attributes.d.ts",
       "default": "./lib/profile/attributes.js"
     },
-    "./profile/balance": {
-      "midnight-accounts-source": "./src/profile/balance.ts",
-      "types": "./lib/profile/balance.d.ts",
-      "default": "./lib/profile/balance.js"
-    },
     "./profile/committee-key": {
       "midnight-accounts-source": "./src/profile/committee-key.ts",
       "types": "./lib/profile/committee-key.d.ts",
@@ -157,6 +152,11 @@
       "midnight-accounts-source": "./src/profile/contract-keys.ts",
       "types": "./lib/profile/contract-keys.d.ts",
       "default": "./lib/profile/contract-keys.js"
+    },
+    "./profile/contract-named": {
+      "midnight-accounts-source": "./src/profile/contract-named.ts",
+      "types": "./lib/profile/contract-named.d.ts",
+      "default": "./lib/profile/contract-named.js"
     },
     "./profile/creation-sign": {
       "midnight-accounts-source": "./src/profile/creation-sign.ts",

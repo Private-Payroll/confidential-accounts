@@ -1,33 +1,19 @@
 /**
- * **A SIGNER'S ROLE CHANGED FROM THE WALLET: THE SEAT REMOVED, THEN THE PERSON INVITED BY ADDRESS AT THE NEW ROLE.** No
- * change to the company's directory gives a seat another role, so the change is the two ordinary acts, each approved
- * as it always is. The first step decides from the chain and the company's directory which comes next
- * (`roleChangeStageOf`); the steps of both acts follow it as this act's own, and only the ones of the act decided on
- * run, so the runner stops, times and counts every one of them. While the chain holds the seat it raises the seat's
- * removal, saying what the removal does on the chain to what is already raised and to every vault's secret; once the
- * removal is carried out, pressed again in the same wallet, it invites the address at the new role. It refuses a
- * reader role, the role the seat already holds, an address the company's list of signers ties to another wallet than
- * the seat's, and a removal that needs fewer approvals than the ones in force. The removal is filed under a name that
- * says it is a role change, so the signers who approve it see what it is for. What the first press confirmed (the
- * seat, the address's coin key, the role, and the invitation link's token, which this wallet makes and never tells the
- * page) is kept in the saved keys; the second press invites only that, under the kept token, on the vaults
- * the seat held as the company's directory records them, and only from the wallet that kept it, and once that
- * invitation is filed what was kept is taken out; the link the person takes the seat from is shown in this wallet's own
- * window, for the person changing the role to send. A role change kept and not wanted is dropped by its own act
- * (`dropRoleChangeAction`). The person takes the new seat from their own wallet, which sets the removed seat's keys
- * aside.
+ * A signer's role changed from the wallet: the seat removed, then, pressed again in the same wallet once that is carried
+ * out, the person invited by address at the new role, on the vaults the seat held. The chain says which act comes next.
  */
+import { NETWORK } from 'midnight-identity/network';
 import type { ActIntent } from 'midnight-identity/profile/request';
+import { checkShieldedAddress } from 'midnight-identity/wallet/address-shape';
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { newInvitationToken } from 'vaults-core/core/invitation.js';
-import { NETWORK } from 'midnight-identity/network';
-import { checkShieldedAddress } from 'midnight-identity/wallet/address-shape';
-import type { NetworkName } from 'vaults-core/midnight/network.js';
-import { HEX64 } from 'vaults-core/midnight/directory-change-shape.js';
 import { isSignerRole } from 'vaults-core/core/roles.js';
 import type { SeatRights } from 'vaults-core/core/vault-approvers.js';
-import type { DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
 import { refusalSaid, removalThresholdRefusal } from 'vaults-core/core/vault-approvers.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { HEX64 } from 'vaults-core/midnight/directory-change-shape.js';
+import type { NetworkName } from 'vaults-core/midnight/network.js';
+import type { DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
 import { roleChangeKeyOf, withRoleChangeDone, withRoleChangeKept } from 'vaults-web-shared/keyring-blob.js';
 import {
   addressTieOf,
@@ -35,19 +21,24 @@ import {
   roleAskedRefusal,
   roleChangeStageOf
 } from 'vaults-web-shared/role-change-on-device.js';
-import { companyReachFor, keptReach, type CompanyReach } from './company-reach.js';
+
+import { watchFor } from '../keyring/nothing-secret-crosses.js';
+import { type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import {
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
+  codeOfError,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
-import { inviteAction, vaultsNotAdopted, type InviteReach } from './invite.js';
-import { watchFor } from '../keyring/nothing-secret-crosses.js';
-import { removeSignerAction, type RemoveSignerReach } from './remove-signer.js';
+import type { Handed } from './hand-over-in-the-wallet.js';
+import { inviteAction, type InviteReach, vaultsNotAdopted } from './invite.js';
+import { finishTheRemoval } from './removal-finished-here.js';
+import { type RemovalWithin, removeSignerAction, type RemoveSignerReach } from './remove-signer.js';
 import { rosterForARemovalHere } from './roster-for-a-removal.js';
+import { ActionStopped } from './run.js';
 
 /** What changing a role reaches: what the removal and the invitation each reach. */
 export type ChangeRoleReach = RemoveSignerReach & InviteReach;
@@ -134,6 +125,11 @@ interface InviteDecided {
 /** The act a role change runs next: the seat's removal, or the person's invitation at the new role. */
 type Stage = 'remove' | 'invite';
 
+/** The act decided on, with what the person confirms of the change itself, or the token and vaults to invite under. */
+type NextAct =
+  | { readonly stage: 'remove'; readonly change: RemovalWithin }
+  | { readonly stage: 'invite'; readonly unfinished: boolean; readonly invite: InviteDecided };
+
 /** What the removal does beyond the seat, shown before the change and confirmed before the removal is raised. */
 const REMOVAL_DOES: readonly Words[] = [
   { key: 'act.remove-signer.shown.retirement' },
@@ -144,10 +140,8 @@ const REMOVAL_DOES: readonly Words[] = [
 ];
 
 /**
- * Reads the seat's role and the chain, refuses what this change cannot be, and has the person confirm it. Returns the
- * act that comes next, once that act's own check lets it through. Before the removal as before the invitation, refuses
- * a seat whose vaults this device cannot name, or one that acts on a vault the company retired: the invitation could
- * not name the same vaults, so the seat is never removed only to be refused its way back.
+ * The act that comes next, or a refusal of what this change cannot be. A removal's own step asks about both at once, for
+ * the window asks once in an act; a seat whose vaults could not be named again is never removed.
  */
 async function nextActHere(
   ctx: StepContext,
@@ -155,12 +149,15 @@ async function nextActHere(
   intent: ActIntent,
   a: Asked,
   reach: ChangeRoleReach
-): Promise<{ readonly stage: Stage; readonly invite?: InviteDecided }> {
+): Promise<NextAct> {
   const [here, held] = await Promise.all([
     r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster)(),
     r.holders()
   ]);
-  const stage = roleChangeStageOf(here.dir.seats, held.seats, a.leaf);
+  const at = roleChangeStageOf(here.dir.seats, held.seats, a.leaf);
+  /* A removal nobody finished is finished in the press that invites, before the invitation. */
+  const unfinished = at === 'finish-removal';
+  const stage = unfinished ? 'invite' : at;
   ctx.tell({ stage });
   if (stage === 'removal-under-way') throw new StepRefused(why('removal-under-way', { leaf: a.leaf }));
   const seat = here.dir.seats.find((x) => x.seat.toLowerCase() === a.leaf);
@@ -181,19 +178,25 @@ async function nextActHere(
     );
   }
   if (stage === 'invite') {
-    const held = ctx.keyring.open().read();
-    const token = held.roleChangesKept?.[roleChangeKeyOf(r.accountId, a.leaf)]?.token ?? null;
-    const kept = keptRoleChangeRefusal(held, r.accountId, a.leaf, coin, role);
+    const savedKeys = ctx.keyring.open().read();
+    const token = savedKeys.roleChangesKept?.[roleChangeKeyOf(r.accountId, a.leaf)]?.token ?? null;
+    const kept = keptRoleChangeRefusal(savedKeys, r.accountId, a.leaf, coin, role);
     if (kept !== null || token === null) throw new StepRefused(why(kept ?? 'not-started-here', { leaf: a.leaf }));
     await ctx.confirm([
       { key: 'act.change-role.confirm.invite', values: { leaf: a.leaf, role, name: a.name, address: a.address } },
       vaults === undefined
         ? { key: 'act.change-role.confirm.every-vault' }
-        : { key: 'act.change-role.confirm.vaults', values: { vaults: vaults.join(', ') } }
+        : { key: 'act.change-role.confirm.vaults', values: { vaults: vaults.join(', ') } },
+      ...(unfinished
+        ? [
+            { key: 'act.remove-signer.confirm.finishing', values: { leaf: a.leaf } },
+            { key: 'act.remove-signer.shown.vault-secrets' }
+          ]
+        : [])
     ]);
     const no = await inviteAction(reach, { token }).check(invitationIntent(intent, a, vaults), ctx.held);
     if (no !== null) throw new StepRefused(no);
-    return { stage, invite: { token, vaults } };
+    return { stage, unfinished, invite: { token, vaults } };
   }
   const fewer = removalThresholdRefusal(
     { seats: held.seats, approvals: held.approvals, policyBar: held.policyBar },
@@ -207,18 +210,21 @@ async function nextActHere(
     coin
   );
   if (tie !== 'tied' && tie !== 'untied') throw new StepRefused(why('refused', { says: `${refusalSaid(tie)}.` }));
-  await ctx.confirm([
+  const no = await removeSignerAction(reach).check(removalIntent(intent, a), ctx.held);
+  if (no !== null) throw new StepRefused(no);
+  const lines: readonly Words[] = [
     { key: 'act.change-role.confirm.remove', values: { leaf: a.leaf, role, name: a.name, address: a.address } },
     ...(tie === 'untied' ? [{ key: 'act.change-role.confirm.address-untied', values: { address: a.address } }] : []),
     ...REMOVAL_DOES
-  ]);
-  const no = await removeSignerAction(reach).check(removalIntent(intent, a), ctx.held);
-  if (no !== null) throw new StepRefused(no);
-  /* The link's token is made here and kept in the saved keys alone: the page never holds it. */
-  const token = newInvitationToken();
-  watchFor(token);
-  await ctx.keyring.keep((k) => withRoleChangeKept(k, r.accountId, a.leaf, coin, role, token));
-  return { stage };
+  ];
+  const confirmed = async (asking: StepContext): Promise<void> => {
+    if (asking.keyring === null) throw new StepRefused(why('no-saved-keys'));
+    /* The link's token is made here and kept in the saved keys alone: the page never holds it. */
+    const token = newInvitationToken();
+    watchFor(token);
+    await asking.keyring.keep((k) => withRoleChangeKept(k, r.accountId, a.leaf, coin, role, token));
+  };
+  return { stage: 'remove', change: { lines: () => lines, confirmed } };
 }
 
 /**
@@ -239,8 +245,8 @@ const atStage = (
 });
 
 /**
- * **CHANGE A SIGNER'S ROLE**: the seat's removal while the chain holds it, then, pressed again in the same wallet once
- * the removal is carried out, the person's invitation by address at the new role. Registered with no page asking for it.
+ * The change of a signer's role the Roles page asks for: the seat's removal while the chain holds it, then the person's
+ * invitation. Its steps are both acts' own, of which only those of the act decided on run.
  */
 export function changeRoleAction(reach: ChangeRoleReach): ActionDefinition {
   return Object.freeze({
@@ -272,7 +278,13 @@ export function changeRoleAction(reach: ChangeRoleReach): ActionDefinition {
       );
       const a = askedOf(intent);
       let stage: Stage | null = null;
+      let change: RemovalWithin | null = null;
+      const within: RemovalWithin = {
+        lines: () => change?.lines() ?? [],
+        confirmed: async (ctx) => change?.confirmed(ctx)
+      };
       let accountId = '';
+      let unfinished = false;
       /* The invitation's steps, made again once the second press knows the token and vaults it invites under. */
       let inviting: readonly ActionStep[] = 'key' in a ? [] : inviteAction(reach).steps(invitationIntent(intent, a));
       const decide: ActionStep = {
@@ -282,15 +294,32 @@ export function changeRoleAction(reach: ChangeRoleReach): ActionDefinition {
           const r = await read.at(ctx);
           const next = await nextActHere(ctx, r, intent, a, reach);
           stage = next.stage;
-          if (next.invite !== undefined)
+          if (next.stage === 'remove') change = next.change;
+          else {
+            unfinished = next.unfinished;
             inviting = inviteAction(reach, { token: next.invite.token }).steps(
               invitationIntent(intent, a, next.invite.vaults)
             );
+          }
           accountId = r.accountId;
         }
       };
       if ('key' in a) return [decide];
       const decided = (): Stage | null => stage;
+      const finish: ActionStep = {
+        title: { key: 'act.change-role.step.finish' },
+        notNeeded: (told) => told['stage'] !== undefined && !unfinished,
+        run: async (ctx) => {
+          if (!unfinished) return;
+          const handed: Handed = { over: false };
+          try {
+            await finishTheRemoval(ctx, read, reach, a.leaf as Hex, handed);
+          } catch (e) {
+            if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
+            throw new StepRefused(why('removal-not-finished', { says: messageOf(e) }), codeOfError(e));
+          }
+        }
+      };
       const done: ActionStep = {
         title: { key: 'act.change-role.step.done' },
         notNeeded: (told) => told['stage'] !== 'invite',
@@ -301,9 +330,10 @@ export function changeRoleAction(reach: ChangeRoleReach): ActionDefinition {
       };
       return [
         decide,
-        ...removeSignerAction(reach)
+        ...removeSignerAction(reach, within)
           .steps(removalIntent(intent, a))
           .map((s) => atStage('remove', decided, s)),
+        finish,
         ...inviting.map((s, i) => atStage('invite', decided, s, () => inviting[i] ?? s)),
         done
       ];
@@ -321,9 +351,8 @@ const dropAskedOf = (intent: ActIntent): { readonly accountId: string; readonly 
 };
 
 /**
- * **DROP A KEPT ROLE CHANGE**: takes out of the saved keys the role change the first press kept for one seat, so one
- * abandoned before its invitation is filed leaves nothing behind. It sends nothing: a removal already raised stays
- * raised, and the person can still be invited with Invite. Tells `dropped`, or `not-kept` when there was none.
+ * Takes the role change the first press kept for one seat out of the saved keys. It sends nothing: a removal already
+ * raised stays raised. Tells `dropped`, or `not-kept` when there was none.
  */
 export function dropRoleChangeAction(): ActionDefinition {
   return Object.freeze({

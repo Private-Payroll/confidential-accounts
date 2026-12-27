@@ -75,7 +75,7 @@ describe('THE VAULTS A STEP STANDS ON ARE READ ONCE FOR IT, IN ITS VIEW', () => 
     await vaults.read('v1', INDEXER, ACCOUNT);
     /* RED WHEN: a write that sends nothing to the chain makes a vault already read in this view be asked again. */
     expect(b.asked).toHaveLength(1);
-    await view.write([{ to: 'proven', tx: 'ab' }]);
+    await view.write([{ to: 'committee-change', body: { u: 1 } }]);
     await vaults.read('v1', INDEXER, ACCOUNT);
     /* RED WHEN: a read kept from before a call of the view's own reached the chain is served after it. */
     expect(b.asked).toEqual([
@@ -185,7 +185,7 @@ describe('THE VAULTS A STEP STANDS ON ARE READ ONCE FOR IT, IN ITS VIEW', () => 
     await tick();
     waiting.shift()!();
     await expect(second).rejects.toThrow(/ran out of time/u);
-    await view.write([{ to: 'proven', tx: 'ab' }]);
+    await view.write([{ to: 'committee-change', body: { u: 1 } }]);
     const again = vaults.read('v2', INDEXER, ACCOUNT);
     /* RED WHEN: after a call reached the chain the vault that did not answer is joined with the healthy vaults again, so each of their reads waits out its bound once more. */
     expect(await settledSoon(vaults.read('v3', INDEXER, ACCOUNT))).toBe('settled');

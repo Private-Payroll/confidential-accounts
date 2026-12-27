@@ -5,6 +5,7 @@ import { keyOf, type KeysHeld } from 'vaults-core/core/company-key.js';
 import { HEX64, parseCanonical, type Sealed, unseal } from 'vaults-core/core/crypto.js';
 import { paymentChecked, paymentsOnTheWire } from 'vaults-core/core/device-raise.js';
 import type { StateChange } from 'vaults-core/core/ledger.js';
+import { RefusedBecause } from 'vaults-core/core/refused-because.js';
 import { isLiveRound } from 'vaults-core/core/retry-cover.js';
 import {
   assetOfLeg,
@@ -28,9 +29,9 @@ import type { LegPaymentsOnTheWire, RaiseOrderOnTheWire, RetryOrderOnTheWire } f
 import { assetBlindingHere, type CompanyRecordsHere, openedRunHere, proposalsListedHere } from './run-rebuilt-here.js';
 
 /** Why this device could not make what a raise, a retry or a seat is built from. Nothing is built without it. */
-export class NotMadeHere extends Error {
+export class NotMadeHere extends RefusedBecause {
   constructor(why: string) {
-    super(`${why} Nothing was built or sent.`);
+    super(why, 'Nothing was built or sent.');
     this.name = 'NotMadeHere';
   }
 }

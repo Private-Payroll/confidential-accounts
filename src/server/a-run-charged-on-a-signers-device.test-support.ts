@@ -1,19 +1,16 @@
-/** A seat's device as a test charges a run on it: its vault worker stood in, and the charge relayed through the service's own route. */
-import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
-import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
+/** A seat's device as a test charges a run on it: its vault worker stood in, and the charge taken by the test's chain. */
 import { inFlightInMemory, sealedOnThisDevice } from 'vaults-web-shared/in-flight-on-this-device.js';
 import { type ChargeDoors, type ChargeInFlight, type chargeTheRunHere } from 'vaults-web-shared/run-charged-here.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
-import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 
 import {
   ADDRESS,
-  api,
   chargedOnChain,
   CO,
   KEY,
   recordsSecretOf,
-  type Seat
+  type Seat,
+  takenByTheChain
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
 
 /** A charge a seat's vault worker was asked to build, as it was asked. */
@@ -59,9 +56,7 @@ export const chargingOn = (
     runCharged: async (input: { proposal: string }) =>
       chargedOnChain.has(String(input.proposal).toLowerCase()) ? 'charged' : 'open'
   },
-  charge: (id: string, body: { tx: string; filer: string }) =>
-    governedCallServiceThrough(viewOver(api(s.person), CO)).charge!(id, body),
-  filer: signingPublicKeyOf(s.signingSecret as Hex) as Hex,
+  handOver: takenByTheChain,
   chargesInFlight: sealedOnThisDevice<ChargeInFlight>(
     inFlightInMemory(),
     { signerId: s.seat, wrappingSecret: recordsSecretOf(s) },

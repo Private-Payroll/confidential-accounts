@@ -1,30 +1,31 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom, privateAmount } from 'vaults-ui';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
-import { VIEWS } from '../pages.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as CompanyRecordsModule from '../adapters/company-records.js';
+import type * as PolicyActsModule from '../adapters/policy-acts.js';
+import type * as SessionModule from '../adapters/session.js';
 import { ENGLISH } from '../english.test-support.js';
 import { untilPageShown } from '../page-shown.test-support.js';
+import { VIEWS } from '../pages.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
 
-/*
- * THE POLICIES PAGE, DRAWN over the real review of what a change costs, with only the policy reads, the asks of the wallet and the
- * company's records stood in for: which vaults are offered, what each warning shows and when, what the change makes public, the
- * confirmation before the wallet is asked, and the words that follow each answer.
- */
+/* THE POLICIES PAGE, DRAWN over the real review of what a change costs, with only the policy reads, the asks of the
+ * wallet and the company's records stood in for: which vaults are offered, what each warning shows and when. */
 const st = vi.hoisted(() => ({
   company: null as unknown,
   holders: null as unknown,
   policies: null as unknown,
   keysOpened: 0,
   readFor: [] as string[][],
-  policyAsks: [] as unknown[],
-  barAsks: [] as unknown[],
+  policyAsks: [] as unknown[][],
+  barAsks: [] as unknown[][],
   policyAnswer: null as unknown,
   barAnswer: null as unknown
 }));
 vi.mock('../adapters/policy-acts.js', async (real) => ({
-  ...(await real<typeof import('../adapters/policy-acts.js')>()),
+  ...(await real<typeof PolicyActsModule>()),
   readPolicies: async (_p: string, _c: string, vaults: string[]) => {
     st.readFor.push(vaults);
     return st.policies;
@@ -40,7 +41,7 @@ vi.mock('../adapters/policy-acts.js', async (real) => ({
   }
 }));
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof CompanyRecordsModule>()),
   readCompany: async () => st.company,
   openWithYourAccount: async () => {
     st.keysOpened += 1;
@@ -48,7 +49,7 @@ vi.mock('../adapters/company-records.js', async (real) => ({
   }
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof SessionModule>()),
   companyNamesFor: async () => new Map()
 }));
 
@@ -59,11 +60,19 @@ const { PanelProvider, RightPanel } = await import('../shell/right-panel.js');
 const { CompanyRecordsProvider } = await import('../records/company-records.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    /* jsdom draws nothing, so there is nothing to do. */
+  }
+  unobserve() {
+    /* jsdom draws nothing, so there is nothing to do. */
+  }
+  disconnect() {
+    /* jsdom draws nothing, so there is nothing to do. */
+  }
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= function scrollIntoView() {
+  /* jsdom draws nothing, so there is nothing to do. */
+};
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
@@ -84,7 +93,7 @@ const session = () => ({
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {})
+  companiesChanged: vi.fn(async () => undefined)
 });
 const holdersOf = (over: Record<string, unknown> = {}) =>
   read({
@@ -103,7 +112,7 @@ const settle = async () => {
     await turn();
   });
 };
-const q = (s: string): HTMLElement | null => document.body.querySelector(s);
+const q = <E extends HTMLElement = HTMLElement>(s: string): E | null => document.body.querySelector<E>(s);
 const press = async (selector: string) => {
   fireEvent.click(q(selector)!);
   await settle();
@@ -171,8 +180,8 @@ beforeEach(() => {
     approvalsNeeded: read(2),
     proposals: read([]),
     vaults: read([
-      { vault: A, createdAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee', adopted: true },
-      { vault: B, createdAt: '2026-09-02T00:00:00.000Z', standing: 'held-by-committee', adopted: false }
+      { vault: A, recordedAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee', adopted: true },
+      { vault: B, recordedAt: '2026-09-02T00:00:00.000Z', standing: 'held-by-committee', adopted: false }
     ])
   };
   st.holders = holdersOf();
@@ -283,7 +292,7 @@ describe('the review', () => {
     await press('[data-action="edit-policy"]');
     await press('[data-action="review-policy"]');
     await press('[data-action="confirm-policy"]');
-    const asked = st.policyAsks[0] as unknown[];
+    const asked = st.policyAsks[0]!;
     expect(asked[2]).toMatchObject({ vault: A, token: TOKEN, periodLength: 864000n, current: { periodStart: 5n } });
   });
 
@@ -302,10 +311,10 @@ describe('the policy bar', () => {
   it('steps between one and the signers seated', async () => {
     st.holders = holdersOf({ seated: 3, policyBar: 3 });
     await draw();
-    expect((q('[data-action="bar-more"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(q<HTMLButtonElement>('[data-action="bar-more"]')!.disabled).toBe(true);
     await press('[data-action="bar-fewer"]');
     await press('[data-action="bar-fewer"]');
-    expect((q('[data-action="bar-fewer"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(q<HTMLButtonElement>('[data-action="bar-fewer"]')!.disabled).toBe(true);
   });
 
   /* RED WHEN: a bar lowered is not said. */
@@ -329,7 +338,7 @@ describe('the policy bar', () => {
     expect(st.barAsks).toEqual([]);
     await press('[data-action="confirm-bar"]');
     expect(st.barAsks.length).toBe(1);
-    expect((st.barAsks[0] as unknown[])[2]).toBe(3);
+    expect(st.barAsks[0]![2]).toBe(3);
   });
 });
 
@@ -339,7 +348,7 @@ describe('what cannot be read', () => {
     st.holders = { of: 'unreadable' };
     await draw();
     await press('[data-action="set-policy"]');
-    expect((q('[data-action="review-policy"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(q<HTMLButtonElement>('[data-action="review-policy"]')!.disabled).toBe(true);
     expect(q('[data-form-unread]')).not.toBeNull();
   });
 });

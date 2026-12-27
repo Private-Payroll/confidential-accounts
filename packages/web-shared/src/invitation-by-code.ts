@@ -1,37 +1,27 @@
-/**
- * **A PERSON ADDED FROM A CODE THEY GAVE, ON A SEAT'S OWN DEVICE.** A signer's
- * code is made on the person's own device and signed by their wallet
- * (`makeSignerCodeHere`); whoever pastes it files a real invitation and the
- * seat request it stands for. A
- * payee's code is handed over the same way an accepted link hands it over.
- * Every code is read for this company and refused when its parts were changed.
- */
-import { inboxPublicKey as inboxOf, sealToInbox } from 'vaults-core/core/sealed-records.js';
-import { proveSeatKeys } from 'vaults-core/core/seat-invite-proof.js';
-import { acceptanceProofOf } from 'vaults-core/core/invitation.js';
-import type { PendingSignerPayload, Role } from 'vaults-core/core/types.js';
-import {
-  readJoinCode,
-  JOIN_CODE_REFUSAL,
-  type JoinCode,
-  type PayeeParts,
-  type SignerParts
-} from 'midnight-identity/profile/join-code';
+/** A person added from a code they gave, on a seat's own device.
+ * Every code is read for this company and refused when its parts were changed. */
 import { payeeCodeFingerprint, seatKeyFingerprint } from 'midnight-identity/profile/fingerprint';
-import { walletKeyProvedBy, type SeatOpening } from 'vaults-core/core/seat-opening.js';
-import { seatAddressSignedFor, type InviteAddressOf } from 'vaults-core/core/seat-address.js';
-import type { CompanyWrites, InvitationSource } from './records-source.js';
+import { JOIN_CODE_REFUSAL, type JoinCode, readJoinCode } from 'midnight-identity/profile/join-code';
+import { acceptanceProofOf } from 'vaults-core/core/invitation.js';
+import { inboxPublicKey as inboxOf, sealToInbox } from 'vaults-core/core/sealed-records.js';
+import { type InviteAddressOf, seatAddressSignedFor } from 'vaults-core/core/seat-address.js';
+import { proveSeatKeys } from 'vaults-core/core/seat-invite-proof.js';
+import { type SeatOpening, type WalletKey, walletKeyProvedBy } from 'vaults-core/core/seat-opening.js';
+import type { PendingSignerPayload, Role } from 'vaults-core/core/types.js';
+
+import { filePayeeInvitation } from './invitation-payee-filed.js';
 import {
   answered,
-  filePayeeInvitation,
-  fileSignerInvitation,
-  refuseASeatThatMayNotInvite,
-  refuseVaultsBeyondTheSeat,
   type EmployeeSpec,
   type InvitingCompany,
-  type InvitingSeat
-} from './invitation-on-device.js';
-import { payeeHandoverOf } from './invitation-taken-on-device.js';
+  type InvitingSeat,
+  refuseASeatThatMayNotInvite,
+  refuseVaultsBeyondTheSeat
+} from './invitation-refusals.js';
+import { fileSignerInvitation } from './invitation-signer-filed.js';
+import { isCodeOf, payeeHandoverOf } from './invitation-taken-on-device.js';
+import type { CompanyWrites } from './records-source.js';
+import type { InvitationSource } from './service-asks.js';
 
 /**
  * How a code's person is added: the company's writes (the invitation filed through them), and the invitation's own
@@ -50,10 +40,10 @@ export class CodeNotTaken extends Error {
   }
 }
 
-const codeFor = (text: string, company: InvitingCompany, kind: 'signer' | 'payee'): JoinCode => {
+const codeFor = <K extends 'signer' | 'payee'>(text: string, company: InvitingCompany, kind: K) => {
   const code = readJoinCode(text, company.label);
   if (typeof code === 'string') throw new CodeNotTaken(JOIN_CODE_REFUSAL[code]);
-  if (code.parts.kind !== kind) {
+  if (!isCodeOf(code, kind)) {
     throw new CodeNotTaken(
       kind === 'signer'
         ? 'This is a code for being paid, not for a seat.'
@@ -63,20 +53,28 @@ const codeFor = (text: string, company: InvitingCompany, kind: 'signer' | 'payee
   return code;
 };
 
-/**
- * **A SIGNER ADDED FROM A CODE THEY GAVE.** This device checks the code's
- * signature and company, and that the opening beside it makes the code's leaf
- * for the wallet that signed the code (`walletKeyProvedBy`, with the leaf this
- * device's vault worker works out, `leaves`), and that the same wallet signed
- * the address the code carries for this company and that leaf, made from the
- * coin key signed with it (`seatAddressSignedFor`, worked out again with
- * `inviteAddressOf`). It then makes a real invitation
- * for them through the same filing as a link (kept, listed with the company's
- * invitations, and spent by this seat request), signed for the sign-in the
- * code names and for the leaf it carries, and files the seat request a link's
- * acceptance files. Returns the seat request and the fingerprint to compare
- * with the one the person reads out.
- */
+/** The seat address a code carries for this company and leaf, refused unless the wallet that signed the code signed it. */
+function seatAddressOfTheCode(
+  carried: JoinCode['seatAddress'],
+  walletKey: WalletKey,
+  company: InvitingCompany,
+  parts: Extract<JoinCode['parts'], { kind: 'signer' }>,
+  inviteAddressOf: InviteAddressOf
+) {
+  /* The chain seats whoever holds the address a proposal names, so the code must carry the joiner's own, signed by their wallet. */
+  const seatAddress = seatAddressSignedFor(carried, walletKey, company.id, parts.leafCommitment, inviteAddressOf);
+  if (typeof seatAddress === 'string') {
+    throw new CodeNotTaken(
+      "This code does not carry an address its wallet signed for the seat, made from that wallet's coin key, so " +
+        'nobody can be added from it. No wallet adds that address to a code yet; that comes with joining by a code in the wallet. ' +
+        'Invite this person by their private address instead.'
+    );
+  }
+  return seatAddress;
+}
+
+/** Adds a signer from their code, after checking that the wallet which signed it made the leaf and the seat address.
+ * Files an invitation and the seat request a link would; returns the request and the fingerprint to compare. */
 export async function addSignerFromCodeHere(
   company: InvitingCompany,
   seat: InvitingSeat,
@@ -90,7 +88,7 @@ export async function addSignerFromCodeHere(
 ): Promise<{ readonly id: string; readonly fingerprint: string }> {
   refuseASeatThatMayNotInvite(seat);
   const code = codeFor(text, company, 'signer');
-  const parts = code.parts as SignerParts;
+  const { parts } = code;
   const keys = {
     signingPublicKey: parts.signingPublicKey,
     wrappingPublicKey: parts.wrappingPublicKey,
@@ -109,21 +107,7 @@ export async function addSignerFromCodeHere(
         'from it. Ask the person to make a new code.'
     );
   }
-  /* The chain seats whoever holds the address a proposal names, so the code must carry the joiner's own, signed by their wallet. */
-  const seatAddress = seatAddressSignedFor(
-    code.seatAddress,
-    opening.walletKey,
-    company.id,
-    parts.leafCommitment,
-    inviteAddressOf
-  );
-  if (typeof seatAddress === 'string') {
-    throw new CodeNotTaken(
-      "This code does not carry an address its wallet signed for the seat, made from that wallet's coin key, so " +
-        'nobody can be added from it. No wallet adds that address to a code yet; that comes with joining by a code in the wallet. ' +
-        'Invite this person by their private address instead.'
-    );
-  }
+  const seatAddress = seatAddressOfTheCode(code.seatAddress, opening.walletKey, company, parts, inviteAddressOf);
   /*
    * A code's seat is made before anybody chose its role, for every right on every vault (`makeSignerCodeHere`): it is
    * added only as an admin, whose rights those are. Any other role is given by address, where the seat is made for it.
@@ -147,15 +131,8 @@ export async function addSignerFromCodeHere(
     asks.writes,
     parts.leafCommitment
   );
-  /*
-   * **THE PROOF HERE SAYS THIS DEVICE VOUCHED FOR EXACTLY THESE KEYS**, for
-   * the sign-in the code names, under the invitation it has just made and holds
-   * the secret of: it does not say the joiner made them. What ties the keys to the joiner is the code's
-   * signature by their wallet, the opening that makes its leaf for that wallet,
-   * and the fingerprint they read out, which the person adding them compares
-   * with `fingerprint` below. The seat request is then the one a link's
-   * acceptance files, and every seat has one invitation behind it.
-   */
+  /** This proof says this device vouched for these keys, not that the joiner made them: the code's signature,
+   * the opening and the fingerprint the adding person compares are what tie the keys to the joiner. */
   const waiting: PendingSignerPayload = {
     name: signer.name,
     role: signer.role,
@@ -178,12 +155,8 @@ export async function addSignerFromCodeHere(
   return { id: b.id, fingerprint: seatKeyFingerprint(keys) };
 }
 
-/**
- * **AN EMPLOYEE ADDED FROM A CODE THEY GAVE.** Their first person record and a real
- * invitation are made and filed as for a link, and the invitation is accepted
- * here with their code as what they hand over. Admitting them is a separate
- * act. Returns the person and the fingerprint of the address they are paid at.
- */
+/** An employee added from their code: their record and invitation are made and accepted here with that code.
+ * Admitting them is a separate act; returns the person and the fingerprint of the address they are paid at. */
 export async function addPayeeFromCodeHere(
   company: InvitingCompany,
   seat: InvitingSeat,
@@ -201,5 +174,5 @@ export async function addPayeeFromCodeHere(
     }),
     201
   );
-  return { person: made.person, fingerprint: payeeCodeFingerprint(code as JoinCode & { parts: PayeeParts }) };
+  return { person: made.person, fingerprint: payeeCodeFingerprint(code) };
 }

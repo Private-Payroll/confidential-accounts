@@ -21,7 +21,8 @@ import { sealVaultInfo } from 'vaults-core/midnight/vault-info-record.js';
 import { describe, expect, it } from 'vitest';
 
 import { aDirectoryAfterTheKeyChanged } from './a-company-after-a-key-change.test-support.js';
-import { HttpCompanyRecordStore } from './http-sealed-pool-store.js';
+import { HttpCompanyRecordStore } from './http-company-record-store.js';
+import { enteringInto } from './testing/records-entered.js';
 import { readRoutesOverSend } from './testing/service-routes-in-memory.js';
 import { storeReachOver } from './testing/writes-over-a-send.js';
 import { fileVaultInfoHere, VaultInfoChanged, VaultInfoNotFiled } from './vault-info-filed-here.js';
@@ -97,6 +98,8 @@ const aCompany = (o: { rotatedIn?: number } = {}) => {
     const rec = fromCompanyWire(wire, { company: ACC, kind: 'vault-info', id: VAULT }).sealed;
     if (rec.version !== served.length + 1) return { status: 409, body: { refused: 'version-already-filed' } };
     served.push(rec);
+    /* Written with the entry it carries, as the service writes the two. */
+    entered.push(companyRecordEntry(rec));
     return { status: 201, body: { filed: true, version: rec.version, digest: wire.digest } };
   };
   const doorsOf = (
@@ -120,15 +123,13 @@ const aCompany = (o: { rotatedIn?: number } = {}) => {
         async () => judgeIn(await here())
       )
     ),
-    entered: {
-      enter: async (filed) => {
-        for (const f of filed) {
-          if ('run' in f) continue;
-          log.push(`entered ${f.version}`);
-          if (!entered.some((e) => e.version === f.version)) entered.push(f);
-        }
+    entered: enteringInto(async (filed) => {
+      for (const f of filed) {
+        if ('run' in f) continue;
+        log.push(`entered ${f.version}`);
+        if (!entered.some((e) => e.version === f.version)) entered.push(f);
       }
-    }
+    })
   });
   /** Files a version as `who` straight to the service, sealed at `epoch`, and enters it. */
   const filedBy = (who: { secret: Hex }, name: string, epoch: 0 | 1, enter = true) => {

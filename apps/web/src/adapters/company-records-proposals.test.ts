@@ -95,7 +95,7 @@ describe('proposals, vaults and invitations', () => {
     kr.named = { proposal: [payKey.id, adopt.id, secret.id] };
     const at = Date.parse('2026-10-21T09:00:30.000Z');
     chain.rounds = {
-      [payKey.chainId]: { held: 'closed', approvals: 1, needed: 1, raisedAt: at, closedBy: ['sealPayKey'] },
+      [payKey.chainId]: { held: 'closed', approvals: 1, needed: 1, raisedAt: at, closedBy: ['rotateCompanyKeys'] },
       [adopt.chainId]: { held: 'closed', approvals: 1, needed: 1, raisedAt: at, closedBy: ['adopt'] },
       [secret.chainId]: { held: 'open', approvals: 1, needed: 1, raisedAt: at }
     };
@@ -136,7 +136,9 @@ describe('proposals, vaults and invitations', () => {
     expect(
       await statusWhen({ held: 'closed', approvals: 2, needed: 2, closedBy: ['cancel', 'closeDeadProposal'] })
     ).toBe('closed');
-    expect(await statusWhen({ held: 'closed', approvals: 2, needed: 2, closedBy: ['execute'] })).toBe('executed');
+    expect(await statusWhen({ held: 'closed', approvals: 2, needed: 2, closedBy: ['recordBatchFromVault'] })).toBe(
+      'executed'
+    );
   });
 
   /* RED WHEN: a status the service lists, and not the chain's, decides whether Pay or Retry is offered. */
@@ -290,27 +292,38 @@ describe('proposals, vaults and invitations', () => {
     info.answer = { state: 'none' };
   });
 
-  /* RED WHEN: a vault standing the service names that is not in the set is handed on as it came, or the service's words about it are. */
-  it('reads each vault, a standing not in the set as unknown', async () => {
+  /* RED WHEN: where a vault stands is the service's word rather than this device's read of it, one the chain shows not started is said as set up, or one that could not be read is said as anything but unknown. */
+  it("says where each vault stands from this device's own read of it, and one it could not read as unknown", async () => {
     const { readCompany } = await load();
-    const c = await readCompany('u1', aViewOf('c1'));
-    if (c.of !== 'open' || c.vaults.of !== 'read') throw new Error('not read');
-    expect(c.vaults.value).toEqual([
+    const [ab, cd] = ['ab'.repeat(32), 'cd'.repeat(32)];
+    kr.answers[ROUTE('/vaults')] = {
+      rows: [
+        { vault: ab, recordedAt: '2026-09-01T00:00:00.000Z', state: 'start-owed', why: 'a sentence the service wrote' },
+        { vault: cd, recordedAt: '2026-09-02T00:00:00.000Z', state: 'held-by-committee' }
+      ]
+    };
+    const listed = async () => {
+      const c = await readCompany('u1', aViewOf('c1'));
+      if (c.of !== 'open' || c.vaults.of !== 'read') throw new Error('not read');
+      return c.vaults.value;
+    };
+    kr.vaults = { [ab]: { onChain: true, started: true }, [cd]: { onChain: true, started: false } };
+    expect(await listed()).toEqual([
       {
-        vault: 'ab'.repeat(32),
-        createdAt: '2026-09-01T00:00:00.000Z',
+        vault: ab,
+        recordedAt: '2026-09-01T00:00:00.000Z',
         standing: 'held-by-committee',
         adopted: true,
         approvals: 2
       },
-      {
-        vault: 'cd'.repeat(32),
-        createdAt: '2026-09-02T00:00:00.000Z',
-        standing: 'unknown',
-        adopted: true,
-        approvals: 2
-      }
+      { vault: cd, recordedAt: '2026-09-02T00:00:00.000Z', standing: 'start-owed', adopted: true, approvals: 2 }
     ]);
+    kr.vaults = { [ab]: { onChain: true, started: true }, [cd]: { onChain: false } };
+    expect((await listed()).map((v) => v.standing)).toEqual(['held-by-committee', 'unknown']);
+    kr.vaults = { [ab]: { onChain: true, started: true } };
+    expect((await listed()).map((v) => v.standing)).toEqual(['held-by-committee', 'unknown']);
+    kr.indexer = null;
+    expect((await listed()).map((v) => v.standing)).toEqual(['unknown', 'unknown']);
   });
 
   /* RED WHEN: a vault's row does not carry the approvals the chain holds for that vault (its own number where it has one, whatever the case of its address, else the company's), or carries a number the chain did not give (a vault number below one, or no company number to fall back on). */
@@ -340,32 +353,79 @@ describe('proposals, vaults and invitations', () => {
     ]);
   });
 
-  /* RED WHEN: the vault list is the service's rather than the vaults the account adopted as the wallet reads the chain, so a vault left out goes unnoticed or one never adopted is shown. */
-  it('lists the vaults the account adopted on the chain, notices one the service leaves out, and shows no vault the account never adopted', async () => {
+  /* RED WHEN: a vault the service lists and the account never adopted is shown as the company's, whatever this device reads of it. */
+  it('lists a vault the account never adopted only as one whose set-up is not finished', async () => {
     const { readCompany } = await load();
     const rows = rowsServed(kr.answers[ROUTE('/vaults')]);
+    kr.vaults = Object.fromEntries(
+      ['ab', 'cd', 'ef'].map((v) => [v.repeat(32), { onChain: true, started: true }] as const)
+    );
     kr.answers[ROUTE('/vaults')] = {
-      rows: [
-        ...rows,
-        { vault: 'ee'.repeat(32), deployedAt: '2026-09-03T00:00:00.000Z', state: 'held-by-committee' },
-        { vault: 'ef'.repeat(32), deployedAt: '2026-09-04T00:00:00.000Z', state: 'start-owed' },
-        { vault: 'e1'.repeat(32), deployedAt: '2026-09-05T00:00:00.000Z', state: 'handover-owed' }
-      ]
+      rows: [...rows, { vault: 'ef'.repeat(32), recordedAt: '2026-09-04T00:00:00.000Z', state: 'held-by-committee' }]
     };
     const listed = await readCompany('u1', aViewOf('c1'));
     if (listed.of !== 'open' || listed.vaults.of !== 'read') throw new Error('not read');
-    /* A vault the service calls the company's that the account never adopted is not listed; one whose set-up is not finished is, as not finished. */
     expect(listed.vaults.value.map((v) => [v.vault.slice(0, 2), v.standing])).toEqual([
       ['ab', 'held-by-committee'],
-      ['cd', 'unknown'],
+      ['cd', 'held-by-committee'],
       ['ef', 'start-owed']
     ]);
     /* Only a vault the account adopted is marked so: the one waiting to be set up is listed, not marked. */
     expect(listed.vaults.value.map((v) => v.adopted === true)).toEqual([true, true, false]);
-    /* The service leaves out a vault the account holds: the list is unreadable, never shown one short. */
+  });
+
+  it('lists an adopted vault, and a retired one, the service leaves out as vaults it sent no record of, and the others as they are', async () => {
+    const { readCompany } = await load();
     kr.adopted = ['ab'.repeat(32), 'cd'.repeat(32), 'aa'.repeat(32)];
-    const short = await readCompany('u1', aViewOf('c1'));
-    expect(short.of === 'open' && short.vaults.of).toBe('unreadable');
+    kr.retired = ['bb'.repeat(32)];
+    kr.vaults = { ['ab'.repeat(32)]: { onChain: true, started: true } };
+    const listed = async () => {
+      const c = await readCompany('u1', aViewOf('c1'));
+      if (c.of !== 'open' || c.vaults.of !== 'read') throw new Error('not read');
+      return c.vaults.value;
+    };
+    const rows = await listed();
+    /* RED WHEN: a vault the service hides empties the whole list, or is left out of it with no word. */
+    expect(rows.map((v) => [v.vault.slice(0, 2), v.standing])).toEqual([
+      ['ab', 'held-by-committee'],
+      ['cd', 'unknown'],
+      ['aa', 'no-record'],
+      ['bb', 'no-record']
+    ]);
+    /* RED WHEN: a retired vault, which may still hold money, is taken for one the company holds, or a date is made up for a vault with none. */
+    expect(rows.slice(2)).toEqual([
+      { vault: 'aa'.repeat(32), recordedAt: null, standing: 'no-record', adopted: true, approvals: 2 },
+      { vault: 'bb'.repeat(32), recordedAt: null, standing: 'no-record', retired: true }
+    ]);
+    kr.vaults = { ...kr.vaults, ['aa'.repeat(32)]: { onChain: true, started: false } };
+    /* RED WHEN: a vault the service sent no record of, and this device reads as not set up, is not said as that. */
+    expect((await listed())[2]).toMatchObject({ vault: 'aa'.repeat(32), standing: 'start-owed' });
+    kr.vaults = { ['ab'.repeat(32)]: { onChain: true, started: true } };
+    kr.adopted = ['aa'.repeat(32), 'cd'.repeat(32), 'ab'.repeat(32)];
+    /* RED WHEN: the page numbers vaults in another order than the account's, so "vault 1" is one here and another in the wallet. */
+    expect((await listed()).map((v) => v.vault.slice(0, 2))).toEqual(['aa', 'cd', 'ab', 'bb']);
+    kr.adopted = ['ab'.repeat(32), 'cd'.repeat(32), 'aa'.repeat(32)];
+    /* RED WHEN: a service whose list fails hides the vaults the chain shows. */
+    kr.answers[ROUTE('/vaults')] = null;
+    expect((await listed()).map((v) => [v.vault.slice(0, 2), v.standing])).toEqual([
+      ['ab', 'no-record'],
+      ['cd', 'no-record'],
+      ['aa', 'no-record'],
+      ['bb', 'no-record']
+    ]);
+    /* RED WHEN: a service that says the page's own word for a vault without a record is believed on it. */
+    kr.answers[ROUTE('/vaults')] = {
+      rows: [{ vault: 'ab'.repeat(32), recordedAt: '2026-09-01T00:00:00.000Z', state: 'no-record' }]
+    };
+    expect((await listed())[0]).toMatchObject({ vault: 'ab'.repeat(32), standing: 'held-by-committee' });
+  });
+
+  it('leaves the list unread where the wallet did not say which vaults were retired, since one may hold money', async () => {
+    const { readCompany } = await load();
+    kr.retired = undefined;
+    const c = await readCompany('u1', aViewOf('c1'));
+    /* RED WHEN: a wallet that says nothing of retired vaults is taken as saying there are none. */
+    expect(c.of === 'open' && c.vaults.of).toBe('unreadable');
   });
 
   /* RED WHEN: a vault's name is read from anywhere but the company's own filed record of it; a missing, unreadable or blank name is handed on; a failed read is thrown at the page; or a name is read for nobody signed in. */
@@ -437,7 +497,6 @@ describe('proposals, vaults and invitations', () => {
   it("reads a vault's public money on this device, at the wallet's indexer, when asked", async () => {
     const { readVaultPublicMoney } = await load();
     const token = NIGHT.ledger.unshielded!;
-    kr.answers[ROUTE()] = { ...heldAsRecord(kr.answers[ROUTE()]), contractAddress: 'c0'.repeat(32) };
     kr.indexer = {
       indexerUri: 'https://indexer.wallet.example/api/v3/graphql',
       indexerWsUri: 'wss://indexer.wallet.example/api/v3/graphql/ws'
@@ -638,7 +697,7 @@ describe('what an open proposal carries for the wallet to approve it', () => {
   /* RED WHEN: a row missing a field its approval checks is offered Approve, or a proposal no longer waiting is. */
   it('offers no Approve on a row missing a field its approval needs, and reads nothing for one not waiting', async () => {
     bya.bodies['q-add'] = invited(null);
-    chain.rounds = { ...chain.rounds, dd: { held: 'closed', approvals: 2, needed: 2, closedBy: ['changeThreshold'] } };
+    chain.rounds = { ...chain.rounds, dd: { held: 'closed', approvals: 2, needed: 2, closedBy: ['setThreshold'] } };
     const rows = await rowsOf([
       proposal('q-add', 'add-signer', BY_ADDRESS),
       proposal('q-one', 'transfer', { oneOff: { id: ONE, version: 1 } }),

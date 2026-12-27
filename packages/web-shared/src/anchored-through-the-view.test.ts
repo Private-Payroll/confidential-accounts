@@ -108,15 +108,14 @@ describe("THE SERVICE'S READS AND THE ANCHOR'S SEND, THROUGH THE VIEW", () => {
       anchorDoorsServing({
         accountId: 'c1',
         onChain: refuse,
-        service: { callState: refuse, sendProven: refuse, sealedProposals: refuse, foundingRecords: refuse },
+        service: { callState: refuse, sealedProposals: refuse, foundingRecords: refuse },
         view: { current: () => view, again: () => view }
       })
     );
-    /* RED WHEN: the anchor reads the proposals, the founding records or the chain, or sends, around the view. */
+    /* RED WHEN: the anchor reads the proposals, the founding records or the chain around the view. */
     expect(await doors.service.sealedProposals('c1')).toEqual([PROPOSAL]);
     expect(await doors.service.foundingRecords('c1')).toEqual({ state: null, roster: null });
     expect(await doors.onChain()).toBe(NOTHING_LANDED);
-    expect(await doors.service.sendProven('c1', 'tx')).toBe('sent');
     expect(asked).toEqual([
       ['list', 'proposals'],
       [
@@ -126,8 +125,7 @@ describe("THE SERVICE'S READS AND THE ANCHOR'S SEND, THROUGH THE VIEW", () => {
           { kind: 'roster', id: ROSTER_ID, every: true }
         ]
       ],
-      ['onChain'],
-      ['write', [{ to: 'proven', tx: 'tx' }]]
+      ['onChain']
     ]);
     listed = [{ id: 'prp_1' }];
     /* RED WHEN: the proposals are cast, not read through their schema - a half-shaped one reaches the anchor. */
@@ -165,8 +163,7 @@ describe("THE ANCHOR'S SERVICE A STEP BUILDS FROM ITS VIEW", () => {
     now = viewOf(2);
     /* RED WHEN: the call state the anchor is built on is read from a view the step has moved past. */
     expect(await service.callState('c1')).toEqual(CALL_STATE);
-    /* RED WHEN: this door reads or sends what each attempt reads and sends through its own view, a second way the send could go. */
-    await expect(service.sendProven('c1', 'tx')).rejects.toThrow(/each attempt's own view/u);
+    /* RED WHEN: this door reads what each attempt reads through its own view. */
     await expect(service.sealedProposals('c1')).rejects.toThrow(/each attempt's own view/u);
     await expect(service.foundingRecords('c1')).rejects.toThrow(/each attempt's own view/u);
     expect(asked).toEqual([[2, 'callState']]);

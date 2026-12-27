@@ -12,7 +12,7 @@ const keyring = vi.hoisted(() => ({ intents: [] as Record<string, string>[] }));
 vi.mock('./keyring.js', () => ({
   actOnACompanyInTheWallet: async (intent: Record<string, string>) => {
     keyring.intents.push(intent);
-    return { of: 'done', steps: 1, relayed: 0, outcome: { state: 'waiting-for-approvals', approvals: 1, needed: 2 } };
+    return { of: 'done', steps: 1, outcome: { state: 'waiting-for-approvals', approvals: 1, needed: 2 } };
   }
 }));
 
@@ -186,7 +186,6 @@ describe('why the wallet stopped', () => {
     const ended = (outcome: Readonly<Record<string, string | number>> | undefined): ActOutcome => ({
       of: 'done',
       steps: 1,
-      relayed: 0,
       ...(outcome === undefined ? {} : { outcome })
     });
     expect(m.recoveryOutcomeOf(ended({ state: 'carried-out', approvals: 2, needed: 2 }))).toEqual({

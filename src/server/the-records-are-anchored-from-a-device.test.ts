@@ -17,16 +17,22 @@ import {
   type ManifestEntry,
   type ManifestEntryBody,
   proposalEntry,
+  signedWithItsEntry,
   signManifestEntry
 } from 'vaults-core/midnight/record-manifest.js';
 import { treeBatchOf, type TreeHeader } from 'vaults-core/midnight/record-tree.js';
 import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
-import { signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
 import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { ANCHORED_AT_LEAST_EVERY_MS, anchoredOnTheWayIn } from 'vaults-web-shared/anchored-on-the-way-in.js';
 import { foundedOnChainHere } from 'vaults-web-shared/founding-seat-here.js';
 import type { AccountDeployed } from 'vaults-web-shared/governed-call-builder.js';
-import { FiledNotEntered, recordsEnteredFor, type TreeService } from 'vaults-web-shared/record-entered-here.js';
+import { MayStillLand, refusedAsOutrun } from 'vaults-web-shared/hand-over.js';
+import {
+  enteredOnThisPage,
+  FiledNotEntered,
+  recordsEnteredFor,
+  type TreeService
+} from 'vaults-web-shared/record-entered-here.js';
 import {
   type AnchorDoors,
   AnchorNotMade,
@@ -46,6 +52,7 @@ import {
   onChainOf,
   tagInATest
 } from 'vaults-web-shared/testing/record-tree-double.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { foundingRecordsOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { directoryWithItsRecordsHere } from 'vaults-web-shared/vault-page-doors.js';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -403,6 +410,51 @@ describe('ANCHORING FROM A DEVICE', () => {
     await anchorTheRecordsHere(throughAView(doorsOf(ADA)));
   });
 
+  it('AN ANCHOR THE ACCOUNT OUTRAN IS MADE AGAIN BY ITSELF, A FEW TIMES AND NO MORE', async () => {
+    const outrun = () => new MayStillLand('the network did not take it', { cause: refusedAsOutrun(new Error('104')) });
+    await enter(ADA, 'emp_outrun_o1');
+    sendsFail(outrun());
+    onTheNextSend(async () => {
+      onTheNextSend(async () => sendsFail(null));
+    });
+    /* RED WHEN: a charge that lands while the anchor is on its way ends it, and the person is asked to reload. */
+    expect((await anchorTheRecordsHere(throughAView(doorsOf(ADA)))).anchored).toBe(1);
+    expect(log.filter((l) => l === 'ada sent')).toHaveLength(2);
+    log.length = 0;
+    await enter(ADA, 'emp_outrun_o2');
+    sendsFail(outrun());
+    /* RED WHEN: a device makes it again without end, or its last try does not say what the person can do. */
+    await expect(anchorTheRecordsHere(throughAView(doorsOf(ADA)))).rejects.toThrow(
+      /the anchor was not sent \(.*\)\. Reload the page and anchor again/u
+    );
+    expect(log.filter((l) => l === 'ada sent')).toHaveLength(3);
+    sendsFail(null);
+    await anchorTheRecordsHere(throughAView(doorsOf(ADA)));
+  });
+
+  it('WHAT A BEATEN ANCHOR CARRIED STAYS HELD HERE: ONLY ONE THAT CANNOT FAIL AFTER ITS FEE LETS ITS ENTRIES GO', async () => {
+    for (const [placement, left] of [
+      ['fallible', 1],
+      ['guaranteed', 0]
+    ] as const) {
+      await enter(ADA, `emp_beaten_${placement}`);
+      const d = doorsOf(ADA);
+      const told = {
+        ...d,
+        builder: {
+          ...d.builder,
+          anchor: async (i: Parameters<typeof d.builder.anchor>[0]) => ({ ...(await d.builder.anchor(i)), placement })
+        },
+        handOver: theWalletSends(async () => undefined)
+      };
+      await anchorTheRecordsHere(throughAView(told));
+      /* RED WHEN: a beaten anchor told as sent makes this device forget the entries it holds the service to. */
+      expect(enteredOnThisPage(CO).filter((e) => e.id === `emp_beaten_${placement}`)).toHaveLength(left);
+    }
+    await anchorTheRecordsHere(throughAView(doorsOf(ADA)));
+    expect(enteredOnThisPage(CO)).toEqual([]);
+  });
+
   it("THE BATCH'S HEADER NAMES WHO HOLDS THE ACCOUNT AS THE HISTORY SHOWS IT, AND A DEVICE WHOSE WALLET READ OTHER HOLDERS SENDS NOTHING", async () => {
     await enter(ADA, 'emp_holders_named_h1');
     const d = doorsOf(ADA);
@@ -738,11 +790,11 @@ describe('THE ONE-A-DAY ANCHOR, ON THE WAY INTO THE COMPANY', { timeout: 120_000
       onChain: async () => onChainOf([], acmeHeldNow()),
       service: {
         ...d.service,
-        callState: async () => ({ account: ADDRESS, accountState: EMPTY_HEAD, parameters: '', blockHash: 'b' }),
-        sendProven: async () => {
-          log.push('sent');
-        }
-      }
+        callState: async () => ({ account: ADDRESS, accountState: EMPTY_HEAD, parameters: '', blockHash: 'b' })
+      },
+      handOver: theWalletSends(async () => {
+        log.push('sent');
+      })
     };
     log.length = 0;
     /* RED WHEN: a company with no batch yet is taken as anchored within the day, so its first anchor never comes between raises. */
@@ -833,14 +885,14 @@ describe("A COMPANY'S FIRST ANCHOR HOLDS THE RECORDS IT WAS FOUNDED WITH, ENTERE
     onChain: otherChain.onChain,
     service: {
       callState: async () => onlyTheAccountAtABlock(OTHER_ADDRESS, "Eve's anchor"),
-      sendProven: async (_company, tx) => {
-        const { previous, batch, held, tag } = anchorCallOf(tx);
-        otherChain.move(previous, batch, held, tag);
-      },
       sealedProposals: async (company) => await readCompany((reads) => reads.listProposals(), company),
       foundingRecords: foundingRecordsOver(apiAs('eve'), OTHER),
       ...over
     },
+    handOver: theWalletSends(async (tx) => {
+      const { previous, batch, held, tag } = anchorCallOf(tx);
+      otherChain.move(previous, batch, held, tag);
+    }),
     builder
   });
 
@@ -953,7 +1005,7 @@ describe("A COMPANY'S FIRST ANCHOR HOLDS THE RECORDS IT WAS FOUNDED WITH, ENTERE
     expect(otherChain.landed).toEqual([]);
     expect(await headers(OTHER)).toEqual([]);
     /* Eve's founding device kept her first roster and first state with the company. */
-    const roster = signCompanyFiling(
+    const roster = signedWithItsEntry(
       sealRoster(OTHER, { name: 'Other', signers: [] }, 1, 0, KEY),
       EVE.signingSecret as Hex
     );
@@ -965,7 +1017,7 @@ describe("A COMPANY'S FIRST ANCHOR HOLDS THE RECORDS IT WAS FOUNDED WITH, ENTERE
     await (await recordsUnder(OTHER)).put(roster);
     await (await recordsUnder(OTHER)).put(state);
     /* The service serves a first roster another key signed in place of Eve's, and no first state. */
-    const forgedRoster = signCompanyFiling(
+    const forgedRoster = signedWithItsEntry(
       sealRoster(OTHER, { name: 'Other', signers: [] }, 1, 0, KEY),
       newSigningKeypair().secret
     );

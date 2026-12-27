@@ -4,6 +4,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 
 import { HEX64, HEX64 as VAULT, type Sealed } from '../core/crypto.js';
 import { canonical, type Hex, sign, signingPublicKeyOf, toHex, utf8, verify } from '../core/crypto.js';
+import { RefusedBecause } from '../core/refused-because.js';
 import type { Purpose } from '../core/sealed-records.js';
 import { accountPath } from './account-paths.js';
 import type { ManifestEntry } from './record-manifest.js';
@@ -73,9 +74,9 @@ export interface WireVersion {
 }
 
 /** Thrown for any message that is not what it says it is. The reason is in the message. */
-export class SealedRecordWireRefused extends Error {
+export class SealedRecordWireRefused extends RefusedBecause {
   constructor(readonly why: string) {
-    super(`a sealed record on the wire was refused: ${why}. Nothing was filed or read from it.`);
+    super(`a sealed record on the wire was refused: ${why}.`, 'Nothing was filed or read from it.');
     this.name = 'SealedRecordWireRefused';
   }
 }
@@ -456,6 +457,11 @@ export type FiledVaultVersions = readonly (FiledPoolVersion | PassedOverVersion)
 /** One company's vault records: each record's store, and many records read in one read of the company. */
 export interface VaultRecordsUnder {
   of(record: WireRecord): SealedPoolStore;
+  /**
+   * Files the next version with its filer's entries in one write, or keeps neither; the newest version filed again as
+   * it is answers as filed.
+   */
+  file(record: WireRecord, vault: string, rec: SealedPool, entries: readonly ManifestEntry[]): Promise<void>;
   /** Each record asked, in order, from one read of the company: its newest version alone (none if never filed), or every version. */
   readEach(asked: readonly VaultRecordAsked[]): Promise<readonly FiledVaultVersions[]>;
 }

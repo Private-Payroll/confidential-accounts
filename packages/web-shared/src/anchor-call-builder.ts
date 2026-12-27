@@ -49,19 +49,12 @@ export function anchorPlacementOf(
   return c.guaranteed !== undefined && c.guaranteed !== null ? 'guaranteed' : 'unread';
 }
 
-/* An anchor only where a beaten call costs nothing; a recovery's checks exceed the guaranteed budget, so a beaten one
- * pays its fee and is read off the chain (`RoundOnChain.failedCalls`), said, and carried out again. */
-const ANCHOR_CALL_MAY_LAND_IN: Readonly<Record<'anchor' | 'recoverAnchor', readonly ('guaranteed' | 'fallible')[]>> = {
-  anchor: ['guaranteed'],
-  recoverAnchor: ['guaranteed', 'fallible']
-};
-
 /** Where an anchor call this device built lands in its transaction, as read off it. */
 export type AnchorPlacement = 'guaranteed' | 'fallible';
 
 /**
  * One anchor call, built and proved here: the batch folded into the head this device read, refused before it is proved
- * unless it lands in the guaranteed section and the state given still holds that head.
+ * unless the state given still holds that head; handed back with the section of its transaction it lands in.
  */
 export async function buildAnchorCall(
   deps: GovernedCallDeps,
@@ -74,8 +67,8 @@ export async function buildAnchorCall(
     /** Who held the account as this device judged the batch, as its header names them; the call is refused unless they still do. */
     readonly held: Pick<BatchHolders, 'approvals' | 'signerRoot'>;
   }
-): Promise<{ proven: Uint8Array }> {
-  return { proven: (await buildAnAnchorCall(deps, input, 'anchor', [], {})).proven };
+): Promise<{ proven: Uint8Array; placement: AnchorPlacement }> {
+  return await buildAnAnchorCall(deps, input, 'anchor', [], {});
 }
 
 /**
@@ -199,13 +192,6 @@ async function buildAnAnchorCall(
     if (placement === 'unread') {
       throw new AnchorNotBuilt(
         'the transaction built is not one anchor call this device can read. Reload the page to use the current build',
-        { recovery }
-      );
-    }
-    if (!ANCHOR_CALL_MAY_LAND_IN[circuit].includes(placement)) {
-      throw new AnchorNotBuilt(
-        'the call would land where, if another device anchored first, its fee would be paid and nothing written. Reload the ' +
-          'page and anchor again',
         { recovery }
       );
     }

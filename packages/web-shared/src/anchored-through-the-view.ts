@@ -22,24 +22,20 @@ const serviceThrough = (view: CompanyView<unknown>, service: AnchorDoors['servic
       { kind: 'roster', id: ROSTER_ID, every: true }
     ]);
     return { state: firstOf(s, view.company, 'state', state), roster: firstOf(r, view.company, 'roster', ROSTER_ID) };
-  },
-  sendProven: async (_accountId, tx) => (await view.write([{ to: 'proven', tx }]))[0]
+  }
 });
 
-/** Refused: what each anchoring attempt reads and sends through its own view (`throughTheView`), never through this door. */
+/** Refused: what each anchoring attempt reads through its own view (`throughTheView`), never through this door. */
 const throughEachAttempt = (what: string) => async (): Promise<never> => {
-  throw new Error(
-    `the anchor's ${what} goes through each attempt's own view of the company, so nothing was read or sent here`
-  );
+  throw new Error(`the anchor's ${what} goes through each attempt's own view of the company, so nothing was read here`);
 };
 
-/** The anchor's service for a step that holds a view: the account's calls on the chain through it; the proposals, the
- * founding records and the send are each attempt's own view's (`throughTheView`), so here they refuse. */
+/** The anchor's service for a step that holds a view: the account's calls on the chain through it; the proposals and
+ * the founding records are each attempt's own view's (`throughTheView`), so here they refuse. */
 export const anchorServiceThrough = (held: GovernedView): AnchorDoors['service'] => ({
   callState: governedCallServiceThrough(held).callState,
   sealedProposals: throughEachAttempt('read of the proposals'),
-  foundingRecords: throughEachAttempt('read of its founding records'),
-  sendProven: throughEachAttempt('send')
+  foundingRecords: throughEachAttempt('read of its founding records')
 });
 
 /** The doors one attempt reads and writes through: the step's current view's. */
@@ -78,15 +74,6 @@ export const heldHere = async (doors: AnchorDoors, asked: RecordsAsked): Promise
   });
   await view.directory();
   return view.held(asked);
-};
-
-/**
- * The account's anchors read again now, never from a kept answer: what a send is watched by. Through the step's
- * current view, counted there.
- */
-export const chainNowOf = (doors: AnchorDoors): (() => Promise<AnchorsOnChain>) => {
-  const held = doors.view;
-  return () => held.current().doors.onChainNow();
 };
 
 /**

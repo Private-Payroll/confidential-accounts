@@ -70,7 +70,6 @@ const channelFor = (answers: unknown[]): Channel => {
   return {
     answer: (a: unknown) => once(a),
     refuse: (r: unknown) => once({ refused: r }),
-    progress: () => false,
     over: () => done,
     stop: () => undefined
   };

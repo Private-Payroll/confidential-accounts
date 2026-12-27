@@ -28,17 +28,6 @@ export const claimHeld = async (s: CompanyScope, key: string, lapsesAfterMs: num
     AND claimed_at > now() - make_interval(secs => ${lapsesAfterMs / 1000}::double precision)`
   ).length === 1;
 
-/**
- * Counts the claim taken at `position` as taken now, so it lapses its bound after this moment.
- * @returns false when it lapsed and another request took it since.
- */
-export const renewClaim = async (s: CompanyWrite, key: string, position: number): Promise<boolean> =>
-  (
-    await s.sql`
-    UPDATE company_claims SET claimed_at = now()
-    WHERE company = ${s.company} AND key = ${key} AND position = ${position} RETURNING 1`
-  ).length === 1;
-
 /** Releases the claim taken at `position`; one taken again since it lapsed stays its new holder's. */
 export const releaseClaim = async (s: CompanyWrite, key: string, position: number): Promise<void> => {
   await s.sql`DELETE FROM company_claims WHERE company = ${s.company} AND key = ${key} AND position = ${position}`;

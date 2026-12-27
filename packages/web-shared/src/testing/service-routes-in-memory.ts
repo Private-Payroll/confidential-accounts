@@ -7,13 +7,14 @@ import {
   companyWirePaths,
   wirePaths
 } from 'vaults-core/midnight/sealed-record-wire.js';
-import type { InvitationSend } from 'vaults-web-shared/invitation-on-device.js';
-import { type ServiceCall, serviceCallOf } from 'vaults-web-shared/records-source.js';
+import type { InvitationSend } from 'vaults-web-shared/invitation-refusals.js';
+import { type ServiceCall } from 'vaults-web-shared/records-source.js';
+import { serviceCallOf } from 'vaults-web-shared/service-asks.js';
 import { z } from 'zod';
 
 /**
- * What a test's service answers itself; a route left out is answered here, and a directory left out is refused.
- * `newest` left out is `as-held`: read off the newest version the service holds of each record.
+ * What a test's service answers itself; a route left out is answered here, a directory left out is refused. `newest`
+ * left out is `as-held`: the newest version it holds of each record. Entries taken with filings are counted either way.
  */
 export interface RoutesKept {
   readonly joined?: true;
@@ -65,6 +66,24 @@ const newestHeld = (call: ServiceCall, company: string, names: readonly z.infer<
     })
   );
 
+const entrySent = z.object({ store: z.string(), kind: z.string(), id: z.string(), version: z.number() });
+type Taken = Map<string, number>;
+const keyOf = (r: z.infer<typeof named>): string => `${r.store}:${r.kind}:${r.id}`;
+
+/** Counts the entries a write the service took carried: beside what it files, and inside a company record's own body. */
+const entriesTaken = (taken: Taken, init: { readonly body?: unknown } | undefined): void => {
+  const seen = (value: unknown): void => {
+    if (typeof value !== 'object' || value === null) return;
+    const entry = entrySent.safeParse(value);
+    if (entry.success && 'filedBy' in value && 'digest' in value)
+      taken.set(keyOf(entry.data), Math.max(taken.get(keyOf(entry.data)) ?? 0, entry.data.version));
+    for (const [field, inner] of Object.entries(value))
+      if (field === 'body' && typeof inner === 'string' && inner.startsWith('{')) seen(JSON.parse(inner));
+      else seen(inner);
+  };
+  if (typeof init?.body === 'string') seen(JSON.parse(init.body));
+};
+
 const joinedCompanyRecords = (call: ServiceCall, company: string, init: RequestInit | undefined) =>
   Promise.all(
     listOf(init, companyAsked).map((a) =>
@@ -90,7 +109,8 @@ const answeredHere = async (
   call: ServiceCall,
   path: string,
   init: RequestInit | undefined,
-  kept: RoutesKept
+  kept: RoutesKept,
+  taken: Taken
 ): Promise<{ readonly body: unknown } | null> => {
   const matched = ACCOUNT_ROUTE.exec(path);
   if (matched?.[1] === undefined) return null;
@@ -108,26 +128,33 @@ const answeredHere = async (
   }
   if (path === manifestPaths.newest(company) && method === 'POST' && kept.newest !== 'by-the-test') {
     const names = listOf(init, named);
-    return {
-      body: { versions: kept.newest === 'none-entered' ? names.map(() => 0) : await newestHeld(call, company, names) }
-    };
+    const held = kept.newest === 'none-entered' ? names.map(() => 0) : await newestHeld(call, company, names);
+    return { body: { versions: names.map((n, i) => Math.max(held[i]!, taken.get(keyOf(n)) ?? 0)) } };
   }
   return null;
 };
 
 /** `call`, a test's own service, with the read routes a view asks; each joined read is answered in the order asked. */
-export const readRoutesOver =
-  (call: ServiceCall, kept: RoutesKept = {}): ServiceCall =>
-  async (path, init) => {
-    const here = await answeredHere(call, path, init, kept);
-    return here === null ? call(path, init) : here.body;
+export const readRoutesOver = (call: ServiceCall, kept: RoutesKept = {}): ServiceCall => {
+  const taken: Taken = new Map();
+  return async (path, init) => {
+    const here = await answeredHere(call, path, init, kept, taken);
+    if (here !== null) return here.body;
+    const answer = await call(path, init);
+    entriesTaken(taken, init);
+    return answer;
   };
+};
 
 /** `send`, a test's own service answered by status and body, with the same read routes as `readRoutesOver`. */
 export const readRoutesOverSend = (send: InvitationSend, kept: RoutesKept = {}): InvitationSend => {
   const call = serviceCallOf(send);
+  const taken: Taken = new Map();
   return async (path, init) => {
-    const here = await answeredHere(call, path, init, kept);
-    return here === null ? send(path, init) : { status: 200, body: here.body };
+    const here = await answeredHere(call, path, init, kept, taken);
+    if (here !== null) return { status: 200, body: here.body };
+    const answer = await send(path, init);
+    if (answer.status < 300) entriesTaken(taken, init);
+    return answer;
   };
 };

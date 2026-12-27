@@ -1,43 +1,34 @@
 import type { ActIntent } from 'midnight-identity/profile/request';
-import type { Hex } from 'vaults-core/core/crypto.js';
 import { openedWithAnyKey } from 'vaults-core/core/company-key.js';
+import type { Hex } from 'vaults-core/core/crypto.js';
 import { openFromInbox } from 'vaults-core/core/sealed-records.js';
 import type { PendingSignerPayload } from 'vaults-core/core/types.js';
-import { SeatMayNotInvite, refuseASeatThatMayNotInvite } from 'vaults-web-shared/invitation-on-device.js';
-import { nothingWasSentBy } from 'vaults-web-shared/governed-call-on-device.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { InvitationNotBound } from 'vaults-web-shared/company-change-on-device.js';
-import { seatSignerOnDevice } from 'vaults-web-shared/signer-by-link.js';
+import { nothingWasSentBy } from 'vaults-web-shared/governed-call-on-device.js';
+import { refuseASeatThatMayNotInvite, SeatMayNotInvite } from 'vaults-web-shared/invitation-refusals.js';
 import { FiledNotEntered } from 'vaults-web-shared/record-entered-here.js';
+import { seatSignerOnDevice } from 'vaults-web-shared/signer-by-link.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
+
+import { governanceDoorsFor } from './company-doors-of-the-step.js';
+import { type CompanyChain, type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import {
-  companyReachFor,
-  governanceDoorsFor,
-  keptReach,
-  type CompanyChain,
-  type CompanyReach
-} from './company-reach.js';
-import { type Handed } from './hand-over-in-the-wallet.js';
-import {
-  codeOfError,
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
+  codeOfError,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
+import { type Handed } from './hand-over-in-the-wallet.js';
 import { invitingSeatOf } from './invite.js';
 import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 
-/*
- * PROPOSING THE SEAT OF A PERSON WHO JOINED BY A LINK OR A CODE, IN THE WALLET. Their request for a seat waits on the
- * company; this wallet's seat raises the proposal to seat their leaf at the address their own wallet signed, which is
- * this seat's approval, once the fingerprint the person read out is the one their request makes. Their seat's rights
- * are the ones their own seat was made with. A request that carries no address their wallet signed is refused before
- * anything is sent, with words to withdraw it: nobody could take that seat. This wallet's seat is named in the proposal
- * as who invited them. The proposal then waits for the approvals the account needs; the person's wallet takes the seat.
- */
+/* Proposes, with this wallet's seat, the seat of a person who joined by link or code, at the address their wallet
+ * signed and once the fingerprint they read out matches; a request with no such address is refused: nobody could take it. */
 
 /** What the action reads the company with: the wallet's own chain and builder, and the account's commitments. */
 export interface RaiseWaitingSignerReach {
@@ -54,7 +45,7 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   key: `act.raise-waiting-signer.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
-const said = (e: unknown): string => String((e as Error)?.message ?? e);
+const said = messageOf;
 
 /** The rights the waiting person's own seat was made with, read from their request as the company's key opens it. */
 const scopeOfTheRequest = (r: CompanyReach, signerId: string): Hex => {

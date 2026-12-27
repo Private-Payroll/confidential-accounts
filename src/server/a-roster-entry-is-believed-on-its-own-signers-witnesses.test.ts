@@ -12,8 +12,8 @@ import { invitationIdOf, newInvitationToken } from 'vaults-core/core/invitation.
 import { type RosterSecrets, sealRoster, signedFoundingRoster } from 'vaults-core/core/roster-record.js';
 import type { Account, Signer } from 'vaults-core/core/types.js';
 import { signVaultKeys, vaultKeyIndexOf } from 'vaults-core/core/vault-keys.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
-import { type SealedCompanyRecord, signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { type SealedCompanyRecord, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { directoryEntryMade, type DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
 import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
 import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
@@ -30,6 +30,7 @@ import {
   proposalIdentityOfTheContract
 } from 'vaults-web-shared/testing/invitation-approved.js';
 import { anchoredOver, anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { foundingRecordsOver, viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -163,7 +164,7 @@ const doorsOf = (s: Seat): RosterDoors => ({
 /** Ada's device files the roster's next version as `next` says, through the service's own roster route, which takes it from her believed seat. */
 const adaFiles = async (next: RosterSecrets) => {
   const version = ((await served()).roster?.version ?? 0) + 1;
-  const rec = signCompanyFiling(sealRoster(CO, next, version, 0, KEY), ADA.signingSecret as Hex);
+  const rec = signedWithItsEntry(sealRoster(CO, next, version, 0, KEY), ADA.signingSecret as Hex);
   const r = await sendAs('ada')(`/api/accounts/${CO}/roster`, {
     method: 'POST',
     body: JSON.stringify({
@@ -548,7 +549,7 @@ describe("EACH ROSTER ENTRY IS BELIEVED ON ITS OWN SIGNER'S WITNESSES, NOT ON WH
   });
 
   it('A FIRST ROSTER SERVED AGAIN, NOT SIGNED BY THE FOUNDING SEAT, IS REFUSED WHOLE', async () => {
-    const forged = signCompanyFiling(sealRoster(CO, HONEST, 1, 0, KEY), newSigningKeypair().secret);
+    const forged = signedWithItsEntry(sealRoster(CO, HONEST, 1, 0, KEY), newSigningKeypair().secret);
     /* RED WHEN: a version 1 is believed on anything but the founding seat's key, though the directory holds that seat's entry. */
     await expect(
       rosterBelievedHere({ ...(await served()), roster: forged }, KEY, {
@@ -570,7 +571,7 @@ describe("EACH ROSTER ENTRY IS BELIEVED ON ITS OWN SIGNER'S WITNESSES, NOT ON WH
         own: { signerId: ID[s.person]!, signingPublicKey: signingPublicKeyOf(s.signingSecret as Hex) }
       });
     /* Ada's seat signs a first roster again: the same signers, sealed again, so other bytes than the first anchor holds. */
-    const again = signCompanyFiling(sealRoster(CO, HONEST, 1, 0, KEY), ADA.signingSecret as Hex);
+    const again = signedWithItsEntry(sealRoster(CO, HONEST, 1, 0, KEY), ADA.signingSecret as Hex);
     for (const s of [ADA, BO]) {
       /* RED WHEN: a first roster the founding seat signed is believed though the company's first anchor holds another - on her own device too. */
       await expect(readServed(s, again), s.person).rejects.toThrow(
@@ -621,7 +622,7 @@ describe("EACH ROSTER ENTRY IS BELIEVED ON ITS OWN SIGNER'S WITNESSES, NOT ON WH
         wrappingPublicKey: 'ab'.repeat(32) as Hex,
         role: 'admin'
       };
-      const rec = signCompanyFiling(
+      const rec = signedWithItsEntry(
         sealRoster(OTHER, { name: 'Other', signers: [eve] }, version, 0, KEY),
         EVE.signingSecret as Hex
       );
@@ -651,7 +652,7 @@ describe("EACH ROSTER ENTRY IS BELIEVED ON ITS OWN SIGNER'S WITNESSES, NOT ON WH
 
   it('A VERSION FILED BY A SEAT THE DEVICE DOES NOT BELIEVE IS REFUSED WHOLE', async () => {
     const now = await served();
-    const forged = signCompanyFiling(
+    const forged = signedWithItsEntry(
       sealRoster(CO, HONEST, now.roster!.version + 1, 0, KEY),
       newSigningKeypair().secret
     );
@@ -791,7 +792,7 @@ describe('A ROSTER THAT LEAVES OUT A SIGNER THE CHAIN SEATS IS REFUSED, AND NO C
     const now = (await served()).roster!;
     /* Bo's device reads the version now served, and is then served another record under that version. */
     expect((await readOnDevice(devices[1]!)).version).toBe(now.version);
-    const twin = signCompanyFiling(sealRoster(CO, WITH_CY, now.version, 0, KEY), ADA.signingSecret as Hex);
+    const twin = signedWithItsEntry(sealRoster(CO, WITH_CY, now.version, 0, KEY), ADA.signingSecret as Hex);
     /* RED WHEN: a second record under the version a device believed is read as that version - bytes no entry names. */
     await expect(readOnDevice(devices[1]!, twin)).rejects.toThrow(/no entry in the company's records names it/u);
     /* The committee as the roster names it, with Cy, is not refused for want of a signer. */
@@ -819,13 +820,13 @@ describe('A ROSTER SHORT OF A SEAT THE CHAIN HOLDS, WHILE A DIRECTORY VERSION IS
         onChain: acmeChain.onChain,
         service: {
           callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
-          sendProven: async (_c, tx) => {
-            const { previous, batch, held, tag } = anchorCallOf(tx);
-            acmeChain.move(previous, batch, held, tag);
-          },
           sealedProposals: async (c) => await keptNow.at(c).read((r) => r.listProposals()),
           foundingRecords: foundingRecordsOver(apiAs('ada'), CO)
         },
+        handOver: theWalletSends(async (tx) => {
+          const { previous, batch, held, tag } = anchorCallOf(tx);
+          acmeChain.move(previous, batch, held, tag);
+        }),
         builder: { ...anchorFunctions, anchor: anchorSentInATest }
       })
     );

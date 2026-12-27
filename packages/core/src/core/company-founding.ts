@@ -125,9 +125,9 @@ export function foundTheCompanyHere(input: {
  * service that answers it and the page that shows it.
  */
 export const COMPANY_CREATION_STATES = [
-  /** Nothing is recorded for its account: the deploy has not been sent. */
+  /** Nothing is recorded for its account: the wallet records its deploy before it sends it. */
   'not-created',
-  /** The deploy is recorded and sent, and the chain does not show the account yet. */
+  /** The deploy is recorded, can still land, and the chain does not show the account yet. */
   'deploy-sent',
   /** The deploy is recorded, never landed, and can no longer land: it is carried again, the same account. */
   'deploy-expired',
@@ -135,8 +135,6 @@ export const COMPANY_CREATION_STATES = [
   'finish-owed',
   /** As above, and the second step recorded can no longer land: it is carried again, the same signature. */
   'finish-expired',
-  /** The second step was just sent. An answer to sending it, never a standing read from the chain. */
-  'finish-sent',
   /** The account carries this build's circuits, and is not yet committed to the company's pay-record key. */
   'pay-key-owed',
   /** The account carries this build's circuits and is committed to the pay-record key. */
@@ -146,3 +144,11 @@ export const COMPANY_CREATION_STATES = [
 ] as const;
 
 export type CompanyCreationState = (typeof COMPANY_CREATION_STATES)[number];
+
+/** The standings in which the account's deploy has landed. */
+export const DEPLOY_LANDED: ReadonlySet<CompanyCreationState> = new Set<CompanyCreationState>([
+  'finish-owed',
+  'finish-expired',
+  'pay-key-owed',
+  'finished'
+]);

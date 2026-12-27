@@ -20,7 +20,7 @@ const ACCOUNT = 'c0'.repeat(32);
 const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   calls: 0,
   seat: null as unknown,
@@ -182,9 +182,8 @@ const stopped = (refused?: string) => ({
   of: 'stopped',
   step: 3,
   steps: 4,
-  relayed: 0,
   unconfirmed: 0,
-  why: refused === undefined ? 'relay-refused' : 'check-failed',
+  why: refused === undefined ? 'call-refused' : 'check-failed',
   ...(refused === undefined ? {} : { refused })
 });
 const NEW_POLICY = {
@@ -414,7 +413,7 @@ describe("what the wallet's refusals come to on the page", () => {
     expect(await m.raisePolicyBar('u1', aViewOf('acc_Company00001'), 3, { policyBar: 2, seated: 4 })).toMatchObject({
       why: 'other'
     });
-    kr.ended = { of: 'stopped', step: 3, steps: 4, relayed: 1, unconfirmed: 0, why: 'went-quiet' };
+    kr.ended = { of: 'stopped', step: 3, steps: 4, unconfirmed: 1, why: 'went-quiet' };
     expect(await m.raisePolicyBar('u1', aViewOf('acc_Company00001'), 3, { policyBar: 2, seated: 4 })).toMatchObject({
       handedOver: true
     });
@@ -469,7 +468,6 @@ describe('a change of the approvals a policy change needs', () => {
     kr.ended = {
       of: 'done',
       steps: 5,
-      relayed: 2,
       outcome: { state: 'waiting-for-approvals', proposal: 'prop_0001', approvals: 1, needed: 3 }
     };
     expect(await m.raisePolicyBar('u1', aViewOf('acc_Company00001'), 4, { policyBar: null, seated: 4 })).toEqual({
@@ -491,7 +489,7 @@ describe('raising a spending policy', () => {
     const m = await load();
     const now = () => 1_700_000_000_999;
     kr.acts = [];
-    kr.ended = { of: 'done', steps: 5, relayed: 2, outcome: { state: 'ready-to-carry', proposal: 'prop_0002' } };
+    kr.ended = { of: 'done', steps: 5, outcome: { state: 'ready-to-carry', proposal: 'prop_0002' } };
     await m.raisePolicy('u1', aViewOf('acc_Company00001'), { ...NEW_POLICY, current: null }, undefined, now, REGISTRY);
     await m.raisePolicy(
       'u1',
@@ -511,7 +509,6 @@ describe('raising a spending policy', () => {
     kr.ended = {
       of: 'done',
       steps: 5,
-      relayed: 2,
       outcome: { state: 'waiting-for-approvals', proposal: 'prop_0003', approvals: 1, needed: 2 }
     };
     expect(

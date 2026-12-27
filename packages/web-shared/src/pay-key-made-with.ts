@@ -1,12 +1,13 @@
 /** The pay key a run was made with, and the refusal of an approval this device could not make again; no contract loaded. */
 import type { Hex } from 'vaults-core/core/crypto.js';
+import { RefusedBecause } from 'vaults-core/core/refused-because.js';
 
 import type { RunMadeHere } from './what-this-device-made.js';
 
 /** Why an approval was not built: this device could not make again what the proposal pays. */
-export class NotMadeOnThisDevice extends Error {
+export class NotMadeOnThisDevice extends RefusedBecause {
   constructor(why: string, options?: ErrorOptions) {
-    super(`${why} Nothing was built or sent.`, options);
+    super(why, 'Nothing was built or sent.', options);
     this.name = 'NotMadeOnThisDevice';
   }
 }

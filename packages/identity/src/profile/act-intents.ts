@@ -3,112 +3,25 @@
  * bytes the page built, and an action or field not named here is refused before anything is shown.
  */
 
-/** What one field of an action may be; `words` is the page's own text, shown as the page's and never read as fact. */
-export type IntentFieldKind =
-  'company' | 'account' | 'vault' | 'seat' | 'amount' | 'token' | 'record' | 'words' | 'join-code';
-
-/**
- * A call to the service an action may ask the page to make for it, `:name` standing for one path segment; `sends` and
- * `sendsWith: 'tx'` mark a call that hands a transaction to the chain. Every answer is checked before it is relied on.
- */
-export interface CallRoute {
-  readonly method: 'GET' | 'PUT' | 'POST';
-  readonly path: string;
-  readonly sends?: boolean;
-  /** A call to it sends only when its body carries a transaction under this name. */
-  readonly sendsWith?: 'tx';
-  /**
-   * A POST that only reads: the service answers it and keeps nothing of it. Every other call that is not a GET writes,
-   * and the wallet counts it as something that left it.
-   */
-  readonly reads?: true;
-  /** The only query parameters a call to it may carry, each once with a plain value; none unless named. */
-  readonly query?: readonly string[];
-}
-
-/**
- * What one part of an action's outcome may be: sixty-four hex characters (a vault's address, or a transaction the chain
- * names), a whole number, a short code, or the name of one of the company's records (a run or a proposal it raised).
- */
-export type OutcomeKind = 'vault' | 'count' | 'code' | 'record';
-
-/** The fields one action takes (each required unless `optional`), and the only relays and calls the page may make for it. */
-export interface IntentShape {
-  readonly fields: Readonly<Record<string, IntentFieldKind>>;
-  /** The fields an ask may leave out; every other field is required. */
-  readonly optional?: readonly string[];
-  readonly relays?: readonly string[];
-  /** The service calls the page makes for this action; any other is refused by both sides. */
-  readonly calls?: readonly CallRoute[];
-  /** What the action's end may tell the page besides its counts, all of it public: the only parts it may carry. */
-  readonly outcome?: Readonly<Record<string, OutcomeKind>>;
-}
-
-const SEGMENT = /^[A-Za-z0-9._~-]{1,128}$/u;
-
-/**
- * The route of `shape` a call matches, or null: same method, same path segment by segment, each `:name` one plain segment;
- * encoded, empty or dot segments, and a query the route does not name, match nothing.
- */
-/** Whether `shape` lists `route` itself: the same method and the same path, as written in its list. */
-export const listsRoute = (shape: IntentShape, route: Pick<CallRoute, 'method' | 'path'>): boolean =>
-  (shape.calls ?? []).some((c) => c.method === route.method && c.path === route.path);
-
-export function routeOf(shape: IntentShape, method: string, path: string): CallRoute | null {
-  if (typeof path !== 'string' || path.length > 512 || !path.startsWith('/api/')) return null;
-  const [bare, query, more] = path.split('?');
-  if (more !== undefined) return null;
-  const parts = bare!.split('/').slice(1);
-  if (parts.some((p) => !SEGMENT.test(p) || p === '.' || p === '..')) return null;
-  const asked = query === undefined ? [] : query.split('&').map((q) => q.split('='));
-  if (asked.some((q) => q.length !== 2 || !/^[a-z]{1,16}$/u.test(q[0]!) || !SEGMENT.test(q[1]!))) return null;
-  const names = asked.map((q) => q[0]!);
-  if (new Set(names).size !== names.length) return null;
-  for (const route of shape.calls ?? []) {
-    if (route.method !== method) continue;
-    const want = route.path.split('/').slice(1);
-    if (want.length !== parts.length) continue;
-    if (!names.every((n) => (route.query ?? []).includes(n))) continue;
-    if (want.every((w, i) => (w.startsWith(':') ? true : w === parts[i]))) return route;
-  }
-  return null;
-}
-
-/**
- * Whether one call to `route` with `body` hands a transaction to the chain, by the one rule wallet and page count sends
- * by; a body that does not read as JSON counts as a send, since it cannot be shown to carry nothing.
- */
-export function sendsIn(route: CallRoute, body: string | undefined): boolean {
-  if (route.sends !== true) return false;
-  if (route.sendsWith === undefined) return true;
-  if (body === undefined) return false;
-  try {
-    const read: unknown = JSON.parse(body);
-    const carried: unknown = read === null || typeof read !== 'object' ? undefined : Reflect.get(read, route.sendsWith);
-    return typeof carried === 'string' && carried.length > 0;
-  } catch {
-    return true;
-  }
-}
-
 import {
   ADMIT_PERSON_CALLS,
   APPROVE_PROPOSAL_CALLS,
   CHANGE_PERSON_CALLS,
+  CHANGE_SUPER_ADMINS_CALLS,
   CHANGE_THRESHOLD_CALLS,
   CHOOSE_COMPANY_SERVICE_CALLS,
   CREATE_VAULT_CALLS,
   FEE_SPONSORED,
-  FEE_SPONSORED_DONE,
   FINISH_COMPANY_CALLS,
-  FINISH_COMPANY_RELAYS,
   GRANT_READ_CALLS,
   ONE_OFF_PAYMENT_CALLS,
   PAY_RUN_CALLS,
   PRIVATE_DEPOSIT_CALLS,
+  PUBLIC_DEPOSIT_CALLS,
   RAISE_RUN_CALLS,
   READER_KEYS_CALLS,
   RECORDS_AND_UPKEEP_CALLS,
+  RECOVERY_CALLS,
   RETIRE_VAULT_CALLS,
   ROTATE_VAULT_SECRETS_CALLS,
   SERVICE_CHOICE_READS,
@@ -116,12 +29,30 @@ import {
   WITHDRAW_PROPOSAL_CALLS
 } from './act-intent-calls.js';
 
-export { FEE_SPONSORED, FEE_SPONSORED_DONE, FINISH_COMPANY_RELAYS, SERVICE_CHOICE_READS };
+export { FEE_SPONSORED, SERVICE_CHOICE_READS };
 
+export type { CallRoute, IntentFieldKind, IntentShape, OutcomeKind } from './act-intent-shape.js';
+export { entersOnly, listsRoute, routeOf, writesIn } from './act-intent-shape.js';
+
+import type { IntentShape } from './act-intent-shape.js';
 import { SEAT_INTENTS } from './act-intents-seats.js';
 import { UPKEEP_OUTCOME, VAULTS_CHANGED_OUTCOME } from './act-outcomes.js';
 
-/** Every action a wallet runs, by name. */
+/** What a deposit's ask names, private or public: `amount` of `token` into `vault`, which the page calls `called`. */
+const WHAT_A_DEPOSIT_NAMES = {
+  fields: Object.freeze({
+    record: 'record' as const,
+    company: 'company' as const,
+    account: 'account' as const,
+    vault: 'vault' as const,
+    token: 'token' as const,
+    amount: 'amount' as const,
+    called: 'words' as const
+  }),
+  optional: Object.freeze(['called'])
+} as const;
+
+/** Every action a wallet runs, by name. One that names a `vault` may carry `called`, the name the page gives it. */
 export const ACT_INTENTS = Object.freeze({
   /**
    * Finish creating the company this wallet drew the label for: its account sent and finished, its pay-record key's
@@ -129,7 +60,6 @@ export const ACT_INTENTS = Object.freeze({
    */
   'finish-company': Object.freeze({
     fields: Object.freeze({ company: 'company' as const }),
-    relays: FINISH_COMPANY_RELAYS,
     calls: FINISH_COMPANY_CALLS
   }),
   /** Give this seat's vault keys to the company: its directory entry and its vault keys offered and folded. */
@@ -139,8 +69,8 @@ export const ACT_INTENTS = Object.freeze({
     outcome: UPKEEP_OUTCOME
   }),
   /**
-   * Create a vault, or carry on setting one up (`vault`); `title`, `about` and `readers` are the page's words. With
-   * `retired`, the vault is adopted again under the proposal its retire carried out.
+   * Create a vault, or carry on setting one up (`vault`); `title`, `about` and `readers` are the page's words, `retired`
+   * the proposal whose retire is undone, and `beside` the unfinished vault the person chose to make another beside.
    */
   'create-vault': Object.freeze({
     fields: Object.freeze({
@@ -148,12 +78,14 @@ export const ACT_INTENTS = Object.freeze({
       company: 'company' as const,
       account: 'account' as const,
       vault: 'vault' as const,
+      called: 'words' as const,
       title: 'words' as const,
       about: 'words' as const,
       readers: 'words' as const,
-      retired: 'record' as const
+      retired: 'record' as const,
+      beside: 'vault' as const
     }),
-    optional: Object.freeze(['vault', 'title', 'about', 'readers', 'retired']),
+    optional: Object.freeze(['called', 'vault', 'title', 'about', 'readers', 'retired', 'beside']),
     calls: CREATE_VAULT_CALLS,
     outcome: Object.freeze({
       vault: 'vault' as const,
@@ -162,25 +94,34 @@ export const ACT_INTENTS = Object.freeze({
       needed: 'count' as const,
       said: 'code' as const,
       stopped: 'code' as const,
+      unfinished: 'count' as const,
       ...UPKEEP_OUTCOME
     })
   }),
-  /** Put `amount` of the private token `token` into `vault`: built, proved and paid in the wallet, sent through the page. */
+  /** Put `amount` of the private token `token` into `vault`, which the page calls `called`: made and sent by the wallet. */
   'private-deposit': Object.freeze({
-    fields: Object.freeze({
-      record: 'record' as const,
-      company: 'company' as const,
-      account: 'account' as const,
-      vault: 'vault' as const,
-      token: 'token' as const,
-      amount: 'amount' as const
-    }),
+    ...WHAT_A_DEPOSIT_NAMES,
     calls: PRIVATE_DEPOSIT_CALLS,
     outcome: Object.freeze({
       vault: 'vault' as const,
       state: 'code' as const,
       created: 'vault' as const,
+      untilMinute: 'count' as const,
       ...UPKEEP_OUTCOME
+    })
+  }),
+  /**
+   * Put `amount` of the public token `token` into `vault`, which the page calls `called`, publicly: made and sent by the
+   * wallet. It ends saying where the deposit is: `landed` in a transaction, or not seen and landing by `untilMinute` at most.
+   */
+  'public-deposit': Object.freeze({
+    ...WHAT_A_DEPOSIT_NAMES,
+    calls: PUBLIC_DEPOSIT_CALLS,
+    outcome: Object.freeze({
+      vault: 'vault' as const,
+      state: 'code' as const,
+      landed: 'vault' as const,
+      untilMinute: 'count' as const
     })
   }),
   /**
@@ -193,6 +134,7 @@ export const ACT_INTENTS = Object.freeze({
       company: 'company' as const,
       account: 'account' as const,
       vault: 'vault' as const,
+      called: 'words' as const,
       token: 'token' as const,
       amount: 'amount' as const,
       payee: 'words' as const,
@@ -201,7 +143,17 @@ export const ACT_INTENTS = Object.freeze({
       proposal: 'record' as const,
       vendor: 'record' as const
     }),
-    optional: Object.freeze(['vault', 'token', 'amount', 'payee', 'payeeName', 'reason', 'proposal', 'vendor']),
+    optional: Object.freeze([
+      'called',
+      'vault',
+      'token',
+      'amount',
+      'payee',
+      'payeeName',
+      'reason',
+      'proposal',
+      'vendor'
+    ]),
     calls: ONE_OFF_PAYMENT_CALLS,
     outcome: Object.freeze({
       state: 'code' as const,
@@ -255,6 +207,7 @@ export const ACT_INTENTS = Object.freeze({
       scope: 'seat' as const,
       coinKey: 'seat' as const,
       vault: 'vault' as const,
+      called: 'words' as const,
       token: 'token' as const,
       amount: 'amount' as const,
       payee: 'words' as const,
@@ -290,6 +243,7 @@ export const ACT_INTENTS = Object.freeze({
       'scope',
       'coinKey',
       'vault',
+      'called',
       'token',
       'amount',
       'payee',
@@ -332,15 +286,36 @@ export const ACT_INTENTS = Object.freeze({
       ...UPKEEP_OUTCOME
     })
   }),
+  /**
+   * Send the change of the super admins named `change`, once enough of them signed it, or with none named bring the
+   * company's vaults to the super admins its account shows; run by a super admin who may hold no seat.
+   */
+  'change-super-admins': Object.freeze({
+    fields: Object.freeze({
+      record: 'record' as const,
+      company: 'company' as const,
+      account: 'account' as const,
+      change: 'seat' as const
+    }),
+    optional: Object.freeze(['change']),
+    calls: CHANGE_SUPER_ADMINS_CALLS,
+    outcome: Object.freeze({
+      state: 'code' as const,
+      changed: 'count' as const,
+      left: 'count' as const,
+      notHeld: 'count' as const
+    })
+  }),
   /** Retire `vault` from the company's account, whatever it holds, raising or carrying on the retire. */
   'retire-vault': Object.freeze({
     fields: Object.freeze({
       record: 'record' as const,
       company: 'company' as const,
       account: 'account' as const,
-      vault: 'vault' as const
+      vault: 'vault' as const,
+      called: 'words' as const
     }),
-    optional: Object.freeze([]),
+    optional: Object.freeze(['called']),
     calls: RETIRE_VAULT_CALLS,
     outcome: Object.freeze({
       state: 'code' as const,
@@ -360,9 +335,10 @@ export const ACT_INTENTS = Object.freeze({
       company: 'company' as const,
       account: 'account' as const,
       threshold: 'amount' as const,
-      vault: 'vault' as const
+      vault: 'vault' as const,
+      called: 'words' as const
     }),
-    optional: Object.freeze(['vault']),
+    optional: Object.freeze(['called', 'vault']),
     calls: CHANGE_THRESHOLD_CALLS,
     outcome: Object.freeze({
       state: 'code' as const,
@@ -378,12 +354,14 @@ export const ACT_INTENTS = Object.freeze({
       company: 'company' as const,
       account: 'account' as const,
       vault: 'vault' as const,
+      called: 'words' as const,
       token: 'token' as const,
       periodLimit: 'amount' as const,
       periodStart: 'amount' as const,
       periodLength: 'amount' as const,
       bands: 'words' as const
     }),
+    optional: Object.freeze(['called']),
     calls: SET_POLICY_CALLS,
     outcome: Object.freeze({
       state: 'code' as const,
@@ -423,6 +401,7 @@ export const ACT_INTENTS = Object.freeze({
       period: 'words' as const,
       list: 'words' as const,
       vault: 'vault' as const,
+      called: 'words' as const,
       token: 'token' as const,
       form: 'words' as const,
       payees: 'amount' as const,
@@ -432,7 +411,7 @@ export const ACT_INTENTS = Object.freeze({
       indices: 'words' as const,
       proposal: 'record' as const
     }),
-    optional: Object.freeze(['run', 'list', 'payees', 'total', 'opensAt', 'closesAt', 'indices', 'proposal']),
+    optional: Object.freeze(['called', 'run', 'list', 'payees', 'total', 'opensAt', 'closesAt', 'indices', 'proposal']),
     calls: RAISE_RUN_CALLS,
     outcome: Object.freeze({
       state: 'code' as const,
@@ -457,12 +436,13 @@ export const ACT_INTENTS = Object.freeze({
       period: 'words' as const,
       list: 'words' as const,
       vault: 'vault' as const,
+      called: 'words' as const,
       token: 'token' as const,
       form: 'words' as const,
       payees: 'amount' as const,
       total: 'amount' as const
     }),
-    optional: Object.freeze(['run', 'list']),
+    optional: Object.freeze(['called', 'run', 'list']),
     calls: PAY_RUN_CALLS,
     outcome: Object.freeze({
       state: 'code' as const,
@@ -477,7 +457,7 @@ export const ACT_INTENTS = Object.freeze({
   }),
   /**
    * A recovery of the company's records on the chain and the person's own wallet alone: `raise` one, or `carry` one out
-   * from its file's parts; the person's own wallet pays each call's fee, so the page is asked for no call or relay.
+   * from its file's parts; our service is asked for each call's fee, and nothing else, before the person's own wallet pays.
    */
   recovery: Object.freeze({
     fields: Object.freeze({
@@ -496,7 +476,7 @@ export const ACT_INTENTS = Object.freeze({
       raisedAt: 'amount' as const
     }),
     optional: Object.freeze(['proposal', 'salt', 'lastRecovery', 'resumesFrom', 'root', 'seq', 'batch', 'raisedAt']),
-    calls: Object.freeze([]) as readonly CallRoute[],
+    calls: RECOVERY_CALLS,
     outcome: Object.freeze({
       state: 'code' as const,
       approvals: 'count' as const,
@@ -530,9 +510,10 @@ export const ACT_INTENTS = Object.freeze({
       record: 'record' as const,
       company: 'company' as const,
       account: 'account' as const,
-      vault: 'vault' as const
+      vault: 'vault' as const,
+      called: 'words' as const
     }),
-    optional: Object.freeze(['vault']),
+    optional: Object.freeze(['called', 'vault']),
     calls: ROTATE_VAULT_SECRETS_CALLS,
     outcome: Object.freeze({ state: 'code' as const, ...VAULTS_CHANGED_OUTCOME, ...UPKEEP_OUTCOME })
   }),

@@ -6,9 +6,11 @@ import * as L from '@midnightntwrk/ledger-v9';
 import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
 import { openAccount } from 'vaults-core/core/account.js';
 import { StaticAssetRegistry } from 'vaults-core/core/assets.js';
+import { toBase64 } from 'vaults-core/core/base64-bytes.js';
 import { fromHex, type Hex, newWrappingKeypair, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
 import { countedRightsOf } from 'vaults-core/core/seat-rights.js';
 import { roundsOnChainIn } from 'vaults-core/midnight/account-rounds-read.js';
+import type { ContractHistoryEntry } from 'vaults-core/midnight/contract-history.js';
 import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { payeeAddressFromKeys } from 'vaults-core/testing/payees.js';
 import {
@@ -22,7 +24,6 @@ import { changeThresholdAction } from 'vaults-wallet/actions/change-threshold';
 import { type StepContext, StepRefused } from 'vaults-wallet/actions/definition';
 import { oneOffPaymentAction } from 'vaults-wallet/actions/one-off-payment';
 import { stepOverItsCall } from 'vaults-wallet/actions/step-views.test-support';
-import { base64FromBytes } from 'vaults-wallet/chain/balance-for-page';
 import { rolesInAccountState } from 'vaults-wallet/chain/company-label-on-chain';
 import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import { companyViewFor, viewHeldOver } from 'vaults-web-shared/company-view.js';
@@ -30,11 +31,13 @@ import {
   inFlightInMemory as inFlightRecordsInMemory,
   sealedOnThisDevice
 } from 'vaults-web-shared/in-flight-on-this-device.js';
+import type { OneOffRaisedHere } from 'vaults-web-shared/one-off-under-way.js';
 import { serviceSource } from 'vaults-web-shared/records-source.js';
 import { type ChargeInFlight } from 'vaults-web-shared/run-charged-here.js';
 import { setSpendingPolicyOnDevice } from 'vaults-web-shared/spending-policy-here.js';
 import { leavesOfTheContract, noRetirementOnChain } from 'vaults-web-shared/testing/directory-seats.js';
 import { anchoredOver, onChainOf } from 'vaults-web-shared/testing/record-tree-double.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import { attestedIn, deviceSignerFrom, directoryJudge, readersIn } from 'vaults-web-shared/vault-page-doors.js';
@@ -83,6 +86,24 @@ describe.skipIf(!KEYS_ON_DISK)(
         leaves: leavesOfTheContract,
         retiredOnChain: noRetirementOnChain
       });
+      /* The account's history as an indexer holds it: a step for each call this wallet sent, and one for what others changed since. */
+      const history: ContractHistoryEntry[] = [];
+      const stepAt = (entryPoint?: string): void => {
+        const height = history.length + 1;
+        history.push({
+          kind: 'call',
+          transaction: `t${height}`,
+          state: w.chain.held(w.company).serialize(),
+          block: { height, at: Date.now() },
+          succeeded: true,
+          ...(entryPoint === undefined ? {} : { entryPoint })
+        });
+      };
+      const historyNow = (): readonly ContractHistoryEntry[] => {
+        const last = history.at(-1);
+        if (last === undefined || hex(last.state) !== hex(w.chain.held(w.company).serialize())) stepAt();
+        return history;
+      };
       const chainIdsOnChain = (chainIds: readonly string[], seat?: string) =>
         Object.fromEntries(
           roundsOnChainIn(
@@ -91,15 +112,7 @@ describe.skipIf(!KEYS_ON_DISK)(
               accountLedger: accountModule.ledger,
               runtimeState: runtime.ContractState
             },
-            [
-              {
-                kind: 'call',
-                transaction: 'now',
-                state: w.chain.held(w.company).serialize(),
-                block: { height: 1, at: Date.now() },
-                succeeded: true
-              }
-            ],
+            historyNow(),
             chainIds,
             seat === undefined ? undefined : { account: w.company, signingSecret: seat }
           )
@@ -134,6 +147,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       );
       const walletsBuilder = {
         ...w.builder(),
+        accountPresence: async () => ({ held: true, blockHeight: 1, blockTime: Date.now(), ttl: null }),
         roundsOnChain: async ({ chainIds, seat }: { chainIds: readonly string[]; seat?: string }) =>
           chainIdsOnChain(chainIds, seat)
       };
@@ -185,6 +199,10 @@ describe.skipIf(!KEYS_ON_DISK)(
         }),
         builder: walletsBuilder,
         vaultsHere: vaultsReadInTheView(() => stepView.current(), walletsBuilder),
+        handOver: theWalletSends(async (tx, call) => {
+          await w.handOver.toChain(tx, call);
+          stepAt(call.circuit);
+        }),
         chain: aChainServing({
           indexer: {
             indexerUri: 'https://indexer.example/api/v3/graphql',
@@ -193,8 +211,8 @@ describe.skipIf(!KEYS_ON_DISK)(
           holders: async () => ({ ...w.holdersRead(), account: accountAddressFrom(w.company) }),
           callState: async () => ({
             blockHash: '00'.repeat(32),
-            accountState: base64FromBytes(w.chain.held(w.company).serialize()),
-            parameters: base64FromBytes(L.LedgerParameters.initialParameters().serialize())
+            accountState: toBase64(w.chain.held(w.company).serialize()),
+            parameters: toBase64(L.LedgerParameters.initialParameters().serialize())
           }),
           payments: async () => paymentsReadOn(w.chain, w.company),
           roles: async (_a: string, _l: string, asked: readonly string[]) =>
@@ -251,6 +269,11 @@ describe.skipIf(!KEYS_ON_DISK)(
             inFlightRecordsInMemory(),
             { signerId: 'ada', wrappingSecret: newWrappingKeypair().secret },
             'charge'
+          ),
+          oneOffs: sealedOnThisDevice<OneOffRaisedHere>(
+            inFlightRecordsInMemory(),
+            { signerId: 'ada', wrappingSecret: newWrappingKeypair().secret },
+            'one-off'
           )
         }),
         assets: new StaticAssetRegistry([w.PAY_ROW]),
@@ -280,9 +303,6 @@ describe.skipIf(!KEYS_ON_DISK)(
         held: HELD,
         at: { step: 1, steps: 6 },
         signal: new AbortController().signal,
-        relay: async () => {
-          throw new Error('the one-off hands nothing over but through its calls');
-        },
         call: async (method: string, path: string, body?: string) => {
           calls.push(`${method} ${path}`);
           if (body !== undefined) w.sent.push(body);
@@ -394,8 +414,8 @@ describe.skipIf(!KEYS_ON_DISK)(
       const id = hex(accountCircuits.proposalIdOf(payload, accountCircuits.noVault(), c.salt));
       const callState = () => ({
         blockHash: '00'.repeat(32),
-        accountState: base64FromBytes(w.chain.held(w.company).serialize()),
-        parameters: base64FromBytes(L.LedgerParameters.initialParameters().serialize())
+        accountState: toBase64(w.chain.held(w.company).serialize()),
+        parameters: toBase64(L.LedgerParameters.initialParameters().serialize())
       });
       const send = (tx: string) => {
         const r = w.chain.apply(
@@ -523,9 +543,6 @@ describe.skipIf(!KEYS_ON_DISK)(
         held: HELD,
         at: { step: 1, steps: 5 },
         signal: new AbortController().signal,
-        relay: async () => {
-          throw new Error('a threshold change hands nothing over but through its calls');
-        },
         call: async (method: string, path: string, body?: string) => {
           if (body !== undefined) w.sent.push(body);
           const r = await fetch(w.base + path, {

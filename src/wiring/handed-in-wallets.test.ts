@@ -50,9 +50,7 @@ describe("§2 - the server's parties are the handed-in read, and nothing it buil
     const server = code(readFileSync(join(SRC, 'server', 'service-parts.ts'), 'utf8'));
     const calls = server.match(/deploymentWriteCapability\s*\(/g) ?? [];
     expect(calls, 'the server calls the supplier more than once, or not at all').toHaveLength(1);
-    expect(server).toMatch(
-      /deploymentWriteCapability\(\s*process\.cwd\(\),\s*settings,\s*handedInFundedParties\(\)\s*,?\s*\)/
-    );
+    expect(server).toMatch(/deploymentWriteCapability\(\s*settings,\s*handedInFundedParties\(\)\s*,?\s*\)/);
   });
 });
 
@@ -60,13 +58,13 @@ describe('§3 - the module answers what it was handed, once', () => {
   // RED WHEN the read answers anything but null before a hand-in, or the supplier builds a capability from it.
   it('nothing handed in is null, and the supplier answers it with no capability', async () => {
     expect(handedInFundedParties()).toBeNull();
-    await expect(deploymentWriteCapability('/nowhere', {}, handedInFundedParties())).resolves.toBeUndefined();
+    await expect(deploymentWriteCapability({}, handedInFundedParties())).resolves.toBeUndefined();
   });
 
-  /* RED WHEN: the half-a-pair refusal is removed. */
-  it('a pair missing a half is refused and nothing is held', () => {
-    // @ts-expect-error a pair with no fee payer is the invalid input this refusal is about
-    expect(() => handInFundedParties({ customer: aFundedPair(1n).customer })).toThrow(/without both halves/);
+  /* RED WHEN: a hand-in with no wallet that pays is held. */
+  it('a hand-in with nobody who pays is refused and nothing is held', () => {
+    // @ts-expect-error a hand-in with no fee payer is the invalid input this refusal is about
+    expect(() => handInFundedParties({})).toThrow(/no wallet that pays/);
     expect(handedInFundedParties()).toBeNull();
   });
 

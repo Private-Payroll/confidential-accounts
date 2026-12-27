@@ -6,6 +6,7 @@ import type * as serviceTransportModule from 'vaults-web-shared/service-transpor
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as companyRecordsModule from '../adapters/company-records.js';
+import type * as companyVaultsReadModule from '../adapters/company-vaults-read.js';
 import type * as filingJudgeModule from '../adapters/filing-judge.js';
 import type * as sessionModule from '../adapters/session.js';
 import { ENGLISH } from '../english.test-support.js';
@@ -24,10 +25,11 @@ vi.hoisted(() => {
 });
 const kr = vi.hoisted(() => ({
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   steps: [] as { step: number; steps: number }[],
   hold: null as Promise<void> | null,
   company: null as unknown,
+  names: {} as Record<string, string>,
   reads: 0,
   user: { id: 'u1' } as { id: string } | null
 }));
@@ -63,6 +65,10 @@ vi.mock('../adapters/company-records.js', async (real) => ({
     kr.reads += 1;
     return kr.company;
   }
+}));
+vi.mock('../adapters/company-vaults-read.js', async (real) => ({
+  ...(await real<typeof companyVaultsReadModule>()),
+  readVaultName: async (_person: string, _view: unknown, vault: string) => kr.names[vault] ?? null
 }));
 vi.mock('../adapters/session.js', async (real) => ({
   ...(await real<typeof sessionModule>()),
@@ -107,7 +113,7 @@ const records = () => ({
   runs: { of: 'read', value: [] },
   vaults: {
     of: 'read',
-    value: [{ vault: VAULT, createdAt: '2026-09-01T00:00:00Z', standing: 'ready', adopted: true, approvals: 2 }]
+    value: [{ vault: VAULT, recordedAt: '2026-09-01T00:00:00Z', standing: 'ready', adopted: true, approvals: 2 }]
   }
 });
 const session = () => ({
@@ -170,7 +176,6 @@ const stopped = (refused?: string, over: Record<string, unknown> = {}) => ({
   of: 'stopped',
   step: 2,
   steps: 4,
-  relayed: 0,
   unconfirmed: 0,
   why: refused === undefined ? 'declined' : 'check-failed',
   ...(refused === undefined ? {} : { refused }),
@@ -179,6 +184,7 @@ const stopped = (refused?: string, over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   kr.acts = [];
+  kr.names = {};
   kr.steps = [];
   kr.hold = null;
   kr.reads = 0;
@@ -187,7 +193,6 @@ beforeEach(() => {
   kr.ended = {
     of: 'done',
     steps: 5,
-    relayed: 1,
     outcome: { state: 'raised', run: 'run_9', proposal: 'prop_9', approvals: 1, needed: 2 }
   };
 });
@@ -201,6 +206,31 @@ describe('New run on the payroll page', () => {
     expect(q('[data-panel] [data-action=raise-run-panel]')).not.toBeNull();
     expect(q('[data-raise-run-note]')!.textContent).toBe(EN['raiseRun.walletNote']);
     expect(kr.acts).toEqual([]);
+  });
+
+  it('offers only the vaults that can pay, each by the name its own page shows, and draws the run from the first of them', async () => {
+    const row = { recordedAt: '2026-09-01T00:00:00Z', standing: 'held-by-committee', adopted: true };
+    const [unfinished, retired, third, fourth] = ['c1', 'c2', 'c3', 'c4'].map((b) => b.repeat(32));
+    kr.names = { [third!]: 'Payroll' };
+    kr.company = {
+      ...records(),
+      vaults: {
+        of: 'read',
+        value: [
+          { ...row, vault: unfinished, standing: 'start-owed' },
+          { ...row, vault: retired, retired: true },
+          { ...row, vault: third },
+          { ...row, vault: fourth }
+        ]
+      }
+    };
+    await opened();
+    const offered = Array.from(document.body.querySelectorAll('[data-field=vault] [data-vault]'));
+    /* RED WHEN: a vault not set up, or a retired one, is offered to draw a run from, or is the one chosen before the person chooses. */
+    expect(offered.map((o) => o.getAttribute('data-vault'))).toEqual([third, fourth]);
+    expect(offered.map((o) => o.getAttribute('aria-checked'))).toEqual(['true', 'false']);
+    /* RED WHEN: a vault is called by a number where its own page shows a name. */
+    expect(q('[data-field=vault]')!.textContent).toBe(`Payroll${words('vaults.tile.name', { number: 4 })}`);
   });
 
   /* RED WHEN: the wallet is asked for a run with a total, people, a run's name or a proposal (the wallet draws and shows those), more than once, or with a field the person did not choose. */
@@ -256,7 +286,7 @@ describe('New run on the payroll page', () => {
     expect(kr.reads).toBe(2);
     expect(button('[data-action=raise-run]')!.disabled).toBe(true);
     cleanup();
-    kr.ended = { of: 'done', steps: 5, relayed: 1, outcome: { state: 'raised' } };
+    kr.ended = { of: 'done', steps: 5, outcome: { state: 'raised' } };
     await opened();
     await goodWindow();
     await press('[data-panel] [data-action=raise-run]');
@@ -319,6 +349,15 @@ describe('New run on the payroll page', () => {
     await goodWindow();
     expect(q('[data-window-problem]')).toBeNull();
     expect(button('[data-action=raise-run]')!.disabled).toBe(false);
+  });
+
+  /* RED WHEN: a company whose vaults are only not read yet, as right after a run was raised, is told it has none. */
+  it('says the vaults are not read yet, never that there are none, while they are read', async () => {
+    kr.company = { ...records(), vaults: { of: 'refused', why: 'other' } };
+    await opened();
+    expect(q('[data-raise-run-no-vault]')).toBeNull();
+    expect(q('[data-raise-run-vaults-not-read]')!.textContent).toBe(EN['raiseRun.vaultsNotRead']);
+    expect(button('[data-action=raise-run]')!.disabled).toBe(true);
   });
 
   /* RED WHEN: a company with no vault can ask the wallet for a run. */

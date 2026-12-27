@@ -21,10 +21,12 @@ import { sealToInbox } from 'vaults-core/core/sealed-records.js';
 import { openVendor, sealVendor, type VendorRecord } from 'vaults-core/core/vendor-record.js';
 import { carriedEntryRefusal } from 'vaults-core/midnight/carried-entry.js';
 import { payeeOf } from 'vaults-core/midnight/payee-address.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
-import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { payeeFor } from 'vaults-core/testing/payees.js';
-import { inviteHere, type InvitingCompany, type VendorByAddressDoors } from 'vaults-web-shared/invitation-on-device.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { type VendorByAddressDoors } from 'vaults-web-shared/invitation-payee-filed.js';
+import { type InvitingCompany } from 'vaults-web-shared/invitation-refusals.js';
 import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import { payeesHere } from 'vaults-web-shared/payees-here.js';
 import { type PeopleDevice, readPeopleHere } from 'vaults-web-shared/people-on-device.js';
@@ -98,7 +100,7 @@ const codeFor = (n: number, person: string, address: string): JoinCode =>
   signJoinCode(walletOf(n), LABEL, person, { kind: 'payee', address, payslipKey: SLIP });
 /** A version of the vendor `here` that Ada's seat files itself, sealed and entered as a device would. */
 const filedAsAda = async (here: VendorHere, next: VendorRecord, signingSecret = ADA.signingSecret) => {
-  const rec = signCompanyFiling(sealVendor(next, here.version + 1, 0, KEY), signingSecret);
+  const rec = signedWithItsEntry(sealVendor(next, here.version + 1, 0, KEY), signingSecret);
   const r = await fromAda(`/api/accounts/${CO}/records/vendor/${next.id}/${here.version + 1}`, {
     method: 'PUT',
     body: JSON.stringify(toCompanyWire(rec))
@@ -326,7 +328,7 @@ describe("A VENDOR'S ADDRESS MOVES ONLY WITH THEIR OWN WALLET", () => {
     const { madeBy: _m, madeAt: _a, ...unnamed } = here.vendor;
     await (
       await recordsUnder()
-    ).put(signCompanyFiling(sealVendor({ ...unnamed, name: 'Somebody Else' }, 2, 0, KEY), newSigningKeypair().secret));
+    ).put(signedWithItsEntry(sealVendor({ ...unnamed, name: 'Somebody Else' }, 2, 0, KEY), newSigningKeypair().secret));
     expect((await readVendorsHere(device)).notBelieved).toContain(made.person);
     const other = await inviteHere(
       ACME,
@@ -352,7 +354,7 @@ describe("A VENDOR'S ADDRESS MOVES ONLY WITH THEIR OWN WALLET", () => {
     );
     const plain = await hereOf(third.person!);
     const { madeBy: _b, madeAt: _t, ...noMaker } = plain.vendor;
-    const rec = signCompanyFiling(sealVendor(noMaker, plain.version + 1, 0, KEY), ADA.signingSecret);
+    const rec = signedWithItsEntry(sealVendor(noMaker, plain.version + 1, 0, KEY), ADA.signingSecret);
     expect(
       (
         await fromAda(`/api/accounts/${CO}/records/vendor/${third.person}/${plain.version + 1}`, {

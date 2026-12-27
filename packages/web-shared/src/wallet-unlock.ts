@@ -1,5 +1,11 @@
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import type { CopyHandedIn, FoundingAsked, ServedHandedIn, TidyAsked } from 'midnight-identity/profile/request';
+import type {
+  CopyHandedIn,
+  FoundingAsked,
+  PayKeyCopyHandedIn,
+  ServedHandedIn,
+  TidyAsked
+} from 'midnight-identity/profile/request';
 import type {
   HeldScope,
   KeyringHandedIn,
@@ -145,6 +151,8 @@ export interface KeyringAsked {
     readonly tidy: readonly TidyAsked[];
     /** With a named company: its seat's sealed copies of vaults' secrets, read off the chain, for the wallet to open. */
     readonly copies?: readonly CopyHandedIn[];
+    /** With a named company on the chain: sealed copies of its pay keys, for the wallet to open its seat's own. */
+    readonly payKeyCopies?: readonly PayKeyCopyHandedIn[];
   };
   /** With a named company and `keys`: the company the person opened, whose key the wallet gives only when its own chain
    * read confirms it; otherwise the saved keys are opened alone. */

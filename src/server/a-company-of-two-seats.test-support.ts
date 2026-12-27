@@ -24,7 +24,8 @@ import { assetBlindingOf } from 'vaults-core/midnight/commitments.js';
 import {
   companyRecordEntry,
   type ManifestEntry,
-  type ManifestEntryBody
+  type ManifestEntryBody,
+  signManifestEntry
 } from 'vaults-core/midnight/record-manifest.js';
 import type { TreeHeader } from 'vaults-core/midnight/record-tree.js';
 import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
@@ -49,7 +50,7 @@ import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { portOf } from 'vaults-core/testing/port-of.js';
 import { keptInMemory } from 'vaults-core/testing/vault-records-kept-in-memory.js';
-import type { InvitationSend, InvitingCompany, InvitingSeat } from 'vaults-web-shared/invitation-on-device.js';
+import type { InvitationSend, InvitingCompany, InvitingSeat } from 'vaults-web-shared/invitation-refusals.js';
 import { recordsEnteredFor } from 'vaults-web-shared/record-entered-here.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
@@ -64,6 +65,7 @@ import {
   heldBy
 } from 'vaults-web-shared/testing/record-tree-double.js';
 import { wrappedForTheDatabase } from 'vaults-web-shared/testing/sealed-records.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { foundingRecordsOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import {
   type DirectoryHere,
@@ -426,11 +428,13 @@ export const aRecordFiledBy = async (
   await (await recordsUnder(company)).put(rec);
   return companyRecordEntry(rec);
 };
-/** A version of a person a seat's device files at `path`, entered once the service keeps it: the service's answer. */
+/** A version of a person a seat's device files at `path`, with its entry: the service's answer. */
 export const personFiledBy = async (seat: Seat, path: string, rec: SealedCompanyRecord) => {
-  const r = await sendAs(seat.person)(path, { method: 'POST', body: JSON.stringify({ person: toCompanyWire(rec) }) });
-  if (r.status === 201) await seat.entered.enter([companyRecordEntry(rec)]);
-  return r;
+  const entry = signManifestEntry(rec.company, companyRecordEntry(rec), seat.signingSecret as Hex);
+  return sendAs(seat.person)(path, {
+    method: 'POST',
+    body: JSON.stringify({ person: toCompanyWire({ ...rec, entry }) })
+  });
 };
 /** The next version of the person `id`, written by the service itself and signed by no seat: what no device may believe. */
 export const aVersionNoSeatSigned = async (id: string, status: PersonStanding): Promise<void> => {
@@ -442,7 +446,12 @@ export const aVersionNoSeatSigned = async (id: string, status: PersonStanding): 
 const vaultStores = new Map<WireRecord, SealedPoolStore>();
 export const vaultStoreOf = (record: WireRecord): SealedPoolStore =>
   vaultStores.get(record) ?? vaultStores.set(record, new MemorySealedPoolStore()).get(record)!;
-export const vaultRecords: VaultRecordsKept = keptInMemory(vaultStoreOf);
+/** The records above, each filed with its entry in the company's own database, as the service files the two. */
+export const vaultRecords: VaultRecordsKept = keptInMemory(vaultStoreOf, (scope: CompanyWriteScopeOf, entries) =>
+  store()
+    .at(scope)
+    .write((ops) => ops.enterWithItsFiling(entries))
+);
 export const metered: string[] = [];
 export const refusals: string[] = [];
 /** Every request any device sent: its method, its path and its body. */
@@ -453,8 +462,17 @@ export const askedBy: (string | null)[] = [];
 export const offline = new Set<string>();
 let base = '';
 let chain: ChainHolders | null = null;
+/** An account as a test's chain holds it: `policyBar` is the approvals a policy change needs, null while none is set. */
+export type HoldersInATest = ChainHolders & { readonly policyBar?: number | null };
+/** The approvals a policy change needs on `h`: the ones held, or, where a test set only the seat bar, the bar above the threshold. */
+export const policyBarHeld = (h: HoldersInATest): number | null =>
+  h.policyBar !== undefined && Math.max(h.approvals, h.policyBar ?? 0) === h.seatBar
+    ? h.policyBar
+    : h.seatBar > h.approvals
+      ? h.seatBar
+      : null;
 /** The chain as the server reads it, each company's account on its own once both are set up; `chain` while they are. */
-export const chains = new Map<string, ChainHolders | null>();
+export const chains = new Map<string, HoldersInATest | null>();
 /** The chain as it holds each account now, every seat: what a wallet reads whole through its own indexer. */
 const chainNow = (id: string): ChainHolders | null => {
   const c = chains.has(id) ? chains.get(id)! : chain;
@@ -595,7 +613,7 @@ export const acmeReads = {
       ...c.seats,
       approvals: c.approvals,
       vaultThresholds: [],
-      policyBar: c.seatBar > c.approvals ? c.seatBar : null,
+      policyBar: policyBarHeld(c),
       seatBar: c.seatBar,
       adoptedVaults: [],
       founding: ADA.seat,
@@ -756,12 +774,12 @@ const foundAcme = async (founding: AcmeFounding): Promise<void> => {
         foundingRecords: foundingRecordsOver(apiAs('ada'), CO),
         sealedProposals: (company) => readCompany((r) => r.listProposals(), company),
         /* Only the account is read on the way to the first anchor. */
-        callState: async () => onlyTheAccountAtABlock(ADDRESS, "Acme's founding anchor"),
-        sendProven: async (_company, tx) => {
-          const call = anchorCallOf(tx);
-          acmeChain.move(call.previous, call.batch, call.held, call.tag);
-        }
+        callState: async () => onlyTheAccountAtABlock(ADDRESS, "Acme's founding anchor")
       },
+      handOver: theWalletSends(async (tx) => {
+        const call = anchorCallOf(tx);
+        acmeChain.move(call.previous, call.batch, call.held, call.tag);
+      }),
       builder: { ...anchorFunctions, anchor: anchorSentInATest }
     })
   );

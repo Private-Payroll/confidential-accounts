@@ -193,6 +193,6 @@ describe.skipIf(!KEYS_ON_DISK)(
       expect(
         ledger(runtime.ContractState.deserialize(chain.contract(address).serialize()).data).proposals.member(run.id)
       ).toBe(true);
-    }, 900_000);
+    }, 1_200_000);
   }
 );

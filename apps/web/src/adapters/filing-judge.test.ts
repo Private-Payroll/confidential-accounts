@@ -5,9 +5,9 @@ import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.
 import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
 import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import type { HeldDoors } from 'vaults-web-shared/held-heads-here.js';
-import type { FreshJudge } from 'vaults-web-shared/http-sealed-pool-store.js';
 import type * as Keyring from 'vaults-web-shared/keyring.js';
 import type * as RecordsHeld from 'vaults-web-shared/records-held-here.js';
+import type { FreshJudge } from 'vaults-web-shared/sealed-store-reach.js';
 import type * as ServiceTransport from 'vaults-web-shared/service-transport.js';
 import type { DirectoryBelieved } from 'vaults-web-shared/vault-page-doors.js';
 import type * as WalletAsks from 'vaults-web-shared/wallet-asks.js';
@@ -201,7 +201,7 @@ describe("EVERY READ OF A COMPANY'S RECORDS ON THIS PAGE", () => {
 
 describe('A RECORD STORE ON THIS PAGE ONLY READS', () => {
   it('is reached through the view with no way to file, so no store that files can be made over it', async () => {
-    const { HttpCompanyRecordStore } = await import('vaults-web-shared/http-sealed-pool-store.js');
+    const { HttpCompanyRecordStore } = await import('vaults-web-shared/http-company-record-store.js');
     const reach = judged.storeReachIn(judged.openViewOf('acc_northwind'));
     /* RED WHEN: the page hands its stores a way to file through a view the page never opens again. */
     expect(reach).not.toHaveProperty('file');

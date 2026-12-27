@@ -1,24 +1,30 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { afterSignIn } from './app.js';
-import { HOME, PAGES, VIEWS, type Viewer } from './pages.js';
-import { forgetLink, holdLink, resolve, useHeldLink } from './router.js';
-import { Root } from './root.js';
-import { untilPageShown } from './page-shown.test-support.js';
 
-/*
- * A LINK TO JOIN A COMPANY, `/join/<id>#<token>`: the token in its fragment is
- * kept in this tab's memory, never sent to the service and never left in the
- * address, and the page it opens is open to a visitor and to a signed-in person.
- */
+import type * as CreationStandingModule from './adapters/creation-standing.js';
+import type * as SessionModule from './adapters/session.js';
+import { afterSignIn } from './app.js';
+import { untilPageShown } from './page-shown.test-support.js';
+import { HOME, PAGES, type Viewer, VIEWS } from './pages.js';
+import { Root } from './root.js';
+import { forgetLink, holdLink, resolve, useHeldLink } from './router.js';
+
+/* A link to join a company, `/join/<id>#<token>`: its token stays in this tab's memory, is never sent to the service or
+ * left in the address, and its page is open to a visitor and to a signed-in person. */
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    /* nothing to do in a test */
+  }
+  unobserve() {
+    /* nothing to do in a test */
+  }
+  disconnect() {
+    /* nothing to do in a test */
+  }
 };
 vi.mock('./adapters/creation-standing.js', async (real) => ({
-  ...(await real<typeof import('./adapters/creation-standing.js')>()),
+  ...(await real<typeof CreationStandingModule>()),
   creationOf: async (id: string | null) => ({
     company: id,
     standing: null,
@@ -30,11 +36,10 @@ vi.mock('./adapters/creation-standing.js', async (real) => ({
 }));
 await import('./adapters/creation-standing.js');
 vi.mock('./adapters/session.js', async (real) => ({
-  ...(await real<typeof import('./adapters/session.js')>()),
+  ...(await real<typeof SessionModule>()),
   approvalsNeededFor: async () => new Map<string, number>(),
   companyNamesFor: async () => Object.assign(new Map<string, string>(), { whyNot: new Map() })
 }));
-vi.mock('./adapters/proving-warmed.js', () => ({ warmTheProving: () => {} }));
 
 const ID = 'a'.repeat(64);
 const TOKEN = 'b'.repeat(64);

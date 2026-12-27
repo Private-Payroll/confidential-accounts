@@ -13,7 +13,6 @@ import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/
 import { seatBarOf } from 'midnight-identity/profile/records-key';
 import { keysOnDisk, provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
 import * as vaultModule from 'vaults-contracts/vault';
-import { StaticAssetRegistry } from 'vaults-core/core/assets.js';
 import { type Hex, toHex } from 'vaults-core/core/crypto.js';
 import { openNonceSecrets, recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
 import { contractCallsOf } from 'vaults-core/midnight/contract-call-built.js';
@@ -26,22 +25,22 @@ import {
   anAccountCountingNoRemovals,
   aVaultTakingDepositsUnder
 } from 'vaults-core/testing/a-vault-that-takes-a-deposit.js';
+import { refusalForDeposit } from 'vaults-core/wiring/deposit-submission.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { refusalForDeposit } from '../../../src/wiring/deposit-submission.js';
-import { depositFromSource, privateTokenFromTheWallet } from './deposit-source.js';
+import type { HandOver } from './hand-over.js';
 import { inFlightInMemory, type InFlightRecords, sealedOnThisDevice } from './in-flight-on-this-device.js';
+import { type DepositInFlight, type DepositsInFlight } from './private-deposit-in-flight.js';
 import { aWorkerOnThePageThread } from './testing/a-worker-answering-on-the-page-thread.js';
 import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
-import { buildVaultDeploy, readTransaction, type TransactionRead, type VaultBuilderDeps } from './vault-builder.js';
-import { type VaultChainView } from './vault-doors.js';
+import { readTransaction, type TransactionRead, type VaultBuilderDeps } from './vault-builder.js';
+import { buildVaultBornHeld } from './vault-creation-built.js';
+import type { StandInService, TestView } from './vault-operation.test-support.js';
 import { openCompanyVaultPool } from './vault-pool-opened.js';
-import { type DepositInFlight, type DepositsInFlight } from './vault-private-deposit.js';
+import { depositIntoCompanyVault, type DepositToPay } from './vault-private-deposit.js';
 import type { Provable } from './vault-proof-workers.js';
-import { type ServedVaultChain, type VaultService } from './vault-service.js';
 import { vaultBuilderOver } from './vault-worker-client.js';
 /** A test stand-in for what a chain read says: the device's view, the service's answer and the one knob the worker stand-in turns into `started`. */
-type TestView = VaultChainView & ServedVaultChain & { readonly started?: boolean };
 
 /** The value, or a failure that says one was missing: an index that finds nothing is a broken test, not a value to carry on with. */
 function present<T>(value: T | undefined): T {
@@ -275,8 +274,12 @@ describe.skipIf(!KEYS_ON_DISK)(
       unproven = [];
       erased = [];
       builtWith = [];
-      const built = await buildVaultDeploy({ ...deps(), prove: async (tx) => tx }, { account: ACCOUNT });
-      vault = built.vault;
+      const HOLDERS = { committee: [L.signatureVerifyingKey(L.sampleSigningKey('schnorr'))], threshold: 1 };
+      const built = await buildVaultBornHeld(
+        { ...deps(), prove: async (tx) => tx },
+        { account: ACCOUNT, holders: HOLDERS }
+      );
+      vault = built.address;
       const deploy = L.Transaction.deserialize('signature', 'pre-proof', 'pre-binding', built.proven);
       /* The vault as its account leaves it once adopted, its first secret approved and every sealed copy written; a vault
          fresh from its deploy takes no money (`src/wiring/vault-submission.test.ts` pins that). */
@@ -309,7 +312,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       let chosen: { nonce: string; token: string; value: string } | null = null;
       const reads: (TransactionRead | null)[] = [];
       const notes: string[] = [];
-      const sentToTheService: unknown[] = [];
+      const sentToTheChain: unknown[] = [];
       const askedOfTheWallet: string[] = [];
       /* The vault as this device's worker reads it at the wallet's indexer; the read of a real state is
          `vault-on-chain-here.test.ts`'s. */
@@ -353,6 +356,10 @@ describe.skipIf(!KEYS_ON_DISK)(
             accountCircuits: null
           };
         },
+        vaultAsDeployed: async (i: { vault: string; indexer: unknown }) => {
+          catching('device deploy', [i.vault, i.indexer]);
+          return { refusal: null };
+        },
         /* The block a deposit is built on, read by this device's worker at the wallet's indexer, never asked of the service. */
         chainAtOneBlock: async (i: { vault: string; account: string; indexer: unknown }) => {
           catching('device block', [i.vault, i.account, i.indexer]);
@@ -372,6 +379,8 @@ describe.skipIf(!KEYS_ON_DISK)(
         startStanding: async () => ({
           standing: {
             adopted: true,
+            retired: false,
+            everStarted: true,
             removals: 0,
             adoption: {
               proposal: 'a0'.repeat(32),
@@ -428,37 +437,23 @@ describe.skipIf(!KEYS_ON_DISK)(
         notes: [...notes],
         everCreated: []
       });
-      const service: VaultService = {
-        deploy: async () => {
-          throw new Error('no deploy');
-        },
-        handover: async () => {
-          throw new Error('no handover');
+      const service: StandInService = {
+        made: async () => {
+          throw new Error('no vault to record');
         },
         chain: async (v) => {
           catching('service chain', [v]);
           return view();
-        },
-        /* Only a vault's start reads its block through the service; a deposit never does. */
-        payoutState: async (v) => {
-          catching('service payout-state', [v]);
-          throw new Error('a deposit never asks the service for its block');
-        },
-        deposit: async (v, tx) => {
-          catching('service deposit', [v, tx]);
-          sentToTheService.push(tx);
+        }
+      };
+      /* The chain, as the wallet sends to it: every call it takes is written down. */
+      const handOver: HandOver = {
+        path: 'chain',
+        toChain: async (tx, call) => {
+          catching('chain deposit', [tx, call]);
+          sentToTheChain.push(tx);
           /* The chain shows the note: its held commitment, worked out by the test from what the device chose. */
           notes.push((await builder.commitments({ vault, coin: chosen! })).held);
-          return { txRef: 'r1', transactionHash: null };
-        },
-        payout: async () => {
-          throw new Error('no payout');
-        },
-        merge: async () => {
-          throw new Error('no merge');
-        },
-        payoutPublicly: async () => {
-          throw new Error('no payout');
         }
       };
       /* What this browser keeps of the deposit on its way, every write watched. */
@@ -524,49 +519,36 @@ describe.skipIf(!KEYS_ON_DISK)(
       );
       /* RED WHEN: the worker's own comparison says yes for a secret the vault's commitment does not name. */
       expect(await builder.secretIsTheVaults({ vault, state, secret: '52'.repeat(31) + '00' })).toBe(false);
-      /* The page's own source, a private token paid in by the person's wallet, over an asset whose private token is this test's. */
-      const source = privateTokenFromTheWallet(
-        async (ask) => {
-          catching('wallet', ask);
-          askedOfTheWallet.push(ask.transaction);
-          /* The wallet is asked with the proven bytes, and pays for the transaction they stand for: the one the prover was
-             given, whose public part is what a proof leaves for the chain. */
-          const paid = wallet.payFor(
-            L.Transaction.deserialize('signature', 'no-proof', 'no-binding', erased[erased.length - 1]!)
-          );
-          finished.push(paid.serialize());
-          return { transaction: Buffer.from(finished[0]!).toString('base64'), leaves: [] };
-        },
-        new StaticAssetRegistry([
-          {
-            code: TOKEN,
-            symbol: 'DEP',
-            name: 'DEP',
-            decimals: 0,
-            enabled: true,
-            sortOrder: 1,
-            ledger: { shielded: TOKEN, unshielded: null }
-          }
-        ])
-      );
-      const done = await depositFromSource(
+      const pay = async (ask: DepositToPay): Promise<string> => {
+        catching('wallet', ask);
+        askedOfTheWallet.push(ask.transaction);
+        /* The wallet is asked with the proven bytes, and pays for the transaction they stand for: the one the prover was
+           given, whose public part is what a proof leaves for the chain. */
+        const paid = wallet.payFor(
+          L.Transaction.deserialize('signature', 'no-proof', 'no-binding', erased[erased.length - 1]!)
+        );
+        finished.push(paid.serialize());
+        return Buffer.from(finished[0]!).toString('base64');
+      };
+      const done = await depositIntoCompanyVault(
         {
           ...doors,
           company: LABEL,
           account: ACCOUNT,
           builder: watched,
           inFlight: inFlightOver(inFlightRecords, wrapping.secret),
+          pay,
+          handOver,
           indexer: async () => ({
             indexerUri: 'https://indexer.example/api/v3/graphql',
             indexerWsUri: 'wss://indexer.example/api/v3/graphql/ws'
           })
         },
         vault,
-        source,
-        { code: TOKEN, value: VALUE }
+        { token: TOKEN as Hex, value: VALUE }
       );
 
-      /* ---- the deposit happened, and what the service was sent is what the wallet finished ---- */
+      /* ---- the deposit happened, and what the chain was sent is what the wallet finished ---- */
       expect(done.note.value).toBe(VALUE);
       /* RED WHEN: the ledger's own record of the coin built, read off what the wallet finished, is not the commitment this device worked out for it. */
       const own = (await builder.commitments({ vault, coin: chosen! })).output;
@@ -575,14 +557,14 @@ describe.skipIf(!KEYS_ON_DISK)(
         [{ contract: vault.toLowerCase(), commitment: own.toLowerCase() }],
         [{ contract: vault.toLowerCase(), commitment: own.toLowerCase() }]
       ]);
-      /* RED WHEN: a deposit whose send named no transaction is recorded without the one its own output was found in. */
+      /* RED WHEN: a deposit is recorded without the one its own output was found in. */
       expect(done.note.createdIn).toBe(LANDED_IN);
       expect(unproven, 'the deposit was built once, on this device').toHaveLength(1);
       const asked = askedOfTheWallet;
       /* RED WHEN: the builder hands back the unproven transaction, or the wallet is asked with anything but the proven one. */
       expect(asked).toEqual([Buffer.from(PROVEN).toString('base64')]);
-      const sent = sentToTheService;
-      /* RED WHEN: the page sends the service anything but what the wallet answered. */
+      const sent = sentToTheChain;
+      /* RED WHEN: the chain is sent anything but what the wallet answered. */
       expect(sent).toEqual([Buffer.from(finished[0]!).toString('base64')]);
       /* RED WHEN: the deposit is built with the ledger's starting parameters, or with anything but what the chain served. */
       expect(
@@ -599,13 +581,14 @@ describe.skipIf(!KEYS_ON_DISK)(
         'RED WHEN: a door stops being watched'
       ).toEqual([
         'browser in-flight',
+        'chain deposit',
         'device block',
         'device created-by',
+        'device deploy',
         'device read',
         'records deposit-journal',
         'records nonce-secret',
         'records pool',
-        'service deposit',
         'wallet'
       ]);
 
@@ -643,15 +626,15 @@ describe.skipIf(!KEYS_ON_DISK)(
       /* RED WHEN: the wallet pays in another section than the deposit's, or short, or not at all - a delta is left. */
       expect(deltasOf(onChain), 'the finished deposit states a token and amount in public').toEqual([]);
       expect(shieldedImbalancesOf(onChain), 'the finished deposit leaves a private token unbalanced').toEqual([]);
-      /* RED WHEN: the service's deposit refusal stops reading the private offer - it then sends a deposit that states both. */
+      /* RED WHEN: the wallet's own deposit check stops reading the private offer - it then sends a deposit that states both. */
       expect(
         refusalForDeposit(before, { vault, account: ACCOUNT }),
-        'the service would send a deposit that states its token and amount'
+        'the wallet would send a deposit that states its token and amount'
       ).toMatch(/could have seen which token it moves and how much/);
       /* RED WHEN: the refusal reads the network fee, or a zero entry, as money stated - the finished deposit is then never sent. */
       expect(
         refusalForDeposit(onChain, { vault, account: ACCOUNT }),
-        'the service refuses the finished deposit'
+        'the wallet refuses the finished deposit'
       ).toBeNull();
       /* RED WHEN: the token or the amount appears anywhere in what the chain is sent, however it is written. */
       expect(carries([finished[0]!], Buffer.from(TOKEN, 'hex')), 'the finished deposit names its token').toBe(false);

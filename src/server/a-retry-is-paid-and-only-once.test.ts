@@ -29,7 +29,8 @@ useOnlyTheseSettings({
 
 const ORIGIN = 'https://payroll.example';
 
-const { SimulatedLedger, SimulatedProofSystem } = await import('vaults-core/core/ledger.js');
+const { theWalletSendsTo } = await import('vaults-web-shared/testing/the-persons-wallet-sends.js');
+const { SimulatedLedger } = await import('vaults-core/core/ledger.js');
 const { MidnightCommitments } = await import('vaults-core/midnight/commitments.js');
 const { payKeyCommitmentOf } = await import('vaults-core/midnight/pay-key-commitment.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
@@ -42,7 +43,6 @@ const { aRunDrawnHere, payeeHere, payingStateOf } = await import('../testing/pay
 const { aLegWrittenDownHere, aRetryWrittenDownHere } = await import('../testing/a-leg-written-down-here.js');
 const { payeeFor } = await import('vaults-core/testing/payees.js');
 const { directorySeats } = await import('vaults-web-shared/testing/directory-seats.js');
-const { DEVICE_RAISE_VERSION } = await import('vaults-core/core/device-raise.js');
 const { raiseOrderHere, retryOrderHere } = await import('vaults-web-shared/material-made-here.js');
 const { aCompanysRecordsReadHere, aOneSeatDirectory, ONE_SEAT, ONE_SEATS_COMMITTEE } =
   await import('vaults-web-shared/testing/a-companys-records-read-here.js');
@@ -68,7 +68,6 @@ const PRIVATE = SEED_ASSETS.find((a) => a.ledger.shielded !== null)!;
 
 const ledger = new SimulatedLedger(MidnightCommitments);
 const signerLeaves = new Map<string, Hex>();
-const sent: string[] = [];
 /** The leaves the account records as paid. The simulated ledger records none, so this file says. */
 const paidLeaves = new Set<string>();
 /** When set, the next question about who was paid waits until the test lets it go. */
@@ -82,10 +81,12 @@ Object.assign(ledger, {
       await hold.opened;
     }
     return { known: true, paid: leaves.filter((l) => paidLeaves.has(l)) };
-  },
-  submitProvenCall: async (accountId: string, bytes: Uint8Array, circuit: string) => {
+  }
+});
+/** The chain taking the raise a person's own wallet sends, as the stand-in ledger proposes it. */
+const takesProvenCalls = {
+  submitProvenCall: async (accountId: string, bytes: Uint8Array) => {
     const built = JSON.parse(Buffer.from(bytes).toString('utf8'));
-    sent.push(circuit);
     const o = built.order;
     const r = await ledger.proposeRun(
       accountId,
@@ -106,7 +107,7 @@ Object.assign(ledger, {
     );
     return { ref: `tx_${r.proposalId.slice(0, 8)}`, at: r.at };
   }
-});
+};
 
 /* ── the clock, and the companies ─────────────────────────────────────────── */
 
@@ -221,7 +222,6 @@ handInWiring({
   name: 'simulated',
   commitments: MidnightCommitments,
   createLedger: () => ledger,
-  createProofSystem: () => new SimulatedProofSystem(),
   directoryChain: seats.directoryChain
 });
 
@@ -265,13 +265,15 @@ beforeAll(async () => {
   const signedIn = await signInWithAWallet(call, { slot: SLOT, origin: ORIGIN, network: NETWORK });
   expect(signedIn.userId).toBe(USER);
   token = signedIn.token;
-  /* Ada's device sends what it wrote down over the served routes: each leg while its window is open, then each retry once it has closed. */
+  /* Ada's wallet sends what her device wrote down, and the service is told to read it: each leg while its window is open, then each retry once it has closed. */
   const sendFromAda = async (c: Company, id: string, order: () => Promise<unknown>) => {
     const tx = Buffer.from(JSON.stringify({ signer: c.seat.signerId, order: await order() })).toString('base64');
-    const r = await call('POST', `/api/accounts/${c.account}/proposals/${id}/send`, {
-      token,
-      body: { tx, version: DEVICE_RAISE_VERSION, filer: c.filer }
+    await theWalletSendsTo(c.account, takesProvenCalls.submitProvenCall).toChain(tx, {
+      kind: 'account-call',
+      contract: c.account,
+      circuit: 'propose'
     });
+    const r = await call('POST', `/api/accounts/${c.account}/proposals/${id}/standing`, { token, body: {} });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
   };
   atTheLegsRaise();
@@ -299,7 +301,6 @@ afterAll(async () => {
   vi.useRealTimers();
 });
 beforeEach(() => {
-  sent.length = 0;
   paidLeaves.clear();
 });
 

@@ -27,7 +27,7 @@ vi.hoisted(() => {
 });
 const kr = vi.hoisted(() => ({
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   steps: [] as { step: number; steps: number }[],
   hold: null as Promise<void> | null,
   company: null as unknown,
@@ -261,7 +261,7 @@ beforeEach(() => {
   kr.signed = { of: 'done' };
   kr.signs = 0;
   kr.seat = 'no-keys-here';
-  kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'approved' } };
+  kr.ended = { of: 'done', steps: 4, outcome: { state: 'approved' } };
 });
 afterEach(cleanup);
 
@@ -340,7 +340,7 @@ describe('finishing the addition of a signer', () => {
 
   /* RED WHEN: Finish adding asks the wallet to admit another signer than the one pressed, or the records are not read again after it is done. */
   it('asks the wallet to admit the signer pressed, says so, and reads the records again', async () => {
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'admitted' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'admitted' } };
     await draw();
     await press('[data-action=finish-adding]');
     expect(kr.acts).toEqual([
@@ -359,7 +359,7 @@ describe('finishing the addition of a signer', () => {
 
   /* RED WHEN: an addition already finished is told as a failure. */
   it('says an addition already finished was already finished', async () => {
-    kr.ended = { of: 'done', steps: 4, relayed: 0, outcome: { state: 'already-admitted' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'already-admitted' } };
     await draw();
     await press('[data-action=finish-adding]');
     expect(q('[data-acted=admit-signer]')!.textContent).toBe(
@@ -405,7 +405,7 @@ describe('you, and giving your keys once you are seated', () => {
   /* RED WHEN: Give your keys asks the wallet for another act or another company, says nothing of who gives the vault's secret next, or the records are not read again. */
   it("asks the wallet to give your keys for this company, says who gives you each vault's secret next, and reads the records again", async () => {
     kr.company = records({ signerStandings: youJustAdded(false) });
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { upkeep: 'partial' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { upkeep: 'partial' } };
     await draw();
     await press('[data-action=give-vault-keys]');
     expect(kr.acts).toEqual([{ name: 'give-vault-keys', record: 'c-1', company: LABEL, account: 'c0'.repeat(32) }]);
@@ -426,7 +426,6 @@ describe('you, and giving your keys once you are seated', () => {
         of: 'stopped',
         step: 2,
         steps: 4,
-        relayed: 0,
         unconfirmed: 0,
         why: 'check-failed',
         refused: `act.give-vault-keys.why.${code}`
@@ -658,7 +657,7 @@ describe('approving an invitation', () => {
 
   /* RED WHEN: an approval after which the wallet found the invitation outrun is followed by words that the invitee now takes the seat. */
   it('says after an approval that found the invitation outrun that it can seat nobody, and not that the invitee takes the seat', async () => {
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'outrun' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'outrun' } };
     await draw();
     await press('[data-invited=prop_1] [data-action=approve-signer]');
     expect(q('[data-next-steps]')!.textContent).toBe(en('signers.done.outrun'));
@@ -666,7 +665,7 @@ describe('approving an invitation', () => {
 
   /* RED WHEN: after an approval the page does not say how many approvals are needed in all, who gives the rest, and that the person takes the seat and a signer then presses Finish adding; or says a count it does not have. */
   it('says after an approval what is needed next, with the count when the bar is known and without it when not', async () => {
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'approved' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'approved' } };
     await draw();
     await press('[data-invited=prop_1] [data-action=approve-signer]');
     expect(q('[data-next-steps]')!.textContent).toBe(
@@ -687,7 +686,7 @@ describe('approving an invitation', () => {
     );
     cleanup();
     kr.company = records();
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'admitted' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'admitted' } };
     await draw();
     await press('[data-signer=s2] [data-action=finish-adding]');
     expect(q('[data-next-steps]')).toBeNull();
@@ -722,7 +721,7 @@ describe('approving an invitation', () => {
       signerStandings: read([standing('s1', 'Priya', false, true), standing('sB', 'Bea', true, true)]),
       signersInvited: read([invited({ proposal: 'prop_B', name: 'Bea', seat: { signer: 'sB' } })])
     });
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'admitted' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'admitted' } };
     await draw();
     expect(qa('[data-action=approve-signer]')).toEqual([]);
     const row = q('[data-invited=prop_B]')!;
@@ -786,7 +785,6 @@ describe('approving an invitation', () => {
       of: 'stopped',
       step: 2,
       steps: 4,
-      relayed: 0,
       unconfirmed: 0,
       why: 'check-failed',
       refused: 'act.approve-proposal.why.not-approved'
@@ -795,7 +793,7 @@ describe('approving an invitation', () => {
     await press('[data-invited=prop_1] [data-action=approve-signer]');
     expect(button('[data-invited=prop_1] [data-action=approve-signer]')!.disabled).toBe(false);
     expect(q('[data-approved-here]')).toBeNull();
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'waiting-for-approvals' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'waiting-for-approvals' } };
     await press('[data-invited=prop_1] [data-action=approve-signer]');
     expect(button('[data-invited=prop_1] [data-action=approve-signer]')!.disabled).toBe(true);
     expect(q('[data-invited=prop_1] [data-approved-here]')!.textContent).toBe(en('signers.approvedHere'));
@@ -809,13 +807,13 @@ describe('approving an invitation', () => {
 
   /* RED WHEN: after the approval that met the bar the page says other signers still give the rest, or after one that did not meet it says nothing is owed. */
   it('says the approvals are complete when the wallet says the bar is met, and that others give the rest when it says they are not', async () => {
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'waiting-for-the-invitee', approvals: 3 } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'waiting-for-the-invitee', approvals: 3 } };
     await draw();
     await press('[data-invited=prop_1] [data-action=approve-signer]');
     expect(q('[data-next-steps]')!.textContent).toBe(en('signers.done.complete').replace('{name}', 'Sam'));
     expect(q('[data-next-steps]')!.textContent).not.toMatch(/other signers give the rest/);
     cleanup();
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'waiting-for-approvals', approvals: 1 } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'waiting-for-approvals', approvals: 1 } };
     await draw();
     await press('[data-invited=prop_1] [data-action=approve-signer]');
     expect(q('[data-next-steps]')!.textContent).toBe(
@@ -884,7 +882,6 @@ describe('approving an invitation', () => {
         of: 'stopped',
         step: 2,
         steps: 4,
-        relayed: 0,
         unconfirmed: 0,
         why: 'check-failed',
         ...(refused === undefined ? {} : { refused })
@@ -915,7 +912,6 @@ describe('approving an invitation', () => {
       of: 'stopped',
       step: 2,
       steps: 4,
-      relayed: 0,
       unconfirmed: 0,
       why: 'check-failed',
       refused: 'act.admit-signer.why.not-the-invited'
@@ -934,7 +930,6 @@ describe('approving an invitation', () => {
       of: 'stopped',
       step: 2,
       steps: 4,
-      relayed: 0,
       unconfirmed: 0,
       why: 'check-failed',
       refused: 'act.admit-signer.why.chain-unread'
@@ -965,7 +960,6 @@ describe('approving an invitation', () => {
         of: 'stopped',
         step: 2,
         steps: 4,
-        relayed: 0,
         unconfirmed: 0,
         why: 'check-failed',
         ...(refused === undefined ? {} : { refused })
@@ -981,21 +975,16 @@ describe('approving an invitation', () => {
     expect(await reads('act.approve-proposal.why.seat-not-held', approve)).toBe(0);
   });
 
-  /* RED WHEN: a stop whose words say nothing was sent is shown after the wallet handed over transactions (sent or unconfirmed), the page does not say they may have been sent, or the records are not read again; or a stop that handed over none loses its own words. */
-  it.each([
-    [1, 0],
-    [0, 1],
-    [0, 0]
-  ])(
-    'says transactions may have been sent, in place of "nothing was sent", and reads the records again, only when they were: %i sent, %i unconfirmed',
-    async (relayed, unconfirmed) => {
+  /* RED WHEN: a stop whose words say nothing was sent is shown after the wallet handed over transactions (which may land), the page does not say they may have been sent, or the records are not read again; or a stop that handed over none loses its own words. */
+  it.each([1, 0])(
+    'says transactions may have been sent, in place of "nothing was sent", and reads the records again, only when they were: %i sent',
+    async (unconfirmed) => {
       kr.acts = [];
       kr.reads = 0;
       kr.ended = {
         of: 'stopped',
         step: 2,
         steps: 4,
-        relayed,
         unconfirmed,
         why: 'check-failed',
         refused: 'act.approve-proposal.why.not-approved'
@@ -1004,7 +993,7 @@ describe('approving an invitation', () => {
       const before = kr.reads;
       await press('[data-invited=prop_1] [data-action=approve-signer]');
       const shown = q('[data-signer-stopped=not-approved]')!.textContent!;
-      const handed = relayed + unconfirmed > 0;
+      const handed = unconfirmed > 0;
       expect(shown.includes(en('signers.sent'))).toBe(handed);
       expect(shown.includes(en('signers.why.not-approved'))).toBe(!handed);
       expect(kr.reads - before).toBe(handed ? 1 : 0);
@@ -1067,7 +1056,7 @@ describe('adding a signer', () => {
 
   /* RED WHEN: an invitation sent for a signer is not read again for the page, so it does not appear among those waiting. */
   it('reads the records again once an invitation is sent', async () => {
-    kr.ended = { of: 'done', steps: 1, relayed: 0, outcome: { state: 'filed' } };
+    kr.ended = { of: 'done', steps: 1, outcome: { state: 'filed' } };
     await draw();
     fireEvent.click(q('[data-action=invite]')!);
     await settle();
@@ -1091,7 +1080,7 @@ describe('one act, one read of the records', () => {
 
   /* RED WHEN: on its own page, one invitation sent for a signer asks for the company's records to be read again more than once, or not at all. */
   it('asks for the records to be read once for one invitation on the page', async () => {
-    kr.ended = { of: 'done', steps: 1, relayed: 0, outcome: { state: 'filed' } };
+    kr.ended = { of: 'done', steps: 1, outcome: { state: 'filed' } };
     await draw();
     fireEvent.click(q('[data-action=invite]')!);
     await settle();
@@ -1102,7 +1091,7 @@ describe('one act, one read of the records', () => {
 
   /* RED WHEN: in a wizard step, which re-reads the records itself when told something changed, the component also asks for them to be read again for the same act. */
   it('leaves the read to the step that called it, when it is given one', async () => {
-    kr.ended = { of: 'done', steps: 1, relayed: 0, outcome: { state: 'filed' } };
+    kr.ended = { of: 'done', steps: 1, outcome: { state: 'filed' } };
     const onChanged = vi.fn();
     await draw(<Signers leadTo={vi.fn()} onChanged={onChanged} />);
     kr.reloads = 0;
@@ -1163,7 +1152,7 @@ describe('repairing the company key', () => {
   /* RED WHEN: the press asks the wallet for another act or company, tells what became of the key in the wrong words, or says the work after the repair was all done when the wallet said some was left. */
   it("asks the wallet to repair this company's key and says what became of it and of the work after it", async () => {
     kr.seat = seatOf('admin');
-    kr.ended = { of: 'done', steps: 5, relayed: 1, outcome: { state: 'rotated', epoch: 3, upkeep: 'done' } };
+    kr.ended = { of: 'done', steps: 5, outcome: { state: 'rotated', epoch: 3, upkeep: 'done' } };
     await draw();
     await press('[data-action=repair-company-key]');
     expect(kr.acts).toEqual([{ name: 'repair-company-key', record: 'c-1', company: LABEL, account: 'c0'.repeat(32) }]);
@@ -1173,7 +1162,6 @@ describe('repairing the company key', () => {
     kr.ended = {
       of: 'done',
       steps: 5,
-      relayed: 1,
       outcome: { state: 'filed-not-anchored', epoch: 3, upkeep: 'partial' }
     };
     await draw();
@@ -1181,7 +1169,7 @@ describe('repairing the company key', () => {
     expect(q('[data-acted=repair-company-key]')!.textContent).toBe(en('signers.rotation.filed-not-anchored'));
     expect(q('[data-repair-upkeep]')!.textContent).toBe(en('signers.repair.upkeepPartial'));
     cleanup();
-    kr.ended = { of: 'done', steps: 5, relayed: 1, outcome: { state: 'nonsense' } };
+    kr.ended = { of: 'done', steps: 5, outcome: { state: 'nonsense' } };
     await draw();
     await press('[data-action=repair-company-key]');
     expect(q('[data-acted=repair-company-key]')!.textContent).toBe(en('signers.repair.unknownState'));
@@ -1196,7 +1184,6 @@ describe('repairing the company key', () => {
         of: 'stopped',
         step: 2,
         steps: 5,
-        relayed: 0,
         unconfirmed: 0,
         why: 'check-failed',
         refused: `act.repair-company-key.why.${code}`
@@ -1226,7 +1213,7 @@ describe('a person waiting is withdrawn, an invitation sent again, and a signer 
 
   it('offers Withdraw only to a person who accepted and waits, and asks the wallet to withdraw that request', async () => {
     kr.company = waiting();
-    kr.ended = { of: 'done', steps: 4, relayed: 0, outcome: { state: 'withdrawn' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'withdrawn' } };
     await draw();
     /* RED WHEN: Withdraw is offered on a seated signer, whose seat a withdrawal cannot undo. */
     expect(
@@ -1242,7 +1229,7 @@ describe('a person waiting is withdrawn, an invitation sent again, and a signer 
 
   it('offers to send the invitation again only to another signer seated whose entry is not filed, by their seat, and never tells the page the link', async () => {
     kr.company = waiting();
-    kr.ended = { of: 'done', steps: 4, relayed: 0, outcome: { state: 'reissued' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'reissued' } };
     await draw();
     /* RED WHEN: sending again is offered to your own seat, to one whose entry is filed or unread, or to someone not seated. */
     expect(
@@ -1258,7 +1245,7 @@ describe('a person waiting is withdrawn, an invitation sent again, and a signer 
   });
 
   it('adds a signer from their code as an admin, then proposes their seat with the fingerprint they read out', async () => {
-    kr.ended = { of: 'done', steps: 4, relayed: 0, outcome: { state: 'filed', signer: 'sgn_gil' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'filed', signer: 'sgn_gil' } };
     await draw();
     fireEvent.change(q('[data-code-field=code]')!, { target: { value: ' mnjoin1.abc ' } });
     fireEvent.change(q('[data-code-field=name]')!, { target: { value: 'Gil' } });
@@ -1268,7 +1255,7 @@ describe('a person waiting is withdrawn, an invitation sent again, and a signer 
       { name: 'add-signer-by-code', ...BASE, code: 'mnjoin1.abc', personName: 'Gil', role: 'admin' }
     ]);
     expect(q('[data-acted=add-signer-by-code]')!.textContent).toBe(en('signers.code.filed').replace('{name}', 'Gil'));
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'waiting-for-approvals' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'waiting-for-approvals' } };
     fireEvent.change(q('[data-code-field=read-out]')!, { target: { value: ' FP-12 ' } });
     await press('[data-action=raise-waiting-signer]');
     /* RED WHEN: the seat proposed is not the request the wallet filed from the code, or the fingerprint read out is not passed on. */
@@ -1307,7 +1294,6 @@ describe('a person waiting is withdrawn, an invitation sent again, and a signer 
         of: 'stopped',
         step: 2,
         steps: 4,
-        relayed: 0,
         unconfirmed: 0,
         why: 'check-failed',
         refused: `act.${name}.why.${code}`

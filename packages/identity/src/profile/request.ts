@@ -2,16 +2,13 @@
  * every field is read whole or refused by name, never ignored. */
 import { actAskOf } from './act-ask.js';
 import {
-  accountIn,
   accountMaybeIn,
   common,
   INBOX_PUBLIC_KEY,
   kindOf,
   labelIn,
-  MAX_TRANSACTION,
   PERSON,
   SIGNED_IN_ADDRESS,
-  TRANSACTION,
   wantsOf
 } from './ask-common.js';
 import {
@@ -26,7 +23,6 @@ import {
   type Ask,
   type Asking,
   type AskKind,
-  type BalanceRequest,
   type CopyHandedIn,
   type DisclosureRequest,
   type FoundingAsked,
@@ -44,7 +40,7 @@ import {
 import { RECEIVING_ADDRESS, type Registry } from './attributes.js';
 import { committeeChangeOf } from './committee-ask.js';
 import { addressesAndBalancesAskOf, creationAskOf, holdersAskOf, joinCodeAskOf } from './company-asks.js';
-import { type AccountAddress, type CompanyLabel, readVaultAddress } from './company-label.js';
+import type { AccountAddress, CompanyLabel } from './company-label.js';
 import { recordsKeyAskOf } from './records-key-ask.js';
 import { type KeyringHandedIn, readKeyringHandedIn } from './unlock.js';
 
@@ -52,17 +48,19 @@ export { HAND_OVER_FIELD, MOST_WORDS } from './act-ask.js';
 export {
   type ActIntentName,
   type CallRoute,
+  entersOnly,
   type IntentFieldKind,
   type IntentShape,
   type OutcomeKind,
   routeOf,
-  sendsIn
+  writesIn
 } from './act-intents.js';
 export { intentShapeOf } from './act-shape.js';
 export {
   COPY_CELLS,
   MOST_COPIES,
   MOST_FOUNDING_NAME,
+  MOST_KEY_CHECKS,
   MOST_SERVED,
   MOST_TIDY,
   readFoundingAsked,
@@ -78,7 +76,6 @@ export {
   ASK_KINDS,
   type Asking,
   type AskKind,
-  type BalanceRequest,
   type CommitteeAsk,
   type CommitteeChangeOfAContract,
   type CommitteeJoinRequest,
@@ -98,6 +95,7 @@ export {
   type JoinCodeRequest,
   type JoiningSignatureOnTheWire,
   type JoinRequest,
+  type KeyCheckHandedIn,
   type KeyringRequest,
   MOST_ENTRIES_ASKED,
   MOST_READER_NAME,
@@ -147,7 +145,6 @@ export function parseAsk(raw: unknown, observedOrigin: string, now: number): Ask
   if (kind === 'records-key') return recordsKeyAskOf(body, asking);
   if (kind === 'holders') return holdersAskOf(body, asking);
   if (kind === 'addresses-and-balances') return addressesAndBalancesAskOf(body, asking);
-  if (kind === 'balance') return balanceAskOf(body, asking);
   if (kind === 'keyring') return keyringAskOf(body, asking);
   if (kind === 'sign-in') return signInAskOf(body, asking);
   if (kind === 'unlock') return unlockAskOf(body, asking);
@@ -171,17 +168,13 @@ function refuseFieldsOfOtherKinds(kind: AskKind, body: Record<string, unknown>):
     );
   }
 
-  // A transaction belongs to a balance ask alone, and a vault to that and a records-key ask: refused by presence
-  // elsewhere.
-  if (
-    (kind !== 'balance' && 'transaction' in body) ||
-    (kind !== 'balance' && kind !== 'records-key' && 'vault' in body)
-  ) {
+  // No ask carries a transaction, since this wallet builds what it pays, and a vault belongs to a records-key ask alone.
+  if ('transaction' in body || (kind !== 'records-key' && 'vault' in body)) {
     throw new RequestError(
-      'balance-fields-on-another-kind',
-      `this is a '${kind}' and it carries a transaction or names a vault. A transaction belongs only to ` +
-        'a request to pay for one, and a vault only to that or to a request to sign your records key, so ' +
-        'they are refused rather than ignored. Nothing has been shown to them.'
+      'a-transaction-or-vault-on-an-ask',
+      `this is a '${kind}' and it carries a transaction or names a vault. This wallet pays for no transaction a page ` +
+        'built, and a vault belongs only to a request to sign your records key, so they are refused rather than ' +
+        'ignored. Nothing has been shown to them.'
     );
   }
 
@@ -237,63 +230,6 @@ function refuseFieldsOfOtherKinds(kind: AskKind, body: Record<string, unknown>):
         'so it is refused rather than ignored. Nothing has been shown to them.'
     );
   }
-}
-
-/** A balance ask, read whole: a label, its account, a vault and a transaction to pay the coin legs of. */
-function balanceAskOf(body: Record<string, unknown>, asking: Asking): BalanceRequest {
-  if ('wants' in body) {
-    throw new RequestError(
-      'attributes-on-a-balance',
-      'this asks your wallet to pay for a transaction, and it also carries a list of details ' +
-        'to hand over. Those are two different powers and this wallet will not approve them ' +
-        'behind one press, so the whole request is refused. Nothing has been shown to them ' +
-        'and nothing has been paid.'
-    );
-  }
-  if ('inboxPublicKey' in body) {
-    throw new RequestError(
-      'inbox-key-on-a-balance',
-      'this asks your wallet to pay for a transaction, and it also names a key to seal an ' +
-        'answer to. A paid transaction is handed back to the page that asked, so the key is ' +
-        'refused rather than ignored. Nothing has been shown to them and nothing has been paid.'
-    );
-  }
-  const balanceAsks = 'this asks your wallet to pay into a company';
-  const balanceNothing = 'Nothing has been shown to them and nothing has been paid.';
-  const company = labelIn(body['company'], balanceAsks, balanceNothing);
-  const account = accountIn(body['account'], balanceAsks, balanceNothing);
-  const vault = readVaultAddress(body['vault']);
-  if (vault === null) {
-    throw new RequestError(
-      'not-a-vault-address',
-      'this asks your wallet to pay into a vault and does not name one this wallet can make ' +
-        'sense of. A vault is named by its own sixty-four character address on the chain. ' +
-        'Nothing has been shown to them and nothing has been paid.'
-    );
-  }
-  const transaction = body['transaction'];
-  if (
-    typeof transaction !== 'string' ||
-    transaction.length === 0 ||
-    transaction.length > MAX_TRANSACTION ||
-    transaction.length % 4 !== 0 ||
-    !TRANSACTION.test(transaction)
-  ) {
-    throw new RequestError(
-      'not-a-transaction',
-      'this asks your wallet to pay for a transaction and what it sent is not one this wallet ' +
-        `can read: it must be base64, and no longer than ${MAX_TRANSACTION} characters. ` +
-        'Nothing has been shown to them and nothing has been paid.'
-    );
-  }
-  return Object.freeze({
-    ...asking,
-    kind: 'balance' as const,
-    company,
-    account,
-    vault,
-    transaction
-  });
 }
 
 const KEYRING_ASKS = 'this also asks for the key to a company';

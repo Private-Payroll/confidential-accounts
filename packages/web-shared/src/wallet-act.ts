@@ -1,20 +1,6 @@
-import {
-  intentShapeOf,
-  readActCall,
-  readActEnded,
-  readActKeep,
-  readActRelay,
-  routeOf,
-  sendsIn
-} from 'midnight-identity/profile/act-channel';
+import { intentShapeOf, readActCall, readActEnded, readActKeep, routeOf } from 'midnight-identity/profile/act-channel';
 import type { ActEnded, ActStop, StepAt } from 'midnight-identity/profile/channel';
-import {
-  ACT_CALLED_SCHEMA,
-  ACT_KEPT_SCHEMA,
-  ACT_RELAYED_SCHEMA,
-  MOST_ACT_STEPS,
-  PROGRESS_SCHEMA
-} from 'midnight-identity/profile/channel';
+import { ACT_CALLED_SCHEMA, ACT_KEPT_SCHEMA, MOST_ACT_STEPS, PROGRESS_SCHEMA } from 'midnight-identity/profile/channel';
 import { buildSetting } from 'midnight-identity/profile/origin';
 import type { ServedHandedIn } from 'midnight-identity/profile/request';
 import { REQUEST_SCHEMA } from 'midnight-identity/profile/request';
@@ -32,7 +18,7 @@ import {
   type WalletDialog
 } from './wallet-sign-in.js';
 
-/* An action the wallet runs whole, relayed by the page. Its own file, with its readers from `act-channel`, so the page's
+/* An action the wallet runs whole, over the page's calls to the service. Its own file, with its readers from `act-channel`, so the page's
  * first download omits it (`apps/web/src/first-download.test.ts` holds that size). */
 
 /** How long an action may run, in minutes, unless its caller says otherwise; the wallet stops a little before, so its answer arrives first. */
@@ -40,8 +26,11 @@ const ACT_MINUTES = 25;
 const MOST_ACT_MINUTES = 30;
 
 const ACT_PURPOSE =
-  'To run this action from your wallet: it shows what it will do, then builds each transaction itself and hands it to ' +
-  'this page to send.';
+  'To run this action from your wallet: it shows what it will do, then builds each transaction itself and ' +
+  'sends it.';
+
+/** Counted for a window that ended without saying what it sent: it may have sent something, so it is never taken as nothing. */
+const SENT_UNKNOWN = 1;
 
 /** How often, in ms, a step still running is written to the log, so a step that never ends shows in it. */
 export const ACT_LOG_EVERY_MS = 60_000;
@@ -66,15 +55,14 @@ const errorLine = (e: unknown): string =>
 /** Why a page sees an action stopped: the wallet's own reasons, or the wallet going quiet or being given up on. */
 type ActStoppedWhy = ActStop | 'went-quiet' | 'gave-up';
 
-/** How an action in the wallet ended: done, or stopped at a step it can be taken up from; `relayed` is this page's own count, never what landed. */
+/** How an action in the wallet ended: done, or stopped at a step it can be taken up from. */
 export type ActOutcome = (
-  | { readonly of: 'done'; readonly steps: number; readonly relayed: number }
+  | { readonly of: 'done'; readonly steps: number }
   | {
       readonly of: 'stopped';
       readonly step: number;
       readonly steps: number;
-      readonly relayed: number;
-      /** Transactions that may have landed without being confirmed sent, by this page's count or the wallet's; whether any landed is read from the chain. */
+      /** Transactions the wallet sent that may land, by its own count, or one when its window ended without saying; whether any landed is read from the chain. */
       readonly unconfirmed: number;
       readonly why: ActStoppedWhy;
       /** On a refused check: the key of the words the wallet refused with, and the kind of refusal, never the words' values. */
@@ -93,12 +81,6 @@ export type ActOutcome = (
 export interface ActAsked {
   /** The action and what it acts on: its name, and each of its fields as an id, an amount or this page's own words. */
   readonly intent: { readonly name: string } & Readonly<Record<string, string>>;
-  /** Sends one transaction the wallet built: resolves true once the service has taken it, false (or throws) if not, and the wallet stops there.
-   * `what` is its purpose from the action's list, `also` the later transactions sent with it; an unknown `what` is refused. */
-  readonly relay: (
-    transaction: string,
-    at: StepAt & { readonly n: number; readonly what?: string; readonly also?: readonly string[] }
-  ) => Promise<boolean>;
   /** Makes one call to the service for the wallet, only one the action's route list names; throws when this page will not.
    * Without it every call is refused. */
   readonly call?: (
@@ -122,12 +104,12 @@ export interface ActAsked {
   readonly purpose?: string;
   readonly now?: () => number;
   readonly nonce?: string;
-  /** Where the action's lines go: steps, relays, calls, the end and any error, as numbers, kinds, codes and messages, never a transaction, body or key.
+  /** Where the action's lines go: steps, calls, the end and any error, as numbers, kinds, codes and messages, never a transaction, body or key.
    * Not said: the console in a development build with the report on, nowhere otherwise. */
   readonly log?: (line: string) => void;
 }
 
-/** Runs one action in the wallet over one window and relays each transaction it builds, resolving done or stopped at a step.
+/** Runs one action in the wallet over one window and makes the calls it asks for, resolving done or stopped at a step.
  * It trusts the wallet's word for where it stopped; a decline or a wallet that never started throws `WalletClosed`. */
 export async function actInTheWallet(
   view: Openable,
@@ -155,9 +137,7 @@ export async function actInTheWallet(
   });
 
   let at: StepAt | null = null;
-  let relayed = 0;
-  let expected = 1;
-  let relaying: Promise<void> = Promise.resolve();
+  let answering: Promise<void> = Promise.resolve();
   const write = asked.log ?? actLogInDevelopment();
   const log = (line: string): void => {
     if (write === undefined) return;
@@ -167,8 +147,6 @@ export async function actInTheWallet(
       /* a line that cannot be written never stops the action */
     }
   };
-  let handedOver = 0;
-  const counts = (): string => `relayed ${relayed}, unconfirmed ${handedOver - relayed}`;
   /* A clock that reads no time leaves the line without one; writing a line never stops the action. */
   const handedAt = (time: number): string =>
     Number.isFinite(time) ? `handed at ${new Date(time).toISOString()}` : 'handed at a time the clock did not read';
@@ -176,7 +154,7 @@ export async function actInTheWallet(
   let stepSince = now();
   let heardAt = now();
   let beat: number | null = null;
-  /* The step the log writes under: only progress moves it, as a call, transaction or saved keys may carry another step. */
+  /* The step the log writes under: only progress moves it, as a call or saved keys may carry another step. */
   let shown: StepAt | null = null;
   const under = (own: StepAt): string => {
     const s = shown ?? own;
@@ -188,7 +166,7 @@ export async function actInTheWallet(
     const running = minutesSince(stepSince);
     if (running >= 1) {
       const where = shown ?? (at as StepAt | null);
-      const heard = `the wallet last heard from ${Math.round((now() - heardAt) / 1000)} s ago; ${counts()}`;
+      const heard = `the wallet last heard from ${Math.round((now() - heardAt) / 1000)} s ago`;
       log(
         where === null
           ? `still waiting for the wallet to begin, ${running} minute${running === 1 ? '' : 's'} (${heard})`
@@ -202,12 +180,9 @@ export async function actInTheWallet(
     at = next;
     shown = next;
     if (was !== null && was.step === next.step && was.steps === next.steps) return;
-    if (was !== null && next.step > was.step) log(`step ${was.step} of ${was.steps} finished (${counts()})`);
+    if (was !== null && next.step > was.step) log(`step ${was.step} of ${was.steps} finished`);
     stepSince = now();
     log(`step ${next.step} of ${next.steps} started`);
-  };
-  const acknowledge = (n: number, outcome: 'relayed' | 'refused'): void => {
-    dialog.wallet?.postMessage({ schema: ACT_RELAYED_SCHEMA, nonce, n, outcome }, walletOrigin);
   };
   let expectedCall = 1;
   const shape = intentShapeOf(intentName);
@@ -250,7 +225,7 @@ export async function actInTheWallet(
     }
     const keeping = readActKeep(body, nonce);
     if (keeping !== null) {
-      /* In order, and in turn with the transactions: saved keys out of turn are refused, never written. */
+      /* In order, and in turn with the calls: saved keys out of turn are refused, never written. */
       if (keeping.n !== expectedKeep) {
         log(`saved keys ${keeping.n} out of turn, refused`);
         acknowledgeKeep(keeping.n, null);
@@ -258,7 +233,7 @@ export async function actInTheWallet(
       }
       expectedKeep += 1;
       log(`${under(keeping)}: the wallet handed saved keys ${keeping.n} to keep`);
-      relaying = relaying.then(async () => {
+      answering = answering.then(async () => {
         let version: number | null;
         try {
           version =
@@ -288,12 +263,10 @@ export async function actInTheWallet(
         acknowledgeCall(calling.n, null);
         return;
       }
-      const sends = sendsIn(route, calling.body);
-      if (sends) handedOver += 1;
       at = { step: calling.step, steps: calling.steps };
       const calledAt = now();
       log(`${under(calling)}: ${called}, ${handedAt(calledAt)}`);
-      relaying = relaying.then(async () => {
+      answering = answering.then(async () => {
         let answer: { status: number; body: unknown } | null | 'unreached';
         try {
           const got = await asked.call!(
@@ -313,47 +286,12 @@ export async function actInTheWallet(
           /* No answer came back from the service at all: the wallet is told so, never that the call was refused, so it can go around it. */
           answer = serviceNotReached(e) ? 'unreached' : null;
         }
-        if (answer !== null && answer !== 'unreached' && sends && answer.status >= 200 && answer.status < 300)
-          relayed += 1;
         log(
-          `${under(calling)}: ${called} ${answer === null ? 'refused' : answer === 'unreached' ? 'not answered by the service' : `answered ${answer.status}`} ${tookSince(calledAt)} (${counts()})`
+          `${under(calling)}: ${called} ${answer === null ? 'refused' : answer === 'unreached' ? 'not answered by the service' : `answered ${answer.status}`} ${tookSince(calledAt)}`
         );
         acknowledgeCall(calling.n, answer);
       });
-      return;
     }
-    const handed = readActRelay(body, nonce);
-    /* One at a time and in order: a transaction out of turn is refused, never sent. */
-    if (handed === null) return;
-    const transaction = `transaction ${handed.n}${handed.what === undefined ? '' : ` (${handed.what})`}`;
-    if (handed.n !== expected) {
-      log(`${transaction} out of turn, refused`);
-      acknowledge(handed.n, 'refused');
-      return;
-    }
-    expected += 1;
-    handedOver += 1;
-    at = { step: handed.step, steps: handed.steps };
-    const handedOverAt = now();
-    log(`${under(handed)}: the wallet handed over ${transaction}, ${handedAt(handedOverAt)}; sending`);
-    relaying = relaying.then(async () => {
-      let sent: boolean;
-      try {
-        sent = await asked.relay(handed.transaction, {
-          step: handed.step,
-          steps: handed.steps,
-          n: handed.n,
-          ...(handed.what === undefined ? {} : { what: handed.what }),
-          ...(handed.also === undefined ? {} : { also: handed.also })
-        });
-      } catch (e) {
-        log(`${under(handed)}: sending ${transaction} failed ${tookSince(handedOverAt)}: ${errorLine(e)}`);
-        sent = false;
-      }
-      if (sent) relayed += 1;
-      log(`${under(handed)}: ${transaction} ${sent ? 'relayed' : 'refused'} ${tookSince(handedOverAt)} (${counts()})`);
-      acknowledge(handed.n, sent ? 'relayed' : 'refused');
-    });
   };
 
   const ending = async (): Promise<ActOutcome> => {
@@ -361,7 +299,7 @@ export async function actInTheWallet(
     try {
       answer = await askWallet(view, walletOrigin, message, dialog, hears);
     } catch (e) {
-      await relaying;
+      await answering;
       const started = at as StepAt | null;
       if (started === null || !(e instanceof WalletClosed)) throw e;
       log(`the wallet's window ended without an answer: ${errorLine(e)}`);
@@ -369,8 +307,7 @@ export async function actInTheWallet(
         of: 'stopped' as const,
         step: started.step,
         steps: started.steps,
-        relayed,
-        unconfirmed: handedOver - relayed,
+        unconfirmed: SENT_UNKNOWN,
         why:
           e.refusal.of === 'gave-up'
             ? ('gave-up' as const)
@@ -379,7 +316,7 @@ export async function actInTheWallet(
               : ('went-quiet' as const)
       });
     }
-    await relaying;
+    await answering;
     const ended = readActEnded(answer, { nonce, intent: intentName });
     if (ended === null) {
       log("the wallet's answer could not be read");
@@ -389,8 +326,7 @@ export async function actInTheWallet(
         of: 'stopped' as const,
         step: started.step,
         steps: started.steps,
-        relayed,
-        unconfirmed: handedOver - relayed,
+        unconfirmed: SENT_UNKNOWN,
         why: 'went-quiet' as const
       });
     }
@@ -399,15 +335,12 @@ export async function actInTheWallet(
       ...(ended.keys === undefined ? {} : { keys: ended.keys }),
       ...(ended.readKeys === undefined ? {} : { readKeys: ended.readKeys })
     };
-    if (ended.ended === 'done') return Object.freeze({ of: 'done' as const, steps: ended.steps, relayed, ...told });
-    /* The wallet's own end counts every send it made, with or without this page; counting more only makes the page more careful. */
-    const theWalletHandedOver = ended.relayed + ended.unconfirmed;
+    if (ended.ended === 'done') return Object.freeze({ of: 'done' as const, steps: ended.steps, ...told });
     return Object.freeze({
       of: 'stopped' as const,
       step: ended.step,
       steps: ended.steps,
-      relayed,
-      unconfirmed: Math.max(handedOver - relayed, theWalletHandedOver - relayed),
+      unconfirmed: ended.unconfirmed,
       why: ended.why ?? 'step-failed',
       ...(ended.refused === undefined
         ? {}
@@ -422,8 +355,8 @@ export async function actInTheWallet(
     const outcome = await ending();
     log(
       outcome.of === 'done'
-        ? `done, ${outcome.steps} of ${outcome.steps} steps (relayed ${outcome.relayed})`
-        : `stopped at step ${outcome.step} of ${outcome.steps}: ${outcome.why} (relayed ${outcome.relayed}, unconfirmed ${outcome.unconfirmed})` +
+        ? `done, ${outcome.steps} of ${outcome.steps} steps`
+        : `stopped at step ${outcome.step} of ${outcome.steps}: ${outcome.why} (unconfirmed ${outcome.unconfirmed})` +
             (outcome.refused === undefined
               ? ''
               : ` (refused: ${outcome.refused}${outcome.code === undefined ? '' : ` ${outcome.code}`})`)

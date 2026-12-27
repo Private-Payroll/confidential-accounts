@@ -7,8 +7,8 @@ import { sealRoster } from 'vaults-core/core/roster-record.js';
 import type { SealedProposal } from 'vaults-core/core/types.js';
 import { vaultKeyIndexOf } from 'vaults-core/core/vault-keys.js';
 import { payKeyCircuitsHere } from 'vaults-core/midnight/pay-key-commitment.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
-import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { companyJudges } from 'vaults-web-shared/company-judges.js';
 import { admitSignerHere } from 'vaults-web-shared/roster-filed-here.js';
@@ -287,7 +287,7 @@ describe("A SIGNER'S PAGE READS A SEAT TAKEN BY ADDRESS AS WAITED FOR ONLY AS TH
     const stray = '5f'.repeat(32);
     const now = await rosterHere(rosterDoorsOf(ADA));
     const fileRoster = async (signers: typeof now.carried.signers, version: number) => {
-      const rec = signCompanyFiling(
+      const rec = signedWithItsEntry(
         sealRoster(CO, { name: now.carried.name, signers }, version, 0, KEY as Hex),
         ADA.signingSecret as Hex
       );

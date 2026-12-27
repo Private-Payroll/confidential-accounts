@@ -9,15 +9,20 @@ import { newStateBlinding, sealState } from 'vaults-core/core/account.js';
 import type * as cryptoModule from 'vaults-core/core/crypto.js';
 import { type Hex, newWrappingKeypair, randomBytes, type Sealed, toHex } from 'vaults-core/core/crypto.js';
 import { signedFoundingState } from 'vaults-core/core/founding-state.js';
-import { NothingWasSent } from 'vaults-core/core/jobs.js';
 import type { LedgerStatus } from 'vaults-core/core/ledger.js';
+import { NothingWasSent } from 'vaults-core/core/nothing-was-sent.js';
 import { CLOCK_AHEAD_SECONDS, newProposalId } from 'vaults-core/core/proposal-filing.js';
 import { openSealedRun } from 'vaults-core/core/run-legs.js';
 import type { Policy, SealedProposal, StateBlinding } from 'vaults-core/core/types.js';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import { payKeyCommitmentOf } from 'vaults-core/midnight/pay-key-commitment.js';
 import { buildRetryRun, buildRun, rootOfPayments } from 'vaults-core/midnight/payout-tree.js';
-import { companyRecordEntry, proposalEntry } from 'vaults-core/midnight/record-manifest.js';
+import {
+  companyRecordEntry,
+  proposalEntry,
+  runEntry,
+  signManifestEntry
+} from 'vaults-core/midnight/record-manifest.js';
 import type { RecordsAsked } from 'vaults-core/midnight/records-held.js';
 import { type SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import { payKeysReadOff } from 'vaults-core/testing/pay-keys-a-wallet-reads-off-the-chain.js';
@@ -32,7 +37,8 @@ import {
 import { spendingPolicyKeysOf } from 'vaults-web-shared/governed-call-builder.js';
 import { openTheRoundHere } from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
-import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { type InvitingCompany } from 'vaults-web-shared/invitation-refusals.js';
 import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import { type LegRaiseDoors } from 'vaults-web-shared/leg-raise-doors.js';
 import { admitHere, type PeopleDevice, readPeopleHere } from 'vaults-web-shared/people-on-device.js';
@@ -46,6 +52,7 @@ import {
 } from 'vaults-web-shared/testing/an-account-ledger-answering-only-what-a-test-hands-it.js';
 import { noOneOffsHere } from 'vaults-web-shared/testing/no-one-offs.js';
 import { anchoredOver, roundsOnATestChain } from 'vaults-web-shared/testing/record-tree-double.js';
+import { theWalletSendsTo } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { listsOver, viewOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { checkedHeadsInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import type * as vaultPageDoorsModule from 'vaults-web-shared/vault-page-doors.js';
@@ -129,12 +136,16 @@ vi.mock('vaults-web-shared/vault-page-doors.js', async (importOriginal) => {
     ...real,
     judgeIn: (here: Parameters<typeof real.judgeIn>[0]) => {
       const judge = real.judgeIn(here);
-      return Object.assign((...args: Parameters<typeof judge>) => {
-        const sealedAt = args[5];
-        if (oneCheck.inForce !== null && typeof sealedAt === 'number' && sealedAt < oneCheck.inForce)
-          return 'it is sealed under an older key than the one in force';
-        return judge(...args);
-      }, judge);
+      const refused = (sealedAt: number | undefined): string | null =>
+        oneCheck.inForce !== null && typeof sealedAt === 'number' && sealedAt < oneCheck.inForce
+          ? 'it is sealed under an older key than the one in force'
+          : null;
+      return Object.assign((...args: Parameters<typeof judge>) => refused(args[5]) ?? judge(...args), judge, {
+        refusal: (...args: Parameters<typeof judge.refusal>) => {
+          const says = refused(args[5]);
+          return says === null ? judge.refusal(...args) : { code: 'sealed-under-an-older-key', says };
+        }
+      });
     }
   };
 });
@@ -264,7 +275,6 @@ aCompanyOfTwoSeats(
       proposalRelayRoutes({
         signedIn: deps.signedIn,
         member: deps.member,
-        refuseSigningSecret: (_q, _r, next) => next(),
         store: store(),
         ledger,
         directoryOf: deps.directoryOf,
@@ -462,6 +472,7 @@ export const raisingOn = (s: Seat, at?: number): LegRaiseDoors => ({
   builder,
   material: { signingSecret: s.signingSecret as Hex, blinding: '00'.repeat(32) as Hex },
   accountId: CO,
+  handOver: theWalletSendsTo(CO, ledger.submitProvenCall),
   records: recordsOn(s),
   holdings: {
     held: async (_vault, form) => ({
@@ -509,11 +520,13 @@ export const storedFor = (s: Seat) => ({
 });
 /** What a device hands the service's filing door: the proposal and, for a run, the run beside it. */
 export type FiledRaise = Parameters<NonNullable<LegRaiseDoors['service']['file']>>[1];
-/** A raise this file posted to the service itself, entered in the company's records as the raising device enters it once the service has it. */
-export const enteredAsTheDeviceEntersIt = async (b: FiledRaise): Promise<void> => {
-  if (b.run === undefined) throw new Error('the raise handed over carries no run to enter');
-  await ADA.entered.enter([{ store: 'run', run: b.run }, proposalEntry(CO, b.proposal)]);
-};
+/** `b` with its entries signed again by `by`, its run's at `version`: for one made before another raise of the run was filed. */
+export const withItsRunEnteredAt = (b: FiledRaise, version: number, by = ADA): FiledRaise => ({
+  ...b,
+  entries: [runEntry(CO, b.run!, version), proposalEntry(CO, b.proposal)].map((e) =>
+    signManifestEntry(CO, e, by.signingSecret as Hex)
+  )
+});
 /** The raise as the service received it: the sealed proposal, and the run with its payslips. */
 export interface PostedRaise extends Record<string, unknown> {
   proposal: { sealed: Sealed };

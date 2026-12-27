@@ -27,10 +27,10 @@ export * from './proposal-file.js';
 export {
   joinFromAFile,
   joiningKeys,
-  resumeFromAFile,
   type SuperAdminChangeApproved,
   type SuperAdminChangeProgress,
   type SuperAdminChangeRaised,
+  superAdminChangeStands,
   type SuperAdminContractStanding,
   type SuperAdminDoors,
   type SuperAdminsAskedFor

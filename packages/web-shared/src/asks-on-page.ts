@@ -1,19 +1,9 @@
-/**
- * **THE PAGE'S ASKS THAT ARE NOT ONE COMPANY'S RECORDS READ THROUGH ITS VIEW**, bound to the page's one transport: a
- * company being created, an invitation taken before its taker is one of the company's members, a super admin's change
- * asked by a link, and the calls the wallet hands the page to send for it. Each ask and its path is named in
- * `records-source.ts`; this file only binds them to the page. The person's own asks are bound in `person-on-page.ts`.
- */
-import {
-  creationAsks,
-  invitationSource,
-  superAdminAsks,
-  type CreationAsks,
-  type InvitationSource,
-  type SuperAdminAsks
-} from './records-source.js';
+/** The page's asks that are not one company's records read through its view, bound to the page's one transport. Each ask
+ * and its path is named in `records-source.ts`. */
 import { indexerNamedByTheWallet } from './chain-before-a-view.js';
-import { serviceAnswered, serviceCall, type PageSend } from './service-transport.js';
+import { type SuperAdminAsks, superAdminAsks } from './records-source.js';
+import { type CreationAsks, creationAsks, type InvitationSource, invitationSource } from './service-asks.js';
+import { type PageSend, serviceAnswered, serviceCall } from './service-transport.js';
 
 /** A company's creation, asked as the page's `api` answers. */
 export const creationOnPage: CreationAsks<unknown> = creationAsks(serviceCall);
@@ -39,11 +29,15 @@ interface WalletCall {
 }
 
 /**
- * The calls the wallet hands the page in an action, each sent as the wallet named it, for the person `signedInAs`; the
- * service holds each to the sign-in it carries.
+ * The calls the wallet hands the page in an action, each sent as the wallet named it for the person `signedInAs`, with
+ * `headers` where a super admin with no seat is let in by them; the service holds each to the sign-in it carries.
  */
-export const walletCallsOnPage = (signedInAs: () => string | null) => {
+export const walletCallsOnPage = (signedInAs: () => string | null, headers?: Readonly<Record<string, string>>) => {
   const send = serviceAnswered(signedInAs);
   return (request: WalletCall): ReturnType<PageSend> =>
-    send(request.path, { method: request.method, ...(request.body === undefined ? {} : { body: request.body }) });
+    send(request.path, {
+      method: request.method,
+      ...(request.body === undefined ? {} : { body: request.body }),
+      ...(headers === undefined ? {} : { headers })
+    });
 };

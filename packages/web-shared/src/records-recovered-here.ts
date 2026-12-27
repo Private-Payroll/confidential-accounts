@@ -116,6 +116,13 @@ export function recoveryRefusal(own: OwnStanding, resumesFrom: ResumesFrom): str
       'Do not approve it; ask the signer who raised it what their device shows'
     );
   }
+  if (own.stop.stop === 'unreadable') {
+    return (
+      `this device has not opened a key of the company it needs to check batch ${own.stop.seq + 1}, which another signer's device may read well, ` +
+      'and a recovery would give it up. Open the company with your wallet first, or wait to be admitted, then try again. ' +
+      'If every signer sees the same, a recovery raised from a wallet, which asks the service nothing, is the way past it'
+    );
+  }
   if (own.reached.seq > resumesFrom.seq) {
     return (
       `this device checked batch ${resumesFrom.seq + 1}, the one after the batch this recovery resumes from, and a recovery would give it up. ` +

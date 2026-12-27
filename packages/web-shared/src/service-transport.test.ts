@@ -115,7 +115,7 @@ describe('the asks that read their own answers', () => {
     const answers = [
       await personAnsweredOnPage(() => 'u-sign-in').me(),
       await invitationOnPage(() => 'u-invited').offer('inv1'),
-      await walletCallsOnPage(() => 'u-wallet')({ method: 'POST', path: '/api/accounts/c1/proven', body: '{}' })
+      await walletCallsOnPage(() => 'u-wallet')({ method: 'POST', path: '/api/accounts/c1/vaults', body: '{}' })
     ];
     /* RED WHEN: one of them sends as the tab's own sign-in, or is answered through the transport that signs the page out. */
     expect(t.sent.map((_, i) => header(i, 'x-signed-in-as'))).toEqual(['u-sign-in', 'u-invited', 'u-wallet']);

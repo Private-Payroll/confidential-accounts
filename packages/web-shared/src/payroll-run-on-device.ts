@@ -12,7 +12,6 @@ import {
 import type { KeysHeld } from 'vaults-core/core/company-key.js';
 import { HEX64 } from 'vaults-core/core/crypto.js';
 import {
-  DEVICE_RAISE_VERSION,
   type PaymentChecked,
   paymentsCheckedDigest,
   WRITTEN_DOWN_IS_NOT_WHAT_IS_CHECKED
@@ -22,16 +21,13 @@ import { type PaymentAsked, refuseWhatTheVaultCannotPay, type VaultHoldings } fr
 
 import type { RaiseRunOrder } from './governed-call-builder.js';
 import {
-  builtOnTheChainNow,
-  filerHere,
+  builtAndHandedOver,
   type GovernedCallDoors,
-  onChainHere,
   opensFor,
-  type RoundOnThePage,
-  theRoundAsked,
-  waitFor
+  raiseSeenHere,
+  type RoundOnThePage
 } from './governed-call-on-device.js';
-import { handedOver, refusedBeforeSending } from './hand-over.js';
+import { RECORDED_ALREADY, refusedBeforeSending } from './hand-over.js';
 import { type LegRaiseDoors } from './leg-raise-doors.js';
 import {
   legPaymentsHere,
@@ -142,7 +138,6 @@ export async function sendRaiseFromDevice(
     form?: LedgerForm;
   }
 ): Promise<RoundOnThePage> {
-  const { service } = doors;
   const asked = legAsked(input);
   const order = await madeFor(doors).raiseOrder(input.runId, input.viewingKey, asked);
   refuseAnOrderThatIsNotThisRaise(order);
@@ -154,30 +149,18 @@ export async function sendRaiseFromDevice(
     vault: order.order.run.vault,
     order
   });
-  return buildAndSend(doors, order, input.viewingKey, (tx) =>
-    service.send(order.proposalId, { tx, version: DEVICE_RAISE_VERSION, filer: filerHere(doors) })
-  );
+  return buildAndSend(doors, order, input.viewingKey);
 }
 
-/* Builds and proves what the service wrote down, hands it to `send` (or the wallet, or the company's own service), and waits for the chain. */
+/* Builds and proves what the service wrote down, hands it over, and waits for the chain. */
 async function buildAndSend(
   doors: GovernedCallDoors,
   order: RaiseOrderOnTheWire,
-  viewingKey: KeysHeld,
-  send: (tx: string) => Promise<RoundOnThePage>
+  viewingKey: KeysHeld
 ): Promise<RoundOnThePage> {
   const opened = await opensFor(doors)(order.proposalId, viewingKey, true);
-  const { account, tx } = await builtOnTheChainNow(doors, opened, order.order);
-  doors.progress?.('sending');
-  const answer = await handedOver(doors.handOver, {
-    tx,
-    call: { kind: 'account-call', contract: account, circuit: order.order.circuit },
-    viaService: () => send(tx),
-    after: () => doors.service.standing(order.proposalId)
-  });
-  const sent = await onChainHere(doors, theRoundAsked(answer, order.proposalId, opened.chainId));
-  if (sent.raisedAt) return sent;
-  return waitFor(doors, 'this proposal', order.proposalId, (r) => Boolean(r.raisedAt), sent);
+  await builtAndHandedOver(doors, { opened, order: order.order, before: RECORDED_ALREADY });
+  return raiseSeenHere(doors, 'this proposal', { id: order.proposalId, chainId: opened.chainId, status: 'open' });
 }
 
 /** A raise also needs to know what the vault holds privately, which only this device can read. */
@@ -289,9 +272,7 @@ export async function raiseRunOnDevice(
   doors: LegRaiseDoors,
   input: Parameters<typeof raiseLegHere>[1]
 ): Promise<RoundOnThePage> {
-  const sent = await onChainHere(doors, await raiseLegHere(doors, input));
-  if (sent.raisedAt) return sent;
-  return waitFor(doors, 'this proposal', sent.id, (r) => Boolean(r.raisedAt), sent);
+  return raiseSeenHere(doors, 'this proposal', await raiseLegHere(doors, input));
 }
 
 /**
@@ -331,7 +312,6 @@ export async function sendRetryFromDevice(
     proposalId: string;
   }
 ): Promise<RoundOnThePage> {
-  const { service } = doors;
   const asked = legAsked(input);
   const order = await madeFor(doors).retryOrder(input.runId, input.viewingKey, input.proposalId, asked);
   if (order.proposalId !== input.proposalId) {
@@ -347,9 +327,7 @@ export async function sendRetryFromDevice(
     await madeFor(doors).retryPayments(input.runId, input.viewingKey, order.indices, asked),
     { ...asked, vault: order.order.run.vault, order, sentAgain: true }
   );
-  return buildAndSend(doors, order, input.viewingKey, (tx) =>
-    service.send(order.proposalId, { tx, version: DEVICE_RAISE_VERSION, filer: filerHere(doors) })
-  );
+  return buildAndSend(doors, order, input.viewingKey);
 }
 
 /**
@@ -360,7 +338,5 @@ export async function raiseRetryOnDevice(
   doors: LegRaiseDoors,
   input: Parameters<typeof raiseRetryHere>[1]
 ): Promise<RoundOnThePage> {
-  const sent = await onChainHere(doors, await raiseRetryHere(doors, input));
-  if (sent.raisedAt) return sent;
-  return waitFor(doors, 'this retry', sent.id, (r) => Boolean(r.raisedAt), sent);
+  return raiseSeenHere(doors, 'this retry', await raiseRetryHere(doors, input));
 }

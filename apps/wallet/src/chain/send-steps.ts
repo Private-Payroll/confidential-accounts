@@ -1,15 +1,16 @@
 import { nativeToken, shieldedToken } from '@midnightntwrk/ledger-v9';
 import type { WalletFacade } from '@midnightntwrk/wallet-sdk';
-import { classifySubmissionFailure, SubmissionFailure } from '@midnightntwrk/wallet-sdk/capabilities/submission';
 import type { BalancingRecipe, CombinedTokenTransfer } from '@midnightntwrk/wallet-sdk/facade';
 import { MidnightBech32m, ShieldedAddress, UnshieldedAddress } from '@midnightntwrk/wallet-sdk-address-format';
 import { Predicate } from 'effect';
 import { firstValueFrom } from 'rxjs';
+import { poolRefusalOf } from 'vaults-core/midnight/node-refusal.js';
 import { causesOf, submissionRejectionOf } from 'vaults-core/midnight/wallet-sdk-failure.js';
 
 import { describeFailure } from '../lib/failure-text.js';
-import type { ChainAnswer, PendingOutcome } from './pending.js';
-import { outcomeOfAnswer, TTL_SETTLE_MARGIN_MS } from './pending.js';
+import type { PendingOutcome } from './pending.js';
+import { lookedAt } from './pending.js';
+import { LOOK_EVERY_MS, watchedOnTheChain } from './seen-on-the-chain.js';
 import type { SendDoors, SendFacts, SendPlan, SendStage, SendState } from './send.js';
 import { recipientBech32 } from './send.js';
 import { feeFromRecipe, identifiersOf, unshieldedStarsTo, unsignedUnshieldedInputs } from './send-recipe.js';
@@ -33,7 +34,8 @@ export interface SendRun {
   readonly detach: () => void;
   readonly detached: () => boolean;
   readonly watching: () => boolean;
-  readonly watchEvery: (ask: () => void, everyMs: number) => void;
+  /** Keeps what ends the watch on the chain, run when the outcome is known or the screen is left. */
+  readonly watchUntil: (stop: () => void) => void;
 }
 
 /** The state one send keeps while it runs. */
@@ -44,12 +46,10 @@ export function sendRun(onState: (state: SendState) => void): SendRun {
 
   /* The watch on the chain, from the moment the outcome is not known until an answer or the screen leaving;
    * the stored record keeps the question for the home screen either way. */
-  let watcher: ReturnType<typeof setInterval> | null = null;
+  let watcher: (() => void) | null = null;
   const stopWatching = (): void => {
-    if (watcher) {
-      clearInterval(watcher);
-      watcher = null;
-    }
+    watcher?.();
+    watcher = null;
   };
 
   /* Each working stage re-announces itself every second from this clock, because the wallet SDK does not always
@@ -95,8 +95,8 @@ export function sendRun(onState: (state: SendState) => void): SendRun {
     },
     detached: () => detached,
     watching: () => watcher !== null,
-    watchEvery: (ask, everyMs) => {
-      watcher = setInterval(ask, everyMs);
+    watchUntil: (stop) => {
+      watcher = stop;
     }
   };
 }
@@ -378,8 +378,8 @@ export async function submittedAndWatched(
   { finalized }: Proven
 ): Promise<void> {
   const { tell, enterStage, leaveStages, stopWatching } = run;
-  /* From here a transaction can land without this wallet hearing: a failure the wallet SDK finds in no block is told
-   * as failed, any other as not known yet, its coins held. */
+  /* From here a transaction can land without this wallet hearing: only a refusal at the node's door is told as failed,
+   * any other failure as not known yet. */
   enterStage('submitting');
   const quietMs = doors.submitQuietMs ?? SUBMIT_QUIET_MS;
   const identifiers = await readOrRelease(facade, finalized, () => identifiersOf(finalized));
@@ -389,9 +389,10 @@ export async function submittedAndWatched(
 
   /* Once the outcome is not known, the chain is asked by identifier until it answers or the TTL has passed;
    * leaving the screen stops only this watcher, and the home screen carries on. */
-  const settleMargin = doors.settleMarginMs ?? TTL_SETTLE_MARGIN_MS;
   const sendFacts = facts;
+  let settled = false;
   const settleAs = (outcome: PendingOutcome, details?: string): void => {
+    settled = true;
     stopWatching();
     leaveStages();
     try {
@@ -412,33 +413,13 @@ export async function submittedAndWatched(
     }
   };
   const startWatching = (): void => {
-    if (run.watching() || run.detached() || !doors.transactionStatus) return;
-    let asking = false;
-    run.watchEvery(() => {
-      if (asking) return;
-      asking = true;
-      void (async () => {
-        let answer: ChainAnswer | null = null;
-        for (const identifier of identifiers) {
-          try {
-            const found = await doors.transactionStatus!(identifier);
-            if (found.found) {
-              answer = found;
-              break;
-            }
-            answer ??= found;
-          } catch {
-            /* silence is not an answer; ask again next round */
-          }
-        }
-        if (answer !== null && run.watching()) {
-          const outcome = outcomeOfAnswer({ ttlAt }, answer, Date.now(), settleMargin);
-          if (outcome) settleAs(outcome);
-        }
-      })().finally(() => {
-        asking = false;
-      });
-    }, doors.watchEveryMs ?? 15_000);
+    if (run.watching() || run.detached() || !doors.chain) return;
+    const chain = { ...doors.chain, now: Date.now };
+    const watch = watchedOnTheChain(() => lookedAt({ ttlAt, identifiers }, chain), doors.watchEveryMs ?? LOOK_EVERY_MS);
+    run.watchUntil(watch.stop);
+    void watch.answered.then((outcome) => {
+      settleAs(outcome);
+    });
   };
 
   const submitted = facade.submitTransaction(finalized);
@@ -459,6 +440,8 @@ export async function submittedAndWatched(
   try {
     const txId = await submitted;
     clearTimeout(quiet);
+    /* What the chain showed stands: a later answer of the submission never replaces it. */
+    if (settled) return;
     stopWatching();
     leaveStages();
     try {
@@ -469,9 +452,11 @@ export async function submittedAndWatched(
     tell({ name: 'sent', txId, facts: sendFacts });
   } catch (e) {
     clearTimeout(quiet);
+    if (settled) return;
+    const refusal = poolRefusalOf(e);
     const rejection = submissionRejectionOf(e);
-    if (SubmissionFailure.$is('NotIncluded')(classifySubmissionFailure(rejection))) {
-      const back = e === rejection && (await releasedByTheWallet(facade, identifiers));
+    const back = refusal !== null && e === rejection && (await releasedByTheWallet(facade, identifiers));
+    if (refusal?.when === 'at-the-door') {
       settleAs({ name: 'failed', at: Date.now(), reason: notIncludedWords(rejection, back) }, describeFailure(e));
       return;
     }
@@ -481,11 +466,16 @@ export async function submittedAndWatched(
       facts: sendFacts,
       stillWaiting: true,
       message:
-        'This payment was handed to the network, but no answer came back. Whether the money moved is not known ' +
-        'yet. The money for this payment stays held in this wallet until the answer is known, so your balance may ' +
-        'leave it out for now. This wallet keeps checking with the network until it knows, and the payment stays on ' +
-        'the home screen either way. Do not send this payment again: the wallet will refuse it while this one is ' +
-        'waiting for its answer.',
+        (refusal === null
+          ? 'This payment was handed to the network, but no answer came back. '
+          : 'The network took this payment in and then let go of it, but it may still go through. ') +
+        'Whether the money moved is not known yet. ' +
+        (back
+          ? 'The money shows in this wallet again for now, and leaves it if the payment goes through. '
+          : 'The money for this payment stays held in this wallet until the answer is known, so your balance may ' +
+            'leave it out for now. ') +
+        'This wallet keeps checking with the network until it knows, and the payment stays on the home screen either ' +
+        'way. Do not send this payment again: the wallet will refuse it while this one is waiting for its answer.',
       details: describeFailure(e)
     });
     startWatching();

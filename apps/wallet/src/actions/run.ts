@@ -1,15 +1,16 @@
-import type { ActEnded, ActStop, CalledOver, RelayLabel, StepAt } from 'midnight-identity/profile/channel';
+import type { ActEnded, ActStop, CalledOver, StepAt } from 'midnight-identity/profile/channel';
 import {
   ACT_ENDED_SCHEMA,
   ACT_REFUSED_CODE,
   ACT_REFUSED_KEY,
-  MOST_ACT_RELAYS,
+  MOST_ACT_HANDED_OVER,
   MOST_ACT_STEPS,
   readOutcome
 } from 'midnight-identity/profile/channel';
 import type { ReadKeysReleased } from 'midnight-identity/profile/read-keys-release';
-import { intentShapeOf, routeOf, sendsIn } from 'midnight-identity/profile/request';
+import { entersOnly, intentShapeOf, routeOf, writesIn } from 'midnight-identity/profile/request';
 
+import { alwaysPaysOwnFees } from '../accounts/own-fees.js';
 import { actionConfirms } from './action-confirms.js';
 import {
   actionLog,
@@ -19,9 +20,9 @@ import {
   HEARTBEAT_MS,
   heldThrough,
   MOST_ACT_MS,
+  PAGE_PATIENCE_MS,
   type Raced,
   REGISTRY_WRITE_MS,
-  RELAY_PATIENCE_MS,
   type RunEnded,
   type RunOf,
   thrown
@@ -32,18 +33,24 @@ export {
   ActionStopped,
   DEADLINE_MARGIN_MS,
   HEARTBEAT_MS,
+  PAGE_PATIENCE_MS,
   REGISTRY_WRITE_MS,
-  RELAY_PATIENCE_MS,
   type RunState
 } from './action-run-shapes.js';
 import { CompanyChangedMeanwhile } from 'vaults-web-shared/company-view-probe.js';
 import { ServiceNotReached, serviceNotReached } from 'vaults-web-shared/hand-over.js';
-import { type AnsweredCall, feeSource, invitationSource } from 'vaults-web-shared/records-source.js';
+import {
+  type AnsweredCall,
+  creationRecordSource,
+  feeSource,
+  invitationSource,
+  superAdminChangeSource
+} from 'vaults-web-shared/service-asks.js';
 
 import { checkedChannel, SecretWouldCross } from '../keyring/nothing-secret-crosses.js';
 import { type ActionDefinition, type Held, type StepContext, StepRefused, type Words } from './definition.js';
 import {
-  answeredNothingSent,
+  type CompanyReadAgain,
   gateRefusal,
   type MovingSend,
   serviceCallOver,
@@ -53,7 +60,7 @@ import {
 
 /**
  * Runs one action step by step over its ask's one channel, within the wallet's own deadline and limits, and always ends
- * with exactly one terminal answer; transactions go to the page one at a time, and none after Stop.
+ * with exactly one terminal answer; nothing leaves this wallet after Stop.
  */
 export async function runAction(run: RunOf): Promise<RunEnded> {
   const { request, definition, now = Date.now } = run;
@@ -62,14 +69,14 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
   const log = actionLog(run.log, request.intent.name);
   const deadline = Math.min(request.expiresAt - DEADLINE_MARGIN_MS, now() + MOST_ACT_MS);
   let total = 1;
-  let relayed = 0;
-  let unconfirmed = 0;
-  /* Transactions and writes handed over so far, answered or not: every relay, every call but a GET or a read, and every send this wallet made itself. */
+  /* Transactions and writes handed over so far, answered or not: every call but a GET or a read, and every send this wallet made itself. */
   let handedOver = 0;
-  /* Transactions this wallet handed to the chain or the company's own service itself; the page never sees them. */
+  /* Those of them that only entered what was filed before. */
+  let entered = 0;
+  /* Transactions this wallet handed to the chain or the company's own service itself; the page never sees them, and on a stop each may land. */
   let sentStraight = 0;
-  /* Calls carrying a transaction the page did not answer in time, counted in `unconfirmed` until the chain shows them. */
-  let lateUnconfirmed = 0;
+  /* Those of them that went through, so a later one refused is never told as if nothing had been paid. */
+  let went = 0;
   let current = 1;
   let says: Words | null = null;
   /* The kind of refusal the step that refused named, if it named one. */
@@ -80,9 +87,9 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
   let readKeys: ReadKeysReleased | null = null;
   /* Set once the action is ending: nothing is handed over after it. */
   let closed = false;
-  /* Set by a transaction or call the page refused, or a transaction it did not answer: the action stops at that step, whatever the step does. */
+  /* Set by a call the page refused or did not answer: the action stops at that step, whatever the step does. */
   let latched: ActStop | null = null;
-  /* Every transaction handed over, in turn: the next waits for the page's answer to the one before. */
+  /* Every write handed over, in turn: the next waits for the page's answer to the one before. */
   let queue: Promise<unknown> = Promise.resolve();
   /* Whether the step running now has returned. */
   let stepSettled = true;
@@ -109,7 +116,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     };
   };
   const watch = (): void => {
-    run.watch?.({ step: current, steps: total, relayed, unconfirmed, told: { ...told } });
+    run.watch?.({ step: current, steps: total, told: { ...told } });
   };
   /* A message refused for holding a secret stops the action where it is: nothing more is sent for it. */
   const sending = <T>(send: () => T): T => {
@@ -124,30 +131,6 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     }
   };
 
-  const relayOne = async (at: StepAt, transaction: string, label?: RelayLabel): Promise<void> => {
-    if (latched !== null) throw new ActionStopped(latched);
-    if (closed || run.stop.aborted) throw new ActionStopped('stopped');
-    if (now() >= deadline) throw new ActionStopped('out-of-time');
-    handedOver += 1;
-    const answered = sending(() => channel.relay(at, transaction, label));
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const patience = new Promise<'late'>((resolve) => {
-      timer = setTimeout(() => resolve('late'), Math.max(0, Math.min(RELAY_PATIENCE_MS, deadline - now())));
-    });
-    const outcome = await Promise.race([answered, patience]).finally(() => clearTimeout(timer));
-    if (outcome === 'relayed') {
-      relayed += 1;
-      watch();
-      return;
-    }
-    if (outcome === 'gone') throw new ActionStopped('stopped');
-    /* Handed over and not confirmed: the page holds it and may still send it. */
-    unconfirmed += 1;
-    latched = outcome === 'refused' ? 'relay-refused' : 'no-relay-answer';
-    closed = true;
-    watch();
-    throw new ActionStopped(latched);
-  };
   const inTurn = <T>(next: () => Promise<T>): Promise<T> => {
     const mine = queue.then(next);
     queue = mine.catch(() => undefined);
@@ -183,40 +166,34 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       );
     }
   };
-  /* A send in its turn: the gate first, its reads made in the same turn, then the send; a send handed over is marked. */
-  const gated = async <T>(send: () => Promise<T>, path?: string): Promise<T> => {
-    await gate();
-    const before = handedOver;
-    let handed = true;
-    try {
-      const out = await send();
-      handed = !answeredNothingSent(out);
-      return out;
-    } finally {
-      if (handed && handedOver > before) views?.sent(path === undefined ? [] : [{ path }]);
-      else views?.notSent(path === undefined ? [] : [{ path }]);
-    }
-  };
-  const relay = (at: StepAt, transaction: string, label?: RelayLabel): Promise<void> =>
-    inTurn(() => gated(() => relayOne(at, transaction, label)));
-
-  /* A transaction this wallet sends itself: the gate in its turn first, again when the send asks, and marked once handed over. */
+  /* A transaction this wallet sends itself: the gate in its turn as it starts, unless the send always asks, and each time
+   * it asks; marked once handed over, which no send is before a gate. */
   const sendStraight = async <T>(
     send: (door: StraightDoor) => Promise<T>,
     into: readonly { readonly vault: string }[] = [],
-    calls: readonly { readonly circuit: string; readonly contract: string }[] = []
+    calls: readonly { readonly circuit: string; readonly contract: string }[] = [],
+    readAgain: CompanyReadAgain = 'as-it-starts'
   ): Promise<T> => {
-    await inTurn(() => gate(into, calls));
     let handed = false;
+    let passed = false;
+    const ready = async (): Promise<void> => {
+      await inTurn(() => gate(into, calls));
+      passed = true;
+    };
+    if (readAgain === 'as-it-starts') await ready();
     try {
-      return await send({
-        ready: () => inTurn(() => gate(into, calls)),
+      const done = await send({
+        ready,
+        wentBefore: () => went > 0,
         handedOver: () => {
+          if (!passed) throw new Error('this wallet sends nothing before it has read the company again');
           handed = true;
           handedOver += 1;
           sentStraight += 1;
         }
       });
+      if (handed) went += 1;
+      return done;
     } finally {
       if (handed) views?.sent(calls);
       else views?.notSent(calls);
@@ -238,31 +215,21 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       watch();
       throw new ActionStopped(latched);
     }
-    const carries = sendsIn(route, body) || (method !== 'GET' && route.reads !== true);
+    const carries = writesIn(route);
     if (carries) handedOver += 1;
+    if (entersOnly(route)) entered += 1;
     const answered = sending(() => channel.call(at, method, path, body));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const patience = new Promise<'late'>((resolve) => {
-      timer = setTimeout(() => resolve('late'), Math.max(0, Math.min(RELAY_PATIENCE_MS, deadline - now())));
+      timer = setTimeout(() => resolve('late'), Math.max(0, Math.min(PAGE_PATIENCE_MS, deadline - now())));
     });
     const outcome: CalledOver | 'late' = await Promise.race([answered, patience]).finally(() => clearTimeout(timer));
     if (typeof outcome === 'object') {
-      if (sendsIn(route, body)) {
-        if (outcome.status >= 200 && outcome.status < 300) relayed += 1;
-        else unconfirmed += 1;
-        watch();
-      }
       return { status: outcome.status, body: outcome.body };
     }
     if (outcome === 'gone') throw new ActionStopped('stopped');
     if (outcome === 'unreached' || outcome === 'late') {
-      /* No answer from the service does not stop the action: a step may go straight to the chain, and one that may have
-       * reached the service reads the chain before it sends again. */
-      if (outcome === 'late' && sendsIn(route, body)) {
-        unconfirmed += 1;
-        lateUnconfirmed += 1;
-        watch();
-      }
+      /* No answer from the service does not stop the action: a step decides whether it can go on without it. */
       /* Once anything of this action was handed over, no unanswered call says nothing was sent. */
       throw new ServiceNotReached(
         outcome === 'late'
@@ -271,19 +238,13 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
         !carries && handedOver === 0
       );
     }
-    if (sendsIn(route, body)) unconfirmed += 1;
     latched = outcome === 'refused' ? 'call-refused' : 'no-call-answer';
     closed = true;
     watch();
     throw new ActionStopped(latched);
   };
-  const callInTurn = (at: StepAt, method: 'GET' | 'PUT' | 'POST', path: string, body?: string, viaAView = false) => {
-    const route = shape === undefined ? null : routeOf(shape, method, path);
-    const sends = !viaAView && route !== null && sendsIn(route, body);
-    return inTurn(() => (sends ? gated(() => callOne(at, method, path, body), path) : callOne(at, method, path, body)));
-  };
   const callsAt = (at: StepAt) => ({
-    inTurn: serviceCallOver((method, path, body) => callInTurn(at, method, path, body, true)),
+    inTurn: serviceCallOver((method, path, body) => inTurn(() => callOne(at, method, path, body))),
     direct: serviceCallOver((method, path, body) => callOne(at, method, path, body))
   });
   const tell = (outcome: Readonly<Record<string, string | number>>): void => {
@@ -297,13 +258,6 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     sentStraight += 1;
     views?.sent();
   };
-  /* The chain shows the call the page did not answer in time for: it is on the chain, no longer unconfirmed. */
-  const seenOnTheChain = (): void => {
-    if (lateUnconfirmed === 0) return;
-    lateUnconfirmed -= 1;
-    unconfirmed -= 1;
-    watch();
-  };
   const show = (words: Words): void => {
     shownAtTheEnd.push(words);
   };
@@ -314,7 +268,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     deadline,
     latched: () => latched,
     closed: () => closed,
-    handedOver: () => handedOver,
+    handedOver: () => handedOver - entered,
     where: () => `step ${current} of ${total}`,
     log
   });
@@ -344,7 +298,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     cut.abort();
     /* A stop counts a transaction this wallet sent itself as not confirmed, since it may be on the chain; an action that
      * ran to its end read back what it sent, so it ends with nothing unconfirmed. */
-    const mayLandOnAStop = Math.max(unconfirmed, Math.min(unconfirmed + sentStraight, MOST_ACT_RELAYS - relayed));
+    const mayLandOnAStop = Math.min(sentStraight, MOST_ACT_HANDED_OVER);
     const mayLand = why === null ? 0 : mayLandOnAStop;
     const answer: ActEnded = Object.freeze({
       schema: ACT_ENDED_SCHEMA,
@@ -353,7 +307,6 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       ended: why === null ? ('done' as const) : ('stopped' as const),
       step,
       steps: total,
-      relayed,
       unconfirmed: mayLand,
       ...(why === null ? {} : { why }),
       ...refusalOf(why),
@@ -377,7 +330,6 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
         ended: 'stopped' as const,
         step,
         steps: total,
-        relayed,
         unconfirmed: mayLandOnAStop,
         why: 'step-failed' as const
       });
@@ -392,8 +344,8 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     });
     log(
       sent.ended === 'done'
-        ? `done, ${sent.steps} of ${sent.steps} steps (relayed ${relayed})`
-        : `stopped at step ${sent.step} of ${sent.steps}: ${sent.why ?? 'step-failed'} (relayed ${relayed}, unconfirmed ${sent.unconfirmed})` +
+        ? `done, ${sent.steps} of ${sent.steps} steps`
+        : `stopped at step ${sent.step} of ${sent.steps}: ${sent.why ?? 'step-failed'} (unconfirmed ${sent.unconfirmed})` +
             (sent.refused === undefined
               ? ''
               : ` (refused: ${sent.refused}${sent.code === undefined ? '' : ` ${sent.code}`})`)
@@ -413,7 +365,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     if (latched !== null) return finish(latched, current);
     if (raced.why !== 'stopped') return finish(raced.why, current);
     /* After Stop, a step that is only finishing what it already handed over may still finish, and counts as done. */
-    const bound = Math.max(0, Math.min(RELAY_PATIENCE_MS, deadline - now()));
+    const bound = Math.max(0, Math.min(PAGE_PATIENCE_MS, deadline - now()));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const after = await Promise.race([
       ran,
@@ -479,7 +431,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
   let owedWrite: ((context: StepContext) => Promise<void>) | null = null;
   /* What a step, or the registry write after the steps, is handed: the action's doors at `at`, through its own views. */
   const contextAt = (at: StepAt, stepViews: StepViews, feeOfItsOwn = false): StepContext => {
-    const answeredAt: AnsweredCall = (method, path, body) => callInTurn(at, method, path, body);
+    const answeredAt: AnsweredCall = (method, path, body) => inTurn(() => callOne(at, method, path, body));
     return {
       intent: request.intent,
       asker: request.requester,
@@ -487,20 +439,21 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       held,
       at,
       signal: cut.signal,
-      relay: (transaction, label) => relay(at, transaction, label),
       keyring: saved.savedKeysAt(at),
       tell,
       show,
       confirm,
       confirmFee: feeOfItsOwn ? confirmItsOwnFee : confirmFee,
       sentByTheWallet,
-      seenOnTheChain,
       releaseReadKeys,
       viewFor: stepViews.viewFor,
       sendStraight,
       movesWhoHolds: stepViews.movesWhoHolds,
       invitations: invitationSource(answeredAt),
       fees: feeSource(answeredAt),
+      paysOwnFees: alwaysPaysOwnFees(),
+      creation: creationRecordSource(answeredAt),
+      superAdmins: superAdminChangeSource(answeredAt),
       registryEntryOwed: (write) => {
         owedWrite = write;
       }

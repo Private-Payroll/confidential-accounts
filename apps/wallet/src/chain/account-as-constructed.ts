@@ -4,7 +4,7 @@ import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 import { operationsFromContractState } from 'midnight-identity/profile/contract-keys';
 import type { ThisBuildsAccountKeys } from 'midnight-identity/profile/creation-sign';
 import ACCOUNT_MANIFEST from 'vaults-contracts/account/contract-manifest.json' with { type: 'json' };
-import { readAccountDeploy } from 'vaults-core/midnight/account-deploy.js';
+import { type AccountDeployExpectations, readAccountDeploy } from 'vaults-core/midnight/account-deploy.js';
 import { accountConstructorArgs } from 'vaults-core/midnight/account-start.js';
 import { FIRST_STEP_CIRCUITS, PLUGIN_CIRCUITS } from 'vaults-core/midnight/deferral.js';
 import { type HeldStateDeps, heldStateFromTheStart } from 'vaults-core/midnight/held-from-the-start.js';
@@ -25,8 +25,8 @@ export interface ConstructionDeps extends HeldStateDeps {
   readonly plugins: ReadonlyMap<string, Uint8Array>;
 }
 
-/** Why the deploy is not the account its constructor makes for this person and this label, or null when it is. */
-export async function startingStateRefusal(
+/** The deploy held to the account its constructor makes for this person and this label, and what it was held to. */
+export async function deployAsConstructed(
   deps: ConstructionDeps,
   input: {
     readonly deploy: string;
@@ -39,13 +39,14 @@ export async function startingStateRefusal(
     readonly build: ThisBuildsAccountKeys;
     readonly digest: (b: Uint8Array) => Uint8Array;
   }
-): Promise<string | null> {
+): Promise<{ readonly refusal: string } | { readonly expect: AccountDeployExpectations }> {
+  const refusal = (why: string) => ({ refusal: why });
   const L = deps.ledger;
   let tx: Transaction<SignatureEnabled, Proof, PreBinding>;
   try {
     tx = L.Transaction.deserialize('signature', 'proof', 'pre-binding', base64.decode(input.deploy));
   } catch {
-    return 'What the page sent as the deploy is not a transaction this wallet can read.';
+    return refusal('What the page sent as the deploy is not a transaction this wallet can read.');
   }
   const intents = [...(tx.intents?.values() ?? [])];
   const action = intents.length === 1 ? intents[0]?.actions[0] : undefined;
@@ -55,12 +56,12 @@ export async function startingStateRefusal(
     const bytes = state!.serialize();
     seats = seatsInAccountState(bytes, await accountFieldsIn(bytes)).seats;
   } catch {
-    return "The account the deploy creates is not laid out as a company's account.";
+    return refusal("The account the deploy creates is not laid out as a company's account.");
   }
-  if (seats.length !== 1) return 'The account the deploy creates seats someone besides you.';
+  if (seats.length !== 1) return refusal('The account the deploy creates seats someone besides you.');
   /* Every key the constructor is run with, each this build's: the first step's as the deploy carries them, the later steps' as sent. */
   const deployed = operationsFromContractState(state, action?.address ?? '');
-  if (deployed.state !== 'read') return 'The circuits the deploy runs cannot be read.';
+  if (deployed.state !== 'read') return refusal('The circuits the deploy runs cannot be read.');
   const keys = new Map<string, Uint8Array>([
     ...deployed.operations.map((o) => [o.name, o.verifierKey] as [string, Uint8Array]),
     ...input.insert.map((k) => [k.circuit, base64.decode(k.key)] as [string, Uint8Array])
@@ -74,7 +75,7 @@ export async function startingStateRefusal(
     for (const [circuit, digest] of wanted) {
       const key = keys.get(circuit);
       if (key === undefined || !same(input.digest(key), digest))
-        return `${step} key for "${circuit}" is not this build's.`;
+        return refusal(`${step} key for "${circuit}" is not this build's.`);
     }
   }
   const zkConfig = zkConfigOver(
@@ -103,17 +104,19 @@ export async function startingStateRefusal(
     });
     expected = made.serialize();
   } catch (e) {
-    return `This wallet could not make the account's starting state itself (${e instanceof Error ? e.message : 'it did not run'}).`;
+    return refusal(
+      `This wallet could not make the account's starting state itself (${e instanceof Error ? e.message : 'it did not run'}).`
+    );
   }
-  const verdict = readAccountDeploy(tx, {
+  const expect: AccountDeployExpectations = {
     foundingKey: input.foundingKey,
     verifierKeys: new Map(FIRST_STEP_CIRCUITS.map((c) => [c, keys.get(c)!] as [string, Uint8Array])),
     circuits: FIRST_STEP_CIRCUITS,
     expectedState: expected
-  });
-  return 'refusal' in verdict
-    ? 'The account the deploy creates does not start as its own constructor makes it for you and this label.'
-    : null;
+  };
+  return 'refusal' in readAccountDeploy(tx, expect)
+    ? refusal('The account the deploy creates does not start as its own constructor makes it for you and this label.')
+    : { expect };
 }
 
 /** What the constructor is run with in this wallet, loaded when the creation screen first needs it, built for this wallet's own network. */

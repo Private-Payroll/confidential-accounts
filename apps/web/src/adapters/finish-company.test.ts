@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
+import type * as CompanyCreation from 'vaults-web-shared/company-creation.js';
+import type * as Keyring from 'vaults-web-shared/keyring.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * FINISHING A COMPANY THROUGH THE ADAPTER, with the shared keyring and the creation read stood in for at their
- * functions: what the creation read says is set by each test, and what the adapter asks of the wallet is read from the
- * calls it makes. The wallet runs the whole of finishing a company as one action (`finishCompanyInTheWallet`); a look
- * at the company only says what the screen shows.
- */
+import type * as CreationStanding from './creation-standing.js';
+
+/* Finishing a company through the adapter, with the shared keyring and the creation read stood in for: what the adapter
+ * asks of the wallet is read from the calls it makes, and a look at the company only says what the screen shows. */
 type Read = {
   company: string | null;
   standing: string | null;
@@ -22,7 +22,7 @@ const kr = vi.hoisted(() => ({
   awaiting: null as { accountId: string } | null,
   /** What the action in the wallet comes to. */
   ended: { of: 'done' } as Record<string, unknown> | Error,
-  steps: [] as Array<{ step: number; steps: number }>,
+  steps: [] as { step: number; steps: number }[],
   gate: null as Promise<void> | null,
   forgetFails: null as Error | null,
   /** Whether a creation set aside is there to take up. */
@@ -31,7 +31,7 @@ const kr = vi.hoisted(() => ({
   read: 0
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof Keyring>()),
   currentUser: () => kr.who,
   forgetLocally: () => {
     kr.who = null;
@@ -47,7 +47,7 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
   }
 }));
 vi.mock('vaults-web-shared/company-creation.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/company-creation.js')>()),
+  ...(await real<typeof CompanyCreation>()),
   companyAwaitingItsSecondPress: () => kr.awaiting,
   finishCompanyInTheWallet: async (
     id: string,
@@ -73,7 +73,7 @@ vi.mock('vaults-web-shared/company-creation.js', async (real) => ({
   }
 }));
 vi.mock('./creation-standing.js', async (real) => ({
-  ...(await real<typeof import('./creation-standing.js')>()),
+  ...(await real<typeof CreationStanding>()),
   creationOf: async (company: string | null) => {
     kr.calls.push('read');
     const r = kr.reads[Math.min(kr.read, kr.reads.length - 1)]!;
@@ -133,7 +133,6 @@ describe('finishing a company', () => {
       'deploy-expired',
       'finish-owed',
       'finish-expired',
-      'finish-sent',
       'pay-key-owed',
       'finished',
       'unknown'
@@ -172,7 +171,6 @@ describe('finishing a company', () => {
       ['deploy-sent', 2],
       ['deploy-expired', 2],
       ['finish-owed', 2],
-      ['finish-sent', 2],
       ['pay-key-owed', 3]
     ] as const) {
       expect(await look(s), s).toEqual({ of: 'interrupted', companyId: 'c1', step, steps: m.FINISH_STEPS });
@@ -203,16 +201,13 @@ describe('finishing a company', () => {
     expect(await m.carryOn('u1', 'c1')).toEqual({ of: 'locked', companyId: 'c1' });
   });
 
-  /*
-   * RED WHEN: a reload after the account was sent, which leaves the tab holding no saved keys, says the company cannot be
-   * finished from here and offers a new company, though the wallet's own action carries it on; or the carry on is more
-   * than the one action.
-   */
+  /* RED WHEN: a reload after the account was sent, which leaves the tab holding no saved keys, says the company cannot be
+   * finished from here and offers a new one, or the carry on is more than the one action. */
   it('after a reload with the account sent, offers to carry it on at its step with the one action', async () => {
     const m = await load();
     kr.open = false;
     kr.awaiting = null;
-    for (const s of ['deploy-sent', 'finish-owed', 'finish-sent']) {
+    for (const s of ['deploy-sent', 'finish-owed']) {
       kr.reads = [standing(s)];
       kr.read = 0;
       expect(await m.carryOn('u1', 'c1'), s).toEqual({
@@ -233,8 +228,8 @@ describe('finishing a company', () => {
   it('runs the whole of it as one action in the wallet, and hands on the step the wallet is on', async () => {
     const m = await load();
     kr.steps = [
-      { step: 1, steps: 5 },
-      { step: 4, steps: 5 }
+      { step: 1, steps: 3 },
+      { step: 3, steps: 3 }
     ];
     const seen: string[] = [];
     expect(
@@ -243,16 +238,16 @@ describe('finishing a company', () => {
       })
     ).toEqual({ of: 'done' });
     expect(acts()).toEqual(['act c1']);
-    expect(seen).toEqual(['1/5', '4/5']);
+    expect(seen).toEqual(['1/3', '3/3']);
   });
 
   /* RED WHEN: an action that stopped is reported as done, or the next look forgets where it stopped. */
   it('says where the action stopped, and the next look shows it interrupted there', async () => {
     const m = await load();
-    kr.ended = { of: 'stopped', step: 4, steps: 5, relayed: 3, unconfirmed: 0, why: 'stopped' };
-    expect(await m.openYourWallet('u1', 'c1')).toEqual({ of: 'interrupted', step: 4, steps: 5 });
+    kr.ended = { of: 'stopped', step: 3, steps: 3, unconfirmed: 0, why: 'stopped' };
+    expect(await m.openYourWallet('u1', 'c1')).toEqual({ of: 'interrupted', step: 3, steps: 3 });
     kr.reads = [kept('pay-key-owed')];
-    expect(await m.carryOn('u1', 'c1')).toEqual({ of: 'interrupted', companyId: 'c1', step: 4, steps: 5 });
+    expect(await m.carryOn('u1', 'c1')).toEqual({ of: 'interrupted', companyId: 'c1', step: 3, steps: 3 });
   });
 
   /* RED WHEN: with the saved keys shut, the press asks the wallet for more than opening them, or does not open them. */

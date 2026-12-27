@@ -1,7 +1,7 @@
 {
   "version": 9,
   "generatedAt": "2026-12-16T06:42:49.690Z",
-  "lastVendoredAt": "2026-12-19T03:54:09.648Z",
+  "lastVendoredAt": "2026-12-26T22:20:23.590Z",
   "sources": {
     "circuits": [
       "https://midnight-s3-fileshare-dev-eu-west-1.s3.eu-west-1.amazonaws.com",
@@ -459,6 +459,14 @@
     "bls_midnight_2p9": {
       "bytes": 98692,
       "sha256": "b9009f1098bcefffec3c461ab3a5e3a17f7e5599f0f08c70fcdc55a89227bcbd"
+    },
+    "vault/depositUnshielded.prover": {
+      "bytes": 446381,
+      "sha256": "518627908492388b098ff80500a331db301ba25d804f8aa2ffa7de4ca513cc70"
+    },
+    "vault/depositUnshielded.bzkir": {
+      "bytes": 1245,
+      "sha256": "3c50f51da7d9f0106f1b3178ffbea431484a79133db0483d35b25e21b08d2a98"
     }
   }
 }

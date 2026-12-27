@@ -1,24 +1,26 @@
 /**
- * What each action a wallet runs may call on the service, through the page: one list of routes per action and the
- * relays finishing a company makes. A call to a route an action's list does not name is refused before it is made.
+ * What each action a wallet runs may call on the service, through the page: one list of routes per action. A
+ * call to a route an action's list does not name is refused before it is made.
  */
-import type { CallRoute } from './act-intents.js';
+import type { CallRoute } from './act-intent-shape.js';
 
-/** The relays of `finish-company`: the deploy with its signed later steps, the owed later step alone, and the founding
- * seat's seal. */
-export const FINISH_COMPANY_RELAYS = Object.freeze([
-  'creation',
-  'creation-again',
-  'creation-finish',
-  'pay-key-seal'
-] as const);
-
-/** The call our service pays the fee of, handed back to be sent; and its booking told done once the call is sent. */
+/** The transaction our service adds the fee to, handed back to be sent by the wallet that asked. */
 export const FEE_SPONSORED: CallRoute = Object.freeze({ method: 'POST', path: '/api/accounts/:record/fee' });
-export const FEE_SPONSORED_DONE: CallRoute = Object.freeze({ method: 'POST', path: '/api/accounts/:record/fee/done' });
 
-/** The service calls finishing a company makes: the founding seat's registry fee, and its booking told done. */
-export const FINISH_COMPANY_CALLS: readonly CallRoute[] = Object.freeze([FEE_SPONSORED, FEE_SPONSORED_DONE]);
+/** The service calls finishing a company makes: its creation recorded, and the fee of each call the wallet sends. */
+export const FINISH_COMPANY_CALLS: readonly CallRoute[] = Object.freeze([
+  Object.freeze({ method: 'POST', path: '/api/accounts/:record/creation' } as const),
+  FEE_SPONSORED
+]);
+
+/** What sending a change of the super admins asks: the changes and signatures our service keeps, and each update's fee. */
+export const CHANGE_SUPER_ADMINS_CALLS: readonly CallRoute[] = Object.freeze([
+  Object.freeze({ method: 'GET', path: '/api/accounts/:record/committee-change/signatures' } as const),
+  FEE_SPONSORED
+]);
+
+/** The service call a recovery makes: the fee of each call it sends, which the person's own DUST pays when it cannot. */
+export const RECOVERY_CALLS: readonly CallRoute[] = Object.freeze([FEE_SPONSORED]);
 
 /** A list with each route once, the first copy kept and every route frozen, because `routeOf` reads only the first match. */
 const once = (routes: readonly CallRoute[]): readonly CallRoute[] =>
@@ -86,7 +88,7 @@ export const COMPANY_RECORD_CALLS: readonly CallRoute[] = once([
 
 /**
  * What every seat action adds for its upkeep: handovers, the roster and vault records refiled, a vault secret's change
- * finished, the anchor, fee sponsorship, read grants refiled, and the change of the pay key raised, approved and carried.
+ * finished, the anchor, fee sponsorship, read grants refiled, and the change of the pay key raised and closed in the records.
  */
 export const UPKEEP_CALLS: readonly CallRoute[] = Object.freeze(
   (
@@ -94,22 +96,16 @@ export const UPKEEP_CALLS: readonly CallRoute[] = Object.freeze(
       { method: 'GET', path: '/api/accounts/:record/records/:kind/:id/versions' },
       { method: 'PUT', path: '/api/accounts/:record/records/:kind/:id/:version' },
       FEE_SPONSORED,
-      FEE_SPONSORED_DONE,
       { method: 'GET', path: '/api/accounts/:record/employees/:employee/handover' },
       { method: 'PUT', path: '/api/accounts/:record/directory/:version' },
       { method: 'POST', path: '/api/accounts/:record/roster' },
       { method: 'POST', path: '/api/accounts/:record/manifest/tree/headers' },
-      { method: 'POST', path: '/api/accounts/:record/proven', sends: true },
       { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind' },
       { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind/versions' },
       { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind/:version' },
       { method: 'PUT', path: '/api/accounts/:record/vaults/:vault/records/:kind/:version' },
-      { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/secret', sends: true },
-      { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/copy', sends: true },
-      { method: 'POST', path: '/api/accounts/:record/proposals', sends: true, sendsWith: 'tx' },
-      { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/send', sends: true },
-      { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/approve', sends: true },
-      { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/carry', sends: true },
+      { method: 'POST', path: '/api/accounts/:record/proposals' },
+      { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/closed' },
       { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/carried' }
     ] satisfies CallRoute[]
   ).map((r) => Object.freeze(r))
@@ -119,19 +115,15 @@ export const UPKEEP_CALLS: readonly CallRoute[] = Object.freeze(
 export const RECORDS_AND_UPKEEP_CALLS: readonly CallRoute[] = once([...COMPANY_RECORD_CALLS, ...UPKEEP_CALLS]);
 
 /**
- * What creating a vault adds: its deploy and the transactions of its start, each sent by the service, and its
- * name, proposals, pool and secret records.
+ * What creating a vault adds: the service's record of it once the chain shows it, and its name, proposals, pool and
+ * secret records. The wallet sends the vault.
  */
 export const CREATE_VAULT_CALLS: readonly CallRoute[] = once([
   ...COMPANY_RECORD_CALLS,
   { method: 'PUT', path: '/api/accounts/:record/records/:kind/:id/:version' },
-  { method: 'POST', path: '/api/accounts/:record/proposals', sends: true, sendsWith: 'tx' },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/send', sends: true },
+  { method: 'POST', path: '/api/accounts/:record/proposals' },
   { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/carried' },
-  { method: 'POST', path: '/api/accounts/:record/vaults', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/account', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/secret', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/copy', sends: true },
+  { method: 'POST', path: '/api/accounts/:record/vaults' },
   { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind' },
   { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind/versions' },
   { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind/:version' },
@@ -140,8 +132,8 @@ export const CREATE_VAULT_CALLS: readonly CallRoute[] = once([
 ]);
 
 /**
- * What a private deposit asks of the page: the view's reads, the records read to believe the vault's, the vault's
- * records read and filed, and the one call that sends the deposit. Of the company's records only roster and grants are written.
+ * What a private deposit asks of the page: the view's reads, the records read to believe the vault's, and the vault's
+ * records read and filed. Of the company's records only roster and grants are written; the wallet sends the deposit.
  */
 export const PRIVATE_DEPOSIT_CALLS: readonly CallRoute[] = once([
   ...VIEW_READS,
@@ -153,15 +145,27 @@ export const PRIVATE_DEPOSIT_CALLS: readonly CallRoute[] = once([
   { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind/versions' },
   { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind/:version' },
   { method: 'PUT', path: '/api/accounts/:record/vaults/:vault/records/:kind/:version' },
-  { method: 'POST', path: '/api/accounts/:record/vaults/:vault/deposit', sends: true },
   { method: 'PUT', path: '/api/accounts/:record/records/roster/:id/:version' },
   { method: 'PUT', path: '/api/accounts/:record/records/grants/:id/:version' },
   ...UPKEEP_CALLS.filter((u) => !(u.method === 'PUT' && u.path === '/api/accounts/:record/records/:kind/:id/:version'))
 ]);
 
+/** What a public deposit asks of the page: the reads that open the company and its choice of service, and the fee. */
+export const PUBLIC_DEPOSIT_CALLS: readonly CallRoute[] = once([
+  ...VIEW_READS,
+  ...SERVICE_CHOICE_READS,
+  { method: 'GET', path: '/api/accounts/:record/records/:kind/:id' },
+  { method: 'GET', path: '/api/accounts/:record/records/:kind/:id/versions' },
+  { method: 'GET', path: '/api/accounts/:record/records/:kind/:id/:version' },
+  { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind' },
+  { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind/versions' },
+  { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind/:version' },
+  FEE_SPONSORED
+]);
+
 /**
  * What a one-off payment asks of the page: the records read to believe the vault, policy, proposals and runs, the
- * one-off's own record and entries filed, and the calls sending the raise, approval, charge and payment.
+ * one-off's own record and entries filed. The wallet sends the raise and the payment itself.
  */
 export const ONE_OFF_PAYMENT_CALLS: readonly CallRoute[] = once([
   ...VIEW_READS,
@@ -174,57 +178,44 @@ export const ONE_OFF_PAYMENT_CALLS: readonly CallRoute[] = once([
   { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind/versions' },
   { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind/:version' },
   { method: 'PUT', path: '/api/accounts/:record/vaults/:vault/records/:kind/:version' },
-  { method: 'POST', path: '/api/accounts/:record/proposals', sends: true, sendsWith: 'tx' },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/approve', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/charge', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/vaults/:vault/payout', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/vaults/:vault/public-payout', sends: true },
+  { method: 'POST', path: '/api/accounts/:record/proposals' },
   ...UPKEEP_CALLS
 ]);
 
 /**
  * What inviting somebody reads and writes: the company's records, the invitation filed, the offer read, and for a seat
- * offered by address the proposal raised with this seat's approval.
+ * offered by address the proposal raised.
  */
 export const INVITE_CALLS: readonly CallRoute[] = once([
   ...COMPANY_RECORD_CALLS,
   { method: 'POST', path: '/api/accounts/:record/invites' },
   { method: 'GET', path: '/api/invites/:invitation/offer' },
-  { method: 'POST', path: '/api/accounts/:record/proposals', sends: true, sendsWith: 'tx' },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/send', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/approve', sends: true },
+  { method: 'POST', path: '/api/accounts/:record/proposals' },
   ...UPKEEP_CALLS.filter((u) => !COMPANY_RECORD_CALLS.some((c) => c.method === u.method && c.path === u.path))
 ]);
 
 /**
- * What approving a proposal reads and writes for every kind: the records, the proposal's standing, the approval sent and
- * the carrying out. The raise routes are for one use only, after a removal is carried out, so the one who left opens nothing.
+ * What approving a proposal reads and writes for every kind: the records, the proposal's standing, and the proposal closed
+ * in the records once carried out. The raise routes are for one use only, after a removal is carried out, so the one who left opens nothing.
  */
 export const APPROVE_PROPOSAL_CALLS: readonly CallRoute[] = once([
   ...COMPANY_RECORD_CALLS,
   ...ONE_OFF_PAYMENT_CALLS.filter((o) => !(o.method === 'POST' && o.path === '/api/accounts/:record/proposals')),
-  { method: 'POST', path: '/api/accounts/:record/proposals', sends: true, sendsWith: 'tx' },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/send', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/carry', sends: true },
+  { method: 'POST', path: '/api/accounts/:record/proposals' },
+  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/closed' },
   { method: 'GET', path: '/api/accounts/:record/vendors/:vendor/handover' },
-  { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/account', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/secret', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/copy', sends: true },
   { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/carried' },
   { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/closed' },
   ...UPKEEP_CALLS
 ]);
 
 /**
- * What changing the approvals needed reads and writes: the records, the proposal filed or sent again, an approval of the
- * same change, its standing, and the call that carries it out at its bar.
+ * What changing the approvals needed reads and writes: the records, the proposal filed or sent again, its standing,
+ * and the proposal closed in the records once carried out.
  */
 export const CHANGE_THRESHOLD_CALLS: readonly CallRoute[] = once([
   ...COMPANY_RECORD_CALLS,
-  { method: 'POST', path: '/api/accounts/:record/proposals', sends: true, sendsWith: 'tx' },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/send', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/approve', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/carry', sends: true },
+  { method: 'POST', path: '/api/accounts/:record/proposals' },
   { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/closed' },
   ...UPKEEP_CALLS.filter((u) => !COMPANY_RECORD_CALLS.some((c) => c.method === u.method && c.path === u.path))
 ]);
@@ -250,14 +241,13 @@ export const RAISE_RUN_CALLS: readonly CallRoute[] = once([
   { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind/versions' },
   { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind/:version' },
   { method: 'PUT', path: '/api/accounts/:record/vaults/:vault/records/:kind/:version' },
-  { method: 'POST', path: '/api/accounts/:record/proposals', sends: true, sendsWith: 'tx' },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/send', sends: true },
+  { method: 'POST', path: '/api/accounts/:record/proposals' },
   ...UPKEEP_CALLS
 ]);
 
 /**
  * What paying an approved payroll run asks of the page: the records and runs read, the vaults' records read and filed,
- * the proposal's standing, and the charge, payments and merges the plan sends.
+ * and the proposal's standing. The wallet sends the plan's payments and merges itself.
  */
 export const PAY_RUN_CALLS: readonly CallRoute[] = once([
   ...COMPANY_RECORD_CALLS,
@@ -265,42 +255,33 @@ export const PAY_RUN_CALLS: readonly CallRoute[] = once([
   { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind/versions' },
   { method: 'GET', path: '/api/accounts/:record/vaults/:vault/records/:kind/:version' },
   { method: 'PUT', path: '/api/accounts/:record/vaults/:vault/records/:kind/:version' },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/charge', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/vaults/:vault/payout', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/vaults/:vault/merge', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/vaults/:vault/public-payout', sends: true },
   ...UPKEEP_CALLS
 ]);
 
 /**
- * What withdrawing a proposal reads and sends: the records, the proposal's standing, and the withdrawal, which reaches
- * the chain only when it carries a proven call; one without a call only marks the proposal withdrawn in the records.
+ * What withdrawing a proposal reads and writes: the records, the proposal's standing, and the proposal closed in the
+ * records once the chain closed it, or marked withdrawn there when the chain never held it.
  */
 export const WITHDRAW_PROPOSAL_CALLS: readonly CallRoute[] = once([
   ...COMPANY_RECORD_CALLS,
   FEE_SPONSORED,
-  FEE_SPONSORED_DONE,
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/cancel', sends: true, sendsWith: 'tx' },
+  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/cancel' },
   { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/closed' }
 ]);
 
 /** Removing a signer: what changing the approvals needed calls, and once carried out what changing each vault's secret calls. */
 export const REMOVE_SIGNER_CALLS: readonly CallRoute[] = once([
   ...CHANGE_THRESHOLD_CALLS,
-  { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/secret', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/vaults/:vault/start/copy', sends: true },
   { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/carried' }
 ]);
 
 /**
- * Changing the vault secrets after a removal: the records, the secret run raised, sent, approved and read, the secret
+ * Changing the vault secrets after a removal: the records, the secret run raised, sent and read, the secret
  * and copies written, the proposal marked carried out, the vault's records, and the upkeep.
  */
 export const ROTATE_VAULT_SECRETS_CALLS: readonly CallRoute[] = once([
   ...COMPANY_RECORD_CALLS,
-  { method: 'POST', path: '/api/accounts/:record/proposals', sends: true, sendsWith: 'tx' },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/send', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/approve', sends: true },
+  { method: 'POST', path: '/api/accounts/:record/proposals' },
   ...UPKEEP_CALLS
 ]);
 
@@ -405,23 +386,20 @@ export const REISSUE_INVITATION_CALLS: readonly CallRoute[] = once([
 
 /**
  * What taking a re-issued invitation reads: the records and the re-issued offer. It writes nothing but the seat's
- * registry entry, whose fee our service pays and is told done.
+ * registry entry, whose fee our service pays.
  */
 export const TAKE_REISSUE_CALLS: readonly CallRoute[] = once([
   ...COMPANY_RECORD_CALLS,
   { method: 'GET', path: '/api/invites/:invitation/offer' },
-  FEE_SPONSORED,
-  FEE_SPONSORED_DONE
+  FEE_SPONSORED
 ]);
 
 /** What a signer invited by address reads and writes to take the seat; the registry entry's fee is ours and handed back. */
 export const SEAT_INVITED_CALLS: readonly CallRoute[] = once([
   { method: 'GET', path: '/api/invites/:invitation/offer' },
-  { method: 'POST', path: '/api/invites/:invitation/seat', sends: true },
-  { method: 'POST', path: '/api/invites/:invitation/seats-named' },
+  { method: 'POST', path: '/api/invites/:invitation/seats-named', reads: true },
   { method: 'POST', path: '/api/invites/:invitation/accept-signer' },
-  FEE_SPONSORED,
-  FEE_SPONSORED_DONE
+  FEE_SPONSORED
 ]);
 
 /**
@@ -441,9 +419,7 @@ export const ADD_SIGNER_BY_CODE_CALLS: readonly CallRoute[] = once([
  */
 export const RAISE_WAITING_SIGNER_CALLS: readonly CallRoute[] = once([
   ...COMPANY_RECORD_CALLS,
-  { method: 'POST', path: '/api/accounts/:record/proposals', sends: true, sendsWith: 'tx' },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/send', sends: true },
-  { method: 'POST', path: '/api/accounts/:record/proposals/:proposal/approve', sends: true },
+  { method: 'POST', path: '/api/accounts/:record/proposals' },
   { method: 'POST', path: '/api/accounts/:record/signers/:signer/admit' },
   ...UPKEEP_BEYOND_RECORDS
 ]);

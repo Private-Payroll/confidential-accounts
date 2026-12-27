@@ -1,18 +1,21 @@
 // @vitest-environment jsdom
+import { InvitationRefused } from 'vaults-web-shared/invitation-refusals.js';
+import type * as KeyringModule from 'vaults-web-shared/keyring.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { InvitationRefused } from 'vaults-web-shared/invitation-on-device.js';
+
 import {
-  anInvitation,
   ACCOUNT,
+  anInvitation,
   COMPANY_NAME,
+  type Invitation,
   LABEL,
   offerAnswer,
   PRIVATE_ADDRESS,
   PUBLIC_ADDRESS,
   RECORD,
-  refusedAnswer,
-  type Invitation
+  refusedAnswer
 } from './join-offers.test-support.js';
+import type * as SessionModule from './session.js';
 
 const wallet = vi.hoisted(() => ({
   origin: 'https://wallet.example',
@@ -21,14 +24,14 @@ const wallet = vi.hoisted(() => ({
   joinByCode: vi.fn()
 }));
 vi.mock('./session.js', async (real) => ({
-  ...(await real<typeof import('./session.js')>()),
+  ...(await real<typeof SessionModule>()),
   get ACCOUNT_ORIGIN() {
     return wallet.origin;
   }
 }));
 vi.mock('./keyring-person.js', () => ({ keyringFor: async () => wallet.signedIn }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof KeyringModule>()),
   actOnACompanyInTheWallet: wallet.act
 }));
 vi.mock('vaults-web-shared/join-in-the-wallet.js', () => ({ joinByCodeInTheWallet: wallet.joinByCode }));
@@ -202,7 +205,7 @@ describe('the wallet act the page runs', () => {
   /* RED WHEN: a signer's join asks the wallet for anything but seat-invited with the four fields of the offer, or is not told done. */
   it('runs seat-invited for a signer, with the company and the token only', async () => {
     const offer = await offeredOf(anInvitation('signer'));
-    wallet.act.mockResolvedValue({ of: 'done', steps: 2, relayed: 1 });
+    wallet.act.mockResolvedValue({ of: 'done', steps: 2 });
     expect(await joinTheCompany('u1', offer)).toEqual({ of: 'done' });
     expect(wallet.act).toHaveBeenCalledTimes(1);
     expect(wallet.act.mock.calls[0]![0]).toEqual({ name: 'seat-invited', ...FIELDS(offer) });
@@ -212,7 +215,7 @@ describe('the wallet act the page runs', () => {
   /* RED WHEN: an employee by code is sent to any wallet act but join-by-code, or the claim act runs for it. */
   it('runs join-by-code for a payee by link', async () => {
     const offer = await offeredOf(anInvitation('employee'));
-    wallet.joinByCode.mockResolvedValue({ of: 'done', steps: 1, relayed: 1 });
+    wallet.joinByCode.mockResolvedValue({ of: 'done', steps: 1 });
     expect(await joinTheCompany('u1', offer)).toEqual({ of: 'done' });
     expect(wallet.joinByCode.mock.calls[0]![0]).toEqual(FIELDS(offer));
     expect(wallet.act).not.toHaveBeenCalled();
@@ -221,7 +224,7 @@ describe('the wallet act the page runs', () => {
   /* RED WHEN: a payee invited at a public address does not claim with the address the offer named. */
   it('runs claim-by-address for a payee at a public address, with that address', async () => {
     const offer = await offeredOf(anInvitation('vendor', { address: PUBLIC_ADDRESS }));
-    wallet.act.mockResolvedValue({ of: 'done', steps: 1, relayed: 1 });
+    wallet.act.mockResolvedValue({ of: 'done', steps: 1 });
     expect(await joinTheCompany('u1', offer)).toEqual({ of: 'done' });
     expect(wallet.act.mock.calls[0]![0]).toEqual({
       name: 'claim-by-address',
@@ -237,7 +240,7 @@ describe('the wallet act the page runs', () => {
     const seen: unknown[] = [];
     wallet.act.mockImplementation(async (_i: unknown, _o: unknown, opts: { onStep: (at: unknown) => void }) => {
       opts.onStep({ step: 1, steps: 2 });
-      return { of: 'done', steps: 2, relayed: 0 };
+      return { of: 'done', steps: 2 };
     });
     await joinTheCompany('u1', offer, (at) => seen.push(at));
     expect(seen).toEqual([{ step: 1, steps: 2 }]);
@@ -250,7 +253,6 @@ describe('the wallet act the page runs', () => {
       of: 'stopped',
       step: 1,
       steps: 2,
-      relayed: 0,
       unconfirmed: 0,
       why: 'check-failed',
       refused: 'act.seat-invited.why.already-seated'
@@ -264,24 +266,22 @@ describe('the wallet act the page runs', () => {
     });
   });
 
-  /* RED WHEN: a stop after transactions the wallet handed the page (sent, or not confirmed) is told as one that handed none, or the reverse. */
-  it('says a stop handed transactions over when any were sent or left unconfirmed, and none when none were', async () => {
+  /* RED WHEN: a stop after transactions the wallet handed the page (which may land) is told as one that handed none, or the reverse. */
+  it('says a stop handed transactions over when any were sent, and none when none were', async () => {
     const offer = await offeredOf(anInvitation('signer'));
-    for (const [relayed, unconfirmed, handedOver] of [
-      [0, 0, false],
-      [1, 0, true],
-      [0, 1, true]
+    for (const [unconfirmed, handedOver] of [
+      [0, false],
+      [1, true]
     ] as const) {
       wallet.act.mockResolvedValue({
         of: 'stopped',
         step: 3,
         steps: 4,
-        relayed,
         unconfirmed,
-        why: 'relay-refused',
+        why: 'call-refused',
         refused: 'act.seat-invited.why.not-sent'
       });
-      expect(await joinTheCompany('u1', offer), `${relayed}/${unconfirmed}`).toEqual({
+      expect(await joinTheCompany('u1', offer), `${unconfirmed}`).toEqual({
         of: 'stopped',
         why: 'not-sent',
         step: 3,

@@ -4,15 +4,16 @@ import { causesOf } from 'vaults-core/midnight/wallet-sdk-failure.js';
 
 import type { RoundChangeOnTheWire } from './governed-call-builder.js';
 import {
-  filerHere,
+  builtAndHandedOver,
   type GovernedCallDoors,
   onChainHere,
   opensFor,
   type RoundOnThePage,
-  theRoundAsked,
-  waitFor
+  seenOnTheChainHere,
+  serviceTold,
+  theRoundAsked
 } from './governed-call-on-device.js';
-import { handedOver } from './hand-over.js';
+import { THE_CHAIN_IS_THE_RECORD } from './hand-over.js';
 import { refuseWhatALeaverFiledHere } from './seats-leaving-here.js';
 
 /** An error the compiled contract threw, known by the mark its runtime's `CompactError` carries, without loading the runtime. */
@@ -135,26 +136,19 @@ export async function approveHere(
   if (before.status === 'executed') throw new ApprovalNotOwed('carried-out');
   if (before.status !== 'open') throw new NothingToApprove();
   if (before.approvedHere) return { counted: true, round: before };
-  const chain = await service.callState(doors.accountId);
-  doors.progress?.('building');
-  const { tx } = await doors.builder.governedCall({
-    account: chain.account,
+  await builtAndHandedOver(doors, {
+    opened,
     order: { circuit: 'approve', proposal: opened.chainId, ...(input.of === undefined ? {} : { of: input.of }) },
-    material: doors.material,
-    chain,
-    opened
+    before: THE_CHAIN_IS_THE_RECORD
   });
-  doors.progress?.('sending');
-  const answer = await handedOver(doors.handOver, {
-    tx,
-    call: { kind: 'account-call', contract: chain.account, circuit: 'approve' },
-    viaService: () => service.approve(input.round.id, { tx, filer: filerHere(doors) }),
-    after: () => service.standing(input.round.id)
-  });
-  const sent = await onChainHere(doors, theRoundAsked(answer, input.round.id, opened.chainId));
   /* This seat's own approval, never a count another signer's approval can also raise, or the proposal closed. */
-  const seen = (r: RoundOnThePage) => r.approvedHere === true || r.status !== 'open';
-  const now = seen(sent) ? sent : await waitFor(doors, 'your approval', input.round.id, seen, sent);
+  const now = await seenOnTheChainHere(
+    doors,
+    'your approval',
+    before,
+    (r) => r.approvedHere === true || r.status !== 'open'
+  );
+  await serviceTold(() => service.standing(now.id));
   if (now.status === 'cancelled') throw new WithdrawnWhileSent();
   return { counted: false, round: now };
 }

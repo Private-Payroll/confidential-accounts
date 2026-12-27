@@ -70,7 +70,6 @@ const world = () => {
       held: { identity, secret },
       step,
       steps: 5,
-      relay: async () => undefined,
       call,
       tell: () => undefined,
       keys: pinnedIn({ accounts: { acc_1: SEAT } }, LABEL, ACCOUNT)

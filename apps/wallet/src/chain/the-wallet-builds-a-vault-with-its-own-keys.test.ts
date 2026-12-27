@@ -6,17 +6,20 @@ import * as L from '@midnightntwrk/ledger-v9';
 import { identityFromWords, newWords } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { keysOnDisk, provingKeysHere, walletKeysProblems } from 'vaults-contracts/test/keys-on-disk';
+import { deadlineOf } from 'vaults-core/midnight/intent-lifetime.js';
 import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
 import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { readVaultDeploy } from 'vaults-core/wiring/deploy-and-handover-submission.js';
 import { answeredTo } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { answerVaultAsk } from 'vaults-web-shared/vault-worker-entry.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { ProverThread } from './a-proving-thread-for-the-wallets-tests.test-support.js';
-import { VAULT_CIRCUITS_THE_WALLET_PROVES } from './account-circuits.js';
+import { VAULT_CIRCUITS_THE_WALLET_DEPLOYS, VAULT_CIRCUITS_THE_WALLET_PROVES } from './account-circuits.js';
 import { makePinnedKeyMaterialProvider, VAULT_KEYS_FOLDER } from './key-material.js';
 import { keptProvers } from './proving.js';
 import { vaultBuilderDeps } from './vault-builder.js';
+import { vaultDeployExpected } from './vault-deploy-expected.js';
 
 /* The wallet builds a vault from its pinned keys and serves its prover only the vault's own, never a swapped one. */
 
@@ -64,6 +67,7 @@ describe.skipIf(!KEYS_HERE)(
 
     it("a vault born held by the company is built from the wallet's pinned keys, and its deploy installs exactly this build's", async () => {
       // RED WHEN: the wallet builds a vault from keys it did not pin, or keys not of this build's vault, so the chain holds another vault's circuits
+      const { expectedVk: vaultVk } = await import('vaults-contracts/vault');
       const deps = vaultBuilderDeps({
         keyMaterial: { fetchFn: fetchFrom(), cache: store() },
         provers: keptProvers(() => new ProverThread())
@@ -78,7 +82,12 @@ describe.skipIf(!KEYS_HERE)(
         }),
         'born-held-vault'
       );
-      const tx = L.Transaction.deserialize('signature', 'proof', 'pre-binding', Buffer.from(answer.tx, 'base64'));
+      const tx = L.Transaction.deserialize<L.SignatureEnabled, L.Proof, L.PreBinding>(
+        'signature',
+        'proof',
+        'pre-binding',
+        Buffer.from(answer.tx, 'base64')
+      );
       const deploy = [...(tx.intents?.values() ?? [])][0]!.actions.find(
         (a): a is L.ContractDeploy => a instanceof L.ContractDeploy
       );
@@ -89,13 +98,32 @@ describe.skipIf(!KEYS_HERE)(
           sha(new Uint8Array(readFileSync(join(VAULT_KEYS, `${c}.verifier`))))
         );
       }
+      // RED WHEN: the wallet refuses, before asking for a fee, the very vault it built, or sends one held by somebody else
+      const holders = { committee: [{ tag: committee.tag, value: committee.value }], threshold: 1 };
+      const expected = (account: string) =>
+        vaultDeployExpected(
+          { account, holders },
+          makePinnedKeyMaterialProvider({
+            fetchFn: fetchFrom(),
+            cache: store(),
+            vaultVerifiers: VAULT_CIRCUITS_THE_WALLET_DEPLOYS,
+            compiledVaultVerifierKeys: vaultVk
+          })
+        );
+      expect(readVaultDeploy(tx, await expected(ACCOUNT))).toEqual({ vault: answer.vault });
+      expect(readVaultDeploy(tx, await expected('ad'.repeat(32)))).toMatchObject({
+        refusal: expect.stringMatching(/pinned to a different company's account/u)
+      });
+      const ends = deadlineOf(tx);
+      // RED WHEN: until when the vault can land is not what its own bytes say, so it is taken for lost while it may land
+      expect(answer.landsBy).toBe(ends);
       // RED WHEN: the proving key the wallet serves for the vault's first secret is not the vault's own, at the vault's own location
       const vk = new Uint8Array(readFileSync(join(VAULT_KEYS, 'setNonceSecret.verifier')));
       const keys = makePinnedKeyMaterialProvider({
         fetchFn: fetchFrom(),
         cache: store(),
         vaultCircuits: VAULT_CIRCUITS_THE_WALLET_PROVES,
-        compiledVaultVerifierKeys: (await import('vaults-contracts/vault')).expectedVk
+        compiledVaultVerifierKeys: vaultVk
       });
       const served = await keys.lookupKey(`contract:${answer.vault}/setNonceSecret?vk=${sha(vk)}`);
       expect(sha(served!.proverKey)).toBe(sha(new Uint8Array(readFileSync(join(VAULT_KEYS, 'setNonceSecret.prover')))));

@@ -10,9 +10,9 @@ import {
   BO,
   events,
   ledgerViewNow,
-  payKeysOnTheChainNow,
-  takenFromTheOwnWallet
+  payKeysOnTheChainNow
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
+import { takenFromTheOwnWallet } from './a-wallets-call-on-the-test-companys-chain.test-support.js';
 
 aCompanyWhoseSignersChange();
 

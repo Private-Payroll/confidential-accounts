@@ -26,12 +26,9 @@ import type {
 } from 'vaults-web-shared/tree-kept-here.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 
-import {
-  FeeRefused,
-  type Handed,
-  type OwnWalletDoors,
-  sentFromTheOwnWallet
-} from '../chain/sent-straight-to-the-chain.js';
+import { alwaysPaysOwnFees } from '../accounts/own-fees.js';
+import { FeeRefused } from '../chain/paid-from-own-dust.js';
+import { type Handed, type OwnWalletDoors, sentFromTheOwnWallet } from '../chain/sent-straight-to-the-chain.js';
 import { companyAnchorsOnChain } from '../chain/view-doors.js';
 import type { CompanyChain } from './company-reach.js';
 import { companyReachHead, seatOfThePin } from './company-reach-head.js';
@@ -45,14 +42,8 @@ import {
   StepRefused,
   type Words
 } from './definition.js';
+import { feesOf } from './hand-over-in-the-wallet.js';
 import { ActionStopped } from './run.js';
-
-export {
-  moreThanTheFeeRefusal,
-  type OwnWalletDoors,
-  type OwnWalletFacade,
-  ownWalletFrom
-} from '../chain/sent-straight-to-the-chain.js';
 
 /** What a recovery asks of this wallet: the chain, its builder, the heads it kept, and the person's own wallet to pay. */
 export interface RecoveryReach {
@@ -192,8 +183,9 @@ function doorsFor(
         send: async (tx: string) => {
           if (account === undefined) throw new StepRefused(why('no-account'));
           const own = reach.ownWallet(ctx.held.identity, account);
+          const fee = feesOf(ctx, r.accountId);
           try {
-            /* The person chose their own wallet for this in the window, which is their yes to its fee. */
+            /* Our service is asked for the fee first; the person said yes to paying it themselves in the window. */
             await sentFromTheOwnWallet(
               own,
               tx,
@@ -203,7 +195,9 @@ function doorsFor(
               handed,
               {
                 handedOver: () => ctx.sentByTheWallet?.(),
-                ownWalletChosen: true
+                ...fee,
+                ownWalletChosen: fee.ownWalletChosen === true || fee.sponsor === undefined,
+                offer: async () => true
               }
             );
           } finally {
@@ -224,7 +218,7 @@ function doorsFor(
 const refusedAs = (e: unknown, handed: Handed, notDone: string): never => {
   if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
   const code = codeOfError(e);
-  if (handed.noDust === true) throw new StepRefused(why('no-dust'), code);
+  if (handed.noDust === true && !handed.over) throw new StepRefused(why('no-dust'), code);
   if (e instanceof RecoveryNotCarriedOut) throw new StepRefused(why('still-open', { says: said(e) }), code);
   if (e instanceof RecoveryWindowNotRead) throw new StepRefused(why('window-unread', { says: said(e) }), code);
   throw new StepRefused(
@@ -301,7 +295,7 @@ const carryStep = (
 /** The lines every recovery window shows: the two choices the passkey approves, and that nothing else is sent. */
 const choicesShown = (): ShownLine[] => [
   { key: 'act.recovery.shown.without-the-service', from: 'action' },
-  { key: 'act.recovery.shown.own-wallet', from: 'action' },
+  { key: `act.recovery.shown.own-wallet${alwaysPaysOwnFees() ? '-own-dust' : ''}`, from: 'action' },
   { key: 'act.recovery.shown.carry', from: 'action' },
   { key: 'act.recovery.shown.nothing-else', from: 'action' }
 ];

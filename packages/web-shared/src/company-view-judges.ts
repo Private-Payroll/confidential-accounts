@@ -12,12 +12,12 @@ import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
 import type { CompanyKeyHere } from './company-key-here.js';
 import type { CompanyView, HeldReader } from './company-view.js';
 import type { AnchorsOnChain } from './governed-call-builder.js';
-import type { FreshJudge } from './http-sealed-pool-store.js';
 import { grantsReadWith } from './purpose-wraps.js';
 import type { ManifestService, TreeService } from './record-entered-here.js';
 import type { AnchorDoors } from './records-anchored-here.js';
 import { heldFor, recordsHeldHere } from './records-held-here.js';
 import type { ListKind } from './records-source.js';
+import type { FreshJudge } from './sealed-store-reach.js';
 import type { TreeKept } from './tree-kept-here.js';
 import {
   type DirectoryBelieved,

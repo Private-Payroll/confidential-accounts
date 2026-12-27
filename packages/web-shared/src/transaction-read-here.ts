@@ -3,8 +3,10 @@
  * public deposits and coins it carries for a contract, with nothing taken from whoever handed it over.
  */
 import type * as Ledger from '@midnightntwrk/ledger-v9';
+import { fromBase64, toBase64 } from 'vaults-core/core/base64-bytes.js';
 import { bare, nameOf } from 'vaults-core/core/crypto.js';
 import { type CallAndItsClaims, callAndItsClaims } from 'vaults-core/midnight/calls-a-vault-claims.js';
+import { deadlineOf } from 'vaults-core/midnight/intent-lifetime.js';
 import type { CallAsBuilt } from 'vaults-core/midnight/note-index.js';
 import {
   PUBLIC_DEPOSIT_ENTRY,
@@ -33,6 +35,8 @@ export interface TransactionRead {
   readonly publicTakes?: readonly PublicTake[] | null;
   /** Every call it makes to a vault's public deposit, each with what it puts in or why it is no such call (`readPublicDepositCall`). */
   readonly publicDeposits?: readonly PublicDepositInTransaction[];
+  /** The same transaction finished and bound, base64, when it was asked for: every send of it carries these very bytes. */
+  readonly finished?: string;
 }
 
 /** One call to a vault's public deposit in a transaction: the vault (as `CallAsBuilt` names it) and the ledger colour (lower-case hex) and amount (base units, decimal) it puts in, or why it is no such call. */
@@ -124,15 +128,12 @@ export function readTransaction(deps: TransactionReader, bytes: Uint8Array): Tra
     return null;
   }
   const intents = [...(tx.intents ?? new Map<number, never>()).entries()];
-  let timeToLive: number | null = intents.length === 0 ? null : Number.POSITIVE_INFINITY;
+  const timeToLive = deadlineOf(tx);
   const calls: CallAsBuilt[] = [];
   let publicTakes: PublicTake[] | null = [];
   const publicDeposits: PublicDepositInTransaction[] = [];
   const claims: CallAndItsClaims[][] = [];
   for (const [segment, intent] of intents) {
-    const ttl = intent.ttl.getTime();
-    if (!Number.isFinite(ttl)) timeToLive = null;
-    else if (timeToLive !== null) timeToLive = Math.min(timeToLive, ttl);
     const claimsOfThisIntent: CallAndItsClaims[] = [];
     claims.push(claimsOfThisIntent);
     for (const action of intent.actions) {
@@ -159,6 +160,26 @@ export function readTransaction(deps: TransactionReader, bytes: Uint8Array): Tra
   const offers = [tx.guaranteedOffer, ...(tx.fallibleOffer?.values() ?? [])];
   const coinsForContracts = offers.flatMap(coinsForContractsIn);
   return { identifiers, timeToLive, calls, claims, coinsForContracts, publicTakes, publicDeposits };
+}
+
+/** The transaction finished and bound, so nobody it is handed to can change it; one already bound is given back as it is. */
+function finishedBytes(deps: TransactionReader, bytes: Uint8Array): Uint8Array {
+  try {
+    deps.ledger.Transaction.deserialize('signature', 'proof', 'binding', bytes);
+    return bytes;
+  } catch {
+    return deps.ledger.Transaction.deserialize('signature', 'proof', 'pre-binding', bytes).bind().serialize();
+  }
+}
+
+/** What a page is told of a transaction it hands over, with its finished bytes when it asks for them. */
+export function transactionReadAndFinished(
+  deps: TransactionReader,
+  asked: { readonly transaction: string; readonly finish?: true }
+): TransactionRead | null {
+  const bytes = fromBase64(asked.transaction);
+  const read = readTransaction(deps, bytes);
+  return read === null || asked.finish !== true ? read : { ...read, finished: toBase64(finishedBytes(deps, bytes)) };
 }
 
 /** The moment, in milliseconds since the epoch, after which the last of these transactions can no longer land; null

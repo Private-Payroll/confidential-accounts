@@ -113,7 +113,7 @@ export const accountCallsAnswered = async (
         held: ask.held,
         chain: { accountState: fromBase64(ask.chain.accountState), parameters: fromBase64(ask.chain.parameters) }
       });
-      return { id: ask.id, ok: true, ask: 'anchor', tx: toBase64(built.proven) };
+      return { id: ask.id, ok: true, ask: 'anchor', tx: toBase64(built.proven), placement: built.placement };
     }
     case 'recover-anchor': {
       const built = await buildRecoverAnchorCall(asked, {

@@ -30,7 +30,7 @@ export const committeeSignaturesKept = (deps: { readonly store: Pick<PostgresSto
         ?.signatures ?? []
     ).map((x) => ({ index: x.index, signature: { tag: x.signature.tag, value: x.signature.value } }));
   /**
-   * Keeps `counted` as the signatures for `to` at `counter`, and whether that update was sent: its places come off every
+   * Keeps `counted` as the signatures for `to` at `counter`: its places come off every
    * other committee, an emptied committee is dropped, and so is every committee `sendable` refuses.
    */
   const keep = (
@@ -39,7 +39,6 @@ export const committeeSignaturesKept = (deps: { readonly store: Pick<PostgresSto
     counter: bigint,
     to: Committee,
     counted: readonly PlaceSignature[],
-    sentAt?: string | null,
     sendable?: (other: Committee) => boolean
   ): Promise<void> =>
     deps.store.at(scope).write(async (ops) => {
@@ -65,12 +64,12 @@ export const committeeSignaturesKept = (deps: { readonly store: Pick<PostgresSto
               }))
             }
           ],
-          sentAt: sentAt === undefined ? (before?.sentAt ?? null) : sentAt
+          sentAt: before?.sentAt ?? null
         },
         held === null ? 0 : versionOf(held)
       );
     });
-  return { keptRecord, keptFor, keep };
+  return { keptFor, keep };
 };
 
 /** Words for signatures refused because none of those given counted: what lets them be kept. */

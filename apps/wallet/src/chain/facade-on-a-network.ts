@@ -1,11 +1,9 @@
 /**
- * WHAT A WALLET'S FACADE IS READ BY ON A LIVE NETWORK, KEPT APART FROM THE RUN SO EACH RULE CAN BE CHECKED WITHOUT A CHAIN.
- *
- * A part's reading is judged only from the progress the wallet SDK reports for it; a deposit's shape is built
- * from the ledger's own constructors, exactly one contract-owned shielded coin and nothing spent; and each
- * verdict says what the run showed and nothing it did not see.
+ * How a wallet's facade is read on a live network, apart from the run so each rule is checked without a chain: a part is
+ * judged only by the progress the SDK reports, and a verdict says only what the run showed.
  */
 import type * as Ledger from '@midnightntwrk/ledger-v9';
+import { FEE_LIFETIME_MS } from 'vaults-core/midnight/intent-lifetime.js';
 
 /** What the wallet SDK reports of one part's reading. Read loosely: a part may not have reported yet. */
 export interface PartProgress {
@@ -40,9 +38,8 @@ export interface LedgerForTheShape {
 }
 
 /**
- * A transaction shaped as a private deposit is before the wallet pays it: one shielded coin of `token` owned by a
- * contract, created in the guaranteed part, and nothing spent. Balancing it is what a deposit asks of the wallet.
- * The contract is a sample address: balancing reads the wallet's own coins and never the contract.
+ * A transaction shaped as a private deposit is before the wallet pays it: one shielded coin of `token` owned by a sample
+ * contract, and nothing spent. Balancing reads the wallet's own coins and never the contract.
  */
 export function depositShaped(ledger: LedgerForTheShape, networkId: string, token: string, value: bigint): unknown {
   if (value <= 0n) throw new Error('a deposit carries a positive amount; this one carries none.');
@@ -87,6 +84,9 @@ interface TransactionLike {
   > | null;
 }
 
+const isTransactionLike = (tx: unknown): tx is TransactionLike =>
+  typeof tx === 'object' && tx !== null && ('intents' in tx || 'guaranteedOffer' in tx);
+
 /** The counts of a recipe's transactions, read off the ledger's own fields; a field a transaction lacks counts nothing. */
 export function balancingCounts(transactions: readonly unknown[]): BalancingCounts {
   let offers = 0;
@@ -94,8 +94,8 @@ export function balancingCounts(transactions: readonly unknown[]): BalancingCoun
   let coinsMade = 0;
   let dustSpends = 0;
   let unread = 0;
-  for (const tx of transactions as readonly (TransactionLike | null)[]) {
-    if (tx === null || typeof tx !== 'object' || !('intents' in tx || 'guaranteedOffer' in tx)) {
+  for (const tx of transactions) {
+    if (!isTransactionLike(tx)) {
       unread += 1;
       continue;
     }
@@ -147,7 +147,7 @@ export async function balancedAndGivenBack<H, R>(
   try {
     const handle = facade.adoptTransaction(shape.serialize(), 'Unproven');
     recipe = await facade.balanceUnprovenTransaction(handle, {
-      ttl: new Date(Date.now() + 20 * 60_000),
+      ttl: new Date(Date.now() + FEE_LIFETIME_MS),
       tokenKindsToBalance: [...kinds]
     });
   } catch (e) {

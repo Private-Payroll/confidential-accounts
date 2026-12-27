@@ -18,8 +18,8 @@ import {
 } from 'vaults-core/midnight/vault-pool.js';
 
 import { type DeviceRecords, type DeviceSigner } from './deposit-on-device.js';
-import { versionsBelievedOf } from './http-sealed-pool-store.js';
 import { ownCopyAmong } from './own-copy-opened.js';
+import { versionsBelievedOf } from './sealed-pool-read.js';
 import type { UnnamedNotesKeptStore } from './tree-kept-here.js';
 import { type CoinsKeptHere } from './vault-coins-kept-here.js';
 import { type ChainHereDoors, type VaultChainView } from './vault-doors.js';
@@ -315,7 +315,7 @@ async function notesTheChainHolds(
   }
   for (const h of rebuilt.held) {
     if (next.some((n) => n.nonce.toLowerCase() === h.nonce.toLowerCase())) continue;
-    const found = await creatingTransactionOfOutput(doors, vault, h.output, null, 'a note this vault holds');
+    const found = await creatingTransactionOfOutput(doors, vault, h.output, 'a note this vault holds');
     next.push({
       nonce: h.nonce,
       token: h.token,

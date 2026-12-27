@@ -37,14 +37,10 @@ export const ACT_REFUSAL = {
   vaultNotTheCompanys: 'vault-not-the-companys',
   vaultInfoRefused: 'vault-info-refused',
   readRanOut: 'read-ran-out',
-  payChainUnreadable: 'pay-chain-unreadable',
-  payNotEnough: 'pay-not-enough',
-  payNotAsApproved: 'pay-not-as-approved',
-  payDidNotFinish: 'pay-did-not-finish',
   feeNotPaid: 'fee-not-paid',
-  networkRefused: 'network-refused',
   rosterNotBelieved: 'roster-not-believed',
-  notOpenedYet: 'not-opened-yet'
+  notOpenedYet: 'not-opened-yet',
+  recordsNotReadYet: 'records-not-read-yet'
 } as const;
 
 export type ActRefusal = (typeof ACT_REFUSAL)[keyof typeof ACT_REFUSAL];

@@ -49,6 +49,7 @@ import { type TreeKept, treeKeptInMemory } from 'vaults-web-shared/tree-kept-her
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import { describe, expect, it, vi } from 'vitest';
 
+import { addedMoreThanTheFeeRefusal } from '../chain/paid-from-own-dust.js';
 import { notOneCallRefusal } from '../chain/what-is-sent-straight.js';
 import {
   aChainServing,
@@ -63,7 +64,7 @@ import {
 import { approveProposalAction } from './approve-proposal.js';
 import type { ActionDefinition } from './definition.js';
 import { type Over, ownWalletOver } from './own-wallet-double.test-support.js';
-import { FILE_FIELDS, moreThanTheFeeRefusal, recoveryAction, type RecoveryReach } from './recovery.js';
+import { FILE_FIELDS, recoveryAction, type RecoveryReach } from './recovery.js';
 import { madeByTheWords, pinnedIn } from './seats-the-words-make.test-support.js';
 
 /* Each signer's wallet's words make the seat it holds on the company. */
@@ -253,13 +254,9 @@ const aWallet = async (
       intent: asked,
       steps: 3,
       held: { identity, secret, account: 0 },
-      relay: async () => {
-        log.push('relay asked');
-        throw new Error('a recovery relays nothing through the page');
-      },
       call: async () => {
         log.push('call asked');
-        throw new Error('a recovery asks the service nothing');
+        throw new Error('the service does not answer');
       },
       tell: (x: Record<string, string | number>) => {
         Object.assign(told, x);
@@ -283,7 +280,8 @@ const aWallet = async (
         ACCOUNT
       )
     });
-    return { ctx, told };
+    const { fees, ...noPayer } = ctx;
+    return { ctx: o.noPayer === true || fees === undefined ? noPayer : ctx, told };
   };
   const run = async (def: ActionDefinition, asked: ActIntent, told: Record<string, string | number> = {}) => {
     const { ctx, told: here } = ctxOf(asked);
@@ -374,8 +372,10 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     expect(chain.sent).toEqual(['propose', 'approve', 'recoverAnchor']);
     /* RED WHEN: the head the chain moved to is not the recovery's: the batch nobody kept is still the newest. */
     expect(c.landed[c.landed.length - 1]!.head).not.toBe('ee'.repeat(32));
-    /* RED WHEN: a recovery's step asks the page to call the service or to relay, or any call goes but from the person's own wallet, paying in DUST alone. */
-    expect(log.filter((l) => l === 'call asked' || l === 'relay asked')).toEqual([]);
+    /* RED WHEN: a recovery's step asks the page to relay, or any call goes but from the person's own wallet. */
+    expect(log.filter((l) => l === 'relay asked')).toEqual([]);
+    /* RED WHEN: a recovery's fee is never asked of the service first, or a service that does not answer stops the recovery. */
+    expect(log.filter((l) => l === 'call asked')).toHaveLength(3);
     expect(log.filter((l) => l === 'own wallet sent')).toHaveLength(3);
     expect(log.filter((l) => l.startsWith('fee in'))).toEqual(['fee in dust', 'fee in dust', 'fee in dust']);
     /* RED WHEN: a recovery's call the person's own wallet sent is not told to the act, so a stop after it says nothing left the wallet. */
@@ -443,7 +443,8 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
       adds: { guaranteedOffer: aPersonsCoinSpent(1n) }
     });
     /* RED WHEN: what the wallet adds to pay the fee also spends a coin, and is signed or sent; the fee booked is not undone. */
-    expect(await refusalOf(more.run(recoveryAction(more.reach), raising()))).toBe('act.recovery.why.not-raised-here');
+    /* The service was asked for this fee, so what it was handed may still land: that is what the person is told. */
+    expect(await refusalOf(more.run(recoveryAction(more.reach), raising()))).toBe('act.recovery.why.may-be-sent');
     expect(chain.sent).toEqual([]);
     expect(log.filter((l) => l === 'own wallet sent')).toEqual([]);
     expect(log.filter((l) => l === 'fee undone')).toHaveLength(1);
@@ -470,16 +471,19 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     expect(notOneCallRefusal(one({ dustRegistered: true }), ACCOUNT, 'approve')).toMatch(/DUST/u);
     expect(notOneCallRefusal(one({}, [[ACCOUNT, 'approve', sending(5n)]]), ACCOUNT, 'approve')).toMatch(/not its fee/u);
     const call = one();
-    const fee = (balancing: unknown = theFeeFor(call)) => ({ baseTransaction: call, balancingTransaction: balancing });
-    expect(moreThanTheFeeRefusal(fee(), call)).toBeNull();
+    const fee = (balancing: unknown = theFeeFor(call)) => ({
+      originalTransaction: call,
+      balancingTransaction: balancing
+    });
+    expect(addedMoreThanTheFeeRefusal(fee(), call)).toBeNull();
     /* RED WHEN: the wallet pays for a call changed as it balanced, or adds a call, public money, a DUST registration, or nothing at all. */
-    expect(moreThanTheFeeRefusal({ ...fee(), baseTransaction: one() }, call)).toMatch(/change the call/u);
-    expect(moreThanTheFeeRefusal(fee(callsIn([[ACCOUNT, 'approve']])), call)).toMatch(/make a call/u);
-    expect(moreThanTheFeeRefusal(fee(callsIn([], { fallibleUnshieldedOffer: aPublicCoinToAPerson() })), call)).toMatch(
-      /public money/u
-    );
-    expect(moreThanTheFeeRefusal(fee(callsIn([], { dustRegistered: true })), call)).toMatch(/register DUST/u);
-    expect(moreThanTheFeeRefusal(fee(callsIn([])), call)).toMatch(/nothing to pay the fee/u);
+    expect(addedMoreThanTheFeeRefusal({ ...fee(), originalTransaction: one() }, call)).toMatch(/change what it sends/u);
+    expect(addedMoreThanTheFeeRefusal(fee(callsIn([[ACCOUNT, 'approve']])), call)).toMatch(/make a call/u);
+    expect(
+      addedMoreThanTheFeeRefusal(fee(callsIn([], { fallibleUnshieldedOffer: aPublicCoinToAPerson() })), call)
+    ).toMatch(/public money/u);
+    expect(addedMoreThanTheFeeRefusal(fee(callsIn([], { dustRegistered: true })), call)).toMatch(/register DUST/u);
+    expect(addedMoreThanTheFeeRefusal(fee(callsIn([])), call)).toMatch(/nothing to pay the fee/u);
   });
 
   it('THE WINDOW SHOWS BOTH CHOICES THE PASSKEY APPROVES, AND A RECOVERY LISTS NO CALL AND NO RELAY FOR THE PAGE', async () => {
@@ -499,7 +503,7 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     }
     /* RED WHEN: a recovery may ask the page to call the service or to relay a transaction. */
     const shape = ACT_INTENTS.recovery;
-    expect(shape.calls).toEqual([]);
+    expect(shape.calls).toEqual([{ method: 'POST', path: '/api/accounts/:record/fee' }]);
     expect('relays' in shape).toBe(false);
     expect(routeOf(shape, 'POST', '/api/accounts/acc_1/proposals/p/approve')).toBeNull();
     /* RED WHEN: the window or a refusal names words the wallet does not have. */
@@ -610,11 +614,11 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     expect(told['proposal']).toBe([...chain.proposals.keys()][0]);
   });
 
-  it('A WALLET WITH TOO LITTLE DUST FOR THE FEE IS TOLD SO, AND NOTHING IS PAID OR SENT', async () => {
+  it('A WALLET WITH TOO LITTLE DUST FOR THE FEE IS TOLD SO, UNLESS A PAYER ALREADY HOLDS THE CALL', async () => {
     const c = await aCompany();
     const chain = aChain(c);
     const log: string[] = [];
-    const poor = await aWallet(c, chain, A, log, { noDust: true });
+    const poor = await aWallet(c, chain, A, log, { noDust: true, noPayer: true });
     c.landed.push({
       head: 'ee'.repeat(32),
       seatBar: seatBarOf(HELD.approvals, null),
@@ -624,8 +628,11 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     });
     /* RED WHEN: a wallet without the DUST for the fee is answered in the network's words, or anything is sent. */
     expect(await refusalOf(poor.run(recoveryAction(poor.reach), raising()))).toBe('act.recovery.why.no-dust');
+    const asked = await aWallet(c, chain, A, log, { noDust: true });
+    /* RED WHEN: a person whose call a payer was handed is told that nothing was sent, and raises a second one. */
+    expect(await refusalOf(asked.run(recoveryAction(asked.reach), raising()))).toBe('act.recovery.why.may-be-sent');
     expect(chain.sent).toEqual([]);
-    expect(log).toEqual([]);
+    expect(log.filter((l) => l === 'own wallet sent' || l.startsWith('fee in'))).toEqual([]);
   });
 
   it("THE CHECKS READ THE LEDGER'S OWN TRANSACTIONS: A PUBLIC OFFER, A COIN OR A DUST REGISTRATION IS REFUSED", () => {
@@ -684,7 +691,7 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
     /* RED WHEN: a call or a fee the ledger reads as registering DUST is paid for. */
     expect(notOneCallRefusal(registered, ACCOUNT, 'approve')).toMatch(/DUST/u);
     const call = tx(oneCall());
-    expect(moreThanTheFeeRefusal({ baseTransaction: call, balancingTransaction: registered }, call)).toMatch(
+    expect(addedMoreThanTheFeeRefusal({ originalTransaction: call, balancingTransaction: registered }, call)).toMatch(
       /make a call|register DUST/u
     );
   });

@@ -6,13 +6,13 @@ import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { type ActIntent, intentShapeOf, routeOf } from 'midnight-identity/profile/request';
 import { type Hex } from 'vaults-core/core/crypto.js';
 import { PUBLIC_PAYMENT_SAYS } from 'vaults-core/core/movement.js';
-import type { SignedProposalFiling } from 'vaults-core/core/proposal-filing.js';
 import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
 import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
 import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import { payeeFor, unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import type { HandOver } from 'vaults-web-shared/hand-over.js';
 import type * as OneOffHereModule from 'vaults-web-shared/one-off-here.js';
 import type * as OneOffRaisedHereModule from 'vaults-web-shared/one-off-raised-here.js';
 import type * as ProposalApprovedOnDeviceModule from 'vaults-web-shared/proposal-approved-on-device.js';
@@ -20,7 +20,9 @@ import { NOT_ENOUGH_APPROVALS } from 'vaults-web-shared/proposal-approved-on-dev
 import type * as RunChargedHereModule from 'vaults-web-shared/run-charged-here.js';
 import type * as SpendingPolicyReadHereModule from 'vaults-web-shared/spending-policy-read-here.js';
 import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import type * as VaultPayPrivatelyAndMergeModule from 'vaults-web-shared/vault-pay-privately-and-merge.js';
+import type * as VaultPaymentSettledModule from 'vaults-web-shared/vault-payment-settled.js';
 import type * as VaultPublicPayoutModule from 'vaults-web-shared/vault-public-payout.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -64,6 +66,7 @@ type PolicyAsked = Parameters<typeof SpendingPolicyReadHereModule.spendingPolicy
 const t = vi.hoisted(() => ({
   standing: null as unknown,
   calls: [] as string[],
+  settles: null as Error | null,
   raise: null as null | ((...a: RaiseAsked) => Promise<unknown>),
   toPay: null as null | ((...a: ToPayAsked) => Promise<unknown>),
   charge: null as null | ((...a: ChargeAsked) => Promise<unknown>),
@@ -90,6 +93,14 @@ vi.mock('vaults-web-shared/run-charged-here.js', async (real) => ({
   chargeTheRunHere: (...a: ChargeAsked) => {
     t.calls.push('charge');
     return t.charge!(...a);
+  }
+}));
+vi.mock('vaults-web-shared/vault-payment-settled.js', async (real) => ({
+  ...(await real<typeof VaultPaymentSettledModule>()),
+  settlePaymentInFlight: async (_doors: unknown, vault: string) => {
+    t.calls.push(`settle ${vault}`);
+    if (t.settles !== null) throw t.settles;
+    return { state: 'none' as const };
   }
 }));
 vi.mock('vaults-web-shared/vault-pay-privately-and-merge.js', async (real) => ({
@@ -153,13 +164,16 @@ vi.mock('vaults-web-shared/spending-policy-read-here.js', async (real) => ({
   spendingPolicyHere: (...a: PolicyAsked) => t.policy!(...a)
 }));
 
+const { RunNotChargedHere } = await import('vaults-web-shared/run-charged-here.js');
 const { oneOffPaymentAction } = await import('./one-off-payment.js');
 const { oneOffAskedOf } = await import('./one-off-payment-asked.js');
 const { payDoorsFor } = await import('./one-off-payment-doors.js');
 const { companyRecordsFor, pureCircuits } = await import('./company-records-in-the-wallet.js');
 const { OneOffRefused } = await import('vaults-core/midnight/one-off-kind.js');
 const op = await import('vaults-web-shared/vault-payment-in-flight.js');
+const { StepOvertaken } = await import('vaults-web-shared/vault-step-out-refused.js');
 const { LegNotRaisedHere } = await import('vaults-web-shared/leg-raise-doors.js');
+const { OneOffPaidAlready } = await import('vaults-web-shared/one-off-under-way.js');
 const { ApprovalNotOwed } = await import('vaults-web-shared/proposal-approved-on-device.js');
 const { approveProposalAction } = await import('./approve-proposal.js');
 /* No removal is carried out in these tests: the hook that changes the vault secrets after one is never reached. */
@@ -176,16 +190,6 @@ const secret = newSecret();
 const identity = identityFromSecret(secret);
 const LABEL = drawCompanyLabel();
 const VAULT = 'de'.repeat(32) as Hex;
-/* A raise as the company's records hold it filed: only that it carries a call matters to what hands it over. */
-const A_FILING: SignedProposalFiling = {
-  id: 'prp_abcdefghijkl',
-  digest: '00'.repeat(32) as Hex,
-  chainId: 'ab'.repeat(32) as Hex,
-  keyEpoch: 0,
-  createdAt: '2026-01-01T00:00:00Z',
-  sealed: { iv: '00' as Hex, tag: '00' as Hex, body: '00' as Hex },
-  filedBy: { publicKey: '01'.repeat(32) as Hex, signature: '02'.repeat(64) as Hex }
-};
 const CHAIN_ID = 'ab'.repeat(32);
 const NET = 'undeployed' as const;
 const PRIVATE_TO = payeeFor('0a'.repeat(32), NET).bech32;
@@ -227,6 +231,7 @@ const BARE_PROPOSAL = intent({
 const ctxWith = (i: ActIntent = intent()) => {
   const calls: string[] = [];
   const told: Record<string, unknown> = {};
+  const shown: string[] = [];
   const ctx = aStepContext({
     intent: i,
     steps: 6,
@@ -238,9 +243,12 @@ const ctxWith = (i: ActIntent = intent()) => {
     },
     tell: (o) => {
       Object.assign(told, o);
+    },
+    show: (words) => {
+      shown.push(words.key);
     }
   });
-  return { ctx, calls, told };
+  return { ctx, calls, told, shown };
 };
 
 const KEYS = aCompanyKeyHere();
@@ -252,6 +260,10 @@ const standingApi = async (path: string, init?: RequestInit) => {
     ? (t.standing ?? { id: 'prp_abcdefghijkl', chainId: CHAIN_ID, status: 'open' })
     : [];
 };
+/** One of the step's own calls handed to the person's wallet, whose answer is then lost. */
+const handedToTheChain = (doors: { readonly handOver: HandOver }, circuit: string) =>
+  doors.handOver.toChain!('AAAA', { kind: 'account-call', contract: ACCOUNT, circuit }).catch(() => undefined);
+
 const reachOf = ({
   api = standingApi,
   ...over
@@ -292,6 +304,7 @@ const reachOf = ({
         }),
         roles: async () => []
       }),
+      handOver: theWalletSends(() => undefined),
       ...over
     }),
     api
@@ -361,8 +374,9 @@ describe('the window lists what the one-off pays, to whom, and what the wallet d
     const shown = await action().shown(intent());
     const keys = shown.map((l) => [l.key, l.from]);
     /* RED WHEN: the amount, the payee, the name, the reason or the vault is shown as something the wallet read itself. */
-    for (const k of ['amount', 'payee', 'name', 'reason', 'vault'])
+    for (const k of ['amount', 'payee', 'name', 'reason'])
       expect(keys, k).toContainEqual([`act.one-off-payment.shown.${k}`, 'page']);
+    expect(keys).toContainEqual(['act.vault.shown.not-called', 'page']);
     /* RED WHEN: a private address is not shown as paid privately, or the wallet's own window and record are not shown. */
     for (const k of ['private', 'window', 'record', 'carry-out', 'nothing-else'])
       expect(keys, k).toContainEqual([`act.one-off-payment.shown.${k}`, 'action']);
@@ -424,6 +438,20 @@ describe('at one approval it is raised, charged and paid in the same window', ()
     ]);
     /* RED WHEN: the page is told anything but where it got to, the approvals and how many it needs. */
     expect(told).toEqual({ state: 'paid', approvals: 1, needed: 1, charge: 'none' });
+  });
+
+  it('says when it carried on a payment already raised, and what makes a second one', async () => {
+    const shownFor = async (round: object): Promise<string[]> => {
+      t.raise = async () => ({ id: 'prp_abcdefghijkl', chainId: CHAIN_ID, status: 'open', ...round });
+      const steps = action().steps(intent());
+      const { ctx, shown } = ctxWith();
+      for (const n of [0, 2]) await steps[n]!.run(ctx);
+      return shown;
+    };
+    /* RED WHEN: a person who pressed Pay again is not told that no second payment was raised, or is told so of a first one. */
+    expect(await shownFor({ carriedOn: true })).toEqual(['act.one-off-payment.carried-on']);
+    expect(await shownFor({})).toEqual([]);
+    expect(WORDS['act.one-off-payment.carried-on']).toMatch(/raised no second one.*with a different reason/u);
   });
 
   it('opens the window five minutes before now and closes it a week later, or at the end of the policy period holding now', async () => {
@@ -489,6 +517,25 @@ describe('at one approval it is raised, charged and paid in the same window', ()
     /* RED WHEN: a payment the account already records is charged or paid again. */
     expect(t.calls.filter((c) => c === 'charge' || c.startsWith('pay-'))).toEqual([]);
     expect(told['state']).toBe('already-paid');
+    /* RED WHEN: a payment this wallet still keeps is left kept by the press that finds it made, so its vault is never retired. */
+    expect(t.calls).toContain(`settle ${VAULT}`);
+  });
+
+  it('one the network shows made already is refused once the payment kept of it is settled, whether that could be settled or not', async () => {
+    for (const settles of [null, new Error('the indexer did not answer')]) {
+      t.calls.length = 0;
+      t.settles = settles;
+      t.raise = async () => {
+        throw new OneOffPaidAlready('prp_abcdefghijkl', NOW + 60n);
+      };
+      const steps = action().steps(intent());
+      const { ctx } = ctxWith();
+      await steps[0]!.run(ctx);
+      /* RED WHEN: a payment that could not be settled hides that it was made, or the kept one is not looked at. */
+      expect((await refusedAs(steps[2]!.run(ctx))).words.key).toBe('act.one-off-payment.why.paid-already');
+      expect(t.calls).toContain(`settle ${VAULT}`);
+    }
+    t.settles = null;
   });
 });
 
@@ -518,6 +565,17 @@ describe('above one approval it stops after the proposal', () => {
     await steps[0]!.run(ctx);
     /* RED WHEN: a proposal the account no longer holds open is charged or paid. */
     expect((await refusedAs(steps[2]!.run(ctx))).words.key).toBe('act.one-off-payment.why.closed');
+  });
+
+  it('one another window paid while this one was getting ready is told as paid, and nothing is sent', async () => {
+    t.charge = async () => {
+      chainSays.now = [{ held: 'closed', approvals: 1, closedBy: ['recordPaymentFromVault'] }];
+      throw new RunNotChargedHere('the chain holds no open proposal for this run, so there is nothing to charge');
+    };
+    const { told } = await run(action());
+    /* RED WHEN: a payment the account shows made is told as one that was not charged and so not paid. */
+    expect(told['state']).toBe('already-paid');
+    expect(t.calls).not.toContain('pay-privately');
   });
 
   it('is carried out as far as the account itself allows: its refusal of the charge for want of approvals stops it, never a guess', async () => {
@@ -633,7 +691,7 @@ describe('every stop has its words, and one after a send never reads as nothing 
       return (await refusedAs(steps[i]!.run(ctx))).words.key;
     };
     const handedOver = async (doors: RaiseAsked[0]) => {
-      await doors.service.file?.('acc_1', { proposal: A_FILING, salt: 'ab', tx: 'AAAA' }).catch(() => undefined);
+      await handedToTheChain(doors, 'propose');
     };
     t.raise = async (doors) => {
       await handedOver(doors);
@@ -658,6 +716,14 @@ describe('every stop has its words, and one after a send never reads as nothing 
     };
     /* RED WHEN: a payment handed over and not yet seen reads as one to make again. */
     expect(await stop(4)).toBe('act.one-off-payment.why.payment-not-seen');
+    for (const over of [new op.PaymentRefusedOnChain(VAULT, 'r1'), new StepOvertaken(VAULT, 'this payment')]) {
+      t.payPrivately = async (doors) => {
+        await handedToTheChain(doors, 'payPrivately');
+        throw over;
+      };
+      /* RED WHEN: a payment the chain refused, or another step overtook, is told as one that may still be on its way. */
+      expect(await stop(4), over.name).toBe('act.one-off-payment.why.not-paid');
+    }
   });
 
   it('has words for every stop it can make', () => {
@@ -686,7 +752,7 @@ describe('every stop has its words, and one after a send never reads as nothing 
 });
 
 describe("the doors are the wallet's own reads and the action's listed calls", () => {
-  it('pays through the listed payout and charge calls, and reads the payments, the policy and the proposals from the chain and its records', async () => {
+  it('sends no payment through the service, and reads the payments, the policy and the proposals from the chain and its records', async () => {
     const { ctx } = ctxWith();
     const asked: string[] = [];
     const r = reachOf({
@@ -707,22 +773,13 @@ describe("the doors are the wallet's own reads and the action's listed calls", (
         kept: keptInMemory
       })
     );
-    await doors.service.payout(VAULT, 'AAAA').catch(() => undefined);
-    await doors.service.payoutPublicly(VAULT, 'AAAA').catch(() => undefined);
-    await doors.charge!('prp_abcdefghijkl', { tx: 'AAAA', filer: 'ff' }).catch(() => undefined);
     const records = companyRecordsFor(r, { assets: registryWithTestPrivateForms() }, await pureCircuits());
     await records.runs();
     await records.proposals!();
     const shape = intentShapeOf('one-off-payment')!;
-    /* RED WHEN: a payment, a charge or a read goes through a call the action's entry does not list, which the page would refuse. */
+    /* RED WHEN: a read goes through a call the action's entry does not list, which the page would refuse. */
     for (const c of asked) expect(routeOf(shape, c.split(' ')[0]!, c.split(' ')[1]!), c).not.toBeNull();
-    expect(asked).toEqual([
-      `POST /api/accounts/acc_1/vaults/${VAULT}/payout`,
-      `POST /api/accounts/acc_1/vaults/${VAULT}/public-payout`,
-      'POST /api/accounts/acc_1/proposals/prp_abcdefghijkl/charge',
-      'GET /api/accounts/acc_1/runs',
-      'GET /api/accounts/acc_1/proposals'
-    ]);
+    expect(asked).toEqual(['GET /api/accounts/acc_1/runs', 'GET /api/accounts/acc_1/proposals']);
     /* RED WHEN: the vault's secret is not the one this wallet keeps, or the chain is read through anything but this wallet's indexer. */
     expect(doors.secretKeptHere).toBe(SECRETS_KEPT_NOWHERE);
     expect(await doors.indexer()).toEqual(r.chain.indexer);
@@ -802,9 +859,11 @@ describe("a payment to a vendor entry is asked by the entry, and approved only f
   });
 
   it('tells a proposal that can never match as not as shown, and one the records do not hold yet as not found', async () => {
-    const refusedWith = async (read: 'found' | 'vendor', message: string) => {
+    const refusedWith = async (read: 'found' | 'vendor', message: string, marks: object = {}) => {
       t.found = async () =>
-        read === 'found' ? Promise.reject(new OneOffRefused(message)) : { oneOff: VENDORS_RECORD };
+        read === 'found'
+          ? Promise.reject(Object.assign(new OneOffRefused(message), marks))
+          : { oneOff: VENDORS_RECORD };
       t.vendorChecked = async () => {
         if (read === 'vendor') throw new OneOffRefused(message);
       };
@@ -835,6 +894,10 @@ describe("a payment to a vendor entry is asked by the entry, and approved only f
     expect(
       await refusedWith('found', "The company's records hold no one-off payment by the name this proposal gives.")
     ).toBe('act.one-off-payment.why.not-found');
+    /* RED WHEN: a service that is down has the person told that the payment is not in the company's records. */
+    expect(await refusedWith('found', "the company's service could not be reached", { unreached: true })).toBe(
+      'act.reach.why.service-unreached'
+    );
   });
 
   it("reads the company's vendors through its own records, with the calls the action lists", async () => {
@@ -852,8 +915,9 @@ describe('approving names the payment, and the wallet approves nothing but what 
   it("shows the page's payment as the page's beside the proposal, and refuses a record that is not that payment", async () => {
     const keys = (await action().shown(PROPOSAL_WITH_ITS_PAYMENT)).map((l) => [l.key, l.from]);
     /* RED WHEN: the approval's window names a proposal and not the amount, payee, name, reason and vault it pays. */
-    for (const k of ['proposal', 'amount', 'payee', 'name', 'reason', 'vault'])
+    for (const k of ['proposal', 'amount', 'payee', 'name', 'reason'])
       expect(keys, k).toContainEqual([`act.one-off-payment.shown.${k}`, 'page']);
+    expect(keys).toContainEqual(['act.vault.shown.not-called', 'page']);
     /* RED WHEN: the window does not say the record is opened after the passkey and must match what it shows. */
     expect(keys).toContainEqual(['act.one-off-payment.shown.matched', 'action']);
     for (const [field, other] of [
@@ -1058,14 +1122,14 @@ describe('a step that is not reached says so, and no stop after a send reads as 
       return { key: e instanceof StepRefused ? e.words.key : undefined, told };
     };
     t.charge = async (doors) => {
-      await doors.charge?.('prp_abcdefghijkl', { tx: 'AAAA', filer: 'ff' }).catch(() => undefined);
+      await handedToTheChain(doors, 'clearRun');
       throw new Error('the charge was not built', { cause: new CompactError(NOT_ENOUGH_APPROVALS) });
     };
     /* RED WHEN: a charge handed to the page is told as awaiting approvals, as if nothing was sent. */
     expect((await stopAt(3)).key).toBe('act.one-off-payment.why.charge-may-be-sent');
     t.charge = async () => ({ state: 'no-policy' });
     t.approve = async (doors) => {
-      await doors.service.approve('prp_abcdefghijkl', { tx: 'AAAA', filer: 'ff' }).catch(() => undefined);
+      await handedToTheChain(doors, 'approve');
       throw new Error('the page lost the answer');
     };
     chainSays.now = [OPEN(1, 2)];
@@ -1099,7 +1163,7 @@ describe('a step that is not reached says so, and no stop after a send reads as 
     t.toPay = async () => ORDER('shielded');
     chainSays.now = [OPEN(1, 1), { held: 'closed', approvals: 0 }];
     t.charge = async (doors) => {
-      await doors.charge?.('prp_abcdefghijkl', { tx: 'AAAA', filer: 'ff' }).catch(() => undefined);
+      await handedToTheChain(doors, 'clearRun');
       throw new Error("the charge was sent, and the chain your wallet reads no longer holds this run's proposal open");
     };
     const again = action().steps(intent());

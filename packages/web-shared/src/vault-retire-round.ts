@@ -13,12 +13,16 @@ import { adoptionSaltOf } from 'vaults-core/midnight/vault-start.js';
 
 import { ViewEnded } from './company-view-probe.js';
 import type { RoundOnChain } from './governed-call-builder.js';
-import { handedOver, type HandOver, ownSendOf } from './hand-over.js';
+import { raiseTold } from './governed-call-on-device.js';
+import { handedOver, type HandOver, THE_CHAIN_IS_THE_RECORD } from './hand-over.js';
 import type { MoneyOnChain } from './money-on-chain.js';
+import { closedAs } from './proposal-standing-here.js';
 import { ADOPTED_AGAIN_SINCE, adoptionAlreadyClosed } from './vault-adopt-again.js';
 import type { CreateVaultDoors } from './vault-doors.js';
 import { lowerHex, saidWithoutStop } from './vault-info-here.js';
 import { kindAsked, listedHere } from './vault-page-doors.js';
+import { type PaymentSettlingDoors, PaymentStillInFlight } from './vault-payment-in-flight.js';
+import { settlePaymentInFlight } from './vault-payment-settled.js';
 import { chainAtOneBlockHere, moneyHeldHere, theWalletsIndexer } from './vault-read-here.js';
 import {
   nothingMoves,
@@ -29,17 +33,27 @@ import {
   untilReadHere,
   ZERO_HEX
 } from './vault-start-steps.js';
+import { timeShown } from './vault-step-reads.js';
 
 /** What the company's records and the chain call a vault's retire. */
 const RETIRE_SUMMARY = 'Retire a vault';
 
 /** A retire this device does not raise, approve or carry out, and why, with what clears it: a sentence, so it starts in capitals. */
 export class RetireRefused extends Error {
-  constructor(why: string) {
-    super(why.charAt(0).toUpperCase() + why.slice(1));
+  constructor(why: string, options?: ErrorOptions) {
+    super(why.charAt(0).toUpperCase() + why.slice(1), options);
     this.name = 'RetireRefused';
   }
 }
+
+/** Whether the chain closed the retire by carrying it out, and in no other way. */
+const carriedOut = (r: RoundOnChain): boolean => r.held === 'closed' && closedAs(r.closedBy ?? []) === 'executed';
+
+const closedNotCarried = (): RetireRefused =>
+  new RetireRefused(
+    'the network closed this retire and does not show it carried out, so the vault is not shown retired. Nothing was ' +
+      'sent. To retire the vault, raise its retire again.'
+  );
 
 /** One kept item on its way into or out of a vault, as this device keeps it; null when there is none. */
 interface KeptHere {
@@ -48,15 +62,18 @@ interface KeptHere {
 
 /** Everything a retire needs besides a vault's start, all of it on this device or through the company's service. */
 export interface RetireDoors extends CreateVaultDoors {
-  /** Sends a seat's approval of a proposal through the company's service. */
-  readonly approveSent: (proposalId: string, body: { readonly tx: string; readonly filer: string }) => Promise<unknown>;
   /** Asks the service to write a proposal the chain closed down as carried out. */
   readonly closedSent?: (
     proposalId: string,
     body: { readonly filer: string; readonly how: 'carried' }
   ) => Promise<unknown>;
-  /** A deposit into a vault and a payment out of it that this device keeps on their way; absent where none is kept here. */
-  readonly inFlight?: { readonly deposits: KeptHere; readonly payments: KeptHere };
+  /** A deposit into a vault and a payment out of it that this device keeps on their way, and its own seat, which settling a
+   * payment reads; absent where none is kept here. */
+  readonly inFlight?: {
+    readonly deposits: KeptHere;
+    readonly payments: PaymentSettlingDoors['inFlight'];
+    readonly seatHere: PaymentSettlingDoors['seatHere'];
+  };
   /** Whether this device holds the key to prove a circuit of the vault; every circuit where absent. */
   readonly proves?: (circuit: string) => boolean;
 }
@@ -157,21 +174,43 @@ async function roundHere(doors: CreateVaultDoors, vault: Hex, chainId: Hex): Pro
   );
 }
 
-/** Refuses while this device keeps a deposit into or a payment out of the vault on its way; what the vault holds is
- * never a reason, since it all stays payable. */
+/** Settles a payment out of the vault kept here by what the chain shows, so one whose window closed as it landed holds no
+ * retire back; refused, with until when, while it may still land or its end cannot be read or written down. */
+async function paymentSettledFirst(doors: RetireDoors, vault: Hex): Promise<void> {
+  const kept = doors.inFlight;
+  if (kept === undefined) return;
+  try {
+    await settlePaymentInFlight({ ...doors, inFlight: kept.payments, seatHere: kept.seatHere }, vault);
+  } catch (e) {
+    if (e instanceof ViewEnded) throw e;
+    if (e instanceof PaymentStillInFlight && !e.unread) {
+      const until = timeShown(e.until);
+      throw new RetireRefused(
+        `a payment out of this vault, sent earlier from this browser, may still land until ${until}. Nothing was sent. ` +
+          `Press again in a minute: the retire goes on as soon as the network shows how it ended. After ${until} one the ` +
+          'network has not shown never lands, and the retire goes on then.',
+        { cause: e }
+      );
+    }
+    throw new RetireRefused(
+      'how a payment out of this vault, sent earlier from this browser, ended could not be read from the network or ' +
+        "written in the vault's record just now. Nothing was sent. Press again in a minute: the retire settles it first.",
+      { cause: e }
+    );
+  }
+}
+
+/** Refuses while this device keeps a deposit into the vault, or a payment out of it, that may still land; what the vault
+ * holds is never a reason, since it all stays payable. */
 async function nothingOnItsWay(doors: RetireDoors, vault: Hex): Promise<void> {
   if (await keptOnItsWay(doors.inFlight?.deposits, vault)) {
     throw new RetireRefused(
-      'your wallet holds a deposit into this vault that it has not yet seen land or fail. Nothing was sent. Press ' +
-        'Deposit on this vault again, which settles the one on its way first, then retire it.'
+      'your wallet keeps a deposit into this vault that you have not been told the end of. Nothing was sent. Press ' +
+        'Deposit on this vault: your wallet first says how that one ended, or until when it may still land, and asks ' +
+        'before it puts in any more. Once it has ended, answer no there and retire the vault.'
     );
   }
-  if (await keptOnItsWay(doors.inFlight?.payments, vault)) {
-    throw new RetireRefused(
-      'your wallet holds a payment out of this vault that it has not yet seen land or fail. Nothing was sent. Press ' +
-        'Pay on this vault again, which settles the one on its way first, then retire it.'
-    );
-  }
+  await paymentSettledFirst(doors, vault);
 }
 
 /** How many runs open on the chain are this vault's, by the records this device believes; null when either cannot be
@@ -218,7 +257,7 @@ export async function retireGivesUpHere(doors: CreateVaultDoors, vault: Hex): Pr
 /** The person's own wallet's way straight to the chain, which a vault's retire and the calls before it go by; refused when there is none. */
 function walletToChain(over: HandOver | undefined): NonNullable<HandOver['toChain']> {
   if (over?.refused !== undefined) throw new RetireRefused(`${over.refused}`);
-  const toChain = ownSendOf(over);
+  const toChain = over?.toChain;
   if (toChain === undefined) {
     throw new RetireRefused(
       "a vault's retire goes from your own wallet to the network, and this page reaches no wallet that sends one. " +
@@ -265,12 +304,11 @@ export async function retireFoundHere(doors: CreateVaultDoors, named: RetireName
 
 /**
  * The proposal that retired this vault, by the company's record of its retire, for adopting the vault again: the record
- * opened and made again here, and the chain showing it carried out, never withdrawn. Refuses any other.
+ * opened and made again here, and the chain showing it carried out, never withdrawn or closed past its time. Refuses any other.
  */
 export async function retiredBy(doors: CreateVaultDoors, named: RetireNamed): Promise<Hex> {
   const found = await retireFoundHere(doors, named);
-  const by = found.onChain.closedBy ?? [];
-  if (found.onChain.held !== 'closed' || by.length === 0 || by.includes('cancel')) {
+  if (!carriedOut(found.onChain)) {
     throw new RetireRefused(
       'the network does not show this retire carried out, so the vault is not adopted again under it. Nothing was ' +
         'sent. Reload the page: a vault the company retired shows the retire that retired it.'
@@ -314,12 +352,19 @@ export async function retireRaisedHere(
   const vault = lowerHex(asked);
   refuseUnprovable(doors);
   await nothingOnItsWay(doors, vault);
-  const standing = (await retireRecordsHere(doors, vault)).find(
-    (r) => r.rec.status === 'open' || r.rec.status === 'approved'
-  );
+  let standing: Awaited<ReturnType<typeof retireRecordsHere>>[number] | undefined;
+  for (const r of await retireRecordsHere(doors, vault)) {
+    if (r.rec.status !== 'open' && r.rec.status !== 'approved') continue;
+    const on = await roundHere(doors, vault, lowerHex(r.rec.chainId));
+    /* One the chain closed with nothing carried out is over, whatever its record says: another is raised. */
+    if (on.held === 'closed' && !carriedOut(on)) continue;
+    standing = r;
+    break;
+  }
   const salt = standing?.salt ?? lowerHex(randomHex());
   const round = await retireRoundOf(doors, vault, salt);
   const held = async (): Promise<boolean> => (await roundHere(doors, vault, round.chainId)).held !== 'never';
+  let under: string | undefined;
   const governance = governanceOf(vault);
   const raise = (await held())
     ? undefined
@@ -334,7 +379,10 @@ export async function retireRaisedHere(
           governance,
           half: { assetId: NO_ASSET, changeAmount: '0', changeBatchDigest: ZERO_HEX }
         },
-        heldNow: held
+        heldNow: held,
+        sentUnder: (id: string) => {
+          under = id;
+        }
       };
   const saidHere = await proposedAndWrittenDown(doors, vault, round, raise);
   const rec = (await retireRecordsHere(doors, vault)).find(
@@ -347,11 +395,13 @@ export async function retireRaisedHere(
     );
   }
   const found = await retireFoundHere(doors, { vault, proposal: rec.rec.id });
-  if (found.onChain.held !== 'never') return { found, said: saidHere };
-  return {
-    found: { ...found, onChain: await untilTheRetireShows(doors, found, 'the retire', (r) => r.held !== 'never') },
-    said: saidHere
-  };
+  const onChain =
+    found.onChain.held === 'never'
+      ? await untilTheRetireShows(doors, found, 'the retire', (r) => r.held !== 'never')
+      : found.onChain;
+  /* Told once the chain holds it, so the same press can have it written down as carried out. */
+  if (under !== undefined) await raiseTold(doors.proposals.service, under);
+  return { found: { ...found, onChain }, said: saidHere };
 }
 
 /**
@@ -364,7 +414,10 @@ export async function approveRetireHere(
 ): Promise<'approved' | 'counted' | 'carried-out'> {
   const found = await retireFoundHere(doors, named);
   const r = found.onChain;
-  if (r.held === 'closed') return 'carried-out';
+  if (r.held === 'closed') {
+    if (carriedOut(r)) return 'carried-out';
+    throw closedNotCarried();
+  }
   if (r.held === 'never')
     throw new RetireRefused('the network holds no retire of this vault raised. Nothing was sent. Reload the page.');
   if (r.approvedHere === true) return 'counted';
@@ -392,12 +445,10 @@ export async function approveRetireHere(
       `approving the retire could not be built in your wallet (${saidWithoutStop(e)}). Nothing was sent.`
     );
   }
-  const filer = signingPublicKeyOf(p.signingSecret).toLowerCase();
   await handedOver(doors.handOver, {
     tx,
     call: { kind: 'account-call', contract: String(doors.account), circuit: 'approve' },
-    viaService: () => doors.approveSent(found.rec.id, { tx, filer }),
-    after: async () => undefined
+    before: THE_CHAIN_IS_THE_RECORD
   });
   await untilTheRetireShows(
     doors,
@@ -408,8 +459,8 @@ export async function approveRetireHere(
   return 'approved';
 }
 
-/** The retire carried out by the vault once approved at its bar, sent from the person's wallet since the service
- * relays no retire; waits, sending nothing, while short of approvals. */
+/** The retire carried out by the vault once approved at its bar, sent from the person's wallet; waits, sending nothing,
+ * while short of approvals. */
 export async function carryRetireHere(
   doors: RetireDoors,
   named: RetireNamed
@@ -420,6 +471,7 @@ export async function carryRetireHere(
   const r = found.onChain;
   if (r.held === 'never')
     throw new RetireRefused('the network holds no retire of this vault raised. Nothing was sent. Reload the page.');
+  if (r.held === 'closed' && !carriedOut(r)) throw closedNotCarried();
   if (r.held !== 'closed') {
     if (r.approvals < (r.needed ?? Number.POSITIVE_INFINITY)) return { state: 'waiting', said: null };
     if (r.outrun === true) {
@@ -431,7 +483,8 @@ export async function carryRetireHere(
     refuseUnprovable(doors);
     await nothingOnItsWay(doors, found.vault);
     await retireSent(doors, found);
-    await untilTheRetireShows(doors, found, 'the retire', (n) => n.held === 'closed');
+    const shown = await untilTheRetireShows(doors, found, 'the retire', (n) => n.held === 'closed');
+    if (!carriedOut(shown)) throw closedNotCarried();
   }
   const said = await retireWrittenDown(doors, found);
   return { state: 'carried-out', said };

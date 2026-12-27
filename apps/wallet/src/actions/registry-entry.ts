@@ -9,18 +9,18 @@ import { bare, type Hex } from 'vaults-core/core/crypto.js';
 import { networkRecord } from 'vaults-core/core/networks.js';
 import type { RightsRecord } from 'vaults-core/core/seat-rights.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { INTENT_LIFETIME_MS, LANDS_BY_MARGIN_MS } from 'vaults-core/midnight/intent-lifetime.js';
 import { REGISTRY_PUT } from 'vaults-core/wiring/registry-call-checks.js';
-import { type ChainCall, type HandOver, ownSendOf } from 'vaults-web-shared/hand-over.js';
+import { type ChainCall, type HandOver, saysNothingWasSent } from 'vaults-web-shared/hand-over.js';
 import { type RegistryMark, withRegistryMark } from 'vaults-web-shared/keyring-blob.js';
-import { type FeeSource, type RecordWrite, takenOrThrown } from 'vaults-web-shared/records-source.js';
 
 import type { AccountBuilding } from '../chain/account-builder-client.js';
 import type { CompanyChain } from './company-reach.js';
 import type { ActKeyring, StepContext } from './definition.js';
-import { handOverFor, sponsorFor } from './hand-over-in-the-wallet.js';
+import { handOverOfAStep } from './hand-over-in-the-wallet.js';
 
-/** How long a write handed over and not yet found holds a second write back. */
-export const SENT_HOLDS_MS = 24 * 60 * 60_000;
+/** How long a write handed over and not yet found holds a second write back: until it can no longer land. */
+export const SENT_HOLDS_MS = INTENT_LIFETIME_MS + LANDS_BY_MARGIN_MS;
 /** How many tags are read at a time, and the most read before the search stops. */
 const TAGS_A_READ = 8;
 const MOST_TAGS_READ = 256;
@@ -132,7 +132,7 @@ export async function registryEntryWritten(d: RegistryWriteDoors, seat: SeatToEn
       chain: { registryState: at.registryState, parameters: at.parameters }
     });
     const call: ChainCall = { kind: 'registry-put', contract: registry, circuit: REGISTRY_PUT };
-    const send = ownSendOf(d.handOver);
+    const send = d.handOver.toChain;
     if (d.handOver.refused !== undefined || send === undefined)
       return { of: 'owed', why: d.handOver.refused ?? 'this wallet has no way to send the write' };
     /* The note is kept before the write leaves, so a write let go after its hand-over still holds a second one back. */
@@ -146,7 +146,7 @@ export async function registryEntryWritten(d: RegistryWriteDoors, seat: SeatToEn
       await send(built.tx, call);
     } catch (e) {
       /* Only a write that says nothing of it was sent gives the note back; one that may have gone keeps it. */
-      if (typeof e === 'object' && e !== null && 'nothingWasSent' in e && e.nothingWasSent === true) {
+      if (saysNothingWasSent(e)) {
         await d.keyring.keep((k) => withRegistryMark(k, seat.accountId, seat.mark ?? null));
       }
       throw e;
@@ -156,17 +156,6 @@ export async function registryEntryWritten(d: RegistryWriteDoors, seat: SeatToEn
     return { of: 'owed', why: messageOf(e) };
   }
 }
-
-/* The fee routes as the one fee path writes them: an answer that is not a success thrown with its body, as every write is. */
-const feeWrites =
-  (fees: FeeSource, company: string) =>
-  async (w: RecordWrite): Promise<unknown> => {
-    if (w.to !== 'fee' && w.to !== 'fee-done')
-      throw Object.assign(new Error('only the fee routes are written here, so nothing was sent.'), {
-        nothingWasSent: true
-      });
-    return takenOrThrown(w.to === 'fee-done' ? await fees.feeDone(company, w.body) : await fees.fee(company, w.body));
-  };
 
 /** What an action hands the write: its builder, its network, its read of a contract at one block, and the person's own wallet. */
 export interface RegistryWriteParts {
@@ -180,7 +169,7 @@ export interface RegistryWriteParts {
 
 /**
  * The write of `seat`'s entry, through the context the run hands it after the steps: the fee paid on the one fee path
- * every call takes (`handOverFor`, our sponsorship through `ctx.fees`, the person's own DUST on their yes).
+ * every call takes (`handOverFor`: our service asked first, the person's own DUST on their yes).
  */
 export function registryWriteThrough(
   ctx: StepContext,
@@ -188,14 +177,11 @@ export function registryWriteThrough(
   seat: SeatToEnter
 ): Promise<RegistryWrite> {
   if (ctx.keyring === null) return Promise.resolve({ of: 'owed', why: 'the ask carried no saved keys to mark' });
-  const sponsor = ctx.fees === undefined ? undefined : sponsorFor(ctx.intent, feeWrites(ctx.fees, parts.accountId));
-  const handOver = handOverFor(
-    ctx,
-    { ...(parts.ownWallet === undefined ? {} : { ownWallet: parts.ownWallet }) },
-    undefined,
-    parts.now,
-    sponsor
-  );
+  const handOver = handOverOfAStep(ctx, {
+    company: parts.accountId,
+    chain: parts.ownWallet === undefined ? {} : { ownWallet: parts.ownWallet },
+    now: parts.now
+  });
   return registryEntryWritten(
     {
       identity: ctx.held.identity,

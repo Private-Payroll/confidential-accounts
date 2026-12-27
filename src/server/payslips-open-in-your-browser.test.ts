@@ -27,7 +27,7 @@ useOnlyTheseSettings({
 const ORIGIN = 'https://payroll.example';
 
 const { partVersionsOf } = await import('../db/postgres-store.js');
-const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
+const { SimulatedLedger, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
 const { AccountService } = await import('../core/account-service.js');
 const { payslipKeypairForWallet } = await import('vaults-core/core/payslip-key.js');
 const { assets } = await import('vaults-core/core/assets.js');
@@ -91,8 +91,7 @@ const { handInWiring } = await import('../wiring/handed-in.js');
 handInWiring({
   name: 'simulated',
   commitments: SimulatedCommitments,
-  createLedger: () => new SimulatedLedger(SimulatedCommitments),
-  createProofSystem: () => new SimulatedProofSystem()
+  createLedger: () => new SimulatedLedger(SimulatedCommitments)
 });
 const { app } = await importTheServer();
 

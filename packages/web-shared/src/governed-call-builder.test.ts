@@ -315,6 +315,18 @@ describe('THE RECORD FOR ONE CALL', () => {
     }
   });
 
+  it("a run's approval carries what the run opens to, and a change of the company's carries none", () => {
+    const opened = openedFor(approve);
+    const r = recordForOneCall(approve, material, opened);
+    /* RED WHEN: a signer given rights, and not the whole company, can approve no run: the account cannot read its vault. */
+    expect(r.runOpenings).toEqual({
+      [opened.chainId]: { payload: bytes(opened.digest), vault: bytes(opened.vault), salt: bytes(opened.salt) }
+    });
+    const governance = { kind: 'threshold', threshold: '2' } as const;
+    const change = recordForOneCall(approve, material, { ...opened, governance });
+    expect(change.runOpenings).toBeUndefined();
+  });
+
   it('KEY MATERIAL SAVED BEFORE SCOPES IS REFUSED BY NAME, AND AN EMPTY OR SHORT SCOPE WITH IT', () => {
     const { scope: _s, ...before } = material;
     /* RED WHEN: an absent scope is read as any value. */

@@ -285,21 +285,16 @@ describe('A SIGNER WHO STAYS PRESSES TO CHANGE AN OWED VAULT SECRET', () => {
     const shape = intentShapeOf('rotate-vault-secrets')!;
     const calls: [string, string][] = [
       ['POST', '/api/accounts/acc_1/proposals'],
-      ['POST', '/api/accounts/acc_1/proposals/prp_1/send'],
-      ['POST', '/api/accounts/acc_1/proposals/prp_1/approve'],
       ['POST', '/api/accounts/acc_1/proposals/prp_1/standing'],
       ['POST', '/api/accounts/acc_1/proposals/prp_1/carried'],
-      ['POST', `/api/accounts/acc_1/vaults/${VAULTS[1]}/start/secret`],
-      ['POST', `/api/accounts/acc_1/vaults/${VAULTS[1]}/start/copy`],
       ['GET', `/api/accounts/acc_1/vaults/${VAULTS[1]}/records/pool/versions`],
       ['PUT', `/api/accounts/acc_1/vaults/${VAULTS[1]}/records/pool/2`],
-      ['POST', '/api/accounts/acc_1/proven'],
       ['PUT', '/api/accounts/acc_1/directory/3']
     ];
     /* RED WHEN: the page refuses a call the change of a vault's secret or its upkeep makes, so the press stops part way. */
     for (const [method, path] of calls) expect(routeOf(shape, method, path), `${method} ${path}`).not.toBeNull();
-    /* RED WHEN: the act takes a field the page could use to name what it is not, beyond the company and one vault. */
-    expect(Object.keys(shape.fields).sort()).toEqual(['account', 'company', 'record', 'vault']);
+    /* RED WHEN: the act takes a field the page could use to name what it is not, beyond the company, one vault and its name. */
+    expect(Object.keys(shape.fields).sort()).toEqual(['account', 'called', 'company', 'record', 'vault']);
     const source = readFileSync(new URL('./rotate-vault-secrets.ts', import.meta.url), 'utf8');
     const keys = [...source.matchAll(/'(act\.rotate-vault-secrets\.[a-z.-]+)'/gu)].map((m) => m[1]!);
     const whys = [...source.matchAll(/why\('([a-z-]+)'/gu)].map((m) => m[1]!);

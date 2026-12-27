@@ -1,7 +1,6 @@
-import { countFrom1, readActCall, readActKeep, readActRelay } from './act-channel.js';
+import { countFrom1, readActCall, readActKeep } from './act-channel.js';
 import type { AddressesAndBalances } from './addresses-and-balances.js';
 import { isRecord } from './answer-reads.js';
-import type { BalancedAnswer } from './balance.js';
 import type { CommitteeRequestSignature, CommitteeSignatures } from './committee-sign.js';
 import type { CreationSignature } from './creation-sign.js';
 import type { DisclosureResponse } from './disclosure.js';
@@ -29,8 +28,7 @@ export const NOT_ASKING_SCHEMA = 'midnight-identity/not-asking/v1';
 export const NOT_ASKED_WHY = ['signed-out', 'saved-keys-unread', 'saved-keys-older', 'ask-not-built'] as const;
 export type NotAskedWhy = (typeof NOT_ASKED_WHY)[number];
 
-/** What a wallet says while it works, never an answer: sent only on an event, never from a clock (an action's step excepted), and only to a page that said it hears it (`hearsProgress`).
- * It carries which of two stages and no figure. */
+/** What a wallet says while it works, never an answer: which of two stages, and for an action its step. */
 export { PROGRESS_SCHEMA };
 export const PROGRESS_STAGES = ['reading', 'proving'] as const;
 export type ProgressStage = (typeof PROGRESS_STAGES)[number];
@@ -42,22 +40,17 @@ export interface WalletProgress {
   readonly steps?: number;
 }
 
-/** An action's messages besides progress: each built transaction (`ACT_RELAY_SCHEMA`) and sealed saved keys (`ACT_KEEP_SCHEMA`), numbered from 1, each answered by the page
- * (`ACT_RELAYED_SCHEMA`, `ACT_KEPT_SCHEMA`) with "handed over", never "on the chain"; the action ends with one `ACT_ENDED_SCHEMA`. Saved keys go in turn with transactions. */
-export const ACT_RELAY_SCHEMA = 'midnight-identity/act-relay/v1';
-export const ACT_RELAYED_SCHEMA = 'midnight-identity/act-relayed/v1';
+/** An action's messages besides progress: sealed saved keys (`ACT_KEEP_SCHEMA`) and calls to the service (`ACT_CALL_SCHEMA`), each numbered from 1
+ * and each answered by the page; the action ends with one `ACT_ENDED_SCHEMA`. A transaction is never among them: the wallet sends its own. */
 export const ACT_KEEP_SCHEMA = 'midnight-identity/act-keep/v1';
 export const ACT_KEPT_SCHEMA = 'midnight-identity/act-kept/v1';
 export const ACT_ENDED_SCHEMA = 'midnight-identity/act-ended/v1';
 export const ACT_CALL_SCHEMA = 'midnight-identity/act-call/v1';
 export const ACT_CALLED_SCHEMA = 'midnight-identity/act-called/v1';
 
-/** The most steps one action may have, and the most transactions it may hand over; a wallet stops at either. */
+/** The most steps one action may have, and the most saved keys it may hand back or transactions it may send. */
 export const MOST_ACT_STEPS = 64;
-export const MOST_ACT_RELAYS = 256;
-
-/** The largest transaction an action hands over, in base64 characters. */
-export const MOST_ACT_TRANSACTION = 1_000_000;
+export const MOST_ACT_HANDED_OVER = 256;
 
 /** The most service calls one action may ask the page to make: its reads are many, polling the records as the chain moves. */
 export const MOST_ACT_CALLS = 4_096;
@@ -69,25 +62,6 @@ export const MOST_ACT_CALL_BODY = 4_000_000;
 export interface StepAt {
   readonly step: number;
   readonly steps: number;
-}
-
-/** One built transaction handed to the page to send, `n` counting from 1; `what` names it from the action's own list
- * (`act-intents.ts`), and `also` the later transactions the service takes in the same request (an account's later steps). */
-export interface ActRelay {
-  readonly schema: typeof ACT_RELAY_SCHEMA;
-  readonly nonce: string;
-  readonly n: number;
-  readonly step: number;
-  readonly steps: number;
-  readonly transaction: string;
-  readonly what?: string;
-  readonly also?: readonly string[];
-}
-
-/** What one relay is for, and the later transactions sent with it, if any. */
-export interface RelayLabel {
-  readonly what: string;
-  readonly also?: readonly string[];
 }
 
 /** One call to the service the wallet asks the page to make: numbered from 1, a method, a path under `/api/`, and for a write its JSON text.
@@ -129,21 +103,10 @@ export interface ActKeep {
  */
 export type KeptOver = { readonly of: 'kept'; readonly version: number } | 'refused' | 'unanswered' | 'gone';
 
-/** What the page did with one transaction: handed it to the service, or refused to. Never whether it landed. */
-export type Relayed = 'relayed' | 'refused';
-
-/**
- * What became of one transaction a channel was asked to hand over: the page's answer; `unanswered` when it was
- * handed to the page and the action ended before the page said; `gone` when it was never handed over.
- */
-export type HandedOver = Relayed | 'unanswered' | 'gone';
-
 /** Why an action stopped before its last step, a closed list: `stopped` is the person pressing Stop; `check-failed` a check this wallet made after the passkey did not hold, so it built nothing;
  * `keys-did-not-open` and `older-keys` saved keys the page handed over that did not open or are older than ones opened; the page's `*-refused` and `no-*-answer` are its declining, or not saying in time. */
 export const ACT_STOPS = [
   'stopped',
-  'relay-refused',
-  'no-relay-answer',
   'out-of-time',
   'too-many',
   'check-failed',
@@ -162,7 +125,7 @@ export type ActStop = (typeof ACT_STOPS)[number];
 export const ACT_REFUSED_KEY = /^act\.[a-z-]+\.why\.[a-z-]+$/u;
 export const ACT_REFUSED_CODE = /^[a-z]+(?:-[a-z]+){0,7}$/u;
 
-/** How an action ended, its one terminal answer: `step` is the last on `done`, else the first that did not finish; `relayed` and `unconfirmed` are the page's counts, never what landed.
+/** How an action ended, its one terminal answer: `step` is the last on `done`, else the first that did not finish; `unconfirmed` counts the transactions this wallet sent that may land, on a stop.
  * `outcome` carries only the public facts the action's entry lists; `readKeys` is the one part that is not public, only on a reader's act that ended done. */
 export interface ActEnded {
   readonly schema: typeof ACT_ENDED_SCHEMA;
@@ -171,7 +134,6 @@ export interface ActEnded {
   readonly ended: 'done' | 'stopped';
   readonly step: number;
   readonly steps: number;
-  readonly relayed: number;
   readonly unconfirmed: number;
   readonly why?: ActStop;
   /** On a `check-failed` stop: the key of the words the wallet refused with, in `ACT_REFUSED_KEY`'s shape. */
@@ -261,7 +223,6 @@ export type Answer =
   | UnlockRelease
   | KeyringRelease
   | SealedAcceptance
-  | BalancedAnswer
   | CommitteeSignatures
   | CommitteeRequestSignature
   | RecordsKeyAnswer
@@ -271,13 +232,8 @@ export type Answer =
   | AddressesAndBalances
   | ActEnded;
 
-/** Why a payment the person approved did not happen, a closed list so the wallet's own words never cross: `chain-unreadable` (could not read the chain for its coins),
- * `not-enough`, `not-as-approved` (stopped before signing) or `did-not-finish`. A failure is never told as a decline. */
-export const PAYMENT_FAILURES = ['chain-unreadable', 'not-enough', 'not-as-approved', 'did-not-finish'] as const;
-export type PaymentFailure = (typeof PAYMENT_FAILURES)[number];
-
-/** Why a request was refused without anybody being asked: `declined` (a person said no), `expired` (its deadline had passed) or `unreadable` (it could not be read, or its transaction will not be paid for);
- * never said as a decline or a failure. */
+/** Why a request was refused without anybody being asked: `declined` (a person said no), `expired` (its deadline had passed) or `unreadable` (it could not be read);
+ * never said as a decline. */
 export type Refusal = 'declined' | 'expired' | 'unreadable';
 
 /** One terminal message per request: `answer` and `refuse` end the conversation, the first to reach the asker is the only one, and every later call sends nothing and answers `false`. */
@@ -286,25 +242,19 @@ export interface Channel {
   answer(answer: Answer): boolean;
   /** Tell the requester no, and which of three kinds of no, without saying anything else. */
   refuse(reason: Refusal): boolean;
-  /** Tell the requester a payment the person approved did not happen, and which of four reasons stopped it. */
-  refuse(reason: 'failed', why: PaymentFailure): boolean;
-  /** Say what this wallet is doing now. Never ends anything; sent only to a page that asked to hear it. */
-  progress(stage: ProgressStage): boolean;
   /** Whether the one terminal message has gone. */
   over(): boolean;
   stop(): void;
 }
 
-/** The same channel for an action that runs for minutes on one window: it says which step is running and hands the page each built transaction, sealed saved keys and call,
+/** The same channel for an action that runs for minutes on one window: it says which step is running and hands the page sealed saved keys and calls,
  * sent only to the asking page, for an `act` ask, until the action has ended. */
 export interface ActingChannel extends Channel {
   /** Say which step is running; said again while it runs, so the page keeps waiting. */
   step(at: StepAt): boolean;
-  /** Hand one transaction to the page; resolves with what the page did with it, `unanswered` if the action ended first, `gone` if it could not be handed. */
-  relay(at: StepAt, transaction: string, label?: RelayLabel): Promise<HandedOver>;
-  /** Hand the saved keys, sealed again, to the page to keep over the service's version given; resolves with the version held or the page's refusal, `unanswered` or `gone` as for `relay`. */
+  /** Hand the saved keys, sealed again, to the page to keep over the service's version given; resolves with the version held or the page's refusal, `unanswered` if the action ended first, `gone` if it could not be handed. */
   keep(at: StepAt, sealed: SealedKeyring, ifVersion: number): Promise<KeptOver>;
-  /** Ask the page to make one call to the service; resolves with the status and body it reports or its refusal, `unanswered` or `gone` as for `relay`. */
+  /** Ask the page to make one call to the service; resolves with the status and body it reports or its refusal, `unanswered` or `gone` as for `keep`. */
   call(at: StepAt, method: ActCall['method'], path: string, body?: string): Promise<CalledOver>;
 }
 
@@ -350,13 +300,9 @@ export function listen(
   let settled = false;
   let source: Postable | null = null;
   let origin: string | null = null;
-  /* Set once, from the parsed request; a request that did not parse hears nothing but its refusal. */
-  let hearsProgress = false;
   let ended = false;
-  /* Set once, from the parsed request: only an `act` ask hands transactions over and hears what became of them. */
+  /* Set once, from the parsed request: only an `act` ask hands anything over and hears what became of it. */
   let acting: string | null = null;
-  let relays = 0;
-  const waiting = new Map<number, (relayed: HandedOver) => void>();
   let keeps = 0;
   const waitingKeeps = new Map<number, (kept: KeptOver) => void>();
   let calls = 0;
@@ -380,8 +326,6 @@ export function listen(
     if (!send(message)) return false;
     ended = true;
     if (ask !== null) answeredIn(view).add(ask);
-    for (const [, resolve] of waiting) resolve('unanswered');
-    waiting.clear();
     for (const [, resolve] of waitingKeeps) resolve('unanswered');
     waitingKeeps.clear();
     for (const [, resolve] of waitingCalls) resolve('unanswered');
@@ -389,7 +333,7 @@ export function listen(
     return true;
   };
 
-  /* What the page said it did with a transaction or saved keys: heard only on an `act` ask, from the asking window and origin, for this ask's nonce and an item still waiting. */
+  /* What the page said it did with saved keys or a call: heard only on an `act` ask, from the asking window and origin, for this ask's nonce and an item still waiting. */
   const heardAfterTheAsk = (event: MessageEvent): void => {
     if (acting === null || ended || event.source !== source || event.origin !== origin) return;
     const body: unknown = event.data;
@@ -409,33 +353,24 @@ export function listen(
       );
       return;
     }
-    if (body['schema'] === ACT_CALLED_SCHEMA) {
-      const c = body['n'];
-      if (typeof c !== 'number') return;
-      const called = waitingCalls.get(c);
-      if (called === undefined) return;
-      waitingCalls.delete(c);
-      const status = body['status'];
-      called(
-        body['outcome'] === 'answered' &&
-          typeof status === 'number' &&
-          Number.isSafeInteger(status) &&
-          status >= 100 &&
-          status <= 599
-          ? Object.freeze({ of: 'answered' as const, status, body: body['body'] ?? null })
-          : body['outcome'] === 'unreached'
-            ? 'unreached'
-            : 'refused'
-      );
-      return;
-    }
-    if (body['schema'] !== ACT_RELAYED_SCHEMA) return;
-    const n = body['n'];
-    if (typeof n !== 'number') return;
-    const resolve = waiting.get(n);
-    if (resolve === undefined) return;
-    waiting.delete(n);
-    resolve(body['outcome'] === 'relayed' ? 'relayed' : 'refused');
+    if (body['schema'] !== ACT_CALLED_SCHEMA) return;
+    const c = body['n'];
+    if (typeof c !== 'number') return;
+    const called = waitingCalls.get(c);
+    if (called === undefined) return;
+    waitingCalls.delete(c);
+    const status = body['status'];
+    called(
+      body['outcome'] === 'answered' &&
+        typeof status === 'number' &&
+        Number.isSafeInteger(status) &&
+        status >= 100 &&
+        status <= 599
+        ? Object.freeze({ of: 'answered' as const, status, body: body['body'] ?? null })
+        : body['outcome'] === 'unreached'
+          ? 'unreached'
+          : 'refused'
+    );
   };
 
   const handler = (event: MessageEvent): void => {
@@ -481,7 +416,6 @@ export function listen(
       onState({ of: 'refused', error: e });
       return;
     }
-    hearsProgress = request.hearsProgress === true;
     if (request.kind === 'act') acting = request.nonce;
     onState({ of: 'request', request });
   };
@@ -499,23 +433,7 @@ export function listen(
 
   return Object.freeze({
     answer: (answer: Answer) => end(answer),
-    refuse: (reason: Refusal | 'failed', why?: PaymentFailure) =>
-      end(
-        reason === 'failed'
-          ? {
-              schema: REFUSED_SCHEMA,
-              reason,
-              /* Only a word from the list crosses, whatever the caller handed in. */
-              why: (PAYMENT_FAILURES as readonly unknown[]).includes(why) ? why : 'did-not-finish'
-            }
-          : { schema: REFUSED_SCHEMA, reason }
-      ),
-    progress: (stage: ProgressStage) => {
-      if (ended || !hearsProgress) return false;
-      /* Only a stage from the list crosses, whatever the caller handed in. */
-      if (!(PROGRESS_STAGES as readonly unknown[]).includes(stage)) return false;
-      return send({ schema: PROGRESS_SCHEMA, stage });
-    },
+    refuse: (reason: Refusal) => end({ schema: REFUSED_SCHEMA, reason }),
     /* Over once this channel has ended, or once another channel on this window has answered the same ask. */
     over: () => ended || (ask !== null && answeredIn(view).has(ask)),
     stop: () => view.removeEventListener('message', handler),
@@ -524,30 +442,8 @@ export function listen(
         return false;
       return send({ schema: PROGRESS_SCHEMA, stage: 'proving', step: at.step, steps: at.steps });
     },
-    relay: (at: StepAt, transaction: string, label?: RelayLabel): Promise<HandedOver> => {
-      if (ended || acting === null || relays >= MOST_ACT_RELAYS) return Promise.resolve('gone');
-      const n = relays + 1;
-      const message = {
-        schema: ACT_RELAY_SCHEMA,
-        nonce: acting,
-        n,
-        step: at.step,
-        steps: at.steps,
-        transaction,
-        ...(label === undefined ? {} : { what: label.what, ...(label.also === undefined ? {} : { also: label.also }) })
-      };
-      if (readActRelay(message, acting) === null) return Promise.resolve('gone');
-      return new Promise<HandedOver>((resolve) => {
-        waiting.set(n, resolve);
-        relays = n;
-        if (!send(message)) {
-          waiting.delete(n);
-          resolve('gone');
-        }
-      });
-    },
     keep: (at: StepAt, sealed: SealedKeyring, ifVersion: number): Promise<KeptOver> => {
-      if (ended || acting === null || keeps >= MOST_ACT_RELAYS) return Promise.resolve('gone');
+      if (ended || acting === null || keeps >= MOST_ACT_HANDED_OVER) return Promise.resolve('gone');
       const n = keeps + 1;
       const message = { schema: ACT_KEEP_SCHEMA, nonce: acting, n, step: at.step, steps: at.steps, sealed, ifVersion };
       if (readActKeep(message, acting) === null) return Promise.resolve('gone');

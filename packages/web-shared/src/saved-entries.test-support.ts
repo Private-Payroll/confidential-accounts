@@ -7,7 +7,7 @@ import {
 } from 'midnight-identity/profile/company-label';
 import { ROSTER_ID } from 'vaults-core/core/roster-record.js';
 
-import type { KeptSeatInvitation } from './invitation-on-device.js';
+import type { KeptSeatInvitation } from './invitation-refusals.js';
 import type { SavedCreation } from './keyring-blob.js';
 
 const HEX = (b: string) => b.repeat(32);

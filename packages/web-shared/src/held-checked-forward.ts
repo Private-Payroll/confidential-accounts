@@ -19,7 +19,8 @@ import {
   leafHashOf,
   type TreeHeader,
   treeHeaderReadable,
-  type TreeLeaf
+  type TreeLeaf,
+  UNOPENED
 } from 'vaults-core/midnight/record-tree.js';
 
 import type { AnchorLanded } from './governed-call-builder.js';
@@ -43,7 +44,7 @@ export const seatOfAsAnchored = (
     entry: ManifestEntryBody | undefined,
     dirVersion: number,
     header: TreeHeader
-  ): string | null | undefined => {
+  ): string | null | undefined | typeof UNOPENED => {
     const inHeader = new Map(
       header.changes.filter((c) => c.leaf.store === 'directory').map((c) => [c.leaf.version, c.leaf])
     );
@@ -70,7 +71,11 @@ export const seatOfAsAnchored = (
       servedShort ??= { version: other[0], without: false };
       return undefined;
     }
-    return seatAsAnchoredHere(here, { version: dirVersion, digests }, publicKey, entry, asAnchoredHere);
+    const seat = seatAsAnchoredHere(here, { version: dirVersion, digests }, publicKey, entry, asAnchoredHere);
+    /* An entry this device cannot open for want of a key says nothing of who holds the key, for or against. */
+    const key = publicKey.toLowerCase();
+    const unopened = then.dir.unopened?.includes(key) === true && !then.dir.seats.some((x) => x.signingKey === key);
+    return seat === null && unopened ? UNOPENED : seat;
   };
   return { seatOf, servedShort: () => servedShort };
 };

@@ -372,7 +372,11 @@ describe("A SIGNER REMOVED AND THE COMPANY'S KEY CHANGED, TRACED FROM THE SIGNER
         key.startsWith('company:')
           ? versions
               .filter((v) => v.filedBy.toLowerCase() === cy)
-              .map((v) => pastItsBoundaryHere({ ...directory, records }, cy, key.slice('company:'.length), v.version))
+              .map(
+                (v) =>
+                  pastItsBoundaryHere({ ...directory, records }, cy, key.slice('company:'.length), v.version)?.says ??
+                  null
+              )
           : []
       );
     const kept = (await recordsHeldHere(honest, EVERY_POLICY)).records;

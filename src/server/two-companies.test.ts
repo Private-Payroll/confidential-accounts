@@ -29,13 +29,11 @@ useOnlyTheseSettings({
 
 const ORIGIN = 'https://payroll.example';
 /** The routes run over a simulated ledger handed in before the entry point is imported: these cases are no evidence about a chain. */
-const { SimulatedLedger, SimulatedProofSystem } = await import('vaults-core/core/ledger.js');
+const { SimulatedLedger } = await import('vaults-core/core/ledger.js');
 const { MidnightCommitments } = await import('vaults-core/midnight/commitments.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 const { theNetwork } = await import('../network-setting.js');
 const { signInWithAWallet } = await import('../testing/wallet-session.js');
-const { DEVICE_RAISE_VERSION } = await import('vaults-core/core/device-raise.js');
-const { WRITE_OVERDUE_AFTER_MS } = await import('vaults-core/core/chain-write-bound.js');
 const { PostgresStore } = await import('../db/postgres-store.js');
 const { companyAccessIn } = await import('../db/scopes.js');
 const { thePersonSignedInBy } = await import('../testing/scopes-through-their-checks.js');
@@ -47,34 +45,7 @@ const VAULT = 'b2'.repeat(32) as Hex;
 const now = Math.floor(Date.now() / 1000);
 const WINDOW = { opensAt: BigInt(now - 60), closesAt: BigInt(now + 3_600) };
 
-/* The chain's door for a call a device proved: each send that reaches it is noted, and a company's waits while the test holds its gate. */
 const ledger = new SimulatedLedger(MidnightCommitments);
-const overdue = new Map<string, Promise<void>>();
-const reached: string[] = [];
-const sentFor: string[] = [];
-let onReached = (): void => undefined;
-Object.assign(ledger, {
-  submitProvenCall: async (accountId: string) => {
-    reached.push(accountId);
-    onReached();
-    await overdue.get(accountId);
-    sentFor.push(accountId);
-    return { ref: `tx_${sentFor.length}`, at: new Date().toISOString() };
-  }
-});
-/** Answers once `n` sends of `account` have reached the chain's door. */
-const theDoorReached = (account: string, n: number): Promise<void> =>
-  new Promise((done) => {
-    const check = (): void => {
-      if (reached.filter((a) => a === account).length >= n) done();
-    };
-    const before = onReached;
-    onReached = () => {
-      before();
-      check();
-    };
-    check();
-  });
 
 /* Two founders, each with a company of their own and a run drawn in it, kept before the service starts. */
 const { store } = database;
@@ -89,7 +60,6 @@ handInWiring({
   name: 'simulated',
   commitments: MidnightCommitments,
   createLedger: () => ledger,
-  createProofSystem: () => new SimulatedProofSystem(),
   directoryChain: founding.directoryChain
 });
 
@@ -117,13 +87,10 @@ const readTheAccount = (w: Which) => call('GET', `/api/accounts/${company[w].acc
 const readTheProposals = (w: Which) =>
   call('GET', `/api/accounts/${company[w].account}/proposals`, { token: tokens[w] });
 /** The company's run raised from its founder's device: written down the first time, answered as written every time after, each in one write of the company. */
-const raiseTheRun = (w: Which, send = false) =>
+const raiseTheRun = (w: Which) =>
   call('POST', `/api/accounts/${company[w].account}/proposals`, {
     token: tokens[w],
-    body: {
-      ...RAISE[w],
-      ...(send ? { tx: Buffer.from('a proven raise').toString('base64'), version: DEVICE_RAISE_VERSION } : {})
-    }
+    body: RAISE[w]
   });
 const answered = async (r: Promise<Res>, why: string): Promise<Res> => {
   const got = await r;
@@ -256,36 +223,6 @@ describe('A FAULT OF ONE COMPANY STAYS IN THAT COMPANY', () => {
     } finally {
       await one.end();
     }
-  });
-
-  it("while A's send to the chain is overdue and holds A's claim, a second send of it is refused as held, and B's requests and A's other writes are answered", async () => {
-    const gate = aGate();
-    overdue.set(A.account, gate.shut);
-    const sending = raiseTheRun('A', true);
-    try {
-      await theDoorReached(A.account, 1);
-      expect(
-        await store.at(A.scope).read((reads) => reads.claimHeld(`send ${RAISE.A.proposal.id}`, WRITE_OVERDUE_AFTER_MS))
-      ).toBe(true);
-      const sentAgain = raiseTheRun('A', true);
-      await Promise.race([sentAgain, theDoorReached(A.account, 2)]);
-      /* RED WHEN: a second send of a proposal whose send holds the claim is sent beside it. */
-      expect(reached.filter((a) => a === A.account)).toHaveLength(1);
-      const again = await sentAgain;
-      expect(again.status, JSON.stringify(again.body)).toBe(409);
-      expect(bodyString(again.body, 'error')).toMatch(/is being sent from another request right now/u);
-      /* RED WHEN: an overdue send holds its company's transaction open, or stops another company's requests. */
-      await answered(raiseTheRun('A'), "A's write while its send is overdue");
-      await answered(readTheAccount('B'), "B's read while A's send is overdue");
-      await answered(raiseTheRun('B', true), "B's send while A's send is overdue");
-      expect(sentFor).toEqual([B.account]);
-      expect(await settled(sending)).toBe(false);
-    } finally {
-      gate.open();
-      overdue.delete(A.account);
-    }
-    await answered(sending, "A's send once the chain answers");
-    expect(sentFor).toEqual([B.account, A.account]);
   });
 });
 

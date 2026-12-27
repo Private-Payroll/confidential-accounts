@@ -1,37 +1,32 @@
+import type * as ActChannelModule from 'midnight-identity/profile/act-channel';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('midnight-identity/profile/act-channel', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('midnight-identity/profile/act-channel')>();
+  const actual = await importOriginal<typeof ActChannelModule>();
   const shape = {
     fields: { company: 'record' },
     calls: [
       { method: 'GET', path: '/api/accounts/:company' },
-      { method: 'POST', path: '/api/accounts/:company/vaults', sends: true },
-      { method: 'POST', path: '/api/accounts/:company/proposals', sends: true, sendsWith: 'tx' }
+      { method: 'POST', path: '/api/accounts/:company/vaults' },
+      { method: 'POST', path: '/api/accounts/:company/proposals' }
     ]
   };
   return { ...actual, intentShapeOf: (name: string) => (name === 'name-a-vault' ? shape : actual.intentShapeOf(name)) };
 });
 
-import {
-  ACT_CALLED_SCHEMA,
-  ACT_CALL_SCHEMA,
-  ACT_ENDED_SCHEMA,
-  ACT_RELAY_SCHEMA,
-  READY_PING
-} from 'midnight-identity/profile/channel';
-import { actInTheWallet } from './wallet-act.js';
+import { ACT_CALL_SCHEMA, ACT_CALLED_SCHEMA, ACT_ENDED_SCHEMA, READY_PING } from 'midnight-identity/profile/channel';
+
 import { ServiceNotReached } from './hand-over.js';
+import { actInTheWallet } from './wallet-act.js';
 import type { Openable, WalletWindow } from './wallet-sign-in.js';
 
-/*
- * **THE PAGE MAKES A CALL TO THE SERVICE FOR AN ACTION ONLY WHEN THE ACTION'S ROUTE LIST NAMES IT.** It checks the
- * method and the path itself before it calls, answers with the service's status and body, takes a call that carries
- * a transaction as handed over only when the service took it, and refuses everything else.
- */
+/** The page calls the service for an action only by the routes its list names, answers with the service's status and body,
+ * and takes a call that sends as handed over only when the service took it. */
 
 const WALLET = 'https://wallet.example';
 const NONCE = 'act-1';
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
 class APage implements Openable {
   private handler: ((e: MessageEvent) => void) | null = null;
@@ -40,8 +35,8 @@ class APage implements Openable {
     postMessage: (m: unknown) => {
       this.posted.push(m);
     },
-    close: () => {},
-    focus: () => {},
+    close: () => undefined,
+    focus: () => undefined,
     closed: false
   };
   open(): WalletWindow {
@@ -63,10 +58,12 @@ class APage implements Openable {
     return 1_755_000_000_000;
   }
   say(data: unknown): void {
-    this.handler?.({ origin: WALLET, source: this.wallet, data } as unknown as MessageEvent);
+    const event = new MessageEvent('message', { origin: WALLET, data });
+    Object.defineProperty(event, 'source', { value: this.wallet });
+    this.handler?.(event);
   }
   sent(schema: string): Record<string, unknown>[] {
-    return this.posted.filter((m) => (m as { schema?: unknown }).schema === schema) as Record<string, unknown>[];
+    return this.posted.filter(isRecord).filter((m) => m['schema'] === schema);
   }
 }
 
@@ -93,10 +90,6 @@ const start = (
     intent: { name: 'name-a-vault', company: 'acc_1' },
     nonce: NONCE,
     now: () => page.now(),
-    relay: async () => {
-      made.push('relay');
-      return true;
-    },
     ...(call === undefined
       ? {}
       : {
@@ -146,7 +139,7 @@ describe('the page makes a call for an action only where its route list names on
     expect(bare.sent(ACT_CALLED_SCHEMA).map((m) => m['outcome'])).toEqual(['refused']);
   });
 
-  it('a call that throws is refused, and one carrying a transaction counts as handed over only when the service took it', async () => {
+  it('a call that throws is refused, and what was sent is only what the wallet says it sent', async () => {
     const page = new APage();
     let next: 'throw' | number = 'throw';
     const { run } = start(page, async () => {
@@ -164,8 +157,6 @@ describe('the page makes a call for an action only where its route list names on
     await settle();
     /* RED WHEN: a call that failed on the page is answered as if the service had said something. */
     expect(page.sent(ACT_CALLED_SCHEMA)[0]).toMatchObject({ n: 1, outcome: 'refused' });
-    page.say({ schema: ACT_RELAY_SCHEMA, nonce: NONCE, n: 1, step: 1, steps: 1, transaction: 'dHgx' });
-    await settle();
     page.say({
       schema: ACT_ENDED_SCHEMA,
       nonce: NONCE,
@@ -174,14 +165,13 @@ describe('the page makes a call for an action only where its route list names on
       why: 'step-failed',
       step: 1,
       steps: 1,
-      relayed: 2,
       unconfirmed: 2
     });
-    /* RED WHEN: a read or a refused transaction is counted as handed over, or one handed over and not taken is not unconfirmed. */
-    expect(await run).toMatchObject({ of: 'stopped', relayed: 2, unconfirmed: 2 });
+    /* RED WHEN: the page adds a call it made to what the wallet says it sent. */
+    expect(await run).toMatchObject({ of: 'stopped', unconfirmed: 2 });
   });
 
-  it('a call the service gave no answer to is told to the wallet as that, never as a refusal, and is not counted as handed over', async () => {
+  it('a call the service gave no answer to is told to the wallet as that, never as a refusal', async () => {
     const page = new APage();
     const { run } = start(page, async () => {
       throw new ServiceNotReached("the company's service could not be reached", false);
@@ -197,37 +187,8 @@ describe('the page makes a call for an action only where its route list names on
       ended: 'done',
       step: 1,
       steps: 1,
-      relayed: 0,
       unconfirmed: 0
     });
-    /* RED WHEN: a call nobody answered is counted as relayed. */
-    expect(await run).toMatchObject({ of: 'done', relayed: 0 });
-  });
-
-  it('a proposal written down with no transaction is never counted as handed over, and one raised with its transaction is', async () => {
-    const page = new APage();
-    let next = 500;
-    const { run } = start(page, async () => ({ status: next, body: {} }));
-    page.say(callOf(1, 'POST', '/api/accounts/acc_1/proposals', '{"proposal":{},"salt":"ab"}'));
-    await settle();
-    page.say(callOf(2, 'POST', '/api/accounts/acc_1/proposals', '{"proposal":{},"salt":"ab","tx":"AAAA"}'));
-    await settle();
-    next = 201;
-    page.say(callOf(3, 'POST', '/api/accounts/acc_1/proposals', '{"proposal":{},"salt":"ab"}'));
-    page.say(callOf(4, 'POST', '/api/accounts/acc_1/proposals', '{"proposal":{},"salt":"ab","tx":"AAAA"}'));
-    await settle();
-    page.say({
-      schema: ACT_ENDED_SCHEMA,
-      nonce: NONCE,
-      intent: 'name-a-vault',
-      ended: 'stopped',
-      why: 'step-failed',
-      step: 1,
-      steps: 1,
-      relayed: 1,
-      unconfirmed: 1
-    });
-    /* RED WHEN: a proposal written down with nothing for the chain counts as handed over, so a late or refused answer reads as maybe sent. */
-    expect(await run).toMatchObject({ of: 'stopped', relayed: 1, unconfirmed: 1 });
+    expect(await run).toMatchObject({ of: 'done' });
   });
 });

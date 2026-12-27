@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest';
 import { Buffer as PolyfillBuffer } from 'buffer/';
 import { newSecret } from 'midnight-identity';
+import { LANDS_BY_MARGIN_MS } from 'vaults-core/midnight/intent-lifetime.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import type { PendingDraft, PendingOutcome, PendingSend, ResolutionDoors } from './pending.js';
 import {
-  TTL_SETTLE_MARGIN_MS,
   dismissPendingSend,
   duplicateUnresolved,
   loadPendingSends,
-  answerFromTransactions,
-  isKnownStatus,
   observedPendingGuard,
   outcomeOfAnswer,
   pendingGuardFor,
@@ -18,18 +18,9 @@ import {
   unresolvedPendingSends,
   writePendingSend
 } from './pending.js';
-import type { PendingDraft, PendingOutcome, PendingSend, ResolutionDoors } from './pending.js';
+import { answerFromTransactions, isKnownStatus, ownPartOf } from './seen-on-the-chain.js';
 
-/*
- * THE WRITTEN-DOWN MIDDLE. What these tests hold, in their
- * own order:
- * the payment survives anything that kills a tab (it is in localStorage
- * before the submit call — the ORDERING itself is pinned in send.test.ts);
- * it resolves itself against the chain by identifier with nobody pressing
- * anything; a chain that answers decides; a chain that is SILENT decides
- * nothing until the transaction's own TTL has passed; and the same payment
- * cannot be made twice while the first is unresolved.
- */
+/* The record of a payment on its way: kept before it is sent, settled by the chain alone, and holding a second one back. */
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
@@ -75,7 +66,7 @@ describe("the record survives, and it is the account's own", () => {
   it('a damaged entry is skipped; the healthy ones still answer', () => {
     const secret = newSecret();
     writePendingSend(secret, draft());
-    const raw = JSON.parse(localStorage.getItem('midnight-identity:pending-sends') ?? '[]') as unknown[];
+    const raw: unknown[] = JSON.parse(localStorage.getItem('midnight-identity:pending-sends') ?? '[]');
     localStorage.setItem('midnight-identity:pending-sends', JSON.stringify([...raw, { half: 'a record' }, 42]));
     expect(loadPendingSends(secret).length).toBe(1);
   });
@@ -125,24 +116,18 @@ describe('what one chain answer means — shared by the engine and the home scre
 
   it('not found BEFORE the TTL decides nothing — the middle keeps being watched', () => {
     expect(outcomeOfAnswer(record, { found: false }, 999_999)).toBeNull();
-    expect(outcomeOfAnswer(record, { found: false }, 1_000_000 + TTL_SETTLE_MARGIN_MS)).toBeNull();
+    expect(outcomeOfAnswer(record, { found: false }, 1_000_000 + LANDS_BY_MARGIN_MS)).toBeNull();
   });
 
   it('not found PAST the TTL (plus margin) settles as failed — the middle must end', () => {
-    const outcome = outcomeOfAnswer(record, { found: false }, 1_000_001 + TTL_SETTLE_MARGIN_MS);
+    const outcome = outcomeOfAnswer(record, { found: false }, 1_000_001 + LANDS_BY_MARGIN_MS);
     expect(outcome?.name).toBe('failed');
     expect(outcome?.name === 'failed' && outcome.reason).toMatch(/can no longer be included/u);
   });
 
   it('that failure NEVER claims nothing moved, and never says sending again is safe', () => {
-    /* The evidence for this outcome is a SILENCE FROM THE INDEXER, and a
-     * finalised transaction has been measured invisible to it — 168ms after
-     * the node said FINALIZED (measured, 20 Aug). So
-     * the record settles, because a middle that never ends is the whole
-     * defect, but the words it settles with may not assert a fact about the
-     * chain that nothing here established. Removing this pin is how the old
-     * sentence comes back. */
-    const outcome = outcomeOfAnswer(record, { found: false }, 1_000_001 + TTL_SETTLE_MARGIN_MS);
+    /* RED WHEN: the words say what the chain did, when all that is known is that it has not shown the payment. */
+    const outcome = outcomeOfAnswer(record, { found: false }, 1_000_001 + LANDS_BY_MARGIN_MS);
     const reason = outcome?.name === 'failed' ? outcome.reason : '';
     expect(reason).not.toMatch(/[Nn]othing moved/u);
     expect(reason).not.toMatch(/safe to send/u);
@@ -153,7 +138,7 @@ describe('what one chain answer means — shared by the engine and the home scre
   it('NO answer at all is not "not found" — silence never becomes failed', () => {
     /* null answer = every ask threw. Even a TTL long past decides nothing,
      * because "the indexer was unreachable" says nothing about the chain. */
-    expect(outcomeOfAnswer(record, null, 1_000_001 + TTL_SETTLE_MARGIN_MS)).toBeNull();
+    expect(outcomeOfAnswer(record, null, 1_000_001 + LANDS_BY_MARGIN_MS)).toBeNull();
   });
 });
 
@@ -170,6 +155,7 @@ describe('resolution runs by itself and believes only answers', () => {
     );
     const doors: ResolutionDoors = {
       status: async (id) => (id === 'found1' ? { found: true, status: 'SUCCESS' } : { found: false }),
+      newestBlockTime: async () => Date.now(),
       now: Date.now
     };
     const settled = await resolvePendingSends(secret, doors);
@@ -184,6 +170,7 @@ describe('resolution runs by itself and believes only answers', () => {
       status: async () => {
         throw new Error('the indexer is down');
       },
+      newestBlockTime: async () => Date.now(),
       now: Date.now
     });
     expect(settled).toEqual([]);
@@ -198,6 +185,7 @@ describe('resolution runs by itself and believes only answers', () => {
         if (id === 'dead1') throw new Error('no answer');
         return { found: true, status: 'SUCCESS' };
       },
+      newestBlockTime: async () => Date.now(),
       now: Date.now
     });
     expect(settled[0]?.outcome?.name).toBe('sent');
@@ -220,20 +208,7 @@ describe('resolution runs by itself and believes only answers', () => {
   });
 });
 
-/*
- * THE GUARD AGAINST A REAL SEND — the doors the probe drives the engine with.
- *
- * A rule governs how these are written: **every assertion counts something
- * on the RECORD, and none of them asks a simulated chain whether it
- * approves.** The chain that approves is the one that took an unsigned
- * transfer into a block, so its approval is worth nothing as evidence.
- *
- * What is countable here: that the record is IN STORAGE and not merely
- * returned; that what the run reports is what storage holds rather than what
- * the engine intended; that the key is an identifier the chain can actually
- * be asked about; and that a write which does not land REFUSES rather than
- * reporting success.
- */
+/* The doors a real send is driven through, judged by what the record holds and never by what a stand-in chain accepts. */
 describe('the watched guard reads the record back off disk', () => {
   const observerSpy = () => {
     const wrote: PendingSend[] = [];
@@ -270,12 +245,7 @@ describe('the watched guard reads the record back off disk', () => {
   });
 
   it("THE PIN, sharpened: the STORE's key is reported, not the draft's", () => {
-    /* A draft with no identifiers is where the two diverge: the store keys
-     * the record by a constructed fallback, and a report built from the
-     * draft would carry an empty string — a key nothing can be found under
-     * and nothing can be asked of the chain about. The record on disk is the
-     * only thing that answers a later question, so it is the only thing that
-     * may be reported. */
+    /* A draft with no identifiers is where the stored record and the draft part: only the stored one answers a later question. */
     const secret = newSecret();
     const spy = observerSpy();
     observedPendingGuard(secret, 0, spy.observer).write(draft({ identifiers: [] }));
@@ -291,9 +261,7 @@ describe('the watched guard reads the record back off disk', () => {
     const secret = newSecret();
     const spy = observerSpy();
     observedPendingGuard(secret, 0, spy.observer).write(draft());
-    /* The record's key IS its first identifier — that is what makes
-     * `transactionStatusOnChain(record.key)` a question about this
-     * transaction rather than about a made-up string. */
+    /* RED WHEN: the record's key is not one of its own identifiers, so the chain cannot be asked about it. */
     expect(spy.wrote[0]?.key).toBe('aa11');
     expect(spy.wrote[0]?.identifiers).toEqual(['aa11', 'bb22']);
   });
@@ -303,15 +271,13 @@ describe('the watched guard reads the record back off disk', () => {
     const spy = observerSpy();
     const guard = observedPendingGuard(secret, 0, spy.observer);
 
-    /* Storage that accepts the write and forgets it — the failure mode a
-     * `write` returning a value cannot detect. Quota, a dropped field, a
-     * fingerprint that does not match on read-back: all look like this. */
+    /* RED WHEN: storage that takes the write and forgets it is reported as kept. */
     const realSetItem = Storage.prototype.setItem;
     Storage.prototype.setItem = function noop() {
       /* swallowed */
     };
     try {
-      expect(() => guard.write(draft())).toThrow(/NOT on disk/u);
+      expect(() => guard.write(draft())).toThrow(/not in storage/u);
     } finally {
       Storage.prototype.setItem = realSetItem;
     }
@@ -352,19 +318,7 @@ describe('the watched guard reads the record back off disk', () => {
   });
 });
 
-/*
- * THE LAST PLACE THE WALLET TURNED "I DO NOT KNOW" INTO AN ANSWER.
- *
- * Two defects, one line. `answer.status === 'SUCCESS' ? sent : failed` made
- * EVERY non-success a definite failure — including a status this wallet has
- * never heard of, which the indexer's own type promises will arrive
- * (`'%future added value'`, graphql.d.ts:759). And `TransactionStatus` has
- * always selected `segments { id success }` while the wallet threw them away
- * and described in prose which part had failed.
- *
- * By that rule, every assertion here counts something on the ANSWER. None of
- * them asks a simulated chain whether it approves.
- */
+/* An answer this wallet cannot read is never a definite failure, and a partial success names its parts. */
 describe('an answer this wallet cannot read resolves nothing', () => {
   const ttl = { ttlAt: 1_000_000 };
 
@@ -375,11 +329,9 @@ describe('an answer this wallet cannot read resolves nothing', () => {
   });
 
   it('THE PIN: an unrecognised status stays unresolved even PAST the deadline', () => {
-    /* The TTL clause is only reachable through `found: false`. An answer the
-     * wallet cannot read must not fall through to it and become "failed"
-     * once enough time has passed — that would be the same guess, delayed. */
+    /* RED WHEN: a status this wallet cannot read becomes a failure once enough time has passed. */
     expect(
-      outcomeOfAnswer(ttl, { found: true, status: '%future added value' }, 2_000_000 + TTL_SETTLE_MARGIN_MS)
+      outcomeOfAnswer(ttl, { found: true, status: '%future added value' }, 2_000_000 + LANDS_BY_MARGIN_MS)
     ).toBeNull();
   });
 
@@ -415,7 +367,7 @@ describe('which part failed is READ, not guessed', () => {
   it('THE PIN: no segments means it SAYS it does not know, and does not guess', () => {
     const reason = reasonOf({ found: true, status: 'PARTIAL_SUCCESS' });
     expect(reason).toContain('did not say which part');
-    expect(reason).toContain('not going to guess');
+    expect(reason).toContain('does not guess');
     /* And it must not invent a part number out of nothing. */
     expect(reason).not.toMatch(/part \d/u);
   });
@@ -450,20 +402,15 @@ describe('which part failed is READ, not guessed', () => {
 });
 
 describe('the segments are read OFF THE WIRE, not just handled once inside', () => {
-  const regular = (status: string, segments: unknown) =>
-    [
-      {
-        __typename: 'RegularTransaction',
-        transactionResult: { status, segments }
-      }
-    ] as Parameters<typeof answerFromTransactions>[0];
+  const regular = (status: string, segments: readonly { readonly id: number; readonly success: boolean }[] | null) => [
+    {
+      __typename: 'RegularTransaction',
+      transactionResult: { status, segments }
+    }
+  ];
 
   it('THE PIN: a segment list on the wire reaches the answer', () => {
-    /* The mutation this exists for: `segments: undefined` in the mapping.
-     * Everything downstream still passed, because every other test builds
-     * its own answer by hand — so the one line that reads the wire had no
-     * pin at all, which is how the field came to be dropped in the first
-     * place. */
+    /* RED WHEN: the segments the indexer answered are dropped on the way in. */
     const answer = answerFromTransactions(
       regular('PARTIAL_SUCCESS', [
         { id: 0, success: true },
@@ -485,13 +432,90 @@ describe('the segments are read OFF THE WIRE, not just handled once inside', () 
   it('the status comes through verbatim, including one this wallet cannot read', () => {
     const answer = answerFromTransactions(regular('%future added value', null));
     expect(answer.found === true && answer.status).toBe('%future added value');
-    /* And end to end: an answer off the wire that the wallet cannot read
-     * resolves the record to nothing. */
+    /* An answer off the wire that the wallet cannot read resolves the record to nothing. */
     expect(outcomeOfAnswer({ ttlAt: 1_000_000 }, answer, 0)).toBeNull();
   });
 
   it('no RegularTransaction in the reply is "not found"', () => {
     expect(answerFromTransactions([]).found).toBe(false);
     expect(answerFromTransactions([{ __typename: 'SomethingElse' }]).found).toBe(false);
+  });
+});
+
+describe("this wallet's own part of a transaction a fee payer added to", () => {
+  const partly = (segments: readonly { id: number; success: boolean }[]) =>
+    ({ found: true, status: 'PARTIAL_SUCCESS', segments }) as const;
+
+  it("is read by its own number, never by the whole transaction's status", () => {
+    const beside = partly([
+      { id: 0, success: true },
+      { id: 7, success: true },
+      { id: 9, success: false }
+    ]);
+    /* RED WHEN: a deposit that landed beside a payer's failing part reads as failed. */
+    expect(ownPartOf(beside, [7])).toBe('landed');
+    expect(ownPartOf(beside, [9])).toBe('failed');
+    /* RED WHEN: a payment whose parts are all this wallet's reads as sent though one of them failed. */
+    expect(ownPartOf(beside)).toBe('failed');
+  });
+
+  it('is unread where the chain does not say how that part ended, and not yet where it shows nothing', () => {
+    /* RED WHEN: a part the chain gave no result for, or two that ended differently, is taken as landed or failed. */
+    expect(ownPartOf(partly([{ id: 9, success: false }]), [7])).toBe('unread');
+    expect(ownPartOf({ found: true, status: 'PARTIAL_SUCCESS' }, [7])).toBe('unread');
+    expect(
+      ownPartOf(
+        partly([
+          { id: 7, success: true },
+          { id: 9, success: false }
+        ]),
+        [7, 9]
+      )
+    ).toBe('unread');
+    expect(ownPartOf({ found: false }, [7])).toBe('not-yet');
+    expect(ownPartOf(null, [7])).toBe('unread');
+  });
+});
+
+describe('a payment is over by the time of a block, never by this device', () => {
+  it('is kept while no block past its deadline was read, however late the clock here says it is', async () => {
+    const secret = newSecret();
+    writePendingSend(secret, draft({ ttlAt: 1_000_000 }));
+    const asked: string[] = [];
+    const doors = (blockTime: () => Promise<number | null>): ResolutionDoors => ({
+      newestBlockTime: async () => {
+        asked.push('block');
+        return blockTime();
+      },
+      status: async () => {
+        asked.push('payment');
+        return { found: false };
+      },
+      now: () => 9_000_000_000_000
+    });
+    /* RED WHEN: a device clock an hour fast ends a payment the chain can still take. */
+    expect(
+      await resolvePendingSends(
+        secret,
+        doors(async () => 1_000_000)
+      )
+    ).toEqual([]);
+    expect(
+      await resolvePendingSends(
+        secret,
+        doors(async () => null)
+      )
+    ).toEqual([]);
+    const unread = async (): Promise<never> => {
+      throw new Error('the indexer is down');
+    };
+    expect(await resolvePendingSends(secret, doors(unread))).toEqual([]);
+    const over = await resolvePendingSends(
+      secret,
+      doors(async () => 1_000_001 + LANDS_BY_MARGIN_MS)
+    );
+    expect(over[0]?.outcome?.name).toBe('failed');
+    /* RED WHEN: the payment is looked for before the block that ends it is read, so one that landed between is missed. */
+    expect(asked.slice(0, 2)).toEqual(['block', 'payment']);
   });
 });

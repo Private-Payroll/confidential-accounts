@@ -38,7 +38,7 @@ const state = vi.hoisted(() => ({
   pressed: { of: 'done' } as Record<string, unknown>,
   startedAgainHere: { of: 'done' } as Record<string, unknown>,
   /** The company's vaults as the service lists them, and whether one can be created, and what creating one comes to. */
-  vaults: [] as { vault: string; createdAt: string; standing: string }[] | null,
+  vaults: [] as { vault: string; recordedAt: string; standing: string }[] | null,
   ready: { of: 'ready' } as Readiness,
   vaultCreated: { of: 'done', vault: 'v-new' } as VaultCreated,
   /** The name the company filed for the vault being carried on, as this device reads it; null when none was filed. */
@@ -975,7 +975,7 @@ describe('a step that cannot be undone', () => {
    * creating one again; or the step is drawn as anything but the kit's section loading while it is read.
    */
   it('offers no step that cannot be undone while the company is still being read', async () => {
-    state.vaults = [{ vault: 'v-1', createdAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' }];
+    state.vaults = [{ vault: 'v-1', recordedAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' }];
     let release!: () => void;
     state.vaultsGate = new Promise<void>((r) => {
       release = r;
@@ -1099,7 +1099,7 @@ describe('skipping', () => {
     expect(q(container, '[data-progress]')!.getAttribute('aria-valuenow')).toBe('2');
     expect(q(container, '[data-current-step]')!.getAttribute('data-current-step')).toBe(STEP.signers);
     expect(q<HTMLButtonElement>(container, '[data-action=continue]')!.disabled).toBe(true);
-    state.vaults = [{ vault: 'v-1', createdAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' }];
+    state.vaults = [{ vault: 'v-1', recordedAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' }];
     cleanup();
     const again = await drawWizard(sessionWith({ company: 'c-1' }));
     expect(q(again.container, `[data-mark=${STEP.vault}]`)!.getAttribute('data-filled')).toBe('true');
@@ -1108,8 +1108,8 @@ describe('skipping', () => {
 });
 
 describe('creating a vault: one component, on the step and on the Vaults page', () => {
-  const HELD = { vault: 'v-1', createdAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' };
-  const OWED = { vault: 'v-2', createdAt: '2026-09-02T00:00:00.000Z', standing: 'start-owed' };
+  const HELD = { vault: 'v-1', recordedAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' };
+  const OWED = { vault: 'v-2', recordedAt: '2026-09-02T00:00:00.000Z', standing: 'start-owed' };
 
   /* RED WHEN: once a vault is held by the super admins the vault step can be opened again or does not say done; or a vault sent and not handed over is taken for done. */
   it('closes the vault step once a vault is held by the super admins, and only then', async () => {

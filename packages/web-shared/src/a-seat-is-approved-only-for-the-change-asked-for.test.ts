@@ -20,11 +20,13 @@ import { aReadHere, messageOf, NOTHING_LANDED } from './company-view.test-suppor
 import type { GovernanceOnTheWire, GovernedCallOrder, OpenedRound } from './governed-call-builder.js';
 import type { RoundOnChain } from './governed-call-builder.js';
 import type { RoundOnThePage } from './governed-call-on-device.js';
-import { RecordWithheld } from './http-sealed-pool-store.js';
 import { FiledNotEntered } from './record-entered-here.js';
 import type * as roundOpenedHereModule from './round-opened-here.js';
+import { RecordWithheld } from './sealed-store-refusals.js';
 import { noOneOffsHere } from './testing/no-one-offs.js';
 import { heldEntering } from './testing/record-tree-double.js';
+import { enteringInto } from './testing/records-entered.js';
+import { theWalletSends } from './testing/the-persons-wallet-sends.js';
 import { type DirectoryBelieved, directoryNotYetAnchored } from './vault-page-doors.js';
 
 /*
@@ -84,7 +86,6 @@ const aDevice = (
     alreadyApproved?: boolean;
     refuseAt?: number;
     /** How many times the company's records refuse an entry before they keep one. */
-    refuseEntries?: number;
     /** Proposals the company's records name, entered by the founding seat, whether or not the service lists them. */
     named?: readonly string[];
     /** How many versions of the company's directory are filed and not yet anchored; none unless a test says. */
@@ -102,7 +103,7 @@ const aDevice = (
   const rounds = new Map<string, RoundOnThePage & { opened: OpenedRound }>();
   /* Each proposal as it was written down, signed by the seat that wrote it: what the company serves back. */
   const filings = new Map<string, SignedProposalFiling>();
-  let refusals = o.refuseEntries ?? 0;
+  let refusals = 0;
   /* The proposals the test's chain holds this seat's approval of: each it raised or approved, and with `alreadyApproved` each held one. */
   const mine = new Set<string>(o.alreadyApproved ? (o.held ?? []).map((h) => h.id) : []);
   for (const h of o.held ?? []) {
@@ -120,6 +121,8 @@ const aDevice = (
     return r;
   };
   let checks = 0;
+  /* The proposal the last call was built for, by its identity on the chain. */
+  let builtFor = '';
   /* Each proposal whose entry the company's records keep. */
   const entered = new Set<string>();
   /*
@@ -147,45 +150,39 @@ const aDevice = (
       file: async (_acc, body) => {
         log.push(`file ${body.proposal.chainId === ID ? 'ID' : body.proposal.chainId}`);
         filings.set(body.proposal.id, body.proposal);
-        /* The raise counts as its raiser's approval, as the account's `propose` counts it. */
-        mine.add(body.proposal.id);
         rounds.set(body.proposal.id, {
           id: body.proposal.id,
           chainId: body.proposal.chainId,
           status: 'open',
-          approvalCount: 1,
-          raisedAt: 'now',
+          approvalCount: 0,
           opened: { chainId: ID, digest: '', vault: '', salt: SALT, summary: '', governance: THREE }
         });
         return page(body.proposal.id);
       },
-      send: async (id) => {
-        log.push(`send ${id}`);
+      standing: async (id) => page(id)
+    },
+    /* The person's own wallet: the chain takes each call for the proposal it was built for. */
+    handOver: theWalletSends((_tx, { circuit }) => {
+      const id = [...rounds.values()].find((r) => r.chainId === builtFor)!.id;
+      const r = rounds.get(id)!;
+      if (circuit === 'propose') {
+        log.push(`raise ${id}`);
+        /* The raise counts as its raiser's approval, as the account's `propose` counts it. */
         mine.add(id);
-        rounds.set(id, {
-          ...rounds.get(id)!,
-          raisedAt: 'now',
-          approvalCount: Math.max(rounds.get(id)!.approvalCount ?? 0, 1)
-        });
-        return page(id);
-      },
-      approve: async (id) => {
+        rounds.set(id, { ...r, raisedAt: 'now', approvalCount: Math.max(r.approvalCount ?? 0, 1) });
+      } else if (circuit === 'approve') {
         log.push(`approve ${id}`);
         mine.add(id);
-        const r = rounds.get(id)!;
         rounds.set(id, { ...r, approvalCount: (r.approvalCount ?? 0) + 1 });
-        return page(id);
-      },
-      standing: async (id) => page(id),
-      carry: async (id, body) => {
-        log.push(`carry ${id} ${body.circuit}`);
-        rounds.set(id, { ...rounds.get(id)!, status: 'executed' });
-        return page(id);
+      } else {
+        log.push(`carry ${id} ${circuit}`);
+        rounds.set(id, { ...r, status: 'executed' });
       }
-    },
+    }),
     builder: {
       governedCall: async ({ order }) => {
         log.push(`build ${describe_(order)}`);
+        builtFor = 'proposal' in order ? String(order.proposal) : ID;
         return { tx: `TX-${order.circuit}` };
       },
       proposalIdentity: async () => ({ digest: 'dd'.repeat(32), chainId: ID, noVault: '00'.repeat(32) })
@@ -290,17 +287,15 @@ const aDevice = (
       salt: () => SALT,
       newId: () => 'prp_newproposal1',
       /* The one filing call, as the log reads it: which record, at which version. */
-      entered: {
-        enter: async (filed) => {
-          if (refusals > 0) {
-            refusals -= 1;
-            log.push('entry refused');
-            throw new FiledNotEntered('the service could not read the chain');
-          }
-          for (const f of filed) if ('id' in f && f.store === 'proposal') entered.add(f.id);
-          log.push(`entered ${filed.map((f) => ('id' in f ? `${f.store} ${f.id} ${f.version}` : f.store)).join(',')}`);
+      entered: enteringInto(async (filed) => {
+        if (refusals > 0) {
+          refusals -= 1;
+          log.push('entry refused');
+          throw new FiledNotEntered('the service could not read the chain');
         }
-      }
+        for (const f of filed) if ('id' in f && f.store === 'proposal') entered.add(f.id);
+        log.push(`entered ${filed.map((f) => ('id' in f ? `${f.store} ${f.id} ${f.version}` : f.store)).join(',')}`);
+      })
     },
     approvers: async () => {
       checks += 1;
@@ -336,7 +331,13 @@ const aDevice = (
         }
       : {})
   };
-  return { doors, log, rounds, filings, entered };
+  /** A proposal this device wrote down, its entry lost since, and the next `refused` entries of it refused by the service. */
+  const entryLost = (id: string, refused: number): void => {
+    entered.delete(id);
+    refusals = refused;
+    log.length = 0;
+  };
+  return { doors, log, rounds, filings, entered, entryLost };
 };
 /* What each call was built for, short enough to read in a list. */
 function describe_(order: GovernedCallOrder): string {
@@ -359,8 +360,9 @@ describe('A GOVERNANCE CHANGE, FROM THIS DEVICE', () => {
       'vault check 1',
       `build propose {"kind":"threshold","threshold":"3"} salt=SALT blinding=founding`,
       'file ID',
-      /* RED WHEN: a proposal written down from a device is not entered in the company's records once the service has it. */
+      /* RED WHEN: a proposal written down from a device does not go with its entry in the company's records, before it is raised. */
       'entered proposal prp_newproposal1 1',
+      'raise prp_newproposal1',
       /* RED WHEN: the raiser approves its own raise again: the chain counted it when the raise landed. */
       'vault check 2',
       'vault check 3',
@@ -400,7 +402,7 @@ describe('A GOVERNANCE CHANGE, FROM THIS DEVICE', () => {
     expect(out.state).toBe('waiting-for-approvals');
     expect(d.log.filter((l) => !l.startsWith('vault check'))).toEqual([
       `build propose {"kind":"threshold","threshold":"3"} salt=SALT blinding=founding`,
-      'send prp_same'
+      'raise prp_same'
     ]);
   });
 
@@ -457,7 +459,9 @@ describe('A GOVERNANCE CHANGE, FROM THIS DEVICE', () => {
   });
 
   it('A PROPOSAL WHOSE ENTRY IS REFUSED ONCE: THE PERSON IS TOLD TO MAKE THE CHANGE AGAIN, AND THE SECOND ATTEMPT ENTERS IT AND RAISES NOTHING TWICE', async () => {
-    const d = aDevice({ refuseEntries: 1 });
+    const d = aDevice({ bar: 2 });
+    await changeThresholdOnDevice(d.doors, { viewingKey: KEY, newThreshold: 3, seated: 4 });
+    d.entryLost('prp_newproposal1', 1);
     const said = await changeThresholdOnDevice(d.doors, { viewingKey: KEY, newThreshold: 3, seated: 4 }).then(
       () => null,
       (e: unknown) => e
@@ -467,19 +471,20 @@ describe('A GOVERNANCE CHANGE, FROM THIS DEVICE', () => {
     expect(messageOf(said)).toMatch(
       /The proposal is written down and raised\. Make this change again from this page: this device finds the proposal it wrote down and enters it, and nothing is raised twice\./u
     );
-    expect(d.log.filter((l) => /^(file|entry|entered)/u.test(l))).toEqual(['file ID', 'entry refused']);
+    expect(d.log.filter((l) => /^(file|entry|entered)/u.test(l))).toEqual(['entry refused']);
     d.log.length = 0;
     const out = await changeThresholdOnDevice(d.doors, { viewingKey: KEY, newThreshold: 3, seated: 4 });
-    expect(out.state).toBe('done');
+    expect(out.state).toBe('waiting-for-approvals');
     /* RED WHEN: a second attempt resumes the proposal without entering it - it is never anchored, and no other device believes it. */
     expect(d.log.filter((l) => !l.startsWith('vault check') && !l.startsWith('build'))).toEqual([
-      'entered proposal prp_newproposal1 1',
-      'carry prp_newproposal1 setThreshold'
+      'entered proposal prp_newproposal1 1'
     ]);
   });
 
   it('AN ENTRY REFUSED AGAIN ON THE SECOND ATTEMPT IS SAID AGAIN, AND NOTHING IS WRITTEN DOWN OR RAISED A SECOND TIME', async () => {
-    const d = aDevice({ refuseEntries: 2 });
+    const d = aDevice({ bar: 2 });
+    await changeThresholdOnDevice(d.doors, { viewingKey: KEY, newThreshold: 3, seated: 4 });
+    d.entryLost('prp_newproposal1', 2);
     await changeThresholdOnDevice(d.doors, { viewingKey: KEY, newThreshold: 3, seated: 4 }).catch(() => undefined);
     d.log.length = 0;
     const said = await changeThresholdOnDevice(d.doors, { viewingKey: KEY, newThreshold: 3, seated: 4 }).then(

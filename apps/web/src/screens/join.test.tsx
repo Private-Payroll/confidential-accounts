@@ -1,23 +1,23 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom } from 'vaults-ui';
+import type * as KeyringModule from 'vaults-web-shared/keyring.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as FilingJudgeModule from '../adapters/filing-judge.js';
 import {
   anInvitation,
+  type Invitation,
   offerAnswer,
   PUBLIC_ADDRESS,
-  refusedAnswer,
-  type Invitation
+  refusedAnswer
 } from '../adapters/join-offers.test-support.js';
-import { untilShown } from '../page-shown.test-support.js';
+import type * as SessionModule from '../adapters/session.js';
 import { ENGLISH } from '../english.test-support.js';
+import { untilShown } from '../page-shown.test-support.js';
 
-/*
- * THE JOIN PAGE, /join/:id. The invitation the link carried is held in memory (the router's own store) and real sealed
- * offers are opened by the device's own check; only the service's answer to the read of the offer, the wallet's windows
- * and the sign-in are stood in. Each kind and way is joined in a page test, and the page forgets the link when the person
- * has joined or left.
- */
+/* The join page: real sealed offers are opened by the device's own check; only the service's answer, the wallet's windows
+ * and the sign-in are stood in for. */
 const wallet = vi.hoisted(() => ({
   signedIn: true,
   act: vi.fn(),
@@ -26,16 +26,16 @@ const wallet = vi.hoisted(() => ({
 }));
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof FilingJudgeModule>())
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof SessionModule>()),
   ACCOUNT_ORIGIN: 'https://wallet.example',
   signIn: wallet.signIn
 }));
 vi.mock('../adapters/keyring-person.js', () => ({ keyringFor: async () => wallet.signedIn }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof KeyringModule>()),
   actOnACompanyInTheWallet: wallet.act
 }));
 vi.mock('vaults-web-shared/join-in-the-wallet.js', () => ({ joinByCodeInTheWallet: wallet.joinByCode }));
@@ -48,9 +48,15 @@ const { DEFAULT_PREFERENCES } = await import('../preferences.js');
 const { VIEWS } = await import('../pages.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    /* nothing to do */
+  }
+  unobserve() {
+    /* nothing to do */
+  }
+  disconnect() {
+    /* nothing to do */
+  }
 };
 const EN = ENGLISH;
 const LANGUAGES = languagesFrom({ './locales/en.json': EN });
@@ -66,8 +72,8 @@ const serve = (answer: () => Response): void => {
     })
   );
 };
-const signedInNow = vi.fn(async () => {});
-const companiesChanged = vi.fn(async () => {});
+const signedInNow = vi.fn(async () => undefined);
+const companiesChanged = vi.fn(async () => undefined);
 const session = () => ({
   person: { id: 'u1', name: 'Priya' },
   companies: [],
@@ -173,7 +179,7 @@ describe('the join page opens an invitation and says what it is', () => {
     serve(() => offerAnswer(i));
     const { container } = draw(i, 'member');
     await shown(container, '[data-offer-facts]');
-    const span = on(container, '[data-offer-facts] .font-mono') as HTMLElement;
+    const span = on(container, '[data-offer-facts] .font-mono')!;
     expect(span.textContent).toBe(PUBLIC_ADDRESS);
     expect(span.className).toContain('break-all');
   });
@@ -188,7 +194,7 @@ describe('the join page opens an invitation and says what it is', () => {
     await shown(container, '[data-refusal=declined]');
     wallet.signIn.mockResolvedValueOnce({ of: 'signed-in', person: { id: 'u1' }, firstTime: false });
     await press(container, 'sign-in');
-    await act(async () => {});
+    await act(async () => undefined);
     expect(wallet.signIn).toHaveBeenCalledTimes(2);
     expect(signedInNow).toHaveBeenCalledTimes(1);
   });
@@ -240,7 +246,7 @@ describe('each kind and way is joined from the page', () => {
   it('joins a signer: seat-invited, then the waiting-for-admission words, and the link is forgotten', async () => {
     const i = anInvitation('signer');
     serve(() => offerAnswer(i));
-    wallet.act.mockResolvedValue({ of: 'done', steps: 2, relayed: 1 });
+    wallet.act.mockResolvedValue({ of: 'done', steps: 2 });
     const { container } = draw(i, 'member');
     await shown(container, '[data-way=seat]');
     expect(text(container)).toContain('Approver');
@@ -264,7 +270,7 @@ describe('each kind and way is joined from the page', () => {
   it("keeps a re-issued invitation: take-reissue with the offer's four fields, then the words to give your keys", async () => {
     const r = anInvitation('reissue');
     serve(() => offerAnswer(r));
-    wallet.act.mockResolvedValue({ of: 'done', steps: 2, relayed: 0 });
+    wallet.act.mockResolvedValue({ of: 'done', steps: 2 });
     const { container } = draw(r, 'member');
     await shown(container, '[data-way=reissue]');
     expect(text(container)).toContain('sent again the invitation your seat was proposed under');
@@ -281,7 +287,7 @@ describe('each kind and way is joined from the page', () => {
   it("joins an employee by code: join-by-code, the fingerprint is the wallet's to show, and no link is offered", async () => {
     const i = anInvitation('employee');
     serve(() => offerAnswer(i));
-    wallet.joinByCode.mockResolvedValue({ of: 'done', steps: 1, relayed: 1 });
+    wallet.joinByCode.mockResolvedValue({ of: 'done', steps: 1 });
     const { container } = draw(i, 'member');
     await shown(container, '[data-way=code]');
     expect(text(container)).toContain('shows a fingerprint in its own window');
@@ -304,7 +310,7 @@ describe('each kind and way is joined from the page', () => {
   it('joins a vendor by claim: claim-by-address with the public address, and no fingerprint', async () => {
     const i = anInvitation('vendor', { address: PUBLIC_ADDRESS });
     serve(() => offerAnswer(i));
-    wallet.act.mockResolvedValue({ of: 'done', steps: 1, relayed: 1 });
+    wallet.act.mockResolvedValue({ of: 'done', steps: 1 });
     const { container } = draw(i, 'member');
     await shown(container, '[data-way=claim]');
     expect(text(container)).toContain(PUBLIC_ADDRESS);
@@ -330,7 +336,6 @@ describe('what the page does when the act does not finish', () => {
       of: 'stopped',
       step: 1,
       steps: 2,
-      relayed: 0,
       unconfirmed: 0,
       why: 'check-failed',
       refused: 'act.join-by-code.why.not-taken'
@@ -340,8 +345,8 @@ describe('what the page does when the act does not finish', () => {
     await shown(container, '[data-stopped]');
     expect(text(container)).toContain('step 1 of 2');
     expect(heldFor(i.id)).toBe(i.token);
-    expect((on(container, '[data-action=accept]') as HTMLButtonElement).disabled).toBe(false);
-    wallet.joinByCode.mockResolvedValueOnce({ of: 'done', steps: 2, relayed: 1 });
+    expect(on(container, '[data-action=accept]')?.hasAttribute('disabled')).toBe(false);
+    wallet.joinByCode.mockResolvedValueOnce({ of: 'done', steps: 2 });
     await press(container, 'accept');
     await shown(container, '[data-join-card=done]');
     expect(wallet.joinByCode).toHaveBeenCalledTimes(2);
@@ -356,7 +361,6 @@ describe('what the page does when the act does not finish', () => {
       of: 'stopped',
       step: 1,
       steps: 2,
-      relayed: 0,
       unconfirmed: 0,
       why: 'check-failed',
       refused: 'act.claim-by-address.why.not-taken'
@@ -373,7 +377,6 @@ describe('what the page does when the act does not finish', () => {
       of: 'stopped',
       step: 1,
       steps: 2,
-      relayed: 0,
       unconfirmed: 0,
       why: 'check-failed',
       refused: 'act.join-by-code.why.not-taken'
@@ -385,12 +388,11 @@ describe('what the page does when the act does not finish', () => {
     expect(text(second.container)).toContain('fingerprint your wallet showed');
   });
 
-  /* RED WHEN: a stop after the wallet handed over transactions (sent, or not confirmed) says the proof did not reach the network or that nothing was sent; or a stop that handed over none loses its own words. */
+  /* RED WHEN: a stop after the wallet handed over transactions (which may land) says the proof did not reach the network or that nothing was sent; or a stop that handed over none loses its own words. */
   it('says the proof may already have been sent, and to wait and open the link again, when the wallet handed it over before it stopped', async () => {
-    for (const [relayed, unconfirmed, handed] of [
-      [0, 1, true],
-      [1, 0, true],
-      [0, 0, false]
+    for (const [unconfirmed, handed] of [
+      [1, true],
+      [0, false]
     ] as const) {
       const i = anInvitation('signer');
       serve(() => offerAnswer(i));
@@ -398,17 +400,16 @@ describe('what the page does when the act does not finish', () => {
         of: 'stopped',
         step: 3,
         steps: 4,
-        relayed,
         unconfirmed,
-        why: 'relay-refused',
+        why: 'call-refused',
         refused: 'act.seat-invited.why.not-sent'
       });
       const { container } = draw(i, 'member');
       await press(container, 'accept');
       await shown(container, '[data-stopped=not-sent]');
       const words = text(container);
-      expect(words.includes(EN['join.stopped.sent']!), `${relayed}/${unconfirmed}`).toBe(handed);
-      expect(words.includes(EN['join.stopped.notSent']!), `${relayed}/${unconfirmed}`).toBe(!handed);
+      expect(words.includes(EN['join.stopped.sent']!), `${unconfirmed}`).toBe(handed);
+      expect(words.includes(EN['join.stopped.notSent']!), `${unconfirmed}`).toBe(!handed);
       cleanup();
     }
     expect(EN['join.stopped.sent']).toMatch(
@@ -436,7 +437,6 @@ describe('what the page does when the act does not finish', () => {
       of: 'stopped',
       step: 1,
       steps: 2,
-      relayed: 0,
       unconfirmed: 0,
       why: 'check-failed',
       refused: 'act.seat-invited.why.already-seated'
@@ -445,8 +445,8 @@ describe('what the page does when the act does not finish', () => {
     await press(container, 'accept');
     await shown(container, '[data-stopped=already-seated]');
     expect(text(container)).toContain('already holds a seat');
-    const button = on(container, '[data-action=accept]') as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
+    const button = on(container, '[data-action=accept]')!;
+    expect(button.hasAttribute('disabled')).toBe(true);
     expect(container.querySelector(`#${button.getAttribute('aria-describedby')}`)?.getAttribute('data-stopped')).toBe(
       'already-seated'
     );
@@ -484,7 +484,7 @@ describe('what the page does when the act does not finish', () => {
   it("refreshes the person's companies when they go on after joining", async () => {
     const i = anInvitation('signer');
     serve(() => offerAnswer(i));
-    wallet.act.mockResolvedValue({ of: 'done', steps: 2, relayed: 1 });
+    wallet.act.mockResolvedValue({ of: 'done', steps: 2 });
     const { container } = draw(i, 'member');
     await press(container, 'accept');
     await press(container, 'go-on');

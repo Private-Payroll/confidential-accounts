@@ -20,6 +20,7 @@ import { type PaymentInFlight } from 'vaults-web-shared/vault-payment-in-flight.
 import { depositIntoCompanyVault } from 'vaults-web-shared/vault-private-deposit.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { readsUnproven } from './a-ledger-reading-unproven-transactions.js';
 import {
   accountCircuits,
   accountLedgerOf,
@@ -31,7 +32,6 @@ import {
   isOutput,
   LABEL,
   paymentsInFlight,
-  readsUnproven,
   type ThisTest,
   TOKEN,
   vaultLedgerOf
@@ -54,6 +54,7 @@ describe.skipIf(!KEYS_ON_DISK)(
     const {
       builder,
       service,
+      handOver,
       records,
       walletReads,
       signers,
@@ -88,6 +89,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       const done = await payPrivatelyFromCompanyVault(
         {
           ...pacing,
+          handOver,
           service,
           me,
           myRecordsKey: recordsKeypairFrom(me.companyKey).publicKey,
@@ -102,9 +104,9 @@ describe.skipIf(!KEYS_ON_DISK)(
         { order, payment: order.payments[0]! }
       );
 
-      /* ---- the chain applied exactly one more transaction, and the service paid for it as the vault's own coins ---- */
+      /* ---- the chain applied exactly one more transaction ---- */
       expect(chain.applied.slice(before).map((a) => [a.ok, a.error])).toEqual([[true, '']]);
-      expect(arrivals.at(-1)).toBe('proven-moving-the-vaults-own-coins');
+      expect(arrivals.at(-1)).toBe('payout');
       /* ---- the account records this person paid, against the run its signers approved ---- */
       const account = accountLedgerOf(chain.held(company));
       expect(account.movements.member(accountCircuits.paidMovementOf(fromHex(run.leaf)))).toBe(true);
@@ -172,7 +174,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       const looks: string[] = [];
       const watched = {
         ...real,
-        readTransaction: async (i: { transaction: string }) => {
+        readTransaction: async (i: { transaction: string; finish?: true }) => {
           const r = await real.readTransaction!(i);
           reads.push(r);
           return r;
@@ -198,11 +200,12 @@ describe.skipIf(!KEYS_ON_DISK)(
           builder: watched,
           inFlight,
           seatHere: anAdminsSeat,
-          service: {
-            ...service,
-            payout: async (v, tx) => {
+          service,
+          handOver: {
+            ...handOver,
+            toChain: async (tx, call) => {
               keptAtTheSend.push(await inFlight.get(vault));
-              return service.payout(v, tx);
+              await handOver.toChain(tx, call);
             }
           }
         },
@@ -248,6 +251,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       const { vault, note } = await aFundedVault();
       const doors = {
         ...pacing,
+        handOver,
         service,
         me,
         myRecordsKey: recordsKeypairFrom(me.companyKey).publicKey,
@@ -283,7 +287,7 @@ describe.skipIf(!KEYS_ON_DISK)(
 
       /* ---- one transaction, applied, paid for as the vault moving its own coins ---- */
       expect(chain.applied.slice(before).map((a) => [a.ok, a.error])).toEqual([[true, '']]);
-      expect(arrivals.at(-1)).toBe('proven-moving-the-vaults-own-coins');
+      expect(arrivals.at(-1)).toBe('merge');
       /* ---- the vault holds one note, worth both, and pays nobody: RED WHEN the merged coin is not the vault's or not the sum ---- */
       const held = async (n: { nonce: string; token: string; value: string }) =>
         (await builder().commitments({ vault, coin: n })).held;
@@ -336,6 +340,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       const { vault } = await aFundedVault();
       const doors = {
         ...pacing,
+        handOver,
         service,
         me,
         myRecordsKey: recordsKeypairFrom(me.companyKey).publicKey,
@@ -396,6 +401,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       const { vault } = await aFundedVault();
       const doors = {
         ...pacing,
+        handOver,
         service,
         me,
         myRecordsKey: recordsKeypairFrom(me.companyKey).publicKey,
@@ -417,7 +423,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       /* RED WHEN: the fee payer refuses a payment that spends two of the vault's coins, which the contract and the planner allow. */
       await payPrivatelyFromCompanyVault(doors, { order, payment: order.payments[0]! });
       expect(chain.applied.slice(before).map((a) => [a.ok, a.error])).toEqual([[true, '']]);
-      expect(arrivals.at(-1)).toBe('proven-moving-the-vaults-own-coins');
+      expect(arrivals.at(-1)).toBe('payout');
       expect(
         accountLedgerOf(chain.held(company)).movements.member(accountCircuits.paidMovementOf(fromHex(run.leaf)))
       ).toBe(true);
@@ -434,6 +440,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       const run = await anApprovedRun(vault, 100n);
       const doors = {
         ...pacing,
+        handOver,
         service,
         me,
         myRecordsKey: recordsKeypairFrom(me.companyKey).publicKey,
@@ -484,6 +491,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         payPrivatelyFromCompanyVault(
           {
             ...pacing,
+            handOver,
             service,
             me,
             myRecordsKey: recordsKeypairFrom(me.companyKey).publicKey,
@@ -500,7 +508,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       ).rejects.toThrow();
       /* The account's own check stops it inside the call, before anything reaches the service. */
       expect(chain.applied.length).toBe(applied);
-      expect(arrivals.filter((a) => a === 'proven-moving-the-vaults-own-coins')).toEqual([]);
+      expect(arrivals.filter((a) => a === 'payout' || a === 'merge')).toEqual([]);
     });
 
     /** The payout of a funded vault to one person, built on the device for the chain as it stands and not sent. */
@@ -529,7 +537,14 @@ describe.skipIf(!KEYS_ON_DISK)(
             indexerWsUri: 'wss://indexer.example/api/v3/graphql/ws'
           }
         }),
-        chain: await service.payoutState(vault),
+        chain: (await builder().chainAtOneBlock({
+          vault,
+          account: company,
+          indexer: {
+            indexerUri: 'https://indexer.example/api/v3/graphql',
+            indexerWsUri: 'wss://indexer.example/api/v3/graphql/ws'
+          }
+        }))!,
         /* The vault's secret, read back from the company's records and opened on this device, as a payment out opens it. */
         secret: await theSecretReadBack(vault)
       });

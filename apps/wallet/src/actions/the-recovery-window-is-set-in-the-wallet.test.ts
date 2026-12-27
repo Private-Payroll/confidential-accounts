@@ -42,18 +42,24 @@ vi.mock('vaults-web-shared/vault-page-doors.js', async (real) => {
   const actual = await real<typeof VaultPageDoors>();
   return {
     ...actual,
-    judgeIn: (here: Pick<VaultPageDoors.DirectoryHere, 'dir' | 'records'>) =>
-      Object.assign(
-        (filer: string | null, _kind: string, _key: string, read: { version: number; digest: string }) => {
-          if (filer === null || !here.dir.seats.some((x) => x.signingKey === filer.toLowerCase()))
-            return 'no seat of the directory filed it';
-          const entry = here.records.notYetAnchored.find((e) => e.version === read.version);
-          if (entry === undefined) return 'code:not-entered';
-          return entry.digest === read.digest ? null : 'code:not-the-anchored-bytes';
-        },
-        { withheld: () => null }
-      ),
-    filingRefusalCodeOf: (why: string) => (why.startsWith('code:') ? why.slice(5) : actual.filingRefusalCodeOf(why))
+    judgeIn: (here: Pick<VaultPageDoors.DirectoryHere, 'dir' | 'records'>) => {
+      const refusal = (
+        filer: string | null,
+        _kind: string,
+        _key: string,
+        read: { version: number; digest: string }
+      ): { code: string; says: string } | null => {
+        if (filer === null || !here.dir.seats.some((x) => x.signingKey === filer.toLowerCase()))
+          return { code: 'other', says: 'no seat of the directory filed it' };
+        const entry = here.records.notYetAnchored.find((e) => e.version === read.version);
+        const code = entry === undefined ? 'not-entered' : 'not-the-anchored-bytes';
+        return entry?.digest === read.digest ? null : { code, says: `code:${code}` };
+      };
+      return Object.assign((...of: Parameters<typeof refusal>) => refusal(...of)?.says ?? null, {
+        refusal,
+        withheld: () => null
+      });
+    }
   };
 });
 
@@ -67,7 +73,7 @@ const keyAt = keyAtZero;
 const seatOf = (n: number, role: 'admin' | 'approver' | null) => seatOfCompany(COMPANY, n, role);
 const reachOf = (me: Seat, s: Service, co: Company) => reachOfRecord(RECORD, me, s, co);
 const intent = (seconds: number): ActIntent => intentOf('set-recovery-window', COMPANY, { seconds: String(seconds) });
-const ctxOf = (i: ActIntent) => ctxOfAct(i, 'setting the window');
+const ctxOf = (i: ActIntent) => ctxOfAct(i);
 const actionFor = (me: Seat, s: Service, co: Company) =>
   setRecoveryWindowAction(actDoors(async () => reachOf(me, s, co)));
 const setBy = async (me: Seat, s: Service, co: Company, seconds: number) => {

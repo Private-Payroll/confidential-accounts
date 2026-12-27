@@ -9,7 +9,8 @@ import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 
 import { describeFailure } from '../lib/failure-text.js';
 import { STARS_PER_NIGHT } from './amount.js';
-import type { ChainAnswer, PendingOutcome } from './pending.js';
+import type { PendingOutcome } from './pending.js';
+import type { ChainReader } from './seen-on-the-chain.js';
 import { feeFromRecipe, unshieldedStarsTo, unsignedUnshieldedInputs } from './send-recipe.js';
 import {
   authorisedAndProven,
@@ -238,14 +239,12 @@ export interface SendDoors {
     }) => void;
     readonly settle: (key: string, outcome: PendingOutcome) => void;
   };
-  /** The chain asked by identifier; absent, only the home screen watches the written record. */
-  readonly transactionStatus?: (identifier: string) => Promise<ChainAnswer>;
+  /** The chain, asked beside the submission; absent, only the home screen watches the written record. */
+  readonly chain?: ChainReader;
   /** The transaction's time to live; one hour when absent. */
   readonly ttlMs?: number;
   /** How often the unknown middle re-asks the chain. */
   readonly watchEveryMs?: number;
-  /** How far past the TTL "not found" becomes "failed" — see pending.ts. */
-  readonly settleMarginMs?: number;
 }
 
 export interface SendController {

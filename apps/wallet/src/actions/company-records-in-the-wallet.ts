@@ -4,7 +4,7 @@
  */
 import { NETWORK } from 'midnight-identity/network';
 import { type AssetRegistry, assets as theAssets } from 'vaults-core/core/assets.js';
-import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { fromHex, type Hex, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
 import type { PaymentsAmong } from 'vaults-core/core/ledger.js';
 import type { SealedProposal } from 'vaults-core/core/types.js';
 import type { NetworkName } from 'vaults-core/midnight/network.js';
@@ -12,16 +12,19 @@ import { openOneOff } from 'vaults-core/midnight/one-off-record.js';
 import { buildOneOffRun, type DetailsOfKind } from 'vaults-core/midnight/payout-tree.js';
 import { detailsOfKind } from 'vaults-core/midnight/vault-details.js';
 import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
-import { HttpCompanyRecordStore, readsJoinedIn } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { HttpCompanyRecordStore } from 'vaults-web-shared/http-company-record-store.js';
 import { readPeopleHere } from 'vaults-web-shared/people-read-here.js';
 import { firstFiledThrough } from 'vaults-web-shared/roster-through-the-view.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
+import { readsJoinedIn } from 'vaults-web-shared/sealed-store-reach.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
 import { type TreeKept } from 'vaults-web-shared/tree-kept-here.js';
 import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
 import { readVendorsWithKeys } from 'vaults-web-shared/vendors-on-device.js';
 
-import { type CompanyReach, proposalsInTheView, runsInTheView } from './company-reach.js';
+import { enteredFor, proposalsInTheView, runsInTheView } from './company-doors-of-the-step.js';
+import { type CompanyReach } from './company-reach.js';
+import { readEnteringTheirs } from './payees-read-entering.js';
 import { policiesInTheWallet } from './policy-doors-in-the-wallet.js';
 
 /** The account's and the vault's pure circuits every payment action computes with, read from the compiled contracts this wallet ships. */
@@ -72,22 +75,33 @@ export function companyRecordsFor(r: CompanyReach, reach: RecordsReach, pure: Pu
   return {
     directory,
     people: () =>
-      readPeopleHere({
-        company: withCompanyKeys({ id: r.accountId, label: r.label }, r.companyKeys),
-        view: r.stepView.current(),
-        directory,
-        network,
-        claimRefusal: signedClaimRefusal
-      }),
+      readEnteringTheirs(r, 'person', () =>
+        readPeopleHere({
+          company: withCompanyKeys({ id: r.accountId, label: r.label }, r.companyKeys),
+          view: r.stepView.current(),
+          directory,
+          network,
+          claimRefusal: signedClaimRefusal
+        })
+      ),
     vendors: () =>
-      readVendorsWithKeys({ id: r.accountId, label: r.label }, r.companyKeys, {
-        view: r.stepView.current(),
-        directory,
-        network,
-        claimRefusal: signedClaimRefusal
-      }),
+      readEnteringTheirs(r, 'vendor', () =>
+        readVendorsWithKeys({ id: r.accountId, label: r.label }, r.companyKeys, {
+          view: r.stepView.current(),
+          directory,
+          network,
+          claimRefusal: signedClaimRefusal
+        })
+      ),
     state: (id) => firstFiledThrough(r.stepView, r.accountId, 'state', id),
     runs: runsInTheView(r),
+    ownRuns: {
+      own: signingPublicKeyOf(r.seat.signingSecret as Hex),
+      keys: r.companyKeys,
+      entered: enteredFor(r),
+      called: async (key) =>
+        (await r.roster()).signers.find((s) => s.signingPublicKey.toLowerCase() === key.toLowerCase())?.name ?? null
+    },
     proposals: proposalsInTheView(r),
     roundsOnChain: (chainIds) =>
       r.builder.roundsOnChain({ account: r.account, indexer: r.chain.indexer, chainIds, seat: r.seat.signingSecret }),

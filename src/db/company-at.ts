@@ -34,11 +34,6 @@ export class CompanyWritesAt extends CompanyReadsAt {
     return this.store.writeIn(this.scope, (s) => fn(opsIn(s)));
   }
 
-  /** Renews this company's claim `key` taken at `position`; false when another request took it since. */
-  renewClaim(key: string, position: number): Promise<boolean> {
-    return this.write((ops) => ops.renewClaim(key, position));
-  }
-
   /** Lets go of this company's claim `key` taken at `position`. */
   releaseClaim(key: string, position: number): Promise<void> {
     return this.write((ops) => ops.releaseClaim(key, position));

@@ -59,17 +59,16 @@ describe('the settings, parsed', () => {
     vi.unstubAllEnvs();
   });
 
-  it('leaves the private state password out of what a process holds', () => {
-    // RED WHEN: the password is parsed with the rest, and so sits in the settings for the life of the process.
+  it('starts where a setting it no longer has is still set, and does not keep its value', () => {
+    // RED WHEN: an environment written for an earlier release is refused, or a name nothing asks for is held.
     const parsed = settingsFrom({ MIDNIGHT_PRIVATE_STATE_PASSWORD: 'not-a-secret: a test literal' });
-    expect(JSON.stringify(parsed)).not.toContain('a test literal');
+    expect(parsed).toEqual(settingsFrom({}));
   });
 });
 
 describe('what the service needs and was not given', () => {
   const all = {
     DATABASE_URL: 'postgres://u@h/d',
-    MIDNIGHT_PROVER_URL: 'http://127.0.0.1:1',
     ...Object.fromEntries([...TOKEN_SETTINGS].map((name) => [name, 'aTestProjectToken']))
   };
 
@@ -77,14 +76,13 @@ describe('what the service needs and was not given', () => {
     // RED WHEN: the refusal stops at the first missing setting, or takes a blank line for a value.
     const said = requiredSettingsMissing({ DATABASE_URL: '  ' });
     expect(said).toContain('DATABASE_URL is not set');
-    expect(said).toContain('MIDNIGHT_PROVER_URL is not set');
   });
 
   it('says nothing when each has a value, and names only the one without', () => {
     // RED WHEN: a setting the service starts without today is made one it needs.
     expect(requiredSettingsMissing(all)).toBe('');
-    const said = requiredSettingsMissing({ ...all, MIDNIGHT_PROVER_URL: undefined });
-    expect(said.match(/\S+ is not set/gu)).toEqual(['MIDNIGHT_PROVER_URL is not set']);
+    const said = requiredSettingsMissing({ ...all, DATABASE_URL: undefined });
+    expect(said.match(/\S+ is not set/gu)).toEqual(['DATABASE_URL is not set']);
   });
 });
 

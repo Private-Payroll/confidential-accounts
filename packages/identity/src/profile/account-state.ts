@@ -34,18 +34,20 @@ export function seatsInAccountState(serialized: Uint8Array, fields: Pick<Account
 }
 
 /**
- * Who holds an account, what it asks for, and the vaults it has adopted.
+ * Who holds an account, what it asks for, the vaults it has adopted and those it has retired.
  * @param policyBarKey the key the account's own `policyBarKey` makes, from the caller's compiled contract.
  */
 export function holdersInAccountState(
   serialized: Uint8Array,
-  fields: Pick<AccountFields, 'signerLeaves' | 'threshold' | 'thresholds' | 'vaults'>,
+  fields: Pick<AccountFields, 'signerLeaves' | 'threshold' | 'thresholds' | 'vaults' | 'retiredAt'>,
   policyBarKey: string
 ): Omit<AccountHolders, 'founding' | 'foundingCommittee'> {
+  const adoptedVaults = Object.freeze([...fields.vaults].map(hexOf));
   return Object.freeze({
     ...seatsInAccountState(serialized, fields),
     ...governanceInAccountState(fields, policyBarKey),
-    adoptedVaults: Object.freeze([...fields.vaults].map(hexOf))
+    adoptedVaults,
+    retiredVaults: Object.freeze(vaultsInAccountState(fields).filter((v) => !adoptedVaults.includes(v)))
   });
 }
 

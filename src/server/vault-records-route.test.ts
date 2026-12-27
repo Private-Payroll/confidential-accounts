@@ -7,8 +7,13 @@ import { readFileSync } from 'node:fs';
 import express from 'express';
 import { type Hex, newSigningKeypair, newWrappingKeypair } from 'vaults-core/core/crypto.js';
 import { startNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
-import { vaultRecordEntry } from 'vaults-core/midnight/record-manifest.js';
-import { signFiling, toWire, type WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
+import { type ManifestEntryBody, signManifestEntry, vaultRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import {
+  signFiling,
+  toWire,
+  type VaultRecordsUnder,
+  type WireRecord
+} from 'vaults-core/midnight/sealed-record-wire.js';
 import { FILING_REFUSAL } from 'vaults-core/midnight/seat-directory.js';
 import { DepositJournalInStore, PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
 import {
@@ -26,13 +31,10 @@ import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-c
 import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { portOf } from 'vaults-core/testing/port-of.js';
 import { readEachOf } from 'vaults-core/testing/vault-records-kept-in-memory.js';
-import {
-  type FilingJudge,
-  FilingNotBelieved,
-  type FreshJudge,
-  HttpSealedPoolStore
-} from 'vaults-web-shared/http-sealed-pool-store.js';
-import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-on-device.js';
+import { HttpSealedPoolStore } from 'vaults-web-shared/http-sealed-pool-store.js';
+import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-refusals.js';
+import type { FilingJudge, FreshJudge } from 'vaults-web-shared/sealed-store-reach.js';
+import { FilingNotBelieved } from 'vaults-web-shared/sealed-store-refusals.js';
 import { serviceAnswered } from 'vaults-web-shared/service-transport.js';
 import { readRoutesOverSend } from 'vaults-web-shared/testing/service-routes-in-memory.js';
 import { manifestKept, storeReachOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
@@ -51,6 +53,8 @@ const GBP = 'aa'.repeat(32);
 let base = '';
 let server: ReturnType<express.Express['listen']>;
 let stores: Record<WireRecord, MemorySealedPoolStore>;
+/** The entries each filing the store kept was handed with. */
+const filedWith: ManifestEntryBody[][] = [];
 let loseNext = 0;
 let refuseNext: string | null = null;
 const asked: { person: string; vault: string; record: WireRecord; act: string; filer?: Hex }[] = [];
@@ -145,7 +149,15 @@ beforeAll(async () => {
     companyCheck
   );
   const readEach = readEachOf((r) => stores[r]);
-  app.use(vaultRecordsRoutes({ records: { under: () => ({ of: (r) => racy(stores[r], r), readEach }) }, mayTouch }));
+  const file: VaultRecordsUnder['file'] = async (r, v, rec, entries) => {
+    const newest = await stores[r].get(v);
+    if (newest?.version !== rec.version || newest.filedBy?.signature !== rec.filedBy?.signature)
+      await racy(stores[r], r).put(v, rec);
+    filedWith.push(entries.map(({ filedBy: _signed, ...body }) => body));
+  };
+  app.use(
+    vaultRecordsRoutes({ records: { under: () => ({ of: (r) => racy(stores[r], r), file, readEach }) }, mayTouch })
+  );
   await new Promise<void>((resolve) => {
     server = app.listen(0, '127.0.0.1', () => resolve());
   });
@@ -214,6 +226,26 @@ describe("a vault's sealed records, from the page to the server and back", () =>
       direct.put(VAULT, sealPool(VAULT, { notes: [] }, await signers(), before + 5, 'deposit-journal')),
       'RED WHEN: a gap is filed, or reported as anything but a refusal'
     ).rejects.toThrow(/was not filed: the next version of this record is \d+, so nothing has been written/);
+  });
+
+  it('A FILING IS TAKEN ONLY WITH ITS ENTRY, AND THE SAME ONE SENT AGAIN AFTER A LOST ANSWER IS ONE FILING', async () => {
+    const before = (await stores.pool.versions(VAULT)).length;
+    const rec = signFiling('pool', sealPool(VAULT, { notes: [] }, await signers(), before + 1), ADA.secret);
+    const at = `/api/accounts/${CO}/vaults/${VAULT}/records/pool/${before + 1}`;
+    const put = (more: object) =>
+      sendAs('ada')(at, { method: 'PUT', body: JSON.stringify({ ...toWire('pool', rec), ...more }) });
+    const alone = await put({});
+    /* RED WHEN: a version is filed with no entry, so its vault stops until its filer comes back. */
+    expect([alone.status, String(bodyField(alone.body, 'why'))]).toEqual([
+      422,
+      expect.stringMatching(/came without its entry in the company's records.*Reload the page and do it again/u)
+    ]);
+    expect((await stores.pool.versions(VAULT)).length).toBe(before);
+    const entries = [signManifestEntry(CO, vaultRecordEntry('pool', rec), ADA.secret)];
+    expect((await put({ entries })).status).toBe(201);
+    /* RED WHEN: the same filing sent again is told another took its version, so what was filed is filed once more. */
+    expect((await put({ entries })).status).toBe(201);
+    expect((await stores.pool.versions(VAULT)).length).toBe(before + 1);
   });
 
   it('A FILING NOBODY SIGNED, OR SIGNED FOR ANOTHER RECORD, IS REFUSED BEFORE THE STORE IS ASKED', async () => {
@@ -356,24 +388,19 @@ describe("a vault's sealed records, from the page to the server and back", () =>
     ).toEqual([BOB.publicKey]);
   });
 
-  it("A VERSION FILED FROM THE PAGE IS ENTERED IN ITS COMPANY'S RECORDS ONCE THE STORE HAS IT, AND ONE REFUSED IS NOT", async () => {
-    const entered = manifestKept();
-    const store = new HttpSealedPoolStore(
-      'payment-journal',
-      storeReachOver(served('ada'), CO, entered.manifest),
-      ADA.secret,
-      roster
-    );
+  it("A VERSION FILED FROM THE PAGE IS ENTERED IN ITS COMPANY'S RECORDS IN THE SAME REQUEST, AND ONE REFUSED IS NOT", async () => {
+    const store = pageStore('payment-journal', served('ada'));
     const next = (await store.versions(VAULT)).length + 1;
+    filedWith.length = 0;
     await store.put(VAULT, sealPool(VAULT, { attempts: [] }, await signers(), next, 'payment-journal'));
     const filed = sealedOf((await store.versions(VAULT)).at(-1)!);
     /* RED WHEN: a version the store kept is not entered, or is entered as other bytes than what this seat signed. */
-    expect(entered.filed).toEqual([[vaultRecordEntry('payment-journal', filed)]]);
+    expect(filedWith).toEqual([[vaultRecordEntry('payment-journal', filed)]]);
     /* RED WHEN: a version the store refused is entered - an entry for a filing nobody holds stops every device's fold. */
     await expect(
       store.put(VAULT, sealPool(VAULT, { attempts: [] }, await signers(), next, 'payment-journal'))
     ).rejects.toThrow();
-    expect(entered.filed).toHaveLength(1);
+    expect(filedWith).toHaveLength(1);
   });
 
   it('A JOURNAL PAST A MEGABYTE IS STILL FILED: a fifty-person payroll passes that in under two years', async () => {
@@ -414,7 +441,15 @@ describe("a vault's sealed records, from the page to the server and back", () =>
     expect(nobody.status, "RED WHEN: a vault's records are served to nobody").toBe(401);
     const stranger = await sendAs('bob')(`/api/accounts/${CO}/vaults/${VAULT}/records/pool`, { method: 'GET' });
     expect(stranger.status, 'RED WHEN: the answer to who may read is not asked, or not obeyed').toBe(403);
-    await expect(pageStore('pool', served('bob')).get(VAULT)).rejects.toThrow(/this person may not read/);
+    await expect(pageStore('pool', served('bob')).get(VAULT)).rejects.toThrow(
+      /has not recorded this vault as one of this company's yet.*press Finish/u
+    );
+    const listed = await sendAs('bob')(`/api/accounts/${CO}/vault-records/read`, {
+      method: 'POST',
+      body: JSON.stringify({ records: [{ vault: VAULT, record: 'pool' }] })
+    });
+    /* RED WHEN: a vault not recorded yet is told by its raw address, or as one a signer of the company may not read. */
+    expect(JSON.stringify(listed.body)).not.toContain(VAULT);
     const filing = await sendAs('bob')(`/api/accounts/${CO}/vaults/${VAULT}/records/pool/9`, {
       method: 'PUT',
       body: JSON.stringify(
@@ -458,7 +493,10 @@ describe("a vault's sealed records, from the page to the server and back", () =>
       if (init.method === 'PUT') {
         sends += 1;
         await sendAs('ada')(path, init);
-      } else reads.push(path);
+        /* Told its version is taken, by a service that does not take the same filing twice. */
+        return { status: 409, body: { refused: 'version-already-filed', record: 'payment-journal', version: next } };
+      }
+      reads.push(path);
       return sendAs('ada')(path, init);
     };
     await expect(

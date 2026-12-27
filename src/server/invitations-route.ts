@@ -41,6 +41,7 @@ import {
   signerSeatNow
 } from './seat-directory-route.js';
 import { type Answer, letGo, WITHDRAWAL_RACED } from './seat-request-let-go.js';
+import { seatRequestFiled } from './seat-requested-again.js';
 import type {} from './signed-in-request.js';
 
 /** What these routes need of the service's store. */
@@ -309,18 +310,10 @@ export const invitationRoutes = (deps: {
         }
       : { ...invite, acceptedAt: pending.createdAt, subjectId: pending.id };
     try {
-      const filed = await link.fileSeatRequest(pending, invite, after);
+      const directory = () => directoryByLink({ invite, link });
+      const filed = await seatRequestFiled(link, directory, pending, invite, after);
       if (filed === 'not-found') return closedAnswer('not-found');
-      if (filed === 'already-on-this-account') {
-        return {
-          status: 409,
-          body: {
-            refused: 'already-on-this-account',
-            error:
-              'that person is already on this company, so this invitation is not theirs to accept. Nothing was sent.'
-          }
-        };
-      }
+      if (filed !== 'filed') return filed;
       return { status: 201, body: { id: pending.id } };
     } catch (e) {
       if (!(e instanceof VersionMoved)) throw e;

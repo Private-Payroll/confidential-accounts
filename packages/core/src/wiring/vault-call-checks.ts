@@ -39,6 +39,16 @@ const RULES = {
 /** The kinds of call to one of the company's vaults that are paid for. */
 export type VaultCallKind = keyof typeof RULES;
 
+/** Those kinds, listed as the table holds them. */
+export const VAULT_CALL_KINDS = [
+  'vault-retire',
+  'vault-secret',
+  'vault-copy',
+  'payout',
+  'merge',
+  'public-payout'
+] as const satisfies readonly VaultCallKind[];
+
 /** Whether `kind` names one of the vault calls the table holds. */
 export const isVaultCallKind = (kind: string): kind is VaultCallKind =>
   Object.prototype.hasOwnProperty.call(RULES, kind);

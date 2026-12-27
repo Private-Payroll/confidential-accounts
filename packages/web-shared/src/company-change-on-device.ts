@@ -4,7 +4,6 @@ import type { AccountGovernance } from 'midnight-identity/profile/records-key';
 import { assetIdBytes, NO_ASSET } from 'vaults-core/core/assets.js';
 import { type KeysHeld, sealingWith } from 'vaults-core/core/company-key.js';
 import { commit, type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
-import { DEVICE_RAISE_VERSION } from 'vaults-core/core/device-raise.js';
 import {
   type GovernancePayloadBody,
   proposalFilingRefusal,
@@ -21,20 +20,18 @@ import { changeCheckedHere, riseWaitsForTheDirectory } from './company-change-re
 import { sameGovernance } from './governance-compared.js';
 import type { GovernanceOnTheWire, GovernedCallOrder, OpenedRound, ProposalIdentity } from './governed-call-builder.js';
 import {
-  filerHere,
+  builtAndHandedOver,
   type GovernedCallDoors,
   HEX64,
   hexOfBytes,
-  onChainHere,
   opensFor,
-  type RoundOnThePage,
-  theRoundAsked,
-  waitFor
+  raiseSeenHere,
+  type RoundOnThePage
 } from './governed-call-on-device.js';
 import type { PayKeyOnTheWire, RaiseGovernanceOrder, RaisePayKeyOrder } from './governed-call-wire.js';
-import { handedOver, refusedBeforeSending } from './hand-over.js';
+import { RECORDED_ALREADY, refusedBeforeSending } from './hand-over.js';
 import { NothingToApprove } from './proposal-approved-on-device.js';
-import { FiledNotEntered, type RecordsEntered } from './record-entered-here.js';
+import { FiledNotEntered, filedWithItsEntries, type RecordsEntered } from './record-entered-here.js';
 import { NotOpenedOnThisDevice } from './round-opened-here.js';
 import { assetBlindingHere, standingOnChainHere } from './run-rebuilt-here.js';
 import { refuseWhatALeaverFiledHere } from './seats-leaving-here.js';
@@ -316,7 +313,7 @@ function governanceFiledHere(
   return { filing, opened };
 }
 
-/** A change the company holds no proposal for, written down here, raised and entered once sent; checked before
+/** A change the company holds no proposal for, written down here, with its entry, and raised; checked before
  * anything is built. Returns the proposal once the chain holds it, or says it was sent and not yet seen. */
 async function writtenDownAndRaisedHere(
   doors: GovernanceDoors,
@@ -347,30 +344,20 @@ async function writtenDownAndRaisedHere(
     );
   }
   const { filing, opened } = governanceFiledHere(doors, input, identity, salt);
-  doors.progress?.('reading-the-chain');
-  const chain = await service.callState(doors.accountId);
-  doors.progress?.('building');
-  const { tx } = await doors.builder.governedCall({
-    account: chain.account,
-    material: doors.material,
-    chain,
-    opened,
-    order: raiseOrderOf(input.change, governanceHalf(salt, opened, await blinding()), identity.chainId)
-  });
-  doors.progress?.('sending');
   const file = service.file;
-  const answer = await handedOver(doors.handOver, {
-    tx,
-    call: { kind: 'account-call', contract: chain.account, circuit: 'propose' },
-    viaService: () => file(doors.accountId, { proposal: filing, tx, version: DEVICE_RAISE_VERSION, salt }),
-    before: () => file(doors.accountId, { proposal: filing, salt }),
-    after: () => service.standing(filing.id)
+  await builtAndHandedOver(doors, {
+    opened,
+    order: raiseOrderOf(input.change, governanceHalf(salt, opened, await blinding()), identity.chainId),
+    before: () =>
+      filedWithItsEntries(doors.filing.entered, [proposalEntry(doors.accountId, filing)], (entries) =>
+        file(doors.accountId, { proposal: filing, salt, entries })
+      )
   });
-  const sent = await onChainHere(doors, theRoundAsked(answer, filing.id, identity.chainId));
-  await proposalEntered(doors, proposalEntry(doors.accountId, filing));
-  const round = sent.raisedAt
-    ? sent
-    : await waitFor(doors, 'this proposal', filing.id, (r) => Boolean(r.raisedAt), sent);
+  const round = await raiseSeenHere(doors, 'this proposal', {
+    id: filing.id,
+    chainId: identity.chainId,
+    status: 'open'
+  });
   return { round, opened };
 }
 
@@ -385,34 +372,17 @@ async function sentAgainHere(
   blinding: () => Promise<string>,
   round: RoundOnThePage
 ): Promise<RoundHere> {
-  const { service } = doors;
   /* Opened again for a send: the half of its raise, the change it seals, is read only for one. */
   const opened = await opensFor(doors)(round.id, input.viewingKey, true);
   /* Sent again, it is still a raise: checked as one before anything is built, and refused if a signer on their way out filed it. */
   await check();
   await refuseWhatALeaverFiledHere(doors, input.viewingKey, round.id, opened);
-  doors.progress?.('reading-the-chain');
-  const chain = await service.callState(doors.accountId);
-  doors.progress?.('building');
-  const { tx } = await doors.builder.governedCall({
-    account: chain.account,
-    material: doors.material,
-    chain,
+  await builtAndHandedOver(doors, {
     opened,
-    order: raiseOrderOf(input.change, governanceHalf(opened.salt, opened, await blinding()), opened.chainId)
+    order: raiseOrderOf(input.change, governanceHalf(opened.salt, opened, await blinding()), opened.chainId),
+    before: RECORDED_ALREADY
   });
-  doors.progress?.('sending');
-  const answer = await handedOver(doors.handOver, {
-    tx,
-    call: { kind: 'account-call', contract: chain.account, circuit: 'propose' },
-    viaService: () => service.send(round.id, { tx, version: DEVICE_RAISE_VERSION, filer: filerHere(doors) }),
-    after: () => service.standing(round.id)
-  });
-  const sent = await onChainHere(doors, theRoundAsked(answer, round.id, opened.chainId));
-  return {
-    round: sent.raisedAt ? sent : await waitFor(doors, 'this proposal', round.id, (r) => Boolean(r.raisedAt), sent),
-    opened
-  };
+  return { round: await raiseSeenHere(doors, 'this proposal', round), opened };
 }
 
 /** A governance change taken as far as this device can: found or written down and raised, approved by this seat

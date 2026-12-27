@@ -9,6 +9,7 @@ import { type Hex, toHex } from 'vaults-core/core/crypto.js';
 import { openRoster } from 'vaults-core/core/roster-record.js';
 import type { Signer } from 'vaults-core/core/types.js';
 import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { manifestFollowing, recordsEnteredFor } from 'vaults-web-shared/record-entered-here.js';
 import { offerVaultKeysHere } from 'vaults-web-shared/roster-filed-here.js';
 import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { rosterFollowed } from 'vaults-web-shared/vault-keys-given.js';
@@ -102,15 +103,16 @@ aCompanyOfTwoSeats(
       await keptNow.account({ ...sealAccount(account, KEY, [], 0), memberUserIds: ['ada', 'bo'] });
       await offerFrom(ADA, 'sig_ada');
       await offerFrom(BO, 'sig_bo');
+      const view = viewOver(apiAs('ada'), CO);
       followed = await rosterFollowed({
-        view: viewOver(apiAs('ada'), CO),
+        view,
         accountId: CO,
         label: LABEL,
         account: ADDRESS,
         signingSecret: ADA.signingSecret as Hex,
         companyKeys: KEYS,
         reads: acmeReads,
-        entered: ADA.entered
+        entered: recordsEnteredFor(manifestFollowing(view), CO, ADA.signingSecret as Hex)
       }).catch((e: unknown) => {
         stopped = e;
         return null;

@@ -23,7 +23,7 @@ import type { VaultBuilderClient } from './vault-worker-client.js';
 const RETIRED_BY = '0d'.repeat(32) as Hex;
 const DEPLOY_HELD =
   "this is not a vault this company can use: a vault is held from its first transaction by the company's committee, at " +
-  "the company's threshold, and this one is held by other keys, at another threshold, or was changed. Nothing was sent.";
+  "the company's threshold, and this one is held by other keys, at another threshold, or was changed.";
 
 /** The chain after the change: read as deployed, the vault is held by other keys; read as it is today, by the company's. */
 const movedSince = (log: string[], today: string | null = null): VaultBuilderClient => ({
@@ -47,11 +47,12 @@ describe('A RETIRED VAULT ADOPTED AGAIN AFTER ITS SUPER ADMINS CHANGED', () => {
         builder: movedSince(log),
         again: RETIRED_BY
       },
-      VAULT
+      { resume: VAULT }
     );
     /* RED WHEN: a vault adopted again is held to its deploy's committee, which no change since can match, so the money paid into it is reached by no device. */
     expect(log).toEqual([
       'read who holds it today',
+      'recorded the vault',
       'read the block here',
       'read the block here',
       'read the block here'
@@ -71,12 +72,12 @@ describe('A RETIRED VAULT ADOPTED AGAIN AFTER ITS SUPER ADMINS CHANGED', () => {
         service: serviceFrom([held], log),
         builder: movedSince(log)
       },
-      VAULT
+      { resume: VAULT }
     ).catch((x: unknown) => x);
     expect(first).toBeInstanceOf(VaultNotTheCompanys);
     const today =
       "this is not a vault this company can use: it is held now by other keys, or at another threshold, than your company's super admins hold. " +
-      'Have the super admins make their change again, which moves every vault the company holds or retired, then adopt it again. Nothing was sent.';
+      'Have the super admins make their change again, which moves every vault the company holds or retired, then adopt it again.';
     const e = await createCompanyVault(
       {
         ...pacing,
@@ -87,10 +88,10 @@ describe('A RETIRED VAULT ADOPTED AGAIN AFTER ITS SUPER ADMINS CHANGED', () => {
         builder: movedSince(log, today),
         again: RETIRED_BY
       },
-      VAULT
+      { resume: VAULT }
     ).catch((x: unknown) => x);
     /* RED WHEN: a vault adopted again and held today by other keys is carried on, or is told to be replaced by a new vault, which leaves its money where it is. */
     expect(e).toBeInstanceOf(VaultNotTheCompanys);
-    expect(e instanceof Error ? e.message : e).toBe(today);
+    expect(e instanceof Error ? e.message : e).toBe(`${today} Nothing was sent.`);
   });
 });

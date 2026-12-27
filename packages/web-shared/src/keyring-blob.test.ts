@@ -3,6 +3,7 @@ import type { SeatOpening } from 'midnight-identity/profile/records-key';
 import { fromHex, randomBytes, seal, signingPublicKeyOf, toHex, unseal, wrapKey } from 'vaults-core/core/crypto.js';
 import { MADE_ON_THE_DEVICE } from 'vaults-core/core/founding-request.js';
 import { inboxPublicKey } from 'vaults-core/core/sealed-records.js';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -342,7 +343,7 @@ describe('the parts of saved keys that open nothing', () => {
     };
     const creation = {
       ...aCreation('acc_A'),
-      deploy: { account: HEX('c0'), tx: 'REVQ', insert: [{ circuit: 'payout', key: 'S0VZ' }], builtAt: 1 },
+      deploy: { account: HEX('c0'), tx: 'REVQ', builtAt: 1 },
       signed: [{ tx: 'U0lH', signature: { tag: 'schnorr', value: HEX('0a') }, builtAt: 2 }]
     };
     const { opening: _held, ...shown } = anOwedEntry();
@@ -513,16 +514,28 @@ describe('WHAT A WALLET READS FROM SAVED KEYS FOR A PAGE HOLDS NO SECRET', () =>
       ...aKeyring(),
       creations: {
         acc_A: aCreation('acc_A'),
-        acc_S: { ...aCreation('acc_S'), signed: [{ tx: 'x', signature: { tag: 'schnorr', value: HEX('aa') } }] }
+        acc_S: {
+          ...aCreation('acc_S'),
+          deploy: { account: accountAddressFrom(HEX('c0')), tx: 'DEPLOY' },
+          signed: [{ tx: 'x', signature: { tag: 'schnorr', value: HEX('aa') } }]
+        }
       }
     };
     /* RED WHEN: a creation with nothing signed for it is not dropped as asked. */
     expect(tidiedWith(k, [{ record: 'acc_A', what: 'forget' }]).creations?.['acc_A']).toBeUndefined();
     /* RED WHEN: a creation something was signed for is dropped, so a deploy that may still land is forgotten. */
     expect(tidiedWith(k, [{ record: 'acc_S', what: 'forget' }])).toBe(k);
-    /* RED WHEN: setting one aside drops any of it, or a seat. */
+    /* RED WHEN: setting one aside loses its keys, its account or a seat, or still keeps the transactions it built. */
     const aside = tidiedWith(k, [{ record: 'acc_S', what: 'aside' }]);
-    expect(aside.creations?.['acc_S']).toEqual({ ...k.creations.acc_S, setAside: true });
+    expect(aside.creations?.['acc_S']).toEqual({
+      ...k.creations.acc_S,
+      deploy: null,
+      signed: null,
+      account: HEX('c0'),
+      setAside: true
+    });
+    /* RED WHEN: one set aside is dropped as never signed, and its account with it. */
+    expect(tidiedWith(aside, [{ record: 'acc_S', what: 'forget' }])).toBe(aside);
     expect(aside.accounts).toEqual(k.accounts);
     expect(tidiedWith(k, [{ record: 'acc_none', what: 'aside' }])).toBe(k);
   });

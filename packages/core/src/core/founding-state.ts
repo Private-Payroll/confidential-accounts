@@ -21,8 +21,7 @@ export const stateRecordId = (keyEpoch: number): string => String(keyEpoch);
 /** Said, word for word, wherever a company has no state record its founding signer signed. */
 export const CREATED_BEFORE_SIGNED_STATE =
   'This company was created before its state was kept as a record signed by ' +
-  'its founding signer, so this device cannot check what it pays. Nothing was approved or sent. Create the company ' +
-  'again to pay from it.';
+  'its founding signer, so this device cannot check what it pays. Create the company again to pay from it.';
 
 /** The first state, as the founding signer's device files it: version 1 at the founding epoch, signed by its seat. */
 export const signedFoundingState = (

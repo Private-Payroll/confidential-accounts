@@ -1,16 +1,12 @@
-/*
- * How each call this wallet sends moves who holds the company, as the account's circuits move it: a seat taken or
- * emptied with the threshold it names (0 keeping the one in force), a threshold set, a vault's threshold set and the
- * approvals a policy change needs raised to it, that bar set or raised by a policy, a vault adopted or retired; and the one
- * table of the kinds whose carrying out moves them, naming each carry's chain call and the write it is asked by first.
- */
+/* How each call this wallet sends moves who holds the company, as the account's circuits move it, and the one table of the
+ * kinds whose carrying out moves them. */
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
 import { describe, expect, it } from 'vitest';
-import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
+
 import {
   adopted,
   CARRIED_BY,
   carriedCall,
-  carryWrites,
   movesWhoHoldsByCircuit,
   policyBarSet,
   policySet,
@@ -24,14 +20,13 @@ import {
 const V1 = 'ab'.repeat(32);
 const V2 = 'cd'.repeat(32);
 const HELD = {
+  ...holdersAdopting([V1]),
   seats: ['a1', 'a2'],
   approvals: 2,
-  adoptedVaults: [V1],
   threshold: 1,
-  committee: [],
   vaultThresholds: [{ vault: V1, threshold: 2 }],
   policyBar: 2
-} as unknown as AccountHoldersRead;
+};
 
 describe('A CALL THAT MOVES WHO HOLDS THE COMPANY MOVES IT AS THE ACCOUNT DOES', () => {
   it('seats a leaf, or empties one, at the threshold the call names, and keeps the one in force for 0', () => {
@@ -75,8 +70,6 @@ describe('A CALL THAT MOVES WHO HOLDS THE COMPANY MOVES IT AS THE ACCOUNT DOES',
       contract: V1
     });
     expect(() => carriedCall({ kind: 'retire-vault', move: retired(V1) }, 'c0')).toThrow(/names no vault/u);
-    expect(carryWrites('prp_1', { kind: 'removal', move: removed('a2', 0) })).toEqual([{ proposal: 'prp_1' }]);
-    expect(carryWrites('prp_1', { kind: 'adopt-vault', move: adopted(V2) })).toEqual([]);
     /* RED WHEN: a call some kind is carried out by is not known to move who holds the company, or one that does not is. */
     for (const by of Object.values(CARRIED_BY)) expect(movesWhoHoldsByCircuit(by.circuit), by.circuit).toBe(true);
     expect(movesWhoHoldsByCircuit('approve')).toBe(false);

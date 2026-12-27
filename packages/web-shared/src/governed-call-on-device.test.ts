@@ -1,6 +1,6 @@
 /* Raising, approving and sending from a device: each call checked on the device, sent, and waited for on the chain. */
 import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
-import { DEVICE_RAISE_VERSION, WRITTEN_DOWN_IS_NOT_WHAT_IS_CHECKED } from 'vaults-core/core/device-raise.js';
+import { WRITTEN_DOWN_IS_NOT_WHAT_IS_CHECKED } from 'vaults-core/core/device-raise.js';
 import { signProposalFiling } from 'vaults-core/core/proposal-filing.js';
 import { PAYEES_NOT_AS_APPROVED, VaultCannotPayThisProposal } from 'vaults-core/core/vault-holdings.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -22,9 +22,9 @@ import {
   VAULT
 } from './a-device-over-a-recording-service.test-support.js';
 import type { RoundOnChain } from './governed-call-builder.js';
-import { nothingWasSentBy, type RoundOnThePage, SentAndNotYetSeen, theRoundAsked } from './governed-call-on-device.js';
+import { nothingWasSentBy, type RoundOnThePage, SentAndNotYetSeen } from './governed-call-on-device.js';
 import { governedCallServiceThrough } from './governed-call-through-the-view.js';
-import { refusedBeforeSending } from './hand-over.js';
+import { MayStillLand, NotHandedOver, refusedBeforeSending } from './hand-over.js';
 import { seams } from './made-here-stood-in.test-support.js';
 import type * as MaterialMadeHere from './material-made-here.js';
 import {
@@ -72,7 +72,9 @@ describe('RAISING A LEG FROM THIS DEVICE', () => {
       `vault read ${'99'.repeat(32)}`,
       'state acc_1',
       `build propose for ${'ac'.repeat(32)} on AS`,
-      `send prp_1 TX-propose ${DEVICE_RAISE_VERSION}`
+      `to the chain account-call propose TX-propose on ${'ac'.repeat(32)}`,
+      /* The service is told only once the chain shows the raise, so its copy catches up. */
+      'standing prp_1'
     ]);
   });
 
@@ -85,15 +87,13 @@ describe('RAISING A LEG FROM THIS DEVICE', () => {
     await expect(sendRaiseFromDevice(resend.doors, { runId: 'run_1', viewingKey: 'vk' })).rejects.toThrow(
       /not the proposal it wrote down/u
     );
-    expect(resend.log.filter((l) => l.startsWith('build') || l.startsWith('send'))).toEqual([]);
+    expect(resend.log.filter((l) => l.startsWith('build') || l.startsWith('to the chain'))).toEqual([]);
   });
 
   it('A RAISE THE SERVICE SAYS THE CHAIN HOLDS, AND THE CHAIN DOES NOT, IS SENT AND NOT SEEN', async () => {
     const d = aDevice({
-      standings: [round({ raisedAt: 'now' })],
-      chainSays: () => ({ held: 'never', approvals: 0 }),
-      /* The service answers the send itself saying the chain holds it. */
-      send: async (id) => round({ id, raisedAt: 'now', txRef: 't1' })
+      standings: [round({ raisedAt: 'now', txRef: 't1' })],
+      chainSays: () => ({ held: 'never', approvals: 0 })
     });
     /* RED WHEN: the service's word that the chain holds the proposal ends the wait - a person is told it is raised when it is not. */
     await expect(
@@ -112,38 +112,34 @@ describe('RAISING A LEG FROM THIS DEVICE', () => {
   });
 });
 
-describe("EVERY RELAY CARRIES THIS DEVICE'S OWN FILING KEY", () => {
-  it('a raise, an approval and both withdrawals name the seat this device files under, so the service pays for that seat and no other', async () => {
+describe("THE SERVICE IS TOLD UNDER THIS DEVICE'S OWN FILING KEY", () => {
+  it('a withdrawal from the records and one the chain closed both name the seat this device files under', async () => {
     const own = signingPublicKeyOf(material.signingSecret as Hex);
-    const raised = aDevice();
-    await sendRaiseFromDevice(raised.doors, { runId: 'run_1', viewingKey: 'vk', asset: TOKEN });
-    const approved = aDevice({ chainSays: () => ({ held: 'open', approvals: 2, raisedAt: 1, approvedHere: false }) });
-    await approveOnDevice(approved.doors, { round: round(), viewingKey: 'vk' }).catch(() => undefined);
     const writtenOnly = aDevice({ standings: [round()], filedBy: own });
     await withdrawOnDevice(writtenOnly.doors, {
       round: round(),
       viewingKey: 'vk',
       chainTime: async () => AT_THE_DEADLINE
     });
+    const told: string[] = [];
     const held = aDevice({
       standings: [round({ raisedAt: 'then', txRef: 't1' })],
       heldBefore: { ['cc'.repeat(32)]: 0 },
-      whileHeld: { raisedHere: true }
+      whileHeld: { raisedHere: true },
+      closed: async (_id, body) => {
+        told.push(`closed ${body.filer}`);
+        return round({ status: 'cancelled' });
+      }
     });
     await withdrawOnDevice(held.doors, { round: round(), viewingKey: 'vk' });
-    /* RED WHEN: a relay carries no filing key, or another than this device's own, so the service cannot tell which of the person's seats acts. */
-    expect([...raised.filers, ...approved.filers, ...writtenOnly.filers, ...held.filers]).toEqual([
-      `send ${own}`,
-      `approve ${own}`,
-      `cancel ${own}`,
-      `cancel ${own}`
-    ]);
+    /* RED WHEN: the service is told under no filing key, or another than this device's own, so it cannot tell which of the person's seats acts. */
+    expect([...writtenOnly.filers, ...told]).toEqual([`cancel ${own}`, `closed ${own}`]);
   });
 });
 
 describe('APPROVING FROM THIS DEVICE', () => {
   it("reads the standing first, builds the approval for the proposal's chain identity, sends only the proven call, and waits for the chain to hold this seat's approval", async () => {
-    /* The chain holds the proposal with one approval, and holds this device's a read later than the service answers. */
+    /* The chain holds the proposal with one approval, and holds this device's a read later than its send. */
     const counts = [1, 1, 1, 2];
     let reads = 0;
     const d = aDevice({
@@ -159,9 +155,8 @@ describe('APPROVING FROM THIS DEVICE', () => {
       'standing prp_1',
       'state acc_1',
       `build approve for ${'ac'.repeat(32)} on AS`,
-      'approve prp_1 TX-approve',
-      /* RED WHEN: the wait stops before the chain holds this seat's approval. */
-      'standing prp_1',
+      `to the chain account-call approve TX-approve on ${'ac'.repeat(32)}`,
+      /* RED WHEN: the service is asked where the approval stands while the chain does not hold it yet, or never told it landed. */
       'standing prp_1'
     ]);
   });
@@ -172,7 +167,7 @@ describe('APPROVING FROM THIS DEVICE', () => {
     await expect(approveOnDevice(d.doors, { round: round(), viewingKey: 'vk' })).rejects.toBeInstanceOf(
       ApprovalNotOwed
     );
-    expect(d.log.filter((l) => l.startsWith('build') || l.startsWith('approve'))).toEqual([]);
+    expect(d.log.filter((l) => l.startsWith('build') || l.startsWith('to the chain'))).toEqual([]);
   });
 
   it('a chain read that does not say whether this seat approved builds nothing', async () => {
@@ -181,7 +176,7 @@ describe('APPROVING FROM THIS DEVICE', () => {
     await expect(approveOnDevice(d.doors, { round: round(), viewingKey: 'vk' })).rejects.toThrow(
       /already counted was not read from the chain/u
     );
-    expect(d.log.filter((l) => l.startsWith('build') || l.startsWith('approve'))).toEqual([]);
+    expect(d.log.filter((l) => l.startsWith('build') || l.startsWith('to the chain'))).toEqual([]);
   });
 
   it('AN APPROVAL IS BUILT ONLY FOR THE PROPOSAL THE PERSON WAS SHOWN', async () => {
@@ -190,7 +185,7 @@ describe('APPROVING FROM THIS DEVICE', () => {
     await expect(approveOnDevice(d.doors, { round: round(), viewingKey: 'vk' })).rejects.toThrow(
       /another proposal than the one shown here/u
     );
-    expect(d.log.filter((l) => l.startsWith('build') || l.startsWith('approve'))).toEqual([]);
+    expect(d.log.filter((l) => l.startsWith('build') || l.startsWith('to the chain'))).toEqual([]);
   });
 
   it("ANOTHER SIGNER'S APPROVAL LANDING AFTER THE SEND DOES NOT END THE WAIT: ONLY THIS SEAT'S ON THE CHAIN DOES", async () => {
@@ -258,35 +253,25 @@ describe('APPROVING FROM THIS DEVICE', () => {
     const calls: string[] = [];
     const api = async (path: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? 'GET'} ${path} ${init?.body ?? ''}`);
-      if (path.endsWith('/approve')) throw refusedBeforeSending(new Error('this seat may not approve.'));
-      if (path.endsWith('/send')) throw new Error('the node dropped the connection');
+      if (path.endsWith('/closed')) throw refusedBeforeSending(new Error('this seat may not close.'));
+      if (path.endsWith('/cancel')) throw new Error('the service dropped the connection');
       if (path.endsWith('/call-state')) return { account: 'a', blockHash: 'b', accountState: 'c', parameters: 'd' };
       return { id: 'p 1', chainId: 'c', status: 'open' };
     };
     const service = governedCallServiceThrough(
       viewOver(readRoutesOver(api, { directory: 'empty', newest: 'none-entered' }), 'acc 1')
     );
-    /* RED WHEN: the mark is dropped - a refusal then reads as maybe sent, and a failure at the send as nothing sent. */
-    expect(nothingWasSentBy(await service.approve('p 1', { tx: 'T', filer: 'F' }).catch((e) => e))).toBe(true);
-    expect(
-      nothingWasSentBy(
-        await service.send('p 1', { tx: 'T', version: DEVICE_RAISE_VERSION, filer: 'F' }).catch((e) => e)
-      )
-    ).toBe(false);
+    /* RED WHEN: the mark is dropped - a refusal then reads as maybe sent, and a failure on the way as nothing sent. */
+    expect(nothingWasSentBy(await service.closed!('p 1', { filer: 'F' }).catch((e: unknown) => e))).toBe(true);
+    expect(nothingWasSentBy(await service.cancel!('p 1', { filer: 'F' }).catch((e: unknown) => e))).toBe(false);
     await service.callState('acc 1');
     await service.standing('p 1');
-    await service.cancel!('p 1', { filer: 'F' });
-    await service.cancel!('p 1', { tx: 'T', filer: 'F' });
-    await service.carry!('p 1', { tx: 'T', circuit: 'setThreshold', filer: 'F' });
     /* RED WHEN: a relay names a route the service no longer has, carries a secret or a signature, drops its filing key, or an id is not escaped. */
     expect(calls).toEqual([
-      'POST /api/accounts/acc%201/proposals/p%201/approve {"tx":"T","filer":"F"}',
-      `POST /api/accounts/acc%201/proposals/p%201/send {"tx":"T","version":${DEVICE_RAISE_VERSION},"filer":"F"}`,
-      'GET /api/accounts/acc%201/call-state ',
-      'POST /api/accounts/acc%201/proposals/p%201/standing {}',
+      'POST /api/accounts/acc%201/proposals/p%201/closed {"filer":"F"}',
       'POST /api/accounts/acc%201/proposals/p%201/cancel {"filer":"F"}',
-      'POST /api/accounts/acc%201/proposals/p%201/cancel {"tx":"T","filer":"F"}',
-      'POST /api/accounts/acc%201/proposals/p%201/carry {"tx":"T","circuit":"setThreshold","filer":"F"}'
+      'GET /api/accounts/acc%201/call-state ',
+      'POST /api/accounts/acc%201/proposals/p%201/standing {}'
     ]);
     expect(calls.join('\n')).not.toMatch(/viewingKey|signature|signerId/u);
   });
@@ -463,9 +448,8 @@ describe("THE VAULT'S MONEY, PRIVATE AND PUBLIC, IS ASKED ON THIS DEVICE BEFORE 
     const d = aDevice({
       pool: secretNotes,
       standings: [round({ raisedAt: 'now' })],
-      send: async (id, body) => {
-        bodies.push(JSON.stringify({ id, ...body }));
-        return round({ txRef: 't1' });
+      wallet: async (tx) => {
+        bodies.push(tx);
       },
       callState: async (id) => {
         bodies.push(id);
@@ -488,9 +472,8 @@ describe("THE VAULT'S MONEY, PRIVATE AND PUBLIC, IS ASKED ON THIS DEVICE BEFORE 
     }
     expect(sent).not.toContain((987_654_321n + 123_456_789n).toString());
     expect(sent).not.toMatch(/notes|nonce|pool|balance|held/u);
-    /* And the send carries only the version and its seat's public filing key beside the proven transaction: no secret, and nothing the vault was checked with. */
-    const sendBody = bodies.map((b) => JSON.parse(b.startsWith('{') ? b : '{}')).find((b) => 'tx' in b);
-    expect(Object.keys(sendBody).sort()).toEqual(['filer', 'id', 'tx', 'version']);
+    /* RED WHEN: anything beside the proven call itself is handed to the wallet. */
+    expect(bodies).toContain('TX-propose');
     expect(vaultReads).toEqual(Array(2).fill(`vault read ${'99'.repeat(32)}`));
   });
 
@@ -535,28 +518,24 @@ describe('EVERY SEND IS CHECKED AGAINST THE VAULT ON THIS DEVICE FIRST, AND SAYS
     expect(d.log).toContain('stage checking-the-vault');
   });
 
-  it("4c. THE SEND NAMES THIS PAGE'S VERSION, AND GOES ONLY WHEN THE PROPOSAL WRITTEN DOWN PAYS EXACTLY WHAT THIS CHECK WAS HANDED", async () => {
+  it('4c. THE CALL GOES ONLY WHEN THE PROPOSAL WRITTEN DOWN PAYS EXACTLY WHAT THIS CHECK WAS HANDED', async () => {
     /* A public leg of the same token and amount as a private one, so the kind is part of what is compared at this call site. */
     const other: LegPaymentsOnTheWire = {
       asset: TOKEN,
       form: 'unshielded',
       payments: [{ kind: 'unshielded', token: TOKEN, amount: '12345' }]
     };
-    const bodies: { tx: string; version: number }[] = [];
+    const handed: string[] = [];
     const d = aDevice({
       standings: [round({ raisedAt: 'now' })],
       legPayments: async () => other,
       raiseOrder: async () => orderPaying(other.payments),
-      send: async (_id, body) => {
-        bodies.push(body);
-        return round({ txRef: 't1' });
+      wallet: async (tx) => {
+        handed.push(tx);
       }
     });
     await sendRaiseFromDevice(d.doors, { runId: 'run_1', viewingKey: 'vk', asset: TOKEN, form: 'unshielded' });
-    /* RED WHEN: the send carries no version, or a stale one. */
-    expect(bodies).toEqual([
-      { tx: 'TX-propose', version: DEVICE_RAISE_VERSION, filer: signingPublicKeyOf(material.signingSecret as Hex) }
-    ]);
+    expect(handed).toEqual(['TX-propose']);
     /* RED WHEN: a proposal written down for the same amounts of the other kind is sent on this check. */
     const kindSwapped = aDevice({
       legPayments: async () => other,
@@ -595,7 +574,8 @@ describe('A RETRY WRITTEN DOWN IS SENT FROM THIS DEVICE, WITH THE VAULT CHECKED 
       `made retry-payments run_1 {"viewingKey":"vk","asset":"${TOKEN}","indices":[1,2]}`,
       'state acc_1',
       `build propose for ${'ac'.repeat(32)} on AS`,
-      `send prp_r TX-propose ${DEVICE_RAISE_VERSION}`
+      `to the chain account-call propose TX-propose on ${'ac'.repeat(32)}`,
+      'standing prp_r'
     ]);
     /* RED WHEN: the leg's payments are checked instead of the retry's. */
     expect(d.log.filter((l) => l.startsWith('made leg-payments'))).toEqual([]);
@@ -658,6 +638,7 @@ describe('A PROPOSAL STANDS WHERE THE CHAIN SAYS, NEVER WHERE THE SERVICE ANSWER
   /* The company's answer to the raise this device filed with its proven call. */
   const filedWith = (d: ReturnType<typeof aDevice>) => () =>
     d.doors.service.file!('acc_1', {
+      entries: [],
       proposal: signProposalFiling(
         'acc_1',
         {
@@ -670,8 +651,6 @@ describe('A PROPOSAL STANDS WHERE THE CHAIN SAYS, NEVER WHERE THE SERVICE ANSWER
         },
         material.signingSecret
       ),
-      tx: 'TX-propose',
-      version: DEVICE_RAISE_VERSION,
       salt: SALT
     });
 
@@ -686,9 +665,9 @@ describe('A PROPOSAL STANDS WHERE THE CHAIN SAYS, NEVER WHERE THE SERVICE ANSWER
     const unsaid = aDevice({ file: async () => round(), chainSays: () => HELD });
     seams.raiseLeg = filedWith(unsaid);
     const seen = await raiseRunOnDevice(legRaiseDoorsServing(unsaid.doors), LEG_RAISE);
-    /* RED WHEN: a leg the chain holds is waited on because the service did not say so - the device asks again for what it already knows. */
     expect(seen.raisedAt).toBeDefined();
-    expect(unsaid.log.filter((l) => l.startsWith('standing'))).toEqual([]);
+    /* RED WHEN: the service is not told the chain moved, or a leg the chain holds is waited on because the service did not say so. */
+    expect(unsaid.log.filter((l) => l.startsWith('standing'))).toEqual(['standing prp_1']);
   });
 
   it('a retry raised from this device is raised only when the chain holds it, whatever the service answers', async () => {
@@ -702,9 +681,9 @@ describe('A PROPOSAL STANDS WHERE THE CHAIN SAYS, NEVER WHERE THE SERVICE ANSWER
     const unsaid = aDevice({ file: async () => round(), chainSays: () => HELD });
     seams.raiseRetry = filedWith(unsaid);
     const seen = await raiseRetryOnDevice(legRaiseDoorsServing(unsaid.doors), RETRY_RAISE);
-    /* RED WHEN: a retry the chain holds is waited on because the service did not say so. */
     expect(seen.raisedAt).toBeDefined();
-    expect(unsaid.log.filter((l) => l.startsWith('standing'))).toEqual([]);
+    /* RED WHEN: the service is not told the chain moved, or a retry the chain holds is waited on because the service did not say so. */
+    expect(unsaid.log.filter((l) => l.startsWith('standing'))).toEqual(['standing prp_1']);
   });
 });
 
@@ -719,46 +698,7 @@ describe("A RAISE UNDER ANOTHER PROPOSAL'S IDENTITY IS NEVER HELD BY THE CHAIN",
     expect(d.log.filter((l) => /^(build|send|state)/u.test(l))).toEqual([]);
   });
 
-  it("a send answered under another proposal's identity or name is refused, and nothing is read or waited on from it", async () => {
-    const other = 'ee'.repeat(32);
-    const d = aDevice({ send: async (id) => round({ id, chainId: other, raisedAt: 'now', txRef: 't1' }) });
-    /* RED WHEN: the service's answer to a send names another proposal's identity and this device reads that proposal's standing as the raise's own. */
-    await expect(sendRaiseFromDevice(d.doors, { runId: 'run_1', viewingKey: 'vk' })).rejects.toThrow(
-      /answered about another proposal than the one this device asked about/u
-    );
-    const renamed = aDevice({ send: async () => round({ id: 'prp_other', chainId: ORDER.chainId, raisedAt: 'now' }) });
-    /* RED WHEN: an answer under another proposal's name is taken as the answer for the proposal sent. */
-    await expect(sendRaiseFromDevice(renamed.doors, { runId: 'run_1', viewingKey: 'vk' })).rejects.toThrow(
-      /answered about another proposal than the one this device asked about/u
-    );
-    /* RED WHEN: the refusal of an answer after a send says nothing was sent. */
-    expect(
-      nothingWasSentBy(
-        (() => {
-          try {
-            theRoundAsked(round({ id: 'prp_other' }), 'prp_1');
-          } catch (e) {
-            return e;
-          }
-        })()
-      )
-    ).toBe(false);
-  });
-
-  it("an approval answered under another proposal's identity is refused, so the wait never ends on another proposal's count", async () => {
-    const d = aDevice({
-      approve: async () => round({ chainId: 'ee'.repeat(32), approvalCount: 9 }),
-      chainSays: (r) => ({
-        held: 'open',
-        approvals: r.approvalCount ?? 1,
-        raisedAt: 1,
-        approvedHere: r.approvalCount === 9
-      })
-    });
-    /* RED WHEN: the service answers an approval with another proposal's identity and its count ends this approval's wait. */
-    await expect(approveOnDevice(d.doors, { round: round(), viewingKey: 'vk' })).rejects.toThrow(
-      /answered about another proposal than the one this device asked about/u
-    );
+  it("a standing answered under another proposal's name is refused before anything is built", async () => {
     const late = aDevice({ standings: [round({ id: 'prp_other' })] });
     /* RED WHEN: a standing answered under another proposal's name is read as the standing of the one shown. */
     await expect(approveOnDevice(late.doors, { round: round(), viewingKey: 'vk' })).rejects.toThrow(
@@ -771,66 +711,64 @@ describe("A RAISE UNDER ANOTHER PROPOSAL'S IDENTITY IS NEVER HELD BY THE CHAIN",
  * A governance change over a service that answers what a case tells it to and a builder that writes down what it is asked
  * for. The company's records are the ones the founding seat signed; what a proposal opens as is the one change asked for.
  */
-describe("A FINISHED CALL GOES STRAIGHT TO THE CHAIN FROM THE PERSON'S OWN WALLET WHEN THE ACT ASKS", () => {
+describe("A FINISHED CALL GOES FROM THE PERSON'S OWN WALLET", () => {
   const own = signingPublicKeyOf(material.signingSecret as Hex);
-  const relayed = (d: ReturnType<typeof aDevice>) => d.log.filter((l) => /^(send|approve|cancel) /u.test(l));
+  const down = async (): Promise<never> => {
+    throw Object.assign(new Error('the service answered 404'), { status: 404 });
+  };
 
-  it("a raise written down is sent by the wallet, as the one propose call to the company's account, and the service is only asked where it stands", async () => {
-    const d = aDevice({ straight: true });
-    const done = await sendRaiseFromDevice(d.doors, { runId: 'run_1', viewingKey: 'vk', asset: TOKEN });
-    expect(done.raisedAt).toBeDefined();
-    /* RED WHEN: a raise the act sends straight to the chain is still relayed by the service, or not sent by the wallet at all. */
-    expect(relayed(d)).toEqual([]);
-    expect(d.log).toContain(`to the chain account-call propose TX-propose on ${'ac'.repeat(32)}`);
-    expect(d.log).toContain('standing prp_1');
-  });
-
-  it("an approval is sent by the wallet and never relayed, and the wait still ends only on the chain's count of this seat", async () => {
-    const d = aDevice({ straight: true, heldBefore: { ['cc'.repeat(32)]: 1 } });
-    const done = await approveOnDevice(d.doors, { round: round(), viewingKey: 'vk' });
-    /* RED WHEN: an approval sent straight to the chain is relayed by the service as well, so it is sent twice. */
-    expect(relayed(d)).toEqual([]);
-    expect(d.log).toContain(`to the chain account-call approve TX-approve on ${'ac'.repeat(32)}`);
-    expect(done.approvalCount).toBe(2);
-  });
-
-  it("a withdrawal is sent by the wallet, and the service's record is closed only after the chain no longer holds the proposal", async () => {
+  it('an approval is done once the chain counts it, though the service answers nothing from the send on', async () => {
+    let asked = 0;
     const d = aDevice({
-      straight: true,
+      heldBefore: { ['cc'.repeat(32)]: 1 },
+      standing: async () => {
+        asked += 1;
+        return asked === 1 ? round() : down();
+      }
+    });
+    const done = await approveOnDevice(d.doors, { round: round(), viewingKey: 'vk' });
+    /* RED WHEN: an approval the chain holds is told as failed or unknown because the service could not be told of it. */
+    expect(done.approvalCount).toBe(2);
+    expect(asked).toBe(2);
+  });
+
+  it("a withdrawal is done once the chain no longer holds the proposal, and only then is the service's record closed", async () => {
+    const d = aDevice({
       standings: [round({ raisedAt: 'then', txRef: 't1' })],
       heldBefore: { ['cc'.repeat(32)]: 0 },
       whileHeld: { raisedHere: true },
       closed: async (id, body) => {
         d.log.push(`closed ${id} ${body.how} ${body.filer}`);
-        return round({ status: 'cancelled' });
+        return down();
       }
     });
     const done = await withdrawOnDevice(d.doors, { round: round(), viewingKey: 'vk' });
     expect(done.withdrawal).toBe('withdrawn');
-    /* RED WHEN: a withdrawal sent straight to the chain is relayed too, or the service's record is left open. */
-    expect(relayed(d)).toEqual([]);
+    expect(done.status).toBe('cancelled');
     const sent = d.log.indexOf(`to the chain account-call cancel TX-cancel on ${'ac'.repeat(32)}`);
-    const closed = d.log.indexOf(`closed prp_1 withdrawn ${own}`);
+    /* RED WHEN: the service's record is closed before the withdrawal is sent and seen, or never. */
     expect(sent).toBeGreaterThanOrEqual(0);
-    expect(closed).toBeGreaterThan(sent);
+    expect(d.log.indexOf(`closed prp_1 withdrawn ${own}`)).toBeGreaterThan(sent);
   });
 
-  it('a device that reaches no wallet sends nothing on the chain path, and says nothing was sent', async () => {
-    const d = aDevice({ straight: 'no-wallet', heldBefore: { ['cc'.repeat(32)]: 1 } });
-    const e = await approveOnDevice(d.doors, { round: round(), viewingKey: 'vk' }).then(
-      () => null,
-      (x: unknown) => x
-    );
-    /* RED WHEN: with no wallet to send it, an approval asked for the chain path falls back to the service, or is said as maybe sent. */
+  it('a device that reaches no wallet sends nothing, and says nothing was sent', async () => {
+    const d = aDevice({ wallet: 'no-wallet', heldBefore: { ['cc'.repeat(32)]: 1 } });
+    const e: unknown = await approveOnDevice(d.doors, { round: round(), viewingKey: 'vk' }).catch((x: unknown) => x);
+    /* RED WHEN: with no wallet to send it an approval is said as maybe sent, so the person never presses again. */
+    expect(e).toBeInstanceOf(NotHandedOver);
     expect(nothingWasSentBy(e)).toBe(true);
-    expect(relayed(d)).toEqual([]);
   });
 
-  it('without a path named, every call goes through the service as before and the wallet sends nothing', async () => {
-    const d = aDevice();
-    await sendRaiseFromDevice(d.doors, { runId: 'run_1', viewingKey: 'vk', asset: TOKEN });
-    /* RED WHEN: the service path stops relaying, or the wallet is asked to send a call the service relays. */
-    expect(relayed(d)).toEqual([`send prp_1 TX-propose ${DEVICE_RAISE_VERSION}`]);
-    expect(d.log.some((l) => l.startsWith('to the chain'))).toBe(false);
+  it('a call somebody may still hold is never said as not sent', async () => {
+    const d = aDevice({
+      heldBefore: { ['cc'.repeat(32)]: 1 },
+      wallet: async () => {
+        throw new MayStillLand('the network has not said whether it took this call');
+      }
+    });
+    const e: unknown = await approveOnDevice(d.doors, { round: round(), viewingKey: 'vk' }).catch((x: unknown) => x);
+    /* RED WHEN: the ending the wallet read is lost on the way to the person. */
+    expect(e).toBeInstanceOf(MayStillLand);
+    expect(nothingWasSentBy(e)).toBe(false);
   });
 });

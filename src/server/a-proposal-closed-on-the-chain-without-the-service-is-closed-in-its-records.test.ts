@@ -25,7 +25,6 @@ import { proposalRelayRoutes } from './proposal-relays.js';
 
 const open = new Map<string, number>();
 let history: ClosedOnChain = 'carried';
-let callsSent = 0;
 const historyAskedOf: string[] = [];
 
 const ledger = {
@@ -38,11 +37,7 @@ const ledger = {
     signerCount: 2,
     movementCount: 0,
     retiredVaults: []
-  }),
-  submitProvenCall: async () => {
-    callsSent += 1;
-    throw new Error('closing a record sends no call');
-  }
+  })
 };
 
 aCompanyOfTwoSeats((app, deps) => {
@@ -50,7 +45,6 @@ aCompanyOfTwoSeats((app, deps) => {
     proposalRelayRoutes({
       signedIn: deps.signedIn,
       member: deps.member,
-      refuseSigningSecret: (_req, _res, next) => next(),
       store: store(),
       ledger,
       wiring: () => ledger.wiring,
@@ -84,7 +78,6 @@ const proposal = (over: Partial<SealedProposal> = {}): SealedProposal => ({
 beforeEach(async () => {
   open.clear();
   history = 'carried';
-  callsSent = 0;
   await keptNow.proposal(proposal());
 });
 
@@ -105,7 +98,6 @@ describe("A PROPOSAL CLOSED STRAIGHT ON THE CHAIN IS CLOSED IN THE SERVICE'S REC
     expect(r.status).toBe(200);
     expect(bodyField(r.body, 'status')).toBe('executed');
     expect((await readCompany((reads) => reads.getProposal(P)))!.status).toBe('executed');
-    expect(callsSent).toBe(0);
   });
 
   it("one the history shows withdrawn is marked withdrawn, never carried out on a device's word", async () => {

@@ -42,18 +42,24 @@ vi.mock('vaults-web-shared/vault-page-doors.js', async (real) => {
   const actual = await real<typeof VaultPageDoors>();
   return {
     ...actual,
-    judgeIn: (here: Pick<VaultPageDoors.DirectoryHere, 'dir' | 'records'>) =>
-      Object.assign(
-        (filer: string | null, _kind: string, _key: string, read: { version: number; digest: string }) => {
-          if (filer === null || !here.dir.seats.some((x) => x.signingKey === filer.toLowerCase()))
-            return 'no seat of the directory filed it';
-          const entry = here.records.notYetAnchored.find((e) => e.version === read.version);
-          if (entry === undefined) return 'code:not-entered';
-          return entry.digest === read.digest ? null : 'code:not-the-anchored-bytes';
-        },
-        { withheld: () => null }
-      ),
-    filingRefusalCodeOf: (why: string) => (why.startsWith('code:') ? why.slice(5) : actual.filingRefusalCodeOf(why))
+    judgeIn: (here: Pick<VaultPageDoors.DirectoryHere, 'dir' | 'records'>) => {
+      const refusal = (
+        filer: string | null,
+        _kind: string,
+        _key: string,
+        read: { version: number; digest: string }
+      ): { code: string; says: string } | null => {
+        if (filer === null || !here.dir.seats.some((x) => x.signingKey === filer.toLowerCase()))
+          return { code: 'other', says: 'no seat of the directory filed it' };
+        const entry = here.records.notYetAnchored.find((e) => e.version === read.version);
+        const code = entry === undefined ? 'not-entered' : 'not-the-anchored-bytes';
+        return entry?.digest === read.digest ? null : { code, says: `code:${code}` };
+      };
+      return Object.assign((...of: Parameters<typeof refusal>) => refusal(...of)?.says ?? null, {
+        refusal,
+        withheld: () => null
+      });
+    }
   };
 });
 
@@ -75,7 +81,7 @@ const reachOf = (me: Seat, s: Service, co: Company) => reachOfRecord(RECORD, me,
 const intent = (fields: Record<string, string>): ActIntent => intentOf('choose-company-service', COMPANY, fields);
 const fieldsOf = (c: CompanyService): Record<string, string> =>
   c.service === 'own' ? { service: 'own', at: c.at } : { service: c.service };
-const ctxOf = (i: ActIntent) => ctxOfAct(i, 'a choice of service');
+const ctxOf = (i: ActIntent) => ctxOfAct(i);
 const actionFor = (me: Seat, s: Service, co: Company) =>
   chooseCompanyServiceAction(actDoors(async () => reachOf(me, s, co)));
 
@@ -410,11 +416,14 @@ describe("EACH FILING IS WRAPPED ONCE TO THE COMPANY'S KEY AT THE EPOCH IT IS SE
 });
 
 describe('A FILING NO ENTRY NAMES, OR ONE FILED PAST, IS RESOLVED BY FILING; A VERSION SERVED AS OTHER BYTES IS NEVER DROPPED', () => {
-  it('a filing whose entry was not kept stops every seat, until its filer chooses the same again, which enters it', async () => {
+  it('a filing its service kept without its entry stops every seat, until its filer chooses the same again, which enters it', async () => {
     const { ada, bea, co } = twoSeats();
     const s = aService();
+    s.loseEntries = 1;
+    await filedBy(ada, s, co, OWN);
+    expect(await readBy(bea, s, co)).toEqual({ unread: expect.stringMatching(/not-entered/u) });
     s.failEntries = 1;
-    /* RED WHEN: a filing whose entry was not kept is told as filed, or its words do not say that choosing again resolves it. */
+    /* RED WHEN: an entry refused again is told as filed, or its words do not say that choosing again resolves it. */
     expect(await refusedWhenFiledBy(ada, s, co, OWN)).toEqual({
       key: 'act.choose-company-service.why.not-entered',
       values: { says: expect.stringMatching(/503/u) }
@@ -435,8 +444,8 @@ describe('A FILING NO ENTRY NAMES, OR ONE FILED PAST, IS RESOLVED BY FILING; A V
   it('another seat files past a newest version no entry names, which is then never counted', async () => {
     const { ada, bea, co } = twoSeats();
     const s = aService();
-    s.failEntries = 1;
-    await refusedWhenFiledBy(ada, s, co, OWN);
+    s.loseEntries = 1;
+    await filedBy(ada, s, co, OWN);
     /* RED WHEN: a version no entry names, filed by any seat, stops every other seat from filing for good. */
     expect(await filedBy(bea, s, co, NONE)).toEqual({ state: CHOOSE_SERVICE_STATE.waiting, filed: 1, needed: 2 });
     expect(s.filed.map((r) => r.version)).toEqual([1, 2]);

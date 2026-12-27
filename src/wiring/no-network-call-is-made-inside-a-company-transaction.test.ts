@@ -1,7 +1,7 @@
 /** A chain write, a chain read and a fee payer call made while a company transaction is open are refused at their own doors. */
 import { NETWORK } from 'midnight-identity/network';
 import type { AccountOpening } from 'vaults-core/core/ledger.js';
-import type { FeeSponsor } from 'vaults-core/midnight/ledger.js';
+import type { FeePayer } from 'vaults-core/midnight/ledger.js';
 import { describe, expect, it } from 'vitest';
 
 import { finalisedTransactionCodec, RemoteFeeSponsor } from '../fee-payer/client.js';
@@ -16,12 +16,7 @@ const DEPLOYMENT: Deployment = {
   contractAddress: 'bcb61fef',
   indexerUrl: 'https://indexer.example/api/v4/graphql',
   indexerWsUrl: 'wss://indexer.example/api/v4/graphql/ws',
-  nodeUrl: 'https://rpc.example',
-  proverUrl: 'http://prover.invalid:1',
-  sealedStateRoot: '/nowhere/.midnight/sealed',
-  privateStateId: `confidential-accounts-${NETWORK}`,
-  zkConfigPath: '/nowhere/contracts/managed',
-  vaultZkConfigPath: '/nowhere/contracts/managed-vault'
+  sealedStateRoot: '/nowhere/.midnight/sealed'
 };
 
 const OPENING: AccountOpening = {
@@ -32,14 +27,14 @@ const OPENING: AccountOpening = {
 };
 
 describe('no network call is made while a company transaction is open', () => {
-  // RED WHEN a chain write reaches the lane while a company transaction is open.
-  it('a chain write is refused at the chain ledger, and outside a transaction it goes on to its own answer', async () => {
+  // RED WHEN an opening goes on while a company transaction is open.
+  it('an opening is refused at the chain ledger, and outside a transaction it goes on to its own answer', async () => {
     const store = await freshStore();
     const ledger = chainLedger(DEPLOYMENT, new ContractBook(async () => null, 'chain'));
     await expect(store.makeCompany('co_1', async () => ledger.open('co_1', OPENING))).rejects.toThrow(
       /opening an account was called while company co_1's transaction is open/u
     );
-    await expect(ledger.open('co_1', OPENING)).rejects.toThrow(/needs to write to the chain/u);
+    await expect(ledger.open('co_1', OPENING)).rejects.toThrow(/created only from its founding signer's browser/u);
   });
 
   // RED WHEN a chain read reaches the indexer while a company transaction is open.
@@ -62,32 +57,25 @@ describe('no network call is made while a company transaction is open', () => {
       finalisedTransactionCodec(),
       async (url) => {
         asked.push(url);
-        return Response.json({ dust: '1', night: '2' });
+        return Response.json({ error: 'busy' }, { status: 503 });
       }
     );
-    const inProcess: FeeSponsor = {
-      addFeeAndFinalise: async (tx) => {
-        asked.push('in-process fee');
-        return tx;
-      },
-      submit: async () => {
-        asked.push('in-process submit');
-        return { ref: 'tx', at: '' };
+    const inProcess: FeePayer = {
+      addFeeToHandBack: async (tx) => {
+        asked.push('in-process fee handed back');
+        return { finalised: tx };
       },
       release: async () => {
         asked.push('in-process release');
       },
-      payingFor: () => undefined,
-      capacity: async () => ({ dust: 1n, night: 2n })
+      payingFor: () => undefined
     };
     for (const payer of [guardedFeeSponsor(remote), guardedFeeSponsor(inProcess)]) {
-      payer.payingFor('co_1');
+      payer.payingFor?.('co_1');
       const before = asked.length;
       const calls = [
-        () => payer.capacity(),
-        () => payer.addFeeAndFinalise({}, new Date()),
-        () => payer.submit({}),
-        () => payer.release({})
+        () => payer.addFeeToHandBack({ serialize: () => new Uint8Array([1]) }, new Date()),
+        ...(payer.release === undefined ? [] : [async () => ({ finalised: await payer.release?.({}) })])
       ];
       for (const call of calls) {
         await expect(store.makeCompany('co_1', call)).rejects.toThrow(
@@ -95,8 +83,8 @@ describe('no network call is made while a company transaction is open', () => {
         );
       }
       expect(asked).toHaveLength(before);
-      expect(await payer.capacity()).toEqual({ dust: 1n, night: 2n });
+      await payer.addFeeToHandBack({ serialize: () => new Uint8Array([1]) }, new Date()).catch(() => undefined);
+      expect(asked).toHaveLength(before + 1);
     }
-    expect(asked).toHaveLength(1);
   });
 });

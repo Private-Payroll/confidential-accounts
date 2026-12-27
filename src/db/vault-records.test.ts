@@ -10,7 +10,9 @@ import { join } from 'node:path';
 import { NETWORK } from 'midnight-identity/network';
 import postgres, { type Sql, type TransactionSql } from 'postgres';
 import type { Hex } from 'vaults-core/core/crypto.js';
-import { newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { newSigningKeypair, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { recordKeyOf, signManifestEntry, vaultRecordEntry } from 'vaults-core/midnight/record-manifest.js';
+import { signFiling } from 'vaults-core/midnight/sealed-record-wire.js';
 import {
   attemptsFromJournalVersions,
   DepositJournalInStore,
@@ -20,6 +22,7 @@ import {
   openPool,
   type PoolSigner,
   SealedNotePool,
+  type SealedPool,
   sealPool,
   VaultPoolVersionAlreadyFiled
 } from 'vaults-core/midnight/vault-pool.js';
@@ -29,6 +32,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { emptyDatabase, freshDatabase } from '../testing/fresh-store.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
 import { CompanyStore } from './company-store.js';
+import { NotEntered } from './company-store/manifest.js';
 import { assertCommitsAreDurable, type RecordsQuery, whyCommitsMayNotBeDurable } from './durable-commits.js';
 import { PostgresStore } from './postgres-store.js';
 import type { CompanyWriteScopeOf } from './scopes.js';
@@ -177,9 +181,7 @@ describe('against a real database', () => {
     const vault = {
       accountId: COMPANY,
       vault: v as Hex,
-      deployedAt: 'now',
-      deployRef: 'tx',
-      intended: { committee: [], threshold: 1 }
+      recordedAt: 'now'
     };
     await store.at(scope).write((ops) => ops.putCompanyVault(vault, 0));
     return v;
@@ -269,6 +271,36 @@ describe('against a real database', () => {
     expect(back).toEqual(JSON.parse(JSON.stringify(rec)));
     expect(openPool(back!, 'ada', s.secret).notes[0]!.value).toBe(700n);
     expect((await pool.versions(v)).map((x) => x.version)).toEqual([1]);
+  });
+
+  it('FILES A VERSION AND ITS ENTRY IN ONE WRITE: BOTH, OR NEITHER, AND THE SAME ONE SENT AGAIN IS ONE FILING', async () => {
+    const v = await keptVault();
+    const seat = newSigningKeypair();
+    const signed = (n: number) =>
+      signFiling('payment-journal', sealPool(v, { attempts: [] }, signers().list, n, 'payment-journal'), seat.secret);
+    const entryOf = (rec: SealedPool) =>
+      signManifestEntry(COMPANY, vaultRecordEntry('payment-journal', rec), seat.secret);
+    const file = (rec: SealedPool, entry = entryOf(rec)) => kept.file('payment-journal', v, rec, [entry]);
+    const newestEntered = () =>
+      store.at(scope).read((r) => r.newestEnteredOf([recordKeyOf({ store: 'vault', kind: 'payment-journal', id: v })]));
+    const versions = async () => (await kept.of('payment-journal').versions(v)).map((x) => x.version);
+    const one = signed(1);
+    await owner`ALTER TABLE manifest_entries ADD CONSTRAINT nothing_enters CHECK (false) NOT VALID`;
+    /* RED WHEN: the version stays filed though its entry was not written, which stops every payment of its vault. */
+    await expect(file(one)).rejects.toThrow();
+    expect([await versions(), await newestEntered()]).toEqual([[], [0]]);
+    await owner`ALTER TABLE manifest_entries DROP CONSTRAINT nothing_enters`;
+    await file(one);
+    await file(one);
+    /* RED WHEN: the same version with the same entry is refused as taken once it is filed, or is filed twice. */
+    expect([await versions(), await newestEntered()]).toEqual([[1], [1]]);
+    /* RED WHEN: another version under a number already filed is taken for the one filed. */
+    await expect(file(signed(1))).rejects.toBeInstanceOf(VaultPoolVersionAlreadyFiled);
+    const two = signed(2);
+    await store.at(scope).write((ops) => ops.enterInManifest([{ ...entryOf(two), version: 9 }]));
+    /* RED WHEN: a version whose entry the records have passed is kept, and named by nothing. */
+    await expect(file(two)).rejects.toBeInstanceOf(NotEntered);
+    expect(await versions()).toEqual([1]);
   });
 
   it('the three records of one vault are three series, and two vaults never see each other', async () => {

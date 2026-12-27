@@ -1,35 +1,25 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '../testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
 import { Buffer as PolyfillBuffer } from 'buffer/';
-import { identityFromSecret, newSecret, splitSecret } from 'midnight-identity';
+import { IDBFactory } from 'fake-indexeddb';
 import type { Placement } from 'midnight-identity';
+import { identityFromSecret, newSecret, splitSecret } from 'midnight-identity';
+import { networkRecord } from 'vaults-core/core/networks.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+
 import { saveArrival, saveCreation, saveSecuredSetup } from '../accounts/storage.js';
 import { forgetOpenWallet } from '../accounts/wallets-held.js';
-import { loadPendingSends, writePendingSend } from '../chain/pending.js';
+import type { BalanceEngine } from '../chain/balance.js';
+import { BalanceEnginesContext } from '../chain/balance-context.js';
 import type { PendingDraft } from '../chain/pending.js';
-import { networkRecord } from 'vaults-core/core/networks.js';
+import { loadPendingSends, writePendingSend } from '../chain/pending.js';
 import { NETWORK } from '../config.js';
+import { cleanup, fireEvent, render, screen } from '../testing/render.js';
 import { Home } from './home.js';
 import { PendingSendsCard } from './home-wallet-cards.js';
-import { BalanceEnginesContext } from '../chain/balance-context.js';
-import type { BalanceEngine } from '../chain/balance.js';
 
-/*
- * THE ONE CALL SITE THAT DECIDES THE TICK. `loadSecuredSetup(secret)`
- * (fingerprint-checked) and `securedSetupOnRecord()` (deliberately not) are
- * one import apart, and until this file, only a comment said which one the
- * home screen uses. These tests render the real screen: swap the reader, or
- * hardcode a record, and the foreign-record test fails.
- */
+/* The home screen marks an account secured only on this account's own record, never on a record of another one. */
 
-/* jsdom is its own realm: Node's `Buffer` global fails the crypto libraries'
- * `instanceof Uint8Array` checks under it, because their `Uint8Array` is
- * jsdom's. The npm `buffer` polyfill — the exact one `ensureBuffer` installs
- * in a real browser — subclasses whatever realm loads it, so under
- * jsdom it is the consistent choice. The trailing slash forces the package
- * over the builtin. */
+/* Under jsdom only the npm `buffer` polyfill, which a browser gets as well, passes the crypto libraries' `Uint8Array` checks. */
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
 const NOTICE = /If you lose this device, the money in this wallet is gone/;
@@ -50,10 +40,6 @@ beforeEach(() => {
   /* The open compartment is module state and outlives a test. */
   forgetOpenWallet();
 });
-
-/* The unmount-after-every-test hook that used to be here is now in
- * `packages/identity/src/test-setup.ts`, where it closes the same hole in every file rather than
- * in this one. Nothing about this file depends on it being local. */
 
 describe('the home screen and the standing notice — §7.7', () => {
   it('shows the notice when nothing is on record', () => {
@@ -84,9 +70,7 @@ describe('the home screen and the standing notice — §7.7', () => {
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     expect(screen.getByText(TICK)).toBeTruthy();
     expect(screen.queryByText(NOTICE)).toBeNull();
-    /* §7.12's per-piece truth, in TWO sentences now: paper can never
-     * be asked; the device could be and has not been. Different facts,
-     * different words, neither reading as fine. */
+    /* RED WHEN: pieces that cannot be asked and pieces not asked yet are told in the same words, or either reads as fine. */
     expect(screen.getAllByText(/unknown — can’t be checked/)).toHaveLength(1);
     expect(screen.getAllByText(/not yet checked/)).toHaveLength(1);
   });
@@ -106,14 +90,7 @@ describe('the home screen and the standing notice — §7.7', () => {
     expect(screen.getByText(NOTICE)).toBeTruthy();
   });
 
-  /*
-   * SAME ASSERTIONS, ONE STEP FURTHER IN. The design makes Receive
-   * a popup, so the two address blocks are behind it instead of sitting on the
-   * screen. Nothing about what is asserted changed: the same `data-addr`
-   * blocks, the same `.net` prefixes, the same TWO `.end` fragments each — the
-   * the both-ends rule and the two kinds. The dialog is portalled to
-   * `document.body`, so the query is off `document` rather than `container`.
-   */
+  /* The two addresses sit in the receive dialog, which is portalled to `document.body`. */
   it('shows both ends of BOTH addresses — two kinds', () => {
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
@@ -129,9 +106,7 @@ describe('the home screen and the standing notice — §7.7', () => {
 
 describe('the third state, and the partial map — §7.15', () => {
   it('just recovered with no record: says it does not know, never that the money is gone', () => {
-    /* The person on this screen proved their pieces work seconds ago. §7.7's
-     * notice is untrue on arrival, and a false warning that sells more
-     * pieces is worse than no warning. */
+    /* RED WHEN: a person who has just proved their pieces is told that their account exists only in this browser. */
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} justRecovered />);
     expect(screen.queryByText(NOTICE)).toBeNull();
@@ -141,10 +116,7 @@ describe('the third state, and the partial map — §7.15', () => {
   });
 
   it('an ARRIVED account: says the answer lives on the other machine, durably — §7.15', () => {
-    /* Pairing proves the other machine had the account, nothing about
-     * pieces. §7.7's notice — "your account exists only in this browser" —
-     * would be plainly false; the tick would be a guess. Third state, and
-     * DURABLE: the fact is read from storage, so it survives a reload. */
+    /* RED WHEN: a paired browser says the account exists only here, or ticks pieces it knows nothing of, after a reload as well. */
     const secret = newSecret();
     saveArrival(secret);
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
@@ -188,27 +160,15 @@ describe('the third state, and the partial map — §7.15', () => {
 
 describe('a foreign superseded set is a different account’s map', () => {
   it('splits history from a kept stranger’s map, and says whose is whose', async () => {
-    /* The scenario: B was here, A was recovered over it, A was
-     * then secured — folding B's record into `superseded`. B's pieces do not
-     * open A, and saying otherwise invites destroying the pieces of the
-     * account this browser just deleted.
-     *
-     * **THE SEQUENCE THAT MADE THIS RECORD CANNOT HAPPEN AGAIN, AND THE
-     * RECORD IT MADE IS STILL ON DISK.** A recovery now lands in a compartment
-     * of its own, so it never folds a stranger's map into its own record; but
-     * every browser that did this before this change still holds one, and the
-     * screen must go on telling the person whose pieces are whose. So the
-     * record is BUILT here exactly as the old writer left it, rather than
-     * produced by two writes the new writer would refuse — which is the
-     * honest fixture for a record that predates a change. */
+    /* Another account's record folded under this one's, as browsers that recovered over an account still hold it. */
     const strangers = newSecret();
     await saveSecuredSetup(strangers, await splitSecret(strangers, PLACEMENTS, 2), VERIFICATION);
-    const strangersRecord = JSON.parse(localStorage.getItem('midnight-identity:secured') as string) as {
+    const strangersRecord: {
       fingerprint: string;
       threshold: number;
       pieces: unknown[];
       rebuiltAt: number;
-    };
+    } = JSON.parse(localStorage.getItem('midnight-identity:secured') ?? '');
     localStorage.clear();
 
     const mine = newSecret();
@@ -220,10 +180,7 @@ describe('a foreign superseded set is a different account’s map', () => {
       'icloud:me': 'never',
       paper: null
     });
-    const mineRecord = JSON.parse(localStorage.getItem('midnight-identity:secured') as string) as Record<
-      string,
-      unknown
-    >;
+    const mineRecord: Record<string, unknown> = JSON.parse(localStorage.getItem('midnight-identity:secured') ?? '');
     mineRecord['superseded'] = [
       {
         fingerprint: strangersRecord.fingerprint,
@@ -283,6 +240,7 @@ describe('THE CARRIED QUESTION — a pending send lives on the home screen', () 
           status: async () => {
             throw new Error('must not be asked');
           },
+          newestBlockTime: async () => Date.now(),
           now: Date.now
         }}
       />
@@ -298,6 +256,7 @@ describe('THE CARRIED QUESTION — a pending send lives on the home screen', () 
         secret={secret}
         resolution={{
           status: async () => ({ found: false }),
+          newestBlockTime: async () => Date.now(),
           now: Date.now
         }}
       />
@@ -316,6 +275,7 @@ describe('THE CARRIED QUESTION — a pending send lives on the home screen', () 
         secret={secret}
         resolution={{
           status: async () => ({ found: true, status: 'SUCCESS' }),
+          newestBlockTime: async () => Date.now(),
           now: Date.now
         }}
       />
@@ -337,6 +297,7 @@ describe('THE CARRIED QUESTION — a pending send lives on the home screen', () 
         secret={secret}
         resolution={{
           status: async () => ({ found: true, status: 'FAILURE' }),
+          newestBlockTime: async () => Date.now(),
           now: Date.now
         }}
       />
@@ -356,6 +317,7 @@ describe('THE CARRIED QUESTION — a pending send lives on the home screen', () 
           status: async () => {
             throw new Error('must not be asked');
           },
+          newestBlockTime: async () => Date.now(),
           now: Date.now
         }}
       />
@@ -373,19 +335,11 @@ describe('THE CARRIED QUESTION — a pending send lives on the home screen', () 
   });
 });
 
-/*
- * ============================================================================
- * WHAT HOME IS NOW. Six claims, and each one is a decision that would be
- * silently undone rather than visibly broken.
- * ============================================================================
- */
+/* What the home screen holds, in its own order. */
 
 describe('the order Home reads in, and the two rules inside it', () => {
   it('the backup alert sits ABOVE the balance, and vanishes entirely once secured', async () => {
-    /* THE RULE: *"the one thing that can cost everything, so it sits
-     * first — and it disappears entirely once the account is secured, so it
-     * never permanently pushes the balance down."* Order is the claim, so the
-     * test reads document order rather than only presence. */
+    /* RED WHEN: the warning that costs everything is not first, or stays once the account is secured. */
     const secret = newSecret();
     const { container } = render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     const alert = screen.getByText(NOTICE);
@@ -402,10 +356,7 @@ describe('the order Home reads in, and the two rules inside it', () => {
   });
 
   it('SEND IS A LINK AND NEVER A POPUP — one surface approves anything that moves money', () => {
-    /* The interface's first standing rule. Every confirmation row
-     * in the sequence lives on the approval surface, and
-     * a modal is exactly where a second approval path gets built by accident.
-     * So: an anchor to the send SCREEN, and pressing it opens no dialog. */
+    /* RED WHEN: Send opens a dialog here in place of the send screen, a second way to approve. */
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     const send = screen.getByText('Send').closest('a');
@@ -420,9 +371,7 @@ describe('the order Home reads in, and the two rules inside it', () => {
     fireEvent.click(screen.getByText('Receive'));
     const panel = document.querySelector('[role="dialog"]')!;
     expect(panel).not.toBeNull();
-    /* Display only: nothing to type an amount into, nothing to submit, and no
-     * link out of it — a receive panel that could reach the send screen would
-     * be a second door to the approval surface. */
+    /* RED WHEN: the receive panel takes an amount, submits anything or links out of itself. */
     expect(panel.querySelectorAll('form')).toHaveLength(0);
     expect(panel.querySelectorAll('input')).toHaveLength(0);
     expect(panel.querySelectorAll('a[href]')).toHaveLength(0);
@@ -431,23 +380,7 @@ describe('the order Home reads in, and the two rules inside it', () => {
     expect(panel.querySelector('[data-addr="shielded"]')).not.toBeNull();
   });
 
-  /*
-   * **THE FORBIDDEN WORD *soon* IS NO LONGER FORBIDDEN, AND THAT IS SAID OUT
-   * LOUD RATHER THAN EDITED IN QUIETLY.** The rule is that a test may never
-   * be updated to assert something different — except where the change's own
-   * design orders the thing the assertion described to stop being the case.
-   * This change settles *Coming soon* against *Not built yet* in favour of the
-   * first, everywhere a planned feature is named, so a panel that must not
-   * contain the word *soon* is asserting the losing side of a decision that
-   * has been taken.
-   *
-   * **EVERY OTHER TERM IN THE PATTERN SURVIVES, WORD FOR WORD, AND THAT IS THE
-   * PART THAT WAS EVER LOAD-BEARING.** *Soon* is a temperature; `Q3`, *next
-   * month* and `2026` are promises, and it is a promise that makes a sentence
-   * stop being true in a year. Both positive assertions are untouched, and the
-   * body of the panel still says outright that there is no date and that this
-   * screen will not invent one — which is the guard, not the adjective.
-   */
+  /* A planned part is named with no date and no promise; *soon* alone is allowed. */
   it('Earn ships as a deliberate “coming soon”, and commits to no date', () => {
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
@@ -461,15 +394,7 @@ describe('the order Home reads in, and the two rules inside it', () => {
   });
 
   it('every “view all” is a LINK TO A PLACE, never an inline drawer', () => {
-    /* The rule that makes the change additive: build them as
-     * drawers now and converting them to routes later is a rewrite.
-     *
-     * THE AFFORDANCE IS A CHEVRON IN THE CARD HEADER NOW, so the
-     * selector reads the accessible name instead of the visible words. THE
-     * ASSERTION IS THE ONE THAT WAS HERE: it is an anchor, and its `href` is
-     * `#/activity`. The chevron would satisfy a weaker test — *"something in
-     * the header goes to Activity"* — as a button that set the hash, which is
-     * exactly the drawer this test exists to refuse, so `closest('a')` stays. */
+    /* RED WHEN: the way to Activity is a button or a drawer in place of a link to its own route. */
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     expect(screen.getByLabelText('View all activity').closest('a')?.getAttribute('href')).toBe('#/activity');
@@ -477,10 +402,7 @@ describe('the order Home reads in, and the two rules inside it', () => {
   });
 
   it('recent activity says it has not ASKED — never that there are no payments', () => {
-    /* The same discipline moved from a balance to a list: *"nothing here yet"*
-     * and *"we could not ask"* are different sentences, and only one of them is
-     * true while nothing reads history. A home screen printing "no payments"
-     * would be making a claim about money out of a feature that is not built. */
+    /* RED WHEN: the screen says there are no payments, when nothing has read them. */
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     expect(screen.getByText(/Payment history is not read on this screen yet/)).toBeTruthy();
@@ -488,12 +410,7 @@ describe('the order Home reads in, and the two rules inside it', () => {
   });
 });
 
-/*
- * ============================================================================
- * WHEN THIS BROWSER GOT THIS ACCOUNT. One sentence, one
- * browser, and never a count.
- * ============================================================================
- */
+/* When this browser got this account: one sentence, about this browser alone. */
 describe('the device card says the one true thing, and never a roster', () => {
   const COUNT = /\b(devices?|other machines?|and possibly others|\d+\s+devices?)\b/i;
 
@@ -503,11 +420,7 @@ describe('the device card says the one true thing, and never a roster', () => {
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     const card = screen.getByLabelText('When this browser got this account');
     expect(card.textContent).toMatch(/^Created in this browser on \S/);
-    /* This wallet cannot know how many devices hold
-     * this account and MUST NOT APPEAR TO — *"a device list is exactly the
-     * component that makes a person assume revocation exists"*, and
-     * there is no revocation anywhere in this codebase. So: no count, no
-     * roster, no hedge that implies one. */
+    /* RED WHEN: the screen counts or lists devices, which it cannot know and nobody could revoke. */
     expect(card.textContent).not.toMatch(COUNT);
   });
 
@@ -522,10 +435,7 @@ describe('the device card says the one true thing, and never a roster', () => {
   });
 
   it('a RECOVERED account — no record either way — says NOTHING rather than a wrong date', () => {
-    /* The card is a local convenience and is allowed to be absent. A recovery
-     * writes neither record (`recover.test.tsx`), so this is the state every
-     * recovered browser is in, and the honest answer is silence: the account
-     * is older than this machine and nothing here knows by how much. */
+    /* RED WHEN: a recovered browser, which holds no such record, says anything of when it got the account. */
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     expect(screen.queryByLabelText('When this browser got this account')).toBeNull();
@@ -562,10 +472,7 @@ describe('the device card says the one true thing, and never a roster', () => {
 
 describe('naming is what creates an account', () => {
   it('the pencil offers to NAME an unnamed slot and to RENAME a named one', () => {
-    /* Mechanically the ten slots always exist, but
-     * to a person a slot with no name and no history is not an account — so
-     * naming is the act of creation, and the control has to say which act it
-     * is about to perform. */
+    /* RED WHEN: the control does not say whether it makes a new account or names one. */
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     expect(screen.getByLabelText('Name this wallet')).toBeTruthy();
@@ -584,16 +491,13 @@ describe('naming is what creates an account', () => {
 
 describe('the private balance line is honest about the mechanism', () => {
   it('says money sent privately appears there, and does not say that nothing can send it', () => {
-    /* Private value on this ledger is minted by contracts rather than moved in
-     * through a door, and a contract-minted token can be sent to this wallet
-     * and is shown on its own line. So the sentence names the mechanism and
-     * where such money appears, and no longer claims nothing can send it. */
+    /* RED WHEN: the sentence says nothing can send this wallet a private token, or does not say where one appears. */
     const secret = newSecret();
     const engine: BalanceEngine = (_identity, _account, tell) => {
       tell({ name: 'synced', night: 0n, asOf: Date.now() });
-      return () => {};
+      return () => undefined;
     };
-    const inert: BalanceEngine = () => () => {};
+    const inert: BalanceEngine = () => () => undefined;
     render(
       <BalanceEnginesContext.Provider value={{ shielded: engine, unshielded: inert, dust: inert }}>
         <Home identity={identityFromSecret(secret)} secret={secret} />
@@ -617,9 +521,9 @@ describe('the home screen names its network only through the network record', ()
   const recorded = networkRecord(NETWORK);
   const engineThatSyncs: BalanceEngine = (_identity, _account, tell) => {
     tell({ name: 'synced', night: 5_000_000_000n, asOf: Date.now() });
-    return () => {};
+    return () => undefined;
   };
-  const inert: BalanceEngine = () => () => {};
+  const inert: BalanceEngine = () => () => undefined;
   const renderChecked = (): void => {
     const secret = newSecret();
     render(

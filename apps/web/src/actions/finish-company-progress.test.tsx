@@ -1,15 +1,20 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KitProvider, languagesFrom } from 'vaults-ui';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
-import { SessionProvider, type Session } from '../session.js';
-import { VIEWS } from '../pages.js';
+import type * as CompanyCreationModule from 'vaults-web-shared/company-creation.js';
+import type * as KeyringModule from 'vaults-web-shared/keyring.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as FilingJudgeModule from '../adapters/filing-judge.js';
+import type * as FinishCompanyModule from '../adapters/finish-company.js';
 import { ENGLISH } from '../english.test-support.js';
+import { VIEWS } from '../pages.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
+import { type Session, SessionProvider } from '../session.js';
 
 /*
- * THE FINISHING STEP SAYS WHAT IS HAPPENING during its long waits: the stage in plain words, how long that stage has run
- * (read from the vault builder's proofs in progress while one runs), and how long it usually takes.
+ * THE FINISHING STEP SAYS WHAT IS HAPPENING during its long waits: the stage in plain words, how long that stage has run, and how long it usually takes.
  */
 
 vi.hoisted(() => {
@@ -17,10 +22,10 @@ vi.hoisted(() => {
 });
 /* The page's own judges and view, kept as one module across each load of the code under test, so a view a test opens is the one it reads. */
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof FilingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => {
-  const keyring = await real<typeof import('vaults-web-shared/keyring.js')>();
+  const keyring = await real<typeof KeyringModule>();
   return {
     ...keyring,
     currentUser: () => ({ id: 'u1' }),
@@ -29,7 +34,7 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => {
   };
 });
 vi.mock('vaults-web-shared/company-creation.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/company-creation.js')>()),
+  ...(await real<typeof CompanyCreationModule>()),
   companyBeingCreated: () => null,
   companyBeingCreatedLabel: () => null,
   companyAwaitingItsSecondPress: () => null,
@@ -38,19 +43,18 @@ vi.mock('vaults-web-shared/company-creation.js', async (real) => ({
 vi.mock('../adapters/vault-builder.js', () => ({ theCreationBuilder: async () => null }));
 /* The step drawn while the wallet's action runs: each look says it waits on the account's deploy. */
 vi.mock('../adapters/finish-company.js', async (real) => ({
-  ...(await real<typeof import('../adapters/finish-company.js')>()),
+  ...(await real<typeof FinishCompanyModule>()),
   carryOn: async () => ({ of: 'waiting', companyId: 'c-1', stage: 'deploy' })
 }));
 
 const { FinishCompany } = await import('./finish-company.js');
-const { builderIsUp } = await import('../adapters/proofs-running.js');
 const { lane } = await import('../adapters/sends.js');
-const { COMPANY_USUAL_SECONDS, COMPANY_PHASE } = await import('../adapters/usual-times.js');
+const { COMPANY_PHASE } = await import('../adapters/usual-times.js');
 
 const EN = ENGLISH;
 const LANGUAGES = languagesFrom({ './locales/en.json': EN });
 
-const session: Session = {
+const session: Session = standIn<Session>({
   person: { id: 'u1', name: 'Priya' },
   companies: [],
   company: 'c-1',
@@ -61,14 +65,13 @@ const session: Session = {
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {}),
-  preferencesChanged: vi.fn()
-} as unknown as Session;
+  companiesChanged: vi.fn(async () => undefined)
+});
 const draw = () =>
   render(
     <KitProvider languages={LANGUAGES} pick="en">
       <SessionProvider session={session}>
-        <FinishCompany leadTo={() => {}} onChanged={() => {}} />
+        <FinishCompany leadTo={() => undefined} onChanged={() => undefined} />
       </SessionProvider>
     </KitProvider>
   );
@@ -85,19 +88,10 @@ const everySecond = async (n: number): Promise<void> => {
   }
 };
 const clockOf = (c: HTMLElement) => c.querySelector('[data-stage-clock]');
-const proofStartedSecondsAgo = (seconds: number) => {
-  const startedAt = Date.now() - seconds * 1000;
-  const proofsInProgress = vi.fn(() => [
-    { ask: 'creation-again', circuit: null, startedAt, elapsedMs: Date.now() - startedAt }
-  ]);
-  builderIsUp({ proofsInProgress } as never);
-  return proofsInProgress;
-};
 
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  builderIsUp({} as never);
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
   lane.sending = false;
 });
 afterEach(() => {
@@ -108,29 +102,9 @@ afterEach(() => {
 });
 
 describe('the finishing step during its long waits', () => {
-  /* RED WHEN: a proof running on this device is not said, its running time does not tick, or its usual duration is not stated. */
-  it('says it is proving the account, how long the proof has run as it ticks, and how long that usually takes', async () => {
-    const reads = proofStartedSecondsAgo(75);
-    const view = draw();
-    await settle();
-    expect(reads).toHaveBeenCalled();
-    const clock = clockOf(view.container)!;
-    expect(clock.getAttribute('data-stage-clock')).toBe(COMPANY_PHASE.proving);
-    expect(view.container.querySelector('[data-phase-words]')?.textContent).toBe(
-      EN['setup.finishCompany.phase.proving']
-    );
-    expect(view.container.querySelector('[data-elapsed]')?.textContent).toBe('Running for 1:15.');
-    expect(view.container.querySelector('[data-usual]')?.textContent).toBe('This usually takes about 2 minutes.');
-    expect(clock.getAttribute('data-usual-seconds')).toBe(String(COMPANY_USUAL_SECONDS.proving));
-    await settle(3000);
-    expect(view.container.querySelector('[data-elapsed]')?.textContent).toBe('Running for 1:18.');
-    await settle(60_000);
-    expect(view.container.querySelector('[data-usual]')?.textContent).toBe(EN['stageProgress.longer']);
-  });
-
   /* RED WHEN: a stage of the run that has ended leaves no line in the development console with its stage and phase, its measured seconds and the usual figure the screen showed, or leaves one for a stage still running. */
   it('writes one console record per phase when it ends: its measured seconds and the usual figure shown', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const view = draw();
     lane.sending = true;
     await everySecond(2);

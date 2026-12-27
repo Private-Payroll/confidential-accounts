@@ -21,7 +21,13 @@ import {
 } from './service-transport.js';
 import { challengeOf, HANDED_OVER, signedInNowOf, signedInOf } from './sign-in-answers.js';
 import { actInTheWallet, type ActOutcome } from './wallet-act.js';
-import { doneWaiting, forgetTheWalletsIndexer, openTheWallet, putAway } from './wallet-asks.js';
+import {
+  doneWaiting,
+  forgetTheWalletsIndexer,
+  openTheWallet,
+  putAway,
+  theWalletNamedItsIndexer
+} from './wallet-asks.js';
 import { askWalletToSignIn, type Openable, US_TO_A_WALLET, WalletClosed, type WalletDialog } from './wallet-sign-in.js';
 /* The screen that draws the waiting needs the type, and it should not have to
  * know which file below this one the wallet plumbing lives in. */
@@ -37,6 +43,8 @@ export type { CompanyCreationState } from 'vaults-core/core/company-founding.js'
 
 import type { SealedAccount } from 'vaults-core/core/types.js';
 
+import { type CompanyAsked, companyToOpen, type NewerKeysOf, servedWithChecks } from './company-asked.js';
+export type { NewerKeysOf } from './company-asked.js';
 import { kindOf, NOT_ASKED_AT, OPEN_STEP, type OpenStep } from './keyring-open-steps.js';
 import {
   committeeKeyReleasedFor,
@@ -45,13 +53,18 @@ import {
   holdTheCompanyKey
 } from './keys-released-here.js';
 import { onlyCompanyLabels, rememberedCompanies } from './my-payslips.js';
-import { type CopiesAsked, copiesAskedOf, releasedOpeners } from './own-copy-opened.js';
+import { copiesAskedOf, releasedOpeners } from './own-copy-opened.js';
 import { writesNoSavedKeys } from './saved-keys-not-written-here.js';
 import { NOT_THE_SAME_WALLET, SavedKeysDidNotOpen, SavedKeysWentBack, WENT_BACK } from './saved-keys-refused.js';
 import { companyNamedFor, savedKeysForTheWallet, servedForTheAction, servedForTheWallet } from './saved-keys-served.js';
 export { SavedKeysDidNotOpen, SavedKeysWentBack } from './saved-keys-refused.js';
 export { committeeKeyReleasedFor, companyKeyReleasedFor };
-export { ownCopyReleasedFor, ownPayKeyReleasedFor, watchCompanyKeyReleased } from './keys-released-here.js';
+export {
+  ownCopyReleasedFor,
+  ownPayKeyReleasedFor,
+  payKeyAskedOf,
+  watchCompanyKeyReleased
+} from './keys-released-here.js';
 import { schnorrKeyOf } from './committee-key-given.js';
 export { schnorrKeyOf } from './committee-key-given.js';
 export { finishPendingSeat, oweDirectoryEntry, pendingSeatsFor } from './saved-keys-not-written-here.js';
@@ -92,6 +105,8 @@ let me: Me | null = null;
 /** The version of the saved keys this tab last saw, sent with every write so the service refuses one that did not see
  * the last, and two devices never silently overwrite each other. */
 let bundleVersion = 0;
+/** The version of the saved keys `keyring` was read from, or null when what is held may not be what any version holds. */
+let keyringVersion: number | null = null;
 /** The address this tab signed in as, or null; in memory only. After a reload it is back only when the screen that
  * signed in carried it across and handed it to `resumeSession`. */
 let walletAddress: string | null = null;
@@ -105,14 +120,16 @@ let keyCheckedAgainstSignIn = false;
  * and a sign-out sent from here would end their session. */
 let forgotBecause: 'no-session' | 'another-person' | null = null;
 
-/** Creation changes this tab asked for that the wallet has not yet made, carried in its next ask and made only where
- * the saved keys agree. Memory only: a reload forgets them. */
-export const tidyOwed = new Map<string, 'aside' | 'forget'>();
+/** Creation changes this tab is asking the wallet to make, each over the version of the saved keys it was judged on and
+ * over no other. Memory only: a reload forgets them. */
+export const tidyOwed = new Map<string, { readonly what: 'aside' | 'forget'; readonly version: number }>();
 
 export const currentUser = () => me;
 export const signedInWallet = () => walletAddress;
 /** The saved keys' parts that open nothing, as the wallet last said them: what a creation in progress reads its own state from. */
 export const keptKeyring = (): Keyring => keyring;
+/** The version of the saved keys `keptKeyring` was read from; null when that is not known. */
+export const keptKeyringVersion = (): number | null => keyringVersion;
 /**
  * Whether a person's first keys may be saved from this tab: some are saved already, or this tab signed the person in
  * and so can tell which wallet answers (`keyCheckedAgainstSignIn`).
@@ -237,6 +254,7 @@ function takeTheSignIn(r: { readonly user: Me; readonly address: string | null }
   /* Nothing is read from the saved keys at a sign-in: see `canOpenCompanies`. */
   read = null;
   keyring = { accounts: {} };
+  keyringVersion = null;
   tidyOwed.clear();
   me = r.user;
   bundleVersion = 0;
@@ -295,7 +313,9 @@ export async function openKeysWithWallet(
   /* The dialog a longer journey already opened in its own click. */
   already?: WalletDialog,
   /* The record id of the company the person opened, whose vault balances are opened with the saved keys. */
-  opening?: string
+  opening?: string,
+  /* What the company's newer keys are sealed in for this seat, so the one question opens those too. */
+  newerKeysOf?: NewerKeysOf
 ): Promise<void> {
   if (!sessionLive) throw new Error('not signed in');
 
@@ -304,17 +324,9 @@ export async function openKeysWithWallet(
   const what = opening === undefined ? 'opening your saved keys' : 'opening a company';
   const at = { step: OPEN_STEP.naming as OpenStep };
   try {
-    /* A company the service will not name is opened as none: the saved keys still open, and the stop is written. */
-    const named =
-      opening === undefined
-        ? null
-        : await companyNamedFor(opening).catch((e: unknown) => {
-            notePreparing(
-              `${what}: the service did not name the company (${kindOf(e)}), so only the saved keys are opened`
-            );
-            return null;
-          });
-    const company = named === null || named.account === null ? null : named;
+    const company = await companyToOpen(opening, newerKeysOf, (why) => {
+      notePreparing(`${what}: ${why}`);
+    });
     await openKeysOnceOpen(walletOrigin, view, atOrigin, dialog, company, undefined, company !== null, (step) => {
       at.step = step;
     });
@@ -341,24 +353,17 @@ export async function openKeysWithWallet(
 }
 
 /** The creation changes this tab asked for, made by the wallet where the saved keys agreed: written over the copy
- * handed in, and forgotten here once kept. Answers the version the service holds now. */
+ * handed in, and forgotten here once kept. Answers the version the service holds now, or null when it did not keep them. */
 async function keepTheResealed(
   got: KeysRead,
   tidy: readonly { readonly record: string; readonly what: 'aside' | 'forget' }[],
   version: number
-): Promise<number> {
+): Promise<number | null> {
   if (got.resealed === null) return version;
   const kept = await keepWhatTheWalletSealed(got.resealed.sealed, got.resealed.ifVersion);
-  if (kept === null) return version;
-  for (const t of tidy) if (tidyOwed.get(t.record) === t.what) tidyOwed.delete(t.record);
+  if (kept === null) return null;
+  for (const t of tidy) tidyOwed.delete(t.record);
   return kept;
-}
-
-/** A company whose keys are asked of the wallet, as the service's record names it, with the seat's sealed copies to open. */
-interface CompanyAsked extends CopiesAsked {
-  accountId: string;
-  label: CompanyLabel;
-  account: AccountAddress | null;
 }
 
 export async function openKeysOnceOpen(
@@ -397,10 +402,15 @@ export async function openKeysOnceOpen(
     throw new SavedKeysWentBack(WENT_BACK);
   }
   step?.(OPEN_STEP.companies);
-  const tidy = [...tidyOwed].map(([record, what]) => ({ record, what }));
+  /* A change judged on another version of the saved keys is never asked for: a newer copy may stand in this one. */
+  const tidy = [...tidyOwed]
+    .filter(([, owed]) => owed.version === handedIn.version)
+    .map(([record, { what }]) => ({ record, what }));
   const asked = company === 'new' || company === null ? {} : copiesAskedOf(company);
   const keys =
-    founding !== undefined ? undefined : { keyring: handedIn, served: await servedForTheWallet(), tidy, ...asked };
+    founding !== undefined
+      ? undefined
+      : { keyring: handedIn, served: servedWithChecks(await servedForTheWallet(), company), tidy, ...asked };
   step?.(OPEN_STEP.asking);
   const released = await askWalletForKeys(
     view,
@@ -429,6 +439,7 @@ export async function openKeysOnceOpen(
   /* A tab the wallet already read for must hear from the same wallet: a different one's name for this person differs. */
   if (read !== null && got.holder !== read.holder) throw new SavedKeysDidNotOpen(NOT_THE_SAME_WALLET);
   const opened = releasedOpeners(asked, got);
+  if (got.indexer !== undefined) theWalletNamedItsIndexer(got.indexer);
   const version = await keepTheResealed(got, tidy, handedIn.version);
   if (signedInAs !== null) keyCheckedAgainstSignIn = true;
   if (company === 'new') {
@@ -436,11 +447,13 @@ export async function openKeysOnceOpen(
     savedKeys = handedIn.sealed !== null ? 'some' : 'none';
     return { drawn: released.company, committeeKey: released.committeeKey, founding: released.founding, read: got };
   }
-  takeTheRead(got, handedIn.sealed !== null, version);
+  takeTheRead(got, handedIn.sealed !== null, version ?? handedIn.version);
+  /* What the wallet read had its changes made and they were not kept, so it is not what any version holds. */
+  if (version === null) keyringVersion = null;
   /* Kept only with its company: the wallet that gave it opened this person's saved keys in the same answer. A company
    * key given beside no saved keys has nothing to be checked against, so it is not kept. */
   if (company !== null && released.companyKey !== null && savedKeys === 'some') {
-    const { copies: _asked, payKeyCopies: _payKeysAsked, ...named } = company;
+    const { copies: _asked, payKeyCopies: _payKeysAsked, keyChecks: _checks, ...named } = company;
     holdTheCompanyKey({ ...named, key: toHex(released.companyKey), committeeKey: released.committeeKey, ...opened });
   }
   /* For a named company, the key the person holds a seat with, worked out by the wallet from the company's label. */
@@ -463,6 +476,7 @@ export function takeTheRead(got: KeysRead, some: boolean, version: number): void
   keyring = kept;
   savedKeys = some ? 'some' : 'none';
   bundleVersion = version;
+  keyringVersion = version;
 }
 
 /** Takes in what an action left in the saved keys, from the same wallet. In a tab the wallet has not read for, it takes
@@ -473,6 +487,7 @@ export function takeWhatTheActionLeft(outcome: ActOutcome, accountId: string | n
   if (Object.keys(left.viewing).some((id) => id !== accountId)) return;
   if (read === null || read.partial === true) {
     keyring = keyringFromMetadata(left.metadata);
+    keyringVersion = bundleVersion;
     if (accountId === null) return;
     const seat = Object.prototype.hasOwnProperty.call(left.seats, accountId) ? left.seats[accountId]! : null;
     const key = left.viewing[accountId];
@@ -576,6 +591,7 @@ export function forgetLocally() {
   sessionLive = false;
   read = null;
   keyring = { accounts: {} };
+  keyringVersion = null;
   me = null;
   walletAddress = null;
   forgetTheReleasedKeys();
@@ -674,7 +690,6 @@ export async function actOnACompanyInTheWallet(
       walletOrigin,
       {
         intent,
-        relay: async () => false,
         call: async (request) => {
           if (me === null || me.id !== person)
             throw new Error('the person signed in changed, so nothing more is sent for this action.');
@@ -709,14 +724,17 @@ export async function actOnACompanyInTheWallet(
   }
 }
 
-/** Puts money into a vault privately from the person's wallet, as the private-deposit action: the amount is a whole
- * number of the token's smallest units in decimal, and the wallet builds, proves and pays it. */
-export function privateDepositInTheWallet(
+/** Puts money into a vault from the person's wallet, as the private-deposit or public-deposit action: the amount is a
+ * whole number of the token's smallest units, and the wallet builds, proves, pays and sends it. */
+export function depositInTheWallet(
   ask: {
+    readonly kind: 'private' | 'public';
     readonly record: string;
     readonly company: CompanyLabel;
     readonly account: AccountAddress;
     readonly vault: string;
+    /** The vault's name as this page shows it, which the wallet checks against the company's records; null when it shows none. */
+    readonly called: string | null;
     readonly token: string;
     readonly units: bigint;
   },
@@ -726,13 +744,14 @@ export function privateDepositInTheWallet(
 ): Promise<ActOutcome> {
   return actOnACompanyInTheWallet(
     {
-      name: 'private-deposit',
+      name: `${ask.kind}-deposit`,
       record: ask.record,
       company: ask.company,
       account: ask.account,
       vault: ask.vault,
       token: ask.token,
-      amount: ask.units.toString()
+      amount: ask.units.toString(),
+      ...(ask.called === null ? {} : { called: ask.called })
     },
     walletOrigin,
     opts,

@@ -1,18 +1,26 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { KitProvider, languagesFrom, privateAmount, publicAmount } from 'vaults-ui';
-import type { Company } from '../adapters/company-records.js';
-import { untilPageShown, untilShown } from '../page-shown.test-support.js';
-import { ENGLISH } from '../english.test-support.js';
 import { StaticAssetRegistry } from 'vaults-core/core/assets.js';
-import { accountBalancesFrom } from '../adapters/account-balances.js';
+import { KitProvider, languagesFrom, privateAmount, publicAmount } from 'vaults-ui';
+import type * as KeyringModule from 'vaults-web-shared/keyring.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * THE VAULT PAGE'S DEPOSIT AND CHECK MY LAST DEPOSIT, drawn in the frame over a company's records. The deposit the
- * adapter keeps for the vault is set by the test, as the adapter would, and the check of the last deposit answers what the
- * test says; the panel is the real one.
- */
+import type * as AccountBalancesModule from '../adapters/account-balances.js';
+import { accountBalancesFrom } from '../adapters/account-balances.js';
+import type * as CompanyRecordsModule from '../adapters/company-records.js';
+import type { Company } from '../adapters/company-records.js';
+import type * as CompanyVaultsReadModule from '../adapters/company-vaults-read.js';
+import type * as CreationStandingModule from '../adapters/creation-standing.js';
+import type * as DepositModule from '../adapters/deposit.js';
+import type * as FilingJudgeModule from '../adapters/filing-judge.js';
+import type * as HandoverStateModule from '../adapters/handover-state.js';
+import type * as SessionModule from '../adapters/session.js';
+import type * as VaultPrivateMoneyModule from '../adapters/vault-private-money.js';
+import type * as VaultRowsModule from '../adapters/vault-rows.js';
+import { ENGLISH } from '../english.test-support.js';
+import { untilPageShown, untilShown } from '../page-shown.test-support.js';
+
+/* THE VAULT PAGE'S DEPOSIT AND CHECK MY LAST DEPOSIT, drawn in the frame over a company's records. */
 const state = vi.hoisted(() => ({
   company: null as unknown,
   publicReads: 0,
@@ -26,10 +34,10 @@ const state = vi.hoisted(() => ({
 /* The page's own view and judges, with only what follows stood in for. */
 
 vi.mock('../adapters/filing-judge.js', async (real) => ({
-  ...(await real<typeof import('../adapters/filing-judge.js')>())
+  ...(await real<typeof FilingJudgeModule>())
 }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof KeyringModule>()),
   watchCompanyKeyReleased: (watch: (accountId: string) => void) => {
     state.released.add(watch);
     return () => {
@@ -51,7 +59,7 @@ const dp = vi.hoisted(() => ({
   }
 }));
 vi.mock('../adapters/creation-standing.js', async (real) => ({
-  ...(await real<typeof import('../adapters/creation-standing.js')>()),
+  ...(await real<typeof CreationStandingModule>()),
   creationOf: async () => ({
     company: 'c-1',
     standing: null,
@@ -62,14 +70,14 @@ vi.mock('../adapters/creation-standing.js', async (real) => ({
   })
 }));
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
+  ...(await real<typeof CompanyRecordsModule>()),
   readCompany: async () => {
     state.companyReads += 1;
     return state.company;
   }
 }));
 vi.mock('../adapters/company-vaults-read.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-vaults-read.js')>()),
+  ...(await real<typeof CompanyVaultsReadModule>()),
   readVaultPublicMoney: async () => {
     state.publicReads += 1;
     return state.pub;
@@ -77,26 +85,26 @@ vi.mock('../adapters/company-vaults-read.js', async (real) => ({
   readVaultName: async () => null
 }));
 vi.mock('../adapters/handover-state.js', async (real) => ({
-  ...(await real<typeof import('../adapters/handover-state.js')>()),
+  ...(await real<typeof HandoverStateModule>()),
   readHandover: async () => ({ of: 'held' })
 }));
 vi.mock('../adapters/vault-private-money.js', async (real) => ({
-  ...(await real<typeof import('../adapters/vault-private-money.js')>()),
+  ...(await real<typeof VaultPrivateMoneyModule>()),
   readVaultPrivateMoney: async () => {
     state.privateReads += 1;
     return state.priv;
   }
 }));
 vi.mock('../adapters/vault-rows.js', async (real) => ({
-  ...(await real<typeof import('../adapters/vault-rows.js')>()),
+  ...(await real<typeof VaultRowsModule>()),
   readVaultRows: async () => []
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof SessionModule>()),
   companyNamesFor: async () => new Map()
 }));
 vi.mock('../adapters/account-balances.js', async (real) => ({
-  ...(await real<typeof import('../adapters/account-balances.js')>()),
+  ...(await real<typeof AccountBalancesModule>()),
   askForAccountBalances: async () =>
     accountBalancesFrom(
       {
@@ -119,7 +127,7 @@ vi.mock('../adapters/account-balances.js', async (real) => ({
     )
 }));
 vi.mock('../adapters/deposit.js', async (real) => ({
-  ...(await real<typeof import('../adapters/deposit.js')>()),
+  ...(await real<typeof DepositModule>()),
   putMoneyIn: (...args: unknown[]) => {
     dp.put.push(args);
     return { of: 'vault-refused', standing: args[7] };
@@ -145,14 +153,22 @@ const { SessionProvider } = await import('../session.js');
 const { DEFAULT_PREFERENCES } = await import('../preferences.js');
 const { addressOf } = await import('../router.js');
 const { VIEWS } = await import('../pages.js');
-const { depositSteps } = await import('../adapters/deposit.js');
+const { DEPOSIT_STEP } = await import('../adapters/deposit.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    /* nothing to do in a test */
+  }
+  unobserve() {
+    /* nothing to do in a test */
+  }
+  disconnect() {
+    /* nothing to do in a test */
+  }
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= function scrollIntoView() {
+  /* nothing to do in a test */
+};
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
@@ -170,7 +186,7 @@ const company = (): Company => ({
   people: { of: 'read', value: [] },
   vaults: {
     of: 'read',
-    value: [{ vault: VAULT, createdAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' }]
+    value: [{ vault: VAULT, recordedAt: '2026-09-01T00:00:00.000Z', standing: 'held-by-committee' }]
   },
   invitations: { of: 'read', value: [] }
 });
@@ -188,7 +204,7 @@ async function draw() {
     choose: vi.fn(),
     signOut: vi.fn(),
     mac: true,
-    companiesChanged: vi.fn(async () => {})
+    companiesChanged: vi.fn(async () => undefined)
   };
   const view = render(
     <KitProvider languages={LANGUAGES} pick="en">
@@ -207,14 +223,14 @@ async function draw() {
 }
 const q = (c: ParentNode, sel: string) => c.querySelector<HTMLElement>(sel);
 const button = (c: ParentNode, action: string) =>
-  q(c, `[data-screen=vault] [data-action=${action}]`) as HTMLButtonElement;
+  c.querySelector<HTMLButtonElement>(`[data-screen=vault] [data-action=${action}]`)!;
 const settle = async () => {
   await act(async () => {
     await new Promise((r) => setTimeout(r, 5));
   });
 };
 const running = (n: number) => {
-  const steps = depositSteps('private', true);
+  const steps = Object.values(DEPOSIT_STEP);
   return {
     of: 'running',
     kind: 'private',
@@ -222,13 +238,12 @@ const running = (n: number) => {
     steps,
     step: steps[n - 1],
     n,
-    since: Date.now(),
-    proofs: []
+    since: Date.now()
   };
 };
 
 beforeEach(() => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
   state.company = company();
   state.publicReads = 0;
   state.companyReads = 0;
@@ -245,8 +260,6 @@ beforeEach(() => {
     of: 'checked',
     deposit: 'none',
     until: null,
-    notYetSpendable: false,
-    named: 0,
     unnamed: 0,
     toName: 0,
     forSupport: '',
@@ -279,11 +292,11 @@ describe("the vault page's deposit", () => {
     expect(dp.checks).toHaveLength(0);
   });
 
-  /* RED WHEN: the vault page does not hand the deposit panel the service's answer about the vault, so a vault the service refuses is still put money into after the press, or the answer's words are not shown. */
-  it("gives the deposit panel the service's answer about the vault and shows its words when the press is stopped", async () => {
+  /* RED WHEN: the page stops a deposit for where the vault is said to stand; only the person's wallet, reading the chain, may. */
+  it('puts money into a vault whatever the page says of it, leaving the wallet to judge', async () => {
     state.company = {
       ...company(),
-      vaults: { of: 'read', value: [{ vault: VAULT, createdAt: '2026-09-01T00:00:00.000Z', standing: 'not-fundable' }] }
+      vaults: { of: 'read', value: [{ vault: VAULT, recordedAt: '2026-09-01T00:00:00.000Z', standing: 'unknown' }] }
     };
     const c = await draw();
     await act(async () => {
@@ -308,10 +321,6 @@ describe("the vault page's deposit", () => {
       fireEvent.click(panel().querySelector('[data-action=put-money-in]')!);
     });
     expect(dp.put).toHaveLength(1);
-    expect(dp.put[0]![7]).toBe('not-fundable');
-    expect(panel().querySelector('[data-vault-refused=not-fundable]')!.textContent).toContain(
-      EN['vaults.standing.notFundable']
-    );
   });
 
   /* RED WHEN: Check my last deposit does not show at once that it was taken, a second press runs a second check, or its answer is not opened in the panel with the words that only private deposits are checked there. */
@@ -340,7 +349,7 @@ describe("the vault page's deposit", () => {
       EN['deposit.check.nothingWaiting']
     );
     expect(document.querySelector('[data-panel] [data-private-only]')!.textContent).toContain(
-      'A public deposit is checked in your wallet'
+      'Your wallet tells you of any deposit it made from this device'
     );
     expect(button(c, 'check-last-deposit').disabled).toBe(false);
     expect(dp.checks).toHaveLength(1);
@@ -412,8 +421,7 @@ describe("the vault page's deposit", () => {
       kind: 'private',
       amount: privateAmount(1_250_000n, 6, 'PRV'),
       chainTransaction: 'ee'.repeat(32),
-      notYetSpendable: false,
-      earlier: null
+      notYetSpendable: false
     };
     await act(async () => {
       dp.set(done);
@@ -440,9 +448,9 @@ describe("the vault page's deposit", () => {
   });
 });
 
-describe('a public deposit the wallet signed and this page did not send', () => {
-  /* RED WHEN: the vault page's panel says such a deposit may have been sent and that the page was not told whether it arrived, or leaves out until when it can still be sent. */
-  it('is said on the vault page not to have been sent from it, with the time it can still be sent until', async () => {
+describe('a public deposit that may still arrive', () => {
+  /* RED WHEN: the vault page's panel leaves out until when it may still arrive, or offers another before then. */
+  it('is said on the vault page with the time it may still arrive until, and no Try again', async () => {
     const c = await draw();
     await act(async () => {
       dp.set({
@@ -451,9 +459,8 @@ describe('a public deposit the wallet signed and this page did not send', () => 
         amount: publicAmount(4_000_000n, 6, 'NIGHT'),
         mayHaveBeenSent: true,
         refusal: 'did-not-finish',
-        reasons: ['not as built'],
-        until: Date.now() + 3_600_000,
-        signedNotSent: true
+        reasons: [],
+        until: Date.now() + 3_600_000
       });
     });
     await act(async () => {
@@ -463,13 +470,8 @@ describe('a public deposit the wallet signed and this page did not send', () => 
       () => document.querySelector('[data-panel] [data-deposit=failed] [data-failed-words]'),
       'the failed deposit in the panel'
     );
-    expect(words!.textContent).toMatch(
-      /^This page did not send this public deposit\. Your wallet already signed it, so until /u
-    );
-    expect(words!.textContent).not.toContain('may have been sent');
-    expect(document.querySelector('[data-panel] [data-details]')!.textContent).toBe(
-      'Details for support: not as built.'
-    );
+    expect(words!.textContent).toMatch(/^This public deposit may still arrive until /u);
+    expect(document.querySelector('[data-panel] [data-action=try-again]')).toBeNull();
   });
 });
 
@@ -479,8 +481,7 @@ describe('the page is told once that a deposit finished', () => {
     kind: 'private',
     amount: privateAmount(1_250_000n, 6, 'PRV'),
     chainTransaction: 'ee'.repeat(32),
-    notYetSpendable: false,
-    earlier: null
+    notYetSpendable: false
   };
 
   /* RED WHEN: a finished deposit is told to the page again when the vault page is drawn again, so the vault's money is read one more time for a deposit it was already read for. */

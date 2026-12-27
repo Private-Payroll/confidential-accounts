@@ -11,7 +11,7 @@ import { secretRunWindowFrom } from 'vaults-core/midnight/secret-run-window.js';
 import type { SealedPool } from 'vaults-core/midnight/vault-pool.js';
 
 import { startVaultNonceSecretAgainOnThisDevice } from './deposit-on-device.js';
-import { handedOver, refusedBeforeSending, saysNothingWasSent } from './hand-over.js';
+import { handedOver, refusedBeforeSending, saysNothingWasSent, THE_CHAIN_IS_THE_RECORD } from './hand-over.js';
 import { nonceSecretOpenerOf } from './own-copy-opened.js';
 import { removalsOnTheChainHere } from './removals-on-the-chain.js';
 import { sealingKeysHere } from './sealing-keys-here.js';
@@ -44,9 +44,9 @@ import {
   buildOrOwe,
   nothingMoves,
   proposedAndWrittenDown,
+  raisedAndShown,
   sent,
   standingNow,
-  startDoorsOf,
   type StartStanding,
   untilTheChainShows,
   ZERO_HEX
@@ -152,8 +152,7 @@ export async function everyCopyWritten(
       handedOver(doors.handOver, {
         tx,
         call: { kind: 'vault-copy', contract: vault, circuit: 'writeSecretCopy' },
-        viaService: () => startDoorsOf(doors, vault).copy(vault, tx, place),
-        after: async () => undefined
+        before: THE_CHAIN_IS_THE_RECORD
       })
     );
     at = await untilTheChainShows(
@@ -262,38 +261,36 @@ async function secretRunRaisedHere(
   await runKeptHere(doors, vault, run);
   const id = raise.proposal;
   /* The secret goes only to the call built here (`made`); the record is sealed from the run's public parts and copies. */
-  const said = await proposedAndWrittenDown(doors, vault, secretRunRound(doors, vault, run, raise, summary), {
-    order: {
-      circuit: 'propose',
-      run: {
-        root: run.root,
-        payees: run.payees,
-        opensAt: raise.opensAt,
-        closesAt: raise.closesAt,
-        vault,
-        required: '0'
-      },
-      half: nothingMoves(run.asset, raise.salt),
-      proposal: raise.proposal
-    },
-    opened: {
-      chainId: raise.proposal,
-      digest: raise.payload,
-      vault: raise.named,
-      salt: raise.salt,
-      summary,
-      half: { assetId: run.asset, changeAmount: '0', changeBatchDigest: ZERO_HEX },
-      made: madeOf(vault, secret, raise)
-    },
-    heldNow: async () => landedOrSet(await standingNow(doors, vault, secret), id)
-  });
-  const at = await untilTheChainShows(
+  const { at, said } = await raisedAndShown(
     doors,
     vault,
-    `raising ${named(secret)}`,
-    (n) => landedOrSet(n, id),
-    secret,
-    window
+    secretRunRound(doors, vault, run, raise, summary),
+    {
+      order: {
+        circuit: 'propose',
+        run: {
+          root: run.root,
+          payees: run.payees,
+          opensAt: raise.opensAt,
+          closesAt: raise.closesAt,
+          vault,
+          required: '0'
+        },
+        half: nothingMoves(run.asset, raise.salt),
+        proposal: raise.proposal
+      },
+      opened: {
+        chainId: raise.proposal,
+        digest: raise.payload,
+        vault: raise.named,
+        salt: raise.salt,
+        summary,
+        half: { assetId: run.asset, changeAmount: '0', changeBatchDigest: ZERO_HEX },
+        made: madeOf(vault, secret, raise)
+      },
+      heldNow: async () => landedOrSet(await standingNow(doors, vault, secret), id)
+    },
+    () => untilTheChainShows(doors, vault, `raising ${named(secret)}`, (n) => landedOrSet(n, id), secret, window)
   );
   return { at, said, window };
 }
@@ -313,7 +310,6 @@ export async function secretRunApprovedHere(
     doors,
     vault,
     at.chain,
-    'secret-run',
     { circuit: 'approve', proposal: r.proposal },
     {
       chainId: r.proposal,
@@ -385,8 +381,7 @@ export async function secretSetHere(
     handedOver(doors.handOver, {
       tx,
       call: { kind: 'vault-secret', contract: vault, circuit: 'setNonceSecret', account: at.chain.account },
-      viaService: () => startDoorsOf(doors, vault).secret(vault, tx),
-      after: async () => undefined
+      before: THE_CHAIN_IS_THE_RECORD
     })
   );
   return untilTheChainShows(doors, vault, what, (n) => n.standing.secret?.set === true, secret);

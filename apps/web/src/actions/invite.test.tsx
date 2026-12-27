@@ -26,7 +26,7 @@ vi.hoisted(() => {
 });
 const kr = vi.hoisted(() => ({
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0, outcome: { state: 'filed' } } as unknown,
+  ended: { of: 'done', steps: 1, outcome: { state: 'filed' } } as unknown,
   steps: [] as { step: number; steps: number }[],
   hold: null as Promise<void> | null,
   company: null as unknown,
@@ -177,7 +177,7 @@ beforeEach(() => {
   kr.hold = null;
   kr.reads = 0;
   kr.company = company();
-  kr.ended = { of: 'done', steps: 1, relayed: 0, outcome: { state: 'filed' } };
+  kr.ended = { of: 'done', steps: 1, outcome: { state: 'filed' } };
 });
 afterEach(cleanup);
 
@@ -392,7 +392,7 @@ describe("the wizard's People step", () => {
 
 describe('a stop that may have made part of the invitation', () => {
   const stopAt = (refused: string, step = 3) => {
-    kr.ended = { of: 'stopped', step, steps: 4, relayed: 0, unconfirmed: 0, why: 'check-failed', refused };
+    kr.ended = { of: 'stopped', step, steps: 4, unconfirmed: 0, why: 'check-failed', refused };
   };
 
   /* RED WHEN: the link is not offered after a raise that was not filed, the words are not the page's, the form can still be changed, or the press again makes a new token. */
@@ -408,7 +408,7 @@ describe('a stop that may have made part of the invitation', () => {
     expect(q('[data-invite-stopped=raised-not-filed]')!.textContent).toContain(EN['invite.why.raised-not-filed']);
     expect(input('[data-invite=form] input[readonly]')!.value).toBe(invitationLink(window.location.origin, token));
     expect(input('[data-field=name]')!.disabled).toBe(true);
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'filed' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'filed' } };
     await press('invite-press-again');
     expect(kr.acts).toHaveLength(2);
     expect(kr.acts[1]!['token']).toBe(token);
@@ -456,15 +456,12 @@ describe('a stop that may have made part of the invitation', () => {
   );
 
   /*
-   * RED WHEN: a stop whose words say nothing was sent is shown after the wallet handed over transactions (sent or unconfirmed), the page
+   * RED WHEN: a stop whose words say nothing was sent is shown after the wallet handed over transactions (which may land), the page
    * does not say transactions may have been sent, or the company's records are not read again; or a stop that handed over none loses its own words.
    */
-  it.each([
-    [1, 0],
-    [0, 1]
-  ])(
-    'says transactions may have been sent, in place of "nothing was sent", and reads the records again, when %i were sent and %i unconfirmed',
-    async (relayed, unconfirmed) => {
+  it.each([1])(
+    'says transactions may have been sent, in place of "nothing was sent", and reads the records again, when %i were sent',
+    async (unconfirmed) => {
       inPanel(<InvitePeople kind="vendor" />);
       await settle();
       await openPanel();
@@ -474,7 +471,6 @@ describe('a stop that may have made part of the invitation', () => {
         of: 'stopped',
         step: 3,
         steps: 4,
-        relayed,
         unconfirmed,
         why: 'check-failed',
         refused: 'act.invite.why.own-address'
@@ -500,7 +496,6 @@ describe('a stop that may have made part of the invitation', () => {
       of: 'stopped',
       step: 3,
       steps: 4,
-      relayed: 0,
       unconfirmed: 0,
       why: 'check-failed',
       refused: 'act.invite.why.own-address'
@@ -567,7 +562,7 @@ describe('the wallet window and its words', () => {
 
 describe('the panel words, controls and sent state', () => {
   const stopAt = (refused: string, step = 3) => {
-    kr.ended = { of: 'stopped', step, steps: 4, relayed: 0, unconfirmed: 0, why: 'check-failed', refused };
+    kr.ended = { of: 'stopped', step, steps: 4, unconfirmed: 0, why: 'check-failed', refused };
   };
   const PAGE = 'Signers and approvals';
 
@@ -902,7 +897,7 @@ describe('the panel words, controls and sent state', () => {
     stopAt('act.invite.why.nobody-knows');
     await press();
     expect(q('[data-invite-stopped=other]')).not.toBeNull();
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'filed' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'filed' } };
     await press('invite-press-again');
     expect(kr.acts[1]!['token']).toBe(kr.acts[0]!['token']);
   });

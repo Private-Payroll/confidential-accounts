@@ -1,19 +1,18 @@
 /** What the company-vault tests share: wallet keys, the vault's circuits and the real fee lane over a scripted wallet. */
 
-import { ContractDeploy, ContractMaintenanceAuthority, ContractState } from '@midnightntwrk/ledger-v9';
+import { ContractMaintenanceAuthority, ContractState } from '@midnightntwrk/ledger-v9';
 import { schnorr } from '@noble/curves/secp256k1.js';
 import express from 'express';
 import { companyLabelOf } from 'midnight-identity/profile/company-label';
 import type { Sql } from 'postgres';
-import { NothingWasSent } from 'vaults-core/core/jobs.js';
 import type { SealedAccount } from 'vaults-core/core/types.js';
 import type { VaultKey } from 'vaults-core/core/vault-keys.js';
-import { refusedAtTheDoor, sponsorWalletStandIn } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
-import { type FeeSponsor, MidnightLedger } from 'vaults-core/midnight/ledger.js';
-import { type SponsorWallet, WalletFeeSponsor } from 'vaults-core/midnight/sponsor.js';
+import type { SubmittedTransaction } from 'vaults-core/midnight/account-deploy.js';
+import { sponsorWalletStandIn } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
+import { type FeePayer, MidnightLedger } from 'vaults-core/midnight/ledger.js';
+import { type SponsorWallet } from 'vaults-core/midnight/sponsor.js';
 import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
 import { callsIn, noIntent, type Unproven } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
-import { theCompiledAccount } from 'vaults-core/testing/account-providers-a-test-hands.js';
 import { keyFileAround, operationHolding } from 'vaults-core/testing/an-operation-holding.js';
 import { portOf } from 'vaults-core/testing/port-of.js';
 import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest';
@@ -23,12 +22,8 @@ import { freshDatabase } from '../testing/fresh-store.js';
 import { keptNowIn } from '../testing/kept-now.js';
 import { signedInByTheTestHeader } from '../testing/signed-in-here.js';
 import { ChainLedger } from '../wiring/chain.js';
-import type { WriteCapability } from '../wiring/write-capability.js';
 import { type CompanyVaultDeps, companyVaultRoutes } from './company-vaults.js';
 import { companyCheck } from './readers-route.js';
-import { servedStateBytes } from './vault-chain.js';
-
-const COMPILED = await theCompiledAccount();
 
 /** The wallet the fee payer drives, stood in: its balance and its hand-in are the test's, every other step is a plain answer. */
 export const aWalletTheFeePayerDrives = ({
@@ -56,92 +51,26 @@ export const aWalletTheFeePayerDrives = ({
   };
   return sponsorWalletStandIn(wallet);
 };
-const A_DEPLOYMENT = {
+export const A_DEPLOYMENT = {
   network: 'stagenet',
   contractAddress: null,
   indexerUrl: 'x',
   indexerWsUrl: 'x',
-  nodeUrl: 'x',
-  proverUrl: 'x',
-  sealedStateRoot: 'x',
-  privateStateId: 'x',
-  zkConfigPath: 'x',
-  vaultZkConfigPath: 'x'
+  sealedStateRoot: 'x'
 } as const;
 
-const OWN_LEGS: WriteCapability['customer'] = {
-  coinPublicKey: () => '',
-  encryptionPublicKey: () => '',
-  release: async () => undefined,
-  balanceOwnLegs: async (tx) => tx
-};
-
 /** The real lane over a stand-in chain, writing through the given fee payer; with none, a deployment that cannot write. */
-export const aLaneThrough = (payer: FeeSponsor | undefined, customer = OWN_LEGS): ChainLedger =>
+export const aLaneThrough = (payer: FeePayer | undefined): ChainLedger =>
   new ChainLedger(
     Object.create(MidnightLedger.prototype),
     A_DEPLOYMENT,
     payer === undefined
       ? undefined
       : {
-          maintenanceAuthority: { kind: 'unmaintainable' },
-          compiled: COMPILED,
-          customer,
-          sponsor: payer,
-          storagePassword: async () => 'x'
+          sponsor: payer
         }
   );
 
-/**
- * The real lane and fee payer over a wallet whose first hand-in the node refuses for its spend proof and whose second
- * balance cannot be made, as `sendVault` for a route; each read transaction is taken as finished.
- */
-export const aRefusedSpendProofThatCannotBePaidAgain = (): CompanyVaultDeps['ledger']['sendVault'] => {
-  let balanced = 0;
-  const payer = new WalletFeeSponsor(
-    aWalletTheFeePayerDrives({
-      balance: async (tx) => {
-        balanced += 1;
-        if (balanced > 1) throw new Error('could not balance dust');
-        return { tx };
-      },
-      handIn: async () => {
-        throw await refusedAtTheDoor(1010, 'Custom error: 170');
-      }
-    }),
-    { perTransaction: 1_000n }
-  );
-  const ledger = aLaneThrough(payer);
-  return (accountId, what, _arrival, bytes, check, read) =>
-    ledger.sendVault(accountId, what, 'finished-by-the-depositor', bytes, check, read);
-};
-/** The real lane and fee payer with its two steps counted: the route's check runs before the fee, so a refusal leaves both at nothing. */
-export const aFeePayerThatCountsWhatItIsAskedFor = (): {
-  sendVault: CompanyVaultDeps['ledger']['sendVault'];
-  asked: string[];
-} => {
-  const asked: string[] = [];
-  const payer = new WalletFeeSponsor(
-    aWalletTheFeePayerDrives({ balance: async (tx) => ({ tx }), handIn: async () => 'h1' }),
-    { perTransaction: 1_000n }
-  );
-  const addFee = payer.addFeeAndFinalise.bind(payer);
-  const submit = payer.submit.bind(payer);
-  payer.addFeeAndFinalise = async (tx, ttl) => {
-    asked.push('addFeeAndFinalise');
-    return addFee(tx, ttl);
-  };
-  payer.submit = async (tx) => {
-    asked.push('submit');
-    return submit(tx);
-  };
-  const ledger = aLaneThrough(payer);
-  return {
-    sendVault: (accountId, what, arrival, bytes, check, read) =>
-      ledger.sendVault(accountId, what, arrival, bytes, check, read),
-    asked
-  };
-};
 /** Wallet key `n`: the x-only public key of a secret made of one repeated byte, a key the chain builds a committee with. */
 export const key = (n: number) => ({
   tag: 'schnorr' as const,
@@ -162,12 +91,6 @@ const aDeploy = (): Unproven => {
   return callsIn([], { deploys: [state] });
 };
 export const A_DEPLOY = aDeploy();
-/** The vault `A_DEPLOY` makes, at the address the ledger derives from it. */
-export const DEPLOYED_VAULT = ((): string => {
-  const deploy = [...(A_DEPLOY.intents?.values() ?? [])][0]?.actions[0];
-  if (!(deploy instanceof ContractDeploy)) throw new Error('the deploy built carries no deploy');
-  return deploy.address;
-})();
 /** The company's label, which its signers' wallets derive their committee keys from. */
 export const LABEL = companyLabelOf(new Uint8Array(32).fill(0xc1));
 /** The second company's label: a label is one company's alone. */
@@ -209,48 +132,47 @@ export class VaultRoutes {
   accountBornHeld = true;
   sent!: string[];
   authority!: unknown;
-  sendVault!: CompanyVaultDeps['ledger']['sendVault'];
   /* Adds only the fee and hands the call back; absent for a deployment that pays no fees. */
   feeAddedTo!: CompanyVaultDeps['ledger']['feeAddedTo'];
-  /* What a call to the company's own account reads as. */
-  accountCallShape!: Unproven;
-  deployShape!: boolean;
   /* The verifying keys the chain shows for the vault; a test changes one to stand for a vault whose proofs were swapped. */
   circuitKeys!: (c: string) => Uint8Array;
   /* The account the vault's ledger names on the chain now. */
   pinnedNow!: string;
   /* The vaults the company's account lists on the chain now, adopted or retired. */
   listedNow!: string[];
-  /* Whether the vault's state on the chain fails to read as a vault's at all. */
-  startingLedgerUnreadable!: boolean;
+  /* The transactions the chain holds, by identifier; null when it cannot be asked. */
+  landedNow!: Set<string> | null;
+  /* Whether each contract runs circuits this product has published. */
+  published!: (contract: 'account' | 'vault') => boolean;
+  /* The time the routes go by, moved by a wait between two looks at the chain. */
+  at!: number;
+  creation!: CompanyVaultDeps['creation'];
+  /* What the chain holds at an address no other stand-in answers for. */
+  otherStates!: Map<string, unknown>;
+  /* The vaults the account has retired and the proposals open on it. */
+  retiredNow!: string[];
+  openNow!: string[];
   accountAuthority!: unknown;
   accountKeys!: (c: string) => Uint8Array;
   accountUnreachable!: boolean;
+  /** The account is read, and which vaults it lists is not. */
+  listUnread!: boolean;
   /* How many times the vault's state has been read in this test, and which of those reads the indexer does not answer. */
   vaultReads!: number;
   vaultReadFails!: (n: number) => boolean;
-  serviceKey!: { tag: string; value: string } | undefined;
   acc1Threshold!: number;
   /** How many seats the chain holds on the first company's account. */
   acc1Seats!: number | null;
   acc1VaultThresholds!: { vault: string; threshold: number }[];
-  payoutShape!: Unproven;
   /* What a step of a vault's start reads as, and the vault's secret and start as its ledger shows them. */
   startShape!: Unproven;
   secretNow!: string;
   startedNow!: boolean;
-  payoutState!: CompanyVaultDeps['chain']['payoutState'];
-  eventsOf!: CompanyVaultDeps['chain']['eventsOf'];
-  createdBy!: CompanyVaultDeps['chain']['createdBy'];
   accountCallState!: CompanyVaultDeps['chain']['accountCallState'];
   asked!: string[];
-  /* Whether the vault's ledger is this build's shape, as the chain reader answers it; `undefined` for a reader with no such check. */
-  ledgerIsThisBuilds!: CompanyVaultDeps['chain']['ledgerIsThisBuilds'];
   assembleDep!: CompanyVaultDeps['committeeChange'];
-  /* The vault's public balance as its state carries it; absent unless a test sets it. */
-  vaultBalance!: unknown;
   /* What a transaction its depositor finished reads as; one carrying no intent unless a test sets it. */
-  finishedShape!: Unproven;
+  finishedShape!: SubmittedTransaction;
   /* The roster, stood in: what each member's entry carries and the sorted, nameless index a seat's device files with it. */
   roster!: Map<string, { committeeKey: VaultKey; recordsKey: string }>;
 
@@ -356,58 +278,34 @@ const mounted = async (w: VaultRoutes): Promise<void> => {
   /* By default the account is already the committee's, so a test about a vault is about the vault. */
   w.accountAuthority = { committee: [key(1), key(2)], threshold: 2, counter: 1n };
   w.accountUnreachable = false;
+  w.listUnread = false;
   w.vaultReads = 0;
   w.vaultReadFails = () => false;
-  w.serviceKey = undefined;
   w.acc1Threshold = 2;
   w.acc1Seats = 2;
   w.acc1VaultThresholds = [];
-  w.payoutShape = noIntent();
   w.startShape = noIntent();
   w.secretNow = '00'.repeat(32);
   w.startedNow = true;
   w.asked = [];
-  w.payoutState = async (vault, address) => {
-    w.asked.push(`state of ${vault.slice(0, 2)} and ${address.slice(0, 2)}`);
-    return { blockHash: 'B', vaultState: 'dg==', zswapState: 'eg==', parameters: 'cA==', accountState: 'YQ==' };
-  };
-  w.eventsOf = async (tx) => {
-    w.asked.push(`events of ${tx.slice(0, 2)}`);
-    return [{ transactionHash: tx, details: { tag: 'zswapOutput', mtIndex: '7' } }];
-  };
-  w.createdBy = async (vault, commitment) => {
-    w.asked.push(`created ${commitment.slice(0, 2)} in ${vault.slice(0, 2)}`);
-    return commitment === hex(0x0c)
-      ? {
-          transactionHash: hex(0x0e),
-          events: [
-            { transactionHash: hex(0x0e), details: { tag: 'zswapOutput', commitment, contract: vault, mtIndex: '7' } }
-          ]
-        }
-      : null;
-  };
   w.accountCallState = async (address) => {
     w.asked.push(`call state of ${address.slice(0, 2)}`);
     return { blockHash: 'B', accountState: 'YQ==', parameters: 'cA==' };
   };
   w.pinnedNow = hex(0xc0);
   w.listedNow = [VAULT];
-  w.startingLedgerUnreadable = false;
-  w.ledgerIsThisBuilds = async () => undefined;
+  w.retiredNow = [];
+  w.landedNow = new Set();
+  w.published = () => true;
+  w.at = Date.now();
+  w.creation = undefined;
+  w.otherStates = new Map();
+  w.openNow = [];
   w.assembleDep = undefined;
-  w.vaultBalance = undefined;
   w.finishedShape = noIntent();
-  w.sendVault = async (_a, what) => {
-    w.sent.push(what);
-    return { ref: 'r', at: 'now', transactionHash: 'h' };
-  };
-  w.accountCallShape = noIntent();
-  w.deployShape = false;
-  w.feeAddedTo = async (_a, what, _arrival, bytes, check, read) => {
-    const refused = await check(await read(bytes));
-    if (refused !== null) throw new NothingWasSent(refused);
+  w.feeAddedTo = async (_a, what) => {
     w.sent.push(`fee for ${what}`);
-    return { tx: new Uint8Array([7, 7]), transactionHash: 'h7' };
+    return { tx: new Uint8Array([7, 7]), submitBy: w.at + 4 * 60_000 };
   };
   const app = express();
   app.use(
@@ -424,19 +322,26 @@ const mounted = async (w: VaultRoutes): Promise<void> => {
                   address: hex(0xc0),
                   threshold: w.acc1Threshold,
                   seats: w.acc1Seats!,
-                  vaultThresholds: w.acc1VaultThresholds
+                  vaultThresholds: w.acc1VaultThresholds,
+                  retiredVaults: w.retiredNow,
+                  openProposals: w.openNow
                 }
-              : { address: hex(0xc1), threshold: 1, seats: 1, vaultThresholds: [] },
+              : {
+                  address: hex(0xc1),
+                  threshold: 1,
+                  seats: 1,
+                  vaultThresholds: [],
+                  retiredVaults: [],
+                  openProposals: []
+                },
         ledger: {
-          get sendVault() {
-            return w.sendVault;
-          },
           get feeAddedTo() {
             return w.feeAddedTo;
           }
         },
         chain: {
           contractState: async (address) => {
+            if (w.otherStates.has(address)) return w.otherStates.get(address);
             if (ACCOUNTS.has(address)) {
               if (w.accountUnreachable) throw new Error('the indexer did not answer');
               return {
@@ -452,21 +357,14 @@ const mounted = async (w: VaultRoutes): Promise<void> => {
               maintenanceAuthority: w.authority,
               serialize: () => new Uint8Array([7]),
               operations: () => CIRCUITS,
-              operation: (c: string) => operationHolding(w.circuitKeys(c)),
-              ...(w.vaultBalance === undefined ? {} : { balance: w.vaultBalance })
+              operation: (c: string) => operationHolding(w.circuitKeys(c))
             };
           },
-          serialize: (s) => servedStateBytes(s),
           accountVaults: async (address) => {
-            if (w.accountUnreachable) throw new Error('the indexer did not answer');
+            if (w.accountUnreachable || w.listUnread) throw new Error('the indexer did not answer');
             return address === hex(0xc0) ? w.listedNow : [];
           },
-          notesOf: () => [hex(0x5a)],
-          get ledgerIsThisBuilds() {
-            return w.ledgerIsThisBuilds;
-          },
           startingLedgerOf: () => {
-            if (w.startingLedgerUnreadable) throw new Error('this state has no vault ledger in it');
             return {
               account: w.pinnedNow,
               notes: 0n,
@@ -482,39 +380,32 @@ const mounted = async (w: VaultRoutes): Promise<void> => {
               started: w.startedNow
             };
           },
-          everCreated: async () => new Set(),
-          get payoutState() {
-            return w.payoutState;
-          },
-          get eventsOf() {
-            return w.eventsOf;
-          },
-          get createdBy() {
-            return w.createdBy;
+          landed: async (identifiers) => {
+            if (w.landedNow === null) throw new Error('the indexer did not answer');
+            return identifiers.some((id) => w.landedNow?.has(id));
           },
           get accountCallState() {
             return w.accountCallState;
           }
         },
+        now: () => new Date(w.at),
+        pause: async (ms) => {
+          w.at += ms;
+        },
+        releasedKeys: (_state, contract) =>
+          w.published(contract)
+            ? { released: true, version: 0, why: '' }
+            : { released: false, why: 'its keys are its own' },
+        get creation() {
+          return w.creation;
+        },
         verifierKeys: async () => new Map(CIRCUITS.map((c) => [c, vkOf(c)])),
         account: {
           circuits: ACCOUNT_CIRCUITS,
-          verifierKeys: async () => new Map(ACCOUNT_CIRCUITS.map((c) => [c, vkOf(c)])),
-          get temporaryKey() {
-            return w.serviceKey;
-          }
+          verifierKeys: async () => new Map(ACCOUNT_CIRCUITS.map((c) => [c, vkOf(c)]))
         },
         readers: {
-          proven: async (b) =>
-            b[0] === 0xdd
-              ? w.payoutShape
-              : b[0] === 0xcc
-                ? w.startShape
-                : b[0] === 0xee
-                  ? w.accountCallShape
-                  : w.deployShape
-                    ? A_DEPLOY
-                    : noIntent(),
+          proven: async (b) => (b[0] === 0xcc ? w.startShape : noIntent()),
           finished: async () => w.finishedShape
         },
         get committeeChange() {

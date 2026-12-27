@@ -19,8 +19,12 @@ import { leavesOfTheContract, noRetirementOnChain } from 'vaults-web-shared/test
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { CompanyWriteScopeOf } from '../db/scopes.js';
+import { theTestChain } from '../testing/how-a-test-chain-closed-a-proposal.js';
 vi.mock('midnight-identity/network', async (original) =>
   (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
+);
+vi.mock('./proposal-relays.js', async (original) =>
+  (await import('../testing/how-a-test-chain-closed-a-proposal.js')).relaysOverTheTestChain(original)
 );
 import type { Server } from 'node:http';
 
@@ -34,8 +38,13 @@ import type { RosterDoors } from 'vaults-web-shared/roster-here.js';
 import { standingOnChainHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
 import { anchoredOver, roundsOnATestChain } from 'vaults-web-shared/testing/record-tree-double.js';
-import { codeAsksOver, listsOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
-import { viewOpenedEachTime, viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+import {
+  codeAsksOver,
+  listsOver,
+  viewOpenedEachTime,
+  viewOver,
+  writesOver
+} from 'vaults-web-shared/testing/writes-over-a-send.js';
 
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
 import { aCompanyMade } from '../testing/scopes-through-their-checks.js';
@@ -51,22 +60,13 @@ useOnlyTheseSettings({
 
 const ORIGIN = 'https://payroll.example';
 
-const { SimulatedProofSystem } = await import('vaults-core/core/ledger.js');
 const { MidnightCommitments } = await import('vaults-core/midnight/commitments.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 const { versionOf } = await import('../db/postgres-store.js');
 const { walletKeyOf } = await import('vaults-core/core/stored-keys.js');
-const {
-  openAccount,
-  seatAtFounding,
-  companyAtItsFounding,
-  sealAccount,
-  sealState,
-  newStateBlinding,
-  newAccountId,
-  newSignerId,
-  GENESIS_KEY_EPOCH
-} = await import('vaults-core/core/account.js');
+const accountsHere = await import('vaults-core/core/account.js');
+const { openAccount, seatAtFounding, companyAtItsFounding, sealAccount, sealState } = accountsHere;
+const { newStateBlinding, newAccountId, newSignerId, GENESIS_KEY_EPOCH } = accountsHere;
 const { AccountService } = await import('../core/account-service.js');
 const { NO_ASSET } = await import('vaults-core/core/assets.js');
 const { addressOfSlot, signInWithAWallet } = await import('../testing/wallet-session.js');
@@ -112,14 +112,11 @@ const byLink = await import('vaults-web-shared/signer-by-link.js');
 const { manifestServiceOf, serviceSource, treeServiceOf } = await import('vaults-web-shared/records-source.js');
 const { recordsEnteredFor } = await import('vaults-web-shared/record-entered-here.js');
 const { EMPTY_ROOT } = await import('vaults-core/midnight/record-tree.js');
-const { companyRecordEntry } = await import('vaults-core/midnight/record-manifest.js');
-const {
-  refuseARaiseThatIsNotTheRecordedOne,
-  refuseWhatThisDeviceDidNotOpen,
-  recordForOneCall,
-  identityOfAChange,
-  CallNotBuilt
-} = await import('vaults-web-shared/governed-call-builder.js');
+const { companyRecordEntry, proposalEntry, signManifestEntry } =
+  await import('vaults-core/midnight/record-manifest.js');
+const callsBuilt = await import('vaults-web-shared/governed-call-builder.js');
+const { refuseARaiseThatIsNotTheRecordedOne, refuseWhatThisDeviceDidNotOpen } = callsBuilt;
+const { recordForOneCall, identityOfAChange, CallNotBuilt } = callsBuilt;
 const { pureCircuits } = await import('vaults-contracts/account');
 type Doors = GovernanceDoors & { roster: RosterDoors };
 
@@ -136,8 +133,9 @@ const USERS = {
   gil: 'usr_seats_gil'
 } as const satisfies Record<Who, string>;
 
-const { ledger, leaves, sent, closedWith, counted, raisedBy, theDoor, refusedHere, holding, holds, walletOf, entryOf } =
-  await import('../testing/a-company-seats-its-signers-from-a-device.test-support.js');
+const theDouble = await import('../testing/a-company-seats-its-signers-from-a-device.test-support.js');
+const { ledger, leaves, sent, closedWith, counted, raisedBy, theDoor, refusedHere } = theDouble;
+const { holding, holds, walletOf, entryOf } = theDouble;
 
 /* ── one company, founded one of one before the server starts ─────────────── */
 
@@ -290,6 +288,9 @@ for (const [i, who] of (['ada', 'blake', 'cleo', 'dora', 'vic'] as const).entrie
     })
   );
 }
+const adasEntry = (of: string, p: Parameters<typeof proposalEntry>[1]) => [
+  signManifestEntry(of, proposalEntry(of, p), wallets.ada.signing.secret as Hex)
+];
 holds(company, wallets.ada);
 /* Ada's founding entry, the first filing of the directory, which her founding device anchored. */
 const foundingEntry = (await theCompany.read((r) => r.directoryFilingsOf())).slice(0, 1);
@@ -400,14 +401,11 @@ const adaInJoined = await (async () => {
   );
   holds(joined.account.id, w);
   /* Entered over the service as Ada's device enters: the page's own calls, made when a filing is made. */
-  const entered = {
-    enter: (filed: never) =>
-      recordsEnteredFor(
-        manifestServiceOf(serviceSource(apiAs('ada'), joined.account.id)),
-        joined.account.id,
-        w.signing.secret
-      ).enter(filed)
-  };
+  const entered = recordsEnteredFor(
+    manifestServiceOf(serviceSource(apiAs('ada'), joined.account.id)),
+    joined.account.id,
+    w.signing.secret
+  );
   /* Ada founded Joined, so her seat's role is the founding seat's: she may invite. */
   return {
     committeeKey: w.committeeKey,
@@ -450,7 +448,6 @@ handInWiring({
   name: 'simulated',
   commitments: MidnightCommitments,
   createLedger: () => ledger,
-  createProofSystem: () => new SimulatedProofSystem(),
   directoryChain: async (accountId, seats) => {
     const h = holding.get(accountId);
     return h === undefined
@@ -505,6 +502,7 @@ const theChain = async (ids: readonly string[]) => {
     for (const id of Object.keys(read)) if (!theChainShowsOnly.has(id)) read[id] = { held: 'never', approvals: 0 };
   return read;
 };
+theTestChain.rounds = (_company, ids) => theChainWatched(ids);
 /** Whether the test's chain holds the batch Ada's founding device anchored: set false, the company is not founded on chain yet. */
 let foundedOnChain = true;
 /** What one person's device reads to believe the company's records: its directory, and their wallet's read of the chain. */
@@ -663,6 +661,7 @@ const aDevice = (
     },
     material: { signingSecret: w.signing.secret, blinding: '22'.repeat(32), scope: '33'.repeat(32) },
     accountId: company,
+    handOver: theDouble.sentByTheWalletOf(company),
     records,
     filing: {
       seat: w.seat,
@@ -1038,7 +1037,7 @@ describe("A COMPANY SEATS ITS SIGNERS FROM THEIR OWN DEVICES, ON THE PRODUCT'S R
     );
     const written = await call('POST', `/api/accounts/${company}/proposals`, {
       token: tokens.ada,
-      body: { proposal: firstSecret, salt, vault: starting }
+      body: { proposal: firstSecret, salt, vault: starting, entries: adasEntry(company, firstSecret) }
     });
     expect(written.status, JSON.stringify(written.body)).toBe(200);
     /*
@@ -1233,9 +1232,9 @@ describe("A COMPANY SEATS ITS SIGNERS FROM THEIR OWN DEVICES, ON THE PRODUCT'S R
       ['PUT', `/api/accounts/${company}/vault-keys`],
       ['GET', `/api/accounts/${company}/vault-keys/offers`],
       ['POST', `/api/accounts/${company}/proposals`],
-      ['POST', `/api/accounts/${company}/proposals/${proposal}/approve`],
+      ['POST', `/api/accounts/${company}/proposals/${proposal}/standing`],
       ['POST', `/api/accounts/${company}/proposals/${proposal}/cancel`],
-      ['POST', `/api/accounts/${company}/proposals/${proposal}/carry`]
+      ['POST', `/api/accounts/${company}/proposals/${proposal}/closed`]
     ] as const) {
       /* RED WHEN: a route a seat's device uses answers somebody who is not a member of the company. */
       expect(
@@ -1661,7 +1660,7 @@ describe("A COMPANY SEATS ITS SIGNERS FROM THEIR OWN DEVICES, ON THE PRODUCT'S R
       (
         await call('POST', `/api/accounts/${company}/proposals`, {
           token: tokens.ada,
-          body: { proposal: unread, salt }
+          body: { proposal: unread, salt, entries: adasEntry(company, unread) }
         })
       ).status
     ).toBe(200);

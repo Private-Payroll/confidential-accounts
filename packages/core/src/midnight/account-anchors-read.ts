@@ -5,6 +5,7 @@
 import { authorityIn } from 'midnight-identity/profile/contract-authority';
 
 import { bytesOf, toHex } from '../core/crypto.js';
+import { RefusedBecause } from '../core/refused-because.js';
 import type { VouchingRun } from './account-calls-read.js';
 import type { AccountFunctions } from './account-functions.js';
 import { anchorHeadOf as headUnder, ZERO_32 } from './account-reads.js';
@@ -17,11 +18,11 @@ import type { CommitteeKey } from './seat-directory.js';
 /* ── THE COMPANY'S RECORD ANCHOR, MOVED ON FROM THIS DEVICE ──────────────────── */
 
 /** Thrown, with nothing built or sent, when an anchor call - or a recovery, `recovery` - cannot be made as this device would send it. */
-export class AnchorNotBuilt extends Error {
+export class AnchorNotBuilt extends RefusedBecause {
   constructor(why: string, options?: { cause?: unknown; recovery?: boolean }) {
     super(
-      `${options?.recovery === true ? "the recovery of the company's records was not carried out" : "the company's records were not anchored"}: ${why}. ` +
-        'Nothing was built or sent.',
+      `${options?.recovery === true ? "the recovery of the company's records was not carried out" : "the company's records were not anchored"}: ${why}.`,
+      'Nothing was built or sent.',
       options
     );
     this.name = 'AnchorNotBuilt';

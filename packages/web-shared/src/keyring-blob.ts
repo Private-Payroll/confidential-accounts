@@ -4,6 +4,7 @@ import { x25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { type CompanyLabel, isCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { UnreadName } from 'midnight-identity/profile/unlock';
+import { keyCheckOf } from 'vaults-core/core/company-key.js';
 import {
   canonical,
   fromHex,
@@ -21,7 +22,7 @@ import type { Inviter, SignedSeatInvitation } from 'vaults-core/core/invitation.
 import { inboxPublicKey } from 'vaults-core/core/sealed-records.js';
 import { z } from 'zod';
 
-import { creationsInOneRecord, savedCreation, withoutCreation } from './keyring-creations.js';
+import { asSetAside, creationsInOneRecord, savedCreation, withoutCreation } from './keyring-creations.js';
 import {
   type AccountKeys,
   type FormerSeat,
@@ -380,10 +381,17 @@ export interface ServedKeys {
     readonly body: string;
     readonly ephemeral: string;
   }[];
+  /** The checks of the keys the company changed to since (`keyCheckOf`), each published by the change that made its key. */
+  readonly keyChecks?: readonly { readonly epoch: number; readonly check: string }[];
 }
 
-/** Each company's viewing key, opened with the seat's wrapping secret and given only when it makes the company's inbox
- * public key, so the page cannot have the wallet open anything else for it. */
+/** Whether `key` is one the company published: it makes its inbox public key, or the check of a change of its key. */
+const publishedOf = (s: ServedKeys, key: Hex): boolean =>
+  inboxPublicKey(key, s.accountId).toLowerCase() === s.inboxPublicKey.toLowerCase() ||
+  (s.keyChecks ?? []).some((c) => keyCheckOf(s.accountId, c.epoch, key) === c.check.toLowerCase());
+
+/** Each company's viewing key, opened with the seat's wrapping secret and given only when it is one the company published
+ * (`publishedOf`), so the page cannot have the wallet open anything else for it. */
 export function servedKeysOpenedFrom(k: Keyring, served: readonly ServedKeys[]): Record<string, Hex> {
   const out: Record<string, Hex> = {};
   for (const s of served) {
@@ -391,14 +399,14 @@ export function servedKeysOpenedFrom(k: Keyring, served: readonly ServedKeys[]):
     if (seat === undefined) continue;
     const wrapped = s.wrappedKeys.find((w) => w.signerId === seat.signerId);
     if (wrapped === undefined) continue;
-    let key: string;
+    let key: Hex;
     try {
-      key = unwrapKey(wrapped, seat.wrappingSecret).toLowerCase();
+      key = unwrapKey(wrapped, seat.wrappingSecret).toLowerCase() as Hex;
     } catch {
       continue;
     }
     if (!HEX64.test(key)) continue;
-    if (inboxPublicKey(key, s.accountId).toLowerCase() !== s.inboxPublicKey.toLowerCase()) continue;
+    if (!publishedOf(s, key)) continue;
     out[s.accountId] = key;
   }
   return out;
@@ -410,16 +418,22 @@ interface CreationTidy {
   readonly what: 'aside' | 'forget';
 }
 
-/** The page's asked changes to creations, made only where the saved keys agree: set aside keeps all of it, and a
- * drop only where nothing was signed or recorded. Returns `k` itself when nothing changed. */
+/** The page's asked changes to creations, made only where the saved keys agree: set aside keeps its keys and its account,
+ * and a drop is made only where nothing was signed or recorded. Returns `k` itself when nothing changed. */
 export function tidiedWith(k: Keyring, tidy: readonly CreationTidy[]): Keyring {
   let next = k;
   for (const t of tidy) {
     const c = next.creations?.[t.record];
     if (c === undefined) continue;
     if (t.what === 'aside' && c.setAside !== true) {
-      next = { ...next, creations: { ...(next.creations ?? {}), [t.record]: { ...c, setAside: true } } };
-    } else if (t.what === 'forget' && c.signed === null && !c.recorded && c.setAside !== true) {
+      next = { ...next, creations: { ...(next.creations ?? {}), [t.record]: asSetAside(c) } };
+    } else if (
+      t.what === 'forget' &&
+      c.signed === null &&
+      !c.recorded &&
+      c.setAside !== true &&
+      c.account === undefined
+    ) {
       next = withoutCreation(next, t.record);
     }
   }
@@ -427,6 +441,7 @@ export function tidiedWith(k: Keyring, tidy: readonly CreationTidy[]): Keyring {
 }
 
 export {
+  accountOfCreation,
   creationIn,
   creationsInOneRecord,
   type SavedCreation,

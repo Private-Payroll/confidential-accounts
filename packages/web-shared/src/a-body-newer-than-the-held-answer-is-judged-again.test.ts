@@ -1,22 +1,19 @@
 /**
- * **A BODY READ AFTER THE HELD ANSWER IS JUDGED ONCE MORE OVER A FRESH ONE** (`judgedOnce`, `CompanyView.heldAgain`).
- * Another seat enters a newer version of a record between the step's held read and its read of the record's body: the
- * held answer does not name the body, so it is refused as not entered. The view lets go of the held answer once, the
- * judge reads it afresh, and the body is believed from the version the company's records now name. A second refusal
- * refuses, and a view reads held again only once, so a service changing records cannot keep a step reading.
+ * A record's body read after another seat entered a newer version than the step's held answer names is judged once more
+ * over a fresh held read, and refused the second time, so a service changing records cannot keep a step reading.
  */
-import { describe, it, expect } from 'vitest';
-import { newSigningKeypair, newWrappingKeypair, type Hex } from 'vaults-core/core/crypto.js';
-import { sealPool } from 'vaults-core/midnight/vault-pool.js';
-import {
-  FilingNotBelieved,
-  HttpCompanyRecordStore,
-  HttpSealedPoolStore,
-  type FilingJudge
-} from './http-sealed-pool-store.js';
+import { type Hex, newSigningKeypair, newWrappingKeypair } from 'vaults-core/core/crypto.js';
 import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
-import { storeReachOver } from './testing/writes-over-a-send.js';
+import { sealPool } from 'vaults-core/midnight/vault-pool.js';
+import { describe, expect, it } from 'vitest';
+
+import { HttpCompanyRecordStore } from './http-company-record-store.js';
+import { HttpSealedPoolStore } from './http-sealed-pool-store.js';
+import type { FilingRefusal } from './record-refused-here.js';
+import type { FilingJudge } from './sealed-store-reach.js';
+import { FilingNotBelieved } from './sealed-store-refusals.js';
 import { readRoutesOverSend } from './testing/service-routes-in-memory.js';
+import { storeReachOver } from './testing/writes-over-a-send.js';
 
 const ACC = 'acc_held_behind';
 const ADA = newSigningKeypair();
@@ -33,7 +30,7 @@ const filed = (version: number) =>
       keyEpoch: 0,
       sealed: { iv: '11'.repeat(12) as Hex, tag: '22'.repeat(16) as Hex, body: '33' as Hex },
       wrapped: []
-    } as never,
+    },
     ADA.secret
   );
 
@@ -49,7 +46,7 @@ const judgesSaying = (...says: (string | null)[]) => {
         versions.push(read.version ?? 0);
         return why;
       },
-      { heldBehind: (w: string) => w === NOT_ENTERED }
+      { heldBehind: (refused: FilingRefusal) => refused.says === NOT_ENTERED }
     );
   };
   return { fresh, made: () => made, versions };
@@ -123,16 +120,16 @@ describe("a vault's record read after the held answer", () => {
   const WRAPPING = newWrappingKeypair();
   /** A vault's pool with two versions filed, and a store that reads it through one view, judged by `judge`; `letGo` as `aStore`'s. */
   const aVaultStore = async (judge: () => Promise<FilingJudge>, letGo: boolean[] = []) => {
-    const filed: unknown[] = [];
+    const wires: unknown[] = [];
     const routes = readRoutesOverSend(
       async (path, init) => {
         if (init.method === 'PUT') {
           const wire = JSON.parse(init.body!);
-          filed.push(wire);
+          wires.push(wire);
           return { status: 201, body: { filed: true, record: 'pool', version: wire.version, digest: wire.digest } };
         }
-        if (path.endsWith('/versions')) return { status: 200, body: { record: 'pool', versions: filed } };
-        return { status: 200, body: { record: 'pool', filed: filed.at(-1) ?? null } };
+        if (path.endsWith('/versions')) return { status: 200, body: { record: 'pool', versions: wires } };
+        return { status: 200, body: { record: 'pool', filed: wires.at(-1) ?? null } };
       },
       { directory: 'empty', newest: 'none-entered' }
     );
@@ -144,7 +141,7 @@ describe("a vault's record read after the held answer", () => {
         VAULT,
         sealPool(
           VAULT,
-          { notes: [] } as never,
+          { notes: [] },
           [{ id: 'aa'.repeat(32), wrappingPublicKey: WRAPPING.publicKey }],
           version,
           'pool'
@@ -213,11 +210,11 @@ describe('a record write names only what the record route takes', () => {
         ACC
       ),
       ADA.secret,
-      async () => Object.assign(() => null, {}) as never
+      async () => Object.assign(() => null, {})
     );
     for (const kind of ['roster', 'person'] as const) {
       /* RED WHEN: a person or the roster is sent to the route that refuses both, so the step learns it only from the service. */
-      await expect(store.put({ ...filed(1), kind, id: kind === 'roster' ? 'roster' : 'p1' } as never)).rejects.toThrow(
+      await expect(store.put({ ...filed(1), kind, id: kind === 'roster' ? 'roster' : 'p1' })).rejects.toThrow(
         /filed by its own route/u
       );
     }

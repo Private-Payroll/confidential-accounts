@@ -170,9 +170,6 @@ const ctxOf = (i: ActIntent) => {
     intent: i,
     steps: 5,
     keys: pinnedIn({ accounts: {} }, LABEL, ACCOUNT),
-    relay: async () => {
-      throw new Error('a removal is sent through its calls, never a bare relay');
-    },
     call: stops,
     tell: (x) => {
       told.push(x);

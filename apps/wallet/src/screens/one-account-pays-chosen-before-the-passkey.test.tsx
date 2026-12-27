@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://identity.payroll.example/"}
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, waitFor } from '../testing/render.js';
 import { IDBFactory } from 'fake-indexeddb';
+import type * as MidnightIdentityModule from 'midnight-identity';
+import type * as ActIntentsModule from 'midnight-identity/profile/act-intents';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * A PAYING ACTION PAYS FROM ONE ACCOUNT, PICKED ONCE, IN THE WINDOW BEFORE THE PASSKEY. The window lists every wallet
- * here with its accounts by name; the passkey opens the wallet of the account picked; the action pays from that
- * account; and an opened wallet that is not the one picked pays nothing.
- */
+import { cleanup, fireEvent, render, waitFor } from '../testing/render.js';
+
+/* A paying action pays from one account, picked once, in the window before the passkey. */
 
 const until = (check: () => void): Promise<void> => waitFor(check, { timeout: 15_000 });
 
@@ -17,35 +17,35 @@ vi.hoisted(() => {
 });
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): void => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
 }));
 
 vi.mock('midnight-identity', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('midnight-identity')>();
+  const actual = await importOriginal<typeof MidnightIdentityModule>();
   return { ...actual, verifyRegistration: vi.fn(), verifyAssertion: vi.fn() };
 });
 
 vi.mock('midnight-identity/profile/act-intents', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('midnight-identity/profile/act-intents')>()),
+  ...(await importOriginal<typeof ActIntentsModule>()),
   ACT_INTENTS: Object.freeze({
     'private-deposit': { fields: { vault: 'vault' } },
     /* An action whose only cost from the account picked is a call's network fee. */
-    'give-vault-keys': { fields: { vault: 'vault' }, calls: [{ method: 'POST', path: '/api/sent', sends: true }] }
+    'give-vault-keys': { fields: { vault: 'vault' }, calls: [{ method: 'POST', path: '/api/sent' }] }
   })
 }));
 
 /* The account each run paid from, as the action's own step reads it. */
-const paid = vi.hoisted(() => ({ accounts: [] as Array<number | undefined> }));
+const paid = vi.hoisted(() => ({ accounts: [] as (number | undefined)[] }));
 
 vi.mock('../actions/registry.js', async () => {
   const pays = {
-    title: { key: 'ask.balance.vault', values: { vault: 'pays' } },
-    run: async (c: { held: { account?: number }; relay(tx: string): Promise<void> }) => {
+    title: { key: 'act.vault.shown.called', values: { name: 'pays' } },
+    run: async (c: { held: { account?: number }; sentByTheWallet(): void }) => {
       paid.accounts.push(c.held.account);
-      await c.relay('dHg1');
+      c.sentByTheWallet();
     }
   };
   const action = {
@@ -63,35 +63,34 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
-import { usePasskey } from 'midnight-identity/browser';
 import { verifyAssertion } from 'midnight-identity';
-import type { Passkey } from 'midnight-identity/passkey/verify';
+import { usePasskey } from 'midnight-identity/browser';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { toBase64Url } from 'midnight-identity/passkey/bytes';
-import { fingerprintOf } from 'midnight-identity/recovery/pieces';
+import type { Passkey } from 'midnight-identity/passkey/verify';
 import {
-  ACT_CALLED_SCHEMA,
   ACT_CALL_SCHEMA,
+  ACT_CALLED_SCHEMA,
   ACT_ENDED_SCHEMA,
-  ACT_RELAYED_SCHEMA,
-  ACT_RELAY_SCHEMA,
   PROGRESS_SCHEMA,
   READY_PING
 } from 'midnight-identity/profile/channel';
-import { App } from '../app.js';
-import { SessionProvider } from '../session.js';
-import { forgetApprovalBeforeThePasskey } from '../framing.js';
-import { forgetOpenWallet, openWallet } from '../accounts/wallets-held.js';
-import { saveSecret, saveWalletName } from '../accounts/storage.js';
-import { savePasskey } from '../accounts/passkey-records.js';
-import { saveLastUsedWallet, saveSubwalletName } from '../accounts/subwallet-record.js';
-import { forgetTheEnd } from '../actions/ended-here.js';
-import { Approve } from './approve.js';
-import { forgetPayingPick, keepPayingPick, paysFrom } from './paying-pick.js';
-import { isPayingAsk } from './approve-slot.js';
-import { PaysFromAccount, PaysWhenPicked } from './approve-pays-from.js';
-import { parseAsk } from 'midnight-identity/profile/request';
 import type { Ask } from 'midnight-identity/profile/request';
+import { parseAsk } from 'midnight-identity/profile/request';
+import { fingerprintOf } from 'midnight-identity/recovery/pieces';
+
+import { savePasskey } from '../accounts/passkey-records.js';
+import { saveSecret, saveWalletName } from '../accounts/storage.js';
+import { saveLastUsedWallet, saveSubwalletName } from '../accounts/subwallet-record.js';
+import { forgetOpenWallet, openWallet } from '../accounts/wallets-held.js';
+import { forgetTheEnd } from '../actions/ended-here.js';
+import { App } from '../app.js';
+import { forgetApprovalBeforeThePasskey } from '../framing.js';
+import { SessionProvider } from '../session.js';
+import { Approve } from './approve.js';
+import { PaysFromAccount, PaysWhenPicked } from './approve-pays-from.js';
+import { isPayingAsk } from './approve-slot.js';
+import { forgetPayingPick, keepPayingPick, paysFrom } from './paying-pick.js';
 
 const ASKER = 'https://app.payroll.example';
 const VAULT = 'c'.repeat(64);
@@ -111,14 +110,18 @@ const passkeyFixture = (credentialId: string): Passkey => ({
   transports: []
 });
 const passkeyAnswers = (credentialId: string): void => {
-  mockUsePasskey.mockResolvedValueOnce({
-    credentialId,
-    clientDataJSON: new Uint8Array(),
-    authenticatorData: new Uint8Array(),
-    signature: new Uint8Array(),
-    userHandle: 'cGVyc29uLTE'
-  } as never);
-  mockVerifyAssertion.mockResolvedValueOnce({ passkey: passkeyFixture(credentialId) } as never);
+  mockUsePasskey.mockResolvedValueOnce(
+    standIn({
+      credentialId,
+      clientDataJSON: new Uint8Array(),
+      authenticatorData: new Uint8Array(),
+      signature: new Uint8Array(),
+      userHandle: 'cGVyc29uLTE'
+    })
+  );
+  mockVerifyAssertion.mockResolvedValueOnce(
+    standIn<Awaited<ReturnType<typeof verifyAssertion>>>({ passkey: passkeyFixture(credentialId) })
+  );
 };
 const putWallet = async (name: string, credentialId: string) => {
   const secret = newSecret();
@@ -143,21 +146,21 @@ const depositAsk = (): Record<string, unknown> => ({
 /* The page that opened this window: it sends its ask when the wallet listens, and sends every transaction handed to it. */
 let posted: Record<string, unknown>[] = [];
 let asking: Record<string, unknown> | null = null;
+const isRecord = (m: unknown): m is Record<string, unknown> => typeof m === 'object' && m !== null;
+let page: { postMessage(message: unknown): void } | null = null;
 const send = (data: unknown): void => {
   const event = new Event('message');
   Object.defineProperties(event, { data: { value: data }, origin: { value: ASKER }, source: { value: page } });
   window.dispatchEvent(event);
 };
-const page = {
+page = {
   postMessage: (message: unknown) => {
-    const m = message as Record<string, unknown>;
+    if (!isRecord(message)) return;
+    const m = message;
     posted.push(m);
     if (m['schema'] === READY_PING && asking !== null) {
       const sending = asking;
       setTimeout(() => send(sending), 0);
-    }
-    if (m['schema'] === ACT_RELAY_SCHEMA) {
-      setTimeout(() => send({ schema: ACT_RELAYED_SCHEMA, nonce: m['nonce'], n: m['n'], outcome: 'relayed' }), 0);
     }
     if (m['schema'] === ACT_CALL_SCHEMA) {
       setTimeout(
@@ -170,11 +173,11 @@ const page = {
 };
 const of = (schema: string) => posted.filter((m) => m['schema'] === schema);
 const press = (selector: string): void => {
-  fireEvent.click(document.querySelector(selector) as HTMLElement);
+  fireEvent.click(document.querySelector<HTMLElement>(selector)!);
 };
 /** Presses a button once it can be pressed: an Approve waits for what it approves to be read. */
 const pressWhenReady = async (selector: string): Promise<void> => {
-  await until(() => expect((document.querySelector(selector) as HTMLButtonElement | null)?.disabled).toBe(false));
+  await until(() => expect(document.querySelector<HTMLButtonElement>(selector)?.disabled).toBe(false));
   press(selector);
 };
 const approveInTheWindow = (): Promise<void> => pressWhenReady('[data-approve-window]');
@@ -264,9 +267,7 @@ describe('the window before the passkey says what the account picked pays', () =
     /* RED WHEN: a deposit's window says only a fee is paid, or its pick no longer starts on the main account. */
     expect(document.body.textContent).toContain('The coins come from the account you pick here');
     expect(document.querySelector('[data-pays-from-offered]')).toBeNull();
-    expect((document.querySelector(`[data-pays-from="${everyday.id}:0"]`) as HTMLInputElement | null)?.checked).toBe(
-      true
-    );
+    expect(document.querySelector<HTMLInputElement>(`[data-pays-from="${everyday.id}:0"]`)?.checked).toBe(true);
   });
 });
 
@@ -307,7 +308,7 @@ describe('an opened wallet that is not the one picked pays nothing', () => {
     );
     await until(() => expect(document.querySelector(`[data-pays-from="${everyday.id}:0"]`)).not.toBeNull());
     press(`[data-pays-from="${everyday.id}:0"]`);
-    mockUsePasskey.mockReturnValueOnce(new Promise(() => {}) as never);
+    mockUsePasskey.mockReturnValueOnce(new Promise<never>(() => undefined));
     await approveInTheWindow();
     await until(() => expect(mockUsePasskey).toHaveBeenCalledTimes(1));
     cleanup();
@@ -360,81 +361,11 @@ describe('an opened wallet that is not the one picked pays nothing', () => {
   });
 });
 
-/* A page asking this wallet to pay a deposit it built: a balance ask pays from an account as an action that pays does. */
-const balanceAsk = (): Record<string, unknown> => ({
-  schema: 'midnight-identity/disclosure-request/v1',
-  kind: 'balance',
-  requester: { name: 'Payroll', rdns: 'example.payroll' },
-  purpose: 'Put money into your company vault.',
-  nonce: `balance-${(asked += 1)}`,
-  expiresAt: Date.now() + 600_000,
-  company: 'co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071',
-  account: 'dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8',
-  vault: 'aa'.repeat(32),
-  transaction: 'AAAA'
-});
-
 describe('every ask that pays is picked once, before the passkey', () => {
-  it('a balance ask pays as an action that pays does; an ask that pays nothing does not', () => {
-    const parsed = (raw: Record<string, unknown>): Ask => parseAsk(raw, ASKER, Date.now());
+  it('an action that pays is held to a pick; an ask that pays nothing is not', () => {
     /* RED WHEN: an ask that pays is left to the account chosen after the passkey, or one that pays nothing is held to a pick. */
-    expect(isPayingAsk(parsed(balanceAsk()))).toBe(true);
-    expect(isPayingAsk(parsed(depositAsk()))).toBe(true);
-    expect(isPayingAsk({ kind: 'sign-in' } as Ask)).toBe(false);
-  });
-
-  it('the window before the passkey of a balance ask lists the accounts, and no list of wallets alone', async () => {
-    const { work } = await twoWallets();
-    asking = balanceAsk();
-    render(
-      <SessionProvider>
-        <App />
-      </SessionProvider>
-    );
-    await until(() => expect(document.querySelector('[data-ask-window="balance"]')).not.toBeNull());
-    /* RED WHEN: a balance ask's account is not picked in the window before the passkey. */
-    expect(document.querySelector(`[data-pays-from="${work.id}:3"]`)?.closest('label')?.textContent).toContain('Rent');
-    expect(document.querySelector('[data-wallets-to-choose]')).toBeNull();
-  });
-
-  it('a balance ask reaching an opened wallet with no pick lists its accounts and pays from the one picked there', async () => {
-    const { work } = await twoWallets();
-    asking = balanceAsk();
-    openWallet(work.id);
-    render(
-      <SessionProvider>
-        <Approve identity={identityFromSecret(work.secret)} secret={work.secret} />
-      </SessionProvider>
-    );
-    await until(() => expect(document.querySelector('[data-accounts-in-open-wallet]')).not.toBeNull());
-    /* RED WHEN: a balance ask pays from the account chosen after the passkey, or the account open last. */
-    expect(document.querySelector('[data-pays-from-account]')).toBeNull();
-    expect(document.querySelector('#approve-subwallet')).toBeNull();
-    press('[data-pays-from-open="3"]');
-    press('[data-pay-from-open]');
-    await until(() => expect(document.querySelector('[data-pays-from-account]')).not.toBeNull());
-    expect(document.querySelector('[data-pays-from-account]')?.textContent).toContain('Rent');
-  });
-
-  it('a balance ask with an account picked in its wallet names that account and offers no second choice', async () => {
-    const { work } = await twoWallets();
-    asking = balanceAsk();
-    keepPayingPick(parseAsk(asking, ASKER, Date.now()), {
-      walletId: work.id,
-      fingerprint: work.fingerprint,
-      account: 3
-    });
-    openWallet(work.id);
-    render(
-      <SessionProvider>
-        <Approve identity={identityFromSecret(work.secret)} secret={work.secret} />
-      </SessionProvider>
-    );
-    await until(() => expect(document.querySelector('[data-pays-from-account]')).not.toBeNull());
-    /* RED WHEN: the opened window of a balance ask names another account, or offers a second choice of it. */
-    expect(document.querySelector('[data-pays-from-account]')?.textContent).toContain('Rent');
-    expect(document.querySelector('#approve-subwallet')).toBeNull();
-    expect(document.querySelector('[data-pays-from-refused]')).toBeNull();
+    expect(isPayingAsk(parseAsk(depositAsk(), ASKER, Date.now()))).toBe(true);
+    expect(isPayingAsk(standIn<Ask>({ kind: 'sign-in' }))).toBe(false);
   });
 
   it('an account another site already has is said beside the account that pays', async () => {

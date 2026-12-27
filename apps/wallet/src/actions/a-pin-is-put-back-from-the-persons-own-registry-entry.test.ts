@@ -1,37 +1,33 @@
-import { describe, expect, it, vi } from 'vitest';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import { drawCompanyLabel, type AccountAddress } from 'midnight-identity/profile/company-label';
-import type { ActIntent } from 'midnight-identity/profile/request';
+import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
+import { describe, expect, it, vi } from 'vitest';
+
+import type * as OnChain from '../chain/private-registry-on-chain.js';
 import { registryEntriesFound, type RegistryFinder, type RegistryReads } from '../chain/private-registry-on-chain.js';
 import {
   ACCOUNT_STATE,
+  entryFor,
+  type Held,
+  leafOf,
   NETWORK,
   REGISTRY_STATE,
-  SECOND_REGISTRY_STATE,
-  entryFor,
-  leafOf,
   registryWorld,
-  type Held
+  SECOND_REGISTRY_STATE
 } from '../chain/registry-entries.test-support.js';
-import { companyReachHead } from './company-reach-head.js';
+import { aKeyringReading, aStepContext } from './a-company-reach.test-support.js';
 import { pinnedFor } from './company-pin.js';
-import type { StepContext } from './definition.js';
+import { companyReachHead } from './company-reach-head.js';
 import { pinRestoredFor, restoreFinderOf } from './pin-restored.js';
 import { pinnedIn } from './seats-the-words-make.test-support.js';
 
-/*
- * **A REACH THAT FINDS NO PIN PUTS ONE BACK FROM THE PERSON'S OWN REGISTRY ENTRY, ONLY WHERE THE CHAIN BEARS ONE ACCOUNT
- * OUT.** With our service stopped it still finds the company and pins it `restored`, and the reach carries on with
- * it. A seat that has left pins nothing; two accounts under one label pin neither, and nothing is pinned while a
- * registry could not be read; the reach then refuses by the clash's and the unread registry's own names; a label
- * already pinned is left as it is, and nothing is thrown.
- */
+/* A reach that finds no pin puts one back from the person's own registry entry, only where the chain bears one account out. */
 
 /* The reads the head's own restore runs on, in place of this wallet's indexer and builder, when a test sets them. */
 const live: { reads: RegistryReads | null } = { reads: null };
 vi.mock('../chain/private-registry-on-chain.js', async (real) => {
-  const actual = await real<typeof import('../chain/private-registry-on-chain.js')>();
+  const actual = await real<typeof OnChain>();
   return {
     ...actual,
     liveRegistryReads: (...a: Parameters<typeof actual.liveRegistryReads>) =>
@@ -41,8 +37,8 @@ vi.mock('../chain/private-registry-on-chain.js', async (real) => {
 
 const identity = identityFromSecret(newSecret());
 const LABEL = drawCompanyLabel();
-const A = 'a1'.repeat(32) as AccountAddress;
-const B = 'b2'.repeat(32) as AccountAddress;
+const A = accountAddressFrom('a1'.repeat(32));
+const B = accountAddressFrom('b2'.repeat(32));
 const FIRST = 'e1'.repeat(32);
 const SECOND = 'e2'.repeat(32);
 const INDEXER = { indexerUri: 'https://indexer.example', indexerWsUri: 'wss://indexer.example' };
@@ -71,17 +67,20 @@ const stepOver = (kept: Keyring, page: string = A) => {
   const stopped = async (): Promise<never> => {
     throw new Error('our service is stopped');
   };
-  const ctx = {
-    intent: { name: 'give-vault-keys', fields: { record: 'acc_1', company: LABEL, account: page } } as ActIntent,
-    held: { identity, secret: newSecret() },
-    keyring: {
-      open: () => ({ read: () => structuredClone(keys) }),
-      keep: async (change: (k: Keyring) => Keyring) => {
+  const ctx = aStepContext({
+    intent: { name: 'give-vault-keys', fields: { record: 'acc_1', company: LABEL, account: page } },
+    steps: 1,
+    held: { identity, secret: newSecret(), account: 0 },
+    keys,
+    keyring: aKeyringReading(
+      () => structuredClone(keys),
+      async (change) => {
         keys = change(structuredClone(keys));
       }
-    },
-    fees: { fee: stopped, feeDone: stopped }
-  } as unknown as StepContext;
+    ),
+    tell: () => undefined,
+    call: stopped
+  });
   return { ctx, keys: () => keys };
 };
 

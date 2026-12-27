@@ -1,15 +1,17 @@
 import type { Identity } from 'midnight-identity/keys/derivation';
 import type { ActIntentName } from 'midnight-identity/profile/request';
+import { committeeChangeWith } from 'vaults-core/midnight/committee-change-proven.js';
 import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
 
 import { liveConstruction } from '../chain/account-as-constructed.js';
 import { type AccountBuilding, accountBuilding } from '../chain/account-builder-client.js';
 import { liveBalanceDoors } from '../chain/balance-doors.js';
 import { liveCreationChain } from '../chain/creation-chain.js';
-import { landedOnTheChain } from '../chain/pending.js';
+import { ownWalletFrom } from '../chain/sent-straight-to-the-chain.js';
+import { liveChain } from '../chain/the-live-chain.js';
 import { builtAccountKeys, builtVerifierKeys } from '../chain/this-builds-account-keys.js';
 import { walletVaultBuilder } from '../chain/vault-builder-client.js';
-import { labelReader, liveCompanyChain } from '../chain/view-doors.js';
+import { fromIndexerAt, labelOnAccount, labelReader, liveCompanyChain } from '../chain/view-doors.js';
 import { INDEXER_HTTP_URL, INDEXER_WS_URL, NETWORK } from '../config.js';
 import { addSignerByCodeAction } from './add-signer-by-code.js';
 import { admitPersonAction } from './admit-person.js';
@@ -17,6 +19,7 @@ import { admitSignerAction } from './admit-signer.js';
 import { approveProposalAction } from './approve-proposal.js';
 import { changePersonAction } from './change-person.js';
 import { changeRoleAction, dropRoleChangeAction } from './change-role.js';
+import { changeSuperAdminsAction } from './change-super-admins.js';
 import { changeThresholdAction } from './change-threshold.js';
 import { chooseCompanyServiceAction } from './choose-company-service.js';
 import { claimByAddressAction } from './claim-by-address.js';
@@ -31,10 +34,11 @@ import { joinByCodeAction } from './join-by-code.js';
 import { oneOffPaymentAction } from './one-off-payment.js';
 import { payRunAction } from './pay-run.js';
 import { privateDepositAction } from './private-deposit.js';
+import { publicDepositAction } from './public-deposit.js';
 import { raiseRunAction } from './raise-run.js';
 import { raiseWaitingSignerAction } from './raise-waiting-signer.js';
 import { readerKeysAction } from './reader-keys.js';
-import { ownWalletFrom, recoveryAction, type RecoveryReach } from './recovery.js';
+import { recoveryAction, type RecoveryReach } from './recovery.js';
 import { reissueInvitationAction } from './reissue-invitation.js';
 import type { RemoveSignerReach } from './remove-signer.js';
 import { removeSignerAction } from './remove-signer.js';
@@ -92,7 +96,7 @@ export const afterARemoval = (reach: VaultDoorsReach): Pick<RemoveSignerReach, '
  */
 const ownWallet = (identity: Identity, account: number) => ({
   ...ownWalletFrom(liveBalanceDoors(identity, account)),
-  landed: landedOnTheChain()
+  chain: liveChain
 });
 
 /* The account builder a person's entry in the private registry is built with: started only when one is written. */
@@ -207,6 +211,7 @@ export const ACTIONS: Readonly<Record<ActIntentName, ActionDefinition>> = Object
   'give-vault-keys': giveVaultKeysAction(given('give-vault-keys', VAULTS)),
   'create-vault': createVaultAction(given('create-vault', VAULTS)),
   'private-deposit': privateDepositAction(given('private-deposit', { ...VAULTS, balance: liveBalanceDoors })),
+  'public-deposit': publicDepositAction(given('public-deposit', { ...VAULTS, balance: liveBalanceDoors })),
   'one-off-payment': oneOffPaymentAction(given('one-off-payment', VAULTS)),
   'claim-by-address': claimByAddressAction(given('claim-by-address', { network: NETWORK })),
   'join-by-code': joinByCodeAction(given('join-by-code', { network: NETWORK })),
@@ -231,6 +236,16 @@ export const ACTIONS: Readonly<Record<ActIntentName, ActionDefinition>> = Object
   ),
   'change-threshold': changeThresholdAction(
     given('change-threshold', { chain: VAULTS.chain, builder: VAULTS.builder, pause })
+  ),
+  'change-super-admins': changeSuperAdminsAction(
+    given('change-super-admins', {
+      chain: VAULTS.chain,
+      superAdmins: () => VAULTS.builder().superAdmins,
+      labelOn: async (account) => labelOnAccount(account, fromIndexerAt(INDEXER_HTTP_URL)),
+      build: committeeChangeWith(NETWORK),
+      now: VAULTS.now,
+      pause
+    })
   ),
   'retire-vault': retireVaultAction(given('retire-vault', VAULTS)),
   'set-spending-policy': setPolicyAction(

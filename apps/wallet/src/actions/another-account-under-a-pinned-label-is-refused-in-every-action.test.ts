@@ -1,28 +1,27 @@
-import { describe, expect, it, vi } from 'vitest';
 import { identityFromSecret } from 'midnight-identity/keys/derivation';
-import { REGISTRY_STATE, registryWorld } from '../chain/registry-entries.test-support.js';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
-import type { ActIntent, ActIntentName } from 'midnight-identity/profile/request';
+import type { ActIntentName } from 'midnight-identity/profile/request';
 import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
 import { KINDS_IN_THE_WALLET } from 'vaults-web-shared/proposal-kinds-in-the-wallet.js';
+import { describe, expect, it, vi } from 'vitest';
+
+import type * as PrivateRegistryModule from '../chain/private-registry-on-chain.js';
+import { REGISTRY_STATE, registryWorld } from '../chain/registry-entries.test-support.js';
 import EN from '../locales/en.json' with { type: 'json' };
+import { aKeyringReading, aStepContext, intent, nothingElse } from './a-company-reach.test-support.js';
 import { HEAD_REFUSALS } from './company-reach-head.js';
-import { StepRefused, type StepContext } from './definition.js';
-import { stepOverItsCall } from './step-views.test-support.js';
+import { type StepContext, StepRefused } from './definition.js';
 
-/*
- * **A PAGE NAMING ANOTHER ACCOUNT UNDER A LABEL THIS WALLET PINNED IS REFUSED IN EVERY ACTION THAT REACHES A COMPANY**,
- * before anything is read for it, and the refusal has words for every action. The actions that reach no company, or
- * hold or write the pin themselves, are named; every other action in the registry is run here.
- */
+/** A page naming another account under a label this wallet pinned is refused in every action of the registry that
+ * reaches a company, before anything is read for it; those that reach none, or write the pin themselves, are named. */
 
-/* The person acting. With no pin for the label, the head looks the person's companies up in the network's registries
- * before it refuses: here that lookup reads one registry that holds no entry of this person's, never the live chain. */
+/* The person acting. With no pin for the label, the lookup of their companies reads one registry holding no entry of
+ * theirs, never the live chain. */
 const SECRET = new Uint8Array(32).fill(7);
-const PERSON = identityFromSecret(SECRET as never);
+const PERSON = identityFromSecret(SECRET);
 const lookedUp = vi.hoisted(() => ({ states: [] as string[] }));
 vi.mock('../chain/private-registry-on-chain.js', async (real) => {
-  const actual = await real<typeof import('../chain/private-registry-on-chain.js')>();
+  const actual = await real<typeof PrivateRegistryModule>();
   return {
     ...actual,
     liveRegistryReads: () => {
@@ -43,7 +42,7 @@ if (!hadAWindow) g.window = { location: { hostname: 'wallet.example', origin: 'h
 const { ACTIONS } = await import('./registry.js');
 if (!hadAWindow) delete g.window;
 
-/* Actions that reach no company through the head: they move nothing for one, or hold or write the pin themselves. */
+/* Actions that reach no company through the head: they move nothing for one or hold or write the pin themselves. */
 const OUTSIDE_THE_HEAD = new Set<string>([
   'finish-company',
   'claim-by-address',
@@ -51,8 +50,9 @@ const OUTSIDE_THE_HEAD = new Set<string>([
   'reader-keys',
   'drop-role-change'
 ]);
-/* The seating writes the pin itself and refuses a label pinned to another account before it derives anything. */
-const THE_SEATING = 'act.seat-invited';
+/* These refuse a label pinned to another account themselves and go on without a pin: the seating writes it, and a super
+ * admin who sends a change need hold no seat, so may keep none. */
+const WITHOUT_A_PIN: readonly string[] = ['seat-invited', 'change-super-admins'];
 
 const LABEL = drawCompanyLabel();
 const PINNED = 'c0'.repeat(32);
@@ -69,39 +69,21 @@ const FIELDS = {
   token: 'ab'.repeat(32)
 };
 
-const ctxFor = (name: string, kind?: string, pinned = true): StepContext => {
+const ctxFor = (name: ActIntentName, kind?: string, pinned = true): StepContext => {
   const kept: Keyring = pinned
     ? { accounts: {}, pins: { [LABEL]: { account: PINNED, from: 'created', at: 'then' } } }
     : { accounts: {} };
-  return stepOverItsCall({
-    intent: {
-      name,
-      fields: { ...FIELDS, record: 'acc_1', company: LABEL, account: NAMED, ...(kind === undefined ? {} : { kind }) }
-    } as unknown as ActIntent,
-    asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-    person: 'usr_a',
-    held: { identity: PERSON, secret: SECRET as never, account: 0 },
-    at: { step: 1, steps: 1 },
-    signal: new AbortController().signal,
-    relay: async () => {
-      throw new Error('nothing is relayed for a refused account');
-    },
-    call: async () => {
-      throw new Error('nothing is asked of the service for a refused account');
-    },
-    tell: () => {},
-    show: () => {},
-    confirm: async () => {},
-    releaseReadKeys: () => {},
-    sentByTheWallet: () => {},
-    seenOnTheChain: () => {},
-    keyring: {
-      open: () => ({ read: () => structuredClone(kept) }) as never,
-      keep: async () => {
-        throw new Error('nothing is kept for a refused account');
-      }
-    }
-  }) as unknown as StepContext;
+  return aStepContext({
+    intent: intent(name, { ...FIELDS, record: 'acc_1', company: LABEL, account: NAMED, kind }),
+    step: 1,
+    steps: 1,
+    held: { identity: PERSON, secret: SECRET, account: 0 },
+    call: nothingElse('the service'),
+    tell: () => undefined,
+    sentByTheWallet: () => undefined,
+    keys: kept,
+    keyring: aKeyringReading(() => structuredClone(kept), nothingElse('the keeping of keys'))
+  });
 };
 
 /** The words the first step that reaches the company stops with. */
@@ -114,7 +96,7 @@ const refusedWith = async (name: ActIntentName, kind?: string, pinned = true): P
       await step.run(ctx);
     } catch (e) {
       if (e instanceof StepRefused) return e.words.key;
-      return `threw: ${String((e as Error)?.message ?? e)}`;
+      return `threw: ${e instanceof Error ? e.message : String(e)}`;
     }
   }
   return 'ran';
@@ -122,7 +104,9 @@ const refusedWith = async (name: ActIntentName, kind?: string, pinned = true): P
 
 /* Every ask run here: one per action, and one per kind of proposal for the actions that run a proposal by its kind. */
 const BY_KIND = new Set<string>(['approve-proposal', 'withdraw-proposal']);
-const reaching = (Object.keys(ACTIONS) as ActIntentName[])
+const isAnAction = (name: string): name is ActIntentName => Object.hasOwn(ACTIONS, name);
+const reaching = Object.keys(ACTIONS)
+  .filter(isAnAction)
   .filter((name) => !OUTSIDE_THE_HEAD.has(name))
   .flatMap((name): { readonly name: ActIntentName; readonly kind?: string }[] =>
     BY_KIND.has(name) ? Object.keys(KINDS_IN_THE_WALLET).map((kind) => ({ name, kind })) : [{ name }]
@@ -145,10 +129,10 @@ describe('another account under a pinned label', () => {
     expect(unsaid).toEqual([]);
   });
 
-  it('with no pin for the label, is refused in every action that reaches a company, the seating apart', async () => {
+  it('with no pin for the label, is refused in every action that reaches a company, but those that go on without one', async () => {
     const notRefused: string[] = [];
     for (const { name, kind } of reaching) {
-      if (name === 'seat-invited') continue;
+      if (WITHOUT_A_PIN.includes(name)) continue;
       const key = await refusedWith(name, kind, false);
       if (key === 'no steps' && kind !== undefined) continue;
       if (!/^act\.[a-z-]+\.why\.no-pin$/u.test(key))
@@ -166,7 +150,7 @@ describe('another account under a pinned label', () => {
       const key = await refusedWith(name, kind);
       if (key !== 'no steps') prefixes.add(key.replace(/\.why\.[a-z-]+$/u, ''));
     }
-    prefixes.delete(THE_SEATING);
+    for (const name of WITHOUT_A_PIN) prefixes.delete(`act.${name}`);
     const unsaid = [...prefixes]
       .flatMap((prefix) => HEAD_REFUSALS.map((refusal) => `${prefix}.why.${refusal}`))
       .filter((key) => typeof words[key] !== 'string');

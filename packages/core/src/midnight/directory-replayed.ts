@@ -31,6 +31,22 @@ export interface DirectoryReplayKept {
 }
 
 /**
+ * `dir` with the filing key of an entry this device could not open noted, while it lacks a key of the company as the
+ * changes of its key believed so far say; a device holding every key notes none, so what it cannot open stays refused.
+ */
+const withUnopened = (dir: Directory, f: DirectoryFiling, code: DirectoryRefusalCode, judge: EntryJudge): Directory =>
+  code === 'entry-not-opened' && f.change.kind === 'claim' && judge.by === 'a-member' && judge.lacksAKey?.(dir) === true
+    ? { ...dir, unopened: [...(dir.unopened ?? []), f.change.entry.statement.signingKey.toLowerCase()] }
+    : dir;
+
+/** `dir` after a change it took: once no key is lacking, as when a change replaced the one nobody held, nothing waits to be opened. */
+const withNoneToOpen = (dir: Directory, judge: EntryJudge): Directory => {
+  if (dir.unopened === undefined || judge.by !== 'a-member' || judge.lacksAKey?.(dir) !== false) return dir;
+  const { unopened: _opened, ...rest } = dir;
+  return rest;
+};
+
+/**
  * The directory replayed with every version not applied and why. `goOn.from` is a replay kept after the first filings of
  * these same filings judged the same way, which the caller vouches for; `goOn.keepAt` asks for the replay at that version.
  */
@@ -59,17 +75,18 @@ export const directoryReplayed = (
     try {
       const held = asAnchored?.(f.version);
       if (held === null) throw new DirectoryRefused('below-quorum');
-      dir = applyFiling(dir, f, {
+      const taken = applyFiling(dir, f, {
         label,
         account,
         chain: null,
         judge,
         ...(held !== undefined ? { anchored: held } : now === undefined ? {} : { now })
       });
+      dir = withNoneToOpen(taken, judge);
     } catch (e) {
       if (!(e instanceof DirectoryRefused)) throw e;
       refused.set(f.version, e.code);
-      dir = { ...dir, version: f.version };
+      dir = { ...withUnopened(dir, f, e.code, judge), version: f.version };
     }
     keepHere(f.version);
   });

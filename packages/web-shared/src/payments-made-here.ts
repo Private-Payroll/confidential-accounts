@@ -295,7 +295,7 @@ export async function legToPayHere(
     paid: paid?.known === true ? new Set(paid.paid) : null,
     ...(indices === undefined ? {} : { indices })
   });
-  if ('refusal' in assembled) throw new NotMadeHere(assembled.refusal.replace(/ Nothing was sent\.$/u, ''));
+  if ('refusal' in assembled) throw new NotMadeHere(assembled.refusal);
   const legRecords = payout.records ?? payRecordsOf(run, legEmployees(run, leg));
   await refusePayingAgain(records, payKeys, {
     leaves,

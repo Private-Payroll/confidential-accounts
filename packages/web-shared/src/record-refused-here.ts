@@ -20,10 +20,16 @@ import {
 
 import type { DirectoryBelieved, DirectoryHere, LeavingBoundaries } from './vault-page-doors.js';
 
+/** Why a version is not believed: a fixed code a log can carry and a rule can be made on, and the sentence people read. */
+export interface FilingRefusal {
+  readonly code: string;
+  readonly says: string;
+}
+
 /** A record that carries no signature a filer could have made. */
 export const NO_SIGNATURE = 'it carries no valid signature for this record';
 /** A record signed by a seat whose own wallet never attested the records key its entry names. */
-export const RECORDS_KEY_NOT_ATTESTED =
+const RECORDS_KEY_NOT_ATTESTED =
   'it is signed by a seat whose own wallet has not attested the records key its directory entry names';
 
 /**
@@ -48,20 +54,23 @@ export const pastAStop = (stop: TransitionStop): string =>
  * Why this device does not believe a filing the anchor does not hold yet, by the directory it believes now, or null;
  * the next anchor judges it the same way.
  */
-const filingRefusalNow = (
+export const filingRefusalNow = (
   here: DirectoryBelieved,
   filer: Hex | null,
   kind: FiledKind,
   recordKey: string
-): string | null => {
-  if (filer === null) return NO_SIGNATURE;
+): FilingRefusal | null => {
+  if (filer === null) return { code: 'no-signature', says: NO_SIGNATURE };
   const seat = here.dir.seats.find((x) => x.signingKey === filer.toLowerCase());
   if (seat !== undefined && here.another.has(seat.seat)) {
-    return RECORDS_KEY_NOT_ATTESTED;
+    return { code: 'records-key-not-attested', says: RECORDS_KEY_NOT_ATTESTED };
   }
   const refused = filingRefusalOf(here.dir, here.holders, filer, kind, recordKey);
-  return refused === null ? null : FILING_REFUSAL[refused];
+  return refused === null ? null : { code: refused, says: FILING_REFUSAL[refused] };
 };
+
+/** The code of a version filed past the last one its leaving seat keeps. */
+export const PAST_ITS_BOUNDARY = 'past-its-boundary';
 
 /** Why nothing a leaving or retired seat filed is believed on a device that has not checked its removal's raise head. */
 export const RAISE_NOT_CHECKED =
@@ -78,13 +87,13 @@ export const pastItsBoundaryHere = (
   filer: Hex,
   recordKey: string,
   version: number
-): string | null => {
+): FilingRefusal | null => {
   const key = filer.toLowerCase();
-  if (here.records.leftUnchecked?.has(key) === true) return RAISE_NOT_CHECKED;
+  if (here.records.leftUnchecked?.has(key) === true) return { code: 'raise-not-checked', says: RAISE_NOT_CHECKED };
   const seat = here.dir.seats.find((x) => x.signingKey === key);
   const unbounded = seat !== undefined && seat.retired !== null && here.records.leaving?.has(key) !== true;
   return unbounded || pastTheRaisedBoundary(here.records.leaving, filer, recordKey, version)
-    ? FILING_REFUSAL['past-its-boundary']
+    ? { code: PAST_ITS_BOUNDARY, says: FILING_REFUSAL[PAST_ITS_BOUNDARY] }
     : null;
 };
 
@@ -123,6 +132,12 @@ export const ANCHOR_REFUSAL = Object.freeze({
     'happens again, this page does not read that record yet'
 } as const);
 
+export const anchorRefusal = (code: keyof typeof ANCHOR_REFUSAL): FilingRefusal => ({
+  code,
+  says: ANCHOR_REFUSAL[code]
+});
+export const stoppedRefusal = (stop: TransitionStop): FilingRefusal => ({ code: 'past-a-stop', says: pastAStop(stop) });
+
 /**
  * The company's key epoch in force when a batch was anchored: the newest key change anchored in an earlier batch, or
  * for a record no batch anchored yet (`batch` null), the newest anchored at all.
@@ -137,10 +152,6 @@ const epochInForceAtBatch = (here: Pick<DirectoryHere, 'dir' | 'records'>, batch
   return epoch;
 };
 
-/** How the refusal of a record sealed under an older company key begins; the page reads its code from it. */
-export const SEALED_UNDER_AN_OLDER_KEY =
-  'it is sealed under a key of the company older than the one in force when it was entered';
-
 /**
  * Why a record sealed under a company key older than the one in force at its batch is refused: a signer who left holds
  * the older keys. `sealedAt` is given only for kinds sealed under the company's key.
@@ -150,16 +161,20 @@ const sealedUnderAnOlderKey = (
   read: Pick<RecordRead, 'store' | 'kind' | 'id'>,
   version: number,
   sealedAt: number | undefined
-): string | null => {
+): FilingRefusal | null => {
   if (typeof sealedAt !== 'number') return null;
   const anchored = (here.records.history.get(recordKeyOf(read)) ?? []).find((x) => x.version === version);
   const inForce = epochInForceAtBatch(here, anchored === undefined ? null : anchored.batch);
   return sealedAt < inForce
-    ? SEALED_UNDER_AN_OLDER_KEY +
-        ', so a signer who has left could read it and it is not believed. ' +
-        (read.store === 'proposal'
-          ? 'A proposal is written down once only: whoever raised it raises it again from their own device, under the key in force'
-          : 'Whoever filed it reads the company again and files it under the key in force')
+    ? {
+        code: 'sealed-under-an-older-key',
+        says:
+          'it is sealed under a key of the company older than the one in force when it was entered, so a signer who ' +
+          'has left could read it and it is not believed. ' +
+          (read.store === 'proposal'
+            ? 'A proposal is written down once only: whoever raised it raises it again from their own device, under the key in force'
+            : 'Whoever filed it reads the company again and files it under the key in force')
+      }
     : null;
 };
 
@@ -172,8 +187,8 @@ const aboveRefusal = (
   recordKey: string,
   read: RecordRead,
   version: number,
-  otherwise: string
-): string | null => {
+  otherwise: FilingRefusal
+): FilingRefusal | null => {
   const key = recordKeyOf(read);
   const above = [
     ...(here.records.history.get(key) ?? [])
@@ -185,7 +200,7 @@ const aboveRefusal = (
   ];
   const why = above.map((v) => pastItsBoundaryHere(here, v.filer.toLowerCase() as Hex, recordKey, v.version));
   if (why.includes(null)) return otherwise;
-  return why.find((w) => w !== FILING_REFUSAL['past-its-boundary']) ?? null;
+  return why.find((w) => w?.code !== PAST_ITS_BOUNDARY) ?? null;
 };
 
 /**
@@ -200,10 +215,10 @@ export const refusalHere = (
   read: RecordRead,
   newest: boolean,
   sealedAt?: number
-): string | null => {
-  if (filer === null) return NO_SIGNATURE;
+): FilingRefusal | null => {
+  if (filer === null) return { code: 'no-signature', says: NO_SIGNATURE };
   const s = heldStandingOf(here.records, read, filer);
-  if (s.standing === 'not-asked') return ANCHOR_REFUSAL['not-asked'];
+  if (s.standing === 'not-asked') return anchorRefusal('not-asked');
   const past = pastItsBoundaryHere(here, filer, recordKey, s.version ?? read.version ?? 1);
   if (past !== null) return past;
   const stale = sealedUnderAnOlderKey(here, read, s.version ?? read.version ?? 1, sealedAt);
@@ -216,25 +231,25 @@ export const refusalHere = (
   switch (s.standing) {
     case 'anchored':
       /* Read as the newest past a header this device could not check: a newer version may be in it. */
-      if (newest && here.records.stopped !== null) return pastAStop(here.records.stopped);
+      if (newest && here.records.stopped !== null) return stoppedRefusal(here.records.stopped);
       break;
     case 'not-yet-anchored':
       break;
     case 'past-a-stop':
-      return pastAStop(here.records.stopped!);
+      return stoppedRefusal(here.records.stopped!);
     case 'older-than-anchored':
-      if (s.version === null) return ANCHOR_REFUSAL['older-than-anchored'];
+      if (s.version === null) return anchorRefusal('older-than-anchored');
       if (newest) {
-        const above = aboveRefusal(here, recordKey, read, s.version, ANCHOR_REFUSAL['older-than-anchored']);
+        const above = aboveRefusal(here, recordKey, read, s.version, anchorRefusal('older-than-anchored'));
         if (above !== null) return above;
       }
-      if (newest && here.records.stopped !== null) return pastAStop(here.records.stopped);
+      if (newest && here.records.stopped !== null) return stoppedRefusal(here.records.stopped);
       break;
     default:
-      return ANCHOR_REFUSAL[s.standing];
+      return anchorRefusal(s.standing);
   }
   return newest && s.newest > s.version!
-    ? aboveRefusal(here, recordKey, read, s.version!, ANCHOR_REFUSAL['newer-withheld'])
+    ? aboveRefusal(here, recordKey, read, s.version!, anchorRefusal('newer-withheld'))
     : null;
 };
 
@@ -304,7 +319,7 @@ export const olderKeyRefusal = <S extends ListedStore>(
     { store, kind: store, id: x.id, digest: entry.digest, ...(store === 'proposal' ? { version: 1 } : {}) },
     filer ?? undefined
   );
-  return sealedUnderAnOlderKey(here, { store, kind: store, id: x.id }, s.version ?? 1, x.keyEpoch);
+  return sealedUnderAnOlderKey(here, { store, kind: store, id: x.id }, s.version ?? 1, x.keyEpoch)?.says ?? null;
 };
 
 /** A run or a proposal as the service lists it: its id, and the key its filer signed it with. */

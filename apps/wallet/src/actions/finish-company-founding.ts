@@ -4,7 +4,7 @@ import type { AccountStartCommitments } from 'vaults-core/core/company-founding.
 import { type Hex, HEX64, unwrapKey } from 'vaults-core/core/crypto.js';
 import { foundingStateRefusal, openStateRecord } from 'vaults-core/core/founding-state.js';
 import type { StateBlinding } from 'vaults-core/core/types.js';
-import { type SavedCreation, withCreation } from 'vaults-web-shared/keyring-blob.js';
+import { accountOfCreation, type SavedCreation, withCreation } from 'vaults-web-shared/keyring-blob.js';
 
 import { type FoundingSeat, foundingSeatOf } from '../keyring/founding-seat.js';
 import { pinnedFor } from './company-pin.js';
@@ -55,7 +55,7 @@ export async function foundingRead(ctx: StepContext, asked: string): Promise<Fou
   if (pinned.of === 'pinned' ? pinned.from !== 'created' : !wallet.drewTheLabel(label)) refuse('not-drawn-here');
   /* A pin with no deploy kept beside it, or a deploy for another account, is the saved keys disagreeing with
    * themselves: nothing is built over it. */
-  if (pinned.of === 'pinned' && (creation.deploy === null || creation.deploy.account.toLowerCase() !== pinned.account))
+  if (pinned.of === 'pinned' && accountOfCreation(creation)?.toLowerCase() !== pinned.account)
     refuse('pinned-without-deploy');
   const seat = await foundingSeatOf(ctx.held.identity, label);
   const founding = creation.request.founding;

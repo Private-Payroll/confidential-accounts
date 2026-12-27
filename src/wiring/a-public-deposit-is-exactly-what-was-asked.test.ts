@@ -13,9 +13,12 @@ import {
   publicMoney,
   type Unproven
 } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import {
+  type PublicDepositExpectations,
+  refusalForDeposit,
+  refusalForPublicDeposit
+} from 'vaults-core/wiring/deposit-submission.js';
 import { describe, expect, it } from 'vitest';
-
-import { type PublicDepositExpectations, refusalForDeposit, refusalForPublicDeposit } from './deposit-submission.js';
 
 const VAULT = 'ab'.repeat(32);
 const TOKEN = 'cd'.repeat(32);

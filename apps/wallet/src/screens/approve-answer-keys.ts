@@ -18,6 +18,7 @@ import { keyringMarksFor } from '../keyring/held-keyring.js';
 import { refuseIfItCarriesASecret } from '../keyring/nothing-secret-crosses.js';
 import { keysReadForThePage } from '../keyring/read-for-the-page.js';
 import { whyNotThisWallet } from '../lib/signed-in-here.js';
+import { THIS_WALLETS_INDEXER } from './answer-holders.js';
 import type { ApproveInputs } from './approve-inputs.js';
 import type { ApproveState, WhatIsAsked } from './approve-state.js';
 
@@ -169,12 +170,12 @@ export function giveKeyring(a: KeyringAnswer): void {
             ),
             { founded: founded.founded, sealed: founded.sealed, ifVersion: founded.ifVersion }
           ),
-          founded.read
+          { ...founded.read, indexer: THIS_WALLETS_INDEXER }
         );
       } else {
         const released = keyringReleaseFor(identity, asked, at, (address) => addressesHeld.has(address));
         const here = keysReadForThePage({ identity, request, marks: keyringMarksFor(secret) });
-        answer = here === null ? released : withTheKeysRead(released, here.read);
+        answer = here === null ? released : withTheKeysRead(released, { ...here.read, indexer: THIS_WALLETS_INDEXER });
         handedOver = here?.handedOver;
       }
       refuseIfItCarriesASecret(answer);

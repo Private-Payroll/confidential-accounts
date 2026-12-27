@@ -24,13 +24,12 @@ useOnlyTheseSettings({
 
 const ORIGIN = 'https://payroll.example';
 /** The routes run over a simulated ledger handed in before the entry point is imported: these cases are no evidence about a chain. */
-const { SimulatedLedger, SimulatedProofSystem, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
+const { SimulatedLedger, SimulatedCommitments } = await import('vaults-core/core/ledger.js');
 const { handInWiring } = await import('../wiring/handed-in.js');
 handInWiring({
   name: 'simulated',
   commitments: SimulatedCommitments,
-  createLedger: () => new SimulatedLedger(SimulatedCommitments),
-  createProofSystem: () => new SimulatedProofSystem()
+  createLedger: () => new SimulatedLedger(SimulatedCommitments)
 });
 
 const { app } = await importTheServer();

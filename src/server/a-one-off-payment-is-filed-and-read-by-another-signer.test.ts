@@ -7,12 +7,11 @@ import {
   type OneOffGiven,
   openOneOff
 } from 'vaults-core/midnight/one-off-record.js';
-import { recordKeyOf } from 'vaults-core/midnight/record-manifest.js';
-import { signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
+import { recordKeyOf, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
 import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import { payeeFor } from 'vaults-core/testing/payees.js';
-import { HttpCompanyRecordStore } from 'vaults-web-shared/http-sealed-pool-store.js';
-import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-on-device.js';
+import { HttpCompanyRecordStore } from 'vaults-web-shared/http-company-record-store.js';
+import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-refusals.js';
 import { oneOffHere } from 'vaults-web-shared/one-off-here.js';
 import { fileOneOffHere, type OneOffFilingDoors, OneOffNotFiled } from 'vaults-web-shared/one-off-raised-here.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
@@ -149,7 +148,7 @@ describe("A ONE-OFF PAYMENT'S RECORD IS FILED ON ONE SIGNER'S DEVICE AND READ ON
     /* The same record, re-signed by a key no seat's entry names, served by a store that judges nothing. */
     const unjudged = {
       ...doorsOf(BO),
-      records: { at: async () => signCompanyFiling(held, newSigningKeypair().secret as Hex) }
+      records: { at: async () => signedWithItsEntry(held, newSigningKeypair().secret as Hex) }
     };
     /* RED WHEN: a one-off is believed on its store's word alone, so a store that judges nothing hands a device a record anyone filed. */
     expect(await oneOffHere(unjudged, id)).toMatchObject({

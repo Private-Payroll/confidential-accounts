@@ -8,7 +8,7 @@ import {
   type ManifestEntryBody,
   WITNESSED_AS
 } from 'vaults-core/midnight/record-manifest.js';
-import type { CheckedHead } from 'vaults-core/midnight/record-tree.js';
+import { type CheckedHead, type TransitionStop, transitionStopSaid } from 'vaults-core/midnight/record-tree.js';
 import { mayFile, mayFileTheRecord } from 'vaults-core/midnight/seat-directory.js';
 
 import type { AnchorLanded, AnchorsOnChain } from './governed-call-builder.js';
@@ -20,6 +20,14 @@ export class AnchorNotMade extends Error {
   constructor(why: string, options?: { cause?: unknown }) {
     super(`the company's records were not anchored: ${why}.`, options);
     this.name = 'AnchorNotMade';
+  }
+}
+
+/** The company's records go on past a batch this device cannot read yet, for want of a key of the company its wallet does not hold. */
+export class RecordsNotReadYet extends Error {
+  constructor(stop: TransitionStop) {
+    super(`${transitionStopSaid(stop)}. Nothing was changed.`);
+    this.name = 'RecordsNotReadYet';
   }
 }
 

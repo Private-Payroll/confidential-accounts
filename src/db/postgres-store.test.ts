@@ -156,9 +156,7 @@ describe('vaults, the deploy, the opening and the vault keys', () => {
     const vault: CompanyVault = {
       accountId: 'c1',
       vault: 'ab'.repeat(32),
-      deployedAt: '2026-11-05',
-      deployRef: 'r',
-      intended: { committee: [], threshold: 1 }
+      recordedAt: '2026-11-05'
     };
     await at.write((ops) => ops.putCompanyVault(vault, 0));
     expect(await at.read((reads) => reads.getCompanyVault('AB'.repeat(32)))).toEqual(vault);

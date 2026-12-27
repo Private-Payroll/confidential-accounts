@@ -40,6 +40,7 @@ import {
   withNewSeat
 } from 'vaults-web-shared/keyring-blob.js';
 
+import { ownPayKeysOpenedFrom } from '../keyring/own-copy-opener.js';
 import { keyringSealKeyFor } from '../keyring/seal-key.js';
 
 /** The answer to a keyring ask that starts a company, as the wallet gives it. `holds` is the wallet's own address check. */
@@ -191,7 +192,17 @@ export function readAsTheWalletDoes(
     metadata: { ...metadataOf(k) },
     holder: keyringHolderFor(identity, ask),
     unread: unreadNamesOf(opened.unread).map((n) => unreadNameFor(n.part, n.name)),
-    readOnly: false
+    readOnly: false,
+    ...(ask.payKeyCopies === undefined || ask.company === null || ask.account === null
+      ? {}
+      : {
+          payKeys: ownPayKeysOpenedFrom(
+            identity,
+            { label: ask.company, account: ask.account.toLowerCase() as Hex },
+            k,
+            ask.payKeyCopies
+          )
+        })
   };
 }
 

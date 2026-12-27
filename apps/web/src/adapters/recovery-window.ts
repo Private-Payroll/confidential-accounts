@@ -1,17 +1,18 @@
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
+import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import { serviceOpenerOfSigner } from 'vaults-web-shared/company-service-here.js';
-import { recoveryWindowHere, type WindowReach } from 'vaults-web-shared/recovery-window-here.js';
 import {
   setRecoveryWindowInTheWallet,
-  windowOutcomeOf,
-  WINDOW_STATE
+  WINDOW_STATE,
+  windowOutcomeOf
 } from 'vaults-web-shared/recovery-in-the-wallet.js';
+import { recoveryWindowHere, type WindowReach, windowWasUnread } from 'vaults-web-shared/recovery-window-here.js';
 import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
-import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
-import { keyringFor } from './keyring-person.js';
-import { namedIn } from './filing-judge.js';
+
 import type { PageView } from './filing-judge.js';
-import { ACT_REFUSAL, refusalOf, SEAT_REFUSALS, type ActRefusal } from './refusals.js';
+import { namedIn } from './filing-judge.js';
+import { keyringFor } from './keyring-person.js';
+import { ACT_REFUSAL, type ActRefusal, refusalOf, SEAT_REFUSALS } from './refusals.js';
 import { ACCOUNT_ORIGIN } from './session.js';
 import { seatAndRecordsHere } from './vault-private-money.js';
 
@@ -20,9 +21,8 @@ export { WINDOW_STATE };
 export const WINDOW_READ = { read: 'read', unread: 'unread', refused: 'refused' } as const;
 
 /**
- * The company's recovery window as this page reads it from the company's records: the length in force (null for
- * none), and a change still gathering signatures with how many have signed it of how many it needs. The wallet holds
- * the window it kept for the records it checked; this is what the page shows and offers waits within.
+ * The company's recovery window as this page shows it: the length in force (null for none), and a change still gathering
+ * signatures with how many have signed it of how many it needs. The wallet holds the window it checked.
  */
 export type WindowHeld =
   | {
@@ -32,11 +32,6 @@ export type WindowHeld =
     }
   | { readonly of: typeof WINDOW_READ.unread; readonly why: string }
   | { readonly of: typeof WINDOW_READ.refused; readonly why: ActRefusal };
-
-type WindowRead = Awaited<ReturnType<typeof recoveryWindowHere>>;
-/** Whether the shared read could not read the window, which it says with why. */
-const wasUnread = (got: WindowRead): got is Extract<WindowRead, { readonly unread: string }> =>
-  typeof (got as { readonly unread?: unknown }).unread === 'string';
 
 /** Reads the window with the company's key this visit's wallet released. */
 export async function readRecoveryWindow(personId: string, view: PageView): Promise<WindowHeld> {
@@ -55,7 +50,7 @@ export async function readRecoveryWindow(personId: string, view: PageView): Prom
       opener: serviceOpenerOfSigner(view.company, here.mine, companyKeys)
     };
     const got = await recoveryWindowHere(reach);
-    if (wasUnread(got)) return { of: WINDOW_READ.unread, why: got.unread };
+    if (windowWasUnread(got)) return { of: WINDOW_READ.unread, why: got.unread };
     return {
       of: WINDOW_READ.read,
       inForce: got.inForce?.seconds ?? null,
@@ -76,7 +71,6 @@ export const WINDOW_WHY = {
   keyBeingChanged: 'key-being-changed',
   filedMeanwhile: 'filed-meanwhile',
   notFiled: 'not-filed',
-  notEntered: 'not-entered',
   unread: 'unread',
   stopped: 'stopped',
   other: 'other'
@@ -90,7 +84,6 @@ const WHY_OF_CODE: Readonly<Record<string, WindowWhy>> = {
   'key-being-changed': WINDOW_WHY.keyBeingChanged,
   'filed-meanwhile': WINDOW_WHY.filedMeanwhile,
   'not-filed': WINDOW_WHY.notFiled,
-  'not-entered': WINDOW_WHY.notEntered,
   unread: WINDOW_WHY.unread
 };
 const CODE = /^act\.set-recovery-window\.why\.([a-z-]+)$/u;

@@ -1,41 +1,24 @@
 /**
- * **A VAULT'S NAME AND DESCRIPTION, READ ON A SIGNER'S OWN DEVICE.**
- *
- * `vaultInfoHere` reads the newest version of a vault's name through the one
- * check every company record is read through (`HttpCompanyRecordStore` and
- * `judgeIn`): believed as the company's records hold it - an anchored version
- * by the bytes the anchor names, a version entered and not yet anchored by its
- * filer's signature and seat. A version the records name and the service
- * withholds, rolls back or changes is said as unread, never shown as a vault
- * with no name. A version entered and not yet anchored is known only from the
- * entries the service lists: withheld with its entry listed, it is said as
- * unread; withheld together with its entry, the newest version the anchor holds
- * is read.
- *
- * Filing a version is `fileVaultInfoHere` (`vault-info-filed-here.ts`), kept
- * apart so that a page that only reads a vault's name does not load the
- * filing seat's check. The record is sealed under the company's key for
- * vaults, so every signer reads it. Nothing that moves money reads it.
+ * A vault's name and description, read on a signer's own device. A version the records name and the service withholds,
+ * rolls back or changes is said as unread, never shown as a vault with no name. Nothing that moves money reads it.
  */
 import type { KeysHeld } from 'vaults-core/core/company-key.js';
-import { keysByPurpose } from './keys-by-purpose.js';
 import type { Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
-  fromCompanyWire,
   type CompanyRecordKind,
+  fromCompanyWire,
   type SealedCompanyRecord
 } from 'vaults-core/midnight/sealed-record-wire.js';
 import { openVaultInfo, VAULT_INFO_KIND, VaultInfoRefused } from 'vaults-core/midnight/vault-info-record.js';
-import {
-  filesThrough,
-  FilingNotBelieved,
-  HttpCompanyRecordStore,
-  type FreshJudge,
-  type ReadsThroughTheView,
-  type ThroughTheView
-} from './http-sealed-pool-store.js';
-import type { DirectoryRead } from './vault-page-doors.js';
+
+import { CompanyRecordRead } from './company-record-read.js';
+import { keysByPurpose } from './keys-by-purpose.js';
 import type { RecordsEntered } from './record-entered-here.js';
+import { fieldOf } from './sealed-store-answers.js';
+import type { FreshJudge, ReadsThroughTheView } from './sealed-store-reach.js';
+import { FilingNotBelieved } from './sealed-store-refusals.js';
+import type { DirectoryRead } from './vault-page-doors.js';
 
 export { VaultInfoRefused };
 
@@ -43,11 +26,7 @@ export { VaultInfoRefused };
 export interface VaultInfoRecords {
   get(kind: CompanyRecordKind, id: string): Promise<SealedCompanyRecord | null>;
   put(rec: SealedCompanyRecord): Promise<void>;
-  /**
-   * The newest version as the service gives it, NOT checked: read only to find
-   * a version this seat signed and filed whose entry was lost, so it is entered
-   * again rather than filed twice. Nothing read through it is shown or believed.
-   */
+  /** The newest version as the service gives it, NOT checked: only to find one this seat signed whose entry was lost. */
   served(kind: CompanyRecordKind, id: string): Promise<SealedCompanyRecord | null>;
 }
 
@@ -64,10 +43,8 @@ export interface VaultInfoDoors {
 }
 
 /**
- * A vault's name as this device reads it: `named`, with the version read;
- * `none` when the company's records name no version of it; `unread` when a
- * version exists and this device could not believe or open it - `version`
- * is that version when it is known, which an admin files over.
+ * A vault's name as read here: `none` when the company's records name no version; `unread` when one exists and could not
+ * be believed or opened, with that version when it is known, which an admin files over.
  */
 export type VaultInfoRead =
   | { readonly state: 'named'; readonly name: string; readonly description: string; readonly version: number }
@@ -76,19 +53,19 @@ export type VaultInfoRead =
 
 const VAULT = /^[0-9a-f]{64}$/u;
 /** A refusal in the words it was thrown with: the error's message, or what was thrown when it carries none. */
-export const said = (e: unknown): string => String((e as Error)?.message ?? e);
+export const said = messageOf;
 
 /** The same words without their closing full stop, for quoting inside a sentence that goes on after them. */
 export const saidWithoutStop = (e: unknown): string => said(e).replace(/\.\s*$/u, '');
 
 /** An address or identity on the chain in lower case, the one case it is compared in. */
-export const lowerHex = (h: string): Hex => String(h).toLowerCase() as Hex;
+export const lowerHex = (h: string): Hex => String(h).toLowerCase();
 
 export const vaultOf = (vault: string): Hex => {
   const v = String(vault).toLowerCase();
   if (!VAULT.test(v))
     throw new VaultInfoRefused("A vault's name is read and filed under the vault's address, and this is not one.");
-  return v as Hex;
+  return v;
 };
 
 /** Reads `vault`'s name and description through the one check. Never throws for a record it cannot believe: it says so. */
@@ -115,42 +92,26 @@ export async function vaultInfoHere(
   }
 }
 
+/** A vault's name read and filed through `store`, with the version served read beside it, unchecked. */
+export const vaultInfoRecordsOver = (
+  store: Pick<CompanyRecordRead, 'get' | 'put'>,
+  accountId: string,
+  reach: ReadsThroughTheView
+): VaultInfoRecords => ({
+  get: (kind, id) => store.get(kind, id),
+  put: (rec) => store.put(rec),
+  served: async (kind, id) => {
+    const filed = fieldOf(await reach.companyRecord({ kind, id }), 'filed') ?? null;
+    return filed === null ? null : fromCompanyWire(filed, { company: accountId, kind, id }).sealed;
+  }
+});
+
 /**
- * The company's records as a device reads and files a vault's name: through
- * the one check (`judge`), signed with this seat's filing key, reached through
- * `reach` (the company's view, whose every read and filing goes through it).
- * Given no filing key (null), as on a page that holds no seat secret, it only
- * reads, and may be given a reach that cannot file (`ReadsThroughTheView`).
+ * The company's records as a device reads a vault's name: through the one check (`judge`), holding no key, so filing is
+ * refused. The records a seat files a name through are `vaultInfoRecordsFor`'s (vault-info-records-filed.ts).
  */
-export function vaultInfoRecordsFor(
+export const vaultInfoRecordsRead = (
   accountId: string,
-  signingSecret: Hex | null,
-  judge: FreshJudge,
-  reach: ThroughTheView
-): VaultInfoRecords;
-export function vaultInfoRecordsFor(
-  accountId: string,
-  signingSecret: null,
   judge: FreshJudge,
   reach: ReadsThroughTheView
-): VaultInfoRecords;
-export function vaultInfoRecordsFor(
-  accountId: string,
-  signingSecret: Hex | null,
-  judge: FreshJudge,
-  reach: ThroughTheView | ReadsThroughTheView
-): VaultInfoRecords {
-  const store = filesThrough(reach)
-    ? new HttpCompanyRecordStore(accountId, reach, signingSecret, judge)
-    : new HttpCompanyRecordStore(accountId, reach, null, judge);
-  return {
-    get: (kind, id) => store.get(kind, id),
-    put: (rec) => store.put(rec),
-    served: async (kind, id) => {
-      const b = (await reach.companyRecord({ kind, id })) as { filed?: unknown } | null;
-      return b?.filed === null || b?.filed === undefined
-        ? null
-        : fromCompanyWire(b.filed, { company: accountId, kind, id }).sealed;
-    }
-  };
-}
+): VaultInfoRecords => vaultInfoRecordsOver(new CompanyRecordRead(accountId, reach, judge), accountId, reach);

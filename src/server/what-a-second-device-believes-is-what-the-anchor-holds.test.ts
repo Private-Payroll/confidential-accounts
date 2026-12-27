@@ -23,12 +23,14 @@ import { fromHex, toHex } from 'vaults-core/core/crypto.js';
 import { newestAnchored } from 'vaults-core/midnight/records-held.js';
 import { type SealedCompanyRecord, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { NO_LEG, retryArgsOf } from 'vaults-core/midnight/spending-policy-record.js';
-import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { type InvitingCompany } from 'vaults-web-shared/invitation-refusals.js';
 import { type PeopleDevice, readPeopleHere, setStatusHere } from 'vaults-web-shared/people-on-device.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
 import { anchoredOver, anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { foundingRecordsOver, listsOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { directoryHere } from 'vaults-web-shared/vault-page-doors.js';
 
@@ -81,20 +83,11 @@ const anchoringOn = (s: Seat, send: (tx: string) => Promise<unknown> = async (tx
   onChain: acmeChain.onChain,
   service: {
     callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
-    sendProven: async (_c, tx) => send(tx),
     sealedProposals: async (c) => await readCompany((reads) => reads.listProposals(), c),
     foundingRecords: foundingRecordsOver(apiAs(s.person), CO)
   },
-  builder: { ...anchorFunctions, anchor: anchorSentInATest },
-  /* The account's history read again at once while a send has not answered. */
-  watch: {
-    everyMs: 1,
-    sleep: async () => {
-      await new Promise((r) => {
-        setImmediate(r);
-      });
-    }
-  }
+  handOver: theWalletSends(async (tx) => send(tx)),
+  builder: { ...anchorFunctions, anchor: anchorSentInATest }
 });
 
 /** A seat's device reading the company's people, over what `serve` makes of the list the service sends, and of its manifest. */
@@ -206,10 +199,10 @@ describe("WHAT A SECOND DEVICE BELIEVES OF THE COMPANY'S RECORDS IS WHAT THE ANC
       sends += 1;
       if (sends > 1) return landed(tx);
       await anchorTheRecordsHere(throughAView(anchoringOn(ADA)));
-      /* The node dropped Bo's call for Ada's, which named the same head, and nothing ever answers it. */
-      return new Promise(() => undefined);
+      /* The chain took Ada's call, which named the same head, so Bo's own wallet ends its send as one that never landed. */
+      throw new Error('the chain did not take this call before its time ran out');
     });
-    /* RED WHEN: a send the chain dropped without a word is waited on for good - Bo's device never finishes, and nothing it filed is anchored by it. */
+    /* RED WHEN: a send that ended because another anchor landed first is told as a failure, or the batch is sent again. */
     await expect(anchorTheRecordsHere(throughAView(dropped))).resolves.toMatchObject({ anchored: 0 });
     expect(sends).toBe(1);
     /* What Bo's device filed is held by the anchor Ada's device made. */

@@ -23,7 +23,7 @@ vi.hoisted(() => {
 });
 const kr = vi.hoisted(() => ({
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   steps: [] as { step: number; steps: number }[],
   hold: null as Promise<void> | null,
   company: null as unknown,
@@ -187,9 +187,8 @@ const stopped = (refused?: string) => ({
   of: 'stopped',
   step: 3,
   steps: 4,
-  relayed: 0,
   unconfirmed: 0,
-  why: refused === undefined ? 'relay-refused' : 'check-failed',
+  why: refused === undefined ? 'call-refused' : 'check-failed',
   ...(refused === undefined ? {} : { refused })
 });
 
@@ -202,7 +201,7 @@ beforeEach(() => {
   kr.company = records();
   kr.told = null;
   kr.held = { of: 'unreadable' };
-  kr.ended = { of: 'done', steps: 5, relayed: 2, outcome: { state: 'carried-out', approvals: 2, needed: 2 } };
+  kr.ended = { of: 'done', steps: 5, outcome: { state: 'carried-out', approvals: 2, needed: 2 } };
 });
 afterEach(cleanup);
 
@@ -276,7 +275,6 @@ describe('what is asked of the wallet, and what comes back', () => {
     kr.ended = {
       of: 'done',
       steps: 3,
-      relayed: 1,
       outcome: { state: 'waiting-for-approvals', approvals: 1, needed: 2 }
     };
     await draw();

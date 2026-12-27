@@ -1,24 +1,23 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://identity.payroll.example/"}
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, waitFor } from '../testing/render.js';
 import { IDBFactory } from 'fake-indexeddb';
+import type * as MidnightIdentityModule from 'midnight-identity';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * **EVERY WINDOW A COMPANY'S FIRST DAY OPENS CAN BE APPROVED WHEN IT OPENS.** Each step, from a fresh page as after a
- * reload: the page's own calls build the asks they send, in the order the page sends them, and each very message is
- * handed to the whole wallet, mounted locked over real storage in a window the page opened, which routes it to the
- * window it shows before the passkey. The chain's answer to which label an account carries is stood in for, as the
- * company's account stands at that step; the passkey call and its verification are stood in for. What each action does
- * after the passkey is not run here.
- */
+import type * as CompanyLabelOnChainModule from '../chain/company-label-on-chain.js';
+import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
+import { cleanup, render, waitFor } from '../testing/render.js';
+
+/* Every window a company's first day opens can be approved when it opens. */
 
 vi.hoisted(() => {
   process.env['VITE_APP_ORIGIN'] = 'https://app.payroll.example';
 });
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): void => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
@@ -27,7 +26,7 @@ vi.mock('midnight-identity/browser', () => ({
 /* What the chain says the account carries: set by each step to the company's account as it stands then. */
 const chain = vi.hoisted(() => ({ carries: new Map<string, string>() }));
 vi.mock('../chain/company-label-on-chain.js', async (real) => ({
-  ...(await real<typeof import('../chain/company-label-on-chain.js')>()),
+  ...(await real<typeof CompanyLabelOnChainModule>()),
   labelOnAccount: async (account: string) => {
     const label = chain.carries.get(account);
     return label === undefined ? { of: 'no-account' } : { of: 'carries', label };
@@ -35,7 +34,7 @@ vi.mock('../chain/company-label-on-chain.js', async (real) => ({
 }));
 
 vi.mock('midnight-identity', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('midnight-identity')>();
+  const actual = await importOriginal<typeof MidnightIdentityModule>();
   return { ...actual, verifyRegistration: vi.fn(), verifyAssertion: vi.fn() };
 });
 
@@ -43,19 +42,20 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
-import type { Passkey } from 'midnight-identity/passkey/verify';
 import { newSecret } from 'midnight-identity/keys/derivation';
-import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import type { Passkey } from 'midnight-identity/passkey/verify';
 import { READY_PING } from 'midnight-identity/profile/channel';
-import { App } from '../app.js';
-import { SessionProvider } from '../session.js';
-import { askWalletForAddressesAndBalances } from 'vaults-web-shared/wallet-records-key.js';
-import { forgetApprovalBeforeThePasskey } from '../framing.js';
-import { forgetOpenWallet } from '../accounts/wallets-held.js';
-import { savePasskey, saveSecret, saveWalletName } from '../accounts/storage.js';
-import * as keyring from 'vaults-web-shared/keyring.js';
+import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import * as creation from 'vaults-web-shared/company-creation.js';
+import * as keyring from 'vaults-web-shared/keyring.js';
+import { askWalletForAddressesAndBalances } from 'vaults-web-shared/wallet-records-key.js';
 import type { Openable } from 'vaults-web-shared/wallet-sign-in.js';
+
+import { savePasskey, saveSecret, saveWalletName } from '../accounts/storage.js';
+import { forgetOpenWallet } from '../accounts/wallets-held.js';
+import { App } from '../app.js';
+import { forgetApprovalBeforeThePasskey } from '../framing.js';
+import { SessionProvider } from '../session.js';
 
 const PAGE = 'https://app.payroll.example';
 const WALLET = 'https://identity.payroll.example';
@@ -85,41 +85,43 @@ const putWallet = async (): Promise<void> => {
 };
 
 /** The page's side of the window: it keeps the first ask the page's own code sends, and answers nothing. */
+const isRecord = (m: unknown): m is Record<string, unknown> => typeof m === 'object' && m !== null;
+
 function thePagesAsk(): { view: Openable; asked: Promise<Record<string, unknown>> } {
   let handler: ((e: MessageEvent) => void) | null = null;
-  let got: (m: Record<string, unknown>) => void = () => {};
+  let got: (m: Record<string, unknown>) => void = () => undefined;
   const asked = new Promise<Record<string, unknown>>((r) => {
     got = r;
   });
   const tab = {
     postMessage: (m: unknown) => {
-      got(m as Record<string, unknown>);
+      if (isRecord(m)) got(m);
     },
     closed: false,
-    close: () => {}
+    close: () => undefined
   };
-  const view = {
+  const view = standIn<Openable>({
     open: () => tab,
     addEventListener: (_t: 'message', h: (e: MessageEvent) => void) => {
       handler = h;
       queueMicrotask(() =>
-        handler?.({ origin: WALLET, source: tab, data: { schema: READY_PING } } as unknown as MessageEvent)
+        handler?.(standIn<MessageEvent>({ origin: WALLET, source: tab, data: { schema: READY_PING } }))
       );
     },
     removeEventListener: () => {
       handler = null;
     },
     setTimeout: () => 0,
-    clearTimeout: () => {}
-  } as unknown as Openable;
+    clearTimeout: () => undefined
+  });
   return { view, asked };
 }
 
 /** The service as a fresh page reads it: the company recorded, with its account once Finish has deployed it. */
 const theService = (account: string | null): void => {
-  globalThis.fetch = (async (url: string, init?: RequestInit) => {
-    const route = `${String(init?.method ?? 'GET')} ${url}`;
-    const json = (status: number, b: unknown) => ({ ok: status < 400, status, json: async () => b }) as Response;
+  globalThis.fetch = vi.fn<typeof fetch>(async (url, init) => {
+    const route = `${String(init?.method ?? 'GET')} ${String(url)}`;
+    const json = (status: number, b: unknown) => Response.json(b, { status });
     switch (route) {
       case `POST /api/accounts/${COMPANY}/unlock`:
         return json(200, { company: LABEL, account });
@@ -130,14 +132,14 @@ const theService = (account: string | null): void => {
       default:
         return json(404, { error: `no route for ${route}` });
     }
-  }) as typeof fetch;
+  });
 };
 
 /* The window the page opened, delivering the page's ask whenever the wallet says it is listening. */
 let asking: Record<string, unknown> | null = null;
 const opener = {
   postMessage: (message: unknown) => {
-    if ((message as { schema?: unknown }).schema === READY_PING && asking !== null) {
+    if (fieldOf(message, 'schema') === READY_PING && asking !== null) {
       const sending = asking;
       setTimeout(() => {
         const event = new Event('message');
@@ -160,7 +162,7 @@ async function theWindowFor(
   forgetOpenWallet();
   forgetApprovalBeforeThePasskey();
   const page = thePagesAsk();
-  void call(page.view).catch(() => {});
+  void call(page.view).catch(() => undefined);
   asking = await page.asked;
   render(
     <SessionProvider>
@@ -170,16 +172,13 @@ async function theWindowFor(
   const kind = String(asking['kind']);
   await waitFor(() => expect(document.querySelector(`[data-ask-window="${kind}"]`)).not.toBeNull());
   await waitFor(() => expect(document.querySelector('[data-company-check="checking"]')).toBeNull());
-  let approvable = false;
-  try {
-    await waitFor(() =>
-      expect((document.querySelector('[data-approve-window]') as HTMLButtonElement).disabled).toBe(false)
-    );
-    approvable = true;
-  } catch {
-    approvable = false;
-  }
-  const intent = kind === 'act' ? String((asking['intent'] as Record<string, unknown>)['name']) : null;
+  const approvable = await waitFor(() =>
+    expect(document.querySelector<HTMLButtonElement>('[data-approve-window]')!.disabled).toBe(false)
+  ).then(
+    () => true,
+    () => false
+  );
+  const intent = kind === 'act' ? String(fieldOf(asking['intent'], 'name')) : null;
   return { kind, intent, approvable };
 }
 
@@ -209,7 +208,7 @@ describe("a company's first day, each step from a fresh page", () => {
   it('Finish creating the company opens one window, the action, which can be approved before the account exists', async () => {
     theService(null);
     /* RED WHEN: a window step 2 opens cannot be approved while the company's account is not yet on the chain. */
-    expect(await theWindowFor((view) => creation.finishCompanyInTheWallet(COMPANY, WALLET, {}, view, PAGE))).toEqual({
+    expect(await theWindowFor((view) => creation.finishCompanyInTheWallet(COMPANY, WALLET, {}, view))).toEqual({
       kind: 'act',
       intent: 'finish-company',
       approvable: true
@@ -246,14 +245,16 @@ describe("a company's first day, each step from a fresh page", () => {
       ),
       await theWindowFor((view) => keyring.companyKeysForVaults(COMPANY, WALLET, view, PAGE)),
       await theWindowFor((view) =>
-        keyring.privateDepositInTheWallet(
+        keyring.depositInTheWallet(
           {
+            kind: 'private',
             record: COMPANY,
-            company: LABEL as never,
-            account: ACCOUNT as never,
+            company: companyLabelFrom(LABEL),
+            account: accountAddressFrom(ACCOUNT),
             vault: VAULT,
             token: '00'.repeat(32),
-            units: 5n
+            units: 5n,
+            called: 'Payroll'
           },
           WALLET,
           {},

@@ -48,7 +48,6 @@ const sourceOf = (doors: AnchorDoorsBare): RecordSource => {
   const write = async (w: RecordWrite): Promise<unknown> => {
     if (w.to === 'entries') return doors.manifest.enter(co, w.entries);
     if (w.to === 'header') return doors.tree.fileHeader(co, w.header, w.entries);
-    if (w.to === 'proven') return doors.service.sendProven(co, w.tx);
     if (w.to === 'directory' && doors.fileDirectory !== undefined) return doors.fileDirectory(w.filing);
     return notStoodIn(`a write to ${w.to}`)();
   };
@@ -73,8 +72,6 @@ const sourceOf = (doors: AnchorDoorsBare): RecordSource => {
     vendorHandovers: notStoodIn('a vendor handover'),
     standing: notStoodIn('a standing'),
     callState: notStoodIn('the call state'),
-    vaultChain: notStoodIn('a vault on the chain'),
-    payoutState: notStoodIn('a payout'),
     authority: notStoodIn('the authority'),
     committeeChange: notStoodIn('a committee change')
   };

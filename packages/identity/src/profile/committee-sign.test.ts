@@ -23,6 +23,7 @@ import {
   superAdminChangeBytes
 } from './committee-sign.js';
 import { companyLabelOf, readAccountAddress } from './company-label.js';
+import { contractNamed } from './contract-named.js';
 import { type CommitteeRequest, type HandOverRequest, parseAsk, REQUEST_SCHEMA, RequestError } from './request.js';
 
 /* A committee change as a page asks for it, and as this wallet checks it against the chain, shows it and signs it:
@@ -167,6 +168,18 @@ const updateFor = (address: string, committee: Key[], threshold: number, counter
     counter
   );
 
+describe('A CONTRACT IS NAMED TO A PERSON BY WHAT THE ACCOUNT LISTS, NEVER BY ITS ADDRESS', () => {
+  it('the account, a vault by its place, one the account does not list, and one where the list was not read', () => {
+    const [account, first, second, stranger] = ['aa', 'b1', 'b2', 'cc'].map((b) => b.repeat(32));
+    const vaults = [first!, second!];
+    expect(contractNamed(vaults, account!, account!.toUpperCase())).toBe("the company's account");
+    expect(contractNamed(vaults, account!, second!.toUpperCase())).toBe("vault 2 of the 2 on the company's account");
+    /* RED WHEN: a contract the account does not list is named as the account or as one of its vaults. */
+    expect(contractNamed(vaults, account!, stranger!)).toBe("a vault the company's account does not list");
+    expect(contractNamed(undefined, account!, first!)).toBe('a vault');
+  });
+});
+
 describe('A COMMITTEE CHANGE, AS A PAGE ASKS FOR IT', () => {
   it('parses a hand-over whole, the addresses folded to one spelling, and carries nothing that could be signed as it stands', () => {
     const p = parsed(wire({ account: ACCOUNT.toUpperCase() }));
@@ -310,7 +323,7 @@ describe('A COMMITTEE CHANGE, AS A PAGE ASKS FOR IT', () => {
       'attributes-on-a-committee-change'
     );
     expect(refusal(wire({ inboxPublicKey: 'ab'.repeat(32) })).code).toBe('inbox-key-on-a-committee-change');
-    for (const kind of ['unlock', 'balance', 'keyring', 'disclosure', 'sign-in']) {
+    for (const kind of ['unlock', 'keyring', 'disclosure', 'sign-in']) {
       for (const w of [wire(), superAdminsWire({ contracts: undefined }), joinWire()]) {
         let code = '';
         try {
@@ -379,7 +392,7 @@ describe('A HAND-OVER: SIGNED ONLY TO BRING A CONTRACT TO THE COMMITTEE HOLDING 
   it("REFUSES A CONTRACT WHOSE COMMITTEE ON THE CHAIN DOES NOT HOLD THIS PERSON'S KEY, WHATEVER THE PAGE SAYS", () => {
     /* RED WHEN: the page's `now` naming this key is believed over the chain's committee. */
     expect(refusedFor(me, ask(), handOverChain({ [VAULT]: held(sorted(theirs), 1, 4n) }))).toMatch(
-      /not on the committee that holds vault .* on the chain/
+      /not on the committee that holds a vault on the chain/
     );
   });
 
@@ -399,7 +412,7 @@ describe('A HAND-OVER: SIGNED ONLY TO BRING A CONTRACT TO THE COMMITTEE HOLDING 
       /pinned to another account/
     );
     expect(refusedFor(me, ask(), handOverChain({ [VAULT]: { of: 'unreadable', why: 'offline.' } }))).toMatch(
-      /could not read who holds vault/
+      /could not read who holds a vault/
     );
     expect(refusedFor(me, ask(), chainOf({ [VAULT]: held(sorted(mine, theirs), 2, 4n) }))).toMatch(
       /could not read who holds the company's account/
@@ -588,10 +601,10 @@ describe('A CHANGE IS SIGNED ONLY WHILE THE ACCOUNT IS WHERE THE CHANGE WAS RAIS
       });
     /* RED WHEN: a change naming fewer than every contract of the company is signed, so an older signed update can still land on the one it leaves out. */
     expect(refusedFor(me, parsed(superAdminsWire()), listing([VAULT, ELSEWHERE]))).toMatch(
-      new RegExp(`leaves out vault ${ELSEWHERE}`)
+      /leaves out vault \d of the \d on the company's account/
     );
     expect(refusedFor(third, parsed(joinWire()), listing([VAULT, ELSEWHERE]))).toMatch(
-      new RegExp(`leaves out vault ${ELSEWHERE}`)
+      /leaves out vault \d of the \d on the company's account/
     );
     expect(committeeChangeShown(L, me, parsed(superAdminsWire()), listing([VAULT])).contracts).toHaveLength(2);
   });

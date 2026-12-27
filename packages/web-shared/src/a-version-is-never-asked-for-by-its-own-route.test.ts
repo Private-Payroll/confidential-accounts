@@ -10,8 +10,11 @@ import { describe, expect, it } from 'vitest';
 
 import { companyViewFor, viewHeldOver } from './company-view.js';
 import { aViewDoors, believeAll, NO_NOTES, noHeldRead } from './company-view.test-support.js';
-import { HttpCompanyRecordStore, HttpSealedPoolStore, readsJoinedIn } from './http-sealed-pool-store.js';
-import { type ServiceCall, serviceSource, takenOrThrown } from './records-source.js';
+import { HttpCompanyRecordStore } from './http-company-record-store.js';
+import { HttpSealedPoolStore } from './http-sealed-pool-store.js';
+import { type ServiceCall, serviceSource } from './records-source.js';
+import { readsJoinedIn } from './sealed-store-reach.js';
+import { takenOrThrown } from './service-asks.js';
 
 const COMPANY = 'acc_one_version';
 const VAULT = 'ab'.repeat(32);

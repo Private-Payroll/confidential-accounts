@@ -725,6 +725,11 @@ export class AccountSimulator {
     return this.proposalRecord(proposal);
   }
 
+  /** Asks the account, as anybody may, how many seats it has removed; it changes nothing. */
+  removalCount(): Promise<bigint> {
+    return this.run('removalCount', (c) => this.contract.impureCircuits.removalCount(c));
+  }
+
   /** How many signers this account has removed, as the chain holds it. */
   removals(): bigint {
     return this.ledger.removals;

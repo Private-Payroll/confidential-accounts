@@ -1,12 +1,4 @@
-/**
- * **EVERY PLACE A COMPANY IS READ OR CHANGED FROM.** Each wallet action the wallet registers, and each screen, action
- * panel, part of the shell and step of setting a company up that the page draws, with the file it is in and how it
- * reads: a company through one view of it (`company`), before the person is one of its members or before it exists,
- * with no view to hold its reads to (`before`), as a reader holding read keys only (`reader`), or nothing of any company
- * (`none`). The count of what each place reads is taken from this list, so a place left off it is a place whose reads
- * nobody holds to one view; the check that the records are read one way refuses a place missing from it, and an entry
- * for a place that no longer exists.
- */
+/** Every place a company is read or changed from. */
 
 /** What kind of place reads the company. */
 export type PlaceKind = 'wallet action' | 'screen' | 'action panel' | 'shell' | 'setup';
@@ -43,6 +35,12 @@ export const COMPANY_VIEW_INVENTORY: readonly Place[] = Object.freeze([
   },
   {
     kind: 'wallet action',
+    name: 'public-deposit',
+    file: 'apps/wallet/src/actions/public-deposit.ts',
+    reads: 'company'
+  },
+  {
+    kind: 'wallet action',
     name: 'one-off-payment',
     file: 'apps/wallet/src/actions/one-off-payment.ts',
     reads: 'company'
@@ -54,6 +52,12 @@ export const COMPANY_VIEW_INVENTORY: readonly Place[] = Object.freeze([
     reads: 'before'
   },
   { kind: 'wallet action', name: 'join-by-code', file: 'apps/wallet/src/actions/join-by-code.ts', reads: 'before' },
+  {
+    kind: 'wallet action',
+    name: 'change-super-admins',
+    file: 'apps/wallet/src/actions/change-super-admins.ts',
+    reads: 'before'
+  },
   { kind: 'wallet action', name: 'seat-invited', file: 'apps/wallet/src/actions/seat-invited.ts', reads: 'before' },
   { kind: 'wallet action', name: 'invite', file: 'apps/wallet/src/actions/invite.ts', reads: 'company' },
   {
@@ -248,6 +252,7 @@ export const COMPANY_VIEW_INVENTORY: readonly Place[] = Object.freeze([
   },
   { kind: 'action panel', name: 'create-company', file: 'apps/web/src/actions/create-company.tsx', reads: 'before' },
   { kind: 'action panel', name: 'create-vault', file: 'apps/web/src/actions/create-vault.tsx', reads: 'company' },
+  { kind: 'action panel', name: 'change-went', file: 'apps/web/src/actions/change-went.tsx', reads: 'none' },
   { kind: 'action panel', name: 'deposit', file: 'apps/web/src/actions/deposit.tsx', reads: 'company' },
   { kind: 'action panel', name: 'finish-company', file: 'apps/web/src/actions/finish-company.tsx', reads: 'before' },
   { kind: 'action panel', name: 'invite', file: 'apps/web/src/actions/invite.tsx', reads: 'company' },

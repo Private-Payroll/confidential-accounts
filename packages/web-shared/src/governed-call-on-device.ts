@@ -2,14 +2,14 @@
  * service writes it down and sends it, the device proves it, and an answer about another proposal is refused. */
 import type { KeysHeld } from 'vaults-core/core/company-key.js';
 import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
-import { type DEVICE_RAISE_VERSION } from 'vaults-core/core/device-raise.js';
 import type { SignedProposalFiling } from 'vaults-core/core/proposal-filing.js';
 import type { SignedRunFiling } from 'vaults-core/core/run-filing.js';
 import type { SealedAccount, SealedProposal } from 'vaults-core/core/types.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
 
 import type { GovernedCallOrder, OpenedRound, SignerMaterial } from './governed-call-builder.js';
-import { type HandOver, NotHandedOver, saysNothingWasSent, serviceNotReached } from './hand-over.js';
+import { handedOver, type HandOver, saysNothingWasSent, serviceNotReached } from './hand-over.js';
 import { NotOpenedOnThisDevice, openTheRoundHere } from './round-opened-here.js';
 import { type CompanyRecordsHere, standingOnChainHere } from './run-rebuilt-here.js';
 import type { SeatingReads } from './seat-request-here.js';
@@ -37,32 +37,23 @@ export interface RoundOnThePage {
   /** Where a raise from here left the company's records: `true` when what it filed was entered and anchored from here,
    * otherwise why not; an entered filing is anchored by the next anchor from any seat. */
   readonly recordsAnchored?: true | string;
+  /** A one-off this seat had already written down, carried on with in place of a second one. */
+  readonly carriedOn?: true;
 }
 
-/** A proposal's raise, approval, withdrawal or carrying out, as the service relays it: a proven call and nothing else. */
+/** What the service keeps and answers of a company's proposals. It is told what the chain holds, and sends no approval,
+ * withdrawal, charge or carrying out. */
 export interface GovernedCallService {
   callState(accountId: string): Promise<AccountCallChainOnTheWire & { readonly account: string }>;
-  /** A proposal's raise this device proved, sent. */
-  send(
-    proposalId: string,
-    body: { tx: string; version: typeof DEVICE_RAISE_VERSION; filer: string }
-  ): Promise<RoundOnThePage>;
-  /** An approval this device proved, sent. */
-  approve(proposalId: string, body: { tx: string; filer: string }): Promise<RoundOnThePage>;
   /** Where a proposal stands on the chain now. Sends nothing. */
   standing(proposalId: string): Promise<RoundOnThePage>;
-  /** A withdrawal: the call this device proved when the chain holds the proposal, none when it was only written down. */
-  cancel?(proposalId: string, body: { tx?: string; filer: string }): Promise<RoundOnThePage>;
-  /**
-   * A proposal this device sealed and signed, written down, and its raise sent with it; with no `tx`, written down
-   * only, for a proposal the chain already holds.
-   */
+  /** A proposal the chain never held, marked withdrawn in the company's records. */
+  cancel?(proposalId: string, body: { filer: string }): Promise<RoundOnThePage>;
+  /** A proposal this device sealed and signed, written down. Its raise goes from the person's own wallet. */
   file?(
     accountId: string,
     body: {
       proposal: SignedProposalFiling;
-      tx?: string;
-      version?: typeof DEVICE_RAISE_VERSION;
       /** The proposal's salt, so the service holds its identity on the chain to the vault it names, or to none; a run's
        * commitment to what it pays is keyed with the company's asset blinding too, so the salt does not open it. */
       salt: string;
@@ -70,13 +61,11 @@ export interface GovernedCallService {
       vault?: string;
       /** A payroll run's leg: the run re-filed as raised. What the raise pays is never sent: it is sealed in the two records. */
       run?: SignedRunFiling;
+      /** The signed entries of the run, when there is one, then of the proposal: written with them, or nothing is. */
+      entries: readonly ManifestEntry[];
     }
   ): Promise<RoundOnThePage>;
-  /** An approved governance proposal carried out by the call this device proved. */
-  carry?(proposalId: string, body: { tx: string; circuit: CarryCircuit; filer: string }): Promise<RoundOnThePage>;
-  /** An approved run charged to its vault's period by the call this device proved; its proposal stays open, to be paid. */
-  charge?(proposalId: string, body: { tx: string; filer: string }): Promise<RoundOnThePage>;
-  /** A proposal closed by a call sent another way, closed in the service's record as its own read of the account's history
+  /** A proposal the chain closed, closed in the service's record as its own read of the account's history
    * shows; `how` is what this device believes, which the service only compares. No call is sent. */
   closed?(proposalId: string, body: { filer: string; how?: 'carried' | 'withdrawn' }): Promise<RoundOnThePage>;
   /** The company's own records, sealed as they are stored, for this device to open itself. */
@@ -113,9 +102,8 @@ export interface GovernedCallDoors {
   /** The leaf each opening makes, worked out in this device's worker, that a waiting person is held to before their
    * leaf is approved here (`refuseASeatNotForTheInvited`); without it, no seat is approved here. */
   readonly leaves?: SeatingReads['leaves'];
-  /** Where each finished call goes: our service (the default), the company's own service, or straight to the chain from
-   * the person's wallet; the two other ways tell our service only what it keeps on record. */
-  readonly handOver?: HandOver;
+  /** Where each finished call goes: from the person's own wallet, or through the service the company hosts itself. */
+  readonly handOver: HandOver;
 }
 
 export { HEX64 } from 'vaults-core/core/crypto.js';
@@ -137,6 +125,29 @@ export async function builtOnTheChainNow(
     order
   });
   return { account: chain.account, tx };
+}
+
+/** `order` built on this device against the account as it stands now, then handed over by its own circuit, with what the step
+ * keeps `before` anyone is asked for its fee. */
+export async function builtAndHandedOver(
+  doors: Pick<GovernedCallDoors, 'service' | 'builder' | 'material' | 'accountId' | 'progress' | 'handOver'>,
+  call: {
+    readonly opened: OpenedRound;
+    readonly order: GovernedCallOrder;
+    readonly before: Parameters<typeof handedOver>[1]['before'];
+    /** What a build that failed is said as, where the step has its own words for it. */
+    readonly notBuilt?: (e: unknown) => unknown;
+  }
+): Promise<void> {
+  const { account, tx } = await builtOnTheChainNow(doors, call.opened, call.order).catch((e: unknown) => {
+    throw call.notBuilt?.(e) ?? e;
+  });
+  doors.progress?.('sending');
+  await handedOver(doors.handOver, {
+    tx,
+    call: { kind: 'account-call', contract: account, circuit: call.order.circuit },
+    before: call.before
+  });
 }
 
 export const hexOfBytes = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -227,30 +238,67 @@ export const standingHere = async (
 ): Promise<RoundOnThePage> =>
   onChainHere(doors, theRoundAsked(await doors.service.standing(proposalId), proposalId, chainId));
 
-/** Asks where a proposal stands, on the chain, until `seen` says so, or until the wait is over. */
-export const waitFor = async (
-  doors: GovernedCallDoors,
-  what: string,
-  proposalId: string,
-  seen: (r: RoundOnThePage) => boolean,
-  last: RoundOnThePage
-): Promise<RoundOnThePage> => {
+/** What each wait for the chain needs, and what a test gives in its place. */
+type ChainWaits = Pick<GovernedCallDoors, 'sleep' | 'waitMs' | 'everyMs' | 'progress'>;
+
+/**
+ * Reads the chain again and again until `look` answers something other than null, or the wait is over and it is null.
+ * A read that fails decides nothing: the chain is asked again.
+ */
+export const askedOfTheChain = async <T>(doors: ChainWaits, look: () => Promise<T | null>): Promise<T | null> => {
   const sleep = doors.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const waitMs = doors.waitMs ?? 5 * 60_000;
   const everyMs = doors.everyMs ?? 6_000;
   doors.progress?.('waiting-for-the-chain');
-  let now = last;
-  for (let waited = 0; waited < waitMs; waited += everyMs) {
+  for (let waited = 0; ; waited += everyMs) {
+    const [read] = await Promise.allSettled([Promise.resolve().then(look)]);
+    const seen = read.status === 'fulfilled' ? read.value : null;
+    if (seen !== null || waited >= waitMs) return seen;
     await sleep(everyMs);
-    try {
-      now = await standingHere(doors, proposalId, last.chainId);
-    } catch {
-      /* A read that failed says nothing about what was sent; ask again. */
-      continue;
-    }
-    if (seen(now)) return now;
   }
-  throw new SentAndNotYetSeen(what, now);
+};
+
+/**
+ * Where a proposal stands once the chain this device reads shows what it sent (`seen`). The service is not asked: what it
+ * answers is never the proof that a call landed.
+ *
+ * @throws SentAndNotYetSeen when the wait ends first.
+ */
+export const seenOnTheChainHere = async (
+  doors: GovernedCallDoors,
+  what: string,
+  sent: RoundOnThePage,
+  seen: (r: RoundOnThePage) => boolean
+): Promise<RoundOnThePage> => {
+  const now = await askedOfTheChain(doors, async () => {
+    const r = await onChainHere(doors, sent);
+    return seen(r) ? r : null;
+  });
+  if (now === null) throw new SentAndNotYetSeen(what, sent);
+  return now;
+};
+
+/** Tells the service the chain holds something new of a proposal. A message it does not take changes nothing that was
+ * sent: its copy catches up when it next reads the chain. */
+export const serviceTold = async (tell: () => Promise<unknown> | undefined): Promise<void> => {
+  /* The chain has the last word on what was sent, and it was read before this. */
+  await Promise.allSettled([Promise.resolve().then(tell)]);
+};
+
+/** Tells the service the chain holds this proposal's raise: every raise from a device ends its wait here, and the service
+ * writes down as carried out only a proposal it once read as raised. */
+export const raiseTold = (service: Pick<GovernedCallService, 'standing'>, proposalId: string): Promise<void> =>
+  serviceTold(() => service.standing(proposalId));
+
+/** A raise once the chain shows it, the service then told to read it. */
+export const raiseSeenHere = async (
+  doors: GovernedCallDoors,
+  what: string,
+  sent: RoundOnThePage
+): Promise<RoundOnThePage> => {
+  const raised = await seenOnTheChainHere(doors, what, sent, (r) => Boolean(r.raisedAt));
+  await raiseTold(doors.service, raised.id);
+  return raised;
 };
 
 /**
@@ -259,50 +307,6 @@ export const waitFor = async (
  */
 export const filerHere = (doors: Pick<GovernedCallDoors, 'material'>): string =>
   signingPublicKeyOf(doors.material.signingSecret as Hex);
-
-/** Refuses, before anything is paid or sent, a call straight to the chain whose service cannot close its record. */
-export const closesOnRecord = (service: GovernedCallService): void => {
-  if (service.closed === undefined) {
-    throw new NotHandedOver(
-      "this page cannot close the company's record of a proposal closed straight on the chain. Reload " +
-        'the page to get the current version. Nothing was sent.'
-    );
-  }
-};
-
-/** The service's record of a proposal closed straight on the chain, as the service's own read of the chain allows. */
-export const closedOnRecord = async (
-  service: GovernedCallService,
-  proposalId: string,
-  chainId: string,
-  filer: string,
-  how: 'carried' | 'withdrawn'
-): Promise<RoundOnThePage> => theRoundAsked(await service.closed!(proposalId, { filer, how }), proposalId, chainId);
-
-/** After a closing call went straight to the chain, asks the service to close its record until its read of the chain no
- * longer holds the proposal open, or the wait is over; where it stands is read from the chain afterwards. */
-export const closedOnTheChainHere = async (
-  doors: GovernedCallDoors,
-  proposalId: string,
-  chainId: string,
-  how: 'carried' | 'withdrawn'
-): Promise<RoundOnThePage> => {
-  const sleep = doors.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const waitMs = doors.waitMs ?? 5 * 60_000;
-  const everyMs = doors.everyMs ?? 6_000;
-  const stillOpen = (r: RoundOnThePage) => r.status === 'open' || r.status === 'approved';
-  let now = await closedOnRecord(doors.service, proposalId, chainId, filerHere(doors), how);
-  for (let waited = 0; stillOpen(now) && waited < waitMs; waited += everyMs) {
-    doors.progress?.('waiting-for-the-chain');
-    await sleep(everyMs);
-    try {
-      now = await closedOnRecord(doors.service, proposalId, chainId, filerHere(doors), how);
-    } catch {
-      /* A read that failed decides nothing; ask again. */
-    }
-  }
-  return now;
-};
 
 /**
  * A refusal from the service keeps the service's own mark of whether anything was sent. A service that gave no answer

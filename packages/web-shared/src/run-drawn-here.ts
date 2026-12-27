@@ -5,6 +5,7 @@ import { type AssetRegistry, assets as theAssets } from 'vaults-core/core/assets
 import { type KeysHeld, sealingWith } from 'vaults-core/core/company-key.js';
 import { type Hex, randomBytes } from 'vaults-core/core/crypto.js';
 import { datesOfTheRecordRefusal, earliestStopOf, outsideTheirDates } from 'vaults-core/core/payable-days.js';
+import { becauseOf } from 'vaults-core/core/refused-because.js';
 import { isLiveRound } from 'vaults-core/core/retry-cover.js';
 import {
   amountOnTheRun,
@@ -27,7 +28,7 @@ import type { CompanyView, RecordReadAt } from './company-view.js';
 import { keysByPurpose } from './keys-by-purpose.js';
 import { type ListPayee, type PayeesHere, payeesHere, twoEntriesAtOneAddress } from './payees-here.js';
 import { payrollRoundsHere } from './payroll-rounds-here.js';
-import type { RecordsEntered } from './record-entered-here.js';
+import { filedWithItsEntries, type RecordsEntered } from './record-entered-here.js';
 import { type CompanyRecordsHere, proposalsListedHere, runsListedHere } from './run-rebuilt-here.js';
 
 /** What drawing a run on this device needs. */
@@ -264,7 +265,7 @@ export async function runDrawnHere(doors: RunDrawDoors, asked: RunAsked): Promis
   const list: RunList = asked.list ?? 'employees';
   const [read, { runs, rounds }] = await Promise.all([
     payeesHere(doors.records, list).catch((e: unknown) => {
-      throw new RunNotDrawnHere(messageOf(e).replace(/\s*Nothing was built or sent\.\s*$/u, ''));
+      throw new RunNotDrawnHere(becauseOf(e));
     }),
     runsAndRoundsHere(doors, list, at)
   ]);
@@ -370,8 +371,9 @@ export async function drawRunHere(
   const filing = signRunFiling(doors.accountId, sealedRunOf(run, sealing.key, sealing.epoch), doors.signingSecret);
   const view = doors.view.current();
   view.readBefore(drawnFrom);
-  await view.write([{ to: 'run', body: { run: filing } }]);
-  await doors.entered.enter([{ store: 'run', run: filing }]);
+  await filedWithItsEntries(doors.entered, [{ store: 'run', run: filing }], (entering) =>
+    view.write([{ to: 'run', body: { run: filing }, entering }])
+  );
   return run;
 }
 

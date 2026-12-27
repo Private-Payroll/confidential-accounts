@@ -15,7 +15,8 @@ import { Effect } from 'effect';
 import type { Identity } from 'midnight-identity';
 import { addressFor, identityFromWords, newSecret } from 'midnight-identity';
 import { HEX64 } from 'vaults-core/core/crypto.js';
-import { neverReached, refusedAtTheDoor } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
+import { letGoLater, neverReached, refusedAtTheDoor } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
+import { LANDS_BY_MARGIN_MS } from 'vaults-core/midnight/intent-lifetime.js';
 import { describe, expect, it } from 'vitest';
 
 import { NETWORK } from '../config.js';
@@ -480,6 +481,33 @@ describe('THE DANGEROUS MIDDLE — the proof succeeds, the submission fails', ()
     }
   }, 60_000);
 
+  /* RED WHEN: a payment the node had taken in, and may have passed on, is told as failed, so it is sent and paid again. */
+  it('a payment the node let go of after taking it in is not known yet, and the same one is refused until it ends', async () => {
+    for (const later of ['invalid', 'usurped'] as const) {
+      const rehearsal: Rehearsal = await startRehearsal(ours, 0, {
+        submissionService: {
+          submitTransaction: async () => {
+            throw await letGoLater(later);
+          },
+          close: () => Promise.resolve()
+        }
+      });
+      const doors: SendDoors = { ...rehearsalDoors(ours, 0), facade: async () => rehearsal.facade };
+      try {
+        const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
+        const first = (await runSend(doors, { recipient, stars: 1_000_000n })).at(-1);
+        if (first?.name !== 'unknown') throw new Error(`expected unknown, got ${first?.name}`);
+        expect(first.message).toMatch(/it may still go through/u);
+        expect(first.message).toMatch(/The money shows in this wallet again for now/u);
+        const second = (await runSend(doors, { recipient, stars: 1_000_000n })).at(-1);
+        if (second?.name !== 'refused') throw new Error(`expected refused, got ${second?.name}`);
+        expect(second.message).toMatch(/^You already sent this exact payment/u);
+      } finally {
+        await rehearsal.stop();
+      }
+    }
+  }, 60_000);
+
   /* RED WHEN: a send that never reached the network is told as turned away by it. */
   it('a payment that never reached the network is told so, not as turned away', async () => {
     const { last, rehearsal } = await sendRejected(await neverReached());
@@ -707,7 +735,7 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
       ...rehearsalDoors(ours, 0),
       facade: async () => rehearsal.facade,
       pending: spy.guard,
-      transactionStatus: async () => ({ found: true, status: 'SUCCESS' }),
+      chain: { status: async () => ({ found: true, status: 'SUCCESS' }), newestBlockTime: async () => null },
       watchEveryMs: 50
     };
     try {
@@ -743,6 +771,48 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
     }
   }, 60_000);
 
+  it('a payment the chain showed stays sent, whatever its submission answers later', async () => {
+    const spy = spyGuard();
+    let failLate: () => void = () => undefined;
+    const rehearsal: Rehearsal = await startRehearsal(ours, 0, {
+      submissionService: {
+        submitTransaction: () =>
+          new Promise<never>((_, reject) => {
+            failLate = () => {
+              reject(new Error('the connection to the node closed before any answer arrived'));
+            };
+          }),
+        close: () => Promise.resolve()
+      }
+    });
+    const doors: SendDoors = {
+      ...rehearsalDoors(ours, 0),
+      facade: async () => rehearsal.facade,
+      pending: spy.guard,
+      chain: { status: async () => ({ found: true, status: 'SUCCESS' }), newestBlockTime: async () => null },
+      watchEveryMs: 50,
+      submitQuietMs: 50
+    };
+    try {
+      const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
+      const seen: SendState[] = [];
+      await new Promise<void>((resolve) => {
+        const sending = startSend(doors, { recipient, stars: 1_000_000n }, (state) => {
+          seen.push(state);
+          if (state.name === 'confirm') sending.confirm();
+          if (state.name === 'sent') resolve();
+        });
+      });
+      failLate();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      /* RED WHEN: a payment told as sent goes back to not known when the connection drops afterwards. */
+      expect(seen.at(-1)?.name).toBe('sent');
+      expect(spy.settled.map((x) => x.outcome)).toEqual(['sent']);
+    } finally {
+      await rehearsal.stop();
+    }
+  }, 60_000);
+
   it("a chain silent past the transaction's OWN TTL ends as FAILED — a fact, not a guess", async () => {
     const spy = spyGuard();
     const rehearsal: Rehearsal = await startRehearsal(ours, 0, {
@@ -752,10 +822,12 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
       ...rehearsalDoors(ours, 0),
       facade: async () => rehearsal.facade,
       pending: spy.guard,
-      transactionStatus: async () => ({ found: false }),
+      chain: {
+        status: async () => ({ found: false }),
+        newestBlockTime: async () => Date.now() + 2 * LANDS_BY_MARGIN_MS
+      },
       watchEveryMs: 50,
-      ttlMs: 1,
-      settleMarginMs: 0
+      ttlMs: 1
     };
     try {
       const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
@@ -835,6 +907,7 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
        * every start, with the chain answering by identifier. */
       const settled = await resolvePendingSends(secret, {
         status: async () => ({ found: true, status: 'SUCCESS' }),
+        newestBlockTime: async () => Date.now(),
         now: Date.now
       });
       expect(settled.length).toBe(1);

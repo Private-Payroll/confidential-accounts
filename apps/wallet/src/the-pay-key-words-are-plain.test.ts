@@ -37,7 +37,7 @@ describe('the words about the pay key and the vault secrets', () => {
   it.each([
     [
       'act.finish-company.shown.what',
-      "This wallet builds your company's account, has the page send it, finishes it, and gives your seat its copy of the company's pay key."
+      "This wallet builds your company's account, sends it to the network itself, finishes it, and gives your seat its copy of the company's pay key."
     ],
     [
       'act.upkeep.shown.pay-key-change',

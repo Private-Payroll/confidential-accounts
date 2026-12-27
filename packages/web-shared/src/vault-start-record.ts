@@ -2,16 +2,16 @@
  * and each step sent. */
 import { sealingWith } from 'vaults-core/core/company-key.js';
 import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
-import { DEVICE_RAISE_VERSION } from 'vaults-core/core/device-raise.js';
 import { newProposalId, raiseByOf, signProposalFiling } from 'vaults-core/core/proposal-filing.js';
 import type { SealedProposal } from 'vaults-core/core/types.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { proposalEntry } from 'vaults-core/midnight/record-manifest.js';
 
-import { handedOver, refusedBeforeSending } from './hand-over.js';
+import { handedOver, refusedBeforeSending, saysNothingWasSent } from './hand-over.js';
+import { filedWithItsEntries } from './record-entered-here.js';
 import type { CreateVaultDoors, VaultStartProposals } from './vault-doors.js';
 import type { StartRound } from './vault-start-steps.js';
-import { sentNothing, VaultStartOwed } from './vault-start-stops.js';
+import { VaultStartOwed } from './vault-start-stops.js';
 
 /** Sends one step; a refusal or an answer lost on the way is the start not finished, naming why. */
 export async function sent(vault: Hex, what: string, send: () => Promise<unknown>): Promise<void> {
@@ -21,7 +21,7 @@ export async function sent(vault: Hex, what: string, send: () => Promise<unknown
     const why = messageOf(e);
     throw new VaultStartOwed(
       vault,
-      sentNothing(e)
+      saysNothingWasSent(e)
         ? `${what} was not sent (${why}).`
         : `${what} may have been sent and the answer was lost (${why}). Wait a minute before creating it again.`
     );
@@ -156,20 +156,20 @@ export async function withdrawnForGood(
   }
 }
 
-/** A record of the proposal written down afresh by this seat, before or with its raise (`tx`); without a raise, one
+/** A record of the proposal written down afresh by this seat with its entry, before or with its raise (`tx`); without a raise, one
  * that cannot be sealed or kept now is a sentence for the press (`notWrittenDown`). */
 export async function writtenDownAfresh(
   doors: CreateVaultDoors,
   vault: Hex,
   round: StartRound,
   at: { readonly writtenAt: string; readonly tx: string | undefined; readonly notWrittenDown: (why: string) => string }
-): Promise<ReturnType<typeof proposalEntry> | string> {
+): Promise<{ readonly id: string } | string> {
   const p = doors.proposals;
   const chainId = round.chainId.toLowerCase();
   const { writtenAt, tx, notWrittenDown } = at;
   const filed = (): {
     readonly filing: ReturnType<typeof signProposalFiling>;
-    readonly body: Parameters<VaultStartProposals['service']['file']>[1];
+    readonly body: Omit<Parameters<VaultStartProposals['service']['file']>[1], 'entries'>;
   } => {
     const sealing = sealingWith(p.companyKeys, 0);
     const filing = signProposalFiling(
@@ -189,17 +189,20 @@ export async function writtenDownAfresh(
       body: {
         proposal: filing,
         salt: round.salt.toLowerCase(),
-        ...(round.named === undefined ? {} : { vault: round.named.toLowerCase() }),
-        ...(tx === undefined ? {} : { tx, version: DEVICE_RAISE_VERSION })
+        ...(round.named === undefined ? {} : { vault: round.named.toLowerCase() })
       }
     };
   };
+  const writtenDown = ({ filing, body }: ReturnType<typeof filed>) =>
+    filedWithItsEntries(p.entered, [proposalEntry(p.accountId, filing)], (entries) =>
+      p.service.file(p.accountId, { ...body, entries })
+    );
   let made: ReturnType<typeof filed>;
   if (tx === undefined) {
     /* The chain holds it already: a record that cannot be sealed or kept now is written down on the next press. */
     try {
       made = filed();
-      await p.service.file(p.accountId, made.body);
+      await writtenDown(made);
     } catch (e) {
       return notWrittenDown(`${messageOf(e)}`.replace(/\.$/u, ''));
     }
@@ -215,20 +218,13 @@ export async function writtenDownAfresh(
       );
     }
     const raised = tx;
-    const recordOnly = {
-      proposal: made.body.proposal,
-      salt: made.body.salt,
-      ...(made.body.vault === undefined ? {} : { vault: made.body.vault })
-    };
     await sent(vault, round.what, () =>
       handedOver(doors.handOver, {
         tx: raised,
         call: { kind: 'account-call', contract: doors.account, circuit: 'propose' },
-        viaService: () => p.service.file(p.accountId, made.body),
-        before: () => p.service.file(p.accountId, recordOnly),
-        after: async () => undefined
+        before: () => writtenDown(made)
       })
     );
   }
-  return proposalEntry(p.accountId, made.filing);
+  return { id: made.filing.id };
 }

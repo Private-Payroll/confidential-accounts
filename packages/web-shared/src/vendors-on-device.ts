@@ -1,45 +1,29 @@
-/**
- * **A COMPANY'S VENDORS, READ AND CHANGED ON A SEAT'S OWN DEVICE.** Each step is one function a screen can call.
- * Vendors, contractors included, are a list of their own: never read with the people on the payroll, sealed under
- * the company's vendors key, and paid by the vendors' side of the one payable check (`whyVendorNotPayable`).
- *
- *   · **reading** (`readVendorsHere`, which needs no seat secret and is kept apart so a page can load it alone):
- *     every vendor the company's records name, each version opened here and believed only when a seat this device believes filed it and the version names that seat as its maker; payable
- *     only while every version names the address the first was filed with, the wallet that handed one over stays the
- *     same, an address moves only with a new code from that wallet (`vendorVersionsRefusal`), and, for an unshielded
- *     typed address they claimed, with their wallet's signed claim of it checked by the reader's `claimRefusal`;
- *   · **admitting** (`admitVendorHere`): what the vendor's own wallet handed over, checked here as a person's is
- *     (`payeeCodeHandedOver`): by link or by a shielded address on the fingerprint read out, by an unshielded address
- *     on the wallet's signed claim;
- *   · **a change** (`changeVendorHere`): their payment terms, their end date or where they stand. Their address is
- *     never changed here.
- *
- * The one filing call refuses, before it signs or sends anything, when this device's own seat holds a role that may not
- * file a vendor's entry (`mayFileHere`); the service judges no role.
- *
- * Adding a vendor is inviting one (`inviteHere`), which files their first entry. What is filed is the next version of
- * the entry, sealed and signed here; the service checks who filed it and opens nothing.
- */
-import { sealingWith } from 'vaults-core/core/company-key.js';
-import type { Invite } from 'vaults-core/core/types.js';
-import { stopDateRefusal } from 'vaults-core/core/person-record.js';
-import { sealVendor, vendorTermsRefusal, type VendorRecord, type VendorTerms } from 'vaults-core/core/vendor-record.js';
+/** A company's vendors, read and changed on a seat's own device: a list of their own, sealed under the vendors key and
+ * never read with the people on the payroll. The service checks who filed an entry and opens nothing. */
 import { assets as defaultAssets, whyTheMoneyCannotReach } from 'vaults-core/core/assets.js';
-import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
-import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
-import type { PayeeParts } from 'midnight-identity/profile/join-code';
-import { judgeIn, kindAsked } from './vault-page-doors.js';
-import { mayFileHere } from './may-file-here.js';
-import { payeeAt, writtenOrRefused } from './invitation-on-device.js';
-import type { RecordWrite } from './records-source.js';
+import { sealingWith } from 'vaults-core/core/company-key.js';
 import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
+import { payeeAt } from 'vaults-core/core/payee-keys.js';
+import { stopDateRefusal } from 'vaults-core/core/person-record.js';
+import { becauseOf } from 'vaults-core/core/refused-because.js';
+import type { Invite } from 'vaults-core/core/types.js';
+import { sealVendor, type VendorRecord, type VendorTerms, vendorTermsRefusal } from 'vaults-core/core/vendor-record.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+
+import { writtenOrRefused } from './invitation-refusals.js';
+import { mayFileHere } from './may-file-here.js';
 import {
   madeHere,
   payeeCodeHandedOver,
+  type PeopleDevice,
   raisingWalletOf,
-  readForTheAdmission,
-  type PeopleDevice
+  readForTheAdmission
 } from './people-on-device.js';
+import { filedWithItsEntries } from './record-entered-here.js';
+import type { RecordWrite } from './records-source.js';
+import { judgeIn, kindAsked } from './vault-page-doors.js';
 import { believedVersionsOf, readVendorsHere, type VendorHere } from './vendors-read-here.js';
 
 export { readVendorsHere, readVendorsWithKeys, type VendorHere, type VendorsHere } from './vendors-read-here.js';
@@ -52,7 +36,7 @@ export class VendorNotChanged extends Error {
   }
 }
 
-/** The next version of a vendor, sealed and signed here and filed by the write `write` makes of it, then entered in the company's records; refused first when this seat's role may not file a vendor's entry. */
+/** The next version of a vendor, sealed and signed here and filed by the write `write` makes of it, with its entry in the company's records; refused first when this seat's role may not file a vendor's entry. */
 const filedAndEntered = async (
   d: PeopleDevice,
   write: (wire: ReturnType<typeof toCompanyWire>) => RecordWrite,
@@ -65,27 +49,55 @@ const filedAndEntered = async (
   const sealing = sealingWith(d.company.viewingKey, d.company.keyEpoch);
   const rec = signedWithItsEntry(sealVendor(filed, version, sealing.epoch, sealing.key), d.signingSecret);
   const wire = toCompanyWire(rec);
-  await writtenOrRefused(d.writes, d.company.id, write(wire));
-  await d.entered.enter([companyRecordEntry(rec)]);
+  await filedWithItsEntries(d.entered, [rec.entry], (entering) =>
+    writtenOrRefused(d.writes, d.company.id, { ...write(wire), entering })
+  );
   return filed;
 };
 
-/**
- * **ADMITTING A VENDOR: WHERE THEIR OWN WALLET SAYS TO PAY THEM, AND THE KEY THEIR PAYSLIPS ARE SEALED TO.** What they
- * handed over is checked here exactly as a person's is (`payeeCodeHandedOver`): by link, or by a shielded typed
- * address, on the fingerprint they read out (`readOut`); by an unshielded typed address, on their wallet's claim of
- * it. Refused when their invitation was taken back, when nobody is recorded raising it, when another active vendor is
- * paid at what the same wallet handed over, or when their monthly payments cannot reach the address.
- */
+/** Refuses an admission unless the vendor's newest invitation says who raised it, and whose the address is. */
+const refuseUnlessItsRaiserIsKnown = async (
+  d: PeopleDevice,
+  v: VendorRecord,
+  typed: string | null,
+  wallet: string
+): Promise<void> => {
+  const listed = await readForTheAdmission("the company's invitations", () => d.view.list('invites'));
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the service's list, refused below where it names no raiser
+  const invites = listed as (Invite & { subjectId?: string })[];
+  const invite = (Array.isArray(invites) ? invites : [])
+    .filter((i) => i.subjectId === v.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  if (invite === undefined)
+    throw new VendorNotChanged(
+      `there is no invitation on record for ${v.name}, so there is no way to tell who set this address. Add them again.`
+    );
+  if (typeof invite.revokedAt === 'string')
+    throw new VendorNotChanged(
+      `${v.name}'s invitation was taken back before this was admitted. Add them again if they are still a vendor.`
+    );
+  if (!invite.createdBy)
+    throw new VendorNotChanged(
+      'nothing records who raised this invitation, so nothing says the address was set by the vendor rather than by whoever invited them. Add them again.'
+    );
+  const raisedBy = await raisingWalletOf(d, invite.createdBy);
+  if (typed === null && v.email === null && raisedBy !== wallet) {
+    throw new VendorNotChanged(
+      'this entry is not addressed to an email address, and two different wallets opened and accepted its invitation, so nobody can say whose it is. Add them again.'
+    );
+  }
+};
+
+/** Makes a vendor payable on what their own wallet handed over, checked as a person's is. Refused when the invitation
+ * was taken back or has no raiser, another active vendor is paid there, or monthly payments cannot reach it. */
 export async function admitVendorHere(d: PeopleDevice, here: VendorHere, readOut: string): Promise<VendorRecord> {
   const v = here.vendor;
   if ((v.payeeCode ?? null) !== null) throw new VendorNotChanged(`${v.name} has already been admitted.`);
   if (v.status === 'leaver')
     throw new VendorNotChanged(`${v.name} is no longer a vendor of this company. Add them again.`);
-  const box = (
-    (await readForTheAdmission(`what ${v.name} handed over`, () => d.view.vendorHandovers([v.id])))[0] as
-      { readonly inbox?: Invite['handover'] } | undefined
-  )?.inbox;
+  const [waiting] = await readForTheAdmission(`what ${v.name} handed over`, () => d.view.vendorHandovers([v.id]));
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- what waits is sealed, and opened and checked below
+  const box = (waiting as { readonly inbox?: Invite['handover'] } | undefined)?.inbox;
   if (!box) throw new VendorNotChanged(`${v.name} has not handed anything over yet, so there is nothing to admit.`);
   const read = await readVendorsHere(d);
   const versions = await believedVersionsOf(d, v.id, judgeIn(await d.directory(kindAsked('company', 'vendor'))));
@@ -104,33 +116,10 @@ export async function admitVendorHere(d: PeopleDevice, here: VendorHere, readOut
   try {
     handed = await payeeCodeHandedOver(d, v, box, readOut, typed);
   } catch (e) {
-    throw new VendorNotChanged(String((e as Error).message).replace(/ Nothing was filed\.$/u, ''));
+    throw new VendorNotChanged(becauseOf(e));
   }
   const { code, claim } = handed;
-  const invites = (await readForTheAdmission("the company's invitations", () => d.view.list('invites'))) as (Invite & {
-    subjectId?: string;
-  })[];
-  const invite = (Array.isArray(invites) ? invites : [])
-    .filter((i) => i.subjectId === v.id)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-  if (invite === undefined)
-    throw new VendorNotChanged(
-      `there is no invitation on record for ${v.name}, so there is no way to tell who set this address. Add them again.`
-    );
-  if (typeof invite.revokedAt === 'string')
-    throw new VendorNotChanged(
-      `${v.name}'s invitation was taken back before this was admitted. Add them again if they are still a vendor.`
-    );
-  if (!invite.createdBy)
-    throw new VendorNotChanged(
-      'nothing records who raised this invitation, so nothing says the address was set by the vendor rather than by whoever invited them. Add them again.'
-    );
-  const raisedBy = await raisingWalletOf(d, invite.createdBy);
-  if (typed === null && v.email === null && raisedBy !== code.committeeKey.value) {
-    throw new VendorNotChanged(
-      'this entry is not addressed to an email address, and two different wallets opened and accepted its invitation, so nobody can say whose it is. Add them again.'
-    );
-  }
+  await refuseUnlessItsRaiserIsKnown(d, v, typed, code.committeeKey.value);
   const wallet = code.committeeKey.value;
   if (
     read.vendors.some((o) => o.vendor.id !== v.id && o.vendor.status === 'active' && o.vendor.handedOverBy === wallet)
@@ -141,10 +130,10 @@ export async function admitVendorHere(d: PeopleDevice, here: VendorHere, readOut
   }
   let address: VendorRecord['address'];
   try {
-    address = payeeAt((code.parts as PayeeParts).address, d.network);
+    address = payeeAt(code.parts.address, d.network);
   } catch (e) {
     throw new VendorNotChanged(
-      `the address in what they handed over is not one money can be sent to on this network: ${(e as Error).message}`
+      `the address in what they handed over is not one money can be sent to on this network: ${messageOf(e)}`
     );
   }
   if (v.terms.kind === 'monthly') {
@@ -155,7 +144,7 @@ export async function admitVendorHere(d: PeopleDevice, here: VendorHere, readOut
     ...v,
     status: 'active',
     address,
-    wrappingPublicKey: (code.parts as PayeeParts).payslipKey,
+    wrappingPublicKey: code.parts.payslipKey,
     payeeCode: code,
     handedOverBy: wallet,
     admittedBy: d.signedInAs,
@@ -177,14 +166,8 @@ export interface VendorChange {
   readonly status?: 'active' | 'leaver';
 }
 
-/**
- * **A CHANGE TO A VENDOR**, filed as the next version of their entry by this seat. New terms apply to the next run
- * drawn. An end date may not leave out the latest month with a run past draft (`pastDraft`, read as
- * `periodsPastDraftHere` reads them). Active only for a vendor with somewhere to be paid. A vendor who may have been
- * paid leaves on their end date, which must be set and obey the same rule, so they are paid for exactly the days it
- * gives; one still waiting to be admitted is made a leaver at once. Their address is never changed here: it moves
- * only with what their own wallet hands over, or as a new entry.
- */
+/** Files new terms, an end date or where a vendor stands. An end date may not leave out a month with a run past draft.
+ * Their address is never changed here: it moves only with what their own wallet hands over. */
 export async function changeVendorHere(
   d: PeopleDevice,
   here: VendorHere,

@@ -228,7 +228,9 @@ describe('THE JUDGES OF ONE VIEW', () => {
 
 describe('THE RECORD STORES OF ONE VIEW', () => {
   it('READ THE RECORDS ASKED IN ONE TURN IN ONE REQUEST, AND SEND NOTHING THEMSELVES', async () => {
-    const { HttpCompanyRecordStore, HttpSealedPoolStore, readsJoinedIn } = await import('./http-sealed-pool-store.js');
+    const { HttpCompanyRecordStore } = await import('./http-company-record-store.js');
+    const { HttpSealedPoolStore } = await import('./http-sealed-pool-store.js');
+    const { readsJoinedIn } = await import('./sealed-store-reach.js');
     const c = aCompany();
     const asked: {
       path: string;
@@ -273,6 +275,7 @@ const aVaultService = () => {
     s.sent.push(`${method} ${path}`);
     if (method === 'PUT') {
       s.filed.push(body);
+      for (const e of body.entries) s.newest.set(`${e.store}:${e.kind}:${e.id}`, e.version);
       return { filed: true, record: 'pool', version: body.version, digest: body.digest };
     }
     if (path.endsWith('/manifest/entries')) {
@@ -301,7 +304,8 @@ describe('A STORE READING THROUGH THE VIEW FILES THROUGH IT', () => {
   const opened = async () => {
     const { newSigningKeypair, newWrappingKeypair } = await import('vaults-core/core/crypto.js');
     const { sealPool } = await import('vaults-core/midnight/vault-pool.js');
-    const { HttpSealedPoolStore, readsJoinedIn } = await import('./http-sealed-pool-store.js');
+    const { HttpSealedPoolStore } = await import('./http-sealed-pool-store.js');
+    const { readsJoinedIn } = await import('./sealed-store-reach.js');
     const service = aVaultService();
     const view = companyViewFor(
       serviceSource(service.api, CO),

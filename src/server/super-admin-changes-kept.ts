@@ -39,8 +39,8 @@ export interface SuperAdminChangesDeps {
 const KEY = z.object({ tag: z.literal('schnorr'), value: z.string().regex(HEX64) }).strict();
 const SIGNATURE = z.string().regex(/^[0-9a-f]{128}$/u);
 const COMMITTEE = z.object({ committee: z.array(KEY).min(1).max(64), threshold: z.number().int() }).strict();
-/** The contracts a change of the super admins names, read alike where it is kept and where its updates are sent. */
-export const CONTRACTS_A_CHANGE_NAMES = z
+/** The contracts a change of the super admins names. */
+const CONTRACTS_A_CHANGE_NAMES = z
   .array(
     z
       .object({

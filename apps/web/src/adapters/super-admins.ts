@@ -1,36 +1,41 @@
+import { whyNotInstallable } from 'midnight-identity/profile/request';
+import { sameCommittee, sameCommitteeKey } from 'vaults-core/midnight/vault-committee.js';
 import {
   authorityHere,
   committeeWarning,
   EVERY_SUPER_ADMIN_NEEDED,
   ONE_SUPER_ADMIN_LEFT,
+  type SuperAdminsHere,
   superAdminsSeenHere
 } from 'vaults-web-shared/committee-here.js';
 import type { ProposalFile } from 'vaults-web-shared/proposal-file.js';
+import { countOf } from 'vaults-web-shared/proposal-in-the-wallet.js';
+import { ServiceRefused } from 'vaults-web-shared/service-transport.js';
+import { superAdminSigned } from 'vaults-web-shared/super-admin-ask.js';
 import {
   approveSuperAdminChange,
+  heldByOthers,
   joinFromAFile,
   joiningKeys,
   raiseSuperAdminChange
 } from 'vaults-web-shared/super-admin-change.js';
-import { countOf } from 'vaults-web-shared/proposal-in-the-wallet.js';
-import { ServiceRefused } from 'vaults-web-shared/service-transport.js';
-import { whyNotInstallable } from 'midnight-identity/profile/request';
-import { sameCommittee, sameCommitteeKey } from 'vaults-core/midnight/vault-committee.js';
-import { superAdminSigned } from 'vaults-web-shared/super-admin-ask.js';
+import { SUPER_ADMINS_STATE } from 'vaults-web-shared/super-admin-change-stops.js';
 import {
   keepApproval,
   keepJoin,
   keepRaisedChange,
+  type KeptChange,
   keptChangeFile,
-  RaiserLeaves,
-  type KeptChange
+  RaiserLeaves
 } from 'vaults-web-shared/super-admins-on-the-service.js';
+
+import { changeSent, type SuperAdminsWent } from './change-super-admins.js';
 import { onTheChainIn, type PageView } from './filing-judge.js';
-import { LIST } from './view-asks.js';
 import { READ } from './reads.js';
-import { ACT_REFUSAL, ACTED, refusalOf, type ActRefusal } from './refusals.js';
+import { ACT_REFUSAL, ACTED, type ActRefusal, refusalOf } from './refusals.js';
 import { ACCOUNT_ORIGIN } from './session.js';
-import { superAdminDoorsFor, superAdminService, type SuperAdminReach } from './super-admin-doors.js';
+import { superAdminDoorsFor, type SuperAdminReach, superAdminService } from './super-admin-doors.js';
+import { LIST } from './view-asks.js';
 
 type Key = { readonly tag: string; readonly value: string };
 
@@ -50,10 +55,10 @@ export type SuperAdminWhy = (typeof SUPER_ADMIN_WHY)[keyof typeof SUPER_ADMIN_WH
 
 export type SuperAdminActed =
   /**
-   * Done: `sent` once the change reached every contract; otherwise `held` says why it has not finished, or is null while
-   * it waits for signatures. `sentAny` is true when this act sent the change to at least one contract.
+   * The signature is in. `went` says where sending the change got to, or is null while it is not sent yet, when `held`
+   * says what holds it back or is null while it only waits for signatures.
    */
-  | { readonly of: typeof ACTED.done; readonly sent: boolean; readonly held: string | null; readonly sentAny: boolean }
+  | { readonly of: typeof ACTED.done; readonly went: SuperAdminsWent | null; readonly held: string | null }
   | { readonly of: typeof ACTED.refused; readonly why: SuperAdminWhy; readonly act?: undefined }
   | { readonly of: typeof ACTED.refused; readonly act: ActRefusal; readonly why?: undefined };
 
@@ -80,7 +85,7 @@ export interface ChangeShown {
   readonly raisedByMine: boolean;
   readonly committee: readonly Key[];
   readonly threshold: number;
-  readonly joining: ReadonlyArray<{ readonly key: Key; readonly signed: boolean; readonly mine: boolean }>;
+  readonly joining: readonly { readonly key: Key; readonly signed: boolean; readonly mine: boolean }[];
   readonly warning: SuperAdminWarning | null;
 }
 
@@ -88,12 +93,12 @@ export interface ChangeShown {
 export type SuperAdminsRead =
   | {
       readonly of: typeof READ.read;
-      readonly committee: ReadonlyArray<{ readonly key: Key; readonly mine: boolean }>;
+      readonly committee: readonly { readonly key: Key; readonly mine: boolean }[];
       readonly threshold: number;
       readonly warning: SuperAdminWarning | null;
       readonly mine: Key | null;
       readonly iAmOne: boolean;
-      /** Every change kept at the account's counter now, in the order they were raised; none when the service shows this key none yet. */
+      /** Every kept change that can still land, in the order they were raised; none when the service shows this key none yet. */
       readonly changes: readonly ChangeShown[];
       /** The company's contracts as the account on the chain lists them: the account, and every vault it adopted or retired. */
       readonly contracts: readonly string[];
@@ -108,16 +113,33 @@ const counterOf = (written: string | undefined): bigint | null =>
   written !== undefined && /^[0-9]+$/u.test(written) ? BigInt(written) : null;
 
 /**
- * Every change kept at the account's counter now: the only ones that can still land. None when the service does not let
- * this key read them; null, with what stopped it, when anything else stopped the read, for the caller to answer as a refusal.
+ * Whether a kept change can still land: raised at the account's counter now, or the account took it one counter on and
+ * a contract its super admins hold has not.
+ */
+function canStillLand(c: KeptChange, seen: Pick<SuperAdminsHere, 'superAdmins' | 'contracts'>): boolean {
+  const raisedAt = counterOf(c.change.contracts[0]?.counter);
+  if (raisedAt === null) return false;
+  if (raisedAt === seen.superAdmins.counter) return true;
+  return (
+    raisedAt + 1n === seen.superAdmins.counter &&
+    sameCommittee(seen.superAdmins, c.change) &&
+    seen.contracts.some(
+      (x) => x.authority !== null && !sameCommittee(x.authority, c.change) && !heldByOthers(x.authority, c.change)
+    )
+  );
+}
+
+/**
+ * Every kept change that can still land. None when the service does not let this key read them; null, with what
+ * stopped it, when anything else stopped the read, for the caller to answer as a refusal.
  */
 async function keptNow(
   reach: SuperAdminReach,
-  counter: bigint
+  seen: Pick<SuperAdminsHere, 'superAdmins' | 'contracts'>
 ): Promise<{ readonly kept: readonly KeptChange[] | null; readonly failed?: unknown }> {
   try {
     return {
-      kept: (await superAdminService(reach).kept()).filter((c) => counterOf(c.change.contracts[0]?.counter) === counter)
+      kept: (await superAdminService(reach).kept()).filter((c) => canStillLand(c, seen))
     };
   } catch (e) {
     return notLetIn(e) ? { kept: [] } : { kept: null, failed: e };
@@ -143,13 +165,15 @@ export async function readSuperAdmins(reach: SuperAdminReach): Promise<SuperAdmi
       seats: [],
       ownWalletKey: mine
     });
-    const keptRead = await keptNow(reach, seen.superAdmins.counter);
+    const keptRead = await keptNow(reach, seen);
     const { kept } = keptRead;
     if (kept === null) return { of: ACTED.refused, act: refusalOf(keptRead.failed) };
     const shown = (c: KeptChange): ChangeShown => {
       /* A key is joining where any contract still to move does not hold it, as the device judges before it signs. */
       const behind = seen.contracts.flatMap((x) =>
-        x.authority === null || sameCommittee(x.authority, c.change) ? [] : [x.authority]
+        x.authority === null || sameCommittee(x.authority, c.change) || heldByOthers(x.authority, c.change)
+          ? []
+          : [x.authority]
       );
       return {
         chainId: c.chainId,
@@ -221,7 +245,7 @@ export async function raiseChange(
       summary: ''
     });
     await keepRaisedChange(doors, superAdminService(reach), raised.file);
-    return { of: ACTED.done, sent: false, held: null, sentAny: false };
+    return { of: ACTED.done, went: null, held: null };
   } catch (e) {
     return refusedBy(e);
   }
@@ -241,15 +265,18 @@ export async function joinChange(reach: SuperAdminReach, chainId: string): Promi
       joined,
       await doors.wallet.key({ company: reach.company.label, account: reach.company.account })
     );
-    return { of: ACTED.done, sent: false, held: null, sentAny: false };
+    return { of: ACTED.done, went: null, held: null };
   } catch (e) {
     return refusedBy(e);
   }
 }
 
+/** The standings of a contract no press here can move yet for want of signatures alone, or that nothing is owed on. */
+const WAITS: ReadonlySet<string> = new Set(['current', 'waiting', 'not-held']);
+
 /**
- * **APPROVE.** Only once every joining key has signed: the wallet signs each contract's update its key holds a place on,
- * the service keeps those signatures for the next super admin, and the change is sent once enough have signed.
+ * **APPROVE.** Only once every joining key has signed: the wallet signs each contract's update its key holds a place on
+ * and the service keeps those signatures; once enough have signed, this person's wallet sends what is left to change.
  */
 export async function approveChange(reach: SuperAdminReach, change: ChangeShown): Promise<SuperAdminActed> {
   if (change.joining.some((j) => !j.signed)) return { of: ACTED.refused, why: SUPER_ADMIN_WHY.joinsMissing };
@@ -260,12 +287,21 @@ export async function approveChange(reach: SuperAdminReach, change: ChangeShown)
     if (doors === null) return NO_DOORS;
     const approved = await approveSuperAdminChange(doors, file);
     await keepApproval(superAdminService(reach), file, approved.file);
+    if (approved.ready)
+      return {
+        of: ACTED.done,
+        went: await changeSent(reach.company, { change: change.chainId, asSuperAdmin: true }),
+        held: null
+      };
+    if (approved.done)
+      return {
+        of: ACTED.done,
+        went: approved.notHeld.length > 0 ? SUPER_ADMINS_STATE.othersHold : SUPER_ADMINS_STATE.changed,
+        held: null
+      };
     /* Short of signatures only, it waits for the next super admin; anything else that held it back is said as it is. */
-    const waitsOnly = approved.contracts.every(
-      (c) => c.state === 'current' || c.state === 'sent' || c.state === 'waiting'
-    );
-    const sentAny = approved.contracts.some((c) => c.state === 'sent' || c.state === 'not-shown');
-    return { of: ACTED.done, sent: approved.done, held: approved.done || waitsOnly ? null : approved.held, sentAny };
+    const waitsOnly = approved.contracts.every((c) => WAITS.has(c.state));
+    return { of: ACTED.done, went: null, held: waitsOnly ? null : approved.held };
   } catch (e) {
     return refusedBy(e);
   }
@@ -273,17 +309,16 @@ export async function approveChange(reach: SuperAdminReach, change: ChangeShown)
 
 const VAULT_ADDRESS = /^[0-9a-f]{64}$/u;
 
-/**
- * **THE VAULTS THE COMPANY CREATED THAT ITS ACCOUNT DOES NOT LIST YET**, for a signer: read from the company's own list
- * of vaults (a member's read), less every contract the account lists on the chain. No change of the super admins
- * names them, since the service sends only for a vault the account lists; each is moved once the account lists it.
- */
+/** The vaults the company created that its account does not list yet, from the company's own list. No change of the super
+ * admins names them; each is moved once the account lists it. */
 export async function notYetAdopted(view: PageView, listed: readonly string[]): Promise<readonly string[]> {
-  const got = (await view.list(LIST.vaults)) as { rows?: unknown } | null;
-  const rows = Array.isArray(got?.rows) ? (got.rows as ReadonlyArray<{ vault?: unknown }>) : [];
+  const got = await view.list(LIST.vaults);
+  const { rows: listedRows }: { readonly rows?: unknown } = typeof got === 'object' && got !== null ? got : {};
+  const rows: readonly unknown[] = Array.isArray(listedRows) ? listedRows : [];
   const known = new Set(listed.map((a) => a.toLowerCase()));
   return rows.flatMap((r) => {
-    const vault = typeof r.vault === 'string' ? r.vault.toLowerCase() : '';
+    const { vault: named }: { readonly vault?: unknown } = typeof r === 'object' && r !== null ? r : {};
+    const vault = typeof named === 'string' ? named.toLowerCase() : '';
     return VAULT_ADDRESS.test(vault) && !known.has(vault) ? [vault] : [];
   });
 }

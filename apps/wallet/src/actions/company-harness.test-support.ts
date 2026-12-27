@@ -24,7 +24,7 @@ import { PAIR_NETWORK } from 'vaults-core/midnight/network.js';
 import { sealingKeyPairOf, sealPayKeyTo } from 'vaults-core/midnight/on-chain-seal.js';
 import { payKeyCommitmentOf } from 'vaults-core/midnight/pay-key-commitment.js';
 import { SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
-import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
+import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { payKeysReadOff } from 'vaults-core/testing/pay-keys-a-wallet-reads-off-the-chain.js';
 import { unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
 import { portOf } from 'vaults-core/testing/port-of.js';
@@ -33,15 +33,15 @@ import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
 import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
 import { anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
-import type { AnsweredCall } from 'vaults-web-shared/records-source.js';
+import type { AnsweredCall } from 'vaults-web-shared/service-asks.js';
 import { superAdminWorkerOver } from 'vaults-web-shared/super-admin-asks.js';
 import { type AnchorDoorsBare, throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-view.js';
 import { anchorFunctions, anchorSentInATest } from 'vaults-web-shared/testing/record-tree-double.js';
 import { storeReachOver, writesOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
+import { LEDGER_PARAMETERS_HEADER } from 'vaults-web-shared/vault-deposit-chain.js';
 import { fileVaultInfoHere } from 'vaults-web-shared/vault-info-filed-here.js';
-import { vaultInfoRecordsFor } from 'vaults-web-shared/vault-info-here.js';
+import { vaultInfoRecordsFor } from 'vaults-web-shared/vault-info-records-filed.js';
 import { judgeIn } from 'vaults-web-shared/vault-page-doors.js';
-import { LEDGER_PARAMETERS_HEADER } from 'vaults-web-shared/vault-private-deposit.js';
 import type { InvitedSeatOnTheWire, VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import { afterAll, beforeAll, vi } from 'vitest';
 
@@ -53,9 +53,14 @@ import {
 } from '../../../../src/server/a-company-of-two-seats.test-support.js';
 import { ACME, acmeChain, acmeReads, ORIGIN } from '../../../../src/server/a-company-of-two-seats.test-support.js';
 import {
+  takenFromTheOwnWallet,
+  vaultStepRead
+} from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
+import {
   aCompanyWhoseSignersChange,
   ADA,
   ADDRESS,
+  adoptionsOpenOnTheChain,
   anchorDoorsOf,
   aRunPaidOnTheChain,
   BO,
@@ -81,18 +86,19 @@ import {
   seatOf,
   sendAs,
   store,
-  takenFromTheOwnWallet,
   theChain,
-  theInviteeTakesTheSeatHere,
   vaultBuiltBy,
   vaultsAdoptedOnTheChain,
+  vaultStateOnTheChain,
   wrapsOnTheChainOf
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import { companyCheck } from '../../../../src/server/readers-route.js';
 import { runRoutes } from '../../../../src/server/run-routes.js';
 import { directoryOf as directoryNowOf } from '../../../../src/server/seat-directory-route.js';
 import { signedInByTheTestHeader } from '../../../../src/testing/signed-in-here.js';
+import { liveChain } from '../chain/the-live-chain.js';
 import { FOUNDING_SEAT } from '../keyring/founding-seat.js';
+import { type AskedAsTheRunnerAsks, askedAsTheRunnerAsks } from './asked-as-the-runner-asks.test-support.js';
 import type { CompanyChain } from './company-reach.js';
 import { companyReachFor, keptReach } from './company-reach.js';
 import { type ActionDefinition, type ActionStep, type StepContext, StepRefused, type Words } from './definition.js';
@@ -113,7 +119,8 @@ const doubles = vi.hoisted(() => ({
   chain: null as CompanyChain | null,
   builder: null as VaultBuilderClient | null,
   uncounted: null as CompanyChain | null,
-  ownWallet: null as (() => unknown) | null
+  ownWallet: null as (() => unknown) | null,
+  sentByAnOwnWallet: new Set<string>()
 }));
 const why = (key: string) => ({ key });
 const madeDouble = <T>(double: T | null): T => {
@@ -122,8 +129,22 @@ const madeDouble = <T>(double: T | null): T => {
 };
 vi.mock('../chain/company-chain.js', () => ({ liveCompanyChain: () => doubles.chain }));
 vi.mock('../chain/vault-builder-client.js', () => ({ walletVaultBuilder: () => doubles.builder }));
+/* A new vault's deploy is held to this chain's circuits, whose keys no file the wallet ships holds. */
+vi.mock('../chain/vault-deploy-expected.js', async () => ({
+  vaultDeployExpected: (
+    await import('../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js')
+  ).vaultDeployExpectedHere
+}));
 /* The own wallet's ledger reads the test's calls as JSON: these counts do not prove the ledger reads a proven call's bytes. */
 vi.mock('../chain/balance-doors.js', () => ({ liveBalanceDoors: () => madeDouble(doubles.ownWallet)() }));
+/* The chain shows a call once a person's own wallet sent it, by the names the call goes by. */
+vi.mock('../chain/the-live-chain.js', () => ({
+  liveChain: {
+    newestBlockTime: async () => Date.now(),
+    status: async (id: string) =>
+      doubles.sentByAnOwnWallet.has(id) ? { found: true, status: 'SUCCESS' } : { found: false }
+  }
+}));
 /* Each seated wallet's words make the company's seat it holds. */
 vi.mock('midnight-identity/profile/seat-keys', async (real) => {
   const { seatKeysAsSeated } = await import('./seats-the-words-make.test-support.js');
@@ -176,8 +197,14 @@ const NETWORK = PAIR_NETWORK;
  * A person's own wallet in this company: it holds the DUST to pay a call's fee, pays it with one spend, and sends the
  * call to the company's chain, as the doors to a wallet's own funds give it.
  */
+const personsWallet = () =>
+  ownWalletOver({ takes: takenFromTheOwnWallet }, [], {
+    account: ADDRESS,
+    reads: vaultStepRead,
+    landed: doubles.sentByAnOwnWallet
+  });
 doubles.ownWallet = () => {
-  const own = ownWalletOver({ takes: takenFromTheOwnWallet }, [], { account: ADDRESS });
+  const own = personsWallet();
   return {
     ...own,
     dustKeys: () => ({}),
@@ -317,7 +344,8 @@ const DOOR_OF: Readonly<Record<string, Door>> = {
   createdBy: 'indexer',
   accountCallChain: 'indexer',
   chainAtOneBlock: 'indexer',
-  vaultAsDeployed: 'indexer'
+  vaultAsDeployed: 'indexer',
+  accountPresence: 'indexer'
 };
 const doorOf = (ask: string): Door => DOOR_OF[ask] ?? 'builder';
 
@@ -472,6 +500,7 @@ const seatProofFrom =
     sealingKeyOfTakenSeat.set(leaf, sealingKeyOfSeat(invitee, input.material.signingSecret));
     return Buffer.from(
       JSON.stringify({
+        circuit: 'seatInvited',
         proposal: input.proposal,
         leaf,
         threshold: input.newThreshold,
@@ -506,11 +535,8 @@ const notBuiltHere = (ask: string) => (): never => {
   throw new Error(`this harness's builder does not answer ${ask}`);
 };
 const NOTHING_ELSE_ANSWERED = {
-  proofsInProgress: notBuiltHere('proofsInProgress'),
   payKeyCommitmentOf: notBuiltHere('payKeyCommitmentOf'),
   payKeyLinkedFrom: notBuiltHere('payKeyLinkedFrom'),
-  deploy: notBuiltHere('deploy'),
-  handover: notBuiltHere('handover'),
   depositCoin: notBuiltHere('depositCoin'),
   deposit: notBuiltHere('deposit'),
   commitments: notBuiltHere('commitments'),
@@ -626,6 +652,8 @@ const builderFor = (
       const key = sealingKeyOf(leaf.toLowerCase());
       return key === null ? null : toHex(key).toLowerCase();
     }),
+  /* The newest block's time is this machine's, as `newestBlockTime` gives it. */
+  accountPresence: async () => ({ held: true, blockHeight: 1, blockTime: Date.now(), ttl: null }),
   vaultOnChain: async () => vaultAsTheIndexerHoldsIt(),
   vaultsOnChain: async ({ vaults }: { vaults: readonly string[] }) => {
     const unreadable = vaults.find((v) => VAULTS_UNREADABLE.has(v.toLowerCase()));
@@ -648,42 +676,6 @@ const serviceFor =
   (vaultBase: () => string) =>
   (person: string): AnsweredCall =>
   async (method, path, body) => {
-    if (method === 'POST' && /^\/api\/invites\/[^/]+\/seat$/u.test(path)) {
-      const proof: unknown = JSON.parse(Buffer.from(bodyString(JSON.parse(body!), 'tx'), 'base64').toString('utf8'));
-      const threshold = bodyString(proof, 'threshold');
-      try {
-        theInviteeTakesTheSeatHere(
-          bodyString(proof, 'proposal'),
-          { coinPublicKey: bodyString(proof, 'coinPublicKey'), addressSalt: bodyString(proof, 'addressSalt') },
-          bodyString(proof, 'leaf')
-        );
-      } catch (e) {
-        return { status: 409, body: { error: e instanceof Error ? e.message : String(e) } };
-      }
-      if (threshold !== '0') {
-        const h = chains.get(CO)!;
-        chains.set(CO, { ...h, approvals: Number(threshold), seatBar: Math.max(h.seatBar, Number(threshold)) });
-      }
-      return { status: 200, body: { sent: true } };
-    }
-    if (method === 'POST' && path === `/api/accounts/${CO}/proven`) {
-      const move: unknown = JSON.parse(bodyString(JSON.parse(body!), 'tx'));
-      const held = bodyField(move, 'held');
-      const approvals = bodyField(held, 'approvals');
-      if (typeof approvals !== 'number') throw new Error('the anchor call names no approvals');
-      try {
-        acmeChain.move(
-          bodyString(move, 'previous'),
-          bodyString(move, 'batch'),
-          { approvals, signerRoot: bodyString(held, 'signerRoot') },
-          bodyString(move, 'tag')
-        );
-      } catch (e) {
-        return { status: 409, body: { error: e instanceof Error ? e.message : String(e) } };
-      }
-      events.push('anchored');
-      return { status: 200, body: {} };
-    }
     /* The vault records, one by one or many in one read, and the company's runs, are the vault service's. */
     if (
       /^\/api\/accounts\/[^/]+\/vaults\/[^/]+\/records\//u.test(path) ||
@@ -713,6 +705,8 @@ const linksShown: string[] = [];
 const notUsedHere = (what: string) => (): never => {
   throw new Error(`no action of this company asks the wallet to ${what}`);
 };
+/* What each run of an action has asked the person, by what its steps told. */
+const asksOf = new WeakMap<object, AskedAsTheRunnerAsks>();
 const contextFor = (
   w: Wallet,
   intent: ActIntent,
@@ -721,6 +715,9 @@ const contextFor = (
   told: Record<string, string | number>
 ): StepContext => {
   inItsOwnBrowser(w);
+  /* One question for the whole run, whose steps share what they told. */
+  const asks = asksOf.get(told) ?? askedAsTheRunnerAsks(intent);
+  asksOf.set(told, asks);
   return stepOverItsCall({
     intent,
     asker: { origin: ORIGIN, name: 'Payroll', rdns: 'example.payroll' },
@@ -733,10 +730,7 @@ const contextFor = (
     },
     at: at,
     signal: new AbortController().signal,
-    relay: async () => {
-      throw new Error('an action of this company sends through its calls, never a bare relay');
-    },
-    call,
+    call: asks.counted(call),
     tell: (o: Readonly<Record<string, string | number>>) => {
       Object.assign(told, o);
     },
@@ -744,12 +738,11 @@ const contextFor = (
       const link = words.values?.['link'];
       if (typeof link === 'string') linksShown.push(link);
     },
-    confirm: async () => undefined,
+    confirm: asks.confirm,
     /* The person pays a call's fee from their own DUST when the service's sponsorship does not, as a seal needs. */
     confirmFee: async () => true,
     releaseReadKeys: () => undefined,
     sentByTheWallet: () => undefined,
-    seenOnTheChain: () => undefined,
     keyring: {
       open: () => ({
         read: () => w.kept,
@@ -866,7 +859,8 @@ export async function runIntentAs(
 export async function runUpkeep(company: Company, by: string): Promise<IntentCount> {
   const intent: ActIntent = { name: 'give-vault-keys', fields: company.fields };
   const w = company.wallet(by);
-  const read = keptReach((c) => companyReachFor(c, madeDouble(doubles.chain), madeDouble(doubles.builder), why));
+  const chain = { ...madeDouble(doubles.chain), ownWallet: () => ({ ...personsWallet(), chain: liveChain }) };
+  const read = keptReach((c) => companyReachFor(c, chain, madeDouble(doubles.builder), why));
   const upkeep = upkeepSteps({ reach: read.at, renew: read.renew }, {});
   return countedSteps('give-vault-keys', intent, [upkeep.first, upkeep.last], w, {});
 }
@@ -1069,7 +1063,11 @@ const payeeWaitingIn = async (n: number): Promise<PayeeWaiting> => {
  * anchor's head, the spending policies its roles hold, and its record of payments.
  */
 const chainHolding = (vaults: readonly Hex[]): CompanyChain => ({
-  holders: async () => ({ ...(await acmeReads.holders()), adoptedVaults: [...vaults, ...vaultsAdoptedOnTheChain()] }),
+  holders: async () => ({
+    ...(await acmeReads.holders()),
+    adoptedVaults: [...vaults, ...vaultsAdoptedOnTheChain()],
+    retiredVaults: []
+  }),
   callState: async () => ({ blockHash: 'b', accountState: acmeChain.head(), parameters: 'PP' }),
   roles: async (_a, _l, keys) => rolesOnTheChain(keys),
   /* The account's record of payments as the test's chain holds it: the entries paid, and the rounds it holds open of the proposals the company filed. */
@@ -1234,7 +1232,7 @@ async function policySetIn(company: Company, n: number): Promise<void> {
   const raised = await byTheFoundingSeat(company, 'set-spending-policy', {
     vault,
     token: NIGHT,
-    bands: '100:1,500:2,900:2,1000:3',
+    bands: '100:1,500:2,900:2,1000:2',
     periodLimit: '1000',
     periodStart: '0',
     periodLength: '2592000'
@@ -1258,6 +1256,15 @@ async function policySetIn(company: Company, n: number): Promise<void> {
       `a spending policy set to grow the company was left at ${JSON.stringify(approved.told)}, not carried out`
     );
 }
+
+/** Who carries a vault's start on, and what the chain and the service hold of it. */
+export const STARTS_HELD = {
+  adoptionsOpenOnTheChain,
+  first: ADA.person,
+  second: BO.person,
+  keptNow,
+  vaultStateOnTheChain
+} as const;
 
 /** Makes the company and seeds it to `records` before the file's tests run, anchored in `anchoredBatches` batches. With `vaultRows` the service also lists each vault it adopts. Call it once, where the file's tests are declared. */
 export function aCompanyOf(records: CompanySize, served: { readonly vaultRows?: boolean } = {}): Company {
@@ -1351,10 +1358,7 @@ export function aCompanyOf(records: CompanySize, served: { readonly vaultRows?: 
           {
             accountId: CO,
             vault,
-            deployedAt: `2026-10-01T00:00:${String(held.vaults).padStart(2, '0')}.000Z`,
-            deployRef: `ref${held.vaults}`,
-            intended: { committee: [], threshold: 1 },
-            bornHeld: true
+            recordedAt: `2026-10-01T00:00:${String(held.vaults).padStart(2, '0')}.000Z`
           },
           0
         )

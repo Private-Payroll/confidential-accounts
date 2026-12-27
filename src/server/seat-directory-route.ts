@@ -204,6 +204,12 @@ export const directoryOf = async (
 export const filerSeatNow = (now: DirectoryNow, person: string, filer: Hex): DirectorySeat | ServerSeatRefusal =>
   filerSeatOf(now.dir, now.chain?.seats ?? null, person, filer);
 
+/** Whether `person` holds a seat the account's contract holds now. A chain that was not read leaves it held. */
+export const holdsASeatNow = (now: DirectoryNow, person: string): boolean => {
+  const held = now.chain?.seats.seats.map((s) => s.toLowerCase());
+  return held === undefined || now.dir.seats.some((x) => x.person === person && held.includes(x.seat.toLowerCase()));
+};
+
 /** The seat whose key signed an entry, judged by that signature and the chain now, never by who hands it in (`signerSeatOf`). */
 export const signerSeatNow = (now: DirectoryNow, signer: Hex): DirectorySeat | ServerSeatRefusal =>
   signerSeatOf(now.dir, now.chain?.seats ?? null, signer);

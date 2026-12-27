@@ -6,6 +6,7 @@ import type { canonicalContractAddress } from '@midnight-ntwrk/compact-runtime';
 import type { ContractPrivateStates, PrivateStateProvider } from '@midnightntwrk/midnight-js-types';
 import type { AccountPrivateState, SignerRights } from 'vaults-contracts/witnesses';
 import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { RefusedBecause } from 'vaults-core/core/refused-because.js';
 import { type RightsRecord, rightsScopeOf } from 'vaults-core/core/seat-rights.js';
 import {
   type NeverPersistedField,
@@ -46,11 +47,11 @@ export const signerMaterialOf = (seat: {
 export type StorableHalf = Omit<Partial<AccountPrivateState>, NeverPersistedField>;
 
 /** A field of the account's record a call read that this device has not staged for the company. */
-export class NotStagedOnThisDevice extends Error {
+export class NotStagedOnThisDevice extends RefusedBecause {
   constructor(readonly field: string) {
     super(
-      `this call reads the company's "${field}", and this device has not staged it for the call. ` +
-        'Nothing was proved or sent.'
+      `this call reads the company's "${field}", and this device has not staged it for the call.`,
+      'Nothing was proved or sent.'
     );
     this.name = 'NotStagedOnThisDevice';
   }

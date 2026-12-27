@@ -1,5 +1,6 @@
 /** Which service the company's calls go through, kept as one of the company's own sealed records. */
 import { canonical, type Hex } from '../core/crypto.js';
+import { RefusedBecause } from '../core/refused-because.js';
 import type { SealedCompanyRecord } from './sealed-record-wire.js';
 import {
   COMPANY_WRAP_ID,
@@ -71,9 +72,9 @@ export const companyServiceOf = (value: unknown): CompanyService | null => {
 };
 
 /** Refused before anything was sealed or read from it. */
-export class CompanyServiceRefused extends Error {
+export class CompanyServiceRefused extends RefusedBecause {
   constructor(why: string, options?: { cause?: unknown }) {
-    super(`${why}. Nothing was filed or read from it.`, options);
+    super(`${why}.`, 'Nothing was filed or read from it.', options);
     this.name = 'CompanyServiceRefused';
   }
 }

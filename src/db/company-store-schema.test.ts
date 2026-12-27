@@ -104,4 +104,29 @@ describe("the company store's schema", () => {
     const applied = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM schema_migrations`;
     expect(applied[0]?.n).toBe(14);
   });
+
+  // RED WHEN a vault recorded before its row lost what nothing had checked cannot be read, or keeps any of it.
+  it('reads a vault recorded by an earlier release, with only what the service knew of it', async () => {
+    const { owner: sql } = await emptyDatabase();
+    const before = mkdtempSync(join(tmpdir(), 'migrations-before-'));
+    for (const m of readMigrations().filter((x) => Number(x.version) <= 18))
+      copyFileSync(join(MIGRATIONS_DIR, m.name), join(before, m.name));
+    await migrate(sql, { dir: before });
+    const vault = 'ab'.repeat(32);
+    const recordedAt = '2026-09-01T00:00:00.000Z';
+    await sql`INSERT INTO companies (company, position) VALUES ('c1', 0)`;
+    await sql`INSERT INTO company_vaults (company, vault, version, position, deployed_at, body)
+              VALUES ('c1', ${vault}, 3, 1, ${recordedAt}, ${sql.json({
+                accountId: 'c1',
+                vault,
+                deployedAt: recordedAt,
+                deployRef: 'unknown',
+                intended: { committee: [], threshold: 0 },
+                bornHeld: true,
+                deploy: 'AAAA'
+              })})`;
+    await migrate(sql);
+    const [row] = await sql`SELECT version, recorded_at, body FROM company_vaults`;
+    expect(row).toEqual({ version: 3, recorded_at: recordedAt, body: { accountId: 'c1', vault, recordedAt } });
+  });
 });

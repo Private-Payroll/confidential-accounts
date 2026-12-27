@@ -13,6 +13,8 @@ export type Finished = L.Transaction<L.SignatureEnabled, L.PreProof, L.Binding>;
 const NETWORK = 'undeployed';
 const NIGHT = L.sampleSigningKey();
 const DUST = L.sampleDustSecretKey();
+/** Enough NIGHT for the DUST of the largest transaction the product sends: a contract's deploy. */
+const NIGHT_HELD = 1_000_000_000n;
 
 /** A dust wallet holding one output generated from NIGHT claimed by a registered key, as the ledger's own tests make one. */
 const aDustWallet = (): { readonly wallet: CoreWallet; readonly at: Date; readonly parameters: L.LedgerParameters } => {
@@ -44,12 +46,12 @@ const aDustWallet = (): { readonly wallet: CoreWallet; readonly at: Date; readon
   unsigned.enforceBalancing = false;
   unsigned.verifySignatures = false;
   apply(L.Transaction.fromParts(NETWORK, undefined, undefined, registering), unsigned);
-  ledger = ledger.testingDistributeNight(L.addressFromKey(night), 1_000_000n, at);
+  ledger = ledger.testingDistributeNight(L.addressFromKey(night), NIGHT_HELD, at);
   const nonce = randomBytes(32).toString('hex');
   const claim = new L.ClaimRewardsTransaction(
     'signature-erased',
     NETWORK,
-    1_000_000n,
+    NIGHT_HELD,
     night,
     nonce,
     new L.SignatureErased()
@@ -61,10 +63,13 @@ const aDustWallet = (): { readonly wallet: CoreWallet; readonly at: Date; readon
 
 let held: ReturnType<typeof aDustWallet> | undefined;
 
-const fees = new WeakMap<Unproven, L.UnprovenTransaction>();
+/** The dust wallet prices a finished transaction as it does an unproven one: it reads its cost, never its binding. */
+const readForItsFee = (tx: Unproven | Finished): tx is Unproven => tx.intents !== undefined;
+
+const fees = new WeakMap<Unproven | Finished, L.UnprovenTransaction>();
 
 /** The transaction paying `call`'s fee, as the SDK's dust wallet balances one; the same one each time it is asked. */
-export const theFeeFor = (call: Unproven): L.UnprovenTransaction => {
+export const theFeeFor = (call: Unproven | Finished): L.UnprovenTransaction => {
   const known = fees.get(call);
   if (known !== undefined) return known;
   held ??= aDustWallet();
@@ -77,6 +82,7 @@ export const theFeeFor = (call: Unproven): L.UnprovenTransaction => {
     () => coins,
     () => keys
   );
+  if (!readForItsFee(call)) throw new Error('this is no transaction to pay a fee for');
   const ttl = new Date(held.at.getTime() + 3_600_000);
   const balanced = transacting.balanceTransactions(DUST, held.wallet, [call], ttl, held.at, held.parameters);
   if (Either.isLeft(balanced)) throw new Error(`the dust wallet could not pay the fee: ${balanced.left.message}`);
@@ -86,7 +92,7 @@ export const theFeeFor = (call: Unproven): L.UnprovenTransaction => {
 };
 
 /** The DUST `theFeeFor(call)` spends, as a wallet's fee estimate states it. */
-export const dustSpentOn = (call: Unproven): bigint =>
+export const dustSpentOn = (call: Unproven | Finished): bigint =>
   [...(theFeeFor(call).intents?.values() ?? [])]
     .flatMap((i) => i.dustActions?.spends ?? [])
     .reduce((total, spend) => total + spend.vFee, 0n);
@@ -97,14 +103,28 @@ export interface SlippedIn {
   readonly dustRegistered?: boolean;
 }
 
-/** `call` with its fee added and the whole bound, read back from its bytes as a wallet reads it. */
-export const withItsFeeAdded = (call: Unproven, slipped?: SlippedIn): Finished => {
-  let finished = call.merge(theFeeFor(call));
+/** A finished transaction read back from its bytes, as a wallet reads one. */
+export const finishedFrom = (bytes: Uint8Array): Finished =>
+  L.Transaction.deserialize('signature', 'pre-proof', 'binding', bytes);
+
+const isBound = (call: Unproven | Finished): call is Finished => {
+  try {
+    finishedFrom(call.serialize());
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** A finished transaction with its fee added beside it: its own part keeps its binding, so the chain knows it by the same names. */
+export const withItsFeeAdded = (call: Unproven | Finished, slipped?: SlippedIn): Finished => {
+  let added = theFeeFor(call);
   if (slipped !== undefined) {
     const [extra] =
       callsIn(slipped.calls ?? [], { dustRegistered: slipped.dustRegistered ?? false }).intents?.values() ?? [];
     if (extra === undefined) throw new Error('the ledger built no intent to slip in');
-    finished = finished.addIntent({ tag: 'random' }, extra);
+    added = added.addIntent({ tag: 'random' }, extra);
   }
-  return L.Transaction.deserialize('signature', 'pre-proof', 'binding', finished.bind().serialize());
+  const bound = finishedFrom(isBound(call) ? call.serialize() : call.bind().serialize());
+  return finishedFrom(bound.merge(finishedFrom(added.bind().serialize())).serialize());
 };

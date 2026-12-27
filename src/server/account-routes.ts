@@ -1,12 +1,9 @@
 import type express from 'express';
 import { readCompanyLabel } from 'midnight-identity/profile/company-label';
 import { HEX64 } from 'vaults-core/core/crypto.js';
-import { saysNothingWasSent } from 'vaults-core/core/jobs.js';
 import type { Ledger } from 'vaults-core/core/ledger.js';
 import { decideList, type ListVerdict, type Marked, type WiringName } from 'vaults-core/core/provenance.js';
 import { isRole, type Role } from 'vaults-core/core/roles.js';
-import { messageOf, nameOf } from 'vaults-core/core/what-was-thrown.js';
-import { feeAnswerCodeOf } from 'vaults-core/midnight/sponsor.js';
 import { z } from 'zod';
 
 import { type AccountService, CompanyLabelTaken, NotACompanyLabel } from '../core/account-service.js';
@@ -18,7 +15,6 @@ import type { PostgresCompanyRecords } from '../db/vault-records.js';
 import { personSignedInOf, signedInOf, userSignedInOf } from './authed.js';
 import { aCompanyCreatedOnTheLedger } from './company-made-on-the-device.js';
 import { withoutReaders } from './readers-route.js';
-import { appendRefusal } from './refusal-log.js';
 import { companyScopeOf, readHere } from './request-scope.js';
 import { credentialOf } from './session-cookie.js';
 
@@ -27,7 +23,7 @@ export interface AccountRouteParts {
   readonly store: Pick<PostgresStore, 'at' | 'accountAwaited' | 'makeCompany'>;
   readonly accounts: AccountService;
   readonly identity: IdentityService;
-  readonly ledger: Pick<Ledger, 'wiring' | 'takesCompaniesFromTheirFoundingSigner' | 'submitProven'>;
+  readonly ledger: Pick<Ledger, 'wiring'>;
   /** The wiring the deployment selected: lists are judged by the ledger that wrote what they hold. */
   readonly chosen: { readonly name: WiringName };
   readonly companyRecordStore: Pick<PostgresCompanyRecords, 'under'>;
@@ -215,40 +211,6 @@ export function accountRoutes(app: express.Express, parts: AccountRouteParts): v
       answerList(res, await readHere(store, res, (rows) => rows.listProposals()));
     })
   );
-
-  /*
-   * Sends a transaction a signer's device proved. `nothingWasSent: true` is a refusal before any submission, final;
-   * `false` is a failed submission that may have landed, which the device must not report as nothing sent.
-   */
-  app.post('/api/accounts/:id/proven', authed, member, async (req, res) => {
-    /* Held under the body limit above, so a refusal here is this route's and not the parser's. */
-    const body = z.object({ tx: z.string().min(1).max(1_000_000) }).safeParse(req.body);
-    if (!body.success) {
-      res.status(400).json({
-        nothingWasSent: true,
-        error: 'this request carries no proven transaction to send. Nothing was sent.'
-      });
-      return;
-    }
-    if (typeof ledger.submitProven !== 'function') {
-      res.status(503).json({
-        nothingWasSent: true,
-        error: 'this deployment does not send transactions proved on a device, so nothing was sent.'
-      });
-      return;
-    }
-    try {
-      const ref = await ledger.submitProven(String(req.params.id), new Uint8Array(Buffer.from(body.data.tx, 'base64')));
-      res.json({ txRef: ref.ref });
-    } catch (e: unknown) {
-      const nothing = saysNothingWasSent(e);
-      const reason = messageOf(e);
-      /* A fee payer's code rides only on a nothing-sent answer: a 502 may have landed. */
-      const code = nothing ? feeAnswerCodeOf(e) : null;
-      appendRefusal(req.method, req.originalUrl, nothing ? 422 : 502, nameOf(e), reason);
-      res.status(nothing ? 422 : 502).json({ nothingWasSent: nothing, error: reason, ...(code ? { code } : {}) });
-    }
-  });
 
   /* The chain's own view of the open proposal and its approvals, apart from our records: answering from the database offers a button the chain rejects. */
   app.get(

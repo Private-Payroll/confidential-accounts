@@ -1,41 +1,59 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { ActIntent } from 'midnight-identity/profile/request';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
-import { StepRefused, type Held, type StepContext, type Words } from './definition.js';
-import { NO_VIEW_OPENED, stepOverItsCall } from './step-views.test-support.js';
+import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
+import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import type * as SignerByLinkModule from 'vaults-web-shared/signer-by-link.js';
+import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * **A SIGNER WHO JOINED BY A LINK IS APPROVED IN THE WALLET, ON THE FINGERPRINT THE PERSON CONFIRMED.** A proposal the
- * page names by the leaf of the person waiting is opened in the first step, before anything is sent, and the window
- * asks the person to confirm the fingerprint of the keys it seats against the one the person waiting reads out; that
- * same fingerprint is what the approval is held to, and the shared code holds the proposal to the address the person's
- * own wallet signed. What the act asks of the shared code (`seatByLeafToConfirmHere` and
- * `approveSeatByLeafOnDevice`, followed end to end against the service and the chain in
- * a-signer-who-joined-by-a-link-is-approved-from-a-second-seat.test.ts) is pinned here.
+import {
+  ACCOUNT,
+  aChainServing,
+  aCompanyKeyHere,
+  aCompanyReachServing,
+  aDirectoryWith,
+  anApprovalReach,
+  aStepContext,
+  HELD,
+  intent as asked,
+  judgesServing,
+  refusedAs,
+  rosterReadsServing,
+  WORDS
+} from './a-company-reach.test-support.js';
+import type { StepContext, Words } from './definition.js';
+import { throughTheGate, viewOverItsApi } from './step-views.test-support.js';
+import type * as UpkeepModule from './upkeep.js';
+
+/**
+ * A signer who joined by a link is approved on the fingerprint the person confirmed, before anything is sent; the
+ * shared code that reads and approves the seat is stood in here, and what the act asks of it is pinned.
  */
 
+type SeatRead = typeof SignerByLinkModule.seatByLeafToConfirmHere;
+type SeatApproved = typeof SignerByLinkModule.approveSeatByLeafOnDevice;
+type SeatToConfirm = Awaited<ReturnType<SeatRead>>;
 const t = vi.hoisted(() => ({
   calls: [] as string[],
-  read: null as null | ((...a: unknown[]) => Promise<unknown>),
-  asked: [] as unknown[]
+  read: null as null | SeatRead,
+  asked: null as null | Parameters<SeatApproved>[1]
 }));
 vi.mock('vaults-web-shared/signer-by-link.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/signer-by-link.js')>()),
-  seatByLeafToConfirmHere: async (...a: unknown[]) => {
+  ...(await real<typeof SignerByLinkModule>()),
+  seatByLeafToConfirmHere: async (...a: Parameters<SeatRead>) => {
     t.calls.push('read');
     return t.read!(...a);
   },
-  approveSeatByLeafOnDevice: async (...a: unknown[]) => {
+  approveSeatByLeafOnDevice: async (...[, input]: Parameters<SeatApproved>) => {
     t.calls.push('approve');
-    t.asked = a;
+    t.asked = input;
     return { state: 'waiting-for-the-invitee', round: null };
   }
 }));
 vi.mock('./upkeep.js', async (real) => {
-  const actual = await real<typeof import('./upkeep.js')>();
+  const actual = await real<typeof UpkeepModule>();
   return {
     ...actual,
     upkeepSteps: (company: { reach: (c: unknown) => Promise<unknown>; renew: () => void }) => ({
@@ -61,15 +79,7 @@ vi.mock('./upkeep.js', async (real) => {
 const { approveProposalAction } = await import('./approve-proposal.js');
 const { InvitationNotBound } = await import('vaults-web-shared/company-change-on-device.js');
 
-const secret = newSecret();
-const identity = identityFromSecret(secret);
-const HELD: Held = { identity, secret };
 const LABEL = drawCompanyLabel();
-const ACCOUNT = 'c0'.repeat(32);
-const WORDS = JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')) as Record<
-  string,
-  string
->;
 const LEAF = 'ee'.repeat(32);
 const CHAIN_ID = 'dd'.repeat(32);
 const FINGERPRINT = 'k7q2-m9x4-p3w8';
@@ -85,149 +95,111 @@ const BY_LEAF = {
   role: 'approver',
   leaf: LEAF
 };
-const intent = (fields: Record<string, string>): ActIntent => ({ name: 'approve-proposal', fields }) as ActIntent;
-const KEYS = {
-  epoch: 0,
-  key: '11'.repeat(32),
-  newest: 0,
-  keyAt: () => '11'.repeat(32),
-  sealing: () => ({ key: '11'.repeat(32), epoch: 0 })
-};
+const intent = (fields: Readonly<Record<string, string>>): ActIntent => asked('approve-proposal', fields);
+const KEYS = aCompanyKeyHere();
+type Terms = SeatToConfirm['proposal']['invited']['terms'];
 /** What the shared code reads of the proposal named: by default the one the window shows, for Dee's leaf, as an approver. */
 const filedAs =
-  (terms: Record<string, unknown> = {}) =>
-  async () => ({
-    proposal: {
-      chainId: CHAIN_ID,
-      signerId: 'sgn_dee',
-      proposalSalt: '0a'.repeat(32),
-      invited: {
-        terms: {
-          name: 'Dee',
-          role: 'approver',
-          leaf: LEAF,
-          invite: { address: 'ad'.repeat(32), salt: '5a'.repeat(32), scope: ONE_VAULT },
-          ...terms
-        }
-      }
-    },
-    fingerprint: FINGERPRINT
-  });
-const reachOf = () => ({
-  accountId: 'acc_1',
-  label: LABEL,
-  account: ACCOUNT,
-  seat: {
-    signerId: 's1',
-    signingSecret: '01'.repeat(32),
-    wrappingSecret: '02'.repeat(32),
-    blinding: '03'.repeat(32),
-    scope: '33'.repeat(32)
-  },
-  leaf: 'aa'.repeat(32),
-  companyKey: '11'.repeat(32),
-  stepView: NO_VIEW_OPENED,
-  api: async () => [],
-  send: async () => ({ status: 404, body: {} }),
-  holders: async () => ({
-    seats: ['aa'.repeat(32)],
-    committee: [],
-    threshold: 1,
-    approvals: 1,
-    seatBar: 2,
-    policyBar: null,
-    vaultThresholds: [],
-    adoptedVaults: [],
-    account: ACCOUNT
-  }),
-  judges: {
-    directoryHereFor: () => async () => ({ dir: { seats: [] }, leafOf: () => null, records: { history: new Map() } }),
-    filingJudgeFor: () => async () => null,
-    leavesFor: () => async () => [],
-    rosterReadsFor: () => ({
-      filings: async () => [],
-      holders: async () => ({ seats: [] }),
-      anchored: async () => ({}),
-      leaves: async () => [],
-      invitedSeats: async () => ({})
-    })
-  },
-  sealed: {},
-  companyKeys: KEYS,
-  roster: async () => ({ id: 'acc_1', name: 'Acme', signers: [], notBelieved: [] }),
-  builder: {
-    roundsOnChain: async ({ chainIds }: { chainIds: string[] }) =>
-      Object.fromEntries(
-        chainIds.map((id) => [
-          id,
-          {
-            held: 'open',
-            approvals: t.calls.includes('approve') ? 2 : 1,
-            needed: 2,
-            raisedAt: 1
+  (terms: Partial<Terms> = {}): SeatRead =>
+  async () =>
+    standIn<SeatToConfirm>({
+      proposal: {
+        chainId: CHAIN_ID,
+        signerId: 'sgn_dee',
+        proposalSalt: '0a'.repeat(32),
+        invited: {
+          terms: {
+            name: 'Dee',
+            role: 'approver',
+            leaf: LEAF,
+            invite: { address: 'ad'.repeat(32), salt: '5a'.repeat(32), scope: ONE_VAULT },
+            ...terms
           }
-        ])
-      ),
-    companyWide: async () => 'cc'.repeat(32),
-    runsOutrun: async () => ({})
-  },
-  chain: { indexer: {}, callState: async () => ({ blockHash: 'b'.repeat(64), accountState: 'AS', parameters: 'PP' }) }
-});
-const reach = () => ({
-  chain: () => ({}) as never,
-  builder: () => ({}) as never,
-  pause: async () => {},
-  now: () => 0,
-  secrets: () => ({}) as never,
-  commitments: async () => MidnightCommitments as never,
-  reachFor: async () => reachOf() as never,
-  afterCarried: async (): Promise<never> => {
-    throw new Error('no removal is carried out here');
-  },
-  beforeCarried: async (): Promise<never> => {
-    throw new Error('no removal is carried out here');
-  }
-});
+        }
+      },
+      fingerprint: FINGERPRINT
+    });
+const reachOf = (ctx: StepContext) =>
+  viewOverItsApi({
+    ...aCompanyReachServing({
+      accountId: 'acc_1',
+      label: LABEL,
+      account: ACCOUNT,
+      seat: {
+        signerId: 's1',
+        signingSecret: '01'.repeat(32),
+        wrappingSecret: '02'.repeat(32),
+        blinding: '03'.repeat(32),
+        scope: '33'.repeat(32)
+      },
+      leaf: 'aa'.repeat(32),
+      companyKey: '11'.repeat(32),
+      companyKeys: KEYS,
+      holders: async () => ({
+        ...holdersAdopting([]),
+        seats: ['aa'.repeat(32)],
+        approvals: 1,
+        seatBar: 2,
+        policyBar: null,
+        account: ACCOUNT
+      }),
+      judges: judgesServing({
+        directoryHereFor: () => async () => aDirectoryWith('acc_1', []),
+        leavesFor: () => async () => [],
+        rosterReadsFor: () => rosterReadsServing({})
+      }),
+      roster: async () => ({ ...acmeAccountOf('acc_1', [], ACCOUNT, LABEL), notBelieved: [], refused: [] }),
+      builder: aWorkerAnswering({
+        roundsOnChain: async ({ chainIds }) =>
+          Object.fromEntries(
+            chainIds.map((id) => [
+              id,
+              { held: 'open', approvals: t.calls.includes('approve') ? 2 : 1, needed: 2, raisedAt: 1 }
+            ])
+          ),
+        companyWide: async () => 'cc'.repeat(32),
+        runsOutrun: async () => ({})
+      }),
+      chain: aChainServing({
+        callState: async () => ({ blockHash: 'b'.repeat(64), accountState: 'AS', parameters: 'PP' })
+      }),
+      handOver: throughTheGate(ctx)
+    }),
+    api: async () => []
+  });
+const reach = () =>
+  anApprovalReach({
+    pause: async () => undefined,
+    commitments: async () => MidnightCommitments,
+    reachFor: async (ctx) => reachOf(ctx)
+  });
 const ctxOf = (i: ActIntent) => {
-  const told: Array<Record<string, unknown>> = [];
-  const confirmed: Array<readonly Words[]> = [];
-  const ctx = stepOverItsCall({
+  const told: Record<string, unknown>[] = [];
+  const confirmed: (readonly Words[])[] = [];
+  const ctx = aStepContext({
     intent: i,
-    asker: { origin: 'https://app.example', name: 'Payroll', rdns: 'example.payroll' },
-    person: 'usr_a',
-    held: { identity, secret, account: 0 },
-    at: { step: 1, steps: 4 },
-    signal: new AbortController().signal,
-    relay: async () => {
-      throw new Error('an approval is sent through its calls, never a bare relay');
-    },
+    step: 1,
+    steps: 4,
+    keys: { accounts: {} },
     call: async () => ({ status: 404, body: {} }),
-    tell: (x: Record<string, unknown>) => {
+    tell: (x) => {
       told.push(x);
     },
-    confirm: async (lines: readonly Words[]) => {
+    confirm: async (lines) => {
       t.calls.push('confirm');
       confirmed.push(lines);
-    },
-    keyring: { open: () => ({ read: () => ({ accounts: {} }) }), keep: async () => {} }
-  }) as unknown as StepContext;
+    }
+  });
   return { ctx, told, confirmed };
 };
 const run = async (i: ActIntent, ctx: StepContext): Promise<void> => {
   for (const step of approveProposalAction(reach()).steps(i)) await step.run(ctx);
 };
-const refusedWith = async (p: Promise<unknown>): Promise<string> => {
-  const e = await p.then(
-    () => null,
-    (x: unknown) => x
-  );
-  expect(e).toBeInstanceOf(StepRefused);
-  return (e as StepRefused).words.key;
-};
+const refusedWith = async (p: Promise<unknown>): Promise<string> => (await refusedAs(p)).words.key;
 
 beforeEach(() => {
   t.calls.length = 0;
-  t.asked = [];
+  t.asked = null;
   t.read = filedAs();
 });
 
@@ -246,17 +218,16 @@ describe('A SIGNER WHO JOINED BY A LINK IS APPROVED IN THE WALLET, ON THE FINGER
       ]
     ]);
     /* RED WHEN: the approval is held to another fingerprint than the one confirmed, another proposal, or keys other than the wallet's own. */
-    expect(t.asked[1]).toMatchObject({ proposal: BY_LEAF.proposal, readOut: FINGERPRINT });
+    expect(t.asked).toMatchObject({ proposal: BY_LEAF.proposal, readOut: FINGERPRINT });
     /* RED WHEN: the approval is not handed the account's own function to work the signed address out again from its coin key. */
-    const made = (t.asked[1] as { inviteAddressOf?: (c: string, salt: string) => string }).inviteAddressOf;
-    expect(made?.('aa'.repeat(32), 'bb'.repeat(32))).toBe(
+    expect(t.asked?.inviteAddressOf('aa'.repeat(32), 'bb'.repeat(32))).toBe(
       MidnightCommitments.inviteAddressOf('aa'.repeat(32), 'bb'.repeat(32))
     );
-    expect(Object.values(t.asked[1] as object)).toContain(KEYS);
+    expect(Object.values(t.asked ?? {})).toContain(KEYS);
     expect(told).toContainEqual({ state: 'waiting-for-the-invitee', approvals: 2, needed: 2 });
   });
 
-  it.each([
+  it.each<[string, Partial<Terms>]>([
     ['another person', { name: 'Mallory' }],
     ['another role', { role: 'admin' }],
     ['another leaf', { leaf: 'ab'.repeat(32) }]
@@ -279,13 +250,9 @@ describe('A SIGNER WHO JOINED BY A LINK IS APPROVED IN THE WALLET, ON THE FINGER
       );
     };
     const { ctx } = ctxOf(intent(BY_LEAF));
-    const e = await run(intent(BY_LEAF), ctx).then(
-      () => null,
-      (x: unknown) => x
-    );
+    const e = await refusedAs(run(intent(BY_LEAF), ctx));
     /* RED WHEN: a proposal that does not open as one to seat a leaf stops the window without words that say why. */
-    expect(e).toBeInstanceOf(StepRefused);
-    expect((e as StepRefused).words).toMatchObject({
+    expect(e.words).toMatchObject({
       key: 'act.approve-proposal.why.not-approved',
       values: { says: expect.stringMatching(/no proposal to seat a person/u) }
     });
@@ -299,12 +266,9 @@ describe('A SIGNER WHO JOINED BY A LINK IS APPROVED IN THE WALLET, ON THE FINGER
       );
     };
     const { ctx, confirmed } = ctxOf(intent(BY_LEAF));
-    const e = await run(intent(BY_LEAF), ctx).then(
-      () => null,
-      (x: unknown) => x
-    );
+    const e = await refusedAs(run(intent(BY_LEAF), ctx));
     /* RED WHEN: a proposal that would seat whoever holds another address reaches the person's Confirm, or stops without saying why. */
-    expect((e as StepRefused).words).toMatchObject({
+    expect(e.words).toMatchObject({
       key: 'act.approve-proposal.why.not-approved',
       values: { says: expect.stringMatching(/signed with their own wallet/u) }
     });

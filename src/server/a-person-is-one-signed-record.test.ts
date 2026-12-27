@@ -16,21 +16,17 @@ import {
 } from 'vaults-core/core/crypto.js';
 import { openPerson, peopleOnTheWire, peopleServed, sealPerson } from 'vaults-core/core/person-record.js';
 import type { RosterEmployee, SealedAccount } from 'vaults-core/core/types.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
-import {
-  fromCompanyWire,
-  type SealedCompanyRecord,
-  signCompanyFiling,
-  toCompanyWire
-} from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { fromCompanyWire, type SealedCompanyRecord, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import type { ChainHolders, DirectoryEntry, DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
 import { directoryEntryMade } from 'vaults-core/midnight/seat-directory.js';
 import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
 import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { portOf } from 'vaults-core/testing/port-of.js';
-import { FilingNotBelieved, HttpCompanyRecordStore, RecordWithheld } from 'vaults-web-shared/http-sealed-pool-store.js';
-import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-on-device.js';
+import { HttpCompanyRecordStore } from 'vaults-web-shared/http-company-record-store.js';
+import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-refusals.js';
+import { FilingNotBelieved, RecordWithheld } from 'vaults-web-shared/sealed-store-refusals.js';
 import { leavesOfTheContract, seatOpenedFor } from 'vaults-web-shared/testing/directory-seats.js';
 import { noRetirementOnChain } from 'vaults-web-shared/testing/directory-seats.js';
 import { heldEntering } from 'vaults-web-shared/testing/record-tree-double.js';
@@ -236,7 +232,7 @@ const put = async (person: string, rec: SealedCompanyRecord, signer: Hex | null)
     person,
     { company: rec.company, kind: 'person', id: rec.id },
     rec.version,
-    JSON.parse(JSON.stringify(toCompanyWire(signer === null ? rec : signCompanyFiling(rec, signer))))
+    JSON.parse(JSON.stringify(toCompanyWire(signer === null ? rec : signedWithItsEntry(rec, signer))))
   );
 };
 
@@ -276,7 +272,7 @@ describe("A PERSON IS FILED FROM A SEAT'S DEVICE, AND THE SERVICE KEEPS THAT ONE
     /* RED WHEN: the general record route files a person past the people routes' rules - a second door for the same record. */
     const twin = await sendAs('ada')(`/api/accounts/${CO}/records/person/emp_dana/3`, {
       method: 'PUT',
-      body: JSON.stringify(toCompanyWire(signCompanyFiling(next, ADA.signing.secret)))
+      body: JSON.stringify(toCompanyWire(signedWithItsEntry(next, ADA.signing.secret)))
     });
     expect([twin.status, bodyField(twin.body, 'refused')]).toEqual([405, 'not-this-route']);
     /* RED WHEN: an id on another company's payroll is refused here, or filing it changes that company's person. */
@@ -284,7 +280,7 @@ describe("A PERSON IS FILED FROM A SEAT'S DEVICE, AND THE SERVICE KEEPS THAT ONE
     expect((await put('eve', theirs, EVE.signing.secret)).status).toBe(201);
     /* RED WHEN: a person is served to another company by id. */
     const served = await sendAs('eve')(`/api/accounts/${OTHER}/records/person/emp_dana`, { method: 'GET' });
-    expect(served.body).toMatchObject({ filed: toCompanyWire(signCompanyFiling(theirs, EVE.signing.secret)) });
+    expect(served.body).toMatchObject({ filed: toCompanyWire(signedWithItsEntry(theirs, EVE.signing.secret)) });
     expect((await (await recordsUnder(CO)).versions('person', 'emp_dana')).map((r) => r.version)).toEqual([1, 2]);
     expect((await (await recordsUnder(OTHER)).peopleOf()).map((r) => [r.company, r.id, r.version])).toEqual([
       [OTHER, 'emp_dana', 1]
@@ -292,8 +288,8 @@ describe("A PERSON IS FILED FROM A SEAT'S DEVICE, AND THE SERVICE KEEPS THAT ONE
   });
 
   it('THE PEOPLE READ REFUSES A VERSION WITH THE PAYSLIP KEY BESIDE ITS SEAL FOR THAT PERSON ALONE, AND READS EVERYBODY ELSE', () => {
-    const now = signCompanyFiling(sealPerson(dana(), 1, 0, KEY), ADA.signing.secret);
-    const old = signCompanyFiling(
+    const now = signedWithItsEntry(sealPerson(dana(), 1, 0, KEY), ADA.signing.secret);
+    const old = signedWithItsEntry(
       {
         ...sealPerson(dana({ id: 'emp_old' }), 1, 0, KEY),
         // @ts-expect-error a fact beside the standing is the invalid input

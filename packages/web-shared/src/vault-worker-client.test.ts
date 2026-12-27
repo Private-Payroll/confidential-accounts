@@ -1,6 +1,7 @@
 import * as Ledger from '@midnightntwrk/ledger-v9';
 import * as accountModule from 'vaults-contracts/account';
 import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
+import { RefusedBecause } from 'vaults-core/core/refused-because.js';
 import type { NoteEvents } from 'vaults-core/midnight/note-index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,14 +11,7 @@ import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-h
 import type { VaultChainSource } from './vault-on-chain-here.js';
 import { PROOF_CEILING_MS } from './vault-proof-workers.js';
 import { type VaultAsk, VaultAskFailed, vaultBuilderOnWorkers, vaultBuilderOver } from './vault-worker-client.js';
-import {
-  loadDeps,
-  provingToldOf,
-  provingWarmed,
-  startVaultWorker,
-  toldOfEachCall,
-  type WorkerDeps
-} from './vault-worker-entry.js';
+import { loadDeps, provingToldOf, startVaultWorker, toldOfEachCall, type WorkerDeps } from './vault-worker-entry.js';
 /* The loader fetches a key only for a circuit this build has digests for: false only in the checks' job that builds no keys. */
 const HAS_KEYS = provingKeysHere();
 
@@ -266,25 +260,9 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     /* RED WHEN: an answer is matched by its number alone - a caller is handed another ask's result as its own. */
     const c = aClient();
     const a = await asked(c);
-    a.worker.says({ id: a.worker.posted[0]!.id, ok: true, ask: 'deploy', vault: 'v', temporaryKey: {}, tx: 't' });
+    a.worker.says({ id: a.worker.posted[0]!.id, ok: true, ask: 'born-held-vault', vault: 'v', tx: 't', landsBy: 0 });
     await settle();
     expect(errorOf(a.outcome.error).message).toBe('the vault worker answered a different question.');
-  });
-
-  it('an ask answered while its proof is still said to run is no longer shown as proving', async () => {
-    /* RED WHEN: an answered ask's proof stays in what the page reads - the clock runs on for a proof that is done. */
-    const c = aClient();
-    const a = await asked(c);
-    a.worker.says({
-      kind: 'vault-proof',
-      id: a.worker.posted[0]!.id,
-      ask: 'company-wide',
-      circuit: 'payout',
-      state: 'started'
-    });
-    a.worker.answers(0);
-    await settle();
-    expect(c.client.proofsInProgress!()).toEqual([]);
   });
 
   it('a worker that stops after it started fails every waiting ask, and so does an answer the page cannot read', async () => {
@@ -346,25 +324,6 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     a.worker.answers(0, 'the answer');
     await settle();
     expect(a.outcome.value).toBe('the answer');
-  });
-
-  it('the page reads how long a running proof has run, and nothing once it ends or fails', async () => {
-    /* RED WHEN: the page cannot read a proof in progress - a screen has no clock to show while a device proves. */
-    const c = aClient();
-    const a = await asked(c);
-    const id = a.worker.posted[0]!.id;
-    a.worker.says({ kind: 'vault-proof', id, ask: 'company-wide', circuit: 'payout', state: 'started' });
-    const startedAt = Date.now();
-    await vi.advanceTimersByTimeAsync(90_000);
-    expect(c.client.proofsInProgress!()).toEqual([
-      { ask: 'company-wide', circuit: 'payout', startedAt, elapsedMs: 90_000 }
-    ]);
-    a.worker.says({ kind: 'vault-proof', id, ask: 'company-wide', circuit: 'payout', state: 'ended' });
-    expect(c.client.proofsInProgress!()).toEqual([]);
-    a.worker.says({ kind: 'vault-proof', id, ask: 'company-wide', circuit: 'payout', state: 'started' });
-    a.worker.fails('error');
-    await settle();
-    expect(c.client.proofsInProgress!()).toEqual([]);
   });
 
   it('a refusal the worker answered with keeps its words, its name and its kind', async () => {
@@ -603,6 +562,31 @@ describe('THE WORKER TELLS THE PAGE WHAT IT IS DOING', () => {
     expect(refused).toMatchObject({ id: 2, ok: false, kind: 'other-bytes-served' });
     expect(refused?.name).toBeUndefined();
   });
+
+  it('a refusal crosses with its reason apart from the sentence it ended on, so the page ends on its own', async () => {
+    const posted: Record<string, unknown>[] = [];
+    let onMessage: (event: { readonly data: VaultAsk }) => void = () => undefined;
+    startVaultWorker(
+      {
+        addEventListener: (_t: 'message', l: typeof onMessage) => {
+          onMessage = l;
+        },
+        postMessage: (m: unknown) => {
+          if (isMessage(m)) posted.push(m);
+        }
+      },
+      async () => {
+        throw new RefusedBecause('the pay keys do not open it.', 'Nothing was proved or sent.');
+      }
+    );
+    onMessage({ data: { id: 1, ask: 'company-wide', network: NET } });
+    await vi.waitFor(() => expect(posted.some((m) => m.id === 1)).toBe(true));
+    /* RED WHEN: the reason is lost on the way, and what the page says about a refused charge ends twice. */
+    expect(posted.find((m) => m.id === 1)).toMatchObject({
+      error: 'the pay keys do not open it. Nothing was proved or sent',
+      because: 'the pay keys do not open it'
+    });
+  });
 });
 
 /* The worker's own loader, over an origin that serves nothing: a fetch refused is told to the page all the same. */
@@ -723,53 +707,6 @@ describe('A READ IS TIMED FROM WHEN THE WORKER STARTS IT, NOT FROM WHEN THE WORK
     await vi.advanceTimersByTimeAsync(2);
     expect(read.done).toBe(true);
     expect(errorOf(read.error).message).toMatch(/^The network \(events-of\) did not answer within 20 seconds/);
-  });
-
-  const warming = (eventsOf: NoteEvents['eventsOf']) => {
-    const fetchedAt: number[] = [];
-    const fetched = async () => {
-      fetchedAt.push(Date.now());
-      return new Uint8Array(1);
-    };
-    const source = { lookupKey: async () => undefined, getParams: fetched, artefact: fetched };
-    const client = overTheWorker({
-      chainSourceAt: () => chainWhoseEventsAre(eventsOf),
-      provingWarmed: () => provingWarmed(source, () => 10)
-    });
-    return { client, fetchedAt };
-  };
-
-  it('the proving warm-up started at sign-in waits while a read is under way, and goes on once it has answered', async () => {
-    /* RED WHEN: the warm-up's downloads run beside the first read in the worker and slow it past its twenty seconds. */
-    const t0 = Date.now();
-    const { client, fetchedAt } = warming(() => later(3_000, []));
-    const warm = outcomeOf(client.provingWarmed!());
-    await settle();
-    const read = outcomeOf(client.eventsOf({ transactionHash: 'cc', indexer }));
-    await vi.advanceTimersByTimeAsync(LOAD_MS + 2_999);
-    expect(fetchedAt).toEqual([]);
-    await vi.advanceTimersByTimeAsync(2);
-    expect(read).toEqual({ done: true, value: [] });
-    expect(fetchedAt.length).toBeGreaterThan(0);
-    expect(Math.min(...fetchedAt) - t0).toBeGreaterThanOrEqual(LOAD_MS + 3_000);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(warm).toEqual({ done: true, value: undefined });
-  });
-
-  it('a read that never ends holds the warm-up back for twenty seconds and no longer', async () => {
-    /* RED WHEN: the warm-up waits on a read with no end, and proving is never made ready. */
-    const t0 = Date.now();
-    const { client, fetchedAt } = warming(() => new Promise(() => undefined));
-    const warm = outcomeOf(client.provingWarmed!());
-    await settle();
-    void client.eventsOf({ transactionHash: 'cc', indexer }).catch(() => undefined);
-    await vi.advanceTimersByTimeAsync(LOAD_MS + SERVICE_READ_BOUND_MS - 1);
-    expect(fetchedAt).toEqual([]);
-    await vi.advanceTimersByTimeAsync(2);
-    expect(fetchedAt.length).toBeGreaterThan(0);
-    expect(Math.min(...fetchedAt) - t0).toBeLessThanOrEqual(LOAD_MS + SERVICE_READ_BOUND_MS + 1);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(warm.done).toBe(true);
   });
 });
 

@@ -26,6 +26,7 @@ import {
   holdersOf,
   tagInATest
 } from 'vaults-web-shared/testing/record-tree-double.js';
+import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import { foundingRecordsOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { directoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -88,21 +89,21 @@ const doorsOf = (s: Seat): AnchorDoorsBare => ({
   onChain: acmeChain.onChain,
   service: {
     callState: async () => ({ account: ADDRESS, accountState: acmeChain.head(), parameters: '', blockHash: 'b' }),
-    sendProven: async (_company, tx) => {
-      const { previous, batch, held, tag } = anchorCallOf(tx);
-      const before = meanwhile;
-      meanwhile = null;
-      before?.();
-      try {
-        acmeChain.move(previous, batch, held, tag);
-      } catch (e) {
-        refused.push(messageOf(e));
-        throw e;
-      }
-    },
     sealedProposals: (company) => readCompany((r) => r.listProposals(), company),
     foundingRecords: foundingRecordsOver(apiAs(s.person), CO)
   },
+  handOver: theWalletSends(async (tx) => {
+    const { previous, batch, held, tag } = anchorCallOf(tx);
+    const before = meanwhile;
+    meanwhile = null;
+    before?.();
+    try {
+      acmeChain.move(previous, batch, held, tag);
+    } catch (e) {
+      refused.push(messageOf(e));
+      throw e;
+    }
+  }),
   builder: { ...anchorFunctions, anchor: anchorSentInATest }
 });
 

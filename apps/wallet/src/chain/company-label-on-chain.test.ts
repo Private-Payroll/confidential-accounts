@@ -98,6 +98,9 @@ const deployHeld = async (label: Uint8Array, keys: string[] = [FOUNDING_KEY]): P
   return state.serialize();
 };
 
+/** The account's own map of retired vaults, each with the count of removals when it was retired. */
+const retiredIn = (vaults: readonly Uint8Array[]): Map<Uint8Array, bigint> => new Map(vaults.map((v) => [v, 0n]));
+
 describe('THE LABEL, READ OFF THE ACCOUNT', () => {
   it('the key it looks under is the key the contract writes the label under', () => {
     /* RED WHEN: the wallet's copy of the entry drifts from the contract's own derivation. */
@@ -423,6 +426,15 @@ describe('WHO HOLDS THE ACCOUNT, ITS OWN THRESHOLD AND THE VAULTS IT HAS ADOPTED
     /* RED WHEN: the vaults are read from another field, or one is read with any other bytes. */
     expect([...read.adoptedVaults].sort()).toEqual([...sim.ledger.vaults].map((v: Uint8Array) => hexOf(v)).sort());
     expect(read.adoptedVaults).toContain(hexOf(vaults[1]!));
+    expect(read.retiredVaults).toEqual([]);
+    /* RED WHEN: a vault the account retired is not named, or one adopted again after its retire is named as retired. */
+    const [again, gone] = [vaults[0]!, vaults[1]!];
+    const { signerLeaves, threshold, thresholds } = sim.ledger;
+    const fields = { signerLeaves, threshold, thresholds, vaults: [again], retiredAt: retiredIn([again, gone]) };
+    expect(holdersInAccountState(bytes, fields, hexOf(pureCircuits.policyBarKey()))).toMatchObject({
+      adoptedVaults: [hexOf(again)],
+      retiredVaults: [hexOf(gone)]
+    });
     /* And everything a seats read gives is in it, read in the same answer. */
     expect(read.seats).toEqual(seatsInAccountState(bytes, sim.ledger).seats);
   });

@@ -24,7 +24,7 @@ vi.hoisted(() => {
 });
 const kr = vi.hoisted(() => ({
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   company: null as unknown,
   reads: 0,
   after: null as (() => void) | null
@@ -212,7 +212,7 @@ beforeEach(() => {
   kr.reads = 0;
   kr.after = null;
   kr.company = records();
-  kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'admitted' } };
+  kr.ended = { of: 'done', steps: 4, outcome: { state: 'admitted' } };
 });
 afterEach(cleanup);
 

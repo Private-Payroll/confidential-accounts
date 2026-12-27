@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
+import { useEffect, useId, useState } from 'react';
 import {
   Alert,
   AlertDescription,
@@ -14,15 +15,16 @@ import {
   Textarea,
   useText
 } from 'vaults-ui';
-import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
-import { CommitteeChange } from '../actions/committee-change.js';
-import { CountInput } from '../fields/form-fields.js';
+
 import { ActRefused } from '../act-refused.js';
+import { ChangeWent } from '../actions/change-went.js';
+import { CommitteeChange } from '../actions/committee-change.js';
+import { READ } from '../adapters/reads.js';
 import { ACTED } from '../adapters/refusals.js';
 import type { SuperAdminReach } from '../adapters/super-admin-doors.js';
-import { READ } from '../adapters/reads.js';
 import {
   approveChange,
+  type ChangeShown,
   committeeAfter,
   countTyped,
   joinChange,
@@ -32,15 +34,15 @@ import {
   readSuperAdmins,
   SUPER_ADMIN_WARNING,
   SUPER_ADMIN_WHY,
-  type ChangeShown,
   type SuperAdminActed,
   type SuperAdminsRead,
   type SuperAdminWarning,
   type SuperAdminWhy
 } from '../adapters/super-admins.js';
+import { CountInput } from '../fields/form-fields.js';
 import { PAGE } from '../pages.js';
-import { addressOf, useCurrentPage } from '../router.js';
 import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
+import { addressOf, useCurrentPage } from '../router.js';
 
 type Words = ReturnType<typeof useText>;
 type Key = { readonly tag: string; readonly value: string };
@@ -70,12 +72,7 @@ const WARNING_SAYS = (t: Words): Record<SuperAdminWarning, string> => ({
 function Acted({ acted }: { acted: SuperAdminActed | null }) {
   const t = useText();
   if (acted === null) return null;
-  if (acted.of === ACTED.done && acted.sent)
-    return (
-      <p className="text-sm" data-acted="sent">
-        {t('superAdmins.done.sent')}
-      </p>
-    );
+  if (acted.of === ACTED.done && acted.went !== null) return <ChangeWent went={acted.went} />;
   if (acted.of === ACTED.done && acted.held !== null)
     return (
       <p className="text-sm" data-acted="held">
@@ -298,23 +295,23 @@ function NotYetAdopted({ contracts, member }: { contracts: readonly string[]; me
   );
 }
 
-/**
- * Who holds the company, read from the chain, with the person's own key and the change in progress. `reopen`, given
- * where the page holds a view of the company, is called once an act may have sent the change to a contract, so the
- * next step on the page reads who holds the company afresh.
- */
+/** Who holds the company on the chain, with the person's own key and the change in progress. `reopen` is called once the
+ * wallet may have sent the change to a contract, so the page reads who holds the company afresh. */
 function SuperAdminsOf({ from, member, reopen }: { from: SuperAdminReach; member: boolean; reopen?: () => void }) {
   const t = useText();
   const [reach, setReach] = useState(from);
   const [read, setRead] = useState<Read>({ of: NOT_YET.reading });
   const [busy, setBusy] = useState(false);
   const [acted, setActed] = useState<SuperAdminActed | null>(null);
-  const again = useCallback(async () => {
-    setRead(await readSuperAdmins(reach));
-  }, [reach]);
   useEffect(() => {
-    void again();
-  }, [again]);
+    let alive = true;
+    void readSuperAdmins(reach).then((r) => {
+      if (alive) setRead(r);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [reach]);
   const run = (act: Act): void => {
     if (busy) return;
     setBusy(true);
@@ -322,8 +319,8 @@ function SuperAdminsOf({ from, member, reopen }: { from: SuperAdminReach; member
     void act(reach)
       .then(async (r) => {
         setActed(r);
-        if (r.of === ACTED.done && r.sentAny) reopen?.();
-        await again();
+        if (r.of === ACTED.done && r.went !== null) reopen?.();
+        setRead(await readSuperAdmins(reach));
       })
       .finally(() => setBusy(false));
   };
@@ -378,6 +375,8 @@ function SuperAdminsOf({ from, member, reopen }: { from: SuperAdminReach; member
       <NotYetAdopted contracts={read.contracts} member={member} />
       {read.iAmOne ? (
         <RaiseForm
+          /* A change that landed gives a new form: kept from before it, one would leave out whoever joined. */
+          key={read.committee.reduce((all, k) => all + k.key.value, '')}
           now={{ committee: read.committee.map((k) => k.key), threshold: read.threshold }}
           busy={busy}
           run={run}
@@ -388,11 +387,8 @@ function SuperAdminsOf({ from, member, reopen }: { from: SuperAdminReach; member
   );
 }
 
-/**
- * SETTINGS > SUPER ADMINS: who holds the company's account and every vault, as the chain shows it; a change of them,
- * raised, joined and approved here; the link a super admin with no seat opens; and bringing a vault left behind
- * under the super admins who hold the account now.
- */
+/** Settings > Super admins: who holds the account and every vault, a change of them raised, joined and approved here, and
+ * the link a super admin with no seat opens. */
 export function SuperAdmins() {
   const t = useText();
   const { reload } = useCompanyRecords();

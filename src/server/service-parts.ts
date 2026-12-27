@@ -78,7 +78,7 @@ const anotherNetwork = refuseAStoreOfAnotherNetwork(await stampedFor(recordsSql,
 if (anotherNetwork) refuseToStart(anotherNetwork);
 
 /*
- * Ledger, proof system and commitment scheme come from one selection, so the leaves computed match what the contract reads.
+ * Ledger and commitment scheme come from one selection, so the leaves computed match what the contract reads.
  * A refusal does not stop this module loading: routes get a ledger that answers nothing and says why, and nothing listens.
  */
 export const book = new ContractBook((company) => contractOf(recordsSql, company), wiring().name);
@@ -86,11 +86,7 @@ export const book = new ContractBook((company) => contractOf(recordsSql, company
  * What this process can write with. The fee payer and the company's funded side are handed in or absent, never acquired
  * here: a web process that brought up a funded wallet on boot could spend. Without both, every write refuses by name.
  */
-export const writeCapability: WriteCapability | undefined = await deploymentWriteCapability(
-  process.cwd(),
-  settings,
-  handedInFundedParties()
-);
+const writeCapability: WriteCapability | undefined = await deploymentWriteCapability(settings, handedInFundedParties());
 export const startup = startProduct(book, process.cwd(), settings, writeCapability);
 /* A wiring a test handed in before importing this file; `handInWiring` is refused in every shipped file, so this is null in production. */
 export const handed = handedInWiring();
@@ -99,7 +95,6 @@ export const chosen = handed ?? startup.wiring;
 const overHistory = refuseSelectionOverHistory(chosen.name, await writtenBy(recordsSql));
 if (overHistory) refuseToStart(overHistory);
 export const ledger = chosen.createLedger();
-export const proofs = chosen.createProofSystem();
 
 /* Sessions and the limiter are in the database, so every instance shares them and a restart signs nobody out. */
 const sessions = new PostgresSessionStore(recordsSql);

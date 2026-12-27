@@ -35,6 +35,9 @@ describe('HOW THE CHAIN CLOSED A PROPOSAL', () => {
     /* RED WHEN: a proposal closed by its carrying out is read as withdrawn, or the reverse. */
     expect(await read({ held: 'closed', approvals: 2, closedBy: ['setThreshold'] })).toBe('carried');
     expect(await read({ held: 'closed', approvals: 0, closedBy: ['cancel'] })).toBe('withdrawn');
+    /* RED WHEN: a proposal closed because nothing could carry it out any more is written down as done. */
+    expect(await read({ held: 'closed', approvals: 1, closedBy: ['closeDeadProposal'] })).toBe('withdrawn');
+    expect(await read({ held: 'closed', approvals: 1, closedBy: ['closeDeadProposal', 'adopt'] })).toBe('unknown');
     /* RED WHEN: a block where a withdrawal and a carrying out both touched it is taken as either. */
     expect(await read({ held: 'closed', approvals: 2, closedBy: ['cancel', 'setThreshold'] })).toBe('unknown');
     expect(await read({ held: 'closed', approvals: 2, closedBy: [] })).toBe('unknown');

@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { newSigningKeypair, type Hex } from 'vaults-core/core/crypto.js';
+import { type Hex, newSigningKeypair } from 'vaults-core/core/crypto.js';
 import { signVaultKeys } from 'vaults-core/core/vault-keys.js';
+import type * as CommitteeChangeOnDeviceModule from 'vaults-web-shared/committee-change-on-device.js';
+import type * as KeyringModule from 'vaults-web-shared/keyring.js';
+import type * as ServiceTransportModule from 'vaults-web-shared/service-transport.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import type * as WalletAsksModule from 'vaults-web-shared/wallet-asks.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * THE COMMITTEE CHANGE AND WHERE A COMPANY STANDS, THROUGH THE ADAPTERS. The keyring and the service are
- * stood in for; the checks the shared code makes before anything is sent run
- * as they are, against a roster made to agree or not.
- */
+/* The change of who holds the contracts, through its adapters: the keyring, the service and the wallet's act are stood in for;
+ * the shared code's own checks run as they are. */
 const K = (n: number) => ({ tag: 'schnorr', value: n.toString(16).padStart(2, '0').repeat(32) });
 const SIGNER = newSigningKeypair();
 const kr = vi.hoisted(() => ({
@@ -22,6 +24,9 @@ const kr = vi.hoisted(() => ({
   signed: null as unknown,
   opened: 0,
   user: 'u1',
+  /** What the wallet was asked to send, and how that action ended. */
+  sends: [] as unknown[],
+  ended: null as unknown,
   /** When set, what the shared check answers, in place of its own answer. */
   check: undefined as undefined | null | { code: string; why: string },
   /** When set, why folding the open offers into the roster fails, as the service's refusal of an unbelieved seat would. */
@@ -31,23 +36,30 @@ const kr = vi.hoisted(() => ({
   chainThreshold: 1
 }));
 vi.mock('vaults-web-shared/committee-change-on-device.js', async (real) => {
-  const shared = await real<typeof import('vaults-web-shared/committee-change-on-device.js')>();
+  const shared = await real<typeof CommitteeChangeOnDeviceModule>();
   return {
     ...shared,
     committeeChangeRefusal: (...a: Parameters<typeof shared.committeeChangeRefusal>) =>
       kr.check === undefined ? shared.committeeChangeRefusal(...a) : kr.check
   };
 });
+vi.mock('vaults-web-shared/super-admin-ask.js', () => ({
+  changeSuperAdminsInTheWallet: async (company: unknown, _origin: string, asked: unknown) => {
+    kr.sends.push({ company, asked });
+    if (kr.ended instanceof Error) throw kr.ended;
+    return kr.ended;
+  }
+}));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof KeyringModule>()),
   currentUser: () => ({ id: kr.user }),
-  forgetLocally: () => {},
+  forgetLocally: () => undefined,
   resumeSession: async () => null,
   canOpenCompanies: () => kr.opened > 0,
   openKeysWithWallet: async () => {
     kr.opened += 1;
   },
-  reopenSavedKeys: async () => {},
+  reopenSavedKeys: async () => undefined,
   keysFor: () => kr.keys,
   pendingSeatsFor: () => [],
   viewingKeyFor: () => 'vk',
@@ -59,7 +71,7 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
   })
 }));
 vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/wallet-asks.js')>()),
+  ...(await real<typeof WalletAsksModule>()),
   signCommitteeChangeFromTheWallet: async () => kr.signed,
   holdersFromTheWallet: async () => ({
     holders: {
@@ -75,7 +87,7 @@ vi.mock('vaults-web-shared/wallet-asks.js', async (real) => ({
 }));
 vi.mock('vaults-web-shared/service-transport.js', async (real) =>
   (await import('./service-in-memory.test-support.js')).withTheView({
-    ...(await real<typeof import('vaults-web-shared/service-transport.js')>()),
+    ...(await real<typeof ServiceTransportModule>()),
     api: async (path: string, opts?: RequestInit) => {
       kr.calls.push({
         path,
@@ -164,6 +176,8 @@ beforeEach(() => {
   kr.walletKey = K(1);
   kr.roster = null;
   kr.signed = null;
+  kr.sends = [];
+  kr.ended = { of: 'done', steps: 1, outcome: { state: 'changed', changed: 1, left: 0, notHeld: 0 } };
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -175,34 +189,29 @@ describe("where a company stands, from the shape of the service's answer", () =>
     const { state } = await load();
     const f = state.handoverFrom;
     const account = (o: Record<string, unknown>) => [{ ...AUTHORITY().contracts[0], ...o }];
-    expect(f(AUTHORITY({ company: null }) as never, null)).toEqual({ of: 'not-on-chain' });
-    expect(f(AUTHORITY({ contracts: account({ heldByTheCompany: true }) }) as never, null)).toEqual({ of: 'held' });
+    expect(f(standIn(AUTHORITY({ company: null })), null)).toEqual({ of: 'not-on-chain' });
+    expect(f(standIn(AUTHORITY({ contracts: account({ heldByTheCompany: true }) })), null)).toEqual({ of: 'held' });
     expect(
-      f(AUTHORITY({ change: { possible: true }, contracts: account({ changes: '1', shape: 'committee' }) }) as never, {
+      f(standIn(AUTHORITY({ change: { possible: true }, contracts: account({ changes: '1', shape: 'committee' }) })), {
         contracts: [{ signedIndexes: [0], required: 2 }]
       })
     ).toEqual({ of: 'change-owed', signed: [{ have: 1, required: 2 }] });
-    expect(f(AUTHORITY({ contracts: account({ read: 'unreadable' }) }) as never, null)).toEqual({ of: 'unreadable' });
-    expect(f(AUTHORITY({ contracts: account({ changes: '2', shape: 'committee' }) }) as never, null)).toEqual({
+    expect(f(standIn(AUTHORITY({ contracts: account({ read: 'unreadable' }) })), null)).toEqual({ of: 'unreadable' });
+    expect(f(standIn(AUTHORITY({ contracts: account({ changes: '2', shape: 'committee' }) })), null)).toEqual({
       of: 'held-by-other-keys'
     });
     /* An account no committee holds - the service's temporary key, say - is held by other keys, whatever the signers are. */
-    expect(f(AUTHORITY({ committee: null }) as never, null)).toEqual({ of: 'held-by-other-keys' });
+    expect(f(standIn(AUTHORITY({ committee: null })), null)).toEqual({ of: 'held-by-other-keys' });
     /* RED WHEN: the signers' count, threshold or a warning made from them changes the state. */
     const signersAside = { company: { address: 'a', threshold: 1, signerCount: 3 }, everySignerNeeded: 'x' };
-    expect(f(AUTHORITY({ ...signersAside, contracts: account({ heldByTheCompany: true }) }) as never, null)).toEqual({
+    expect(f(standIn(AUTHORITY({ ...signersAside, contracts: account({ heldByTheCompany: true }) })), null)).toEqual({
       of: 'held'
     });
-    expect(f(AUTHORITY(signersAside) as never, null)).toEqual({ of: 'held-by-other-keys' });
+    expect(f(standIn(AUTHORITY(signersAside)), null)).toEqual({ of: 'held-by-other-keys' });
   });
 
-  /*
-   * RED WHEN: a failure to read is not told apart by its kind: a service not
-   * reached, a service that refused, a person signed out, somebody else signed
-   * in, or an answer of a shape this does not know, each said as another (all
-   * as unreachable, say); or the two failures that are the person's are said as
-   * the company's state.
-   */
+  /* RED WHEN: a failure to read is said as another kind of failure, or one that is the person's (signed out, somebody else
+   * signed in) is said as the company's state. */
   it('says each failure to read as what it is', async () => {
     const { state, opened } = await load();
     kr.answers['/api/accounts/c1'] = THE_COMPANY;
@@ -292,7 +301,10 @@ describe('signing a change', () => {
     kr.answers['/api/accounts/c1'] = THE_COMPANY;
     kr.answers['/api/accounts/c1/committee-change'] = OWED;
     kr.roster = rosterWith(K(1));
-    const signed = { ...OWED, contracts: [{ ...OWED.contracts[0]!, signedIndexes: [0] }] } as never;
+    const signed = standIn<Parameters<typeof nothingForMe>[0]>({
+      ...OWED,
+      contracts: [{ ...OWED.contracts[0]!, contract: 'vault', signedIndexes: [0] }]
+    });
     kr.check = { code: COMMITTEE_CHANGE_REFUSAL.nothingToSign, why: 'words no sentence of the check has ever been' };
     expect(await acts.signChange('u1', view)).toEqual({ of: 'refused', why: 'nothing-to-sign' });
     kr.check = { code: COMMITTEE_CHANGE_REFUSAL.refused, why: nothingForMe(signed, K(1)) };
@@ -300,28 +312,81 @@ describe('signing a change', () => {
     expect(kr.calls.filter((c) => c.method === 'POST')).toEqual([]);
   });
 
-  /* RED WHEN: the device stops asking the service to send a contract whose kept signatures reach its threshold - the service sends nothing on its own. */
-  it('asks the service to send each contract whose kept signatures reach its threshold, and no other', async () => {
-    const { acts, view } = await load();
+  const VAULT_BEHIND = OWED.contracts[0]!.address;
+  const NAMED = {
+    company: { accountId: 'c1', label: THE_COMPANY.companyLabel, account: THE_COMPANY.contractAddress },
+    asked: { asSuperAdmin: false }
+  };
+  const signedWith = (have: number) => {
     kr.answers['/api/accounts/c1'] = THE_COMPANY;
     kr.answers['/api/accounts/c1/committee-change'] = OWED;
-    const VAULT_BEHIND = OWED.contracts[0]!.address;
     kr.answers['/api/accounts/c1/committee-change/signatures'] = {
-      results: [{ address: VAULT_BEHIND, state: 'kept', have: 2, required: 2 }]
+      results: [{ address: VAULT_BEHIND, state: 'kept', have, required: 2 }]
     };
-    kr.answers['/api/accounts/c1/committee-change/send'] = { state: 'sent' };
     kr.roster = rosterWith(K(1));
     kr.signed = { signer: K(1), signatures: [{ address: VAULT_BEHIND, counter: '3', seat: 0, signature: K(7) }] };
-    expect(await acts.signChange('u1', view)).toEqual({ of: 'done' });
-    expect(kr.calls.filter((c) => c.method === 'POST').map((c) => [c.path, c.body])).toEqual([
-      [
-        '/api/accounts/c1/committee-change/signatures',
-        { to: OWED.to, signatures: [{ address: VAULT_BEHIND, counter: '3', index: 0, signature: K(7) }] }
-      ],
-      ['/api/accounts/c1/committee-change/send', { address: VAULT_BEHIND, counter: '3', to: OWED.to }]
+  };
+
+  it("has this person's own wallet send the change once the signatures kept are enough, and our service send none", async () => {
+    const { acts, view } = await load();
+    signedWith(2);
+    expect(await acts.signChange('u1', view)).toEqual({ of: 'done', went: 'changed' });
+    /* RED WHEN: the service is asked to send, or the wallet is not told which company, by its label and account. */
+    expect(kr.calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual([
+      '/api/accounts/c1/committee-change/signatures'
     ]);
-    /* RED WHEN: the change, the signatures or the update pass by the opening's view, so no check runs before them. */
-    expect([view.counts()['committeeChange'], view.counts()['write']]).toEqual([1, 2]);
+    expect(kr.sends).toEqual([NAMED]);
+    /* RED WHEN: the change or the signatures pass by the opening's view, so no check runs before them. */
+    expect([view.counts()['committeeChange'], view.counts()['write']]).toEqual([1, 1]);
+  });
+
+  it('asks the wallet to send nothing while more super admins must sign', async () => {
+    const { acts, view } = await load();
+    signedWith(1);
+    /* RED WHEN: a wallet is opened to send a change short of signatures. */
+    expect(await acts.signChange('u1', view)).toEqual({ of: 'done', went: null });
+    expect(kr.sends).toEqual([]);
+  });
+
+  it('a change signed enough whose sending stopped is sent by the next press, with nothing signed again', async () => {
+    const { acts, view } = await load();
+    signedWith(2);
+    kr.answers['/api/accounts/c1/committee-change'] = {
+      ...OWED,
+      contracts: [{ ...OWED.contracts[0]!, signedIndexes: [0, 1] }]
+    };
+    /* RED WHEN: a person who signed already is told there is nothing to do, and the change is never sent. */
+    expect(await acts.signChange('u1', view)).toEqual({ of: 'done', went: 'changed' });
+    expect([kr.sends, kr.calls.filter((c) => c.method === 'POST')]).toEqual([[NAMED], []]);
+  });
+
+  it('says where sending got to by its name, and never that a change that may still land failed', async () => {
+    const stopped = (over: object) => ({
+      of: 'stopped',
+      step: 1,
+      steps: 1,
+      unconfirmed: 0,
+      why: 'refused',
+      ...over
+    });
+    const cases: [unknown, string][] = [
+      [{ of: 'done', steps: 1, outcome: { state: 'others-hold' } }, 'others-hold'],
+      [{ of: 'done', steps: 1, outcome: { state: 'left' } }, 'left'],
+      [{ of: 'done', steps: 1 }, 'not-finished'],
+      [stopped({ code: 'not-sent' }), 'not-sent'],
+      [stopped({ code: 'may-be-sent' }), 'may-be-sent'],
+      [stopped({ unconfirmed: 1 }), 'may-be-sent'],
+      [stopped({ code: 'a word this page does not know' }), 'not-finished'],
+      [new Error('the window closed'), 'not-finished']
+    ];
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    for (const [ended, went] of cases) {
+      const { acts, view } = await load();
+      signedWith(2);
+      kr.ended = ended;
+      /* RED WHEN: a stop loses its name, or an ending nobody knows is said as done or as failed. */
+      expect(await acts.signChange('u1', view), went).toEqual({ of: 'done', went });
+    }
   });
 
   /* RED WHEN: a change is signed and sent when the key this person's wallet gives holds no place on any contract behind, or the signatures the account gave are not what is sent. */
@@ -332,7 +397,7 @@ describe('signing a change', () => {
     kr.answers['/api/accounts/c1/committee-change/signatures'] = { results: [] };
     kr.roster = rosterWith(K(1));
     kr.signed = { signer: K(1), signatures: [{ address: 'a', counter: '3', seat: 0, signature: K(7) }] };
-    expect(await acts.signChange('u1', view)).toEqual({ of: 'done' });
+    expect(await acts.signChange('u1', view)).toEqual({ of: 'done', went: null });
     expect(kr.calls.filter((c) => c.method === 'POST')).toEqual([
       {
         path: '/api/accounts/c1/committee-change/signatures',
@@ -355,7 +420,7 @@ describe('signing a change', () => {
     kr.keys = null;
     kr.roster = null;
     kr.signed = { signer: K(1), signatures: [{ address: 'a', counter: '3', seat: 0, signature: K(7) }] };
-    expect(await acts.signChange('u1', view)).toEqual({ of: 'done' });
+    expect(await acts.signChange('u1', view)).toEqual({ of: 'done', went: null });
     expect(kr.calls.filter((c) => c.method === 'POST')).toEqual([
       {
         path: '/api/accounts/c1/committee-change/signatures',
@@ -374,7 +439,7 @@ describe('signing a change', () => {
     kr.roster = rosterWith(K(1));
     kr.signed = { signer: K(1), signatures: [{ address: 'a', counter: '3', seat: 0, signature: K(7) }] };
     kr.foldFails = 'the offer did not verify';
-    expect(await acts.signChange('u1', view)).toEqual({ of: 'done' });
+    expect(await acts.signChange('u1', view)).toEqual({ of: 'done', went: null });
     expect(kr.calls.some((c) => c.method === 'FOLD')).toBe(false);
     expect(kr.calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual([
       '/api/accounts/c1/committee-change/signatures'
@@ -389,7 +454,7 @@ describe('signing a change', () => {
     kr.answers['/api/accounts/c1/committee-change/signatures'] = { results: [] };
     kr.signed = { signer: K(1), signatures: [{ address: 'a', counter: '3', seat: 0, signature: K(7) }] };
     kr.roster = rosterWith(K(1));
-    expect(await acts.signChange('u1', view)).toEqual({ of: 'done' });
+    expect(await acts.signChange('u1', view)).toEqual({ of: 'done', went: null });
     kr.calls = [];
     kr.chainCommittee = [K(1), K(2)];
     const again = await acts.signChange('u1', view);
@@ -407,7 +472,7 @@ describe('signing a change', () => {
     kr.signed = { signer: K(1), signatures: [{ address: 'a', counter: '3', seat: 0, signature: K(7) }] };
     /* The company's record still says 5 from before a change carried out on the chain; the chain says 1. */
     kr.roster = { ...rosterWith(K(1)), policy: { threshold: 5 } };
-    expect(await acts.signChange('u1', view)).toEqual({ of: 'done' });
+    expect(await acts.signChange('u1', view)).toEqual({ of: 'done', went: null });
     /* And a service naming another committee than the chain's is refused, whatever the record says. */
     kr.calls = [];
     kr.roster = { ...rosterWith(K(1)), policy: { threshold: 1 } };

@@ -1,4 +1,5 @@
 /** How this device replays a company's directory for one read: every entry judged as a member, and replays kept and gone on from. */
+import { keyCheckOf, keyOf } from 'vaults-core/core/company-key.js';
 import { canonical, type Hex, HEX64 } from 'vaults-core/core/crypto.js';
 import {
   approvedInvitationOf,
@@ -24,6 +25,7 @@ import { seatsWithAnotherRecordsKey } from 'vaults-core/midnight/seat-records-ke
 
 import { directoryReplaysInMemory, type KeptReplay } from './directory-replays-kept.js';
 import { keysByPurpose } from './keys-by-purpose.js';
+import { isPurposeWraps, purposeKeysAt } from './purpose-wraps.js';
 import { seatsTakenAsked } from './seat-not-read-on-the-chain.js';
 import type { DirectoryBelieved, DirectoryHereDeps, HeldAsAnchored } from './vault-page-doors.js';
 
@@ -74,6 +76,29 @@ const retirementsOnChain = async (
     }
   };
 };
+
+/**
+ * Whether `held` lacks a key of the company: its first, or that of a change of it the directory believes. Those changes are
+ * signed by seats this device believes, so a service cannot make one up. A key a later change replaced is held by nobody who stays.
+ */
+const lacksAKeyOf =
+  (held: DirectoryHereDeps['viewingKey']) =>
+  (dir: Directory): boolean => {
+    const changes = dir.rotations ?? [];
+    const replaced = (epoch: number) =>
+      changes.some((later) => later.replaces !== undefined && later.replaces < epoch && epoch < later.epoch);
+    return [null, ...changes.filter((change) => !replaced(change.epoch))].some((change) => {
+      const epoch = change?.epoch ?? 0;
+      try {
+        if (isPurposeWraps(held)) return purposeKeysAt(held, epoch).keyFor('roster', dir.company) === null;
+        const key = keyOf(held, epoch);
+        return change !== null && keyCheckOf(dir.company, epoch, key) !== change.keyCheck;
+      } catch {
+        // No key at that epoch opens here, which is what is asked.
+        return true;
+      }
+    });
+  };
 
 const SEATS_NOT_READ =
   'this page could not check the network for the seat each signer invitation took, so it shows no signers from that list. Nothing was changed. Reload the page';
@@ -135,7 +160,15 @@ export const memberHere = async (
   const proposalMadeBy = await proposalsTheirSaltsMake(raised, deps.proposalIdentity);
   const { retiredOnChain, entryAt } = await retirementsOnChain(deps, filings, seatedNow);
   return {
-    judge: asAMember(proofOf, leafOf, founding, retiredOnChain, invitedLeafOf, proposalMadeBy),
+    judge: asAMember(
+      proofOf,
+      leafOf,
+      founding,
+      retiredOnChain,
+      invitedLeafOf,
+      proposalMadeBy,
+      lacksAKeyOf(deps.viewingKey)
+    ),
     leafOf,
     leafAt,
     entryAt,

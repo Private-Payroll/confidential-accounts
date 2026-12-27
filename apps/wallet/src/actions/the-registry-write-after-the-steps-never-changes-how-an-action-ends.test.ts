@@ -1,16 +1,15 @@
-import { describe, expect, it, vi } from 'vitest';
 import type { ActEnded, ActingChannel, StepAt } from 'midnight-identity/profile/channel';
 import type { ActRequest } from 'midnight-identity/profile/request';
-import { DEADLINE_MARGIN_MS, REGISTRY_WRITE_MS, runAction } from './run.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import { describe, expect, it, vi } from 'vitest';
+
 import type { ActionStep, Held, StepContext } from './definition.js';
+import { DEADLINE_MARGIN_MS, REGISTRY_WRITE_MS, runAction } from './run.js';
 
-/*
- * **THE REGISTRY WRITE A STEP NAMES OWED RUNS ONCE, AFTER THE LAST STEP AND BEFORE THE END IS ANSWERED, AND NOTHING IT
- * DOES CHANGES HOW THE ACTION ENDS**: a write that throws, that the person declines, or that runs past its time ends
- * the action exactly as it would have ended without it.
- */
+/* The registry write a step names owed runs once, after the last step and before the end is answered; one that throws, is
+ * declined or runs past its time ends the action as it would have ended without it. */
 
-const held = { identity: {}, secret: new Uint8Array(32) } as unknown as Held;
+const held = standIn<Held>({ identity: {}, secret: new Uint8Array(32) });
 const requestUntil = (expiresAt: number): ActRequest => ({
   schema: 'midnight-identity/disclosure-request/v1',
   kind: 'act',
@@ -19,21 +18,20 @@ const requestUntil = (expiresAt: number): ActRequest => ({
   nonce: 'n1',
   expiresAt,
   hearsProgress: true,
-  intent: { name: 'move-between-vaults' as never, fields: {} }
+  intent: { name: 'one-off-payment', fields: {} }
 });
 
 const ranWith = async (steps: readonly ActionStep[], expiresAt = Date.now() + 20 * 60_000, said = true) => {
   const order: string[] = [];
   const ended: ActEnded[] = [];
-  const channel = {
+  const channel = standIn<ActingChannel>({
     step: (_at: StepAt) => true,
-    relay: async () => 'relayed' as const,
-    answer: (a: unknown) => {
+    answer: (a) => {
       order.push('answered');
-      ended.push(a as ActEnded);
+      if ('ended' in a) ended.push(a);
       return true;
     }
-  } as unknown as ActingChannel;
+  });
   await runAction({
     definition: {
       headline: 'ask.act.headline',
@@ -147,7 +145,7 @@ describe('the registry write owed after the steps', () => {
             {
               title: { key: 'x' },
               run: async (c) => {
-                await c.relay('AAAA');
+                c.sentByTheWallet();
                 answers.push(await c.confirmFee!([{ key: 'act.fee.own-offer' }], 10n));
                 c.registryEntryOwed!(async (w) => {
                   order.push('write');
@@ -158,14 +156,13 @@ describe('the registry write owed after the steps', () => {
           ]
         },
         request: requestUntil(Date.now() + 20 * 60_000),
-        channel: {
+        channel: standIn<ActingChannel>({
           step: () => true,
-          relay: async () => 'relayed' as const,
-          answer: (a: unknown) => {
-            ended.push(a as ActEnded);
+          answer: (a) => {
+            if ('ended' in a) ended.push(a);
             return true;
           }
-        } as unknown as ActingChannel,
+        }),
         held,
         stop: new AbortController().signal,
         confirm: async () => {

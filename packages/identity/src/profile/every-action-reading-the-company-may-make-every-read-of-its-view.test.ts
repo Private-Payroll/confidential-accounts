@@ -25,12 +25,12 @@ const reading = intents.filter(
 );
 
 describe("the company view's reads in every action", () => {
-  it('lets every action that reads the company make every read of the view, each as a read that sends nothing', () => {
+  it('lets every action that reads the company make every read of the view, each as a read', () => {
     /* RED WHEN: an action that reads the company leaves out one of the view's reads, or lists one as a call that writes. */
     const missing = reading.flatMap(([name, shape]) =>
       VIEW_READS.filter((r) => {
         const route = routeOf(shape, r.method, callOf(r));
-        return route === null || route.reads !== r.reads || route.sends === true;
+        return route === null || route.reads !== r.reads;
       }).map((r) => `${name}: ${r.method} ${r.path}`)
     );
     expect(missing).toEqual([]);
@@ -57,7 +57,7 @@ describe("the company view's reads in every action", () => {
       )
     ).toEqual([]);
     expect(VIEW_READS.filter((r) => r.method === 'POST').every((r) => r.reads === true)).toBe(true);
-    expect(VIEW_READS.some((r) => r.method === 'PUT' || r.sends === true)).toBe(false);
+    expect(VIEW_READS.some((r) => r.method === 'PUT')).toBe(false);
   });
 
   it("gives the view's reads to no action that never reads the company", () => {

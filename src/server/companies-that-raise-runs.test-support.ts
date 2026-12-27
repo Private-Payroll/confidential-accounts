@@ -11,6 +11,12 @@ import { walletKeyOf } from 'vaults-core/core/stored-keys.js';
 import type { RosterEmployee, SealedRun } from 'vaults-core/core/types.js';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import type { NetworkName } from 'vaults-core/midnight/network.js';
+import {
+  type ManifestEntry,
+  proposalEntry,
+  runEntry,
+  signManifestEntry
+} from 'vaults-core/midnight/record-manifest.js';
 import { payeeFor } from 'vaults-core/testing/payees.js';
 import { directorySeats } from 'vaults-web-shared/testing/directory-seats.js';
 
@@ -41,6 +47,7 @@ export interface ARaise {
   readonly proposal: SignedProposalFiling;
   readonly salt: Hex;
   readonly run: SignedRunFiling;
+  readonly entries: readonly ManifestEntry[];
 }
 
 /** The person every company here is founded by, signed in from wallet slot `slot`. */
@@ -145,9 +152,9 @@ export const theRaiseOf = async (
     c.people,
     { ...window, vault, account: c.address, seat: c.signer, signingSecret: c.signingSecret }
   );
-  return {
-    proposal: made.filing,
-    salt: made.salt,
-    run: signRunFiling(c.account, raised.get(c.runId)!, c.signingSecret)
-  };
+  const run = signRunFiling(c.account, raised.get(c.runId)!, c.signingSecret);
+  const entries = [runEntry(c.account, run, 1), proposalEntry(c.account, made.filing)].map((e) =>
+    signManifestEntry(c.account, e, c.signingSecret)
+  );
+  return { proposal: made.filing, salt: made.salt, run, entries };
 };

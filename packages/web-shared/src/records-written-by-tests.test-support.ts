@@ -20,8 +20,8 @@ export const WRITES_ON_A_SOURCE: Readonly<
   Record<string, { readonly how: readonly WriteOnASource[]; readonly why: string }>
 > = Object.freeze({
   'packages/web-shared/src/company-view.test.ts': {
-    how: ['direct', 'door'],
-    why: "one case asks the source itself to write a transaction of more calls than its vault routes file: the refusal is the source's own, made before any view is asked; another makes the tree door over a source to see it refuse another company's ask before anything is asked of the service"
+    how: ['door'],
+    why: "one case makes the tree door over a source to see it refuse another company's ask before anything is asked of the service"
   },
   'packages/identity/src/profile/an-action-calls-only-routes-its-intent-lists-and-the-service-answers.test.ts': {
     how: ['direct'],
@@ -63,6 +63,10 @@ export const WRITES_ON_A_SOURCE: Readonly<
     why: THE_ANCHORS_OWN_WRITES
   },
   'src/server/a-roster-entry-is-believed-on-its-own-signers-witnesses.test.ts': {
+    how: ['door'],
+    why: THE_ANCHORS_OWN_WRITES
+  },
+  'src/server/a-vault-record-whose-entry-was-lost-is-entered-again-by-its-filer.test.ts': {
     how: ['door'],
     why: THE_ANCHORS_OWN_WRITES
   },

@@ -31,7 +31,7 @@ export const liveHoldersReader: HoldersReader = (account, label, roles) =>
   );
 
 /** The indexer this wallet reads the chain through, handed back with every answer so the page reads its vaults there too. */
-const THIS_WALLETS_INDEXER = Object.freeze({ indexerUri: INDEXER_HTTP_URL, indexerWsUri: INDEXER_WS_URL });
+export const THIS_WALLETS_INDEXER = Object.freeze({ indexerUri: INDEXER_HTTP_URL, indexerWsUri: INDEXER_WS_URL });
 
 type Stage = { of: 'reading' } | { of: 'sent' } | { of: 'refused'; says: string };
 

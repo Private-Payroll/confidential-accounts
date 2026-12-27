@@ -12,7 +12,6 @@ import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/as
 import type * as Carried from 'vaults-web-shared/carried-entries-entered.js';
 import type * as Payees from 'vaults-web-shared/payees-here.js';
 import type * as People from 'vaults-web-shared/people-on-device.js';
-import type * as Entered from 'vaults-web-shared/record-entered-here.js';
 import { aOneSeatDirectory } from 'vaults-web-shared/testing/a-companys-records-read-here.js';
 import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import type * as Vendors from 'vaults-web-shared/vendors-on-device.js';
@@ -60,8 +59,6 @@ const t = vi.hoisted(() => ({
   chainSeats: [] as (string | undefined)[],
   admit: null as null | ((d: People.PeopleDevice) => Promise<unknown>),
   raised: ['2026-10'] as string[],
-  failEntries: 0,
-  enters: 0,
   called: [] as string[],
   /* What the service answers each read the step's view makes: by default, an empty list. */
   served: null as null | ((path: string) => unknown),
@@ -77,22 +74,6 @@ vi.mock('vaults-web-shared/carried-entries-entered.js', async (real) => ({
     return t.sweep === null ? { entered: 0, refused: null } : t.sweep();
   }
 }));
-vi.mock('vaults-web-shared/record-entered-here.js', async (real) => {
-  const actual = await real<typeof Entered>();
-  return {
-    ...actual,
-    recordsEnteredFor: () => ({
-      enter: async () => {
-        t.enters += 1;
-        t.calls.push('enter');
-        if (t.failEntries > 0) {
-          t.failEntries -= 1;
-          throw new actual.FiledNotEntered('the service did not take the entry');
-        }
-      }
-    })
-  };
-});
 vi.mock('vaults-web-shared/people-on-device.js', async (real) => ({
   ...(await real<typeof People>()),
   readPeopleHere: async () => {
@@ -311,8 +292,6 @@ beforeEach(() => {
   t.vendors = vendorsWith();
   t.admit = null;
   t.raised = ['2026-10'];
-  t.failEntries = 0;
-  t.enters = 0;
   t.swept.length = 0;
   t.sweep = null;
   t.served = null;
@@ -553,6 +532,21 @@ describe("A PERSON'S OR A VENDOR'S RECORD IS CHANGED IN THE WALLET, NEVER IN A M
     expect(told).toContainEqual({ state: 'changed' });
   });
 
+  it('a person or a vendor whose last change was never entered is entered from this device, read again and changed', async () => {
+    t.people = peopleWith({ people: [], notBelieved: ['emp_ada'] });
+    t.sweep = async () => {
+      t.people = peopleWith({ people: [{ person: { ...ADA, status: 'active' }, version: 2, handedOver: false }] });
+      return { entered: 1, refused: null };
+    };
+    const i = intent('change-person', { ...CHANGE_ADA, endDate: '2027-06-30' });
+    const { ctx, told } = ctxOf(i);
+    await run(changePersonAction(changeReach()), i, ctx);
+    /* RED WHEN: a change cut before its entry leaves that person refused to every later change, and every run that pays them. */
+    expect(t.calls).toEqual(['upkeep-first', 'read-people', 'sweep', 'read-people', 'change', 'upkeep-last']);
+    expect(t.swept.map(([, kind, id]) => [kind, id])).toEqual([['person', 'emp_ada']]);
+    expect(told).toContainEqual({ state: 'changed' });
+  });
+
   it("RED WHEN: the company's runs served as something other than a list of runs are read as no month raised, and the change is filed", async () => {
     t.readsPastDraft = true;
     t.served = (path) => (path.endsWith('/runs') ? [{ id: 'run_1', status: 'not a status' }] : []);
@@ -741,46 +735,6 @@ describe("A PERSON'S OR A VENDOR'S RECORD IS CHANGED IN THE WALLET, NEVER IN A M
   });
 });
 
-describe("A RECORD FILED IN THE WALLET IS NAMED IN THE COMPANY'S RECORDS BEFORE THE ACT SAYS IT IS DONE", () => {
-  const filing = async (d: People.PeopleDevice) => {
-    await d.entered.enter([{ store: 'company', kind: 'person', id: 'emp_ada', version: 1, digest: 'ee'.repeat(32) }]);
-    return {};
-  };
-
-  it('an entry the service did not take at first is sent again, and the person is told admitted once it is taken', async () => {
-    t.admit = filing;
-    t.failEntries = 2;
-    const { ctx, told } = ctxOf(intent('admit-person', ADMIT_ADA));
-    await run(admitPersonAction(admitReach()), intent('admit-person', ADMIT_ADA), ctx);
-    /* RED WHEN: an entry the service refused once is left unsent, so no device believes the admitted record. */
-    expect(t.enters).toBe(3);
-    expect(told).toContainEqual({ state: ADMIT_PERSON_STATE.admitted });
-  });
-
-  it('RED WHEN: an entry the service never takes is told as done, or the refusal tells the person to do again what cannot be done again', async () => {
-    const acts: ['admit-person' | 'change-person', Parameters<typeof run>[0], ActIntent][] = [
-      ['admit-person', admitPersonAction(admitReach()), intent('admit-person', ADMIT_ADA)],
-      [
-        'change-person',
-        changePersonAction(changeReach()),
-        intent('change-person', { ...CHANGE_ADA, endDate: '2027-06-30' })
-      ]
-    ];
-    for (const [name, a, i] of acts) {
-      t.calls.length = 0;
-      t.admit = filing;
-      t.failEntries = 99;
-      const { ctx, told } = ctxOf(i);
-      const e = await refusedAs(run(a, i, ctx));
-      expect(e.words.key).toBe(`act.${name}.why.filed-not-entered`);
-      expect(told.filter((x) => 'state' in x)).toEqual([]);
-      /* RED WHEN: the entry is not tried again after the act's own anchor, which sends this seat's kept entries again. */
-      expect(t.calls.lastIndexOf('enter')).toBeGreaterThan(t.calls.indexOf('upkeep-last'));
-      expect(WORDS[`act.${name}.why.filed-not-entered`]).not.toMatch(/do it again|press .* again|try again/iu);
-    }
-  });
-});
-
 describe('EACH ACTION CALLS ONLY THE ROUTES ITS INTENT LISTS, AND HAS ITS WORDS', () => {
   it('the windows say the upkeep is told back and may send transactions, what the months-raised check refuses, and where the withdrawal is read from', () => {
     /* RED WHEN: a window promises more than the act does, or less than it sends. */
@@ -847,19 +801,6 @@ describe('EACH ACTION CALLS ONLY THE ROUTES ITS INTENT LISTS, AND HAS ITS WORDS'
       [change, 'GET', '/api/accounts/acc_1/proposals']
     ] as const) {
       expect(routeOf(shape, m, p), `${m} ${p}`).not.toBeNull();
-    }
-    /* RED WHEN: admitting or changing a person may hand a transaction to the chain other than through its upkeep. */
-    for (const shape of [admit, change]) {
-      /* Only the upkeep sends: the anchor, the finish of a vault secret's change, and the change of the pay key. */
-      expect(
-        (shape.calls ?? []).filter(
-          (c) =>
-            c.sends === true &&
-            !c.path.endsWith('/proven') &&
-            !/\/start\/(secret|copy)$/u.test(c.path) &&
-            !/\/proposals(\/:proposal\/(send|approve|carry))?$/u.test(c.path)
-        )
-      ).toEqual([]);
     }
     expect(routeOf(admit, 'POST', '/api/accounts/acc_1/people/emp_ada/details')).toBeNull();
     const keys = new Set<string>();

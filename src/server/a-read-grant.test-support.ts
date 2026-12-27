@@ -7,7 +7,7 @@ import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
 import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import { companyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import type { GrantsFilingDoors } from 'vaults-web-shared/grants-filed-here.js';
-import { HttpCompanyRecordStore } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { HttpCompanyRecordStore } from 'vaults-web-shared/http-company-record-store.js';
 import { type PurposeWrapsHeld, readerKeysHere } from 'vaults-web-shared/purpose-wraps.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { storeReachOver } from 'vaults-web-shared/testing/writes-over-a-send.js';

@@ -1,5 +1,5 @@
-/** What midnight-js stamps on every transaction the service builds, each from its one place, and the provider set the service
- * builds: the compiled contract a vault's call reaches, and the artefacts read only through the pinned manifest. */
+/** What midnight-js stamps on every transaction the service builds, each from its one place, and the provider set a
+ * door builds: the compiled contract a vault's call reaches, and the artefacts read only through the pinned manifest. */
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,11 +11,8 @@ import {
 } from '@midnightntwrk/midnight-js-utils';
 import { accountModuleFor } from 'vaults-core/midnight/contract-modules.js';
 import { INTENT_LIFETIME_MS } from 'vaults-core/midnight/intent-lifetime.js';
-import type { MidnightConfig } from 'vaults-core/midnight/ledger.js';
-import { contractProviders, midnightProviders, transactionSettingsFor } from 'vaults-core/midnight/providers.js';
+import { contractProviders, transactionSettingsFor } from 'vaults-core/midnight/providers.js';
 import { describe, expect, it } from 'vitest';
-
-import { noCustomer, noSponsor } from '../wiring/unwired-seats.js';
 
 const ACCOUNT = 'c45b42a29a08ded3c9400cab83d9454b83e122a953848aad1f97a36cd135d996';
 
@@ -38,49 +35,33 @@ describe('the settings every transaction is built with', () => {
   });
 });
 
-describe('the provider set the service builds', () => {
+describe("the provider set a machine's own door builds", () => {
   const bundle = (contractModules?: ReturnType<typeof accountModuleFor>) => ({
     config: {
-      networkId: 'preprod',
+      networkId: 'preprod' as const,
       indexerUrl: 'http://indexer.invalid/api/v4/graphql',
       indexerWsUrl: 'ws://indexer.invalid/api/v4/graphql/ws',
-      proverUrl: 'http://prover.invalid',
-      nodeUrl: 'http://node.invalid',
-      zkConfigPath: '',
-      privateStateId: 'ps'
-    } as MidnightConfig,
-    customer: {
-      ...noCustomer('nothing is balanced in this test'),
-      coinPublicKey: () => 'c',
-      encryptionPublicKey: () => 'e'
+      proverUrl: 'http://prover.invalid'
     },
-    sponsor: noSponsor('nothing is paid for in this test'),
     artifactsPath: mkdtempSync(join(tmpdir(), 'artefacts-')),
     privateStateId: 'ps',
     storagePassword: async () => 'not-a-secret: a test literal',
     ...(contractModules === undefined ? {} : { contractModules })
   });
 
-  it("carries the network's settings and builds only for ledger 9", async () => {
-    const p = await midnightProviders(bundle());
+  it("carries the network's settings and proves for ledger 9", async () => {
+    const p = await contractProviders(bundle());
     /* RED WHEN: the provider set carries no settings, and midnight-js refuses every operation before it starts. */
     expect(p.config).toEqual(transactionSettingsFor('preprod'));
-    /*
-     * RED WHEN: the balance or the submission claims an era it cannot carry, and an operation is refused only after
-     * its proof. The proof server proves either era, so the set as a whole carries ledger 9 alone.
-     */
-    expect([
-      p.proofProvider.supportedEras.includes('v9'),
-      p.walletProvider.supportedEras,
-      p.midnightProvider.supportedEras
-    ]).toEqual([true, ['v9'], ['v9']]);
+    /* RED WHEN: the prover does not take ledger 9, and an operation is refused only after its proof. */
+    expect(p.proofProvider.supportedEras.includes('v9')).toBe(true);
   });
 
   it("a vault's provider set reaches its account's contract, and an account's reaches none", async () => {
     const modules = accountModuleFor(ACCOUNT);
     /* RED WHEN: a vault's cross-contract call is built with no module for its account, and every payment fails naming the call. */
-    expect((await midnightProviders(bundle(modules))).contractModuleProvider).toBe(modules);
-    expect('contractModuleProvider' in (await midnightProviders(bundle()))).toBe(false);
+    expect((await contractProviders(bundle(modules))).contractModuleProvider).toBe(modules);
+    expect('contractModuleProvider' in (await contractProviders(bundle()))).toBe(false);
   });
 });
 

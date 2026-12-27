@@ -1,27 +1,38 @@
 import { readAccountAddress, readCompanyLabel, readVaultAddress } from 'midnight-identity/profile/company-label';
 import type { Hex } from 'vaults-core/core/crypto.js';
-import { createCompanyVault, VaultNotBuilt } from 'vaults-web-shared/vault-created-and-started.js';
+import type { Committee } from 'vaults-core/midnight/vault-committee.js';
+import type { VaultDeployExpectations } from 'vaults-core/wiring/deploy-and-handover-submission.js';
+import { browserVaultsMade } from 'vaults-web-shared/in-flight-in-this-browser.js';
+import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
+import { createCompanyVault } from 'vaults-web-shared/vault-created-and-started.js';
 import { type CreateVaultDoors, type SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
 import { VaultInfoRefused } from 'vaults-web-shared/vault-info-here.js';
+import type { VaultsMadeHere } from 'vaults-web-shared/vault-made-here.js';
 import { retiredBy, RetireRefused } from 'vaults-web-shared/vault-retire-round.js';
 import {
   NOT_BUILT,
   START_READ_STOP,
   START_STOP,
+  VaultLeftUnfinished,
+  VaultNotBuilt,
   VaultNotTheCompanys,
+  VaultsNotLookedAt,
   VaultStartOwed
 } from 'vaults-web-shared/vault-start-stops.js';
 
+import { vaultDeployExpected } from '../chain/vault-deploy-expected.js';
+import type { CompanyReach } from './company-reach.js';
 import { type ActionDefinition, type ActionStep, type StepContext, StepRefused, type Words } from './definition.js';
 import { type VaultKeysReach, vaultKeysShown, vaultKeysSteps } from './give-vault-keys.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 import { recordsKeepingTheSecret, rosterChecksOut, vaultDoorsFor } from './vault-doors-here.js';
+import { vaultCalled } from './vault-named.js';
 
 export { recordsKeepingTheSecret, rosterChecksOut, vaultDoorsFor };
 
 /*
  * CREATE A VAULT, IN THE WALLET, AS ONE ACTION: this seat's vault keys, then each step of the vault's start proved and
- * signed here and handed to the page to send, its secret sealed only to seats the wallet believes from the chain.
+ * signed and sent here, its secret sealed only to seats the wallet believes from the chain.
  */
 
 /** Where the action keeps a new vault's secret, and how it pauses between reads of the chain. */
@@ -29,6 +40,13 @@ export interface CreateVaultReach extends VaultKeysReach {
   readonly secrets: (person: string) => SecretKeptHere;
   readonly pause: (ms: number, signal: AbortSignal) => Promise<void>;
   readonly indexerHttp: string;
+  /** Where this device keeps the vault it made until the chain shows it adopted; the browser's own store when left out. */
+  readonly vaultsMade?: (me: InFlightOpener) => VaultsMadeHere;
+  /** What a new vault's deploy is held to before anybody is asked for its fee; this build's own vault when left out. */
+  readonly deployExpected?: (of: {
+    readonly account: string;
+    readonly holders: Committee;
+  }) => Promise<VaultDeployExpectations>;
 }
 
 const why = (key: string, values?: Readonly<Record<string, string | number>>): Words => ({
@@ -53,6 +71,22 @@ export const startRefusalOf = (e: unknown, ctx: Pick<StepContext, 'tell'>): Step
   if (e instanceof VaultStartOwed) {
     ctx.tell({ vault: String(e.vault).toLowerCase(), ...(e.stoppedAt === undefined ? {} : { stopped: e.stoppedAt }) });
     return new StepRefused(why('start-owed', { says: e.message }), namedCode(e.stoppedAt));
+  }
+  if (e instanceof VaultLeftUnfinished) {
+    ctx.tell({ vault: e.vault, stopped: e.stoppedAt, unfinished: 1 + e.also.length });
+    const unnamed = 1 + e.also.length - e.names.length;
+    return new StepRefused(
+      e.also.length > 0
+        ? why('left-unfinished-several', { names: e.names.join(', ') || '-', unnamed })
+        : e.called === null
+          ? why('left-unfinished-unnamed')
+          : why('left-unfinished', { name: e.called }),
+      e.stoppedAt
+    );
+  }
+  if (e instanceof VaultsNotLookedAt) {
+    ctx.tell({ vault: e.account, stopped: e.stoppedAt });
+    return new StepRefused(why('others-not-read', { says: e.why.replace(/\.$/u, '') }), e.stoppedAt);
   }
   if (e instanceof VaultNotBuilt)
     return new StepRefused(why('not-built', { code: e.code, says: e.message }), namedCode(e.code));
@@ -97,6 +131,20 @@ const adoptedAgainFrom = async (
   }
 };
 
+/** The doors with what a new vault is made with: where this device keeps it, and what its deploy is held to. */
+const makingDoors = (
+  doors: CreateVaultDoors,
+  reach: CreateVaultReach,
+  r: Pick<CompanyReach, 'paymentRecord'>
+): CreateVaultDoors => ({
+  ...doors,
+  making: {
+    records: (reach.vaultsMade ?? browserVaultsMade)(doors.me),
+    openRounds: async () => (await r.paymentRecord())([]).openRounds,
+    expected: (holders) => (reach.deployExpected ?? vaultDeployExpected)({ account: doors.account, holders })
+  }
+});
+
 /** Create a vault: the seat's vault keys given first, then the vault built, started and its secret set, in one action. */
 export function createVaultAction(reach: CreateVaultReach): ActionDefinition {
   return Object.freeze({
@@ -109,10 +157,7 @@ export function createVaultAction(reach: CreateVaultReach): ActionDefinition {
         ...vaultKeysShown(intent, 'act.create-vault'),
         ...(named === undefined
           ? [{ key: 'act.create-vault.shown.new', from: 'action' as const }]
-          : [
-              { key: 'act.create-vault.shown.carry-on', values: { vault: named }, from: 'page' as const },
-              { key: 'act.create-vault.shown.carry-on-check', from: 'action' as const }
-            ]),
+          : [vaultCalled(intent), { key: 'act.create-vault.shown.carry-on-check', from: 'action' as const }]),
         ...(intent.fields['title'] === undefined
           ? []
           : [
@@ -122,6 +167,14 @@ export function createVaultAction(reach: CreateVaultReach): ActionDefinition {
           ? []
           : [
               { key: 'act.create-vault.shown.about', values: { about: intent.fields['about']! }, from: 'page' as const }
+            ]),
+        ...(intent.fields['beside'] === undefined
+          ? []
+          : [
+              {
+                key: `act.create-vault.shown.beside${intent.fields['beside'] === intent.fields['account'] ? '-unread' : ''}`,
+                from: 'page' as const
+              }
             ]),
         seated === null
           ? { key: 'act.create-vault.shown.sealed-to-unread', from: 'action' as const }
@@ -145,6 +198,11 @@ export function createVaultAction(reach: CreateVaultReach): ActionDefinition {
       if (intent.fields['record'] === undefined) return why('not-a-company');
       if (intent.fields['vault'] !== undefined && readVaultAddress(intent.fields['vault']) === null)
         return why('not-a-vault');
+      if (
+        intent.fields['beside'] !== undefined &&
+        (intent.fields['vault'] !== undefined || readVaultAddress(intent.fields['beside']) === null)
+      )
+        return why('not-a-vault');
       /* A retired vault adopted again names the company's record of the retire that retired it, and is always a vault already made. */
       const retired = intent.fields['retired'];
       if (retired !== undefined && (intent.fields['vault'] === undefined || !/^[A-Za-z0-9_-]{1,64}$/u.test(retired)))
@@ -167,11 +225,15 @@ export function createVaultAction(reach: CreateVaultReach): ActionDefinition {
           const info = title === undefined ? undefined : { name: title, description: intent.fields['about'] ?? '' };
           try {
             const doors = await adoptedAgainFrom(
-              vaultDoorsFor(ctx, r, reach),
+              makingDoors(vaultDoorsFor(ctx, r, reach), reach, r),
               vault as Hex | undefined,
               intent.fields['retired']
             );
-            const done = await createCompanyVault(doors, vault as Hex | undefined, info);
+            const done = await createCompanyVault(doors, {
+              resume: vault as Hex | undefined,
+              info,
+              beside: intent.fields['beside'] as Hex | undefined
+            });
             ctx.tell({
               vault: done.vault.toLowerCase(),
               ...(done.saidCodes === undefined || done.saidCodes.length === 0 ? {} : { said: done.saidCodes.join(',') })

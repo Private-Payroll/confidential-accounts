@@ -123,7 +123,7 @@ const leavingWaits = async (
 };
 
 /** The seats the directory has not retired that the chain removed, recording their removal. */
-const removedNotRetired = (here: DirectoryHere): string[] =>
+export const removedNotRetired = (here: DirectoryHere): string[] =>
   here.dir.seats.filter((x) => x.retired === null && removedWithRetirementOwed(here, x.seat)).map((x) => x.seat);
 
 /**

@@ -13,7 +13,17 @@ import { readersIn } from 'vaults-web-shared/vault-page-doors.js';
 import { SAID, type SaidCode, START_STOP, type StartStopCode } from 'vaults-web-shared/vault-start-stops.js';
 
 import { FAULT, Fault } from '../faults.js';
-import { companyKeysFor, directoryHereFor, namedIn, openedHere, type PageView, sealedIn } from './filing-judge.js';
+import { readVaultName } from './company-vaults-read.js';
+import {
+  companyKeysFor,
+  companyKeysQuietlyFor,
+  directoryHereFor,
+  namedIn,
+  openedHere,
+  openedQuietly,
+  type PageView,
+  sealedIn
+} from './filing-judge.js';
 import { keyringFor, keysOnTheWayIn } from './keyring-person.js';
 import { ACT_REFUSAL, ACTED, type ActRefusal, refusalOf } from './refusals.js';
 import { ACCOUNT_ORIGIN } from './session.js';
@@ -37,6 +47,7 @@ const WALLET = {
   vault: 'vault',
   said: 'said',
   stopped: 'stopped',
+  unfinished: 'unfinished',
   round: 'round',
   approvals: 'approvals',
   needed: 'needed',
@@ -60,11 +71,16 @@ export type { SaidCode };
  */
 export type VaultCreated =
   | { of: typeof ACTED.done; vault: string; said?: readonly SaidCode[] }
-  /**
-   * Sent and not started: finishing it carries on, unless `stopped` says otherwise.
-   * `stopped` when it stopped for a reason of its own, and what resolves it.
-   */
-  | { of: typeof STARTING.owed; vault: string; stopped?: StartStopped }
+  /** Sent and not started: finishing it carries on, unless `stopped` says otherwise. `called` is an unfinished vault's name,
+   * `unfinished` how many there are when several, and `unseen` that a step was sent and not confirmed. */
+  | {
+      of: typeof STARTING.owed;
+      vault: string;
+      stopped?: StartStopped;
+      called?: string;
+      unfinished?: number;
+      unseen?: true;
+    }
   /** One round of its start waits for other signers' approvals: which, and how many it has and needs. */
   | {
       of: typeof STARTING.awaiting;
@@ -92,7 +108,9 @@ export const STOPPED = {
   tooFewApprovers: 'too-few-approvers',
   readersCannotOpen: 'readers-cannot-open',
   anotherSecret: 'another-secret',
-  readBackOnly: 'read-back-only'
+  readBackOnly: 'read-back-only',
+  earlierVault: 'earlier-vault',
+  othersNotRead: 'others-not-read'
 } as const;
 export type StartStopped = (typeof STOPPED)[keyof typeof STOPPED];
 /* An adoption a removal outran is closed and raised again by the setter, so a stop never ends there. */
@@ -110,7 +128,9 @@ const STOPPED_BY: Record<Exclude<StartStopCode, typeof START_STOP.adoptionStale>
   [START_STOP.tooFewApprovers]: STOPPED.tooFewApprovers,
   [START_STOP.readersCannotOpen]: STOPPED.readersCannotOpen,
   [START_STOP.anotherSecret]: STOPPED.anotherSecret,
-  [START_STOP.readBackOnly]: STOPPED.readBackOnly
+  [START_STOP.readBackOnly]: STOPPED.readBackOnly,
+  [START_STOP.leftUnfinished]: STOPPED.earlierVault,
+  [START_STOP.othersNotRead]: STOPPED.othersNotRead
 };
 
 /** Whether finishing the set-up again can clear this stop: not where the vault cannot be set up as it stands. */
@@ -168,7 +188,7 @@ export async function openedForAVault(
   const keys = await keysOnTheWayIn(view.company);
   if (keys === null) return ACT_REFUSAL.noKeysHere;
   const roster = async () => {
-    const account = await openedHere(view, sealed);
+    const account = await (open ? openedHere : openedQuietly)(view, sealed);
     /* The keys for this company were found just above, so it opens; a company that does not is a fault in this code. */
     if (account === null) throw new Fault(FAULT.vaultCompanyDidNotOpen);
     return account;
@@ -180,7 +200,7 @@ export async function openedForAVault(
     keys,
     roster,
     companyKeys() {
-      return companyKeysFor(view, sealed, { signingPublicKey });
+      return (open ? companyKeysFor : companyKeysQuietlyFor)(view, sealed, { signingPublicKey });
     }
   };
 }
@@ -280,7 +300,7 @@ async function run(
   onStage: (stage: Creating) => void,
   resume?: string,
   info?: VaultInfoGiven,
-  retired?: string
+  over: { readonly retired?: string; readonly beside?: string } = {}
 ): Promise<VaultCreated> {
   try {
     if (ACCOUNT_ORIGIN === '') return { of: ACTED.refused, why: ACT_REFUSAL.notSetUp };
@@ -288,13 +308,14 @@ async function run(
     const named = await namedIn(view);
     if (named === null) return { of: ACTED.refused, why: ACT_REFUSAL.didNotFinish };
     onStage(CREATING.checking);
+    const called = resume === undefined ? null : await readVaultName(personId, view, resume);
     const ended = await actOnACompanyInTheWallet(
       {
         name: WALLET.createVault,
         ...named,
-        ...(resume === undefined ? {} : { vault: resume.toLowerCase() }),
+        ...(resume === undefined ? {} : { vault: resume.toLowerCase(), ...(called === null ? {} : { called }) }),
         ...(info === undefined ? {} : { title: info.name.trim(), about: info.description.trim() }),
-        ...(retired === undefined ? {} : { retired })
+        ...over
       },
       ACCOUNT_ORIGIN,
       { onStep: (at) => onStage(stageOfTheStep(at)) }
@@ -309,7 +330,17 @@ async function run(
       if (vault === null) return { of: ACTED.refused, why: ACT_REFUSAL.didNotFinish };
       const stopCode = told[WALLET.stopped];
       const stopped = typeof stopCode === 'string' ? STOPPED_BY_CODE.get(stopCode) : undefined;
-      return stopped === undefined ? { of: STARTING.owed, vault } : { of: STARTING.owed, vault, stopped };
+      if (stopped === undefined)
+        return { of: STARTING.owed, vault, ...(ended.unconfirmed > 0 ? { unseen: true as const } : {}) };
+      const earlier = stopped === STOPPED.earlierVault ? await readVaultName(personId, view, vault) : null;
+      const unfinished = told[WALLET.unfinished];
+      return {
+        of: STARTING.owed,
+        vault,
+        stopped,
+        ...(earlier === null ? {} : { called: earlier }),
+        ...(typeof unfinished === 'number' && unfinished > 1 ? { unfinished } : {})
+      };
     }
     if (vault === null) return { of: ACTED.refused, why: ACT_REFUSAL.didNotFinish };
     onStage(CREATING.done);
@@ -355,13 +386,15 @@ export async function openYourKeys(
 /**
  * CREATE A VAULT for the company, held by the company's committee from its deploy, as one action in the person's
  * wallet. `info`, when given, is the vault's name and description, filed in the company's records right after the deploy.
+ * @param beside An unfinished vault the person was told of and chose to make this one beside.
  */
 export const createVault = (
   personId: string,
   view: PageView,
   onStage: (stage: Creating) => void,
-  info?: VaultInfoGiven
-): Promise<VaultCreated> => run(personId, view, onStage, undefined, info);
+  info?: VaultInfoGiven,
+  beside?: string
+): Promise<VaultCreated> => run(personId, view, onStage, undefined, info, beside === undefined ? {} : { beside });
 
 /**
  * Carries on setting up the vault `vault`, sent and not started, from any signer's wallet, which approves its adoption
@@ -386,7 +419,7 @@ export const adoptAgain = (
   vault: string,
   retired: string,
   onStage: (stage: Creating) => void
-): Promise<VaultCreated> => run(personId, view, onStage, vault, undefined, retired);
+): Promise<VaultCreated> => run(personId, view, onStage, vault, undefined, { retired });
 
 /**
  * Gives this person's vault keys to the company on their own: one action in their wallet, which signs their records

@@ -664,17 +664,17 @@ describe('nothing resolves a vault name to a vault outside this module', () => {
     /* `offered` is the role and the vault addresses a seat was offered. */
     'packages/web-shared/src/accept-seat.ts': ['seatRightsRecordOf(offered.role, offered.vaults)'],
     /* `signer` and `spec` are what a signer is offered (`SignerSpec`), `t` a seat invitation's terms. */
-    'packages/web-shared/src/invitation-on-device.ts': [
+    'packages/web-shared/src/invitation-signer-filed.ts': [
       'refuseVaultsBeyondTheSeat(seat, signer.vaults)',
       '...(signer.vaults === undefined ? {} : { vaults: signer.vaults })',
-      'The scope a seat offered at `signer.role` on `signer.vaults` commits to',
       "seatScopeRefusal(signer.role, signer.vaults, '')",
       'vaultsRefusal(signer.vaults)',
-      'scopeOfRole(signer.role, signer.vaults)',
-      'the vaults its rights name (`spec.vaults`, or every',
-      "['rights', t.vaults ?? null, (s.vaults as readonly Hex[] | undefined)?.map((v) => v.toLowerCase()) ?? null]",
-      'refuseVaultsBeyondTheSeat(seat, t.vaults)'
+      'scopeOfRole(signer.role, signer.vaults)'
     ],
+    'packages/web-shared/src/invitation-asked-again.ts': [
+      "['rights', t.vaults ?? null, Array.isArray(s.vaults) ? s.vaults.map((v) => String(v).toLowerCase()) : null]"
+    ],
+    'packages/web-shared/src/invitation-on-device.ts': ['refuseVaultsBeyondTheSeat(seat, t.vaults)'],
     /* `t` is a seat invitation's terms (`SeatInvitationTerms`), and `vaultsOf` reads the same from two of them. */
     'packages/web-shared/src/invitation-signed-by-a-seat.ts': [
       'vaultsOfferedRefusal(inviter?.rights ?? NO_VAULT_COUNTED, t.vaults)',
@@ -803,7 +803,7 @@ describe('nothing resolves a vault name to a vault outside this module', () => {
     const files = sourceFiles();
     expect(files.length).toBeGreaterThan(100);
     expect(files.some((f) => f.endsWith('packages/core/src/midnight/vault-record.ts'))).toBe(true);
-    expect(offenders(/theVault\b/, []).length).toBeGreaterThanOrEqual(3);
+    expect(offenders(/theVault\b/, []).length).toBeGreaterThanOrEqual(2);
 
     /* A positive control on each pattern the two checks above use. RED WHEN: either stops matching the file it is known to match. */
     expect(

@@ -48,14 +48,14 @@ import type { PendingSignerPayload } from 'vaults-core/core/types.js';
 import { payeeFor } from 'vaults-core/testing/payees.js';
 import { newSeatKeys } from 'vaults-web-shared/accept-seat.js';
 import { addSignerFromCodeHere } from 'vaults-web-shared/invitation-by-code.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
 import {
   InvitationNotMade,
   InvitationRefused,
   type InvitationSend,
-  inviteHere,
   type InviteSpecs,
   SeatMayNotInvite
-} from 'vaults-web-shared/invitation-on-device.js';
+} from 'vaults-web-shared/invitation-refusals.js';
 import {
   acceptAsPayeeHere,
   acceptAsSignerHere,

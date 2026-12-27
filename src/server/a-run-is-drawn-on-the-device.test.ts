@@ -2,7 +2,7 @@
  * A payroll run is drawn on a signer's device over the people it believes, sealed to each person's payslip key, and kept as it was signed.
  * Over real HTTP with the people invited, accepted and admitted on devices; the chain's read is the test's.
  */
-import { RecordWithheld } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { RecordWithheld } from 'vaults-web-shared/sealed-store-refusals.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { TEST_NETWORK_COLOUR } from '../testing/a-test-network.js';
@@ -16,16 +16,18 @@ import { pureCircuits } from 'vaults-contracts/account';
 import { canonical, type Hex, newWrappingKeypair, parseCanonical, unseal, unwrapKey } from 'vaults-core/core/crypto.js';
 import { sealPerson } from 'vaults-core/core/person-record.js';
 import { batchDigestOf, newProposalId, sealPayrollProposal } from 'vaults-core/core/proposal-filing.js';
-import { signRunFiling } from 'vaults-core/core/run-filing.js';
+import { type SignedRunFiling, signRunFiling } from 'vaults-core/core/run-filing.js';
 import { openSealedRun, sealedRunOf } from 'vaults-core/core/run-legs.js';
 import type { SealedProposal } from 'vaults-core/core/types.js';
-import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { runEntry, signedWithItsEntry, signManifestEntry } from 'vaults-core/midnight/record-manifest.js';
+import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { bodyField, bodyList } from 'vaults-core/testing/answer-body.js';
 import { payeeFor } from 'vaults-core/testing/payees.js';
 import { companyViewFor, viewHeldOver } from 'vaults-web-shared/company-view.js';
 import { CompanyChangedMeanwhile } from 'vaults-web-shared/company-view-probe.js';
 import type { RoundOnChain } from 'vaults-web-shared/governed-call-builder.js';
-import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { type InvitingCompany } from 'vaults-web-shared/invitation-refusals.js';
 import { acceptAsPayeeHere, openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import { admitHere, changePersonHere, type PeopleDevice, readPeopleHere } from 'vaults-web-shared/people-on-device.js';
 import { serviceSource } from 'vaults-web-shared/records-source.js';
@@ -244,7 +246,7 @@ describe("A RUN IS DRAWN ON A SIGNER'S DEVICE", () => {
     const here = (await readPeopleHere(peopleOn(ADA))).people.find((p) => p.person.id === three.id)!;
     /* Ada's seat files a version of the person that pays another address. */
     const moved = { ...here.person, address: payeeFor('ee'.repeat(32), NETWORK) };
-    const filed = signCompanyFiling(sealPerson(moved, here.version + 1, 0, KEY), ADA.signingSecret);
+    const filed = signedWithItsEntry(sealPerson(moved, here.version + 1, 0, KEY), ADA.signingSecret);
     expect((await personFiledBy(ADA, `/api/accounts/${CO}/people/${three.id}/status`, filed)).status).toBe(201);
     const before = await runsKept();
     /* RED WHEN: a run is drawn over somebody at an address their own wallet did not sign. */
@@ -273,7 +275,7 @@ describe("A RUN IS DRAWN ON A SIGNER'S DEVICE", () => {
     expect(named.skips?.people.map((p) => p.employeeId)).toEqual([three.id]);
     expect(named.skips?.decisions).toBeDefined();
     /* Ada's seat marks them a leaver, so the runs after this one are drawn over the others. */
-    const leaver = signCompanyFiling(
+    const leaver = signedWithItsEntry(
       sealPerson({ ...moved, status: 'leaver' }, here.version + 2, 0, KEY),
       ADA.signingSecret
     );
@@ -298,7 +300,7 @@ describe("A RUN IS DRAWN ON A SIGNER'S DEVICE", () => {
         (await personVersions(six.id)).at(-2)!,
         KEY
       );
-      const refiled = signCompanyFiling(
+      const refiled = signedWithItsEntry(
         sealPerson(opened, (await newestPerson(six.id))!.version + 1, 0, KEY),
         ADA.signingSecret
       );
@@ -567,7 +569,7 @@ describe('A PERSON FILED WITH THEIR PAYSLIP KEY BESIDE THE SEAL IS REFUSED ALONE
     const one = await aPayee(81);
     const here = (await readPeopleHere(peopleOn(ADA))).people.find((p) => p.person.id === one.id)!;
     /* A version filed the way it was before the key moved inside the seal, signed by Ada's seat. */
-    const old = signCompanyFiling(
+    const old = signedWithItsEntry(
       {
         ...sealPerson({ ...here.person, id: `emp_${'ab'.repeat(10)}` }, 1, 0, KEY),
         // @ts-expect-error the key beside the seal is the old shape of a person's facts: the invalid input
@@ -628,6 +630,10 @@ describe("THE SERVICE KEEPS A RUN ONLY AS THE SIGNED-IN PERSON'S OWN SEAT SIGNED
     );
     return sealedRunOf(run, KEY, 0);
   };
+  const withItsEntry = (run: SignedRunFiling) => ({
+    run,
+    entries: [signManifestEntry(CO, runEntry(CO, run, 1), ADA.signingSecret as Hex)]
+  });
   const keep = (person: string, body: unknown) =>
     sendAs(person)(`/api/accounts/${CO}/runs`, { method: 'POST', body: JSON.stringify(body) });
 
@@ -782,7 +788,9 @@ describe("THE SERVICE KEEPS A RUN ONLY AS THE SIGNED-IN PERSON'S OWN SEAT SIGNED
         { run: signRunFiling(CO, { ...sealed, settledAt: '2027-03-31T00:00:00.000Z' }, ADA.signingSecret as Hex) },
         422,
         'not-a-drawn-run'
-      ]
+      ],
+      /* RED WHEN: a run is kept that the company's records do not name, for a second request to enter or never to. */
+      ['sent without its entry', 'ada', { run: signRunFiling(CO, sealed, ADA.signingSecret as Hex) }, 422, 'no-entry']
     ];
     for (const [what, person, body, status, refused] of cases) {
       const r = await keep(person, body);
@@ -793,24 +801,24 @@ describe("THE SERVICE KEEPS A RUN ONLY AS THE SIGNED-IN PERSON'S OWN SEAT SIGNED
     /* The service judges no change of the company's key.
      * RED WHEN: the service refuses a run sealed at a key epoch it does not hold for the company. */
     const atAnotherEpoch = signRunFiling(CO, { ...(await aDrawnRun()), keyEpoch: 7 }, ADA.signingSecret as Hex);
-    expect((await keep('ada', { run: atAnotherEpoch })).status).toBe(201);
+    expect((await keep('ada', withItsEntry(atAnotherEpoch))).status).toBe(201);
     expect(await runsKept()).toBe(before + 1);
     /* The run as Ada's seat signed it is kept once, and not twice. */
     const signed = signRunFiling(CO, sealed, ADA.signingSecret as Hex);
-    expect((await keep('ada', { run: signed })).status).toBe(201);
+    expect((await keep('ada', withItsEntry(signed))).status).toBe(201);
     /* RED WHEN: a second run under a kept run's name replaces it, or is refused as anything but already kept. */
     const renamed = signRunFiling(CO, { ...(await aDrawnRun()), id: sealed.id }, ADA.signingSecret as Hex);
-    const second = await keep('ada', { run: renamed });
+    const second = await keep('ada', withItsEntry(renamed));
     expect([second.status, bodyField(second.body, 'refused')]).toEqual([409, 'already-kept']);
     /* The same run sent again is answered as kept, as every write retried on the version it read is. */
-    expect((await keep('ada', { run: signed })).status).toBe(201);
+    expect((await keep('ada', withItsEntry(signed))).status).toBe(201);
     expect(await runsKept()).toBe(before + 2);
     /* RED WHEN: somebody who is not a member of the company has a run kept. */
-    expect((await keep('eve', { run: signed })).status).toBe(404);
+    expect((await keep('eve', withItsEntry(signed))).status).toBe(404);
     /* RED WHEN: a run is kept, or refused as anything but unread, while the company's directory cannot be read. */
     const another = signRunFiling(CO, await aDrawnRun(), ADA.signingSecret as Hex);
     directoryDown = true;
-    const down = await keep('ada', { run: another });
+    const down = await keep('ada', withItsEntry(another));
     directoryDown = false;
     expect([down.status, String(bodyField(down.body, 'error'))]).toEqual([
       503,

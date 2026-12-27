@@ -4,10 +4,8 @@ import type { Ledger } from 'vaults-contracts/account';
 
 import { type Hex, toHex } from '../core/crypto.js';
 import { contractStateAt } from './contract-state-at.js';
-import type { FeeSponsor, MidnightConfig, SealedStateStore } from './ledger.js';
-import type { MaintenanceAuthorityChoice } from './partial-contract.js';
-import type { AccountProviders } from './providers.js';
-import type { RetryOptions } from './retry.js';
+import type { MidnightConfig, SealedStateStore } from './ledger.js';
+import type { ContractProviders } from './providers.js';
 
 /** A 32-byte zero, for an argument a circuit takes and does not read; `persistentCommit` never yields it. */
 export const ZERO_32: Hex = '00'.repeat(32);
@@ -33,23 +31,11 @@ export interface ContractStateRead {
 export class AccountReads {
   constructor(
     protected cfg: MidnightConfig,
-    protected sponsor: FeeSponsor,
     protected blobs: SealedStateStore,
     /** Resolves an account id to its deployed contract address. */
     protected addressOf: (accountId: string) => Promise<string | null>,
-    /** Built once by `midnightProviders()`; lazy, so building this needs no node. */
-    protected providers: () => Promise<AccountProviders>,
-    /** Only for a process that deploys; a client that calls an existing account holds none of it. */
-    protected deployment?: {
-      /** Where a new account's address is recorded, so `addressOf` finds it on the next call. */
-      register: (accountId: string, address: string) => Promise<void>;
-      /** Set where companies are made on their founding signer's device, which is every chain deployment. */
-      fromTheFoundingSigner?: true;
-      /** The maintenance authority a deploy from this process would give the account. */
-      maintenanceAuthority?: MaintenanceAuthorityChoice;
-      /** Passed through so a script keeps its own logging. */
-      retry?: RetryOptions;
-    }
+    /** What the chain is read through, built once; lazy, so building this needs no node. */
+    protected providers: () => Promise<Pick<ContractProviders, 'publicDataProvider'>>
   ) {}
 
   /** The account's ledger as the compiled contract reads it from the indexer now, or null with no state. */

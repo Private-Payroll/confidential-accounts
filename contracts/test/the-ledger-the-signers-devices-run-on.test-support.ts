@@ -21,8 +21,8 @@ import {
   type KeptOnThisDevice,
   sealedOnThisDevice
 } from 'vaults-web-shared/in-flight-on-this-device.js';
+import { type DepositInFlight, type DepositsInFlight } from 'vaults-web-shared/private-deposit-in-flight.js';
 import { type PaymentInFlight, type PaymentsInFlight } from 'vaults-web-shared/vault-payment-in-flight.js';
-import { type DepositInFlight, type DepositsInFlight } from 'vaults-web-shared/vault-private-deposit.js';
 
 import * as accountModule from '../managed/contract/index.js';
 import * as vaultModule from '../managed-vault/contract/index.js';
@@ -118,6 +118,8 @@ export class Chain {
   everCreated = new Map<string, Set<string>>();
   /* The state each deploy left at its address, as an indexer answers for the deploy of a contract. */
   deploys = new Map<string, L.ContractState>();
+  /* The whole chain as the block of each deploy left it, as an indexer answers for any contract at that block. */
+  whenDeployed = new Map<string, L.LedgerState>();
   events = new Map<string, L.Event[]>();
   applied: { name: string; ok: boolean; error: string; tx: ChainTransaction }[] = [];
   apply(tx: ChainTransaction): { ok: boolean; error: string } {
@@ -143,8 +145,10 @@ export class Chain {
     if (ok) {
       for (const intent of tx.intents?.values() ?? []) {
         for (const action of intent.actions ?? []) {
-          if ('initialState' in action && action.address !== undefined)
+          if ('initialState' in action && action.address !== undefined) {
             this.deploys.set(String(action.address).toLowerCase(), action.initialState);
+            this.whenDeployed.set(String(action.address).toLowerCase(), next);
+          }
         }
       }
       /* Each transaction is its own block, so the commitment tree's root is one a later spend may prove against. */

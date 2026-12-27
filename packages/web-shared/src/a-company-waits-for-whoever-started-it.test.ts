@@ -294,7 +294,7 @@ describe("what a person's devices kept of each company they have not finished", 
       ...acme,
       recorded: true,
       signed: [{ tx: 'x', signature: { tag: 'schnorr', value: 'y' } }],
-      deploy: { account: accountAddressFrom('a'.repeat(64)), tx: 't', insert: [] }
+      deploy: { account: accountAddressFrom('a'.repeat(64)), tx: 't' }
     };
     const both = keyring.creationsInOneRecord({
       accounts: {},

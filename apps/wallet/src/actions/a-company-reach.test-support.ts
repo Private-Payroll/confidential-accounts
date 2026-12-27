@@ -8,8 +8,9 @@ import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.
 import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
-import type { AnsweredCall } from 'vaults-web-shared/records-source.js';
+import type { OneOffRaisedHere } from 'vaults-web-shared/one-off-under-way.js';
 import type { ChargeInFlight } from 'vaults-web-shared/run-charged-here.js';
+import type { AnsweredCall } from 'vaults-web-shared/service-asks.js';
 import { type SuperAdminWorker, superAdminWorkerOver } from 'vaults-web-shared/super-admin-asks.js';
 import { aOneSeatDirectory, ONE_SEATS_COMMITTEE } from 'vaults-web-shared/testing/a-companys-records-read-here.js';
 import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
@@ -21,6 +22,7 @@ import { expect } from 'vitest';
 
 import EN from '../locales/en.json' with { type: 'json' };
 import type { ApproveProposalReach } from './approve-proposal.js';
+import { askedAsTheRunnerAsks } from './asked-as-the-runner-asks.test-support.js';
 import type { CompanyChain, CompanyReach } from './company-reach.js';
 import { type ActKeyring, type StepContext, StepRefused } from './definition.js';
 import type { InviteReach } from './invite.js';
@@ -146,6 +148,8 @@ export const aCompanyReachServing = <
     ownCopy: neverAsked("the seat's own copy of a vault's secret"),
     ownPayKey: neverAsked("the seat's own copy of the company's pay key"),
     chain: aChainServing({}),
+    /* No wallet stood in: a step that sends is refused, so a test of one hands its own. */
+    handOver: { path: 'chain' as const },
     opener: {
       signerId: served.seat.signerId,
       keyOf: neverAsked('a version key opened'),
@@ -184,7 +188,6 @@ export interface StepStandIns {
   readonly confirm?: StepContext['confirm'];
   /** The keys the wallet holds, where the test's own words make them; absent, `HELD`. */
   readonly held?: StepContext['held'];
-  readonly relay?: StepContext['relay'];
   readonly sentByTheWallet?: StepContext['sentByTheWallet'];
   readonly movesWhoHolds?: StepContext['movesWhoHolds'];
   readonly show?: StepContext['show'];
@@ -205,26 +208,26 @@ export const aKeyringReading = (read: () => Keyring, keep: ActKeyring['keep'] = 
 });
 
 /** A step's whole context as the runner hands it, over the calls `call` answers. */
-export const aStepContext = (s: StepStandIns): StepContext =>
-  stepOverItsCall({
+export const aStepContext = (s: StepStandIns): StepContext => {
+  const asks = askedAsTheRunnerAsks(s.intent, s.confirm);
+  return stepOverItsCall({
     intent: s.intent,
     asker: ASKER,
     person: s.person === undefined ? 'usr_a' : s.person,
     held: s.held ?? HELD,
     at: { step: s.step ?? 3, steps: s.steps },
     signal: new AbortController().signal,
-    relay: s.relay ?? nothingElse('a bare relay'),
-    call: s.call ?? (async () => ({ status: 200, body: {} })),
+    call: asks.counted(s.call ?? (async () => ({ status: 200, body: {} }))),
     tell: s.tell,
     show: s.show ?? (() => undefined),
-    confirm: s.confirm ?? (async () => undefined),
+    confirm: asks.confirm,
     releaseReadKeys: nothingElse('handing a page read keys'),
     sentByTheWallet: s.sentByTheWallet ?? nothingElse('sending straight to the chain'),
-    seenOnTheChain: nothingElse('waiting to be seen on the chain'),
     movesWhoHolds: s.movesWhoHolds ?? nothingElse('moving who holds the company'),
     keyring: s.keyring !== undefined ? s.keyring : aKeyringReading(() => s.keys),
     ...(s.registryEntryOwed === undefined ? {} : { registryEntryOwed: s.registryEntryOwed })
   });
+};
 
 /** An approval's reach whose every kind refuses by name, but for what `over` hands it. */
 export const anApprovalReach = (over: Partial<ApproveProposalReach> = {}): ApproveProposalReach => ({
@@ -279,13 +282,11 @@ export const aSuperAdminWorkerListing = (
 /** The channel to the page for an action that runs on one window: `served` answers, and the rest takes what it is handed and says nothing back. */
 export const anActingChannel = (served: Pick<ActingChannel, 'call'> & Partial<ActingChannel>): ActingChannel => ({
   step: () => true,
-  relay: async () => 'relayed',
   keep: async () => {
     throw new Error("this test's page is never handed saved keys");
   },
   answer: () => true,
   refuse: () => true,
-  progress: () => true,
   over: () => false,
   stop: () => undefined,
   ...served
@@ -370,5 +371,6 @@ export const anInviteReach = (over: Partial<InviteReach> = {}): InviteReach => (
 /** Where a payment and a charge on their way are kept, in memory, for a test that makes one. */
 export const keptInMemory: NonNullable<OneOffPaymentReach['kept']> = () => ({
   payments: inFlightInMemory<PaymentInFlight>(),
-  charges: inFlightInMemory<ChargeInFlight>()
+  charges: inFlightInMemory<ChargeInFlight>(),
+  oneOffs: inFlightInMemory<OneOffRaisedHere>()
 });

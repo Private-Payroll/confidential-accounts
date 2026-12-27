@@ -15,6 +15,7 @@ import {
   startNonceSecret,
   startNonceSecretAgain
 } from 'vaults-core/midnight/company-nonce-secret.js';
+import type { ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
 import { assertWireRecord, toWire, type WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import { directoryEntryMade, type DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
 import { attemptsFromJournalVersions, PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
@@ -32,8 +33,9 @@ import { describe, expect, it } from 'vitest';
 
 import { fileTheChainsSecretAsTheNewest, fileThePoolTheChainHolds } from './deposit-on-device.js';
 import { deviceVaultHoldings } from './device-vault-holdings.js';
-import { FilingNotBelieved, HttpSealedPoolStore } from './http-sealed-pool-store.js';
-import type { InvitationSend as WireSend } from './invitation-on-device.js';
+import { HttpSealedPoolStore } from './http-sealed-pool-store.js';
+import type { InvitationSend as WireSend } from './invitation-refusals.js';
+import { FilingNotBelieved } from './sealed-store-refusals.js';
 import { leavesOfTheContract, seatOpenedFor } from './testing/directory-seats.js';
 import { retirementsOnChain } from './testing/directory-seats.js';
 import {
@@ -171,16 +173,24 @@ const seatsNow = (...seated: Signer[]): AccountHoldersRead => ({
   foundingCommittee: [ADA.committeeKey],
   account: ACCOUNT
 });
-/** The records route, in memory, as the page's store reaches it. */
+/** The company's records beside each set of stores: every version filed entered by its filer. */
+const booksOf = new WeakMap<Map<WireRecord, MemorySealedPoolStore>, ReturnType<typeof aCompanysRecords>>();
+const bookOf = (kept: Map<WireRecord, MemorySealedPoolStore>) =>
+  booksOf.get(kept) ?? booksOf.set(kept, aCompanysRecords(CO)).get(kept)!;
+/** The records route, in memory, as the page's store reaches it: what `who` files is entered with it. */
 const routeOver =
-  (kept: Map<WireRecord, MemorySealedPoolStore>): WireSend =>
+  (kept: Map<WireRecord, MemorySealedPoolStore>, who: Signer): WireSend =>
   async (path, init) => {
-    const m = path.match(/\/api\/accounts\/[^/]+\/vaults\/([0-9a-f]{64})\/records\/([a-z-]+)(?:\/(versions|\d+))?$/u)!;
+    const m = path.match(/\/api\/accounts\/[^/]+\/vaults\/([0-9a-f]{64})\/records\/([a-z-]+)(?:\/(versions|\d+))?$/u);
+    if (m === null) return { status: 404, body: {} };
     const [vault, record, tail] = [m[1]!, assertWireRecord(m[2]), m[3]];
     const store = kept.get(record) ?? kept.set(record, new MemorySealedPoolStore()).get(record)!;
     if (init.method === 'PUT') {
       const w = JSON.parse(init.body!);
       await store.put(vault, JSON.parse(w.body));
+      await bookOf(kept)
+        .enteredBy(who.signing.secret)
+        .enter(w.entries.map(({ filedBy: _signed, ...body }: ManifestEntry) => body));
       return { status: 201, body: { filed: true, record, version: w.version, digest: w.digest } };
     }
     if (tail === 'versions')
@@ -198,10 +208,6 @@ const attestedBy = (s: Signer, n: number): Attested => ({
   statement: signRecordsKey(identityFromSecret(new Uint8Array(32).fill(n)), LABEL, ACCOUNT, s.companyKey, s.seat)
 });
 const everySeatAttested: Attested[] = [attestedBy(ADA, 1), attestedBy(BO, 2)];
-/** The company's records beside each set of stores: every version filed entered by its filer. */
-const booksOf = new WeakMap<Map<WireRecord, MemorySealedPoolStore>, ReturnType<typeof aCompanysRecords>>();
-const bookOf = (kept: Map<WireRecord, MemorySealedPoolStore>) =>
-  booksOf.get(kept) ?? booksOf.set(kept, aCompanysRecords(CO)).get(kept)!;
 /** The company's records founded with Ada's and Bo's entries anchored, so a filing anchored later is judged by them. */
 const foundedBookOf = (kept: Map<WireRecord, MemorySealedPoolStore>) =>
   booksOf
@@ -226,7 +232,7 @@ const deviceOf = (
 ) => {
   /* One view of the company for the whole device, as a step holds it: every store it opens reads and writes through it. */
   const reach = storeReachOver(
-    readRoutesOverSend(routeOver(kept), { directory: 'empty', newest: 'none-entered' }),
+    readRoutesOverSend(routeOver(kept, who), { directory: 'empty' }),
     CO,
     manifestInto(bookOf(kept).enteredBy(who.signing.secret))
   );

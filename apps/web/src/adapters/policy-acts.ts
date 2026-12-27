@@ -1,73 +1,72 @@
-import { privateAmount, type PrivateAmount } from 'vaults-ui';
 import {
-  assets,
-  formatAmount,
-  parseAmount,
   type Asset,
   type AssetId,
-  type AssetRegistry
+  type AssetRegistry,
+  assets,
+  formatAmount,
+  parseAmount
 } from 'vaults-core/core/assets.js';
 import {
-  changeHoldersOf,
-  whatAChangeCosts,
   type ChangeCost,
   type ChangeHolders,
+  changeHoldersOf,
   type GovernanceChangeAsked,
-  type PublicFact
+  type PublicFact,
+  whatAChangeCosts
 } from 'vaults-core/core/change-costs.js';
 import {
   POLICY_BANDS,
   POLICY_PERIODS,
-  policyPeriodNamed,
-  type PolicyPeriodId
+  type PolicyPeriodId,
+  policyPeriodNamed
 } from 'vaults-core/midnight/spending-policy-record.js';
-import { HttpCompanyRecordStore } from 'vaults-web-shared/http-sealed-pool-store.js';
+import { type PrivateAmount, privateAmount } from 'vaults-ui';
+import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
+import { CompanyRecordRead } from 'vaults-web-shared/company-record-read.js';
 import {
   countOf,
   PROPOSAL_ACTED,
   proposalOutcomeOf,
   setPolicyBarInTheWallet,
   setSpendingPolicyInTheWallet,
-  thresholdProblem,
-  type ThresholdProblem
+  type ThresholdProblem,
+  thresholdProblem
 } from 'vaults-web-shared/proposal-in-the-wallet.js';
-import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { spendingPoliciesFor } from 'vaults-web-shared/spending-policies-reach.js';
 import {
-  spendingPoliciesHere,
   type PolicyPair,
+  spendingPoliciesHere,
   type SpendingPolicyDoors,
   type SpendingPolicyStanding
 } from 'vaults-web-shared/spending-policy-read-here.js';
-import { Fault, FAULT } from '../faults.js';
-import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
-import { READ, type Read } from './reads.js';
-import { namedBefore } from './named-before.js';
-import { storeReachIn, type PageView } from './filing-judge.js';
-import { refusalOf, SEAT_REFUSALS, type ActRefusal } from './refusals.js';
-import { ACCOUNT_ORIGIN } from './session.js';
-import { seatAndRecordsHere, type SeatAndRecordsHere } from './vault-private-money.js';
+import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
 
-/*
- * THE POLICIES PAGE'S REACH INTO THE COMPANY AND ITS WALLET. A vault's spending policy is read on this device through the one
- * reader the wallet also uses, with the seat and company key the person's wallet released for this tab and no way to file; what the
- * account holds (approvals, bars, seats) is asked of the person's own wallet, which reads it off the chain; and a new policy, a new
- * bar and their carrying out are asked of the wallet as acts. The page judges no role: a refusal is the wallet's and is told as such.
- */
+import { FAULT, Fault } from '../faults.js';
+import { type PageView, storeReachIn } from './filing-judge.js';
+import { namedBefore } from './named-before.js';
+import { READ, type Read } from './reads.js';
+import { type ActRefusal, refusalOf, SEAT_REFUSALS } from './refusals.js';
+import { ACCOUNT_ORIGIN } from './session.js';
+import { type SeatAndRecordsHere, seatAndRecordsHere } from './vault-private-money.js';
+
+/* The policies page's reach into the company and its wallet: a policy is read on this device through the reader the wallet
+ * uses, what the account holds is the wallet's own read of the chain, and every change is an act the wallet is asked for. */
 
 export {
-  POLICY_PERIODS,
-  whatAChangeCosts,
   type ChangeCost,
   type ChangeHolders,
   type GovernanceChangeAsked,
-  type PublicFact
+  POLICY_PERIODS,
+  type PublicFact,
+  whatAChangeCosts
 };
 
+/** The part only a period of a length no name offers carries. */
+const DAYS = 'days';
 type PeriodNamed = ReturnType<typeof policyPeriodNamed>;
 const inDays = (named: PeriodNamed): named is Extract<PeriodNamed, { readonly days: number }> =>
-  typeof (named as { readonly days?: unknown }).days === 'number';
+  DAYS in named && typeof named.days === 'number';
 
 /** A policy's period, by the name of a length it is offered in, or, for any other length, in days. */
 export function policyPeriodOf(
@@ -202,7 +201,7 @@ function recordsForPolicies(here: SeatAndRecordsHere, companyId: string): Compan
     runs: notRead,
     /* The company's signed state at the version a policy's keys are made from, read through the view and believed only as a seat the directory names filed it. */
     state: (id) =>
-      new HttpCompanyRecordStore(companyId, storeReachIn(here.view), null, here.judge).at(
+      new CompanyRecordRead(companyId, storeReachIn(here.view), here.judge).at(
         STATE_RECORD.kind,
         id,
         STATE_RECORD.version
@@ -218,7 +217,7 @@ function recordsForPolicies(here: SeatAndRecordsHere, companyId: string): Compan
     oneOffs: {
       at: notRead,
       keys: here.viewingKey,
-      detailsOf: {} as CompanyRecordsHere['oneOffs']['detailsOf'],
+      detailsOf: { shielded: notRead, unshielded: notRead },
       open: notRead,
       treeOf: notRead
     },
@@ -354,18 +353,15 @@ function actedOf(ended: ActOutcome): PolicyActed {
     of: POLICY_ACTED.stopped,
     why,
     partial: PARTLY.has(why),
-    handedOver: ended.relayed > 0 || ended.unconfirmed > 0
+    handedOver: ended.unconfirmed > 0
   };
 }
 
 const onStepOf = (onStep?: (step: number, steps: number) => void) =>
   onStep === undefined ? {} : { onStep: (at: { step: number; steps: number }) => onStep(at.step, at.steps) };
 
-/**
- * Change the approvals any change to a spending policy needs. Refused here, asking the wallet nothing, for a number that is not whole, a bar
- * above the signers seated now, one already in force, or when what the account holds was not read; any seat may raise it, and the wallet
- * judges the rest.
- */
+/** Changes the approvals any change to a spending policy needs. A number that is not whole, is above the signers seated or
+ * is in force already, or an account not read, is refused here without asking the wallet, which judges the rest. */
 export async function raisePolicyBar(
   personId: string,
   view: PageView,
@@ -442,7 +438,7 @@ export async function raisePolicy(
   const terms = termsOf(asked, registry);
   if (terms === null) return { of: POLICY_ACTED.problem, problem: NOT_A_POLICY };
   try {
-    const named = await namedBefore(personId, view);
+    const named = await namedBefore(personId, view, asked.vault);
     if (typeof named === 'string') return refused(named);
     return actedOf(
       await setSpendingPolicyInTheWallet(

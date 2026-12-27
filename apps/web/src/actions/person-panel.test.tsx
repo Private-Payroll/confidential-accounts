@@ -22,7 +22,7 @@ vi.hoisted(() => {
 });
 const kr = vi.hoisted(() => ({
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   steps: [] as { step: number; steps: number }[],
   hold: null as Promise<void> | null,
   company: null as unknown,
@@ -200,7 +200,7 @@ beforeEach(() => {
   kr.user = { id: 'u1' };
   kr.company = records();
   kr.after = null;
-  kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'changed' } };
+  kr.ended = { of: 'done', steps: 4, outcome: { state: 'changed' } };
 });
 afterEach(cleanup);
 
@@ -490,7 +490,7 @@ describe('admitting a person from the panel', () => {
   /* RED WHEN: the wallet is asked to admit another person than the one open, the fingerprint is not sent as read out, or the answer is lost when the records are read again. */
   it('asks the wallet to admit the person open with the fingerprint typed, says so, and keeps saying so after the records are read again', async () => {
     kr.company = records({ peopleBelief: belief([waiting()]) });
-    kr.ended = { of: 'done', steps: 4, relayed: 1, outcome: { state: 'admitted' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'admitted' } };
     kr.after = () => {
       kr.company = records({ peopleBelief: belief([person({ admittedAt: '2026-10-29T10:00:00.000Z' })]) });
     };
@@ -519,7 +519,7 @@ describe('admitting a person from the panel', () => {
   /* RED WHEN: a person added by an unshielded address is asked for a fingerprint, or is sent one. */
   it("asks no fingerprint of a person admitted on their wallet's signed claim, and sends none", async () => {
     kr.company = records({ peopleBelief: belief([waiting({ admitBy: 'claim' })]) });
-    kr.ended = { of: 'done', steps: 4, relayed: 0, outcome: { state: 'already-admitted' } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: 'already-admitted' } };
     await draw();
     await open('e1');
     expect(q('[data-field=fingerprint]')).toBeNull();
@@ -564,7 +564,6 @@ describe('admitting a person from the panel', () => {
       of: 'stopped',
       step: 3,
       steps: 4,
-      relayed: 0,
       unconfirmed: 0,
       why: 'check-failed',
       refused: 'act.admit-person.why.not-believed'
@@ -577,25 +576,20 @@ describe('admitting a person from the panel', () => {
       of: 'stopped',
       step: 3,
       steps: 4,
-      relayed: 1,
-      unconfirmed: 0,
+      unconfirmed: 1,
       why: 'check-failed',
-      refused: 'act.admit-person.why.filed-not-entered'
+      refused: 'act.admit-person.why.not-listed-here'
     };
     await press('[data-action=admit-person]');
-    expect(q('[data-person-stopped=filed-not-entered]')!.textContent).toContain(en('people.why.filed-not-entered'));
+    expect(q('[data-person-stopped=other]')!.textContent).toContain(en('people.why.other'));
     expect(q('[data-partial]')!.textContent).toBe(en('people.partial'));
     expect(kr.reads).toBe(2);
   });
 
-  /* RED WHEN: a stop whose words say nothing was done is shown after the wallet handed over transactions (sent or unconfirmed), the page does not say they may have been sent, or the list is not read again; or a stop that handed over none loses its own words. */
-  it.each([
-    [1, 0],
-    [0, 1],
-    [0, 0]
-  ])(
-    'says transactions may have been sent, in place of "nothing was done", and reads the list again, only when they were: %i sent, %i unconfirmed',
-    async (relayed, unconfirmed) => {
+  /* RED WHEN: a stop whose words say nothing was done is shown after the wallet handed over transactions (which may land), the page does not say they may have been sent, or the list is not read again; or a stop that handed over none loses its own words. */
+  it.each([1, 0])(
+    'says transactions may have been sent, in place of "nothing was done", and reads the list again, only when they were: %i sent',
+    async (unconfirmed) => {
       kr.company = records({ peopleBelief: belief([waiting({ admitBy: 'claim' })]) });
       await draw();
       await open('e1');
@@ -603,7 +597,6 @@ describe('admitting a person from the panel', () => {
         of: 'stopped',
         step: 3,
         steps: 4,
-        relayed,
         unconfirmed,
         why: 'check-failed',
         refused: 'act.admit-person.why.not-found'
@@ -611,7 +604,7 @@ describe('admitting a person from the panel', () => {
       const before = kr.reads;
       await press('[data-action=admit-person]');
       const shown = q('[data-person-stopped=not-found]')!.textContent!;
-      const handed = relayed + unconfirmed > 0;
+      const handed = unconfirmed > 0;
       expect(shown.includes(en('people.sent'))).toBe(handed);
       expect(shown.includes(en('people.why.not-found'))).toBe(!handed);
       expect(kr.reads - before).toBe(handed ? 1 : 0);
@@ -761,7 +754,6 @@ describe('changing a person from the panel', () => {
       of: 'stopped',
       step: 3,
       steps: 4,
-      relayed: 0,
       unconfirmed: 0,
       why: 'check-failed',
       refused: 'act.change-person.why.date-raised'
@@ -785,18 +777,6 @@ describe('the words of the stops, against what the wallet found', () => {
     expect(en('people.why.not-believed')).not.toMatch(/nobody|some record/i);
     expect(en('people.why.not-believed')).toMatch(/This person's record/);
     expect(en('people.why.not-believed')).toMatch(/A signer has to file it again from their own device/);
-  });
-
-  /* RED WHEN: a record the service refused to enter is told as the network not having entered it yet, or the stop does not say that nobody can be admitted until it does, not to try again and who to ask. */
-  it('says the service refused the entry, what that blocks and who resolves it', () => {
-    for (const key of ['people.why.filed-not-entered', 'people.why.filed-not-entered-nor-anchored']) {
-      expect(en(key), key).not.toMatch(/network has/);
-      expect(en(key), key).toMatch(/the service has not accepted its entry in the company's records/);
-      expect(en(key), key).toMatch(/nobody can be admitted or changed/);
-      expect(en(key), key).toMatch(/Do not try again: ask whoever runs the service/);
-    }
-    expect(en('people.why.filed-not-entered-nor-anchored')).toMatch(/The anchor was not made either/);
-    expect(en('people.why.filed-not-entered')).not.toMatch(/anchor/);
   });
 
   /* RED WHEN: the raised-month stop compares with "that month" instead of the newest raised month, or says nothing of a date that is cleared or replaced. */

@@ -40,16 +40,13 @@ describe('no route reads a viewing key from an address', () => {
   /* RED WHEN: a route reads its address anywhere not named here - a whole `req.query`, the raw url, a parsed search - which this cannot see the names in. */
   it('reads its address only where named, and only for what is named', () => {
     expect(reads).toEqual([
-      'account-routes.ts: reported req.originalUrl',
-      'index.ts: reported req.originalUrl',
       'invitations-route.ts: reported req.originalUrl',
       /* `GET /api/payslips?company=co_…&period=YYYY-MM`: a public label and a month. */
       'payslip-routes.ts: company',
       'payslip-routes.ts: period',
       /* `GET /api/payslips/addresses?company=co_…`: a public label. */
       'payslip-routes.ts: company',
-      /* A relay held by another request, then one refused or failed, each written down as every other is. */
-      'proposal-relay-steps.ts: reported req.originalUrl',
+      /* A relay refused or failed, written down as every other is. */
       'proposal-relay-steps.ts: reported req.originalUrl',
       /* `GET .../tree/headers?after=…&limit=…`: the batch to read after and how many, two whole numbers. */
       'record-manifest-route.ts: after',

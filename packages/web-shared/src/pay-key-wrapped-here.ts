@@ -1,5 +1,6 @@
 /** A seat holding the company's newest pay key seals it on the chain to every seat owed it. */
 import { fromHex, type Hex, toHex } from 'vaults-core/core/crypto.js';
+import { saysNothingWasSent } from 'vaults-core/core/nothing-was-sent.js';
 import {
   type NewestPayKey,
   ownPayKeyIn,
@@ -85,8 +86,7 @@ async function ownedHere<T extends { readonly leaf: Hex; readonly sealed: Hex }>
 }
 
 /** Whether nothing says this seal was refused before it was sent: one that went may have failed on the chain. */
-const mayHaveGone = (e: unknown): boolean =>
-  !(typeof e === 'object' && e !== null && 'nothingWasSent' in e && e.nothingWasSent === true);
+const mayHaveGone = (e: unknown): boolean => !saysNothingWasSent(e);
 
 /**
  * Seals the newest pay key this seat holds, checked by its commitment, to itself and each seat owed it with no copy of its

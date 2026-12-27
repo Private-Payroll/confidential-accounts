@@ -1,21 +1,17 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://identity.payroll.example/"}
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render } from '../testing/render.js';
 import type { ReactNode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * EVERY ACTION THAT CAN SEND PAYS FROM THE ACCOUNT PICKED BEFORE THE PASSKEY, AND FROM NO OTHER. Driven from the
- * wallet's own list of actions, so an action added later is held here without editing this file: each action whose
- * route list can carry a transaction to the chain is asked as an ask that pays, runs only on the account picked for
- * it, and, when the wallet the passkey opened is not the one picked, runs nothing and says what to do. The account
- * open last never pays.
- */
+import { act, cleanup, fireEvent, render } from '../testing/render.js';
+
+/* Every action the wallet runs that can send pays from the account picked before the passkey, never the one open last;
+ * the actions are found from the wallet's own list and the doors each is given, so one added later is held here too. */
 
 /* What each run was handed to pay from: the run itself is replaced, so reaching it at all is what "it went on" means. */
 const ran = vi.hoisted(() => ({
-  accounts: [] as Array<number | undefined>,
-  pressOnceOpen: [] as Array<boolean | undefined>
+  accounts: [] as (number | undefined)[],
+  pressOnceOpen: [] as (boolean | undefined)[]
 }));
 
 vi.mock('../actions/runner-screen.js', () => ({
@@ -39,22 +35,23 @@ vi.mock('../actions/runner-screen.js', () => ({
   }
 }));
 
-import { ACT_INTENTS } from 'midnight-identity/profile/act-intents';
-import type { IntentShape } from 'midnight-identity/profile/act-intents';
-import type { Ask } from 'midnight-identity/profile/request';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import en from '../locales/en.json';
-import { ACTIONS, SPENDING_DOORS, reachOf } from '../actions/registry.js';
+import type { IntentShape } from 'midnight-identity/profile/act-intents';
+import { ACT_INTENTS, FEE_SPONSORED, listsRoute } from 'midnight-identity/profile/act-intents';
+import type { Profile } from 'midnight-identity/profile/model';
+import { emptyProfile } from 'midnight-identity/profile/model';
+import type { ActIntentName, ActRequest } from 'midnight-identity/profile/request';
+
 import { OFFER_ORDER } from '../accounts/slot-choice.js';
+import { MAIN_ACCOUNT } from '../accounts/subwallets.js';
+import { ACTIONS, reachOf, SPENDING_DOORS } from '../actions/registry.js';
+import en from '../locales/en.json';
 import { SessionProvider } from '../session.js';
 import { actView } from './approve-asked-views.js';
 import { PaysFromAccount } from './approve-pays-from.js';
-import { OFFERED, forgetPayingPick, keepPayingPick } from './paying-pick.js';
+import { actionPaysFromThePick, isPayingAsk, PAYS_COINS, SENDS_NOTHING } from './approve-slot.js';
 import { firstPickOf } from './approve-window-wallets.js';
-import { emptyProfile } from 'midnight-identity/profile/model';
-import type { Profile } from 'midnight-identity/profile/model';
-import { MAIN_ACCOUNT } from '../accounts/subwallets.js';
-import { PAYS_COINS, SENDS_NOTHING, isPayingAsk } from './approve-slot.js';
+import { forgetPayingPick, keepPayingPick, OFFERED } from './paying-pick.js';
 
 const ASKER = 'https://app.payroll.example';
 const SECRET = newSecret();
@@ -64,18 +61,37 @@ const OTHER = 'fingerprint-of-another-wallet';
 const PICKED_ACCOUNT = 3;
 const OPEN_LAST = 0;
 
-/** Whether an action's own route list can carry a transaction to the chain: a route that sends, or a relay. */
-const canSend = (shape: IntentShape): boolean =>
-  (shape.relays?.length ?? 0) > 0 || (shape.calls ?? []).some((route) => route.sends === true);
+/** Whether an action asks for the fee of a transaction, which only one that sends does. */
+const canSend = (shape: IntentShape): boolean => listsRoute(shape, FEE_SPONSORED);
+
+/** Which of the doors to the person's own accounts a reach holds anywhere inside it, read without calling anything. */
+const doorsIn = (reach: unknown): string[] => {
+  const found = new Set<string>();
+  const seen = new Set<unknown>();
+  const walk = (x: unknown): void => {
+    if (x === null || (typeof x !== 'object' && typeof x !== 'function') || seen.has(x)) return;
+    seen.add(x);
+    for (const [door, f] of Object.entries(SPENDING_DOORS)) if (x === f) found.add(door);
+    if (typeof x === 'object') for (const v of Object.values(x as object)) walk(v);
+  };
+  walk(reach);
+  return [...found].sort();
+};
 
 const shapes = ACT_INTENTS as Readonly<Record<string, IntentShape>>;
-const SENDING = Object.keys(ACTIONS).filter((name) => shapes[name] !== undefined && canSend(shapes[name]!));
+/* The wallet sends its own calls, so an action that sends is found by the doors it is given as well as by its routes. */
+const sendsFromTheWallet = (name: string): boolean => doorsIn(reachOf(name)).length > 0;
+const SENDING = Object.keys(ACTIONS).filter(
+  (name) => sendsFromTheWallet(name) || (shapes[name] !== undefined && canSend(shapes[name]))
+);
 /* A recovery lists no route, yet sends each of its calls straight to the chain from the person's own wallet. */
-const PAYS_FROM_THE_PICK = [...SENDING, 'recovery'];
+const PAYS_FROM_THE_PICK = [...new Set([...SENDING, 'recovery'])];
 
 let asked = 0;
-const askFor = (name: string): Extract<Ask, { kind: 'act' }> =>
-  ({
+const isAnAction = (name: string): name is ActIntentName => Object.hasOwn(ACT_INTENTS, name);
+const askFor = (name: string): ActRequest => {
+  if (!isAnAction(name)) throw new Error(`no action is named ${name}`);
+  return {
     schema: 'midnight-identity/disclosure-request/v1',
     kind: 'act',
     requester: { origin: ASKER, name: 'Payroll', rdns: 'example.payroll' },
@@ -84,7 +100,8 @@ const askFor = (name: string): Extract<Ask, { kind: 'act' }> =>
     expiresAt: Date.now() + 600_000,
     hearsProgress: true,
     intent: { name, fields: {} }
-  }) as unknown as Extract<Ask, { kind: 'act' }>;
+  };
+};
 
 const say = (key: string): string => (en as Record<string, string>)[key] ?? key;
 
@@ -105,28 +122,30 @@ const profileWithTheSite = (): Profile => ({
 
 /** The opened approval screen for this ask, in the wallet whose fingerprint is `opened`, with the account open last. */
 const screenFor = (
-  request: Extract<Ask, { kind: 'act' }>,
+  request: ActRequest,
   opened: string,
   profile: Profile | null = null,
   record: 'profile' | 'unopenable' = 'profile'
 ): ReactNode =>
-  actView({
-    identity: identityFromSecret(SECRET),
-    secret: SECRET,
-    now: Date.now,
-    framing: undefined,
-    opened: { of: record },
-    setChannelState: () => {},
-    channel: null,
-    subwallet: OPEN_LAST,
-    thisWallet: opened,
-    profile,
-    request,
-    consent: { ok: true },
-    walletRecord: undefined,
-    say,
-    atOnce: false
-  } as never);
+  Reflect.apply(actView, undefined, [
+    {
+      identity: identityFromSecret(SECRET),
+      secret: SECRET,
+      now: Date.now,
+      framing: undefined,
+      opened: { of: record },
+      setChannelState: () => undefined,
+      channel: null,
+      subwallet: OPEN_LAST,
+      thisWallet: opened,
+      profile,
+      request,
+      consent: { ok: true },
+      walletRecord: undefined,
+      say,
+      atOnce: false
+    }
+  ]);
 
 const shown = (selector: string): Element | null => document.querySelector(selector);
 
@@ -153,10 +172,10 @@ describe('which actions pay from the account picked', () => {
     const notHeld = Object.keys(ACTIONS).filter((name) => !isPayingAsk(askFor(name)));
     /* RED WHEN: an action is let off the pick without being named as one that sends nothing. */
     expect(notHeld.sort()).toEqual([...SENDS_NOTHING].sort());
-    /* RED WHEN: an action named as sending nothing has a route that sends or a relay. */
+    /* RED WHEN: an action named as sending nothing asks for a transaction's fee. */
     expect([...SENDS_NOTHING].filter((name) => canSend(shapes[name]!))).toEqual([]);
     /* RED WHEN: an action this wallet has no shape for is let off the pick rather than held to it. */
-    expect(isPayingAsk(askFor('an-action-added-later'))).toBe(true);
+    expect(actionPaysFromThePick('an-action-added-later')).toBe(true);
   });
 
   it.each(PAYS_FROM_THE_PICK)('%s is an ask that pays, so its account is picked before the passkey', (name) => {
@@ -194,7 +213,7 @@ describe('an action that can send, opened in the wallet picked, goes on from the
     expect(shown(`[data-action-runs="${PICKED_ACCOUNT}"]`)).not.toBeNull();
     expect(shown('[data-pays-from-refused]')).toBeNull();
     /* RED WHEN: an action that pays only a fee waits for a second press once open, or a deposit stops asking for one. */
-    expect(ran.pressOnceOpen).toEqual([name === 'private-deposit']);
+    expect(ran.pressOnceOpen).toEqual([PAYS_COINS.has(name)]);
   });
 });
 
@@ -228,11 +247,11 @@ describe('the words say what the account picked pays', () => {
 });
 
 describe('an action that pays only a fee keeps paying from the account kept for the site unless another is picked', () => {
-  const feeOnly = PAYS_FROM_THE_PICK.filter((name) => name !== 'private-deposit');
+  const feeOnly = PAYS_FROM_THE_PICK.filter((name) => !PAYS_COINS.has(name));
 
   it("a coin payment's pick starts on the main account, as it always did", () => {
     /* RED WHEN: a deposit's pick before the passkey starts anywhere but the main account of the wallet that opens. */
-    expect(firstPickOf(askFor('private-deposit'))).toBe(MAIN_ACCOUNT);
+    for (const name of PAYS_COINS) expect(firstPickOf(askFor(name)), name).toBe(MAIN_ACCOUNT);
   });
 
   it.each(feeOnly)('%s starts on the account kept for the site, before the passkey and in an open wallet', (name) => {
@@ -247,7 +266,8 @@ describe('an action that pays only a fee keeps paying from the account kept for 
     ran.accounts = [];
     render(<SessionProvider>{screenFor(askFor(name), PICKED, profileWithTheSite())}</SessionProvider>);
     /* RED WHEN: a wallet already open offers a fee-only action any account but the site's first. */
-    expect((shown(`[data-pays-from-open="${SITE_SLOT}"]`) as HTMLInputElement | null)?.checked).toBe(true);
+    const offered = shown(`[data-pays-from-open="${SITE_SLOT}"]`);
+    expect(offered instanceof HTMLInputElement && offered.checked).toBe(true);
   });
 
   it('runs nothing while the account kept for the site is still being read', () => {
@@ -259,20 +279,6 @@ describe('an action that pays only a fee keeps paying from the account kept for 
     expect(shown('[data-reading-offered]')).not.toBeNull();
   });
 });
-
-/** Which of the doors to the person's own accounts a reach holds anywhere inside it, read without calling anything. */
-const doorsIn = (reach: unknown): string[] => {
-  const found = new Set<string>();
-  const seen = new Set<unknown>();
-  const walk = (x: unknown): void => {
-    if (x === null || (typeof x !== 'object' && typeof x !== 'function') || seen.has(x)) return;
-    seen.add(x);
-    for (const [door, f] of Object.entries(SPENDING_DOORS)) if (x === f) found.add(door);
-    if (typeof x === 'object') for (const v of Object.values(x as object)) walk(v);
-  };
-  walk(reach);
-  return [...found].sort();
-};
 
 describe('what each action is given to reach holds the two lists true', () => {
   it("an action named as sending nothing is given no door to the person's accounts", () => {
@@ -312,7 +318,7 @@ const everyAccountGiven = (): Profile => ({
 });
 
 describe('a fee-only action left on the account offered to the site says what that account is, and waits when it should', () => {
-  const leftOnOffered = (): Extract<Ask, { kind: 'act' }> => {
+  const leftOnOffered = (): ActRequest => {
     const request = askFor('pay-run');
     keepPayingPick(request, { walletId: 'w-picked', fingerprint: PICKED, account: OFFERED });
     return request;
@@ -353,7 +359,7 @@ describe('the line naming the account says how it was picked', () => {
     cleanup();
     render(<SessionProvider>{screenFor(askFor('pay-run'), PICKED, profileWithTheSite())}</SessionProvider>);
     act(() => {
-      fireEvent.click(shown('[data-pay-from-open]') as HTMLElement);
+      fireEvent.click(document.querySelector('[data-pay-from-open]')!);
     });
     /* RED WHEN: an account picked in a wallet already open is said to have been picked before the passkey. */
     expect(shown('[data-pays-from-account]')?.textContent).toContain('You picked it here.');

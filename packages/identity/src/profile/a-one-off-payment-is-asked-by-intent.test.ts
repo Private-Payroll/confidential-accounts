@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { readActEnded } from './act-channel.js';
-import * as channel from './act-channel.js';
-import * as request from './request.js';
 import { intentShapeOf, parseAsk, RequestError, routeOf } from './request.js';
 
 /**
@@ -122,25 +120,18 @@ describe('a one-off payment is one act, by intent', () => {
     ).not.toBeNull();
   });
 
-  it("may ask the page only for the company's records, the vault's records, the proposal, its charge and its payment", () => {
+  it("may ask the page only for the company's records, the vault's records, the proposal and its payment", () => {
     const shape = intentShapeOf('one-off-payment')!;
-    /* RED WHEN: the raise, the approval, the charge or the payment is not counted as sent. */
-    for (const [method, path] of [
-      ['POST', '/api/accounts/acc_1/proposals'],
-      ['POST', '/api/accounts/acc_1/proposals/prp_abcdefghijkl/approve'],
-      ['POST', '/api/accounts/acc_1/proposals/prp_abcdefghijkl/charge'],
-      ['POST', `/api/accounts/acc_1/vaults/${VAULT}/payout`],
-      ['POST', `/api/accounts/acc_1/vaults/${VAULT}/public-payout`],
-      ['POST', '/api/accounts/acc_1/proven']
-    ] as const) {
-      expect(routeOf(shape, method, path)?.sends, `${method} ${path}`).toBe(true);
-    }
+    /* RED WHEN: the page can be asked to send a payment, which the wallet alone sends. */
+    for (const step of ['payout', 'merge', 'public-payout'])
+      expect(routeOf(shape, 'POST', `/api/accounts/acc_1/vaults/${VAULT}/${step}`), step).toBeNull();
     /* RED WHEN: the one-off's record, the runs, the proposals or the vault's records cannot be read or filed. */
     for (const [method, path] of [
       ['PUT', '/api/accounts/acc_1/records/transfer/one_0123/1'],
       ['GET', '/api/accounts/acc_1/records/transfer/one_0123/1'],
       ['GET', '/api/accounts/acc_1/runs'],
       ['GET', '/api/accounts/acc_1/proposals'],
+      ['POST', '/api/accounts/acc_1/proposals'],
       ['POST', '/api/accounts/acc_1/proposals/prp_abcdefghijkl/standing'],
       ['PUT', `/api/accounts/acc_1/vaults/${VAULT}/records/payment-journal/2`],
       ['POST', '/api/accounts/acc_1/manifest/entries']
@@ -171,7 +162,6 @@ describe('a one-off payment is one act, by intent', () => {
           ended: 'done',
           step: 7,
           steps: 7,
-          relayed: 2,
           unconfirmed: 0,
           outcome
         },
@@ -187,29 +177,5 @@ describe('a one-off payment is one act, by intent', () => {
     /* RED WHEN: the end can carry the amount, the payee or any part the entry does not list. */
     expect(ended({ amount: 250 })).toBeNull();
     expect(ended({ payee: 'mn' })).toBeNull();
-  });
-});
-
-describe('a call is counted as sent only when it carries a transaction', () => {
-  it('writing a proposal down with no transaction is not a send, and with one it is', () => {
-    const shape = intentShapeOf('create-vault')!;
-    const route = routeOf(shape, 'POST', '/api/accounts/acc_1/proposals')!;
-    /* RED WHEN: a proposal written down with nothing for the chain is counted as handed over, so a late answer reads as maybe sent. */
-    expect(request.sendsIn(route, JSON.stringify({ proposal: {}, salt: 'ab' }))).toBe(false);
-    /* RED WHEN: a proposal raised with its transaction is not counted as sent. */
-    expect(request.sendsIn(route, JSON.stringify({ proposal: {}, salt: 'ab', tx: 'AAAA' }))).toBe(true);
-    /* RED WHEN: a body that does not read is taken as carrying nothing, so a send it may be is not counted. */
-    expect(request.sendsIn(route, '{not json')).toBe(true);
-    /* RED WHEN: a route that always sends stops counting, whatever its body. */
-    expect(
-      request.sendsIn(
-        routeOf(shape, 'POST', `/api/accounts/acc_1/vaults/${VAULT}`.replace(`/${VAULT}`, ''))!,
-        undefined
-      )
-    ).toBe(true);
-    /* RED WHEN: a read is counted as a send. */
-    expect(request.sendsIn(routeOf(shape, 'GET', '/api/accounts/acc_1')!, undefined)).toBe(false);
-    /* RED WHEN: the page's side cannot apply the same rule. */
-    expect(channel.sendsIn).toBe(request.sendsIn);
   });
 });

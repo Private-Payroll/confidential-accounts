@@ -19,7 +19,8 @@ import {
   type ScreenCount,
   type Served,
   servedAs,
-  type Step
+  type Step,
+  vaultStartsFinished
 } from './company-harness.test-support.js';
 import {
   buttonNamed,
@@ -84,6 +85,8 @@ export interface InItsScreen {
   /** What the panel's own root is marked with. */
   readonly root: string;
   readonly draws: string;
+  /** Puts the company in order before each opening and after the last, outside its count. */
+  readonly inOrder?: () => Promise<void>;
   /** The steps of one press on the panel, ending when the panel says it was done. */
   readonly press: readonly Step[];
 }
@@ -147,6 +150,8 @@ export const inItsScreenOn = (company: CompanyOpened): Readonly<Record<string, I
     root: 'create-vault',
     opens: opensOnTheRoot(buttonNamed(/^Create a vault$/u), 'Create a vault', 'create-vault'),
     draws: 'Enter a name to create the vault.',
+    /* A vault left unfinished by a press stops another from being made unasked, and every page then shows it. */
+    inOrder: () => vaultStartsFinished(company),
     press: [
       async () => {
         /* The founding seat's wallet holds the company as the one it created, as the wallet that created the company does. */
@@ -288,9 +293,13 @@ export const panelCountsOn = (company: CompanyOpened) => {
     const c = inItsScreen[name]!;
     servedAs(c.served ?? {});
     const steps: Step[] = [c.opens ?? seesTheRoot(c.root), joined(c.press)];
-    const run = () => openScreenAnd(company, FOUNDER, c.page, c.params(), steps);
+    const run = async () => {
+      await c.inOrder?.();
+      return openScreenAnd(company, FOUNDER, c.page, c.params(), steps);
+    };
     await run();
     const [screen, looked, ...rest] = await run();
+    await c.inOrder?.();
     /* A panel the page draws with the page reads what the page's opening read; its words are those the root shows. */
     await heldWhen(looked!.calls);
     await heldWhen(screen!.calls);

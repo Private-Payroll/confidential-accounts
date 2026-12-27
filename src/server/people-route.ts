@@ -7,7 +7,6 @@ import type { Invite } from 'vaults-core/core/types.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
   assertCompanyRecordId,
-  type CompanyRecordsUnder,
   type PersonStanding,
   type SealedCompanyRecord,
   toCompanyWire
@@ -17,7 +16,7 @@ import { z } from 'zod';
 import type { CompanyAtStore } from '../db/company-at.js';
 import { versionOf } from '../db/postgres-store.js';
 import type { CompanyWriteScopeOf, PersonScopeOf } from '../db/scopes.js';
-import type { PostgresCompanyRecords } from '../db/vault-records.js';
+import type { CompanyRecordsFiledUnder, PostgresCompanyRecords } from '../db/vault-records.js';
 import { personSignedInOf } from './authed.js';
 import { fileCompanyRecord, type FilingAnswer } from './company-records-route.js';
 import { listAsked, READ_AT_ONCE, READ_BODY_LIMIT } from './read-at-once.js';
@@ -103,7 +102,7 @@ export interface PeopleRouteDeps {
 
 /** Where a person's version is filed: their company, its records, the person filed, and the person signed in filing it. */
 interface PersonFiledIn {
-  readonly records: Pick<CompanyRecordsUnder, 'get' | 'put'>;
+  readonly records: Pick<CompanyRecordsFiledUnder, 'get' | 'file'>;
   readonly scope: CompanyWriteScopeOf;
   readonly company: string;
   readonly id: string;

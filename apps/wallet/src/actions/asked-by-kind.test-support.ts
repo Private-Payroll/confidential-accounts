@@ -201,7 +201,7 @@ export const ASKED_WITH_EVERY_PROPOSAL: { readonly why: string; readonly reads: 
       'grant-read': [4],
       invite: [4],
       'raise-waiting-signer': [4],
-      'retire-vault': [4],
+      'retire-vault': [5],
       'set-recovery-window': [4],
       'withdraw-waiting-signer': [4],
       'change-threshold': [5],

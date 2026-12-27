@@ -58,6 +58,8 @@ import { leavingBoundariesHere } from './seats-leaving-here.js';
 import * as seatsLeaving from './seats-leaving-here.js';
 import { type RemovalDoors, removeSignerOnDevice } from './signer-removed-on-device.js';
 import { recordsHereServing } from './testing/a-device-reads-only-what-a-test-serves.js';
+import { enteringInto } from './testing/records-entered.js';
+import { theWalletSends } from './testing/the-persons-wallet-sends.js';
 import { type DirectoryHere } from './vault-page-doors.js';
 
 export const onDevice = { ...seatsLeaving, ...retirementSigned };
@@ -216,6 +218,8 @@ export const aCompany = (
   /* The account's count of signers removed, and whether the next carrying out fails as a fee paid for nothing. */
   let removals = 0;
   let failsOnce = false;
+  /* Whether the account this wallet reads still seats a signer once their removal's proposal closed. */
+  let seatStays = false;
   /* Seats the chain holds that the roster this device believes has not admitted: counted by no vault check, and as no admin. */
   const notAdmitted = new Set<string>();
   /* Whether every proposal the service keeps was filed and never raised on the chain. */
@@ -355,6 +359,8 @@ export const aCompany = (
       keyFiling?: (change: RotateChange, signedFor: number) => Promise<{ version: number; anchor: object }>;
     } = {}
   ) => {
+    /* The raise written down and not yet sent: what the chain holds once the wallet sends it. */
+    let raising: (() => void) | null = null;
     const doors: RemovalDoors = {
       service: {
         callState: async () => ({ account: ACCOUNT, blockHash: 'b', accountState: 'AS', parameters: 'PP' }),
@@ -385,94 +391,100 @@ export const aCompany = (
             newThreshold?: number;
             retirement?: RetirementTerms;
           };
-          log.push(
-            `raise remove ${sealed.leaf === BO.seat ? 'bo' : sealed.leaf === DEE.seat ? 'dee' : sealed.leaf}${sealed.newThreshold === undefined ? '' : ` needing ${sealed.newThreshold}`}`
-          );
-          /* The raise passes the head the chain held as it was built; what lands with it in its block counts at its raise. */
-          const head = raisePasses ?? headOf(batches);
-          const meanwhile = whileTheRaiseIsSent;
-          whileTheRaiseIsSent = null;
-          meanwhile?.();
-          const atRaise = { head: headOf(batches), seatBar: bar };
-          clock += 1;
-          rounds.set(body.proposal.id, {
-            /* The raise counts as its raiser's approval, as the account's `propose` counts it. */
-            id: body.proposal.id,
-            chainId: body.proposal.chainId,
-            status: 'open',
-            approvalCount: 1,
-            raisedAt: 'now',
-            removals,
-            onChainAt: clock,
-            head,
-            atRaise,
-            filing: body.proposal,
-            opened: {
+          raising = () => {
+            log.push(
+              `raise remove ${sealed.leaf === BO.seat ? 'bo' : sealed.leaf === DEE.seat ? 'dee' : sealed.leaf}${sealed.newThreshold === undefined ? '' : ` needing ${sealed.newThreshold}`}`
+            );
+            /* The raise passes the head the chain held as it was built; what lands with it in its block counts at its raise. */
+            const head = raisePasses ?? headOf(batches);
+            const meanwhile = whileTheRaiseIsSent;
+            whileTheRaiseIsSent = null;
+            meanwhile?.();
+            const atRaise = { head: headOf(batches), seatBar: bar };
+            clock += 1;
+            rounds.set(body.proposal.id, {
+              /* The raise counts as its raiser's approval, as the account's `propose` counts it. */
+              id: body.proposal.id,
               chainId: body.proposal.chainId,
-              digest: 'dd'.repeat(32),
-              vault: '00'.repeat(32),
-              salt: SALT,
-              summary: envelope.summary,
-              filedBy: body.proposal.filedBy.publicKey,
-              /* A change other than a removal is opened as no change this file follows. */
-              ...(envelope.kind !== 'remove-signer'
-                ? {}
-                : {
-                    governance: {
-                      kind: 'remove-signer' as const,
-                      leaf: sealed.leaf,
-                      ...(sealed.newThreshold === undefined ? {} : { threshold: String(sealed.newThreshold) }),
-                      retirement: digestOf(sealed.leaf, sealed.retirement)
-                    }
-                  }),
-              ...(sealed.retirement === undefined ? {} : { retirement: sealed.retirement })
-            }
-          });
-          return page(body.proposal.id);
-        },
-        send: async (id) => page(id),
-        approve: async (id) => {
-          const r = rounds.get(id)!;
-          readsAtApproval = reads;
-          log.push(`approve by ${p.name}`);
-          rounds.set(id, { ...r, approvalCount: (r.approvalCount ?? 0) + 1 });
-          return page(id);
+              status: 'open',
+              approvalCount: 1,
+              raisedAt: 'now',
+              removals,
+              onChainAt: clock,
+              head,
+              atRaise,
+              filing: body.proposal,
+              opened: {
+                chainId: body.proposal.chainId,
+                digest: 'dd'.repeat(32),
+                vault: '00'.repeat(32),
+                salt: SALT,
+                summary: envelope.summary,
+                filedBy: body.proposal.filedBy.publicKey,
+                /* A change other than a removal is opened as no change this file follows. */
+                ...(envelope.kind !== 'remove-signer'
+                  ? {}
+                  : {
+                      governance: {
+                        kind: 'remove-signer' as const,
+                        leaf: sealed.leaf,
+                        ...(sealed.newThreshold === undefined ? {} : { threshold: String(sealed.newThreshold) }),
+                        retirement: digestOf(sealed.leaf, sealed.retirement)
+                      }
+                    }),
+                ...(sealed.retirement === undefined ? {} : { retirement: sealed.retirement })
+              }
+            });
+          };
+          return { id: body.proposal.id, chainId: body.proposal.chainId, status: 'open' };
         },
         standing: async (id) => {
           const meanwhile = atNextStanding;
           atNextStanding = null;
           meanwhile?.();
           return page(id);
-        },
-        carry: async (id, body) => {
-          const removal = lastOrder?.circuit === 'removeSignerAndSetThreshold' ? lastOrder : null;
-          const r = rounds.get(id)!;
-          /* The account's own checks, in its own order. */
-          if (r.status !== 'open' || withdrawnOnChain.has(r.chainId.toLowerCase()))
-            throw new Error('there is no open proposal with that id');
-          if (r.removals !== removals)
-            throw new Error('a signer has been removed or replaced since this was raised; raise it again');
-          if (removal !== null && (r.approvalCount ?? 0) < bar) throw new Error('not enough approvals');
-          if (removal !== null && !chain.has(removal.leaf))
-            throw new Error('that signer is not seated on this account');
-          if (failsOnce) {
-            failsOnce = false;
-            log.push('carry failed');
-            throw new Error('the fee was paid and nothing was written');
-          }
-          log.push(
-            `carry ${body.circuit}${removal?.removing ? ' removing' : ''}${removal !== null && removal.threshold !== '0' ? ` needing ${removal.threshold}` : ''}`
-          );
-          if (removal !== null) {
-            chain.delete(removal.leaf);
-            recordedOnChain.set(removal.leaf, removal.retirement.toLowerCase());
-            carriedAt.set(removal.leaf, [{ proposal: r.chainId, ...r.atRaise }]);
-            removals += 1;
-          }
-          rounds.set(id, { ...r, status: 'executed' });
-          return page(id);
         }
       },
+      /* The person's own wallet: the chain takes the call this device last built, or refuses it as the account would. */
+      handOver: theWalletSends((_tx, { circuit }) => {
+        if (circuit === 'propose') {
+          const raise = raising;
+          raising = null;
+          raise?.();
+          return;
+        }
+        const built = lastOrder !== null && 'proposal' in lastOrder ? String(lastOrder.proposal) : '';
+        const r = [...rounds.values()].find((x) => x.chainId === built)!;
+        if (circuit === 'approve') {
+          readsAtApproval = reads;
+          log.push(`approve by ${p.name}`);
+          rounds.set(r.id, { ...r, approvalCount: (r.approvalCount ?? 0) + 1 });
+          return;
+        }
+        const removal = lastOrder?.circuit === 'removeSignerAndSetThreshold' ? lastOrder : null;
+        /* The account's own checks, in its own order. */
+        if (r.status !== 'open' || withdrawnOnChain.has(r.chainId.toLowerCase()))
+          throw new Error('there is no open proposal with that id');
+        if (r.removals !== removals)
+          throw new Error('a signer has been removed or replaced since this was raised; raise it again');
+        if (removal !== null && (r.approvalCount ?? 0) < bar) throw new Error('not enough approvals');
+        if (removal !== null && !chain.has(removal.leaf)) throw new Error('that signer is not seated on this account');
+        if (failsOnce) {
+          failsOnce = false;
+          log.push('carry failed');
+          throw new Error('the fee was paid and nothing was written');
+        }
+        log.push(
+          `carry ${circuit}${removal?.removing ? ' removing' : ''}${removal !== null && removal.threshold !== '0' ? ` needing ${removal.threshold}` : ''}`
+        );
+        if (removal !== null) {
+          if (!seatStays) chain.delete(removal.leaf);
+          recordedOnChain.set(removal.leaf, removal.retirement.toLowerCase());
+          carriedAt.set(removal.leaf, [{ proposal: r.chainId, ...r.atRaise }]);
+          removals += 1;
+        }
+        rounds.set(r.id, { ...r, status: 'executed' });
+      }),
       builder: {
         governedCall: async ({ order, material }) => {
           if (order.circuit === 'approve' && approvedBy.has(`${order.proposal}:${material.signingSecret}`)) {
@@ -557,7 +569,7 @@ export const aCompany = (
         keyEpoch: 0,
         salt: () => SALT,
         newId: () => `prp_removal${String(rounds.size + 1).padStart(5, '0')}`,
-        entered: { enter: async () => undefined }
+        entered: enteringInto(async () => undefined)
       },
       approvers: async () =>
         approverRosterFrom({
@@ -713,6 +725,9 @@ export const aCompany = (
       const r = rounds.get(id)!;
       approvedBy.add(`${r.chainId}:${who.signing.secret}`);
       rounds.set(id, { ...r, approvalCount: (r.approvalCount ?? 0) + 1 });
+    },
+    seatStays: (stays: boolean) => {
+      seatStays = stays;
     },
     failsOnce: () => {
       failsOnce = true;

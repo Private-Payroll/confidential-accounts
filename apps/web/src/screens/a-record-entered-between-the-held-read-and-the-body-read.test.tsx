@@ -4,10 +4,9 @@
 import './company-harness.test-support.js';
 
 import type { Hex } from 'vaults-core/core/crypto.js';
-import type { RecordsEntered } from 'vaults-web-shared/record-entered-here.js';
 import { storeReachOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { fileVaultInfoHere } from 'vaults-web-shared/vault-info-filed-here.js';
-import { vaultInfoRecordsFor } from 'vaults-web-shared/vault-info-here.js';
+import { vaultInfoRecordsFor } from 'vaults-web-shared/vault-info-records-filed.js';
 import { judgeIn } from 'vaults-web-shared/vault-page-doors.js';
 import { describe, expect, it } from 'vitest';
 
@@ -15,6 +14,7 @@ import {
   ADA,
   CO,
   directoryOf,
+  fileDatabaseOwner,
   KEY,
   sendAs
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
@@ -29,18 +29,17 @@ const VAULT_NAMES = `/api/accounts/${company.fields.record}/records/read`;
 
 /* The versions of each vault's name that this file has filed: a vault's name starts at version 1, and each filing here is made over the version before it. */
 const filed = new Map<number, number>();
-/* The founding seat names a vault again as the product files it, over the version this file last filed for it: entered in the company's records or, when `enters` is false, filed and left unentered. */
+/* The founding seat names a vault again as the product files it, over the version this file last filed for it: entered in the company's records or, when `enters` is false, its entry lost. */
 const named = (name: string, enters: boolean, which: number) => async (): Promise<void> => {
   const over = filed.get(which) ?? 1;
   filed.set(which, over + 1);
-  const entered: RecordsEntered = enters ? ADA.entered : { enter: async () => undefined };
   await fileVaultInfoHere(
     {
       accountId: CO,
       companyKeys: KEY,
       signingSecret: ADA.signingSecret as Hex,
       directory: directoryOf(ADA),
-      entered,
+      entered: ADA.entered,
       records: vaultInfoRecordsFor(
         CO,
         ADA.signingSecret as Hex,
@@ -50,6 +49,8 @@ const named = (name: string, enters: boolean, which: number) => async (): Promis
     },
     { vault: company.vaults()[which]!, name, description: '', over }
   );
+  if (!enters)
+    await fileDatabaseOwner()`DELETE FROM manifest_entries WHERE company = ${CO} AND record_key = ${`company:vault-info:${company.vaults()[which]!}`} AND version = ${over + 1}`;
 };
 /* What `after` read that `before` did not, by name: a read of the company's held answer is all of these, once. */
 const readMore = (

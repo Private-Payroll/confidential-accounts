@@ -1,16 +1,17 @@
 /**
- * **ONE VERSION OF A VAULT'S RECORD THE COMPANY'S RECORDS DO NOT BELIEVE LOSES ONLY ITSELF, FOR A REBUILD**
- * (`HttpSealedPoolStore.versionsBelieved`): the versions believed are kept and the refused one is named with why, while
- * `versions`, which every other reader takes, still refuses the whole list, and `get` still refuses a newest version
- * it does not believe.
+ * For a rebuild (`versionsBelieved`), a version of a vault's record the company's records do not believe loses only itself,
+ * named with why; `versions` still refuses the whole list, and `get` a newest version it does not believe.
  */
-import { describe, expect, it } from 'vitest';
 import { newSigningKeypair, newWrappingKeypair } from 'vaults-core/core/crypto.js';
 import { sealPool } from 'vaults-core/midnight/vault-pool.js';
-import { FilingNotBelieved, HttpSealedPoolStore, type FreshJudge } from './http-sealed-pool-store.js';
-import type { InvitationSend as WireSend } from './invitation-on-device.js';
-import { storeReachOver } from './testing/writes-over-a-send.js';
+import { describe, expect, it } from 'vitest';
+
+import { HttpSealedPoolStore } from './http-sealed-pool-store.js';
+import type { InvitationSend as WireSend } from './invitation-refusals.js';
+import type { FreshJudge } from './sealed-store-reach.js';
+import { FilingNotBelieved } from './sealed-store-refusals.js';
 import { readRoutesOverSend } from './testing/service-routes-in-memory.js';
+import { storeReachOver } from './testing/writes-over-a-send.js';
 
 const VAULT = 'ab'.repeat(32);
 const SIGNING = newSigningKeypair();
@@ -38,13 +39,7 @@ const threeVersionsFiled = async () => {
   for (const version of [1, 2, 3]) {
     await filer.put(
       VAULT,
-      sealPool(
-        VAULT,
-        { notes: [] } as never,
-        [{ id: 'aa'.repeat(32), wrappingPublicKey: WRAPPING.publicKey }],
-        version,
-        'pool'
-      )
+      sealPool(VAULT, { notes: [] }, [{ id: 'aa'.repeat(32), wrappingPublicKey: WRAPPING.publicKey }], version, 'pool')
     );
   }
   /* A store whose company's records refuse the versions named, each with its reason. */

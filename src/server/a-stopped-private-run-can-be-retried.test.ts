@@ -1,19 +1,17 @@
 /**
- * A private run the vault stopped part way is retried from a signer's device, which alone can check its private payments;
- * the served routes refuse a private retry not marked as the device's. Over real HTTP, with named doubles.
+ * A private run the vault stopped part way is retried from a signer's device, which makes the retry's order and payments
+ * again from the company's records, with named doubles.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 vi.mock('midnight-identity/network', async (original) =>
   (await import('../testing/a-test-network.js')).aBuildForTheTestNetwork(original)
 );
-import type { Server } from 'node:http';
 
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { Hex } from 'vaults-core/core/crypto.js';
-import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
 
 import { aDatabaseForTheWholeFile } from '../testing/fresh-store.js';
-import { importTheServer, useOnlyTheseSettings } from '../testing/server-under-test.js';
+import { useOnlyTheseSettings } from '../testing/server-under-test.js';
 
 const database = await aDatabaseForTheWholeFile();
 useOnlyTheseSettings({
@@ -23,11 +21,8 @@ useOnlyTheseSettings({
   APP_ORIGIN: 'https://payroll.example'
 });
 
-const ORIGIN = 'https://payroll.example';
-
-const { SimulatedLedger, SimulatedProofSystem } = await import('vaults-core/core/ledger.js');
+const { SimulatedLedger } = await import('vaults-core/core/ledger.js');
 const { MidnightCommitments } = await import('vaults-core/midnight/commitments.js');
-const { handInWiring } = await import('../wiring/handed-in.js');
 const { walletKeyOf } = await import('vaults-core/core/stored-keys.js');
 const { openAccount } = await import('vaults-core/core/account.js');
 const { AccountService } = await import('../core/account-service.js');
@@ -38,11 +33,10 @@ const { payeeFor } = await import('vaults-core/testing/payees.js');
 const { openSealedRun } = await import('vaults-core/core/run-legs.js');
 const { aCompanysRecordsReadHere } = await import('vaults-web-shared/testing/a-companys-records-read-here.js');
 const { retryOrderHere, retryPaymentsHere } = await import('vaults-web-shared/material-made-here.js');
-const { addressOfSlot, signInWithAWallet } = await import('../testing/wallet-session.js');
+const { addressOfSlot } = await import('../testing/wallet-session.js');
 const { theNetwork } = await import('../network-setting.js');
 const { toHex, newWrappingKeypair, signingPublicKeyOf } = await import('vaults-core/core/crypto.js');
 const { directorySeats } = await import('vaults-web-shared/testing/directory-seats.js');
-const { DEVICE_RAISE_VERSION, paymentsCheckedDigest } = await import('vaults-core/core/device-raise.js');
 const { paysCommitmentOf } = await import('vaults-core/core/proposal-filing.js');
 
 const NETWORK = theNetwork();
@@ -56,36 +50,8 @@ const PRIVATE = SEED_ASSETS.find((a) => a.ledger.shielded !== null)!;
 
 const ledger = new SimulatedLedger(MidnightCommitments);
 const leaves = new Map<string, Hex>();
-const sent: string[] = [];
 /* A double: the simulated ledger records no payments, and a retry is refused until who was paid can be said; here nobody on these runs is. */
 Object.assign(ledger, { paidAmong: async () => ({ known: true, paid: [] }) });
-Object.assign(ledger, {
-  submitProvenCall: async (accountId: string, bytes: Uint8Array, circuit: string) => {
-    const built: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'));
-    sent.push(circuit);
-    const signer = bodyString(built, 'signer');
-    const run = bodyField(bodyField(built, 'order'), 'run');
-    const half = bodyField(bodyField(built, 'order'), 'half');
-    const r = await ledger.proposeRun(
-      accountId,
-      {
-        root: bodyString(run, 'root'),
-        payees: BigInt(bodyString(run, 'payees')),
-        opensAt: BigInt(bodyString(run, 'opensAt')),
-        closesAt: BigInt(bodyString(run, 'closesAt')),
-        vault: bodyString(run, 'vault')
-      },
-      {
-        asset: PRIVATE.code,
-        amount: BigInt(bodyString(half, 'changeAmount')),
-        batchDigest: bodyString(half, 'changeBatchDigest'),
-        salt: bodyString(half, 'proposalSalt')
-      },
-      { signerId: signer, leaf: leaves.get(`${accountId} ${signer}`)! }
-    );
-    return { ref: `tx_${r.proposalId.slice(0, 8)}`, at: r.at };
-  }
-});
 
 /* ── the companies, each with a leg the chain holds, written before the server starts ── */
 
@@ -207,49 +173,6 @@ const seeded = {
   sendsOnce: await aStoppedRun('Sendsonce')
 };
 
-handInWiring({
-  name: 'simulated',
-  commitments: MidnightCommitments,
-  createLedger: () => ledger,
-  createProofSystem: () => new SimulatedProofSystem(),
-  directoryChain: seats.directoryChain
-});
-
-const { app } = await importTheServer();
-
-let server: Server;
-let base: string;
-let token = '';
-
-type Res = { status: number; body: unknown };
-const call = async (method: string, path: string, opts: { token?: string; body?: unknown } = {}): Promise<Res> => {
-  const r = await fetch(base + path, {
-    method,
-    headers: { 'content-type': 'application/json', ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}) },
-    body: opts.body === undefined ? undefined : JSON.stringify(opts.body)
-  });
-  return { status: r.status, body: await r.json().catch(() => null) };
-};
-const post = (path: string, body: unknown) => call('POST', path, { token, body });
-
-beforeAll(async () => {
-  server = await new Promise<Server>((resolve) => {
-    const s = app.listen(0, '127.0.0.1', () => resolve(s));
-  });
-  const a = server.address();
-  if (!a || typeof a === 'string') throw new Error('no port');
-  base = `http://127.0.0.1:${a.port}`;
-  const signedIn = await signInWithAWallet(call, { slot: SLOT, origin: ORIGIN, network: NETWORK });
-  expect(signedIn.userId).toBe(USER);
-  token = signedIn.token;
-});
-afterAll(async () => {
-  await new Promise<void>((r) => server.close(() => r()));
-});
-beforeEach(() => {
-  sent.length = 0;
-});
-
 /* ── what the device would have been handed, and what it would send ─────── */
 
 type Company = (typeof seeded)['written'];
@@ -266,38 +189,9 @@ const recordsHere = (c: Company) =>
 /** What a signer's device pays the people at `indices` of the leg: their recorded payments. */
 const retryPayments = async (c: Company, indices: number[]) =>
   retryPaymentsHere(await recordsHere(c), c.account, c.runId, c.viewingKey as Hex, indices);
-const digestOf = (payments: readonly { kind: string; token: string; amount: string }[]) =>
-  paymentsCheckedDigest(payments);
 
-describe('A RETRY WRITTEN DOWN ON A DEVICE IS SENT ONLY FROM THE CURRENT PAGE, AS THE CALL IT PROVED', () => {
-  const send = (c: Company & { retryId?: string; filer: string }, more: Record<string, unknown>) =>
-    post(`/api/accounts/${c.account}/proposals/${c.retryId}/send`, {
-      tx: Buffer.from('{}').toString('base64'),
-      filer: c.filer,
-      ...more
-    });
-
-  it('3c. A RETRY SEND FROM AN OUT-OF-DATE PAGE, OR CARRYING WHAT THE DEVICE CHECKED, IS REFUSED, AND NOTHING IS SENT', async () => {
-    const c = seeded.written;
-    const asked = (await retryPayments(c, UNPAID)).payments;
-    for (const [why, more, status] of [
-      ['no version', {}, 422],
-      ['another version', { version: DEVICE_RAISE_VERSION + 1 }, 422],
-      [
-        'the digest of what was checked beside the call',
-        { version: DEVICE_RAISE_VERSION, checked: digestOf(asked) },
-        400
-      ]
-    ] as const) {
-      const r = await send(c, more);
-      /* RED WHEN: a retry is sent from a page that may not have checked the vault, or the send route takes more than the call. */
-      expect(r.status, why).toBe(status);
-      expect(bodyField(r.body, 'nothingWasSent'), why).toBe(true);
-    }
-    expect(sent).toEqual([]);
-  });
-
-  it('A SEND OF EXACTLY THE RETRY WRITTEN DOWN GOES OUT', async () => {
+describe('A RETRY WRITTEN DOWN ON A DEVICE IS MADE AGAIN FROM THE RECORDS AS IT WAS WRITTEN', () => {
+  it('IT NAMES THE PEOPLE ASKED FOR AND COMMITS TO THEIR PAYMENTS', async () => {
     const c = seeded.sendsOnce;
     const o = await retryOrderHere(await recordsHere(c), c.account, c.runId, c.viewingKey as Hex, c.retryId);
     /* RED WHEN: the retry written down names other people than the device was asked to retry. */
@@ -310,10 +204,5 @@ describe('A RETRY WRITTEN DOWN ON A DEVICE IS SENT ONLY FROM THE CURRENT PAGE, A
         c.assetBlinding
       )
     );
-    const order = o.order;
-    const built = Buffer.from(JSON.stringify({ signer: c.signer, order })).toString('base64');
-    const ok = await send({ ...c }, { tx: built, version: DEVICE_RAISE_VERSION });
-    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-    expect(sent).toEqual(['propose']);
   });
 });

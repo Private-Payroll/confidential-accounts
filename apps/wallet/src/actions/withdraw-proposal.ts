@@ -6,7 +6,6 @@ import type { ActIntent } from 'midnight-identity/profile/request';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import type { OpenedRound, RoundOnChain } from 'vaults-web-shared/governed-call-builder.js';
 import { nothingWasSentBy, SentAndNotYetSeen, withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
-import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import {
   type KindInTheWallet,
   kindInTheWallet,
@@ -121,19 +120,8 @@ export function withdrawProposalAction(reach: WithdrawProposalReach): ActionDefi
           try {
             const records = companyRecordsFor(r, reach, await pureCircuits());
             const doors = governedDoorsFor(ctx, r, reach, records, handed);
-            const service = governedCallServiceThrough(r.stepView);
             const done = await withdrawOnDevice(
-              {
-                ...doors,
-                service: {
-                  ...doors.service,
-                  /* A withdrawal carrying a proven call is handed to the chain; one without changes only the company's records. */
-                  cancel: (id, body) => {
-                    if (body.tx !== undefined) handed.over = true;
-                    return service.cancel!(id, body);
-                  }
-                }
-              },
+              doors,
               withCompanyKeys({ round: { id: proposal }, chainTime, check: kindRefusal(kind) }, r.companyKeys)
             );
             state = done.withdrawal;

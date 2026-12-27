@@ -1,39 +1,59 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
+
 import { addressFor } from 'midnight-identity';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { NETWORK } from 'midnight-identity/network';
-import { checkShieldedAddress } from 'midnight-identity/wallet/address-shape';
+import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { StepRefused, type StepContext } from './definition.js';
+import { checkShieldedAddress } from 'midnight-identity/wallet/address-shape';
+import type { DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { HeldKeyring } from '../keyring/held-keyring.js';
+import EN from '../locales/en.json' with { type: 'json' };
+import { ActionStopped } from './action-run-shapes.js';
+import { askedAsTheRunnerAsks } from './asked-as-the-runner-asks.test-support.js';
+import type { CompanyReach } from './company-reach.js';
+import { type StepContext, StepRefused } from './definition.js';
+import type * as Invite from './invite.js';
+import type * as Finished from './removal-finished-here.js';
+import type * as Removal from './remove-signer.js';
+import type { RemovalWithin } from './remove-signer.js';
 import { stepOverItsCall } from './step-views.test-support.js';
 
-/*
- * **A SIGNER'S ROLE IS CHANGED IN THE WALLET: THE SEAT REMOVED, THEN THE PERSON INVITED BY ADDRESS AT THE NEW ROLE.** What
- * is pinned: which of the two acts runs is read from the chain and the company's directory, and that act runs as the
- * page would ask for it alone (the removal and the invitation are stood in for here; each has its own tests); what the
- * change cannot be is refused before either runs; and the person confirms the change, with what the removal does on
- * the chain, before anything is raised.
- */
-const t = vi.hoisted(() => ({ ran: [] as Array<{ act: string; fields: Record<string, string>; token?: string }> }));
+/* Which act runs is read from the chain and the directory, and refused before either runs; the person is asked once, with
+ * what the removal does. Both acts are stood in for here: each has its own tests. */
+const t = vi.hoisted(() => ({
+  ran: [] as { act: string; fields: Record<string, string>; token?: string }[],
+  notFinished: null as Error | null
+}));
 vi.mock('./remove-signer.js', async (real) => ({
-  ...(await real<typeof import('./remove-signer.js')>()),
-  removeSignerAction: () => ({
+  ...(await real<typeof Removal>()),
+  removeSignerAction: (_reach: unknown, within?: RemovalWithin) => ({
     check: async () => null,
     steps: (i: ActIntent) => [
+      {
+        title: { key: 'act.remove-signer.step.seat' },
+        run: async (ctx: StepContext) => {
+          await ctx.confirm([...within!.lines(), { key: 'act.remove-signer.confirm.removing' }]);
+          await within!.confirmed(ctx);
+        }
+      },
       {
         title: { key: 'act.remove-signer.step.raise' },
         run: async () => {
           t.ran.push({ act: 'remove-signer', fields: { ...i.fields } });
         }
       },
-      { title: { key: 'act.remove-signer.step.carry' }, notNeeded: () => true, run: async () => {} }
+      { title: { key: 'act.remove-signer.step.carry' }, notNeeded: () => true, run: async () => undefined }
     ]
   })
 }));
 vi.mock('./invite.js', async (real) => ({
-  ...(await real<typeof import('./invite.js')>()),
+  ...(await real<typeof Invite>()),
   inviteAction: (_reach: unknown, own?: { token: string }) => ({
     check: async () => null,
     steps: (i: ActIntent) => [
@@ -46,124 +66,134 @@ vi.mock('./invite.js', async (real) => ({
     ]
   })
 }));
+vi.mock('./removal-finished-here.js', async (real) => ({
+  ...(await real<typeof Finished>()),
+  finishTheRemoval: async (_ctx: unknown, _read: unknown, _reach: unknown, leaf: string) => {
+    t.ran.push({ act: 'finish', fields: { leaf } });
+    if (t.notFinished !== null) throw t.notFinished;
+  }
+}));
 const { changeRoleAction, dropRoleChangeAction } = await import('./change-role.js');
 
 const REMOVAL_DOES = ['retirement', 'other-changes', 'open-runs', 'checks', 'vault-secrets'].map(
   (k) => `act.remove-signer.shown.${k}`
 );
-const WORDS = JSON.parse(readFileSync(new URL('../locales/en.json', import.meta.url), 'utf8')) as Record<
-  string,
-  string
->;
+const WORDS: Readonly<Record<string, string>> = EN;
 const LABEL = drawCompanyLabel();
 const ACCOUNT = 'c0'.repeat(32);
 const LEAF = 'a4'.repeat(32);
 const OTHER = 'a1'.repeat(32);
 const addressOf = (n: number): string =>
-  addressFor(identityFromSecret(new Uint8Array(32).fill(n)).moneyAt(0).zswap, NETWORK as never).bech32;
+  addressFor(identityFromSecret(new Uint8Array(32).fill(n)).moneyAt(0).zswap, NETWORK).bech32;
 const DEES = addressOf(4);
-const coinOf = (address: string): string =>
-  String(checkShieldedAddress(address, NETWORK as never).coinPublicKey).toLowerCase();
+const coinOf = (address: string): string => String(checkShieldedAddress(address, NETWORK).coinPublicKey).toLowerCase();
 
 /* The company as this wallet reads it: the seats the chain holds, the directory's entry for the seat, and the coin key the roster records for it. */
 let company: {
   held: string[];
-  role: string | null;
-  retired: unknown;
+  role: DirectorySeat['role'];
+  retired: DirectorySeat['retired'];
   coin: string | undefined;
   approvals?: number;
-  rights?: unknown;
+  rights?: DirectorySeat['rights'];
   entry?: boolean;
   adopted?: string[];
 };
+type Doors = Parameters<typeof changeRoleAction>[0];
 const reachOf = () => ({
   accountId: 'acc_1',
   label: LABEL,
   account: ACCOUNT,
   companyKeys: {},
-  roster: async () => ({
-    id: 'acc_1',
-    name: 'Acme',
-    notBelieved: [],
-    signers: [
-      {
-        id: 's4',
-        name: 'Dee',
-        status: 'active',
-        leafCommitment: LEAF,
-        ...(company.coin === undefined ? {} : { coinPublicKey: company.coin })
-      }
-    ]
-  }),
-  holders: async () => ({
-    seats: company.held,
-    committee: [],
-    approvals: company.approvals ?? 1,
-    seatBar: 1,
-    policyBar: null,
-    vaultThresholds: [],
-    adoptedVaults: company.adopted ?? [],
-    account: ACCOUNT
-  }),
+  roster: async () =>
+    standIn<Awaited<ReturnType<CompanyReach['roster']>>>({
+      id: 'acc_1',
+      name: 'Acme',
+      notBelieved: [],
+      signers: [
+        {
+          id: 's4',
+          name: 'Dee',
+          status: 'active',
+          leafCommitment: LEAF,
+          ...(company.coin === undefined ? {} : { coinPublicKey: company.coin })
+        }
+      ]
+    }),
+  holders: async () =>
+    standIn<AccountHoldersRead>({
+      seats: company.held,
+      committee: [],
+      approvals: company.approvals ?? 1,
+      seatBar: 1,
+      policyBar: null,
+      vaultThresholds: [],
+      adoptedVaults: company.adopted ?? [],
+      account: ACCOUNT
+    }),
   judges: {
-    directoryHereFor: () => async () => ({
-      dir: {
-        seats: [
-          { seat: OTHER, role: 'admin', retired: null },
-          ...(company.entry === false
-            ? []
-            : [
-                {
-                  seat: LEAF,
-                  role: company.role,
-                  retired: company.retired,
-                  ...(company.rights === undefined ? {} : { rights: company.rights })
-                }
-              ])
-        ]
-      }
-    })
+    directoryHereFor: () => async () =>
+      standIn<DirectoryHere>({
+        dir: {
+          seats: [
+            { seat: OTHER, role: 'admin', retired: null },
+            ...(company.entry === false
+              ? []
+              : [
+                  {
+                    seat: LEAF,
+                    role: company.role,
+                    retired: company.retired,
+                    ...(company.rights === undefined ? {} : { rights: company.rights })
+                  }
+                ])
+          ]
+        }
+      })
   }
 });
-const reach = () => ({
-  chain: () => ({}) as never,
-  builder: () => ({}) as never,
-  pause: async () => {},
-  now: () => 0,
-  commitments: async () => ({}) as never,
-  reachFor: async () => reachOf() as never,
-  afterCarried: async () => ({}) as never
-});
+const reach = () =>
+  standIn<Doors>({
+    chain: () => standIn<ReturnType<Doors['chain']>>({}),
+    builder: () => standIn<ReturnType<Doors['builder']>>({}),
+    pause: async () => undefined,
+    now: () => 0,
+    commitments: async () => standIn<Awaited<ReturnType<Doors['commitments']>>>({}),
+    reachFor: async () => standIn<CompanyReach>(reachOf()),
+    afterCarried: async () => standIn<Awaited<ReturnType<NonNullable<Doors['afterCarried']>>>>({})
+  });
 const intentOf = (role: string, address = DEES): ActIntent =>
-  ({
+  standIn<ActIntent>({
     name: 'change-role',
     fields: { record: 'acc_1', company: LABEL, account: ACCOUNT, leaf: LEAF, role, address, personName: 'Dee' }
-  }) as unknown as ActIntent;
-const keptToken = (): string =>
-  Object.values((saved as { roleChangesKept: Record<string, { token: string }> }).roleChangesKept)[0]!.token;
+  });
 /* The saved keys of the wallet pressing: what press 1 keeps, press 2 reads. */
-let saved: Record<string, unknown> = { accounts: {} };
-const runOf = async (i: ActIntent) => {
-  const told: Array<Record<string, unknown>> = [];
-  const confirmed: Array<readonly { key: string }[]> = [];
-  const ctx = {
+type Saved = Parameters<Parameters<NonNullable<StepContext['keyring']>['keep']>[0]>[0];
+let saved: Saved = { accounts: {} };
+const keptToken = (): string => Object.values(saved.roleChangesKept ?? {})[0]!.token;
+const runOf = async (i: ActIntent, answer: () => void = () => undefined) => {
+  const told: Record<string, unknown>[] = [];
+  const confirmed: (readonly { key: string }[])[] = [];
+  const ctx = standIn<StepContext>({
     intent: i,
     held: { identity: identityFromSecret(newSecret()), account: 0 },
     signal: new AbortController().signal,
     tell: (x: Record<string, unknown>) => {
       told.push(x);
     },
-    confirm: async (lines: readonly { key: string }[]) => {
+    /* The runner's own rule: one question in an act, before anything is handed over. */
+    confirm: askedAsTheRunnerAsks(i, async (lines) => {
       confirmed.push(lines);
-    },
+      answer();
+    }).confirm,
     keyring: {
-      open: () => ({ read: () => saved }),
-      keep: async (f: (k: any) => any) => {
+      open: () => standIn<HeldKeyring>({ read: () => saved }),
+      keep: async (f: (k: Saved) => Saved) => {
         saved = f(saved);
       }
     }
-  } as unknown as StepContext;
-  const action = changeRoleAction(reach() as never);
+  });
+  const action = changeRoleAction(reach());
   expect(await action.check(i, ctx.held)).toBeNull();
   for (const step of action.steps(i)) await step.run(ctx);
   return { told, confirmed: confirmed.flat().map((l) => l.key) };
@@ -173,12 +203,13 @@ const refusalOf = async (p: Promise<unknown>): Promise<{ key: string; says: stri
     () => null,
     (x: unknown) => x
   );
-  expect(e).toBeInstanceOf(StepRefused);
-  return { key: (e as StepRefused).words.key, says: String((e as StepRefused).words.values?.['says'] ?? '') };
+  if (!(e instanceof StepRefused)) throw new Error('the act was not refused by a step', { cause: e });
+  return { key: e.words.key, says: String(e.words.values?.['says'] ?? '') };
 };
 
 beforeEach(() => {
   t.ran.length = 0;
+  t.notFinished = null;
   saved = { accounts: {} };
   company = { held: [OTHER, LEAF], role: 'admin', retired: null, coin: coinOf(DEES), rights: { every: true } };
 });
@@ -195,16 +226,29 @@ describe("A SIGNER'S ROLE IS CHANGED BY THE SEAT'S REMOVAL, THEN AN INVITATION B
     ]);
     expect(told).toContainEqual({ stage: 'remove' });
     /* RED WHEN: the person is not shown, before the removal is raised, all it does: the retirement, other changes and open runs, the checks, and every vault's secret change that holds deposits. */
-    expect(confirmed).toEqual(['act.change-role.confirm.remove', ...REMOVAL_DOES]);
+    expect(confirmed).toEqual([
+      'act.change-role.confirm.remove',
+      ...REMOVAL_DOES,
+      'act.remove-signer.confirm.removing'
+    ]);
     /* The kept change, which the second press is held to. */
-    expect(Object.keys((saved as { roleChangesKept?: object }).roleChangesKept ?? {})).toHaveLength(1);
+    expect(Object.keys(saved.roleChangesKept ?? {})).toHaveLength(1);
+  });
+
+  it('a change the person says no to raises nothing and keeps nothing', async () => {
+    const no = runOf(intentOf('approver'), () => {
+      throw new Error('the person pressed Stop');
+    });
+    await expect(no).rejects.toBeInstanceOf(ActionStopped);
+    /* RED WHEN: the change is kept before the one question is answered, so a change nobody agreed to waits in the saved keys. */
+    expect([t.ran, saved.roleChangesKept]).toEqual([[], undefined]);
   });
 
   it('once the chain no longer holds the seat, a demotion invites the person by the address given at the new role', async () => {
     await runOf(intentOf('approver'));
     const made = keptToken();
     t.ran.length = 0;
-    company = { ...company, held: [OTHER], retired: {} };
+    company = { ...company, held: [OTHER], retired: true };
     const { told, confirmed } = await runOf(intentOf('approver'));
     /* RED WHEN: the second step removes the seat again, or invites at another role, address or name than asked. */
     expect(t.ran).toEqual([
@@ -225,13 +269,39 @@ describe("A SIGNER'S ROLE IS CHANGED BY THE SEAT'S REMOVAL, THEN AN INVITATION B
     expect(told).toContainEqual({ stage: 'invite' });
     expect(confirmed).toEqual(['act.change-role.confirm.invite', 'act.change-role.confirm.every-vault']);
     /* RED WHEN: once the invitation is filed, what the first press kept stays in the saved keys for good. */
-    expect((saved as { roleChangesKept?: object }).roleChangesKept).toEqual({});
+    expect(saved.roleChangesKept).toEqual({});
+  });
+
+  it('a removal the chain carried out and nobody finished is finished whole before the person is invited', async () => {
+    await runOf(intentOf('approver'));
+    t.ran.length = 0;
+    company = { ...company, held: [OTHER], retired: null };
+    const { confirmed } = await runOf(intentOf('approver'));
+    /* RED WHEN: the person is invited while the directory still holds their former seat, so no device believes the new one. */
+    expect(t.ran.map((x) => [x.act, x.fields['leaf'] ?? x.fields['role']])).toEqual([
+      ['finish', LEAF],
+      ['invite', 'approver']
+    ]);
+    /* RED WHEN: what the press finishes, the vault secrets among it, is not shown before it is done. */
+    expect(confirmed).toContain('act.remove-signer.confirm.finishing');
+    expect(confirmed).toContain('act.remove-signer.shown.vault-secrets');
+  });
+
+  it('a removal that cannot be finished yet invites nobody and keeps the change to press again', async () => {
+    await runOf(intentOf('approver'));
+    t.ran.length = 0;
+    company = { ...company, held: [OTHER], retired: null };
+    t.notFinished = new Error('the retirement was not anchored.');
+    /* RED WHEN: an unfinished removal lets the invitation go out all the same. */
+    expect((await refusalOf(runOf(intentOf('approver')))).key).toBe('act.change-role.why.removal-not-finished');
+    expect(t.ran.map((x) => x.act)).toEqual(['finish']);
+    expect(Object.keys(saved.roleChangesKept ?? {})).toHaveLength(1);
   });
 
   it('an approver promoted to admin is removed at the first press and invited as an admin at the second', async () => {
     company = { ...company, role: 'approver' };
     await runOf(intentOf('admin'));
-    company = { ...company, held: [OTHER], retired: {} };
+    company = { ...company, held: [OTHER], retired: true };
     await runOf(intentOf('admin'));
     /* RED WHEN: the second press refuses a promotion to admin as the role the removed seat already held, leaving the person with no seat. */
     expect(t.ran.map((x) => [x.act, x.fields['role'] ?? x.fields['leaf']])).toEqual([
@@ -243,7 +313,7 @@ describe("A SIGNER'S ROLE IS CHANGED BY THE SEAT'S REMOVAL, THEN AN INVITATION B
   it('the second press invites only the address and role the first press confirmed, from the wallet that pressed it', async () => {
     await runOf(intentOf('approver'));
     t.ran.length = 0;
-    company = { ...company, held: [OTHER], retired: {} };
+    company = { ...company, held: [OTHER], retired: true };
     /* RED WHEN: a page sends another person's address, or another role, at the second press and it is invited. */
     expect((await refusalOf(runOf(intentOf('approver', addressOf(9))))).key).toBe('act.change-role.why.not-as-started');
     expect((await refusalOf(runOf(intentOf('initiator')))).key).toBe('act.change-role.why.not-as-started');
@@ -260,7 +330,7 @@ describe("A SIGNER'S ROLE IS CHANGED BY THE SEAT'S REMOVAL, THEN AN INVITATION B
     expect(made).toMatch(/^[0-9a-f]{64}$/u);
     expect(JSON.stringify(told)).not.toContain(made);
     t.ran.length = 0;
-    company = { ...company, held: [OTHER], retired: {} };
+    company = { ...company, held: [OTHER], retired: true };
     const second = await runOf(intentOf('approver'));
     /* RED WHEN: the second press invites under any token but the one the first press kept, or the page is told it then. */
     expect(t.ran.map((x) => [x.act, x.token])).toEqual([['invite', made]]);
@@ -272,7 +342,7 @@ describe("A SIGNER'S ROLE IS CHANGED BY THE SEAT'S REMOVAL, THEN AN INVITATION B
     company = { ...company, rights: { mayApprove: true, everyVault: false, onVaults: [v1, v2] }, adopted: [v1, v2] };
     await runOf(intentOf('approver'));
     t.ran.length = 0;
-    company = { ...company, held: [OTHER], retired: {} };
+    company = { ...company, held: [OTHER], retired: true };
     const { confirmed } = await runOf(intentOf('approver'));
     /* RED WHEN: a seat that held some vaults is invited again on every vault, so a role change widens what it may approve. */
     expect(t.ran[0]!.fields['vaults']).toBe(`${v1},${v2}`);
@@ -285,7 +355,7 @@ describe("A SIGNER'S ROLE IS CHANGED BY THE SEAT'S REMOVAL, THEN AN INVITATION B
     /* RED WHEN: the seat is removed first and only then refused its invitation, so the person who was to keep a seat loses it. */
     const refused = await refusalOf(runOf(intentOf('approver')));
     expect(refused.key).toBe('act.change-role.why.vaults-retired-first');
-    expect([t.ran, (saved as { roleChangesKept?: object }).roleChangesKept]).toEqual([[], undefined]);
+    expect([t.ran, saved.roleChangesKept]).toEqual([[], undefined]);
     expect(WORDS['act.change-role.why.vaults-retired-first']).toMatch(
       /Adopt the retired vault again.*then press again; or .*Invite/u
     );
@@ -296,7 +366,7 @@ describe("A SIGNER'S ROLE IS CHANGED BY THE SEAT'S REMOVAL, THEN AN INVITATION B
     company = { ...company, rights: { mayApprove: true, everyVault: false, onVaults: [v1, v2] }, adopted: [v1, v2] };
     await runOf(intentOf('approver'));
     t.ran.length = 0;
-    company = { ...company, held: [OTHER], retired: {}, adopted: [v1] };
+    company = { ...company, held: [OTHER], retired: true, adopted: [v1] };
     /* RED WHEN: the invitation is refused in words that send the person to name vaults, which this act does not let them do. */
     const refused = await refusalOf(runOf(intentOf('approver')));
     expect(refused.key).toBe('act.change-role.why.vaults-retired');
@@ -320,7 +390,7 @@ describe("A SIGNER'S ROLE IS CHANGED BY THE SEAT'S REMOVAL, THEN AN INVITATION B
       company = { ...company, held: [OTHER, LEAF], retired: null, rights: { every: true }, entry: true };
       await runOf(intentOf('approver'));
       t.ran.length = 0;
-      company = { ...company, held: [OTHER], retired: {}, ...unread };
+      company = { ...company, held: [OTHER], retired: true, ...unread };
       /* RED WHEN: a seat whose rights this device cannot read is invited again on every vault, widening what it may approve. */
       const refused = await refusalOf(runOf(intentOf('approver')));
       expect(refused.key, JSON.stringify(unread)).toBe('act.change-role.why.rights-unread');
@@ -332,35 +402,37 @@ describe("A SIGNER'S ROLE IS CHANGED BY THE SEAT'S REMOVAL, THEN AN INVITATION B
   it('a kept role change is dropped by its own act, and sends nothing', async () => {
     await runOf(intentOf('approver'));
     t.ran.length = 0;
-    const drop = {
+    const drop = standIn<ActIntent>({
       name: 'drop-role-change',
       fields: { record: 'acc_1', company: LABEL, account: ACCOUNT, leaf: LEAF }
-    } as unknown as ActIntent;
-    const told: Array<Record<string, unknown>> = [];
+    });
+    const told: Record<string, unknown>[] = [];
     const confirmed: string[] = [];
-    const ctx = stepOverItsCall({
-      intent: drop,
-      tell: (x: Record<string, unknown>) => {
-        told.push(x);
-      },
-      confirm: async (lines: readonly { key: string }[]) => {
-        confirmed.push(...lines.map((l) => l.key));
-      },
-      call: async () => {
-        throw new Error('dropping a kept role change calls nothing');
-      },
-      keyring: {
-        open: () => ({ read: () => saved }),
-        keep: async (f: (k: any) => any) => {
-          saved = f(saved);
+    const ctx = standIn<StepContext>(
+      stepOverItsCall({
+        intent: drop,
+        tell: (x: Record<string, unknown>) => {
+          told.push(x);
+        },
+        confirm: async (lines: readonly { key: string }[]) => {
+          confirmed.push(...lines.map((l) => l.key));
+        },
+        call: async () => {
+          throw new Error('dropping a kept role change calls nothing');
+        },
+        keyring: {
+          open: () => standIn<HeldKeyring>({ read: () => saved }),
+          keep: async (f: (k: Saved) => Saved) => {
+            saved = f(saved);
+          }
         }
-      }
-    }) as unknown as StepContext;
+      })
+    );
     const action = dropRoleChangeAction();
-    expect(await action.check(drop, {} as never)).toBeNull();
+    expect(await action.check(drop, ctx.held)).toBeNull();
     for (const step of action.steps(drop)) await step.run(ctx);
     /* RED WHEN: a role change abandoned before its invitation stays in the saved keys, or dropping it is not confirmed first. */
-    expect((saved as { roleChangesKept?: object }).roleChangesKept).toEqual({});
+    expect(saved.roleChangesKept).toEqual({});
     expect(confirmed).toEqual(['act.drop-role-change.confirm.drop']);
     expect(told).toContainEqual({ state: 'dropped' });
     told.length = 0;
@@ -405,26 +477,44 @@ describe("A SIGNER'S ROLE IS CHANGED BY THE SEAT'S REMOVAL, THEN AN INVITATION B
       says: expect.stringMatching(/already holds the role admin/u)
     });
     /* RED WHEN: a second removal is raised, or the person invited, while the seat's removal waits to be carried out. */
-    company = { ...company, retired: {} };
+    company = { ...company, retired: true };
     expect((await refusalOf(runOf(intentOf('approver')))).key).toBe('act.change-role.why.removal-under-way');
     expect(t.ran).toEqual([]);
   });
 
   it('every step of the removal and of the invitation is a step of this act, run by the runner, and only the act decided on runs', async () => {
-    const steps = changeRoleAction(reach() as never).steps(intentOf('approver'));
+    const steps = changeRoleAction(reach()).steps(intentOf('approver'));
     /* RED WHEN: the act decided on runs inside one step of this act, out of reach of the runner's stop, deadline and step count. */
     expect(steps.map((x) => x.title.key)).toEqual([
       'act.change-role.step.decide',
+      'act.remove-signer.step.seat',
       'act.remove-signer.step.raise',
       'act.remove-signer.step.carry',
+      'act.change-role.step.finish',
       'act.invite.step.invite',
       'act.change-role.step.done'
     ]);
     /* RED WHEN: a step of the act not decided on is listed as done, or one of the act decided on loses its own "not needed". */
-    expect(steps.map((x) => x.notNeeded?.({ stage: 'remove' }) ?? false)).toEqual([false, false, true, true, true]);
-    expect(steps.map((x) => x.notNeeded?.({ stage: 'invite' }) ?? false)).toEqual([false, true, true, false, false]);
+    expect(steps.map((x) => x.notNeeded?.({ stage: 'remove' }) ?? false)).toEqual([
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]);
+    expect(steps.map((x) => x.notNeeded?.({ stage: 'invite' }) ?? false)).toEqual([
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]);
     /* RED WHEN: the change's screen does not say, before the passkey, that the first step changes every vault's secret and holds deposits. */
-    const shown = (await changeRoleAction(reach() as never).shown(intentOf('approver'))).map((l) => l.key);
+    const shown = (await changeRoleAction(reach()).shown(intentOf('approver'))).map((l) => l.key);
     for (const k of REMOVAL_DOES) expect(shown).toContain(k);
     expect(WORDS['act.change-role.shown.two-acts']).toMatch(
       /deposits made from this product into a vault wait until its new secret is set/u
@@ -435,7 +525,7 @@ describe("A SIGNER'S ROLE IS CHANGED BY THE SEAT'S REMOVAL, THEN AN INVITATION B
     const source = readFileSync(new URL('./change-role.ts', import.meta.url), 'utf8');
     const keys = [...source.matchAll(/'(act\.(?:change-role|remove-signer)\.[a-z.-]+)'/gu)].map((m) => m[1]!);
     const whys = [...source.matchAll(/why\('([a-z-]+)'/gu)].map((m) => `act.change-role.why.${m[1]!}`);
-    const reach = [
+    const reachWords = [
       'not-a-company',
       'no-saved-keys',
       'no-seat',
@@ -444,6 +534,6 @@ describe("A SIGNER'S ROLE IS CHANGED BY THE SEAT'S REMOVAL, THEN AN INVITATION B
       'roster-not-opened'
     ].map((w) => `act.change-role.why.${w}`);
     /* RED WHEN: the wallet says a word its language file does not hold. */
-    for (const k of [...keys, ...whys, ...reach]) expect(WORDS[k], k).toBeTypeOf('string');
+    for (const k of [...keys, ...whys, ...reachWords]) expect(WORDS[k], k).toBeTypeOf('string');
   });
 });

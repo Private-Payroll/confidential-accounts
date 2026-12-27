@@ -42,7 +42,13 @@ import type { RecordsHeldHere } from 'vaults-web-shared/vault-page-doors.js';
 import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
 
 import type { PageView } from './filing-judge.js';
-import { companyKeysFor, directoryWithItsRecordsFor, openedHere, sealedIn, walletIndexerIn } from './filing-judge.js';
+import {
+  companyKeysQuietlyFor,
+  directoryWithItsRecordsFor,
+  openedQuietly,
+  sealedIn,
+  walletIndexerIn
+} from './filing-judge.js';
 import { namedIn } from './filing-judge.js';
 import { keyringFor, keysOnTheWayIn } from './keyring-person.js';
 import { namedBefore } from './named-before.js';
@@ -123,7 +129,7 @@ async function actedOf(
     of: PROPOSAL_ACTED.stopped,
     act,
     why,
-    partial: why === RECOVERY_WHY.mayBeSent || ended.relayed > 0 || ended.unconfirmed > 0,
+    partial: why === RECOVERY_WHY.mayBeSent || ended.unconfirmed > 0,
     held: here
   };
 }
@@ -293,9 +299,9 @@ export async function readRecordsStates(personId: string, view: PageView): Promi
     const address = readAccountAddress(sealed.contractAddress);
     const keys = await keysOnTheWayIn(view.company);
     if (label === null || address === null || keys === null) return { of: READ.unreadable };
-    const account = await openedHere(view, sealed);
+    const account = await openedQuietly(view, sealed);
     if (account === null) return { of: READ.unreadable };
-    const viewingKey = await companyKeysFor(view, sealed, { signingPublicKey: keys.signingPublicKey });
+    const viewingKey = await companyKeysQuietlyFor(view, sealed, { signingPublicKey: keys.signingPublicKey });
     const here = await directoryWithItsRecordsFor(view, label, address, viewingKey, async () => account)({});
     const records = here.records as RecordsHeldHere;
     return {

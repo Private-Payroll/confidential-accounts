@@ -10,6 +10,7 @@ import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import type * as companyJudgesModule from 'vaults-web-shared/company-judges.js';
 import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
 import type { PendingSeat } from 'vaults-web-shared/keyring-entry-readers.js';
+import { RecordsNotReadYet } from 'vaults-web-shared/records-as-anchored.js';
 import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -19,10 +20,10 @@ import { firstReadsAnswered } from './step-views.test-support.js';
 // A seat taken by address and admitted before its own wallet kept it is kept by the next act on the company, under
 // the id of the wrap its seat opens. The judges are stood in: what they believe of the roster is each case's.
 
-const t = vi.hoisted(() => ({ roster: null as unknown }));
+const t = vi.hoisted(() => ({ roster: null as unknown, keys: async (): Promise<unknown> => ({}) }));
 vi.mock('vaults-web-shared/company-judges.js', async (real) => ({
   ...(await real<typeof companyJudgesModule>()),
-  companyJudges: () => ({ companyKeysFor: async () => ({}), openedHere: async () => t.roster })
+  companyJudges: () => ({ companyKeysFor: () => t.keys(), openedHere: async () => t.roster })
 }));
 
 const { companyReachFor } = await import('./company-reach.js');
@@ -115,7 +116,6 @@ const world = (
     held: { identity, secret },
     step: 1,
     steps: 3,
-    relay: async () => undefined,
     call: firstReadsAnswered(async () => answer),
     tell: () => undefined,
     keys,
@@ -187,5 +187,17 @@ describe('a seat taken by address and admitted before its own wallet kept it is 
     const unseated = world({ seats: ['bb'.repeat(32)] });
     await expect(unseated.reached()).rejects.toMatchObject({ words: { key: 'no-pin' } });
     expect([unseated.order, unseated.keysNow().pins]).toEqual([[], undefined]);
+  });
+
+  it('a wallet that holds no key the records need yet is told to wait to be admitted, in words of its own', async () => {
+    const w = world();
+    const before = t.keys;
+    t.keys = () => Promise.reject(new RecordsNotReadYet({ stop: 'unreadable', seq: 24, anchoredBy: null }));
+    try {
+      /* RED WHEN: an act pressed while waiting for a seat ends with no word in the window. */
+      await expect(w.reached()).rejects.toMatchObject({ words: { key: 'act.reach.why.records-not-read-yet' } });
+    } finally {
+      t.keys = before;
+    }
   });
 });

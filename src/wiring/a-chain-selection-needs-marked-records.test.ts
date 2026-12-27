@@ -13,6 +13,7 @@ import { decideList, provenanceOf, refuseSelectionOverHistory } from 'vaults-cor
 import { assembledRun } from 'vaults-core/core/run-drawing.js';
 import { signRunFiling } from 'vaults-core/core/run-filing.js';
 import { sealedRunOf } from 'vaults-core/core/run-legs.js';
+import { runEntry, signManifestEntry } from 'vaults-core/midnight/record-manifest.js';
 import { portOf } from 'vaults-core/testing/port-of.js';
 import { directorySeats } from 'vaults-web-shared/testing/directory-seats.js';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -86,7 +87,7 @@ const aRunFiledByADevice = async (
     const r = await fetch(`http://127.0.0.1:${portOf(server)}/api/accounts/${company}/runs`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-test-person': 'usr_ada' },
-      body: JSON.stringify({ run: filing })
+      body: JSON.stringify({ run: filing, entries: [signManifestEntry(company, runEntry(company, filing, 1), secret)] })
     });
     expect(r.status).toBe(201);
   } finally {
@@ -120,7 +121,6 @@ describe('the selection and the ledger say the same word', () => {
   // RED WHEN a selection can write without a deployment: the running product then could produce an unmarked record.
   it('THE RUNNING SELECTION CANNOT WRITE A RECORD AT ALL, MARKED OR NOT', () => {
     expect(() => wiring().createLedger()).toThrow();
-    expect(() => wiring().createProofSystem()).toThrow();
   });
 
   it('the word is one of the two this product can write down', () => {

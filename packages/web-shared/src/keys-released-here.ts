@@ -19,6 +19,8 @@ let releasedCompanyKey: {
   ownCopy?: OwnCopyOpener;
   /** Opens the seat's copies of pay keys the wallet opened in the same answer, for the very copies asked. */
   ownPayKey?: OwnPayKeyOpener;
+  /** The copies of pay keys the wallet was handed, whether it opened them or not. */
+  payKeysAsked?: ReadonlySet<string>;
 } | null = null;
 
 /** The company key this tab holds for `accountId`, or null: a key released for a different company would derive the
@@ -31,6 +33,10 @@ export const ownCopyReleasedFor = (accountId: string): OwnCopyOpener | undefined
 /** The opener of the pay keys the wallet released with `accountId`'s key, or undefined when none were asked. */
 export const ownPayKeyReleasedFor = (accountId: string): OwnPayKeyOpener | undefined =>
   releasedCompanyKey?.accountId === accountId ? releasedCompanyKey.ownPayKey : undefined;
+
+/** Whether the wallet was handed this copy of a pay key of `accountId`'s on this visit. */
+export const payKeyAskedOf = (accountId: string, sealed: string): boolean =>
+  releasedCompanyKey?.accountId === accountId && releasedCompanyKey.payKeysAsked?.has(sealed.toLowerCase()) === true;
 
 /* Who is told when the person's wallet releases a company's key to this tab. */
 const releaseWatchers = new Set<(accountId: string) => void>();
@@ -48,9 +54,25 @@ export function watchCompanyKeyReleased(watch: (accountId: string) => void): () 
 export const committeeKeyReleasedFor = (accountId: string): { tag: string; value: string } | null =>
   releasedCompanyKey?.accountId === accountId ? releasedCompanyKey.committeeKey : null;
 
+/** What was asked of the pay keys of the same company before is kept: a later question about something else answers none of it. */
+const withThePayKeysHeld = (
+  released: NonNullable<typeof releasedCompanyKey>
+): NonNullable<typeof releasedCompanyKey> => {
+  const before = releasedCompanyKey;
+  if (before === null || before.accountId !== released.accountId || before.account !== released.account)
+    return released;
+  if (before.ownPayKey === undefined) return released;
+  const [now, earlier] = [released.ownPayKey, before.ownPayKey];
+  return {
+    ...released,
+    ownPayKey: now === undefined ? earlier : async (sealed) => (await now(sealed)) ?? earlier(sealed),
+    payKeysAsked: new Set([...(before.payKeysAsked ?? []), ...(released.payKeysAsked ?? [])])
+  };
+};
+
 /** Holds the company key the wallet released, with its company, and tells each watcher. */
 export function holdTheCompanyKey(released: NonNullable<typeof releasedCompanyKey>): void {
-  releasedCompanyKey = released;
+  releasedCompanyKey = withThePayKeysHeld(released);
   for (const watch of [...releaseWatchers]) {
     try {
       watch(released.accountId);

@@ -18,7 +18,7 @@ const COMPANY = 'c-1';
 const kr = vi.hoisted(() => ({
   user: { id: 'u1' } as { id: string } | null,
   acts: [] as Record<string, string>[],
-  ended: { of: 'done', steps: 1, relayed: 0 } as unknown,
+  ended: { of: 'done', steps: 1 } as unknown,
   named: { companyLabel: `co_${'c1'.repeat(32)}`, contractAddress: 'c0'.repeat(32) } as unknown,
   seat: null as unknown,
   filed: null as unknown,
@@ -95,7 +95,7 @@ const filedBy = (version: number, who: number, choice: unknown) => ({ version, f
 const reset = (): void => {
   kr.user = { id: 'u1' };
   kr.acts = [];
-  kr.ended = { of: 'done', steps: 1, relayed: 0 };
+  kr.ended = { of: 'done', steps: 1 };
   kr.seat = HERE;
   kr.filed = { versions: [], needed: 2, highest: 0 };
 };
@@ -103,7 +103,6 @@ const stopped = (refused?: string, over: Record<string, unknown> = {}) => ({
   of: 'stopped',
   step: 2,
   steps: 4,
-  relayed: 0,
   unconfirmed: 0,
   why: 'check-failed',
   ...(refused === undefined ? {} : { refused }),
@@ -213,7 +212,7 @@ describe('what the page asks of the wallet when the choice is filed', () => {
   it("sends the choice and, for the company's own service, its address", async () => {
     reset();
     const { chooseService, SERVICE_ACTED, SERVICE_STATE } = await load();
-    kr.ended = { of: 'done', steps: 4, relayed: 0, outcome: { state: SERVICE_STATE.waiting, filed: 1, needed: 2 } };
+    kr.ended = { of: 'done', steps: 4, outcome: { state: SERVICE_STATE.waiting, filed: 1, needed: 2 } };
     expect(await chooseService('u1', aViewOf(COMPANY), OWN)).toEqual({
       of: SERVICE_ACTED.done,
       state: 'waiting-for-signers',
@@ -266,7 +265,7 @@ describe('what the page asks of the wallet when the choice is filed', () => {
     expect(await why('no-seat')).toMatchObject({ why: SERVICE_WHY.seat });
     expect(await why('not-entered')).toMatchObject({ why: SERVICE_WHY.notEntered, partial: true });
     expect(await why('somewhere-new')).toMatchObject({ why: SERVICE_WHY.other, partial: true });
-    expect(await why(undefined, { relayed: 1 })).toMatchObject({ why: SERVICE_WHY.stopped, handedOver: true });
+    expect(await why(undefined, { unconfirmed: 1 })).toMatchObject({ why: SERVICE_WHY.stopped, handedOver: true });
   });
 
   /* RED WHEN: a device that is not signed in, or has no wallet to ask, files anything. */

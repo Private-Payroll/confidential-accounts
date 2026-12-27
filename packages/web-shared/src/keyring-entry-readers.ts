@@ -15,7 +15,7 @@ import type { RightsRecord } from 'vaults-core/core/seat-rights.js';
 import type { CommitteeKey } from 'vaults-core/midnight/seat-directory.js';
 import { z } from 'zod';
 
-import type { KeptSeatInvitation } from './invitation-on-device.js';
+import type { KeptSeatInvitation } from './invitation-refusals.js';
 
 export const companyLabel = z.custom<CompanyLabel>(isCompanyLabel);
 export const accountAddress = z.custom<AccountAddress>((v) => readAccountAddress(v) !== null);

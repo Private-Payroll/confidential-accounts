@@ -1,60 +1,56 @@
-/**
- * **A VAULT RETIRED FROM THE PERSON'S OWN WALLET**: the retire raised with this seat's approval counted, carried out by
- * the vault itself once the chain holds it at the company's threshold, and the same retire approved and carried from
- * the proposals list. A retire gives up whatever the vault holds, which stays payable: each approving wallet reads what
- * the vault holds and the runs open on it itself and shows them before the approval. The wallet refuses before raising or carrying only while it keeps a deposit into the
- * vault or a payment out of it on its way. A retired vault takes no deposit, even once adopted again.
- */
-import type { ActIntent } from 'midnight-identity/profile/request';
+/** A vault retired from the person's own wallet: raised, approved and carried out by the vault itself at the company's
+ * threshold, once each approving wallet has read and shown what the vault holds and the runs open on it. */
 import { readVaultAddress } from 'midnight-identity/profile/company-label';
+import type { ActIntent } from 'midnight-identity/profile/request';
 import type { Hex } from 'vaults-core/core/crypto.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { nothingWasSentBy } from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
-import { ApprovalNotOwed } from 'vaults-web-shared/proposal-approved-on-device.js';
 import { browserDepositsInFlight, browserPaymentsInFlight } from 'vaults-web-shared/in-flight-in-this-browser.js';
 import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
+import { ApprovalNotOwed } from 'vaults-web-shared/proposal-approved-on-device.js';
+import { seatHereIn } from 'vaults-web-shared/vault-notes-here.js';
 import {
   approveRetireHere,
   carryRetireHere,
-  RetireRefused,
-  retireFoundHere,
-  retireGivesUpHere,
-  retireRaisedHere,
   type RetireDoors,
+  retireFoundHere,
   type RetireGivesUp,
-  type RetireNamed
+  retireGivesUpHere,
+  type RetireNamed,
+  retireRaisedHere,
+  RetireRefused
 } from 'vaults-web-shared/vault-retire-round.js';
 import { VaultStartOwed } from 'vaults-web-shared/vault-start-stops.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
-import { companyReachFor, keptReach, type CompanyReach } from './company-reach.js';
-import { retired } from './holders-moved-here.js';
-import { handOverMarked, type Handed } from './hand-over-in-the-wallet.js';
+
+import { VAULT_CIRCUITS_THE_WALLET_PROVES } from '../chain/account-circuits.js';
+import { type CompanyReach, companyReachFor, keptReach } from './company-reach.js';
 import {
-  codeOfError,
-  StepRefused,
   type ActionDefinition,
   type ActionStep,
+  codeOfError,
   type ShownLine,
   type StepContext,
+  StepRefused,
   type Words
 } from './definition.js';
-import { approving, carryStep, type ApprovalStop, type CarryOut, type ProposalKind } from './proposal-kinds.js';
+import { type Handed, handOverMarked } from './hand-over-in-the-wallet.js';
+import { retired } from './holders-moved-here.js';
+import { type ApprovalStop, approving, type CarryOut, carryStep, type ProposalKind } from './proposal-kinds.js';
 import { ActionStopped } from './run.js';
 import type { StartKindsReach } from './start-kinds.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 import { vaultDoorsFor } from './vault-doors-here.js';
-import { VAULT_CIRCUITS_THE_WALLET_PROVES } from '../chain/account-circuits.js';
+import { vaultCalled } from './vault-named.js';
 
 export interface RetireVaultReach extends StartKindsReach {
   readonly builder: () => VaultBuilderClient;
   /** Stands in for reading the company and this seat, for the tests. */
   readonly reachFor?: (ctx: StepContext) => Promise<CompanyReach>;
-  /**
-   * Where this wallet keeps a deposit and a payment on their way, which a retire refuses while either waits for the
-   * vault; its own storage unless given. Named apart from a payment's `kept`, because the one approval hands every
-   * kind the same reach.
-   */
-  readonly inFlight?: (opener: InFlightOpener) => NonNullable<RetireDoors['inFlight']>;
+  /** Where this wallet keeps a deposit and a payment on their way, which a retire looks at first; its own storage unless given.
+   * Named apart from a payment's `kept`, as the one approval hands every kind the same reach. */
+  readonly inFlight?: (opener: InFlightOpener) => Omit<NonNullable<RetireDoors['inFlight']>, 'seatHere'>;
 }
 
 /** What the page is told the retire got to. */
@@ -78,15 +74,13 @@ const vaultOf = (intent: ActIntent): Hex | null => {
 const namedOf = (intent: ActIntent): RetireNamed => ({ vault: vaultOf(intent)!, proposal: intent.fields['proposal']! });
 
 /** This wallet's own storage for a deposit and a payment on their way: this origin's, which no page can reach. */
-const keptInTheWallet = (opener: InFlightOpener): NonNullable<RetireDoors['inFlight']> => ({
+const keptInTheWallet = (opener: InFlightOpener): Omit<NonNullable<RetireDoors['inFlight']>, 'seatHere'> => ({
   deposits: browserDepositsInFlight(opener),
   payments: browserPaymentsInFlight(opener)
 });
 
-/**
- * The doors a retire acts through, each marking `handed` once it hands a call over. `proves` answers from the vault
- * circuits this wallet holds proving keys for.
- */
+/** The doors a retire acts through, each marking `handed` once it hands a call over; `proves` answers from the vault
+ * circuits this wallet holds proving keys for. */
 export function retireDoorsFor(
   ctx: StepContext,
   r: CompanyReach,
@@ -104,22 +98,19 @@ export function retireDoorsFor(
     ...d,
     handOver: handOverMarked(d.handOver, handed),
     proves: (circuit) => VAULT_CIRCUITS_THE_WALLET_PROVES.includes(circuit),
-    approveSent: (id, body) => {
-      handed.over = true;
-      return service.approve(id, body);
-    },
     ...(service.closed === undefined ? {} : { closedSent: service.closed.bind(service) }),
-    inFlight: (reach.inFlight ?? keptInTheWallet)(d.me)
+    inFlight: {
+      ...(reach.inFlight ?? keptInTheWallet)(d.me),
+      seatHere: () => seatHereIn(d.proposals.directory, r.seat.signingSecret)
+    }
   };
 }
 
-/**
- * A refusal from the retire's own steps, or a stop, as the page is told it. Every line places `says` at the start of a
- * sentence, so it starts in capitals; after a hand-over the line itself says to press again, so `says` does not again.
- */
+/** A refusal from the retire's own steps, or a stop, as the page is told it: capitalised, as every line starts with it, and
+ * after a hand-over without its own press-again, which the line says. */
 const stoppedAs = (e: unknown, handed: Handed, notSent: string): never => {
   if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
-  const words = e instanceof VaultStartOwed ? e.why : String((e as Error)?.message ?? e);
+  const words = e instanceof VaultStartOwed ? e.why : messageOf(e);
   const sent = !(!handed.over || nothingWasSentBy(e) || e instanceof RetireRefused);
   const said = sent ? words.replace(/\s*Press again\b.*$/su, '') : words;
   const says = said.charAt(0).toUpperCase() + said.slice(1);
@@ -128,7 +119,7 @@ const stoppedAs = (e: unknown, handed: Handed, notSent: string): never => {
 
 /** What every retire shows first, whether it is raised or approved: the vault, what is checked, and what goes ahead of it. */
 const retireShown = (intent: ActIntent): readonly ShownLine[] => [
-  { key: 'act.retire-vault.shown.vault', values: { vault: intent.fields['vault'] ?? '' }, from: 'page' },
+  vaultCalled(intent),
   { key: 'act.retire-vault.shown.checks', from: 'action' }
 ];
 
@@ -148,11 +139,8 @@ const givesUpLines = (up: RetireGivesUp): Words[] => [
     : { key: 'act.retire-vault.confirm.runs', values: { runs: up.openRuns } }
 ];
 
-/**
- * **A VAULT'S RETIRE AS A KIND OF THE ONE APPROVAL**: opened from the company's records under the name the page gave
- * and made again from its vault and salt, approved by any seat whose role may change the company, and carried out by
- * the vault itself once at the company's threshold.
- */
+/** A vault's retire as a kind of the one approval: opened from the company's records, made again from its vault and salt,
+ * and carried out by the vault itself at the company's threshold. */
 export function retireVaultKind(reach: RetireVaultReach): ProposalKind {
   const carryOut: CarryOut = (ctx, r, intent, _round, handed) =>
     carryRetireOnce(ctx, r, namedOf(intent), handed, reach);
@@ -198,11 +186,8 @@ export function retireVaultKind(reach: RetireVaultReach): ProposalKind {
   return kind;
 }
 
-/**
- * **THE RETIRE RAISED FROM THIS WALLET**: what the vault holds and the runs open on it read and confirmed first, the
- * retire raised with this seat's approval counted, and carried out by the vault at once when that already meets the
- * company's threshold.
- */
+/** The retire raised from this wallet: what the vault holds read and confirmed first, then raised with this seat's approval
+ * counted, and carried out at once when that meets the company's threshold. */
 export function retireVaultAction(reach: RetireVaultReach): ActionDefinition {
   return Object.freeze({
     headline: 'act.retire-vault.headline',
@@ -224,6 +209,22 @@ export function retireVaultAction(reach: RetireVaultReach): ActionDefinition {
       );
       const here = approving();
       const upkeep = upkeepSteps({ reach: read.at, renew: read.renew }, {});
+      /* The raise counts this seat's approval, so the person confirms what the retire gives up, as this wallet read it, before
+       * the upkeep or the raise writes anything. */
+      const seat: ActionStep = {
+        title: { key: 'act.retire-vault.step.seat' },
+        run: async (ctx) => {
+          const r = await read.at(ctx);
+          const handed: Handed = { over: false };
+          let lines: Words[];
+          try {
+            lines = givesUpLines(await retireGivesUpHere(retireDoorsFor(ctx, r, reach, handed), vaultOf(intent)!));
+          } catch (e) {
+            return stoppedAs(e, handed, 'not-raised');
+          }
+          await ctx.confirm(lines);
+        }
+      };
       const raise: ActionStep = {
         title: { key: 'act.retire-vault.step.raise' },
         run: async (ctx) => {
@@ -232,8 +233,6 @@ export function retireVaultAction(reach: RetireVaultReach): ActionDefinition {
           let raised: Awaited<ReturnType<typeof retireRaisedHere>>;
           try {
             const doors = retireDoorsFor(ctx, r, reach, handed);
-            /* The raise counts this seat's approval, so the person confirms what the retire gives up first, as this wallet read it. */
-            await ctx.confirm(givesUpLines(await retireGivesUpHere(doors, vaultOf(intent)!)));
             raised = await retireRaisedHere(doors, vaultOf(intent)!);
           } catch (e) {
             return stoppedAs(e, handed, 'not-raised');
@@ -261,7 +260,7 @@ export function retireVaultAction(reach: RetireVaultReach): ActionDefinition {
         (ctx, r, _intent, round, handed) =>
           carryRetireOnce(ctx, r, { vault: vaultOf(intent)!, proposal: round.id }, handed, reach)
       );
-      return [upkeep.first, raise, carry, upkeep.last];
+      return [seat, upkeep.first, raise, carry, upkeep.last];
     }
   } satisfies ActionDefinition);
 }

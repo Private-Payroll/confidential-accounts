@@ -10,6 +10,7 @@ import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js
 import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it, vi } from 'vitest';
 
+import { ClosedNotCarriedOut } from './company-change-carried-here.js';
 import {
   changeThresholdOnDevice,
   changeVaultThresholdOnDevice,
@@ -18,13 +19,15 @@ import {
   governOnDevice
 } from './company-change-on-device.js';
 import type { GovernanceOnTheWire, OpenedRound, RoundOnChain } from './governed-call-builder.js';
-import { type RoundOnThePage, SentAndNotYetSeen } from './governed-call-on-device.js';
+import { nothingWasSentBy, type RoundOnThePage, SentAndNotYetSeen } from './governed-call-on-device.js';
 import { governedCallServiceThrough } from './governed-call-through-the-view.js';
 import { seams } from './made-here-stood-in.test-support.js';
 import { ApprovalNotOwed } from './proposal-approved-on-device.js';
 import type * as RoundOpenedHere from './round-opened-here.js';
 import { recordsHereServing } from './testing/a-device-reads-only-what-a-test-serves.js';
 import { heldEntering } from './testing/record-tree-double.js';
+import { enteringInto } from './testing/records-entered.js';
+import { theWalletSends } from './testing/the-persons-wallet-sends.js';
 import { viewOver } from './testing/writes-over-a-send.js';
 import type { DirectoryBelieved } from './vault-page-doors.js';
 
@@ -64,8 +67,13 @@ const aGovernedDevice = (o: {
   filed?: Partial<RoundOnThePage>;
   sent?: Partial<RoundOnThePage>;
   standing?: Partial<RoundOnThePage>;
-  /** What the chain shows of the proposal, given how many times the service has been asked where it stands. */
-  chain: (asked: number) => RoundOnChain;
+  /** What the chain shows of the proposal until a call sent here closes it, given how often the service was asked where it
+   * stands and the calls sent. */
+  chain: (asked: number, sent: readonly string[]) => RoundOnChain;
+  /** What the chain shows once the call that carries the change out was sent; by default, that call closed it. */
+  carried?: RoundOnChain;
+  /** What the service answers when it is told the proposal closed; by default it takes it. */
+  closed?: () => Promise<RoundOnThePage>;
   /** The approvals the account needs. */
   bar?: number;
   /** The approvals a policy change needs, as the account stores them; absent, none is stored. */
@@ -82,6 +90,8 @@ const aGovernedDevice = (o: {
   const log: string[] = [];
   /* How many times the service was asked where the proposal stands: each read of the chain that follows sees this many. */
   let asked = 0;
+  /* The circuit of each call the person's own wallet sent, in order. */
+  const sent: string[] = [];
   const opened: OpenedRound = {
     chainId: GOVERNED_ID,
     digest: '',
@@ -121,22 +131,14 @@ const aGovernedDevice = (o: {
         log.push('file');
         return page(o.filed);
       },
-      send: async (id) => {
-        log.push(`send ${id}`);
-        return page(o.sent);
-      },
-      approve: async (id) => {
-        log.push(`approve ${id}`);
-        return page();
-      },
       standing: async (id) => {
         asked += 1;
         log.push(`standing ${id}`);
         return page(o.standing);
       },
-      carry: async (id, body) => {
-        log.push(`carry ${id} ${body.circuit}`);
-        return page({ status: 'executed' });
+      closed: async (id, body) => {
+        log.push(`told closed ${id} ${body.how}`);
+        return o.closed === undefined ? page({ status: 'executed' }) : o.closed();
       },
       /* A door to the service's read of the chain's bars that a device must never take: asking it fails the case. */
       bars: async () => {
@@ -153,6 +155,12 @@ const aGovernedDevice = (o: {
     },
     material: { signingSecret: founder.secret, blinding: '22'.repeat(32), scope: '33'.repeat(32) },
     accountId: 'acc_1',
+    handOver: theWalletSends((_tx, { circuit }) => {
+      sent.push(circuit);
+      log.push(
+        circuit === 'propose' ? 'raise prp_gov' : circuit === 'approve' ? 'approve prp_gov' : `carry prp_gov ${circuit}`
+      );
+    }),
     records: recordsHereServing({
       directory: async () => {
         /* The account as the person's own wallet read it: its threshold, the policy bar it stores, and the seat bar of the two. */
@@ -207,7 +215,13 @@ const aGovernedDevice = (o: {
       roundIdentity: pureCircuits,
       roundsOnChain: async (ids: readonly string[]) =>
         Object.fromEntries(
-          ids.map((id) => [id.toLowerCase(), { approvedHere: o.alreadyApproved === true, ...o.chain(asked) }])
+          ids.map((id): [string, RoundOnChain] => {
+            const by = sent.find((c) => c !== 'propose' && c !== 'approve');
+            if (by !== undefined)
+              return [id.toLowerCase(), o.carried ?? { held: 'closed', approvals: 0, raisedAt: 1, closedBy: [by] }];
+            const approvedHere = o.alreadyApproved === true || sent.includes('approve');
+            return [id.toLowerCase(), { approvedHere, ...o.chain(asked, sent) }];
+          })
         )
     }),
     filing: {
@@ -215,7 +229,7 @@ const aGovernedDevice = (o: {
       keyEpoch: 0,
       salt: () => GOVERNED_SALT,
       newId: () => 'prp_gov',
-      entered: { enter: async () => undefined }
+      entered: enteringInto(async () => undefined)
     },
     approvers: async () =>
       approverRosterFrom({
@@ -474,7 +488,7 @@ describe('A THRESHOLD CHANGE IS CHECKED BEFORE EVERY SEND, AND CARRIED OUT IN A 
     await expect(
       changeThresholdOnDevice(doors, { viewingKey: GOVERNED_KEY, newThreshold: 3, seated: 4 })
     ).rejects.toThrow(/unable to pay/u);
-    expect(d.log.filter((l) => /^(build|send|file)/u.test(l))).toEqual([]);
+    expect(d.log.filter((l) => /^(build|raise|file)/u.test(l))).toEqual([]);
   });
 
   it('a change at its bar can be left for a step that carries it out, and that step approves nothing', async () => {
@@ -547,7 +561,7 @@ describe('A THRESHOLD CHANGE IS CHECKED BEFORE EVERY SEND, AND CARRIED OUT IN A 
         carryOnly: true
       })
     ).rejects.toThrow(/unable to pay/u);
-    expect(d.log.filter((l) => /^(build|send|file|carry)/u.test(l))).toEqual([]);
+    expect(d.log.filter((l) => /^(build|raise|file|carry)/u.test(l))).toEqual([]);
   });
 
   it('a vault lowered, or raised past the approvals a policy change needs, is carried out only at the seat bar', async () => {
@@ -608,7 +622,7 @@ describe('A RAISE SENT AGAIN IS REFUSED IF A SIGNER ON THEIR WAY OUT MAY HAVE FI
     await expect(
       changeThresholdOnDevice(d.doors, { viewingKey: GOVERNED_KEY, newThreshold: 3, seated: 4 })
     ).rejects.toThrow(/who raised it cannot be said/u);
-    expect(d.log.filter((l) => /^(build|send|file)/u.test(l))).toEqual([]);
+    expect(d.log.filter((l) => /^(build|raise|file)/u.test(l))).toEqual([]);
   });
 
   it('a proposal raised when the threshold was three is not taken as at its bar at two approvals once the threshold is two', async () => {
@@ -693,43 +707,58 @@ describe("A SPENDING POLICY IS COUNTED AGAINST ITS VAULT'S APPROVERS AT ITS BAND
   });
 });
 
-describe('A GOVERNANCE CHANGE THE ACT SENDS STRAIGHT TO THE CHAIN', () => {
+describe('A GOVERNANCE CHANGE IS DONE WHEN THE CHAIN SAYS SO', () => {
   const change = { viewingKey: GOVERNED_KEY, newThreshold: 3, seated: 4 };
-  const straight = (d: ReturnType<typeof aGovernedDevice>): GovernanceDoors => ({
-    ...d.doors,
-    service: {
-      ...d.doors.service,
-      file: async (id, body) => {
-        d.log.push(`file ${body.tx === undefined ? 'its record only' : 'with its call'}`);
-        return d.doors.service.file!(id, body);
-      },
-      closed: async (id, body) => {
-        d.log.push(`closed ${id} ${body.how}`);
-        return { id, chainId: GOVERNED_ID, status: 'executed' };
-      }
-    },
-    handOver: {
-      path: 'chain',
-      toChain: async (tx, call) => {
-        d.log.push(`to the chain ${call.circuit} ${tx}`);
-      }
+  const RAISED: RoundOnChain = { held: 'open', approvals: 1, raisedAt: 1 };
+  const onceRaised = (_asked: number, sent: readonly string[]): RoundOnChain =>
+    sent.includes('propose') ? RAISED : { held: 'never', approvals: 0 };
+
+  it('its record is filed before its raise leaves, the wallet sends the raise and the carry, and the service is told after', async () => {
+    const d = aGovernedDevice({ bar: 1, chain: onceRaised });
+    const out = await changeThresholdOnDevice(d.doors, change);
+    expect(out.state).toBe('done');
+    expect(out.round?.status).toBe('executed');
+    /* RED WHEN: the raise leaves before its record is filed, or the service is told before the chain shows the call. */
+    expect(d.log.filter((l) => /^(file|raise|standing|carry|told)/u.test(l))).toEqual([
+      'file',
+      'raise prp_gov',
+      'standing prp_gov',
+      'carry prp_gov setThreshold',
+      'told closed prp_gov carried'
+    ]);
+  });
+
+  it('a service that says it is closed while the chain still holds it open is not believed', async () => {
+    const d = aGovernedDevice({ held: true, bar: 1, chain: () => RAISED, carried: RAISED });
+    const e: unknown = await changeThresholdOnDevice(d.doors, change).catch((x: unknown) => x);
+    /* RED WHEN: a false answer of the service's says the company's threshold changed. */
+    expect(e).toBeInstanceOf(SentAndNotYetSeen);
+    expect(nothingWasSentBy(e)).toBe(false);
+  });
+
+  it('a proposal the chain closed without carrying it out is never told as done', async () => {
+    for (const closedBy of [['cancel'], [], ['cancel', 'setThreshold'], ['notOneThisDeviceKnows']]) {
+      const closed: RoundOnChain = { held: 'closed', approvals: 0, raisedAt: 1, closedBy };
+      const d = aGovernedDevice({ held: true, bar: 1, chain: () => RAISED, carried: closed });
+      const e: unknown = await changeThresholdOnDevice(d.doors, change).catch((x: unknown) => x);
+      /* RED WHEN: any close of the proposal, or one that says nothing, is read as the change carried out. */
+      expect(e, closedBy.join()).toBeInstanceOf(ClosedNotCarriedOut);
+      expect(nothingWasSentBy(e)).toBe(false);
+      /* RED WHEN: our service is told a change was carried out that the chain does not show carried out. */
+      expect(d.log.filter((l) => l.startsWith('told'))).toEqual([]);
     }
   });
 
-  it('is written down first with no call, raised and carried out by the wallet, and its record closed from the chain: the service relays nothing', async () => {
+  it('a service that cannot be told leaves the change done, because the chain shows it', async () => {
     const d = aGovernedDevice({
+      held: true,
       bar: 1,
-      chain: (asked) => (asked === 0 ? { held: 'never', approvals: 0 } : { held: 'open', approvals: 1, raisedAt: 1 })
+      chain: () => RAISED,
+      closed: async () => {
+        throw new Error('the service answered 404');
+      }
     });
-    const out = await changeThresholdOnDevice(straight(d), change);
-    expect(out.state).toBe('done');
-    /* RED WHEN: the record is filed with the call, so the service sends it too; or the carry is relayed; or the record is never closed. */
-    expect(d.log.filter((l) => /^(file|to the chain|send|carry|closed)/u.test(l))).toEqual([
-      'file its record only',
-      'file',
-      'to the chain propose TX-propose',
-      'to the chain setThreshold TX-setThreshold',
-      'closed prp_gov carried'
-    ]);
+    /* RED WHEN: a lost message to the service says a change the chain carried out is not done. */
+    expect((await changeThresholdOnDevice(d.doors, change)).state).toBe('done');
   });
 });

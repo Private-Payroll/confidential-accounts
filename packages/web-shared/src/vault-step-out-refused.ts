@@ -3,18 +3,22 @@
 import type { Hex } from 'vaults-core/core/crypto.js';
 
 import type { VaultStage } from './vault-doors.js';
-import { PaymentLandedUnrecorded, PaymentNotAsBuilt, PaymentNotYetSeen } from './vault-payment-in-flight.js';
+import {
+  PaymentLandedUnrecorded,
+  PaymentNotAsBuilt,
+  PaymentNotYetSeen,
+  PaymentRefusedOnChain
+} from './vault-payment-in-flight.js';
 
 /** A merge of the vault's notes may have been sent and this device has not seen it land; nothing left the vault,
  * and no other step leaves it from this browser until the chain shows it. */
 export class MergeNotYetSeen extends Error {
   constructor(
     readonly vault: Hex,
-    readonly txRef: string,
     why?: string
   ) {
     super(
-      `the merge of this vault's notes may have been sent${txRef === '' ? '' : ` (${txRef})`} and this device has ` +
+      "the merge of this vault's notes may have been sent and this device has " +
         `not seen it land${why === undefined ? '' : ` (${why})`}. Nothing left the vault either way. This browser keeps ` +
         "a locked record of it, and the next payment out of this vault from here adds it to the vault's record once " +
         'the chain shows it. Until then, no other payment leaves this vault from this browser.'
@@ -56,6 +60,20 @@ export class MergeNotAsBuilt extends Error {
   }
 }
 
+/** A merge the chain took and refused: the vault holds the notes it would have combined, and it is let go at once. */
+export class MergeRefusedOnChain extends Error {
+  constructor(
+    readonly vault: Hex,
+    readonly transactionHash: string
+  ) {
+    super(
+      `the chain refused the merge of this vault's notes${transactionHash === '' ? '' : ` (${transactionHash})`}, so the ` +
+        'vault still holds them as they were. Nothing left the vault. Try again.'
+    );
+    this.name = 'MergeRefusedOnChain';
+  }
+}
+
 /** The vault's notes moved under a step before it was sent: another step landed first; nothing was written down or
  * sent, and the step is planned again from the record as it stands. */
 export class NotesMovedUnderAStep extends Error {
@@ -89,7 +107,8 @@ export interface StepWords {
   readonly sending: VaultStage;
   readonly waiting: VaultStage;
   readonly recording: VaultStage;
-  notYetSeen(vault: Hex, txRef: string, why?: string): Error;
+  notYetSeen(vault: Hex, why?: string): Error;
+  refusedOnChain(vault: Hex, transactionHash: string): Error;
   landedUnrecorded(vault: Hex, transactionHash: string, why: string): Error;
   notAsBuilt(vault: Hex, transactionHash: string, why: string): Error;
 }
@@ -101,7 +120,8 @@ export const A_PAYMENT: StepWords = {
   sending: 'sending the payment',
   waiting: 'waiting for the payment',
   recording: 'recording the payment',
-  notYetSeen: (vault, txRef, why) => new PaymentNotYetSeen(vault, txRef, why),
+  notYetSeen: (vault, why) => new PaymentNotYetSeen(vault, why),
+  refusedOnChain: (vault, hash) => new PaymentRefusedOnChain(vault, hash),
   landedUnrecorded: (vault, hash, why) => new PaymentLandedUnrecorded(vault, hash, why),
   notAsBuilt: (vault, hash, why) => new PaymentNotAsBuilt(vault, hash, why)
 };
@@ -113,7 +133,8 @@ export const A_MERGE: StepWords = {
   sending: 'sending the merge',
   waiting: 'waiting for the merge',
   recording: 'recording the merge',
-  notYetSeen: (vault, txRef, why) => new MergeNotYetSeen(vault, txRef, why),
+  notYetSeen: (vault, why) => new MergeNotYetSeen(vault, why),
+  refusedOnChain: (vault, hash) => new MergeRefusedOnChain(vault, hash),
   landedUnrecorded: (vault, hash, why) => new MergeLandedUnrecorded(vault, hash, why),
   notAsBuilt: (vault, hash, why) => new MergeNotAsBuilt(vault, hash, why)
 };

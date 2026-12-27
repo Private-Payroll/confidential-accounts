@@ -10,7 +10,7 @@ import {
   SavedKeysRefused,
   type SealedAgain
 } from '../keyring/held-keyring.js';
-import { ActionStopped, RELAY_PATIENCE_MS, type RunOf } from './action-run-shapes.js';
+import { ActionStopped, PAGE_PATIENCE_MS, type RunOf } from './action-run-shapes.js';
 import type { ActKeyring, Held } from './definition.js';
 
 /** What one action's saved keys are handed by the run that owns them. */
@@ -100,7 +100,7 @@ export function actionSavedKeys(doors: ActionSavedKeysDoors): ActionSavedKeys {
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const patience = new Promise<'late'>((resolve) => {
-      timer = setTimeout(() => resolve('late'), Math.max(0, Math.min(RELAY_PATIENCE_MS, deadline - now())));
+      timer = setTimeout(() => resolve('late'), Math.max(0, Math.min(PAGE_PATIENCE_MS, deadline - now())));
     });
     const outcome: KeptOver | 'late' = await Promise.race([answered, patience]).finally(() => clearTimeout(timer));
     if (typeof outcome === 'object') {

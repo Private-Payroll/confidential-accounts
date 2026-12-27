@@ -18,8 +18,8 @@ export const MOST_ACT_MS = 30 * 60_000;
 export const DEADLINE_MARGIN_MS = 30_000;
 /** How often the step running is said again, so the page keeps waiting while a step builds. */
 export const HEARTBEAT_MS = 30_000;
-/** How long the wallet waits for the page to say what it did with one transaction. */
-export const RELAY_PATIENCE_MS = 3 * 60_000;
+/** How long the wallet waits for the page to answer one call, or say it kept the saved keys. */
+export const PAGE_PATIENCE_MS = 3 * 60_000;
 /** The longest the registry write owed after an action's steps may take before the action's end is answered. */
 export const REGISTRY_WRITE_MS = 3 * 60_000;
 
@@ -45,8 +45,12 @@ export const actionLog = (write: ((line: string) => void) | undefined, action: s
   };
 };
 
-/** An error as one line, its kind and message; never cut short here, so the console report can still see a key in it. */
-export const thrown = (e: unknown): string => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
+/** An error as one line, its kind and message and those of what caused it; never cut short here, so the console report can
+ * still see a key in it. */
+export const thrown = (e: unknown): string =>
+  e instanceof Error
+    ? `${e.name}: ${e.message}${e.cause === undefined ? '' : `, caused by ${thrown(e.cause)}`}`
+    : String(e);
 
 /** The opened wallet's parts, each read through `keys`, so a step reaches none once the action has ended. */
 export const heldThrough = (keys: () => Held): Held =>
@@ -79,13 +83,12 @@ export class ActionStopped extends Error {
 export interface RunState {
   readonly step: number;
   readonly steps: number;
-  /** Transactions the page said it handed to the service. */
-  readonly relayed: number;
-  /** Transactions handed to the page that it refused or did not answer: it holds them, and may still send them. */
-  readonly unconfirmed: number;
   /** What the action has told so far, so a passed step that had nothing to do is listed as such. */
   readonly told?: Readonly<Record<string, string | number>>;
 }
+
+/** What a question is about: what a step read, a fee from DUST after a hand-over, or how an earlier deposit ended. */
+export type Asks = 'read' | 'fee' | 'earlier';
 
 export interface RunOf {
   readonly definition: ActionDefinition;
@@ -103,7 +106,7 @@ export interface RunOf {
   readonly log?: (line: string) => void;
   /** Shows what a step read with the seat's keys: true on Confirm, false on Stop; `cut` takes the question down.
    * Without it a step that asks is stopped. `asks` is `'fee'` for the one ask after a hand-over: a fee from DUST. */
-  readonly confirm?: (lines: readonly Words[], cut: AbortSignal, asks?: 'read' | 'fee') => Promise<boolean>;
+  readonly confirm?: (lines: readonly Words[], cut: AbortSignal, asks?: Asks) => Promise<boolean>;
 }
 
 /** How the action ended, as sent to the page, and its screen words, never sent. `abandoned`: a step still ran, cut off

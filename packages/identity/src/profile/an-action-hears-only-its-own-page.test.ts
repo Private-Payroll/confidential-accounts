@@ -4,15 +4,21 @@ vi.mock('./act-intents.js', () => ({
   ACT_INTENTS: Object.freeze({ 'move-between-vaults': { fields: { vault: 'vault' } } })
 }));
 
-import { ACT_RELAYED_SCHEMA, ACT_RELAY_SCHEMA, PROGRESS_SCHEMA, listen } from './channel.js';
 import type { ActingChannel, ChannelWindow } from './channel.js';
+import { ACT_CALL_SCHEMA, ACT_CALLED_SCHEMA, listen, PROGRESS_SCHEMA } from './channel.js';
 
-/*
- * **WHAT A PAGE SAYS ABOUT A TRANSACTION IS HEARD ONLY FROM THE PAGE THAT ASKED.** The wallet hands each built
- * transaction to the page and waits for it to say what it did with it; anything else on the window - another page,
- * another ask, a transaction never handed over - is not that answer.
- */
+/* What a page says of a call is heard only from the page that asked: another page, another ask or a call never asked for is
+ * not that answer. */
 
+const ENDED = {
+  schema: 'midnight-identity/act-ended/v1',
+  nonce: 'n1',
+  intent: 'an-action',
+  ended: 'done',
+  step: 1,
+  steps: 1,
+  unconfirmed: 0
+} as const;
 const NOW = 1_755_000_000_000;
 const PAGE = 'https://app.payroll.example';
 
@@ -24,7 +30,7 @@ const opened = () => {
     }
   };
   let handler: ((e: MessageEvent) => void) | null = null;
-  const view = {
+  const view: ChannelWindow = {
     opener,
     parent: null,
     addEventListener: (_t: string, h: (e: MessageEvent) => void) => {
@@ -33,13 +39,16 @@ const opened = () => {
     removeEventListener: () => {
       handler = null;
     }
-  } as unknown as ChannelWindow;
-  const from = (data: unknown, source: unknown = opener, origin = PAGE) =>
-    handler?.({ source, origin, data } as unknown as MessageEvent);
+  };
+  const from = (data: unknown, source: unknown = opener, origin = PAGE): void => {
+    const event = new MessageEvent('message', { data, origin });
+    Object.defineProperty(event, 'source', { value: source });
+    handler?.(event);
+  };
   const channel = listen(
     view,
     () => NOW,
-    () => {},
+    () => undefined,
     PAGE
   ) as ActingChannel;
   return { posted, from, channel, opener };
@@ -53,35 +62,43 @@ const ask = (kind = 'act'): Record<string, unknown> => ({
   expiresAt: NOW + 600_000,
   ...(kind === 'act' ? { intent: { name: 'move-between-vaults', vault: 'c'.repeat(64) } } : {})
 });
-const relayed = (n: number, outcome = 'relayed', nonce = 'n1') => ({ schema: ACT_RELAYED_SCHEMA, nonce, n, outcome });
+const called = (n: number, outcome = 'answered', nonce = 'n1') => ({
+  schema: ACT_CALLED_SCHEMA,
+  nonce,
+  n,
+  outcome,
+  ...(outcome === 'answered' ? { status: 200, body: {} } : {})
+});
+const PATH = '/api/accounts/acc_1';
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 5; i += 1) await Promise.resolve();
 };
 
-describe('what a page says about a transaction is heard only from the page that asked', () => {
-  it('a transaction handed over is answered by its number, from the asking window only', async () => {
+describe('what a page says of a call is heard only from the page that asked', () => {
+  it('a call asked for is answered by its number, from the asking window only', async () => {
     const { posted, from, channel } = opened();
     from(ask());
-    let heard: string | null = null;
-    void channel.relay({ step: 1, steps: 2 }, 'AAAA').then((r) => {
+    let heard: unknown = null;
+    void channel.call({ step: 1, steps: 2 }, 'GET', PATH).then((r) => {
       heard = r;
     });
     expect(posted.at(-1)).toEqual({
-      schema: ACT_RELAY_SCHEMA,
+      schema: ACT_CALL_SCHEMA,
       nonce: 'n1',
       n: 1,
       step: 1,
       steps: 2,
-      transaction: 'AAAA'
+      method: 'GET',
+      path: PATH
     });
-    /* RED WHEN: another window, another origin, another ask or another number can say the transaction was sent. */
-    from(relayed(1), { postMessage: () => {} });
-    from(relayed(1), undefined, 'https://evil.example');
-    from(relayed(1, 'relayed', 'another-ask'));
-    from(relayed(2));
+    /* RED WHEN: another window, another origin, another ask or another number can answer the call. */
+    from(called(1), { postMessage: () => undefined });
+    from(called(1), undefined, 'https://evil.example');
+    from(called(1, 'answered', 'another-ask'));
+    from(called(2));
     await settle();
     expect(heard).toBeNull();
-    from(relayed(1, 'refused'));
+    from(called(1, 'refused'));
     await settle();
     expect(heard).toBe('refused');
   });
@@ -89,26 +106,24 @@ describe('what a page says about a transaction is heard only from the page that 
   it('once the action has ended nothing more is handed over, and a wait still open hears it went unanswered', async () => {
     const { posted, from, channel } = opened();
     from(ask());
-    const waiting = channel.relay({ step: 1, steps: 1 }, 'AAAA');
-    channel.answer({ schema: 'midnight-identity/act-ended/v1' } as never);
-    /* RED WHEN: a transaction still waiting for the page's word is left waiting for ever once the action has ended,
-     * or is said never to have been handed over although the page holds it. */
+    const waiting = channel.call({ step: 1, steps: 1 }, 'GET', PATH);
+    channel.answer(ENDED);
+    /* RED WHEN: a call still waiting for the page's word is left waiting for ever once the action has ended, or is said
+     * never to have been asked for although the page holds it. */
     expect(await waiting).toBe('unanswered');
     const count = posted.length;
-    /* RED WHEN: a transaction or a step can still be sent after the action's one terminal answer. */
-    expect(await channel.relay({ step: 1, steps: 1 }, 'AAAA')).toBe('gone');
+    /* RED WHEN: a call or a step can still be sent after the action's one terminal answer. */
+    expect(await channel.call({ step: 1, steps: 1 }, 'GET', PATH)).toBe('gone');
     expect(channel.step({ step: 1, steps: 1 })).toBe(false);
     expect(posted.length).toBe(count);
   });
 
-  it('only an action hands transactions over or says its step', async () => {
+  it('only an action asks for a call or says its step', async () => {
     const { posted, from, channel } = opened();
     from({ ...ask('sign-in'), progress: PROGRESS_SCHEMA });
-    /* RED WHEN: an ask that is not an action can be made to post a transaction or a step to the page. */
-    expect(await channel.relay({ step: 1, steps: 1 }, 'AAAA')).toBe('gone');
+    /* RED WHEN: an ask that is not an action can be made to post a call or a step to the page. */
+    expect(await channel.call({ step: 1, steps: 1 }, 'GET', PATH)).toBe('gone');
     expect(channel.step({ step: 1, steps: 1 })).toBe(false);
-    expect(posted.filter((m) => (m as { schema?: unknown }).schema !== 'midnight-identity/wallet-ready/v1')).toEqual(
-      []
-    );
+    expect(posted).toEqual([{ schema: 'midnight-identity/wallet-ready/v1' }]);
   });
 });

@@ -4,12 +4,14 @@
  */
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { ADOPT_VAULT, proposalFilingRefusal, VAULT_SECRET } from 'vaults-core/core/proposal-filing.js';
+import { becauseOf } from 'vaults-core/core/refused-because.js';
 import type { SealedProposal } from 'vaults-core/core/types.js';
 import { refuseLeavingAVaultShort } from 'vaults-core/core/vault-approvers.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 
 import { refusedBeforeSending, saysNothingWasSent } from './hand-over.js';
 import { ADOPTED_AGAIN_SINCE, adoptionAlreadyClosed } from './vault-adopt-again.js';
+import { whyNotBornHeldHere } from './vault-born-held-here.js';
 import type { CreateVaultDoors } from './vault-doors.js';
 import { kindAsked, listedHere } from './vault-page-doors.js';
 import type { RunSecret } from './vault-pool-opened.js';
@@ -45,6 +47,7 @@ import {
   START_STOP,
   type StartReadStopCode,
   type StartStopCode,
+  VaultNotTheCompanys,
   VaultStartOwed
 } from './vault-start-stops.js';
 
@@ -174,6 +177,28 @@ async function recordOpened(
   return { rec, opened };
 }
 
+/**
+ * Refuses a vault not yet in use that the company's super admins, as they are today, have not held since its first
+ * transaction; one the chain shows the company retired is held to who holds it now.
+ */
+async function heldFromTheStart(doors: CreateVaultDoors, vault: Hex, at: StartStanding): Promise<void> {
+  let why: string | null;
+  try {
+    why = await whyNotBornHeldHere(doors, vault, { again: at.standing.retired });
+  } catch (e) {
+    /* Read before this device sent anything of it, whoever made the vault. */
+    if (e instanceof VaultStartOwed) throw refusedBeforeSending(e);
+    if (!(e instanceof VaultNotTheCompanys)) throw e;
+    throw refusedBeforeSending(new StartRoundRefused(e.message));
+  }
+  if (why === null) return;
+  throw refusedBeforeSending(
+    new StartRoundRefused(
+      `${why} Nothing was sent. Do not approve it: whoever set this vault up creates a new one in its place.`
+    )
+  );
+}
+
 /** The vault's adoption as the chain shows it, once it is the one the record names. */
 async function adoptionFound(
   doors: CreateVaultDoors,
@@ -195,6 +220,7 @@ async function adoptionFound(
   ) {
     throw refusedBeforeSending(new StartRoundRefused(ADOPTED_AGAIN_SINCE));
   }
+  if (!at.standing.adopted) await heldFromTheStart(doors, vault, at);
   return { doors, chainId: a.proposal.toLowerCase() as Hex, at, done: at.standing.adopted };
 }
 
@@ -234,6 +260,16 @@ async function secretRunFound(
     raise.payload.toLowerCase() !== String(rec.digest).toLowerCase()
   )
     throw notThisOne('secret run');
+  if (!at.standing.everStarted) {
+    if (!at.standing.adopted)
+      throw refusedBeforeSending(
+        new StartRoundRefused(
+          "the chain does not show this vault among those the company's account has adopted, so its first secret is " +
+            'neither approved nor set. Nothing was sent. Approve its adoption first.'
+        )
+      );
+    await heldFromTheStart(doors, vault, at);
+  }
   return {
     doors,
     chainId: raise.proposal.toLowerCase() as Hex,
@@ -301,12 +337,7 @@ const noVaultLeftShort = async (doors: CreateVaultDoors, vault: Hex): Promise<vo
   try {
     refuseLeavingAVaultShort(await doors.approvers(), { kind: 'adopt', vault }, doors.vaultName);
   } catch (e) {
-    throw refusedBeforeSending(
-      new StartRoundRefused(
-        `${messageOf(e).replace(/ Nothing was approved\.$/u, '')} Nothing was sent.`,
-        START_STOP.tooFewApprovers
-      )
-    );
+    throw refusedBeforeSending(new StartRoundRefused(`${becauseOf(e)} Nothing was sent.`, START_STOP.tooFewApprovers));
   }
 };
 
@@ -432,7 +463,6 @@ export async function approveStartRoundHere(
         doors,
         vault,
         found.at.chain,
-        'adoption',
         { circuit: 'approve', proposal: a.proposal, of: { governance, proposalSalt: a.salt } },
         {
           chainId: a.proposal,
@@ -496,7 +526,6 @@ export async function carryStartRoundHere(
         doors,
         vault,
         at.chain,
-        'adoption',
         { circuit: 'adopt', vault, proposal: a.proposal, proposalSalt: a.salt },
         {
           chainId: a.proposal,

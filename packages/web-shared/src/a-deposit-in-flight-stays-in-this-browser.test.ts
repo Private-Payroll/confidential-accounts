@@ -1,25 +1,23 @@
-/**
- * **A DEPOSIT OR A PAYMENT SENT FROM THIS BROWSER, KEPT IN THIS BROWSER UNTIL
- * IT LANDS: SEALED UNDER THE SIGNER'S OWN KEY, AND ONE TAB NEVER OVERWRITES
- * ANOTHER'S.** Over the browser's own database, and nothing else.
- */
-import { describe, it, expect } from 'vitest';
+/** A deposit or a payment sent from this browser, kept in its own database until it lands: sealed under the signer's own
+ * key, and one tab never overwrites another's. */
 import { IDBFactory } from 'fake-indexeddb';
+import { newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { describe, expect, it } from 'vitest';
+
 import {
   browserDepositsInFlight,
   browserInFlightRecords,
   browserPaymentsInFlight
 } from './in-flight-in-this-browser.js';
-import { newWrappingKeypair } from 'vaults-core/core/crypto.js';
-import { openInFlight, sealInFlight, slotFor, type SealedInFlight } from './in-flight-on-this-device.js';
+import { openInFlight, type SealedInFlight, sealInFlight, slotFor } from './in-flight-on-this-device.js';
 
-const VAULT = 'AB'.repeat(32) as never;
-const OTHER_VAULT = 'cd'.repeat(32) as never;
+const VAULT = 'AB'.repeat(32);
+const OTHER_VAULT = 'cd'.repeat(32);
 const NONCE = '4f1a9c'.repeat(10) + '4f1a';
 const TOKEN = '9d3e71'.repeat(10) + '9d3e';
 const VALUE = '735192448';
 const deposit = {
-  coin: { nonce: NONCE as never, token: TOKEN as never, value: VALUE },
+  coin: { nonce: NONCE, token: TOKEN, value: VALUE },
   recordedAt: 1_700_000_000_000,
   txRef: 'p-1-reference-q7',
   transactionHash: '33'.repeat(32)
@@ -55,12 +53,14 @@ describe('a deposit or a payment on its way, in this browser', () => {
     const reloaded = browserDepositsInFlight({ ...me }, factory);
     /* RED WHEN: a field is dropped on the way in, so the follow-up asks the chain for the wrong coin or transaction. */
     expect(
-      await reloaded.get('ab'.repeat(32) as never),
+      await reloaded.get('ab'.repeat(32)),
       'RED WHEN: a reload reads nothing, or one spelling of the vault misses the other'
     ).toEqual({ ...deposit, claim });
-    await kept.update(VAULT, claim!, { ...deposit, txRef: 'p-2', transactionHash: null });
+    await kept.update(VAULT, claim!, { ...deposit, transaction: 'p-2' });
     expect(await kept.get(VAULT), "RED WHEN: an update under the record's own claim does not replace it").toMatchObject(
-      { txRef: 'p-2', transactionHash: null }
+      {
+        transaction: 'p-2'
+      }
     );
     await kept.forget(VAULT, claim!);
     expect(await kept.get(VAULT), 'RED WHEN: a deposit that is settled is still kept').toBeNull();
@@ -72,7 +72,7 @@ describe('a deposit or a payment on its way, in this browser', () => {
     const [tabA, tabB] = [browserDepositsInFlight(me, factory), browserDepositsInFlight(me, factory)];
     const claims = await Promise.all([
       tabA.claim(VAULT, deposit),
-      tabB.claim(VAULT, { ...deposit, coin: { ...deposit.coin, nonce: '5e'.repeat(32) as never } })
+      tabB.claim(VAULT, { ...deposit, coin: { ...deposit.coin, nonce: '5e'.repeat(32) } })
     ]);
     /* RED WHEN: keeping a record is a plain put - both tabs then answer a claim, and the second overwrites the first. */
     expect(
@@ -82,7 +82,7 @@ describe('a deposit or a payment on its way, in this browser', () => {
     const won = claims.find((c) => c !== null)!;
     const lost = 'f0'.repeat(16);
     const standing = await tabA.get(VAULT);
-    await tabB.update(VAULT, lost, { ...deposit, txRef: 'not mine' });
+    await tabB.update(VAULT, lost, { ...deposit, transaction: 'not mine' });
     await tabB.forget(VAULT, lost);
     /* RED WHEN: an update or a forget ignores the claim - another tab's settle then replaces or drops this one's record. */
     expect(await tabA.get(VAULT), 'RED WHEN: a tab changes or forgets a record it did not keep').toEqual(standing);
@@ -90,14 +90,25 @@ describe('a deposit or a payment on its way, in this browser', () => {
     /* A deposit and a payment for one vault are kept apart. */
     const payments = browserPaymentsInFlight(me, factory);
     const paying = await payments.claim(VAULT, {
-      spent: { nonce: '61'.repeat(32) as never, token: TOKEN as never, value: '10' },
+      spent: { nonce: '61'.repeat(32), token: TOKEN, value: '10' },
       amount: '4',
       change: null,
-      recordedAt: 1,
-      txRef: '',
-      transactionHash: null
+      recordedAt: 1
     });
     expect(paying, 'RED WHEN: a payment and a deposit share one place, and one refuses the other').not.toBeNull();
+  });
+
+  it('A RECORD TAKEN UP AGAIN IS UNDER A NEW CLAIM: ONE OF TWO TABS GETS IT, AND THE OLD CLAIM NO LONGER LETS IT GO', async () => {
+    const factory = new IDBFactory();
+    const me = ada();
+    const [tabA, tabB] = [browserDepositsInFlight(me, factory), browserDepositsInFlight(me, factory)];
+    const first = (await tabA.claim(VAULT, deposit))!;
+    const taken = await Promise.all([tabA.reclaim(VAULT, first, deposit), tabB.reclaim(VAULT, first, deposit)]);
+    /* RED WHEN: two tabs both take up one record, and both send what it keeps. */
+    expect(taken.filter((c) => c !== null)).toHaveLength(1);
+    await tabA.forget(VAULT, first);
+    /* RED WHEN: the press that kept a record first can still let it go once another has taken it up. */
+    expect((await tabB.get(VAULT))?.claim).toBe(taken.find((c) => c !== null));
   });
 
   it('KEEPS NOTHING ABOUT THE DEPOSIT IN THE CLEAR: NOT ITS NONCE, ITS TOKEN, ITS AMOUNT, ITS VAULT OR ITS TRANSACTION', async () => {
@@ -105,17 +116,16 @@ describe('a deposit or a payment on its way, in this browser', () => {
     const me = ada();
     const kept = browserDepositsInFlight(me, factory);
     await kept.claim(VAULT, deposit);
-    await kept.claim(OTHER_VAULT, { ...deposit, txRef: 'p-9-reference-q7' });
+    await kept.claim(OTHER_VAULT, { ...deposit, transaction: 'p-9-reference-q7' });
     /* And a payment on its way, which names the note it spends, the amount and the change it gives back. */
     const SPENT_NONCE = '2b7c5e'.repeat(10) + '2b7c';
     const CHANGE_NONCE = '6d18a4'.repeat(10) + '6d18';
     await browserPaymentsInFlight(me, factory).claim(VAULT, {
-      spent: { nonce: SPENT_NONCE as never, token: TOKEN as never, value: '918273645' },
+      spent: { nonce: SPENT_NONCE, token: TOKEN, value: '918273645' },
       amount: '546372819',
       change: { nonce: CHANGE_NONCE, token: TOKEN, value: '371900826' },
       recordedAt: 1,
-      txRef: 'o-4-reference-q7',
-      transactionHash: null
+      identifiers: ['o-4-reference-q7']
     });
     const stored = JSON.stringify(await everythingStored(factory));
     /* And every hex string in it read back as text, since a record could carry its fields hex-encoded. */
@@ -182,7 +192,7 @@ describe('a deposit or a payment on its way, in this browser', () => {
       slotFor(me, 'payment', VAULT)
     ]);
     expect(slots.size).toBe(4);
-    expect(slotFor(me, 'deposit', 'ab'.repeat(32) as never)).toBe(slotFor(me, 'deposit', VAULT));
+    expect(slotFor(me, 'deposit', 'ab'.repeat(32))).toBe(slotFor(me, 'deposit', VAULT));
     expect(
       () => sealInFlight({ signerId: 'ada', wrappingSecret: '' }, 'deposit', VAULT, deposit),
       'RED WHEN: a record is sealed with no key'

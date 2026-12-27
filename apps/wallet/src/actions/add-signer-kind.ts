@@ -18,7 +18,8 @@ import { WaitingIdTaken } from 'vaults-web-shared/seat-request-here.js';
 import { approveSeatByLeafOnDevice, seatByLeafToConfirmHere } from 'vaults-web-shared/signer-by-link.js';
 
 import { chainTimeOf } from './chain-time.js';
-import { type CompanyReach, governanceDoorsFor } from './company-reach.js';
+import { governanceDoorsFor } from './company-doors-of-the-step.js';
+import { type CompanyReach } from './company-reach.js';
 import { codeOfError, type ShownLine, type StepContext, StepRefused, type Words } from './definition.js';
 import { type Handed } from './hand-over-in-the-wallet.js';
 import { type ApprovalStop, type OpenedRound, type ProposalKind, said } from './proposal-kinds.js';

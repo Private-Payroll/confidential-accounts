@@ -1,6 +1,6 @@
 /**
  * A live wallet adapted into the two parties the product knows: a company that balances, signs and lets go of its own
- * legs, and a fee payer that balances the fee, submits, and says what it expected to pay and what it paid.
+ * legs, and a fee payer that adds the fee and says what it expected to pay and what it paid.
  */
 import type { PublicDataProvider } from '@midnightntwrk/midnight-js-types';
 import type { MidnightWalletProvider } from '@midnightntwrk/testkit-js';
@@ -11,19 +11,16 @@ import { Effect, Predicate } from 'effect';
 import { firstValueFrom } from 'rxjs';
 import { NETWORK_IDS, networkRecord } from 'vaults-core/core/networks.js';
 import type { FeeCeiling } from 'vaults-core/midnight/fee-ceiling.js';
+import { dustViewHeight, type FeePayerView } from 'vaults-core/midnight/fee-payer-view.js';
 import { finalisedTransactionOf } from 'vaults-core/midnight/finalised-transaction.js';
 import {
-  dustViewHeight,
-  type FeePayerView,
   finalisedHandleFor,
   type SponsorWallet,
   type SponsorWalletHeld,
   WalletFeeSponsor
 } from 'vaults-core/midnight/sponsor.js';
 import type { SponsoredFeeSink } from 'vaults-core/midnight/sponsored-fees.js';
-import { type BalancingWallet, SponsoredCustomerWallet } from 'vaults-core/midnight/wallet.js';
 
-import type { FundedParties } from '../src/wiring/write-capability-for-deployment.js';
 import { dustIndexerHttpOf, dustNumbers, dustProgressOf, networkHeightAt } from './dust-wallet.js';
 import type { FeePayerHolder } from './fee-payer-held.js';
 
@@ -187,7 +184,6 @@ export function sponsorWalletOver(w: LiveWalletParts, paidFee: (ref: string) => 
     ledgerTransactionOf: finalisedTransactionOf,
     balanceFinalizedTransaction: facade.balanceFinalizedTransaction.bind(facade),
     finalizeRecipe: facade.finalizeRecipe.bind(facade),
-    submitTransaction: facade.submitTransaction.bind(facade),
     /* Releases what the fee payer booked and nothing spent, through the wallet SDK. */
     revert: facade.revert.bind(facade),
     /* The whole fee, the leg the fee payer adds included: the cheaper call beside it prices the transaction alone. */
@@ -197,28 +193,6 @@ export function sponsorWalletOver(w: LiveWalletParts, paidFee: (ref: string) => 
     lifecycle: async () => lifecycleEntriesOf(await firstValueFrom(facade.transactionLifecycleService.state())),
     view: feePayerViewOf(facade)
   };
-}
-
-/**
- * The company's wallet: it balances only the legs the company owns, so the DUST key it is handed is never used.
- *
- * @param w The live wallet.
- * @returns The company's side of a sponsored transaction.
- */
-export function customerWalletOver(w: LiveWalletParts): SponsoredCustomerWallet {
-  const facade = w.facade;
-  const wallet: BalancingWallet = {
-    adoptTransaction: facade.adoptTransaction.bind(facade),
-    balanceUnboundTransaction: facade.balanceUnboundTransaction.bind(facade),
-    signRecipe: facade.signRecipe.bind(facade),
-    finalizeRecipe: facade.finalizeRecipe.bind(facade),
-    /* The coins this releases are the company's, on a device the service does not operate. */
-    revert: facade.revert.bind(facade)
-  };
-  return new SponsoredCustomerWallet(wallet, (payload) => w.provider.unshieldedKeystore.signDataAsync(payload), {
-    coinPublicKey: w.provider.getCoinPublicKey(),
-    encryptionPublicKey: w.provider.getEncryptionPublicKey()
-  });
 }
 
 /**
@@ -254,7 +228,7 @@ export function feePayerOver(
  * @returns The fee payer.
  */
 export function feePayerHeldOver(
-  holder: FeePayerHolder,
+  holder: Pick<FeePayerHolder<LiveWalletParts>, 'current' | 'settle' | 'recover' | 'save'>,
   paidFee: (ref: string) => Promise<bigint | null>,
   feeRecord: SponsoredFeeSink,
   onPay: (info: { fee?: bigint; remaining?: bigint }) => void,
@@ -265,7 +239,8 @@ export function feePayerHeldOver(
       const handed = holder.settle();
       return handed === null ? null : sponsorWalletOver(handed, paidFee);
     },
-    recover: (why) => holder.recover(why)
+    recover: (why) => holder.recover(why),
+    save: () => holder.save()
   };
   return sponsorOver(sponsorWalletOver(holder.current(), paidFee), feeRecord, onPay, ceiling, held);
 }
@@ -285,29 +260,4 @@ function sponsorOver(
     );
   }
   return new WalletFeeSponsor(wallet, ceiling, onPay, feeRecord, undefined, held);
-}
-
-/**
- * Two live wallets, turned into the pair the product is handed.
- *
- * @param payer The fee payer's live wallet.
- * @param company The company's live wallet.
- * @param paidFee How a submitted transaction's charged fee is read.
- * @param feeRecord Where each fee is recorded.
- * @param onPay Told each fee paid and the DUST left.
- * @param ceiling The most one transaction may spend.
- * @returns The company and its fee payer.
- */
-export function fundedPartiesOver(
-  payer: LiveWalletParts,
-  company: LiveWalletParts,
-  paidFee: (ref: string) => Promise<bigint | null>,
-  feeRecord: SponsoredFeeSink,
-  onPay: (info: { fee?: bigint; remaining?: bigint }) => void,
-  ceiling: FeeCeiling
-): FundedParties {
-  return {
-    sponsor: feePayerOver(payer, paidFee, feeRecord, onPay, ceiling),
-    customer: customerWalletOver(company)
-  };
 }

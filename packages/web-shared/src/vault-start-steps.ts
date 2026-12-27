@@ -1,7 +1,6 @@
 import type { AccountHolders } from 'midnight-identity/profile/records-key';
 import { NO_ASSET } from 'vaults-core/core/assets.js';
 import { type Hex, type Sealed, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
-import { DEVICE_RAISE_VERSION } from 'vaults-core/core/device-raise.js';
 import {
   ADOPT_VAULT,
   proposalFilingRefusal,
@@ -16,7 +15,8 @@ import { READER_REFUSAL } from 'vaults-core/midnight/secret-readers.js';
 import type { FirstSecretRunParts } from 'vaults-core/midnight/vault-start.js';
 
 import type { GovernedCallOrder, OpenedRound } from './governed-call-builder.js';
-import { handedOver, refusedBeforeSending } from './hand-over.js';
+import { raiseTold } from './governed-call-on-device.js';
+import { handedOver, RECORDED_ALREADY, refusedBeforeSending, THE_CHAIN_IS_THE_RECORD } from './hand-over.js';
 import { mayNotFileSaid, seatMayFileIn } from './may-file-here.js';
 import { ReadRanOutOfTime, SERVICE_READ_BOUND_MS, SERVICE_READ_BOUND_SECONDS } from './read-bound.js';
 import { believedFilerHere } from './round-opened-here.js';
@@ -51,7 +51,7 @@ export const NOT_READ_IN_TIME = `this device could not read the chain in time: n
 
 /** Where a vault's start stands, read off both contracts at one block on this device; null while the chain does not
  * hold them yet, `RAN_OUT` when the read did not answer in time, and anything else the start not finished at once. */
-async function standingIfRead(
+export async function standingIfRead(
   doors: CreateVaultDoors,
   vault: Hex,
   secret?: RunSecret,
@@ -142,30 +142,6 @@ export async function standingNow(
   return got;
 }
 
-/** The service's doors for a start, or the refusal that names what this page is missing. */
-type StartSteps = Required<Pick<CreateVaultDoors['service'], 'startAccountCall' | 'startSecret' | 'startCopy'>>;
-export const startDoorsOf = (
-  doors: CreateVaultDoors,
-  vault: Hex
-): {
-  readonly accountCall: StartSteps['startAccountCall'];
-  readonly secret: StartSteps['startSecret'];
-  readonly copy: StartSteps['startCopy'];
-} => {
-  const { startAccountCall, startSecret, startCopy } = doors.service;
-  if (startAccountCall === undefined || startSecret === undefined || startCopy === undefined) {
-    throw new VaultStartOwed(
-      vault,
-      'this page cannot send the steps that start a vault. Reload it to get the current version.'
-    );
-  }
-  return {
-    accountCall: startAccountCall.bind(doors.service),
-    secret: startSecret.bind(doors.service),
-    copy: startCopy.bind(doors.service)
-  };
-};
-
 /**
  * Asks the chain until `seen` says yes, reading a secret run under `window` when one is named, so the run read is that
  * one; a wait that runs out is the start not finished, naming what was sent.
@@ -212,7 +188,6 @@ export async function accountStep(
   doors: CreateVaultDoors,
   vault: Hex,
   chain: ChainAtTheStart,
-  step: 'adoption' | 'secret-run',
   order: GovernedCallOrder & { readonly circuit: 'approve' | 'adopt' },
   opened: OpenedRound,
   what: string
@@ -231,14 +206,13 @@ export async function accountStep(
       new VaultStartOwed(vault, `${what} could not be built on this device (${messageOf(e)}). Nothing was sent.`)
     );
   }
-  await sentToTheAccount(doors, vault, step, order.circuit, tx, what);
+  await sentToTheAccount(doors, vault, order.circuit, tx, what);
 }
 
-/** One call to the account built here, sent through the wallet straight to the chain, or by the service. */
+/** One call to the account built here, handed over to be sent. */
 async function sentToTheAccount(
   doors: CreateVaultDoors,
   vault: Hex,
-  step: 'adoption' | 'secret-run',
   circuit: 'approve' | 'adopt' | 'closeDeadProposal',
   tx: string,
   what: string
@@ -246,9 +220,13 @@ async function sentToTheAccount(
   await sent(vault, what, () =>
     handedOver(doors.handOver, {
       tx,
-      call: { kind: 'account-call', contract: doors.account, circuit },
-      viaService: () => startDoorsOf(doors, vault).accountCall(vault, { tx, step, call: circuit }),
-      after: async () => undefined
+      call: {
+        kind: 'account-call',
+        contract: doors.account,
+        circuit,
+        ...(circuit === 'adopt' ? { adopts: vault } : {})
+      },
+      before: THE_CHAIN_IS_THE_RECORD
     })
   );
 }
@@ -278,7 +256,7 @@ export async function closedStep(
       new VaultStartOwed(vault, `${what} could not be built on this device (${messageOf(e)}). Nothing was sent.`)
     );
   }
-  await sentToTheAccount(doors, vault, 'adoption', 'closeDeadProposal', tx, what);
+  await sentToTheAccount(doors, vault, 'closeDeadProposal', tx, what);
 }
 
 /**
@@ -295,7 +273,7 @@ export const approvedHere = (vault: Hex, round: { readonly approvedHere?: boolea
   return round.approvedHere;
 };
 
-export interface SeatRefusal {
+interface SeatRefusal {
   readonly code: NotBuiltCode;
   readonly says: string;
 }
@@ -436,6 +414,38 @@ async function recordFoundHere(
   return { found };
 }
 
+/** A raise of a start's proposal: its call, and whether the chain holds it now. */
+interface StartRaise {
+  readonly order: GovernedCallOrder;
+  readonly opened: OpenedRound;
+  readonly heldNow: () => Promise<boolean>;
+  /** Told the id of the record the raise was sent under. */
+  readonly sentUnder?: (id: string) => void;
+}
+
+/**
+ * A start's proposal raised and written down, waited for by `shown`, and the service then told the chain holds it, so a
+ * company of one approval can have it written down as carried out in the same press.
+ */
+export async function raisedAndShown(
+  doors: CreateVaultDoors,
+  vault: Hex,
+  round: StartRound,
+  raise: Omit<StartRaise, 'sentUnder'>,
+  shown: () => Promise<StartStanding>
+): Promise<{ readonly at: StartStanding; readonly said: string | null }> {
+  let under: string | undefined;
+  const said = await proposedAndWrittenDown(doors, vault, round, {
+    ...raise,
+    sentUnder: (id) => {
+      under = id;
+    }
+  });
+  const at = await shown();
+  if (under !== undefined) await raiseTold(doors.proposals.service, under);
+  return { at, said };
+}
+
 /**
  * A start's proposal written down as the company's, and with `raise` raised under that record, or under a fresh one
  * once the old one can no longer land; a record this company could not have written is refused by name.
@@ -445,7 +455,7 @@ export async function proposedAndWrittenDown(
   doors: CreateVaultDoors,
   vault: Hex,
   round: StartRound,
-  raise?: { readonly order: GovernedCallOrder; readonly opened: OpenedRound; readonly heldNow: () => Promise<boolean> }
+  raise?: StartRaise
 ): Promise<string | null> {
   const p = doors.proposals;
   const own = signingPublicKeyOf(p.signingSecret).toLowerCase();
@@ -482,41 +492,36 @@ export async function proposedAndWrittenDown(
       })
     ).tx;
   }
-  let entry: ReturnType<typeof proposalEntry>;
-  if (found !== undefined) {
-    const id = found.id;
-    if (tx !== undefined) {
-      const body = { tx, version: DEVICE_RAISE_VERSION, filer: own };
-      const raised = tx;
-      await sent(vault, round.what, () =>
-        handedOver(doors.handOver, {
-          tx: raised,
-          call: { kind: 'account-call', contract: doors.account, circuit: 'propose' },
-          viaService: () => p.service.send(id, body),
-          after: async () => undefined
-        })
-      );
-    }
-    if (found.filedBy?.publicKey.toLowerCase() === own) {
-      entry = proposalEntry(p.accountId, found);
-    } else {
-      /* Another seat's record is entered only by that seat's device; until then no device believes it, which is said. */
-      try {
-        await believedFilerHere({ directory: p.directory }, p.accountId, found);
-        return null;
-      } catch {
-        return notWrittenDown(
-          `the record of it was written down by another signer, and is believed once that signer's device enters it`
-        );
-      }
-    }
-  } else {
+  if (found === undefined) {
     const written = await writtenDownAfresh(doors, vault, round, { writtenAt, tx, notWrittenDown });
     if (typeof written === 'string') return written;
-    entry = written;
+    raise?.sentUnder?.(written.id);
+    return null;
+  }
+  if (tx !== undefined) {
+    const raised = tx;
+    await sent(vault, round.what, () =>
+      handedOver(doors.handOver, {
+        tx: raised,
+        call: { kind: 'account-call', contract: doors.account, circuit: 'propose' },
+        before: RECORDED_ALREADY
+      })
+    );
+    raise?.sentUnder?.(found.id);
+  }
+  if (found.filedBy?.publicKey.toLowerCase() !== own) {
+    /* Another seat's record is entered only by that seat's device; until then no device believes it, which is said. */
+    try {
+      await believedFilerHere({ directory: p.directory }, p.accountId, found);
+      return null;
+    } catch {
+      return notWrittenDown(
+        `the record of it was written down by another signer, and is believed once that signer's device enters it`
+      );
+    }
   }
   try {
-    await p.entered.enter([entry]);
+    await p.entered.enter([proposalEntry(p.accountId, found)]);
     return null;
   } catch (e) {
     /* Written down: entered on the next press, which finds it here again. */

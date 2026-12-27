@@ -56,7 +56,7 @@ import {
   VaultSecretBeingChanged
 } from 'vaults-web-shared/deposit-on-device.js';
 import { HttpSealedPoolStore } from 'vaults-web-shared/http-sealed-pool-store.js';
-import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-on-device.js';
+import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-refusals.js';
 import { answeredTo, workerDepsWith } from 'vaults-web-shared/testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import { readRoutesOverSend } from 'vaults-web-shared/testing/service-routes-in-memory.js';
 import { manifestKept, storeReachOpenedEachTime } from 'vaults-web-shared/testing/writes-over-a-send.js';
@@ -390,7 +390,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       companyAt = served.store.at(
         await aCompanyMade(served.store, aSealedAccount(COMPANY_ID, members, { contractAddress: company }))
       );
-      const kept = { deployedAt: 'now', deployRef: 'tx', intended: { committee: [], threshold: 1 } };
+      const kept = { recordedAt: 'now' };
       await companyAt.write((ops) => ops.putCompanyVault({ accountId: COMPANY_ID, vault: vaultAddr, ...kept }, 0));
       const theSignIn = signedInByTheTestHeader(() => served.sql);
       const signedIn: express.RequestHandler = (req, res, next) => {
@@ -815,7 +815,7 @@ describe.skipIf(!ACCOUNT_KEYS_ON_DISK)(
       await expect(
         adas.records('pool').get(elsewhere),
         'RED WHEN: a vault the chain does not know is served to anybody'
-      ).rejects.toThrow(/403|may not read/);
+      ).rejects.toThrow(/has not recorded this vault/);
     });
   }
 );

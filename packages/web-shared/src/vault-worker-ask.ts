@@ -14,14 +14,6 @@ export interface VaultWorkerLike {
   terminate(): void;
 }
 
-/** One proof the worker is working out now: the ask it belongs to, its circuit when it names one, and how long it has run. */
-export interface ProofInProgress {
-  readonly ask: string;
-  readonly circuit: string | null;
-  readonly startedAt: number;
-  readonly elapsedMs: number;
-}
-
 const START_MS = 30_000;
 
 /**
@@ -84,7 +76,6 @@ export function askOver(reach: Reach, network: string, now: () => number) {
     number,
     { ask: string; postedAt: number; resolve: (a: VaultAnswer) => void; reject: (e: Error) => void }
   >();
-  const proofs = new Map<number, { ask: string; circuit: string | null; startedAt: number }>();
   const readStarts = new Map<number, () => void>();
 
   const failAll = (at: number, reason: Exclude<VaultAskFailure, 'answered'>): void => {
@@ -99,7 +90,6 @@ export function askOver(reach: Reach, network: string, now: () => number) {
     const failed = [...waiting.values()];
     waiting.clear();
     readStarts.clear();
-    proofs.clear();
     try {
       was?.reached.stop();
     } catch {
@@ -135,9 +125,6 @@ export function askOver(reach: Reach, network: string, now: () => number) {
         kind?: unknown;
         id?: unknown;
         ok?: unknown;
-        ask?: unknown;
-        circuit?: unknown;
-        state?: unknown;
         started?: unknown;
       };
       if (m.ok === undefined && m.kind === ASK_STARTED) {
@@ -149,15 +136,6 @@ export function askOver(reach: Reach, network: string, now: () => number) {
       }
       if (m.ok === undefined) {
         lastWord = now();
-        if (m.kind === 'vault-proof' && typeof m.id === 'number') {
-          if (m.state === 'started') {
-            proofs.set(m.id, {
-              ask: String(m.ask),
-              circuit: typeof m.circuit === 'string' ? m.circuit : null,
-              startedAt: lastWord
-            });
-          } else proofs.delete(m.id);
-        }
         arm();
         return;
       }
@@ -165,7 +143,6 @@ export function askOver(reach: Reach, network: string, now: () => number) {
       const w = waiting.get(data.id);
       if (w === undefined) return;
       waiting.delete(data.id);
-      proofs.delete(data.id);
       w.resolve(data);
       arm();
     };
@@ -212,7 +189,6 @@ export function askOver(reach: Reach, network: string, now: () => number) {
       readStarts.set(id, () => {
         readTimer = setTimeout(() => {
           waiting.delete(id);
-          proofs.delete(id);
           arm();
           refuse(new ReadRanOutOfTime(`The network (${request.ask})`));
         }, SERVICE_READ_BOUND_MS);
@@ -242,17 +218,14 @@ export function askOver(reach: Reach, network: string, now: () => number) {
       throw new VaultAskFailed(request.ask, 'answered', refused.error, {
         ...(typeof refused.name === 'string' ? { name: refused.name } : {}),
         ...(typeof refused.kind === 'string' ? { kind: refused.kind } : {}),
-        ...(refused.nothingWasSent === true ? { nothingWasSent: true as const } : {})
+        ...(refused.nothingWasSent === true ? { nothingWasSent: true as const } : {}),
+        ...(typeof refused.because === 'string' ? { because: refused.because } : {})
       });
     }
     if (!answers(a, request.ask)) throw new Error('the vault worker answered a different question.');
     return a;
   };
-  const proofsInProgress = (): readonly ProofInProgress[] => {
-    const t = now();
-    return [...proofs.values()].map((p) => ({ ...p, elapsedMs: t - p.startedAt }));
-  };
-  return { ask, proofsInProgress, opened: () => reached().then(() => undefined) };
+  return { ask, opened: () => reached().then(() => undefined) };
 }
 
 /** Starts a worker only when an ask needs one, waiting thirty seconds for it to say it is ready. */

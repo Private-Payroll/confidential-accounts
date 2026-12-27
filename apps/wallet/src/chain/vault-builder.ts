@@ -76,9 +76,6 @@ export const vaultBuilderDeps = (options: VaultBuilderOptions = {}): (() => Prom
         runtimeVersionOf(VAULT_MANIFEST, 'the vault')
       ),
       accountExpectedVk: accountVk,
-      provingWarmed: async () => {
-        /* Every key this wallet proves with is vendored with it, so nothing is fetched ahead. */
-      },
       vaultKeys: verifiersFrom((c) => keyMaterial.vaultVerifierKey(c), vaultVk, 'the vault'),
       vaultDetails: detailsOfKind(vault.pureCircuits),
       startPure: { vault: vault.pureCircuits, account: account.pureCircuits },

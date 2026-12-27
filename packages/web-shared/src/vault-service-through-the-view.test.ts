@@ -3,7 +3,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { companyViewFor, viewHeldOver } from './company-view.js';
-import { ourServiceTookNothing } from './hand-over.js';
 import { type ServiceCall, serviceSource } from './records-source.js';
 import { treeKeptInMemory } from './tree-kept-here.js';
 import { vaultServiceThrough } from './vault-service-through-the-view.js';
@@ -72,78 +71,50 @@ const aCompany = () => {
       from
     )
   );
-  return { asked, state, service: vaultServiceThrough(held) };
+  return { asked, state, held, service: vaultServiceThrough(held) };
 };
 
 const posts = (asked: readonly string[]) => asked.filter((a) => a.startsWith('POST /api/accounts/acc_1/vaults'));
 
 describe("A VAULT'S ROUTES GO THROUGH THE COMPANY'S VIEW", () => {
-  it("sends each act to its vault's own route, the company read again once just before each", async () => {
+  it('has the service record a vault through its one route, the company read again once just before', async () => {
     const c = aCompany();
-    await c.service.deploy('t0');
-    await c.service.deposit(VAULT, 't1');
-    await c.service.depositPublicly!(VAULT, 't2');
-    await c.service.payout(VAULT, 't3');
-    await c.service.merge(VAULT, 't4');
-    await c.service.payoutPublicly(VAULT, 't5');
-    await c.service.handover(VAULT, 't6');
-    /* RED WHEN: a vault's send goes to another route than its own, or around the view. */
-    expect(posts(c.asked)).toEqual(
-      ['', '/deposit', '/public-deposit', '/payout', '/merge', '/public-payout', '/handover'].map(
-        (r, n) => `POST /api/accounts/acc_1/vaults${n === 0 ? '' : `/${VAULT}${r}`}`
-      )
-    );
-    /*
-     * RED WHEN: a send is checked twice, or not at all, or leaves the view as it was: one read of the directory to begin,
-     * one before each send, and one more for each send after the first, the send having ended the view it went through.
-     */
-    expect(c.asked.filter((a) => a.endsWith('/directory'))).toHaveLength(14);
+    await c.service.made(VAULT);
+    /* RED WHEN: a vault made is told to another route, or around the view. */
+    expect(posts(c.asked)).toEqual(['POST /api/accounts/acc_1/vaults']);
+    /* RED WHEN: it is told without the company being read again just before: one read of the directory to begin, and one more. */
+    expect(c.asked.filter((a) => a.endsWith('/directory'))).toHaveLength(2);
   });
 
-  it('sends nothing into a vault when the company changed since the view read it', async () => {
+  it('has nothing recorded when the company changed since the view read it', async () => {
     const c = aCompany();
-    await c.service.chain(VAULT);
+    await c.held.current().list('vaults');
     c.state.directory = 1;
-    /* RED WHEN: money goes into a vault while another signer's change to the company goes unseen. */
-    await expect(c.service.deposit(VAULT, 't1')).rejects.toThrow(/Another signer changed the company/u);
+    /* RED WHEN: a vault is recorded while another signer's change to the company goes unseen. */
+    await expect(c.service.made(VAULT)).rejects.toThrow(/Another signer changed the company/u);
     expect(posts(c.asked)).toEqual([]);
   });
 
-  it("keeps the service's mark that nothing was sent on a refused send", async () => {
+  it("keeps the service's mark that nothing was sent on a refused write", async () => {
     const c = aCompany();
     c.state.refuse = true;
     /* RED WHEN: a refusal loses whether anything was sent, so the act cannot say it is safe to try again. */
-    await expect(c.service.payout(VAULT, 't3')).rejects.toMatchObject({ nothingWasSent: true });
+    await expect(c.service.made(VAULT)).rejects.toMatchObject({ nothingWasSent: true });
   });
 
   it('reads a refusal as nothing sent by its mark alone, never by its words', async () => {
     const c = aCompany();
     c.state.unmarked = true;
     /* RED WHEN: a refusal whose words say nothing was sent, with no mark, is read as safe to send again. */
-    await expect(c.service.payout(VAULT, 't3')).rejects.toMatchObject({ nothingWasSent: false });
+    await expect(c.service.made(VAULT)).rejects.toMatchObject({ nothingWasSent: false });
   });
 
-  it("keeps the service's status and code on a send it took nothing of, so the hand-over goes to the chain", async () => {
+  it("keeps the service's status and code on a write it refused", async () => {
     for (const down of [{ status: 503 }, { status: 502 }, { code: 'fee-not-paid' }]) {
       const c = aCompany();
       c.state.down = down;
-      const refused = await c.service.deposit(VAULT, 't1').catch((e: unknown) => e);
+      const refused = await c.service.made(VAULT).catch((e: unknown) => e);
       expect(refused).toMatchObject({ nothingWasSent: true, ...down });
-      expect(ourServiceTookNothing(refused)).toBe(true);
     }
-  });
-
-  it("reads a vault's chain and payout state through the view, once each until a send", async () => {
-    const c = aCompany();
-    await c.service.chain(VAULT);
-    await c.service.chain(VAULT);
-    await c.service.payoutState(VAULT);
-    await c.service.payoutState(VAULT);
-    /* RED WHEN: a vault's chain or payout state is read once for every time asked. */
-    expect(c.asked.filter((a) => a.endsWith('/chain') || a.endsWith('/payout-state'))).toHaveLength(2);
-    await c.service.deposit(VAULT, 't1');
-    await c.service.chain(VAULT);
-    /* RED WHEN: the view keeps the vault's chain it read before a send into the vault. */
-    expect(c.asked.filter((a) => a.endsWith('/chain'))).toHaveLength(2);
   });
 });

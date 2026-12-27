@@ -156,11 +156,10 @@ Not style preferences. Breaking one turns this into a normal SaaS app that menti
 
 - **The server holds no key that opens a company's records.** No viewing keys, no signer secrets and
   no sign-in password: a wallet signs in, and the key that unseals a person's keyring is made on their
-  own device. A service that writes to the chain has one password of its own, for the private state a
-  write opens (`MIDNIGHT_PRIVATE_STATE_PASSWORD`).
+  own device. The service holds no key that can change a company's contract or sign for one.
 - **`packages/core/src/core/` stays isomorphic.** No `node:*`, no `Buffer`. `scripts/browser-graph.ts` checks the files
   of it the web app reaches.
-- **Midnight stays behind `Ledger` and `ProofSystem`.** Nothing above the boundary knows which
+- **Midnight stays behind `Ledger`.** Nothing above the boundary knows which
   implementation is running.
 - **A future plug-in may propose and may never execute.** It never receives the viewing key. No
   plug-in system is built.
@@ -177,5 +176,5 @@ Not style preferences. Breaking one turns this into a normal SaaS app that menti
 
 Proving runs where the private data already is. The web application and the wallet prove in the
 browser, with Midnight's WebAssembly prover, in a background worker
-(`packages/core/src/midnight/wasm-proving.ts`). The service and the scripts that hold a wallet use a
-proof server: set `MIDNIGHT_PROVER_URL`, and run the image named in `.github/checks/toolchain.mjs`.
+(`packages/core/src/midnight/wasm-proving.ts`). The service proves nothing. The scripts that hold a wallet use a
+proof server on `MIDNIGHT_PROVER_PORT`: run the image named in `.github/checks/toolchain.mjs`.

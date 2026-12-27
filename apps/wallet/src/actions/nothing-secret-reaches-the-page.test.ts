@@ -92,10 +92,6 @@ const aPage = () => {
   const ended: Parameters<ActingChannel['answer']>[0][] = [];
   const channel: ActingChannel = {
     step: () => true,
-    relay: async (_at, tx) => {
-      handed.push(`relay ${tx}`);
-      return 'relayed';
-    },
     keep: async () => {
       handed.push('keep');
       return { of: 'kept', version: 6 };
@@ -109,7 +105,6 @@ const aPage = () => {
       return true;
     },
     refuse: () => true,
-    progress: () => true,
     over: () => false,
     stop: () => undefined
   };
@@ -163,7 +158,7 @@ describe('NO SECRET OF THE SAVED KEYS REACHES THE PAGE', () => {
     noSecretIn(JSON.stringify(page.ended));
   });
 
-  it('a relay holding a blinding as base64url is not handed over, and nothing after it is', async () => {
+  it('a call holding a blinding as base64url is not sent, and nothing after it is', async () => {
     const page = aPage();
     const end = await run(
       [
@@ -175,12 +170,13 @@ describe('NO SECRET OF THE SAVED KEYS REACHES THE PAGE', () => {
               .replace(/\+/gu, '-')
               .replace(/\//gu, '_')
               .replace(/=+$/u, '');
-            await c.relay(`tx:${b64}`).catch(() => undefined);
-            await c.relay('AAAA');
+            await c.invitations.acceptSigner('inv_1', { code: `tx:${b64}` }).catch(() => undefined);
+            await c.invitations.acceptSigner('inv_1', {});
           }
         }
       ],
-      page
+      page,
+      'add-signer-by-code'
     );
     /* RED WHEN: a secret in another spelling passes, or a refused message does not stop the action. */
     expect(page.handed).toEqual([]);

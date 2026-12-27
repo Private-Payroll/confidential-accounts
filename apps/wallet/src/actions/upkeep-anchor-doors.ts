@@ -33,7 +33,7 @@ export async function anchorDoorsIn(r: CompanyReach, unread?: (why: string) => v
     leaving: leavingForTheAnchor(r, found, unread),
     service: anchorServiceThrough(r.stepView),
     builder: r.builder,
-    ...(r.handOver === undefined ? {} : { handOver: r.handOver }),
+    handOver: r.handOver,
     view: r.stepView
   };
 }

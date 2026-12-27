@@ -29,6 +29,7 @@ const SCANNED = [
 /** The records' own files: the only files that may name the service's paths or hold its transport. */
 const FOUNDATION = new Set([
   'packages/web-shared/src/records-source.ts',
+  'packages/web-shared/src/service-asks.ts',
   'packages/web-shared/src/service-transport.ts',
   'packages/web-shared/src/company-view.ts',
   'packages/web-shared/src/company-view-batch.ts',
@@ -51,6 +52,7 @@ const FOUNDATION = new Set([
 const ROUTE_LISTS = new Set([
   'packages/identity/src/profile/act-intent-calls.ts',
   'packages/identity/src/profile/act-intents.ts',
+  'packages/identity/src/profile/act-intent-shape.ts',
   'packages/identity/src/profile/act-channel.ts'
 ]);
 
@@ -80,31 +82,6 @@ const NOT_THE_COMPANYS_SERVICE: Readonly<Record<string, string>> = Object.freeze
     "the relay the company hosts itself, handed a finished call through the runner's one send gate"
 });
 
-/**
- * Why the proving worker sends to hand over: it posts the proven call it made to the company's proven route, through the
- * source's own ask for it (`provenHandedOver`), with the send it hands `sendOver`. It names no service path itself.
- */
-const THE_WORKERS_HAND_OVER = "the worker posts the proven call it made to the company's proven route; only that path";
-
-/** The one send of a file that hands a call over, by the function the send is handed to, with why; every other send in the file follows the rule for sends. */
-const WORKER_HAND_OVER: Readonly<Record<string, { readonly to: string; readonly why: string }>> = Object.freeze({
-  'packages/web-shared/src/proving-worker-entry.ts': { to: 'sendOver', why: THE_WORKERS_HAND_OVER }
-});
-
-/**
- * Sends that are not the company's service, one by one, in a file that also hands a call over (`WORKER_HAND_OVER`), by
- * the function each send is handed to, with what it asks.
- */
-const SENDS_NOT_TO_THE_SERVICE: Readonly<Record<string, ReadonlyMap<string, string>>> = Object.freeze({
-  'packages/web-shared/src/proving-worker-entry.ts': new Map([
-    [
-      'preimageOver',
-      "the job's preimage, fetched at the relative location the job names, on the application's own origin, never the company's records"
-    ],
-    ['httpKeyMaterialSource', 'the proving keys']
-  ])
-});
-
 /** Names that reach the service or the chain, which only the records' own files may import: the calls, paths, chain reads, ready-made sources, view openers and the makers of asks and doors that reach the service with no view. */
 const FOUNDATION_ONLY = new Set([
   'api',
@@ -127,7 +104,6 @@ const FOUNDATION_ONLY = new Set([
   'invitationOnPage',
   'creationOnPage',
   'invitationSource',
-  'provenHandedOver',
   'superAdminAsks',
   'creationAsks',
   'personAsks',
@@ -152,12 +128,20 @@ const NAMED_CALLERS: Readonly<Record<string, ReadonlyMap<string, string>>> = Obj
     [
       'packages/web-shared/src/company-creation.ts',
       "the page's relay of the calls the wallet hands it while it creates a company"
+    ],
+    [
+      'packages/web-shared/src/super-admin-ask.ts',
+      "the page's relay of the calls the wallet hands it while a super admin, who need hold no seat, sends a change"
     ]
   ]),
   sourceOnPage: new Map([
     [
       'apps/web/src/adapters/creation-standing.ts',
       'a company being created has no account on the chain yet, so no view of it can be opened'
+    ],
+    [
+      'apps/web/src/adapters/filing-judge.ts',
+      "the changes of the company's key, read for the question that opens it while the wallet's window is open: a view would first ask that same wallet who holds the company"
     ]
   ]),
   serviceSource: new Map([
@@ -178,7 +162,6 @@ const NAMED_CALLERS: Readonly<Record<string, ReadonlyMap<string, string>>> = Obj
       "the invitee's own device takes an invitation before any membership, so holds no company to open a view of"
     ]
   ]),
-  provenHandedOver: new Map([['packages/web-shared/src/proving-worker-entry.ts', THE_WORKERS_HAND_OVER]]),
   invitationOnPage: new Map([
     [
       'apps/web/src/adapters/join.ts',
@@ -543,38 +526,14 @@ const pathOf = (n: unknown): string | null => {
   return object === null ? null : `${object}.${nameOf(e.property)}`;
 };
 
-/* Where a send is handed on: the function it is an argument of, as it is or bound, or a property of an object that is one; null for any other use. */
-const HANDED_THROUGH = new Set([
-  'MemberExpression',
-  'CallExpression',
-  'Property',
-  'ObjectExpression',
-  'ChainExpression',
-  'AwaitExpression'
-]);
-const handedTo = (
-  use: Node,
-  up: ReadonlyMap<Node, { readonly parent: Node | null; readonly key: string | null }>
-): string | null => {
-  for (let at = up.get(use); at?.parent !== null && at !== undefined; at = up.get(at.parent)) {
-    if (at.parent.type === 'CallExpression' && at.key === 'arguments') return pathOf(at.parent.callee);
-    if (!HANDED_THROUGH.has(at.parent.type ?? '')) return null;
-  }
-  return null;
-};
 /* Where a name that sends is declared or named as a type, not used: a key, a binding, a parameter, an import or export. */
 const NOT_A_USE = new Set(['key', 'id', 'params', 'label', 'local', 'imported', 'exported']);
 
 /** Every place a name that sends is used or passed as a value, read from the parse tree: never in a type, a string or a key; a name in square brackets on a member (`globalThis['fetch']`) is a use. */
-const sendsIn = (
-  file: string,
-  text: string
-): { readonly at: number; readonly name: string; readonly to: string | null }[] => {
-  const found: { at: number; name: string; node: Node }[] = [];
+const sendsIn = (file: string, text: string): { readonly at: number; readonly name: string }[] => {
+  const found: { at: number; name: string }[] = [];
   const typed = new Set<Node>();
-  const up = new Map<Node, { readonly parent: Node | null; readonly key: string | null }>();
   walkTree(programOf(file, text), null, null, (node, parent, key) => {
-    up.set(node, { parent, key });
     if (node.type?.startsWith('TS') === true || (parent !== null && typed.has(parent))) {
       typed.add(node);
       return;
@@ -585,7 +544,7 @@ const sendsIn = (
       !NOT_A_USE.has(key ?? '') &&
       !(parent?.type ?? '').startsWith('TS')
     )
-      found.push({ at: node.start!, name: node.name!, node });
+      found.push({ at: node.start!, name: node.name! });
     if (
       node.type === 'Literal' &&
       typeof node.value === 'string' &&
@@ -594,10 +553,10 @@ const sendsIn = (
       parent?.type === 'MemberExpression' &&
       parent.computed === true
     ) {
-      found.push({ at: node.start!, name: node.value, node });
+      found.push({ at: node.start!, name: node.value });
     }
   });
-  return found.map(({ at, name, node }) => ({ at, name, to: handedTo(node, up) }));
+  return found;
 };
 
 /* A string or template holding a service path. */
@@ -617,10 +576,8 @@ export function secondWaysIn(file: string, text: string): SecondWay[] {
   );
   const notTheService = Object.hasOwn(NOT_THE_COMPANYS_SERVICE, file);
   if (!SENDS_ITSELF.has(file) && !notTheService) {
-    const named = (to: string | null): boolean =>
-      to !== null && (WORKER_HAND_OVER[file]?.to === to || SENDS_NOT_TO_THE_SERVICE[file]?.has(to) === true);
     for (const m of sendsIn(file, text))
-      if (!named(m.to)) found.push({ file, line: lineAt(text, m.at), way: `sends by itself (${m.name})` });
+      found.push({ file, line: lineAt(text, m.at), way: `sends by itself (${m.name})` });
   }
   if (!foundation && !ROUTE_LISTS.has(file) && !notTheService) {
     for (const m of outsideImports.matchAll(PATHS))
@@ -811,8 +768,7 @@ const NOT_A_COMPANY_VIEW_PAIR: Readonly<Record<string, ReadonlyMap<string, strin
   'packages/web-shared/src/chain-before-a-view.ts': new Map([['Openable', THE_POPUPS_WINDOW]]),
   'packages/web-shared/src/company-creation.ts': new Map([['Openable', THE_POPUPS_WINDOW]]),
   'packages/web-shared/src/vault-notes-here.ts': new Map([['VaultChainView', THE_VAULTS_CHAIN_VIEW]]),
-  'packages/web-shared/src/vault-payment-settled.ts': new Map([['VaultChainView', THE_VAULTS_CHAIN_VIEW]]),
-  'packages/web-shared/src/vault-private-deposit.ts': new Map([['VaultChainView', THE_VAULTS_CHAIN_VIEW]]),
+  'packages/web-shared/src/private-deposit-settled.ts': new Map([['VaultChainView', THE_VAULTS_CHAIN_VIEW]]),
   'packages/web-shared/src/what-this-device-made.ts': new Map([
     [
       'AccountLedgerView',
@@ -974,10 +930,11 @@ describe("the company's records are read one way", () => {
     for (const file of Object.keys(NOT_THE_COMPANYS_SERVICE)) expect(statSync(join(ROOT, file)).isFile()).toBe(true);
   });
 
-  it("lets the page's relay of the wallet's calls be imported by the two files that run an action, and nothing else", () => {
+  it("lets the page's relay of the wallet's calls be imported by the three files that run an action, and nothing else", () => {
     const relay = "import { walletCallsOnPage } from './asks-on-page.js';";
     expect(secondWaysIn('packages/web-shared/src/keyring.ts', relay)).toEqual([]);
     expect(secondWaysIn('packages/web-shared/src/company-creation.ts', relay)).toEqual([]);
+    expect(secondWaysIn('packages/web-shared/src/super-admin-ask.ts', relay)).toEqual([]);
     expect(
       secondWaysIn(
         'apps/web/src/adapters/x.ts',
@@ -1039,7 +996,6 @@ describe("the company's records are read one way", () => {
   it('refuses the makers of the asks and doors that reach the service with no view to any file but their named callers', () => {
     const makers = [
       'invitationSource',
-      'provenHandedOver',
       'superAdminAsks',
       'creationAsks',
       'personAsks',
@@ -1062,18 +1018,6 @@ describe("the company's records are read one way", () => {
         "import { invitationSource } from './records-source.js';"
       )
     ).toEqual([]);
-    expect(
-      secondWaysIn(
-        'packages/web-shared/src/proving-worker-entry.ts',
-        "import { provenHandedOver } from './records-source.js';"
-      )
-    ).toEqual([]);
-    expect(
-      secondWaysIn(
-        'packages/web-shared/src/invitation-taken-on-device.ts',
-        "import { provenHandedOver } from './records-source.js';"
-      ).map((w) => w.way)
-    ).toEqual(['imports provenHandedOver']);
   });
 
   it('names why beside every use of the invitee door, counted in each file, and finds the door however it is held', () => {
@@ -1120,44 +1064,14 @@ describe("the company's records are read one way", () => {
     ).toEqual([]);
   });
 
-  it('lets the proving worker send to hand its proven call over, and name no service path of its own', () => {
-    const worker = 'packages/web-shared/src/proving-worker-entry.ts';
+  it('refuses every send a worker of its own makes, by whatever name it is handed on', () => {
+    /* RED WHEN: a send handed on as a value, or called, is let through with no reason named. */
     expect(
       secondWaysIn(
-        worker,
-        'const r = await fetchImpl(path); sendOver(scope.fetch.bind(scope)); preimageOver(scope.fetch.bind(scope));'
-      )
-    ).toEqual([]);
-    expect(secondWaysIn(worker, 'httpKeyMaterialSource(base, { cache, fetchImpl: scope.fetch.bind(scope) });')).toEqual(
-      []
-    );
-    /* RED WHEN: a send of the worker's that is not the hand-over's, nor one named for what it asks, is let through. */
-    expect(
-      secondWaysIn(worker, 'const g = scope.fetch.bind(scope); other(scope.fetch); const r = await fetch(u);').map(
-        (w) => w.way
-      )
+        'packages/web-shared/src/vault-worker-entry.ts',
+        'const g = scope.fetch.bind(scope); other(scope.fetch); const r = await fetch(u);'
+      ).map((w) => w.way)
     ).toEqual(['sends by itself (fetch)', 'sends by itself (fetch)', 'sends by itself (fetch)']);
-    /* RED WHEN: the worker names a service path of its own, so it can send to any route beside the hand-over. */
-    expect(secondWaysIn(worker, "sendOver(fetch); const p = '/api/accounts/x/records';").map((w) => w.way)).toEqual([
-      'names a service path'
-    ]);
-    expect(secondWaysIn(worker, "import { serviceCall } from './service-transport.js';").map((w) => w.way)).toEqual([
-      'imports serviceCall'
-    ]);
-    expect(Object.hasOwn(NOT_THE_COMPANYS_SERVICE, worker)).toBe(false);
-    for (const [file, { why }] of Object.entries(WORKER_HAND_OVER)) {
-      expect(statSync(join(ROOT, file)).isFile()).toBe(true);
-      expect(why.trim()).not.toEqual('');
-    }
-    /* RED WHEN: a send is named for a function nothing in the file hands a send to, so the list holds a reason for nothing. */
-    for (const [file, by] of Object.entries(SENDS_NOT_TO_THE_SERVICE)) {
-      const to = new Set(sendsIn(file, readFileSync(join(ROOT, file), 'utf8')).map((m) => m.to));
-      expect(
-        [...by].filter(([name, why]) => !to.has(name) || why.trim() === '').map(([name]) => name),
-        file
-      ).toEqual([]);
-      expect(to.has(WORKER_HAND_OVER[file]?.to ?? null), file).toBe(true);
-    }
   });
 
   it('names why beside every file a ready-made source or a view of its own is let through to', () => {

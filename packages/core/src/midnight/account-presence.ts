@@ -39,3 +39,24 @@ export async function accountPresenceAt(
     throw new Error('the indexer did not answer for the address.');
   return { held: data.contractAction !== null, blockHeight: height, blockTime: time };
 }
+
+/** The newest block the indexer names: its hash, by which a state is read as of it, and its own time, epoch ms. */
+export async function newestBlockNamed(
+  indexerUri: string,
+  signal: AbortSignal = AbortSignal.timeout(READ_BOUND_MS),
+  fetcher?: typeof fetch
+): Promise<{ readonly hash: string; readonly time: number } | null> {
+  const data = await askIndexer<{ block?: { hash?: unknown; timestamp?: unknown } | null }>(
+    indexerUri,
+    '{ block { hash timestamp } }',
+    {},
+    signal,
+    fetcher
+  );
+  const block = data?.block;
+  if (block === null || block === undefined) return null;
+  const { hash, timestamp } = block;
+  if (typeof hash !== 'string' || typeof timestamp !== 'number' || !Number.isFinite(timestamp))
+    throw new Error('the indexer named a block without its hash and time.');
+  return { hash, time: timestamp };
+}

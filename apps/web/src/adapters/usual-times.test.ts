@@ -1,24 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
 import {
   COMPANY_PHASE,
   COMPANY_USUAL_SECONDS,
-  stageTimeRecord,
   stageTimeNoter,
-  type StageTimeRecord
+  type StageTimeRecord,
+  stageTimeRecord
 } from './usual-times.js';
 
-/**
- * **EACH STAGE'S MEASURED SECONDS ARE KEPT WHEN THE STAGE ENDS, IN DEVELOPMENT ONLY.**
- *
- * The usual times on the progress display are estimates except proving. A run writes the real ones to
- * the development console log, one line per stage, so the constants can be corrected from them.
- *
- * RED WHEN: a stage ends and no line is written, or one is written while it still runs or twice; the line does not
- * name the stage, its measured seconds (to a tenth) and the usual figure shown ("none" where none is shown); a stage
- * that follows another is measured from before it began; a screen that goes away leaves its stage unwritten; the
- * production build writes a line; or a constant of the usual times is changed by the recorder. A line is one object
- * (`stageTime`, `measuredSeconds`, `usualShownSeconds`), so no wording of its own stands in the application.
- */
+/** Each stage's measured seconds, kept in the development console when it ends, one object a stage, so the usual times shown
+ * can be corrected from real runs; the production build writes none. */
 afterEach(() => {
   vi.unstubAllEnvs();
 });
@@ -92,8 +83,8 @@ describe('the stage times', () => {
 
   it("the usual figures themselves are the recorder's to read, never to change", () => {
     const { note } = noting();
-    note(['deploy', COMPANY_PHASE.proving], 0, COMPANY_USUAL_SECONDS[COMPANY_PHASE.proving], 0);
+    note(['deploy', COMPANY_PHASE.sending], 0, COMPANY_USUAL_SECONDS[COMPANY_PHASE.sending], 0);
     note(null, 0, null, 1_000);
-    expect(COMPANY_USUAL_SECONDS).toEqual({ proving: 120, sending: 30, waiting: 60 });
+    expect(COMPANY_USUAL_SECONDS).toEqual({ sending: 30, waiting: 60 });
   });
 });

@@ -3,7 +3,6 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { A_PRIVATE_DEPOSIT_IS_ASKED_BY_INTENT } from '../chain/balance-for-page.js';
 import { cleanup, fireEvent, render, waitFor } from '../testing/render.js';
 
 // An ask that reaches a locked wallet is one window: the whole wallet mounted over real storage, with only the
@@ -52,7 +51,6 @@ import { anAskIsApproved, approveBeforeThePasskey, forgetApprovalBeforeThePasske
 import { rememberSignIn, signedInWalletHere } from '../lib/signed-in-here.js';
 import { SessionProvider, useSession } from '../session.js';
 import { Approve } from './approve.js';
-import { ApproveEntry } from './approve-entry.js';
 
 const ASKER = 'https://app.payroll.example';
 const mockUsePasskey = vi.mocked(usePasskey);
@@ -380,106 +378,21 @@ describe('the list of wallets appears only at the first sign-in', () => {
   });
 });
 
-describe('a payment this wallet cannot read', () => {
-  it('is refused in the window, before any passkey, with nothing to approve', async () => {
-    const handlers: ((event: MessageEvent) => void)[] = [];
-    const received: unknown[] = [];
-    const asker = {
-      postMessage: (message: unknown) => {
-        received.push(message);
-      }
-    };
-    const view: ChannelWindow = {
-      opener: asker,
-      addEventListener: (_t: string, h: (e: MessageEvent) => void) => {
-        handlers.push(h);
-      },
-      removeEventListener: () => {
-        /* torn down by cleanup */
-      }
-    };
-    await putWallet('Everyday', 'cred-a');
-    render(
-      <SessionProvider>
-        <ApproveEntry
-          phase={{ name: 'locked' }}
-          entry={null}
-          view={view}
-          port={localStorage}
-          readLabel={async () => ({ of: 'no-account' })}
-          readLedger={async () => {
-            throw new Error('no ledger here');
-          }}
-        />
-      </SessionProvider>
-    );
-    const payment = ask('balance', {
-      company: 'co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071',
-      account: 'dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8',
-      vault: 'aa'.repeat(32),
-      transaction: 'AAAA'
-    });
-    for (const h of handlers) h(fromThePage(asker, payment));
-    await waitFor(() => expect(document.querySelector('[data-balance-refused]')).not.toBeNull());
-    /* RED WHEN: a payment this wallet could not read can still be approved, or the page is not told. */
-    expect(document.querySelector<HTMLButtonElement>('[data-approve-window]')!.disabled).toBe(true);
-    expect(received).toContainEqual({ schema: REFUSED, reason: 'unreadable' });
-    expect(mockUsePasskey).not.toHaveBeenCalled();
-  });
-});
-
 describe('what the window shows, and what the opened wallet still refuses', () => {
-  it('a window asked to pay for a private deposit the page built refuses it before any passkey, and offers no passkey', async () => {
-    const handlers: ((event: MessageEvent) => void)[] = [];
-    const asker = { postMessage: () => undefined };
-    const view: ChannelWindow = {
-      opener: asker,
-      addEventListener: (_t: string, h: (e: MessageEvent) => void) => {
-        handlers.push(h);
-      },
-      removeEventListener: () => {
-        /* torn down by cleanup */
-      }
-    };
-    const VAULT = 'aa'.repeat(32);
-    const TOKEN = '02'.repeat(32);
-    const ledger = async () => ({
-      Transaction: {
-        deserialize: () => ({
-          intents: new Map([
-            [1, { actions: [{ address: VAULT, entryPoint: 'deposit', communicationCommitment: '0c'.repeat(33) }] }]
-          ]),
-          guaranteedOffer: { inputs: [], transients: [], outputs: [{ contractAddress: VAULT }] },
-          imbalances: (s: number) => new Map(s === 0 ? [[{ tag: 'shielded', raw: TOKEN }, -2500n]] : [])
-        })
-      }
-    });
-    const CO = readCompanyLabel('co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071')!;
+  it('a page that asks this wallet to pay for a deposit the page built is told it cannot be read, and nothing opens', async () => {
     await putWallet('Everyday', 'cred-a');
-    render(
-      <SessionProvider>
-        <ApproveEntry
-          phase={{ name: 'locked' }}
-          entry={null}
-          view={view}
-          port={localStorage}
-          readLabel={async () => ({ of: 'carries' as const, label: CO })}
-          readLedger={ledger}
-        />
-      </SessionProvider>
+    mount(
+      ask('balance', {
+        company: 'co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071',
+        account: 'dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8',
+        vault: 'aa'.repeat(32),
+        transaction: 'AAAA'
+      })
     );
-    const payment = ask('balance', {
-      company: CO,
-      account: 'dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8',
-      vault: VAULT,
-      transaction: 'AAAA'
-    });
-    for (const h of handlers) h(fromThePage(asker, payment));
-    /* RED WHEN: a private deposit the page built, its coin chosen by the page, can be approved and paid: this wallet makes a private deposit whole, asked by intent. */
-    await waitFor(() => expect(document.body.textContent).toContain(A_PRIVATE_DEPOSIT_IS_ASKED_BY_INTENT));
-    expect(document.querySelector('[data-leaving-amount]')).toBeNull();
-    expect(document.querySelector('[data-leaving-token]')?.textContent ?? '').not.toContain(TOKEN);
-    expect(document.querySelector<HTMLButtonElement>('[data-approve-window]')?.disabled ?? true).toBe(true);
+    /* RED WHEN: a deposit whose coin the page chose can reach a window that pays for it. */
+    await waitFor(() => expect(posted).toContainEqual({ schema: REFUSED, reason: 'unreadable' }));
+    expect(document.querySelector('[data-approve-window]')).toBeNull();
+    expect(mockUsePasskey).not.toHaveBeenCalled();
   });
 
   it('a wallet chosen from the list that did not sign in to the page gives nothing after the passkey, and says why there', async () => {

@@ -12,8 +12,8 @@ import { seatBlinding, type SeatOpening } from 'vaults-core/core/seat-opening.js
 import type { Account } from 'vaults-core/core/types.js';
 import { foundingInDeployState, holdersInAccountState } from 'vaults-wallet/chain/company-label-on-chain';
 import { fileTheOwedDirectoryEntry } from 'vaults-web-shared/directory-filed-here.js';
-import type { FreshJudge } from 'vaults-web-shared/http-sealed-pool-store.js';
 import { type OwedDirectoryEntry } from 'vaults-web-shared/keyring-blob.js';
+import type { FreshJudge } from 'vaults-web-shared/sealed-store-reach.js';
 import { leavesOfTheContract } from 'vaults-web-shared/testing/directory-seats.js';
 import { anchoredOver } from 'vaults-web-shared/testing/record-tree-double.js';
 import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';

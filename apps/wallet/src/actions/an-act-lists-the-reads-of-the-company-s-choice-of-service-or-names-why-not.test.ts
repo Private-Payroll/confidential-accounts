@@ -1,12 +1,8 @@
-/**
- * **AN ACT THAT DOES NOT LIST EVERY READ OF THE COMPANY'S CHOICE OF SERVICE GETS OUR SERVICE WITHOUT READING THE
- * CHOICE (`companyServiceHere`), SO EACH ACT THAT MISSES A READ IS NAMED HERE WITH ITS REASON.** Every intent is
- * held to `SERVICE_CHOICE_READS` as `companyServiceHere` holds it; a miss not named below, or a name that no longer misses,
- * fails, so a new act cannot lose the company's choice without a line saying why.
- */
-import { describe, it, expect } from 'vitest';
+/** An act that does not list every read of the company's choice of service gets our service without reading the choice
+ * (`companyServiceHere`), so each act that misses a read is named here with its reason. */
 import { ACT_INTENTS, listsRoute, SERVICE_CHOICE_READS } from 'midnight-identity/profile/act-intents';
 import { intentShapeOf } from 'midnight-identity/profile/act-shape';
+import { describe, expect, it } from 'vitest';
 
 const missesOf = (name: string): readonly string[] => {
   const shape = intentShapeOf(name);
@@ -23,6 +19,8 @@ const NOT_READING: Readonly<Record<string, string>> = {
   'join-by-code': 'it runs before this device holds a seat, so there is no seat to open the record with',
   'seat-invited':
     'its hand-over is built with the default of handOverFor, our service, and reads no choice (the gap this test keeps in view, left as it is)',
+  'change-super-admins':
+    'a super admin need hold no seat of the company, so there is no company key to open the record of the choice with',
   recovery: 'it runs without the service on purpose and asks the page for no call to it',
   'drop-role-change': 'it only withdraws a role change that was not filed and sends nothing through any service',
   'reader-keys':

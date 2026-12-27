@@ -10,6 +10,7 @@ import { throughAView } from 'vaults-web-shared/testing/anchor-doors-through-a-v
 import { describe, expect, it } from 'vitest';
 
 import { recordsUnder, vaultStoreOf } from '../../../../src/server/a-company-of-two-seats.test-support.js';
+import { takenFromTheOwnWallet } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import {
   ADA,
   ADDRESS,
@@ -18,8 +19,7 @@ import {
   CO,
   keptNow,
   LABEL,
-  rolesOnTheChain,
-  takenFromTheOwnWallet
+  rolesOnTheChain
 } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
 import {
   aCompanyOf,
@@ -74,14 +74,14 @@ const doorsOf = (holders: number, onChain: number, builder: number, indexer: num
 const INVITE_AT_N = [
   { routes: 15, doors: doorsOf(1, 1, 1, 3) },
   { routes: 12, doors: doorsOf(1, 1, 1, 2) },
-  { routes: 40, doors: doorsOf(4, 3, 5, 9) },
-  { routes: 38, doors: doorsOf(3, 3, 6, 5) }
+  { routes: 48, doors: doorsOf(6, 3, 5, 9) },
+  { routes: 47, doors: doorsOf(5, 3, 6, 5) }
 ];
 const INVITE_AT_2N = [
   { routes: 15, doors: doorsOf(1, 1, 1, 3) },
   { routes: 12, doors: doorsOf(1, 1, 1, 2) },
-  { routes: 40, doors: doorsOf(4, 3, 5, 9) },
-  { routes: 38, doors: doorsOf(3, 3, 6, 5) }
+  { routes: 48, doors: doorsOf(6, 3, 5, 9) },
+  { routes: 47, doors: doorsOf(5, 3, 6, 5) }
 ];
 const invite = (person: string) =>
   runIntent(

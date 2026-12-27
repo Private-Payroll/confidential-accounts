@@ -1,71 +1,41 @@
-/**
- * **AN APPROVED LEG PAID FROM THE COMPANY'S VAULT, ON A SIGNER'S DEVICE.**
- *
- * What the vault is handed for the leg - or for one retry raised on it - is
- * made here from the company's records (`privatePaymentsHere`), and everyone
- * the account already records paid is left out. A leg paid in private money is
- * planned ONCE by the run planner (`planRun`) over the vault's record and the
- * people still owed, and its steps are run in their order by one loop that
- * switches on each step's kind: a merge through `mergeNotesInCompanyVault`, a
- * person's payment through `payPrivatelyFromCompanyVault`, each spending
- * exactly the notes the step names. Nothing here chooses a note.
- *
- * Every step is written down before it is sent and built on what this device
- * read at the indexer the person's own wallet names; that is the two step
- * functions', and this file adds nothing between them and the chain. When the
- * vault's notes move under a step before it is sent - another step landed
- * first - nothing was sent, and the leg is planned again from the record as it
- * now stands, paying only the people still owed.
- *
- * A leg paid in public money spends no note, so it is not planned: each person
- * still owed is paid through `payPubliclyFromCompanyVault`.
- */
+/** An approved leg, or a retry raised on it, paid from the company's vault on a signer's device: private money by the run
+ * planner's steps over the people still owed, public money person by person. */
 import type { KeysHeld } from 'vaults-core/core/company-key.js';
 import type { Hex } from 'vaults-core/core/crypto.js';
-import { planRun, type PlanStep } from 'vaults-core/midnight/payment-plan.js';
-import { SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { type Plan, planRun, type PlanStep } from 'vaults-core/midnight/payment-plan.js';
 import type {
   PrivatePaymentOnTheWire,
   PrivatePaymentOrderOnTheWire
 } from 'vaults-core/midnight/private-payment-wire.js';
+import type { Note } from 'vaults-core/midnight/vault-notes.js';
+
+import type { LegNamed } from './material-made-here.js';
+import { legToPayHere, type PaymentsHereDeps } from './payments-made-here.js';
+import { type ChargeDoors, chargeTheRunHere } from './run-charged-here.js';
+import type { CompanyRecordsHere } from './run-rebuilt-here.js';
+import { refuseARunALeaverRaisedHere } from './seats-leaving-here.js';
+import type { NoteOnTheWire } from './vault-builder.js';
+import { vaultNotesHere } from './vault-notes-here.js';
 import {
+  keptStepEnded,
   mergeNotesInCompanyVault,
   NotesMovedUnderAStep,
+  nothingStillOnItsWay,
   payPrivatelyFromCompanyVault
 } from './vault-pay-privately-and-merge.js';
+import { type PaymentInFlight, type PayoutDoors, wireOf } from './vault-payment-in-flight.js';
 import { payPubliclyFromCompanyVault } from './vault-public-payout.js';
-import { vaultNotesHere } from './vault-notes-here.js';
-import { wireOf, type PayoutDoors } from './vault-payment-in-flight.js';
-import type { NoteOnTheWire } from './vault-builder.js';
-import { legToPayHere, type PaymentsHereDeps } from './payments-made-here.js';
-import { chargeTheRunHere, type ChargeDoors } from './run-charged-here.js';
-import type { CompanyRecordsHere } from './run-rebuilt-here.js';
-import type { LegNamed } from './material-made-here.js';
-import { refuseARunALeaverRaisedHere } from './seats-leaving-here.js';
+import { poolOf } from './vault-record-opened.js';
 
 /** What paying a leg is done with: the doors every step out of the vault takes, and the account's record of a payment. */
 export interface LegDoors extends PayoutDoors {
-  /**
-   * The service's route a proven charge of the run to its vault's period is
-   * relayed by. A run from a vault under a spending policy is not paid without it.
-   */
-  readonly charge?: ChargeDoors['charge'];
-  /** The filing key of the seat this device files under, sent with the charge. */
-  readonly filer: ChargeDoors['filer'];
-  /** Where this device keeps a charge it relayed until the chain shows it; a run from a policy vault is not paid without it. */
+  /** Where this device keeps a charge it sent until the chain shows it; a run from a policy vault is not paid without it. */
   readonly chargesInFlight?: ChargeDoors['chargesInFlight'];
-  /**
-   * Whether the company's account records this payment as made, asked again
-   * after a public payment is sent: `true` once it does, `false` while it does
-   * not, `null` when this deployment cannot say.
-   */
+  /** Whether the account records this payment, asked again after a public one is sent; null when this deployment cannot say. */
   readonly paidYet: (payment: PrivatePaymentOnTheWire) => Promise<boolean | null>;
-  /**
-   * Whether this device can prove a merge of the vault's notes. When it says
-   * no, a plan with a merge step is refused before the run is charged or
-   * anything is sent, so nothing is charged that cannot be paid; absent, a
-   * merge is proved as any step is.
-   */
+  /** Whether this device can prove a merge of the vault's notes: when not, a plan with one is refused before the run is
+   * charged. Absent, a merge is proved as any step is. */
   readonly mergesProvedHere?: () => Promise<boolean>;
 }
 
@@ -91,25 +61,17 @@ export type LegStepSent =
       readonly kept: NoteOnTheWire;
       readonly transactionHash: string;
     }
-  /**
-   * A person's payment. `seenAs` is the step's own: `by-what-it-left` when the
-   * send named no transaction and the payment was found only by what it left,
-   * which cannot say whose payment it was.
-   */
+  /** A person's payment; `by-what-it-left` when only the coin it left was found, which cannot say whose payment it was. */
   | {
       readonly kind: 'payment';
       readonly index: number;
       readonly transactionHash: string;
       readonly seenAs: 'its-own-transaction' | 'by-what-it-left';
     }
-  | { readonly kind: 'public-payment'; readonly index: number; readonly txRef: string };
+  | { readonly kind: 'public-payment'; readonly index: number };
 
-/**
- * What paying the leg did: who it paid now, seen by their payment's own
- * transaction; whose payment was sent and found only by what it left, so only
- * the account's record, read again, says whether they are paid; who the account
- * already recorded paid; and every step it sent.
- */
+/** What paying the leg did: who it paid now, whose payment was found only by what it left (the account's record says
+ * whether they are paid), who was paid already, and every step it sent. */
 export interface LegPaid {
   readonly paid: readonly number[];
   readonly sentNotNamed: readonly number[];
@@ -125,13 +87,8 @@ export class LegNotPayable extends Error {
   }
 }
 
-/**
- * **THE LEG STOPPED AFTER SOME OF ITS STEPS WERE SENT.** `done` is what was
- * sent before the stop, as `LegPaid` says it, with `payees`, how many people
- * the leg pays; `cause` is the stop itself. Paying the leg again pays only the
- * people still owed: the account refuses a second payment of anyone it records
- * paid, and a step still on its way is waited for, never sent twice.
- */
+/** The leg stopped after some of its steps were sent: `done` is what was sent, `cause` the stop. Paying it again pays only
+ * the people still owed. */
 export class LegStopped extends Error {
   constructor(
     readonly done: LegPaid & { readonly payees: number },
@@ -139,7 +96,7 @@ export class LegStopped extends Error {
   ) {
     const sentTo = done.paid.length + done.sentNotNamed.length;
     super(
-      `${String((cause as Error)?.message ?? cause).replace(/\s*$/u, '')} Before this stop, ${sentTo} of the leg's ${done.payees} ` +
+      `${messageOf(cause).replace(/\s*$/u, '')} Before this stop, ${sentTo} of the leg's ${done.payees} ` +
         `payment(s) were sent${done.alreadyPaid.length === 0 ? '' : ` and ${done.alreadyPaid.length} were already paid`}. Paying the ` +
         'leg again pays only the people still owed.',
       { cause }
@@ -159,11 +116,7 @@ const PLANS_AT_MOST = 3;
 /** Why a plan with a batch step is not paid: no raise groups payees into batches yet. */
 const A_BATCH_IS_NOT_PAID_YET = "This leg's plan has a batch step, and paying a batch is not built yet.";
 
-/**
- * **ONE STEP OF THE PLAN, SENT, BY ITS KIND.** A batch is a step the planner
- * makes only for a leg raised as batches, and no raise groups payees into
- * batches yet; it is refused by name rather than sent some other way.
- */
+/** One step of the plan, sent by its kind; a batch is refused by name, as no raise groups payees into batches. */
 async function sendStep(
   doors: LegDoors,
   order: PrivatePaymentOrderOnTheWire,
@@ -194,23 +147,8 @@ async function sendStep(
   }
 }
 
-/**
- * **PAY AN APPROVED LEG, OR A RETRY RAISED ON IT, FROM THE COMPANY'S VAULT.**
- * Everyone the account records paid is skipped; the rest are paid one step at
- * a time, as the plan says. A leg with nobody left to pay sends nothing. From
- * a vault under a spending policy the run is charged to its period on this
- * device (`chargeTheRunHere`) once the leg is known to be payable and before
- * its first step is sent: after the planner has planned it from the vault's
- * record, or, in public money, before the first person is paid. A leg the
- * planner refuses is refused before any charge or fee. The run is charged at
- * most once here, not again when the leg is planned again, and not at all
- * when the chain already holds it as charged or its vault has no policy.
- * Before each person is paid, a run its seat raised after its own removal was
- * raised, or one whose raiser this device cannot say, is refused
- * (`refuseARunALeaverRaisedHere`), and nothing more is sent. A plan with a
- * merge this device cannot prove (`mergesProvedHere`) is refused before the
- * charge. A stop after any step was sent is a `LegStopped` saying what was.
- */
+/** Pays an approved leg, or a retry on it: each step in the plan's order, everyone the account records paid skipped, and
+ * the run charged once, after the leg is known payable and before its first step. A stop after a send is a `LegStopped`. */
 export async function payAnApprovedLeg(doors: LegDoors, leg: LegHere): Promise<LegPaid> {
   const done: LegProgress = { steps: [], paid: [], sentNotNamed: [], alreadyPaid: null, payees: 0 };
   try {
@@ -239,10 +177,86 @@ interface LegProgress {
   payees: number;
 }
 
+/** The step this browser still keeps on its way that this leg ends first: a payment to a person it still owes, or a merge. */
+async function keptForThisLeg(
+  doors: LegDoors,
+  order: PrivatePaymentOrderOnTheWire,
+  owed: readonly PrivatePaymentOnTheWire[]
+): Promise<{ readonly kept: PaymentInFlight; readonly to: PrivatePaymentOnTheWire | null } | null> {
+  const kept = await doors.inFlight.get(order.vault.toLowerCase() as Hex);
+  if (kept === null) return null;
+  if (kept.merge === true) return { kept, to: null };
+  const { pays } = kept;
+  if (pays === undefined || pays.proposal.toLowerCase() !== order.proposal.toLowerCase()) return null;
+  const to = owed.find((p) => p.leaf.toLowerCase() === pays.leaf.toLowerCase());
+  return to === undefined ? null : { kept, to };
+}
+
+/** The kept step sent on by its very bytes, or null when it was over already: the leg plans what is left either way. */
+async function stepOnItsWayEnded(
+  doors: LegDoors,
+  order: PrivatePaymentOrderOnTheWire,
+  { kept, to }: NonNullable<Awaited<ReturnType<typeof keptForThisLeg>>>,
+  beforeAPayment: () => Promise<void>
+): Promise<LegStepSent | null> {
+  if (to !== null) await beforeAPayment();
+  const r = await keptStepEnded(doors, order.vault.toLowerCase() as Hex, kept, order);
+  if (r === null) return null;
+  if (to !== null) return { kind: 'payment', index: to.index, transactionHash: r.transactionHash, seenAs: r.seenAs };
+  const { change } = r;
+  if (change === null) throw new LegNotPayable('A merge this browser sent earlier names no coin it kept.');
+  return {
+    kind: 'merge',
+    spent: [kept.spent, ...(kept.further ?? [])].map((n) => n.nonce),
+    kept: change,
+    transactionHash: r.transactionHash
+  };
+}
+
+/** The vault's notes as a plan takes them: one whose creating transaction is not recorded cannot be spent yet. */
+const asPlanned = (notes: readonly Note[]) => notes.map((note) => ({ note, spendable: note.createdIn !== undefined }));
+
+/** The leg planned over these notes of the vault, for the people still owed. */
+const planOver = (
+  notes: readonly { readonly note: Pick<Note, 'nonce' | 'token' | 'value'>; readonly spendable: boolean }[],
+  owed: readonly PrivatePaymentOnTheWire[]
+): Plan =>
+  planRun({
+    token: owed[0]!.token,
+    notes: notes.map(({ note, spendable }) => ({ id: note.nonce, token: note.token, value: note.value, spendable })),
+    units: owed.map((p) => ({
+      kind: 'payment' as const,
+      payees: [{ id: String(p.index), amount: BigInt(p.amount), nonce: p.nonce }]
+    }))
+  });
+
+/**
+ * For a leg the vault's notes do not cover: while a step this browser sent out of the vault is on its way, refuses naming
+ * it, and never asks for a deposit unless the notes that step spent would not cover the leg either.
+ */
+async function shortOnlyOfWhatIsOnItsWay(
+  doors: LegDoors,
+  order: PrivatePaymentOrderOnTheWire,
+  owed: readonly PrivatePaymentOnTheWire[],
+  notes: readonly Note[]
+): Promise<void> {
+  const vault = order.vault.toLowerCase() as Hex;
+  const kept = await doors.inFlight.get(vault);
+  if (kept === null) return;
+  const lower = (nonce: string): string => nonce.toLowerCase();
+  const spent = [kept.spent, ...(kept.further ?? [])];
+  const aside = new Set([...spent, ...(kept.change === null ? [] : [kept.change])].map((n) => lower(n.nonce)));
+  const back = spent.map((n) => ({ note: { ...n, value: BigInt(n.value) }, spendable: true }));
+  const whole = planOver([...asPlanned(notes.filter((n) => !aside.has(lower(n.nonce)))), ...back], owed);
+  if (whole.ok === false) throw new LegNotPayable(whole.message);
+  await nothingStillOnItsWay(doors, vault, order);
+}
+
 async function legPaidStepByStep(doors: LegDoors, leg: LegHere, done: LegProgress): Promise<LegPaid> {
   const { steps, paid, sentNotNamed } = done;
   let alreadyPaid: number[] | null = null;
   let chargeSettled = false;
+  let readAgain = false;
   /* The run charged to its vault's period, when the vault is under a policy: once, just before the leg's first step. */
   const chargedFirst = async (toPay: Awaited<ReturnType<typeof legToPayHere>>): Promise<void> => {
     if (chargeSettled) return;
@@ -266,11 +280,11 @@ async function legPaidStepByStep(doors: LegDoors, leg: LegHere, done: LegProgres
     const { order } = toPay;
     const beforeAPayment = () =>
       refuseARunALeaverRaisedHere(leg.records, leg.accountId, leg.viewingKey, toPay.proposalId);
-    alreadyPaid ??= order.payments.filter((p) => p.paid === true).map((p) => p.index);
-    done.alreadyPaid = alreadyPaid;
-    done.payees = order.payments.length;
     /* Nobody this loop has already sent a payment to is planned again, whatever the account's read says yet. */
     const sentTo = new Set([...paid, ...sentNotNamed]);
+    alreadyPaid ??= order.payments.filter((p) => p.paid === true && !sentTo.has(p.index)).map((p) => p.index);
+    done.alreadyPaid = alreadyPaid;
+    done.payees = order.payments.length;
     const owed = order.payments.filter((p) => p.paid !== true && !sentTo.has(p.index));
     if (owed.length === 0) return { paid, sentNotNamed, alreadyPaid, steps };
 
@@ -279,14 +293,27 @@ async function legPaidStepByStep(doors: LegDoors, leg: LegHere, done: LegProgres
       await chargedFirst(toPay);
       for (const payment of owed) {
         await beforeAPayment();
-        const r = await payPubliclyFromCompanyVault(
-          { ...doors, paidYet: () => doors.paidYet(payment) },
-          { order, payment }
-        );
+        await payPubliclyFromCompanyVault({ ...doors, paidYet: () => doors.paidYet(payment) }, { order, payment });
         paid.push(payment.index);
-        steps.push({ kind: 'public-payment', index: payment.index, txRef: r.txRef });
+        steps.push({ kind: 'public-payment', index: payment.index });
       }
       return { paid, sentNotNamed, alreadyPaid, steps };
+    }
+
+    /* ---- a step of this browser's still on its way is ended first, and the leg planned from what it left ---- */
+    const onItsWay = await keptForThisLeg(doors, order, owed);
+    if (onItsWay !== null) {
+      await chargedFirst(toPay);
+      try {
+        const sent = await stepOnItsWayEnded(doors, order, onItsWay, beforeAPayment);
+        /* One that was over may have paid its person: who is paid already is read again from the account. */
+        if (sent === null) alreadyPaid = null;
+        else steps.push(sent);
+        if (sent?.kind === 'payment') (sent.seenAs === 'its-own-transaction' ? paid : sentNotNamed).push(sent.index);
+      } catch (e) {
+        if (!(e instanceof NotesMovedUnderAStep) || plans >= PLANS_AT_MOST) throw e;
+      }
+      continue;
     }
 
     /* ---- private money: planned once, over the vault's record and the people still owed ---- */
@@ -295,26 +322,16 @@ async function legPaidStepByStep(doors: LegDoors, leg: LegHere, done: LegProgres
      * them; the leg is planned only from the record as filed (`vaultNotesHere` says, and never throws, what it could not do).
      */
     await vaultNotesHere(doors, order.vault);
-    const pool = await new SealedNotePool(
-      doors.records('pool'),
-      { signerId: doors.me.signerId, wrappingSecret: doors.me.wrappingSecret },
-      doors.signers
-    ).load(order.vault);
-    const first = owed[0]!;
-    const plan = planRun({
-      token: first.token,
-      notes: pool.notes.map((n) => ({
-        id: n.nonce,
-        token: n.token,
-        value: n.value,
-        spendable: n.createdIn !== undefined
-      })),
-      units: owed.map((p) => ({
-        kind: 'payment' as const,
-        payees: [{ id: String(p.index), amount: BigInt(p.amount), nonce: p.nonce }]
-      }))
-    });
-    if (plan.ok === false) throw new LegNotPayable(plan.message);
+    const pool = await poolOf(doors).load(order.vault);
+    const plan = planOver(asPlanned(pool.notes), owed);
+    if (plan.ok === false) {
+      if (readAgain) throw new LegNotPayable(plan.message);
+      /* A step of this browser's took those notes, or has just landed: said as that, or who is owed read once more. */
+      await shortOnlyOfWhatIsOnItsWay(doors, order, owed, pool.notes);
+      readAgain = true;
+      alreadyPaid = null;
+      continue;
+    }
     if (plan.steps.some((st) => st.kind === 'batch')) throw new LegNotPayable(A_BATCH_IS_NOT_PAID_YET);
     if (
       plan.steps.some((st) => st.kind === 'merge') &&
@@ -346,7 +363,7 @@ async function legPaidStepByStep(doors: LegDoors, leg: LegHere, done: LegProgres
        * The notes moved before a step was sent, or another step spent a note one sent spends and landed first, so it
        * never can: plan again from the record as it is now, for the people still owed.
        */
-      if (!(e instanceof NotesMovedUnderAStep) || plans === PLANS_AT_MOST) throw e;
+      if (!(e instanceof NotesMovedUnderAStep) || plans >= PLANS_AT_MOST) throw e;
     }
   }
 }

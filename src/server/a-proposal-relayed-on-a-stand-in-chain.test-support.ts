@@ -1,18 +1,14 @@
 /**
- * The proposal relay routes over a stand-in chain, for the tests that send through them; importing this mounts them for the importing test file.
+ * The proposal relay routes over a stand-in chain, for the tests that write through them; importing this mounts them for the importing test file.
  * `chain` is what the stand-in answers, reset with one open proposal `P` before each test.
  */
-import type express from 'express';
 import { pureCircuits } from 'vaults-contracts/account';
 import { pureCircuits as vaultPure } from 'vaults-contracts/vault';
 import type { Hex } from 'vaults-core/core/crypto.js';
-import { NothingWasSent } from 'vaults-core/core/jobs.js';
 import type { LedgerStatus } from 'vaults-core/core/ledger.js';
 import type { SealedProposal } from 'vaults-core/core/types.js';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
-import { FeeNotPaid } from 'vaults-core/midnight/sponsor.js';
 import { adoptionRoundOf, firstSecretRunCarriedOf } from 'vaults-core/midnight/vault-start.js';
-import { bodyString } from 'vaults-core/testing/answer-body.js';
 import { beforeAll, beforeEach } from 'vitest';
 
 import { aCompanyOfTwoSeats, ADA, BO, CO, EVE, keptNow, sendAs, store } from './a-company-of-two-seats.test-support.js';
@@ -31,24 +27,15 @@ export const started = new Set<string>();
 /** What the stand-in chain answers, set by each test and reset before it. */
 export const chain = {
   unreadable: false,
-  refuseAtTheDoor: null as string | null,
-  /** A fee the fee payer could not pay, refused before anything reached the chain. */
-  feeNotPaid: false,
   /** The time of the newest block the stand-in indexer names, in milliseconds; null when it does not answer. */
   chainTime: null as number | null,
   /** How the stand-in account's history shows a proposal closed, or that it never held it. */
   history: 'never' as ClosedOnChain,
   /** The stand-in history behind the chain's own read: it has not yet seen the raise that read holds open. */
   historyBehind: false,
-  /** Waited on by the stand-in door before it takes a call, so a test can act while a send is in flight. */
-  door: null as (() => Promise<void>) | null,
   /** Run once while the route reads which vaults are adopted, so a test can write while the chain is read. */
   whileRead: null as (() => Promise<void>) | null
 };
-export const sent: { accountId: string; circuit: string; proposal: string }[] = [];
-export const tx = (circuit: string, proposal: string): string =>
-  Buffer.from(JSON.stringify({ circuit, proposal })).toString('base64');
-
 export const ledger = {
   wiring: 'simulated' as const,
   status: async (): Promise<LedgerStatus | null> =>
@@ -66,35 +53,14 @@ export const ledger = {
           signerCount: 2,
           movementCount: 0,
           retiredVaults: []
-        },
-  submitProvenCall: async (accountId: string, bytes: Uint8Array, circuit: string) => {
-    const call: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'));
-    const o = { circuit: bodyString(call, 'circuit'), proposal: bodyString(call, 'proposal') };
-    if (chain.door !== null) await chain.door();
-    if (chain.refuseAtTheDoor !== null) throw new NothingWasSent(chain.refuseAtTheDoor);
-    if (chain.feeNotPaid) throw new FeeNotPaid('the fee for this call could not be paid just now. Nothing was sent.');
-    if (o.circuit !== circuit)
-      throw new NothingWasSent(`the door was told ${circuit} and handed ${o.circuit}. Nothing was sent.`);
-    sent.push({ accountId, circuit, proposal: o.proposal });
-    /* A raise counts its raiser, who here may approve on every vault, as the account's `propose` counts it. */
-    if (circuit === 'propose') open.set(o.proposal, 1);
-    else if (circuit === 'approve') open.set(o.proposal, (open.get(o.proposal) ?? 0) + 1);
-    /* A charge leaves the run's proposal open, to be paid; every other call closes the one it carries out. */
-    else if (circuit !== 'clearRun') open.delete(o.proposal);
-    return { ref: `ref-${sent.length}`, at: new Date().toISOString() };
-  }
+        }
 };
 
 aCompanyOfTwoSeats((app, deps) => {
-  const refuseSigningSecret: express.RequestHandler = (req, res, next) =>
-    req.body && typeof req.body === 'object' && 'signingSecret' in req.body
-      ? res.status(400).json({ code: 'signing-secret-refused' })
-      : next();
   app.use(
     proposalRelayRoutes({
       signedIn: deps.signedIn,
       member: deps.member,
-      refuseSigningSecret,
       store: store(),
       ledger,
       wiring: () => ledger.wiring,
@@ -148,11 +114,7 @@ beforeEach(async () => {
   adopted.clear();
   secrets.clear();
   started.clear();
-  sent.length = 0;
   chain.unreadable = false;
-  chain.refuseAtTheDoor = null;
-  chain.feeNotPaid = false;
-  chain.door = null;
   chain.whileRead = null;
   chain.chainTime = Date.parse(proposal().createdAt);
   chain.history = 'never';
@@ -166,7 +128,7 @@ export const FILER: Readonly<Record<string, string>> = {
   bo: BO.statement.signingKey,
   eve: EVE.statement.signingKey
 };
-const RELAYS = /\/(approve|cancel|send|carry|charge|retirement|carried)$/u;
+const RELAYS = /\/(cancel|carried)$/u;
 /** A request as the person's device sends it: a relay carries the device's filing key unless the body names its own. */
 export const post = (who: string | null, path: string, body: unknown) => {
   const carried =

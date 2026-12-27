@@ -18,6 +18,7 @@ import type { CarriedCopy } from './on-chain-seal.js';
 import type { LoadedNotes, NotePool, PoolVersion } from './vault-note-pool.js';
 import type { Note, VaultNotes } from './vault-notes.js';
 import type { RecordOfANote, SettledByTheChain } from './vault-pool-reconciled.js';
+import { assertNoSeatLosesAccess } from './vault-readers-kept.js';
 
 /** A signer, as this file needs them: an id and the public half they publish. */
 export interface PoolSigner {
@@ -422,6 +423,9 @@ export interface SealedPoolStore {
   /** The newest version filed, when the last read passed over versions above the one it answered; undefined
    * otherwise. */
   filedPast?(vault: string): number | undefined;
+  /** Which of these signers were removed from the company's account, as this device reads the chain; a store
+   * that cannot say leaves none out. */
+  offTheAccount?(signers: readonly string[]): Promise<readonly string[]>;
 }
 
 /** No write goes above a version a device passed over: it may hold what the chain did after its filer left, which a
@@ -507,30 +511,7 @@ export const assertTheNextVersion = (vault: string, newest: number | null, filin
   );
 };
 
-/** Refuses a write that would drop a signer the record is wrapped for: a fresh seal wraps only to the list handed to
- * it, so the write would succeed and end their access. Every pool and journal writer asks it first. */
-export const assertNoSignerWouldLoseAccess = (
-  wrappedFor: readonly string[],
-  willWrapTo: readonly string[],
-  /** What is being written, as the sentence names it. */
-  record = 'this pool'
-): void => {
-  const to = new Set(willWrapTo);
-  const dropped = [...new Set(wrappedFor)].filter((id) => !to.has(id));
-  if (dropped.length === 0) return;
-  throw new Error(
-    `${record} is readable by ${dropped.length} signer(s) that the signers file no longer lists ` +
-      `(${dropped.join(', ')}), and writing it would re-seal it to the listed ones only. Their ` +
-      'access to the record of this vault\x27s money would end, and this run would report success. ' +
-      'Nothing is written, and nothing is lost by stopping here. What resolves it: add them back to ' +
-      'the signers file and run this again. Taking a signer\x27s access away is a decision about who ' +
-      'may read the record of this vault\x27s money, and nothing on this machine makes that decision ' +
-      'yet, for this record or any other; until something does, the signers file has to keep ' +
-      'listing everyone the record is sealed to.'
-  );
-};
-
-/** The pool `VaultLedger` uses: it reads with one signer's secret and writes to every signer it is told about. */
+/** A vault's pool of notes: it reads with one signer's secret and writes to every signer it is told about. */
 export class SealedNotePool implements NotePool {
   constructor(
     private store: SealedPoolStore,
@@ -589,9 +570,10 @@ export class SealedNotePool implements NotePool {
         : { notes: notes.notes };
     /* Asked before the seal: a shorter signer list would end somebody's access while the write reports success. */
     const to = await this.signers();
-    assertNoSignerWouldLoseAccess(
+    await assertNoSeatLosesAccess(
+      this.store,
       rec.wrapped.map((w) => w.signerId),
-      to.map((sig) => sig.id)
+      to
     );
     await this.store.put(vaultAddress, sealPool(vaultAddress, page, to, builtOn.version + 1, 'pool'));
   }

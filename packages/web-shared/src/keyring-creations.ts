@@ -23,7 +23,6 @@ export const savedCreation = z.object({
     .object({
       account: accountAddress,
       tx: z.string(),
-      insert: z.array(z.object({ circuit: z.string(), key: z.string() })),
       builtAt
     })
     .nullable(),
@@ -36,26 +35,41 @@ export const savedCreation = z.object({
   /** The service refused a step for the life it had left, so what is kept is built again before it is next sent. */
   mustBeBuiltAgain: z.literal(true).optional(),
   /** Started again after its deploy was signed or sent: kept, not listed as being finished, taken up if its account turns up. */
-  setAside: z.literal(true).optional()
+  setAside: z.literal(true).optional(),
+  /** The account its deploy makes, kept once it is set aside in place of its transactions, which this build makes again. */
+  account: accountAddress.optional()
 });
 
 /** A company being created, kept with the person's saved keys so a reload or another browser carries on from there. */
 export type SavedCreation = z.infer<typeof savedCreation>;
 
+/** The account a creation's deploy makes, or null before the wallet built one. */
+export const accountOfCreation = (c: SavedCreation) => c.deploy?.account ?? c.account ?? null;
+
+/** A creation set aside: its keys, its label and its account kept, and its built transactions let go. */
+export function asSetAside(c: SavedCreation): SavedCreation {
+  const { mustBeBuiltAgain: _again, ...kept } = c;
+  const account = accountOfCreation(c);
+  return { ...kept, ...(account === null ? {} : { account }), deploy: null, signed: null, setAside: true };
+}
+
 const howFarOn = (c: SavedCreation): number =>
   (c.recorded ? 4 : 0) + (c.signed !== null ? 2 : 0) + (c.deploy !== null ? 1 : 0);
 
-/** Folds `creationsSetAside` into `creations`, each marked `setAside`, keeping the one further on when a company is in
+/** Folds `creationsSetAside` into `creations`, each set aside as this build keeps one, or the one further on when a company is in
  * both; one whose creation did not read stays set aside, so nothing is written over what was kept unread. */
 export function creationsInOneRecord(k: Keyring, unread: readonly string[] = []): Keyring {
   const { creationsSetAside, ...rest } = k;
-  if (creationsSetAside === undefined) return k;
-  const creations: Record<string, SavedCreation> = { ...(rest.creations ?? {}) };
+  const full = Object.values(rest.creations ?? {}).some((c) => c.setAside === true && c.deploy !== null);
+  if (creationsSetAside === undefined && !full) return k;
+  const creations: Record<string, SavedCreation> = Object.fromEntries(
+    Object.entries(rest.creations ?? {}).map(([id, c]) => [id, c.setAside === true ? asSetAside(c) : c])
+  );
   const still: Record<string, SavedCreation> = {};
-  for (const [id, aside] of Object.entries(creationsSetAside)) {
+  for (const [id, aside] of Object.entries(creationsSetAside ?? {})) {
     const active = creations[id];
     if (unread.includes(id)) still[id] = aside;
-    else if (active === undefined) creations[id] = { ...aside, setAside: true };
+    else if (active === undefined) creations[id] = asSetAside(aside);
     else if (howFarOn(aside) > howFarOn(active)) {
       const { setAside: _flag, ...asActive } = aside;
       creations[id] = asActive;

@@ -4,6 +4,7 @@ import { assetIdHex } from 'vaults-core/core/assets.js';
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { seal } from 'vaults-core/core/crypto.js';
 import { batchDigestOf, sealTransferProposal } from 'vaults-core/core/proposal-filing.js';
+import { RefusedBecause } from 'vaults-core/core/refused-because.js';
 import { sealRecord } from 'vaults-core/core/sealed-records.js';
 import type { PayrollRun, SealedProposal } from 'vaults-core/core/types.js';
 import type { PrivatePaymentOrderOnTheWire } from 'vaults-core/midnight/private-payment-wire.js';
@@ -19,6 +20,7 @@ import type { ChargeInFlight } from './run-charged-here.js';
 import { recordsHereServing } from './testing/a-device-reads-only-what-a-test-serves.js';
 import { aWorkerAnswering } from './testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { aProposalHeader } from './testing/sealed-records.js';
+import { theWalletSends } from './testing/the-persons-wallet-sends.js';
 import type * as VaultReadHere from './vault-read-here.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
 import type { VendorsHere } from './vendors-read-here.js';
@@ -93,7 +95,6 @@ vi.mock('./vault-read-here.js', async (real) => ({
 const { chargeTheRunHere, runsInThePeriod, RunNotChargedHere, ChargeNotYetSeen } =
   await import('./run-charged-here.js');
 const { sealedOnThisDevice, inFlightInMemory } = await import('./in-flight-on-this-device.js');
-const { DEPOSIT_TIME_TO_LIVE_MS } = await import('./vault-private-deposit.js');
 
 const leaf = (n: number) => n.toString(16).padStart(2, '0').repeat(32);
 const at = (day: bigint) => day * DAY;
@@ -200,14 +201,12 @@ let readsOfTheCharge: string[] = [];
 let relayFails: Error | null = null;
 /* A read of where the charge stands that fails, as an indexer that stops answering does, after this many reads. */
 let readsFailAfter: number | null = null;
-let now = 1_000_000;
 const me = { signerId: 'ada', wrappingSecret: '11'.repeat(32) };
 let store = inFlightInMemory();
 let kept = sealedOnThisDevice<ChargeInFlight>(store, me, 'charge');
-/** The filing key of the seat this device files under, which it sends with the charge. */
-const FILER = 'f1'.repeat(32);
-const doors = (withCharge = true, withKept = true): Parameters<typeof chargeTheRunHere>[0] => ({
-  filer: FILER,
+/** The filing key each record here is signed by. */
+const ANOTHER_SEAT = 'f1'.repeat(32);
+const doors = (withKept = true): Parameters<typeof chargeTheRunHere>[0] => ({
   records: recordsHereServing({ proposals: async () => proposalsNow }),
   accountId: 'acc',
   viewingKey: '00'.repeat(32),
@@ -227,20 +226,15 @@ const doors = (withCharge = true, withKept = true): Parameters<typeof chargeTheR
       return chainHolds.get(i.proposal) ?? 'open';
     }
   }),
-  ...(withCharge
-    ? {
-        charge: async (id: string, body: { tx: string; filer: string }) => {
-          if (relayFails !== null) throw relayFails;
-          sent.push([id, body]);
-          relayed = '0f'.repeat(32);
-        }
-      }
-    : {}),
+  handOver: theWalletSends((tx, call) => {
+    if (relayFails !== null) throw relayFails;
+    sent.push([call.circuit, tx]);
+    relayed = '0f'.repeat(32);
+  }),
   ...(withKept ? { chargesInFlight: kept } : {}),
   waitMs: 50,
   everyMs: 10,
-  sleep: async () => undefined,
-  now: () => new Date(now)
+  sleep: async () => undefined
 });
 
 beforeEach(() => {
@@ -258,7 +252,6 @@ beforeEach(() => {
   readsOfTheCharge = [];
   relayFails = null;
   readsFailAfter = null;
-  now = 1_000_000;
   store = inFlightInMemory();
   kept = sealedOnThisDevice<ChargeInFlight>(store, me, 'charge');
 });
@@ -377,8 +370,8 @@ describe('CHARGING AN APPROVED RUN BEFORE IT IS PAID', () => {
         chain: { accountState: 'STATE', parameters: 'PARAMS' }
       }
     ]);
-    /* RED WHEN: the proven charge is not relayed, or relayed as another proposal, or without the seat's own filing key. */
-    expect(sent).toEqual([['prp_theRunAAAAAA', { tx: 'TX', filer: FILER }]]);
+    /* RED WHEN: the proven charge is not sent, or sent as another call than the charge. */
+    expect(sent).toEqual([['clearRun', 'TX']]);
     expect(r).toEqual({ state: 'charged', spentBefore: 700n });
     /* RED WHEN: the run is answered charged without the chain the wallet reads being asked about its own proposal. */
     /* Asked once before the charge is built, whether the chain already holds it charged, and once after it is relayed. */
@@ -412,17 +405,14 @@ describe('CHARGING AN APPROVED RUN BEFORE IT IS PAID', () => {
       chargeTheRunHere(doors(), { order: anOrder(103n, 104n), proposalId: 'prp_theRunAAAAAA', vouched: V1 })
     ).rejects.toThrow(/none for the currency it pays in/u);
     standing = { state: 'set' };
-    /* RED WHEN: a policy vault's run goes on to be paid uncharged because the page has no route for the charge. */
+    /* RED WHEN: a charge is built on a page with nowhere to keep it while it lands, so paying again could charge twice. */
     await expect(
       chargeTheRunHere(doors(false), { order: anOrder(103n, 104n), proposalId: 'prp_theRunAAAAAA', vouched: V1 })
     ).rejects.toThrow(RunNotChargedHere);
-    /* RED WHEN: a charge is built on a page with nowhere to keep it while it lands, so paying again could charge twice. */
-    await expect(
-      chargeTheRunHere(doors(true, false), { order: anOrder(103n, 104n), proposalId: 'prp_theRunAAAAAA', vouched: V1 })
-    ).rejects.toThrow(RunNotChargedHere);
     expect(asked).toEqual([]);
-    answer = new Error(
-      "the company's records do not account for everything the chain has charged. Nothing was proved or sent."
+    answer = new RefusedBecause(
+      "the company's records do not account for everything the chain has charged.",
+      'Nothing was proved or sent.'
     );
     /* RED WHEN: a refused charge is relayed anyway, or its words are lost. */
     await expect(
@@ -562,44 +552,46 @@ describe('A CHARGE IS SEEN TO LAND BEFORE THE RUN IS PAID, AND PAYING AGAIN ON A
     expect(store.kept.size).toBe(0);
   });
 
-  it('A CHARGE THE INDEXER STILL DOES NOT SHOW STOPS THE LEG; PAYING AGAIN ON THE SAME STALE READ WAITS FOR IT AND SENDS NO SECOND CHARGE', async () => {
+  it('A CHARGE THE CHAIN DOES NOT SHOW IS NOT CALLED CHARGED; PAYING AGAIN SENDS IT AGAIN AT ONCE, AND ONE THAT LANDED MEANWHILE IS NOT', async () => {
     lag = 100;
     await expect(chargeTheRunHere(doors(), run)).rejects.toThrow(ChargeNotYetSeen);
     expect(sent).toHaveLength(1);
-    /* RED WHEN: the charge on its way is not kept on this device until it is seen. */
+    /* RED WHEN: a charge handed over is not kept on this device until it is seen. */
     expect(store.kept.size).toBe(1);
-    /* Paying again: the indexer still lags, so the worker, reading the same stale state, would build the charge again. */
-    asked = [];
-    await expect(chargeTheRunHere(doors(), run)).rejects.toThrow(/does not show it yet/u);
-    /* RED WHEN: paying again on a read that does not show the first charge builds or relays a second one. */
-    expect(asked).toEqual([]);
-    expect(sent).toHaveLength(1);
-    /* The indexer catches up: the earlier charge is settled and forgotten, and the chain now holds the run as charged. */
+    /* RED WHEN: an absent charge is waited for instead of charged again, so a run no block took waits for a clock. */
+    await expect(chargeTheRunHere(doors(), run)).rejects.toThrow(ChargeNotYetSeen);
+    expect(sent).toHaveLength(2);
+    /* The chain shows the first: the run is charged, and nothing more is sent. */
     lag = 0;
     answer = { tx: null, spent: null };
+    /* RED WHEN: a charge the chain holds is sent again. */
     expect(await chargeTheRunHere(doors(), run)).toEqual({ state: 'already-charged' });
+    expect(sent).toHaveLength(2);
+    expect(store.kept.size).toBe(0);
+  });
+
+  it('AN EARLIER CHARGE OF ANOTHER RUN THAT THE CHAIN DOES NOT SHOW HOLDS NO RUN BACK', async () => {
+    await kept.claim(VAULT, { proposal: '0e'.repeat(32) });
+    /* RED WHEN: a charge no block took keeps every other run from the vault from being charged and paid. */
+    expect(await chargeTheRunHere(doors(), run)).toEqual({ state: 'charged', spentBefore: 700n });
     expect(sent).toHaveLength(1);
     expect(store.kept.size).toBe(0);
   });
 
-  it('AN EARLIER CHARGE OF ANOTHER RUN FROM THE SAME VAULT IS WAITED FOR BEFORE THIS RUN IS CHARGED AGAINST THE PERIOD', async () => {
-    await kept.claim(VAULT, { proposal: '0e'.repeat(32), recordedAt: now });
-    /* RED WHEN: a run is charged on a period total read while another charge from the vault may still land. */
-    await expect(chargeTheRunHere(doors(), run)).rejects.toThrow(ChargeNotYetSeen);
-    expect([asked, sent]).toEqual([[], []]);
-    /* Once the chain shows the earlier one, this run is charged. */
-    chainHolds.set('0e'.repeat(32), 'charged');
-    expect(await chargeTheRunHere(doors(), run)).toEqual({ state: 'charged', spentBefore: 700n });
-    expect(sent).toHaveLength(1);
-  });
-
-  it('A KEPT CHARGE PAST THE TIME A CALL CAN LAND IS FORGOTTEN, AND THE RUN IS CHARGED', async () => {
-    await kept.claim(VAULT, { proposal: '0e'.repeat(32), recordedAt: now });
-    now += DEPOSIT_TIME_TO_LIVE_MS + 1;
-    /* RED WHEN: a charge that can no longer land keeps every run from the vault from being charged and paid for good. */
-    expect(await chargeTheRunHere(doors(), run)).toEqual({ state: 'charged', spentBefore: 700n });
-    /* Asked once before the charge is built, whether the chain already holds it charged, and once after it is relayed. */
-    expect(readsOfTheCharge).toEqual(['0f'.repeat(32), '0f'.repeat(32)]);
+  it('A CHARGE WHOSE SEND WAS LOST, AND THAT THE CHAIN HOLDS, IS CHARGED', async () => {
+    const stands = doors();
+    const runCharged = async () => (sent.length > 0 ? ('charged' as const) : ('open' as const));
+    const landsAnyway = {
+      ...stands,
+      builder: { ...stands.builder, runCharged },
+      handOver: theWalletSends((tx, call) => {
+        sent.push([call.circuit, tx]);
+        throw new Error('the connection was lost');
+      })
+    };
+    /* RED WHEN: a charge that landed is told as not charged because nobody answered the send. */
+    expect(await chargeTheRunHere(landsAnyway, run)).toEqual({ state: 'charged', spentBefore: 700n });
+    expect(store.kept.size).toBe(0);
   });
 
   it('A CHARGE ANOTHER TAB OF THIS BROWSER IS SENDING FROM THE VAULT STOPS THIS ONE BEFORE IT IS RELAYED', async () => {
@@ -617,6 +609,11 @@ describe('A CHARGE IS SEEN TO LAND BEFORE THE RUN IS PAID, AND PAYING AGAIN ON A
     await expect(chargeTheRunHere(doors(), run)).rejects.toThrow(/Nothing was sent/u);
     /* RED WHEN: a relay the service says sent nothing is kept, and every later charge from the vault waits on it. */
     expect(store.kept.size).toBe(0);
+    /* RED WHEN: a device that reaches no wallet keeps a charge nobody sent, and every later charge from the vault waits on it. */
+    await expect(chargeTheRunHere({ ...doors(), handOver: { path: 'chain' } }, run)).rejects.toThrow(
+      /reaches no wallet to send the call\. Nothing was sent/u
+    );
+    expect(await kept.get(VAULT as Hex)).toBeNull();
     relayFails = new Error('the connection was lost');
     await expect(chargeTheRunHere(doors(), run)).rejects.toThrow(/connection was lost/u);
     /* RED WHEN: a relay that may have reached the chain is forgotten, so paying again could charge the run twice. */
@@ -636,7 +633,7 @@ describe('A CHARGE IS SEEN TO LAND BEFORE THE RUN IS PAID, AND PAYING AGAIN ON A
   });
 
   it('A READ THAT FAILS WHILE AN EARLIER CHARGE FROM THE VAULT IS WAITED FOR STOPS AS NOT YET SEEN, AND NOTHING IS BUILT OR SENT', async () => {
-    await kept.claim(VAULT, { proposal: '0e'.repeat(32), recordedAt: now });
+    await kept.claim(VAULT, { proposal: '0e'.repeat(32) });
     readsFailAfter = 0;
     const stopped = await chargeTheRunHere(doors(), run).catch((e: unknown) => e);
     /* RED WHEN: a failed read of the earlier charge escapes as its own error instead of the refusal that says to pay again later. */
@@ -674,7 +671,7 @@ const aOneOff = (
 ) => ({
   id: `one_${String(n).padStart(32, '0')}`,
   version: 1,
-  filedBy: FILER,
+  filedBy: ANOTHER_SEAT,
   oneOff: {
     vault: o.vault ?? VAULT,
     asset: TEST_TOKEN,
@@ -693,7 +690,7 @@ function aPayrollProposal(): SealedProposal {
   const key = '00'.repeat(32) as Hex;
   return {
     ...aProposalHeader('acc', 'prp_theRunAAAAAA', '0f'.repeat(32)),
-    filedBy: { publicKey: FILER, signature: '' },
+    filedBy: { publicKey: ANOTHER_SEAT, signature: '' },
     sealed: sealRecord(
       'proposals',
       'acc',
@@ -712,7 +709,7 @@ function aPayrollProposal(): SealedProposal {
 /** A `transfer` proposal naming one-off `n`, sealed under the device's viewing key. */
 const aTransferProposal = (n: number, id: string, chainId: string): SealedProposal => ({
   ...aProposalHeader('acc', id, chainId),
-  filedBy: { publicKey: FILER, signature: '' },
+  filedBy: { publicKey: ANOTHER_SEAT, signature: '' },
   sealed: sealTransferProposal({
     accountId: 'acc',
     viewingKey: '00'.repeat(32) as Hex,
@@ -749,7 +746,7 @@ describe("A ONE-OFF PAYMENT IS CHARGED TO ITS VAULT'S PERIOD, AND COUNTED IN THE
     /* RED WHEN: a one-off is charged with a fresh half not from its own record, or as a retry of a leg. */
     expect(run.fresh).toBe('04'.repeat(32));
     expect(run).not.toHaveProperty('retry');
-    expect(sent).toEqual([['prp_oneOffChargA', { tx: 'TX', filer: FILER }]]);
+    expect(sent).toEqual([['clearRun', 'TX']]);
     /* RED WHEN: a one-off is taken for another proposal's: the same name raised as another identity on the chain is not this one-off. */
     asked = [];
     sent.length = 0;
@@ -820,6 +817,6 @@ describe("A ONE-OFF PAYMENT IS CHARGED TO ITS VAULT'S PERIOD, AND COUNTED IN THE
     expect(r).toEqual({ state: 'charged', spentBefore: 700n });
     /* RED WHEN: a one-off record alone decides a proposal is a one-off, so a payroll leg is charged with another fresh half and the chain refuses it. */
     expect(clearAsked().run.fresh).toBe(FRESH);
-    expect(sent).toEqual([['prp_theRunAAAAAA', { tx: 'TX', filer: FILER }]]);
+    expect(sent).toEqual([['clearRun', 'TX']]);
   });
 });

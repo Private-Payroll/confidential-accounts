@@ -16,15 +16,19 @@ import { describe, expect, it } from 'vitest';
 import { proposalsKeptInATest } from './a-vaults-start-proposals.test-support.js';
 import { seatOpenedFor } from './testing/directory-seats.js';
 import { createCompanyVault } from './vault-created-and-started.js';
-import { type VaultChainView } from './vault-doors.js';
-import { builder as unansweredWorker, pacing, sealingKeysOf } from './vault-operation.test-support.js';
+import type { StandInService, TestView } from './vault-operation.test-support.js';
+import {
+  builder as unansweredWorker,
+  pacing,
+  sealingKeysOf,
+  theWalletOver,
+  type VaultCallsTaken
+} from './vault-operation.test-support.js';
 import { secretRunStandIn } from './vault-secret-run.test-support.js';
-import { type ServedVaultChain, type VaultService } from './vault-service.js';
 import { VaultStartOwed } from './vault-start-stops.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
 
 /** What a chain read says in this test: the device's view, the service's answer and the knob the worker stand-in turns into `started`. */
-type TestView = VaultChainView & ServedVaultChain & { readonly started?: boolean };
 
 /* The press that starts a vault checks every reader of its first secret before it raises or approves the run, and this signer's own copy opens.
    The worker hands back the run each test chooses, so a check that let a run through is seen as the worker being asked for a governed call. */
@@ -93,19 +97,11 @@ const press = async (o: {
   const records = (r: WireRecord) => stores.get(r) ?? stores.set(r, new MemorySealedPoolStore()).get(r)!;
   const wrapping = newWrappingKeypair();
   const me = { signerId: A.seat, wrappingSecret: wrapping.secret, companyKey: ada.companyKey, ownCopy: A.open };
-  const service: VaultService = {
-    deploy: async () => {
-      throw new Error('not deployed here');
-    },
-    handover: async () => {
-      throw new Error('not handed over here');
-    },
+  const service: StandInService & Partial<VaultCallsTaken> = {
+    made: async () => undefined,
     chain: async () => view,
     deposit: async () => {
       throw new Error('no deposit');
-    },
-    payoutState: async () => {
-      throw new Error('a start never asks the service for its block');
     },
     payout: async () => {
       throw new Error('no payout');
@@ -138,6 +134,8 @@ const press = async (o: {
     startStanding: async (i: { secret?: string }) => ({
       standing: {
         adopted: true,
+        retired: false,
+        everStarted: false,
         removals: 0,
         adoption: {
           proposal: 'a1'.repeat(32),
@@ -269,6 +267,7 @@ const press = async (o: {
       material: { signingSecret: '11'.repeat(32), blinding: '22'.repeat(32), scope: '33'.repeat(32) },
       /* Where the run would be written down: Ada's seat may raise it. */
       proposals: proposalsKeptInATest({ signingSecret: '11'.repeat(32) }).doors,
+      handOver: theWalletOver(service),
       secretReaders: {
         company: CO,
         /* Who holds the account and the vault, as Ada's own wallet read them for this check: the vault read off the vault itself. */
@@ -281,7 +280,7 @@ const press = async (o: {
         roster: async () => o.roster ?? [ada.entry, bo.entry]
       }
     },
-    VAULT
+    { resume: VAULT }
   ).catch((e: unknown) => e);
   return { result, asked, records };
 };

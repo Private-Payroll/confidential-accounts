@@ -133,9 +133,7 @@ describe("a vault's sealed records are filed in the scope of the company that ow
     const vault = {
       accountId: 'c1',
       vault: v as Hex,
-      deployedAt: 'now',
-      deployRef: 'tx',
-      intended: { committee: [], threshold: 1 }
+      recordedAt: 'now'
     };
     await store.at(c1).write((ops) => ops.putCompanyVault(vault, 0));
     const records = await openVaultRecords(meetingAnotherRule(sql, 'vault_sealed_records'), {
@@ -161,9 +159,7 @@ describe("a vault's sealed records are filed in the scope of the company that ow
     const vault = {
       accountId: 'c2',
       vault: v as Hex,
-      deployedAt: 'now',
-      deployRef: 'tx',
-      intended: { committee: [], threshold: 1 }
+      recordedAt: 'now'
     };
     await store.at(c2).write((ops) => ops.putCompanyVault(vault, 0));
     const [head] = await owner<{ position: string }[]>`SELECT position FROM companies WHERE company = 'c2'`;

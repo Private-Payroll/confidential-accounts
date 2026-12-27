@@ -1,49 +1,14 @@
-import { afterEach, describe, expect, it } from 'vitest';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords } from 'midnight-identity';
 import { READY_PING } from 'midnight-identity/profile/channel';
 import { parseAsk } from 'midnight-identity/profile/request';
-import type { KeyringRequest } from 'midnight-identity/profile/request';
 import { foundedAsTheWalletAnswers, keyringAsTheWalletAnswers } from 'vaults-wallet/testing/a-wallet-founds-a-company';
-import {
-  PAYMENT_FAILED_SAYS,
-  WALLET_DIALOG_NAME,
-  WALLET_DIALOG_SIZE,
-  WalletClosed,
-  askWallet,
-  openWalletDialog
-} from './wallet-sign-in.js';
-import type { Openable, WalletWindow } from './wallet-sign-in.js';
+import { afterEach, describe, expect, it } from 'vitest';
 
-/**
- * **THE WALLET OPENS AS A DIALOG, AND IT OPENS AT ALL.**
- * A page that opens the wallet in a tab the browser blocked tells the person so, in its own words.
- *
- * ── THE ONE FACT THIS FILE EXISTS FOR ─────────────────────────────────────
- *
- * **A BROWSER ONLY LETS A PAGE OPEN A WINDOW WHILE IT IS STILL HANDLING A
- * PERSON'S CLICK.** Both wallet paths used to spend that permission on a round
- * trip to this product's own server and then reach `view.open()` with it gone.
- * Chromium forgives a few seconds of that, which is why every walk so far
- * worked; **Safari and Firefox do not**, so signing in with a wallet failed
- * outright in browsers this had never been opened in, and a slow answer broke
- * it everywhere.
- *
- * So the assertion is about ORDER, and it is made the only way an order can be
- * checked without a browser: **the call is started and not awaited**, and the
- * window is required to be open before the first `fetch` has been allowed to
- * answer. A test that awaited the whole journey would pass whichever order the
- * two lines are in, which is exactly how this shipped.
- * Two deliberate defects put the old order back, and this is what notices.
- *
- * ── AND WHY THE REST OF IT IS HERE RATHER THAN IN A SCREENSHOT ────────────
- *
- * A dialog is not a tab, and the difference is a string of window features
- * nothing renders. `view.open(url, '_blank')` passed none at all, so the only
- * thing about that window that was ever a popup was the error message when it
- * did not appear. These check the features, the name that makes a second ask
- * reuse the window rather than stack one, and the closing.
- */
+import type { Openable, WalletWindow } from './wallet-sign-in.js';
+import { askWallet, openWalletDialog, WALLET_DIALOG_NAME, WALLET_DIALOG_SIZE, WalletClosed } from './wallet-sign-in.js';
+
+/** The wallet opens as a dialog, and it opens at all. */
 
 const WALLET = 'https://wallet.example';
 const US = 'https://payroll.example';
@@ -51,13 +16,18 @@ const US = 'https://payroll.example';
 const SIGNED_IN = 'mn_addr_test1qqqqqqqqqqqqqqqqqqqq';
 const identity = identityFromWords(TEST_MNEMONIC);
 
+/** What an ask that was refused threw, held to be the dialog's own refusal. */
+const closedBy = (e: unknown): WalletClosed => {
+  if (e instanceof WalletClosed) return e;
+  throw e;
+};
+
 /** A wallet that holds the signed-in address and gives the keyring key for it, founding a company as the wallet does when asked to start one. */
 const givesTheKeys = (ask: unknown): unknown => {
   const parsed = parseAsk(ask, US, Date.now());
   if (parsed.kind !== 'keyring') return { schema: 'a-sign-in' };
-  if ((parsed as KeyringRequest).drawLabel)
-    return foundedAsTheWalletAnswers(identity, parsed as KeyringRequest, (a) => a === SIGNED_IN);
-  return keyringAsTheWalletAnswers(identity, parsed as KeyringRequest, (a) => a === SIGNED_IN);
+  if (parsed.drawLabel) return foundedAsTheWalletAnswers(identity, parsed, (a) => a === SIGNED_IN);
+  return keyringAsTheWalletAnswers(identity, parsed, (a) => a === SIGNED_IN);
 };
 
 interface Opened {
@@ -66,12 +36,7 @@ interface Opened {
   features: string;
 }
 
-/**
- * A window that records what was opened, and can be driven through the
- * conversation by hand. It is deliberately NOT a wallet: nothing here answers
- * unless a test says so, because half these assertions are about the moment
- * before anything has answered.
- */
+/** A window that records what was opened, and can be driven through the conversation by hand. */
 class ARecordingView implements Openable {
   readonly opened: Opened[] = [];
   readonly posted: { message: unknown; target: string }[] = [];
@@ -93,35 +58,18 @@ class ARecordingView implements Openable {
 
   /** The same window handed back for the same name, as a browser does. */
   private readonly windows = new Map<string, WalletWindow>();
-  /**
-   * The most recent window, which is what a message from the wallet comes
-   * from. It is deliberately NOT looked up by the dialog's name: a mutation
-   * that takes the name away would then route nothing, every journey would
-   * hang on its own timeout, and the run that was meant to prove the name
-   * matters would prove it by taking four minutes to say so.
-   */
+  /** The most recent window, which a message from the wallet comes from; never looked up by the dialog's own name. */
   private last: WalletWindow | null = null;
 
-  /**
-   * Every window this view has ever made, closed or not. A dialog that closes
-   * the handle it is holding while a DIFFERENT window of its own is still on
-   * screen is a wallet nobody can put away, and that is only visible against
-   * the whole set rather than against one handle.
-   */
+  /** Every window this view has ever made, closed or not. */
   readonly made: WalletWindow[] = [];
 
-  /**
-   * **THE BROWSER SAYS NO TO THE NEXT ONE.** A page may only open a window
-   * while it is handling a press, so a window wanted after the press is over
-   * is a window a browser may refuse — `ABlockedView` below models that for
-   * the FIRST open and nothing could model it for a later one.
-   */
+  /** The browser says no to the next one. */
   refuseTheNextOpen = false;
 
   /**
-   * **WHAT THE PERSON DID WHILE THE PAGE WAS OPENING A WINDOW.** Reading
-   * `closed` and then opening are two steps and a person is not obliged to
-   * wait between them; this is the only way to put a test inside that gap.
+   * What the person did while the page was opening a window. Reading `closed` and then opening are two steps and a
+   * person is not obliged to wait between them; this is the only way to put a test inside that gap.
    */
   duringTheNextOpen: (() => void) | null = null;
 
@@ -137,27 +85,15 @@ class ARecordingView implements Openable {
     }
     this.opened.push({ url, target, features: features ?? '' });
     this.happened.push(`open ${target}`);
-    /*
-     * **A NAME REACHES A WINDOW THAT IS STILL THERE, AND A CLOSED ONE IS NOT
-     * THERE.** A browser hands back the window already on screen for a name it
-     * recognises — and once that window has been closed the name reaches
-     * nothing, so opening again makes a NEW one. Modelling only the first half
-     * is what let a journey that talks to a closed window read as a journey
-     * that talks to a window.
-     */
+    /* A name reaches a window that is still there, and a closed one is not there. */
     const existing = this.windows.get(target);
     if (existing && existing.closed !== true) return existing;
 
     let gone = false;
     const made: WalletWindow = {
       postMessage: (message: unknown, t: string) => {
-        /*
-         * **A CLOSED WINDOW SWALLOWS IT.** `window.postMessage` on a window
-         * that has been closed is not an error and is not delivered: there is
-         * no document at the other end to receive it. Nothing is recorded here
-         * for the same reason — a message that reached nobody is not a message
-         * this page sent to a wallet.
-         */
+        /* A closed window swallows it. `window.postMessage` on a window that has been closed is not an error and is
+         * not delivered: there is no document at the other end to receive it. */
         if (gone) return;
         this.posted.push({ message, target: t });
         if (this.answers) {
@@ -168,14 +104,7 @@ class ARecordingView implements Openable {
       focus: () => {
         this.focused += 1;
       },
-      /*
-       * **CLOSING IS A STATE AND NOT A TALLY.** This counted and returned, so
-       * every window in this file went on answering after it had been put away
-       * and no test in it could express the one thing that breaks the invitee's
-       * journey. The count is kept because the assertions about *how many
-       * times* a dialog is closed are about a real property; what is added is
-       * that the window is afterwards GONE.
-       */
+      /* Closing is a state and not a tally. */
       close: () => {
         gone = true;
         this.closed += 1;
@@ -211,13 +140,7 @@ class ARecordingView implements Openable {
     this.timers.delete(id);
   }
 
-  /**
-   * **THE DEADLINE, RUN RATHER THAN WAITED FOR.** `setTimeout` above records
-   * and never fires, so a silence this page gives up on after twenty seconds
-   * could not be reached from a test at all — and a silence is exactly what a
-   * closed window produces. This runs whatever is pending, once, so the
-   * refusal a person would read is a value a test can hold.
-   */
+  /** The deadline, run rather than waited for. */
   fireTimers(): void {
     const due = [...this.timers.entries()];
     this.timers.clear();
@@ -230,16 +153,14 @@ class ARecordingView implements Openable {
   }
 
   /**
-   * A message from the wallet's window, at the wallet's origin.
-   *
-   * **FROM A NAMED WINDOW, BECAUSE `event.source` IS WHAT THE PAGE CHECKS.**
-   * It defaulted to whichever window was opened last, which is right while
-   * there is one; a journey that opens a second window needs to be able to say
-   * which of them spoke, and a CLOSED window must not be able to speak at all.
+   * A message from the wallet's window, at the wallet's origin, from the window named: `event.source` is what the page
+   * checks.
    */
   fromTheWallet(data: unknown, origin = WALLET, from: WalletWindow | null = this.last): void {
     if (from !== null && from.closed === true) return;
-    this.handler?.({ origin, source: from, data } as unknown as MessageEvent);
+    const event = new MessageEvent('message', { origin, data });
+    Object.defineProperty(event, 'source', { value: from });
+    this.handler?.(event);
   }
 }
 
@@ -252,17 +173,12 @@ class ABlockedView extends ARecordingView {
 }
 
 const featureOf = (features: string, key: string): number =>
-  Number(new Map(features.split(',').map((p) => p.split('=') as [string, string])).get(key));
+  Number(new Map(features.split(',').map((p) => [p.split('=')[0], p.split('=')[1]] as const)).get(key));
 
 /* ------------------------------------------------------------------------ */
 
 describe('§1 — THE WINDOW IS OPENED IN THE CLICK, BEFORE ANYTHING IS AWAITED', () => {
-  /**
-   * **THE ORDER, WRITTEN DOWN AS IT HAPPENS.** Both the opening and the first
-   * `fetch` happen synchronously inside the call, one after the other, so which
-   * came first is not a matter of timing — it is the order of two lines, and
-   * this list is that order.
-   */
+  /** The order, written down as it happens. */
   const realFetch = globalThis.fetch;
   const realWindow = (globalThis as { window?: unknown }).window;
 
@@ -271,25 +187,21 @@ describe('§1 — THE WINDOW IS OPENED IN THE CLICK, BEFORE ANYTHING IS AWAITED'
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const fetchImpl = (async (url: string, init?: RequestInit) => {
+    const fetchImpl: typeof fetch = async (url, init) => {
       happened.push(`fetch ${String(init?.method ?? 'GET')} ${String(url)}`);
       if (hold && String(url).includes(hold)) await held;
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          nonce: 'n1',
-          handle: 'h1',
-          expiresAt: new Date(Date.now() + 600_000).toISOString(),
-          session: { token: 'tok' },
-          address: SIGNED_IN,
-          created: true,
-          user: { id: 'usr_1', email: null, name: '' },
-          company: 'co_' + 'a1'.repeat(32),
-          account: 'a2'.repeat(32)
-        })
-      } as Response;
-    }) as typeof fetch;
+      return Response.json({
+        nonce: 'n1',
+        handle: 'h1',
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+        session: { token: 'tok' },
+        address: SIGNED_IN,
+        created: true,
+        user: { id: 'usr_1', email: null, name: '' },
+        company: 'co_' + 'a1'.repeat(32),
+        account: 'a2'.repeat(32)
+      });
+    };
     return { fetchImpl, letItAnswer: () => release?.() };
   };
 
@@ -309,12 +221,8 @@ describe('§1 — THE WINDOW IS OPENED IN THE CLICK, BEFORE ANYTHING IS AWAITED'
     globalThis.fetch = server.fetchImpl;
 
     const keyring = await import('./keyring.js');
-    /*
-     * NOT AWAITED, AND THAT IS THE TEST. Everything before the first `await`
-     * inside `signInWithWallet` has run by the time this line returns. That
-     * is precisely what a browser means by *while the click is still being
-     * handled*, and it is the only place a window may be opened.
-     */
+    /* Not awaited, and that is the test. Everything before the first `await` inside `signInWithWallet` has run by
+     * the time this line returns. */
     const journey = keyring.signInWithWallet(WALLET, undefined, view);
 
     expect(happened[0]).toBe(`open ${WALLET_DIALOG_NAME}`);
@@ -347,12 +255,8 @@ describe('§1 — IT IS A DIALOG RATHER THAN A TAB', () => {
   });
 
   it('AND `noopener` IS NOT AMONG THEM, because it would break both sides', () => {
-    /*
-     * It would withhold the handle this side answers through AND
-     * `window.opener` on the wallet's side, which is the only thing the
-     * wallet's channel accepts a message from. A feature list is read by name,
-     * so `noopener=0` is not a safe way of saying no: it is absent.
-     */
+    /* It would withhold the handle this side answers through AND `window.opener` on the wallet's side, which is the
+     * only thing the wallet's channel accepts a message from. */
     const view = new ARecordingView();
     openWalletDialog(view, WALLET);
     expect(view.opened[0]!.features).not.toContain('noopener');
@@ -370,12 +274,8 @@ describe('§1 — IT IS A DIALOG RATHER THAN A TAB', () => {
     /* Brought forward both times — a wallet behind the page that asked looks
      * exactly like a page that did nothing. */
     expect(view.focused).toBe(2);
-    /*
-     * AND RE-NAVIGATED. The wallet's channel answers one request per load and
-     * ignores a second, so a window merely focused would receive the second
-     * ask at a page that has already settled and nothing would come back. A
-     * hash is not a navigation, so the URL carries a number that goes up.
-     */
+    /* And re-navigated. The wallet's channel answers one request per load and ignores a second, so a window merely
+     * focused would receive the second ask at a page that has already settled and nothing would come back. */
     expect(view.opened[0]!.url).not.toBe(view.opened[1]!.url);
   });
 
@@ -409,10 +309,7 @@ describe('§1 — THE PERSON CAN STOP WAITING, AND THE REFUSAL IS NOT BLAME', ()
 
     dialog.giveUp();
 
-    const refusal = await answer.then(
-      () => null,
-      (e: unknown) => e as WalletClosed
-    );
+    const refusal = await answer.then(() => null, closedBy);
     expect(refusal).toBeInstanceOf(WalletClosed);
     expect(refusal!.refusal.of).toBe('gave-up');
     expect(refusal!.message).toContain('Nothing was signed');
@@ -423,17 +320,9 @@ describe('§1 — THE PERSON CAN STOP WAITING, AND THE REFUSAL IS NOT BLAME', ()
   });
 
   it('WATCHED FAILING: A WINDOW THAT DID NOT OPEN DOES NOT BLAME THE PERSON’S BROWSER', async () => {
-    /*
-     * The second half of that rule. The page once said *"your browser stopped this page opening
-     * your wallet. Allow pop-ups for this site"* — advice for a problem the
-     * person does not have, because the usual reason is that the page spent
-     * the permission before it used it.
-     */
+    /* The usual reason is that the page spent its permission before it used it, so the browser is not blamed. */
     const view = new ABlockedView();
-    const refusal = await askWallet(view, WALLET, { schema: 'an-ask' }).then(
-      () => null,
-      (e: unknown) => e as WalletClosed
-    );
+    const refusal = await askWallet(view, WALLET, { schema: 'an-ask' }).then(() => null, closedBy);
 
     expect(refusal).toBeInstanceOf(WalletClosed);
     expect(refusal!.refusal.of).toBe('no-wallet-tab');
@@ -446,22 +335,7 @@ describe('§1 — THE PERSON CAN STOP WAITING, AND THE REFUSAL IS NOT BLAME', ()
 
 /* ------------------------------------------------------------------------ */
 
-/**
- * **THE INVITEE'S TWO ASKS, THROUGH ONE WINDOW.**
- *
- * Accepting an invitation asks a wallet twice through ONE dialog — the key
- * that opens this person's payslips, and then which of their own wallets the
- * company would be paying — because a person should meet one wallet window
- * with two things in it rather than two windows.
- *
- * **NO TEST IN THIS FILE COULD SEE WHETHER THAT WORKED, AND THE REASON WAS IN
- * THE DOUBLE RATHER THAN IN THE PRODUCT.** `close()` counted and returned, so
- * every window here went on answering after it had been put away — and putting
- * the window away when an answer arrives is precisely what the second ask then
- * runs into. A harness that cannot express a closed window cannot fail on the
- * one mechanism that breaks this journey, which is why these cases come with
- * the double's own behaviour pinned beside them.
- */
+/** The invitee's two asks, through one window. */
 describe('§2 — TWO ASKS THROUGH ONE DIALOG', () => {
   /** Let queued work run, the way a browser would between two paints. */
   const flush = (): Promise<void> =>
@@ -470,10 +344,8 @@ describe('§2 — TWO ASKS THROUGH ONE DIALOG', () => {
     });
 
   /**
-   * **WHAT HAPPENED, RATHER THAN WHETHER IT HUNG.** An ask that reaches nothing
-   * does not fail — it waits, and a test that merely awaited it would report a
-   * thirty-second timeout instead of the sentence a person actually reads. So
-   * the deadline is RUN, and what comes back is a value.
+   * What happened, rather than whether it hung. An ask that reaches nothing does not fail — it waits, and a test that
+   * merely awaited it would report a thirty-second timeout instead of the sentence a person actually reads.
    */
   async function whatHappened<T>(
     view: ARecordingView,
@@ -501,14 +373,8 @@ describe('§2 — TWO ASKS THROUGH ONE DIALOG', () => {
   }
 
   it('WATCHED FAILING: THE DOUBLE CAN EXPRESS A CLOSED WINDOW AT ALL', () => {
-    /*
-     * **THIS IS THE HARNESS'S OWN PIN AND IT IS THE FIRST CASE ON PURPOSE.**
-     * The journey below is only evidence about the product while these four
-     * lines hold. Putting `close: () => { this.closed += 1; }` back — the
-     * shape this file shipped with — turns every one of them red, and without
-     * this case that change would turn nothing red and leave the journey
-     * passing against a window that cannot be shut.
-     */
+    /* This is the harness's own pin and it is the first case on purpose. The journey below is only evidence about
+     * the product while these four lines hold. */
     const view = new ARecordingView();
     const dialog = openWalletDialog(view, WALLET);
     const window = dialog.wallet!;
@@ -527,19 +393,12 @@ describe('§2 — TWO ASKS THROUGH ONE DIALOG', () => {
   });
 
   it('WATCHED FAILING: BOTH ASKS GET AN ANSWER, AND THE SECOND DOES NOT TIME OUT', async () => {
-    /*
-     * **THE WHOLE OF THE INVITEE'S JOURNEY, AT THE LAYER THAT BREAKS IT.**
-     * One dialog, opened in the click; two asks driven through it, in order,
-     * each answered by the wallet. The second one is the one nobody could
-     * see: the first ask's success put the window away, so the second was
-     * handed a window that was no longer there and waited out its twenty
-     * seconds against it.
-     */
+    /* The whole of the invitee's journey, at the layer that breaks it. One dialog, opened in the click; two asks
+     * driven through it, in order, each answered by the wallet. */
     const view = new ARecordingView();
     const dialog = openWalletDialog(view, WALLET);
-    /* What the invitation screen says the moment it opens the window, and
-     * the whole of what it says. Without it the first answer takes the
-     * window away with it. */
+    /* What the invitation screen says the moment it opens the window, and the whole of what it says. Without it the
+     * first answer takes the window away with it. */
     dialog.moreThanOneAsk();
 
     const one = askWallet(view, WALLET, { schema: 'the-company-key' }, dialog);
@@ -561,16 +420,7 @@ describe('§2 — TWO ASKS THROUGH ONE DIALOG', () => {
   });
 
   it('WATCHED FAILING: AND THE SECOND ASK REACHES A DOCUMENT THAT HAS NOT ANSWERED YET', async () => {
-    /*
-     * **THE SECOND MECHANISM, AND IT IS INDEPENDENT OF THE FIRST.** Even
-     * with the window left open, the wallet's channel answers ONE request
-     * per load and ignores every later one — so a window that is merely
-     * still there is not a window that can be asked again. The URL carries a
-     * number that goes up precisely so that each ask meets a fresh document,
-     * and this is the assertion that the second ask gets one.
-     *
-     * Turning it red: make the second ask reuse the URL the first one had.
-     */
+    /* The second mechanism, and it is independent of the first. */
     const view = new ARecordingView();
     const dialog = openWalletDialog(view, WALLET);
     dialog.moreThanOneAsk();
@@ -592,35 +442,19 @@ describe('§2 — TWO ASKS THROUGH ONE DIALOG', () => {
   });
 
   it('WATCHED FAILING: A WINDOW THE PERSON CLOSED IS REFUSED BY NAME RATHER THAN WAITED ON', async () => {
-    /*
-     * **AND WHEN THERE IS GENUINELY NO WINDOW, IT SAYS SO AT ONCE.** A page
-     * may only open a window while it is handling a press, so a dialog whose
-     * window has gone cannot quietly make another one — the honest answer is
-     * a refusal naming what happened, now, rather than twenty seconds of
-     * *your wallet did not answer*, which sends somebody to look at their
-     * wallet for a window this page no longer has.
-     */
+    /* With no window left it says so at once: a page may only open one while it handles a press. */
     const view = new ARecordingView();
     const dialog = openWalletDialog(view, WALLET);
     dialog.wallet!.close!();
 
     const asking = askWallet(view, WALLET, { schema: 'an-ask' }, dialog);
-    /*
-     * **READ BEFORE ANYTHING RUNS THE TIMERS, AND THAT IS THE ASSERTION.**
-     * `whatHappened` fires whatever is pending, so a `waiting` read after it
-     * is zero whichever way the product behaves — which is an assertion that
-     * cannot fail dressed as the one that carries the point. `askWallet`
-     * sets its deadline synchronously, so by the line below it either
-     * refused without one or it is waiting out twenty seconds.
-     *
-     * Turning it red: take the `closed` read out of `take()`.
-     */
+    /* Read before anything runs the timers, since `whatHappened` fires whatever is pending. */
     expect(view.waiting).toBe(0);
 
     const what = await whatHappened(view, asking);
 
     expect(what.of).toBe('refused');
-    const refusal = (what as { refusal: WalletClosed }).refusal;
+    const refusal = closedBy('refusal' in what ? what.refusal : what);
     expect(refusal.refusal.of).toBe('window-gone');
     expect(refusal.message).toContain('nothing has been signed');
     /* And it did not talk to the window that is not there. */
@@ -628,17 +462,8 @@ describe('§2 — TWO ASKS THROUGH ONE DIALOG', () => {
   });
 
   it('WATCHED FAILING: A RE-NAVIGATION THE BROWSER REFUSES IS REFUSED BY NAME TOO', async () => {
-    /*
-     * **THE ANSWER FROM `view.open` IS THE ONLY THING THAT KNOWS.** A page
-     * may open a window while it is handling a press and not afterwards, and
-     * the second ask is well after the press — so the re-navigation can be
-     * refused. A refusal that is DROPPED leaves this page posting into the
-     * document that has already answered, which produces twenty seconds of
-     * *your wallet did not answer*: the very failure this section exists
-     * about, reached by a second road.
-     *
-     * Turning it red: ignore what `view.open` returns inside `take()`.
-     */
+    /* A re-navigation the browser refuses is known only from what `view.open` returns; dropped, the page would post
+     * into a document that has already answered and wait twenty seconds. */
     const view = new ARecordingView();
     const dialog = openWalletDialog(view, WALLET);
     dialog.moreThanOneAsk();
@@ -655,23 +480,13 @@ describe('§2 — TWO ASKS THROUGH ONE DIALOG', () => {
 
     const what = await whatHappened(view, two);
     expect(what.of).toBe('refused');
-    expect((what as { refusal: WalletClosed }).refusal.refusal.of).toBe('window-gone');
+    expect(closedBy('refusal' in what ? what.refusal : what).refusal.of).toBe('window-gone');
     /* Nothing was said into the document that had already answered. */
     expect(view.posted).toHaveLength(posted);
   });
 
   it('WATCHED FAILING: A WINDOW CLOSED WHILE THE PAGE IS OPENING ONE LEAVES NOTHING BEHIND', async () => {
-    /*
-     * **THE GAP BETWEEN READING `closed` AND OPENING.** A person can close
-     * the wallet in that gap. The name then reaches nothing, so the browser
-     * makes a NEW window and hands it back — and a dialog that kept its old
-     * handle would afterwards be talking to a window that is gone and
-     * closing that one, while the window actually on the person's screen
-     * stays there with nothing in this product able to put it away.
-     *
-     * Turning it red: drop what `view.open` returns inside `take()` and go
-     * on using the handle from the first open.
-     */
+    /* A person can close the wallet between the read of `closed` and the open; the dialog then holds the new window. */
     const view = new ARecordingView();
     const dialog = openWalletDialog(view, WALLET);
     dialog.moreThanOneAsk();
@@ -702,17 +517,7 @@ describe('§2 — TWO ASKS THROUGH ONE DIALOG', () => {
   });
 
   it('AND A DIALOG NOBODY CLAIMED IS STILL PUT AWAY BY THE ASK THAT USED IT', async () => {
-    /*
-     * **THE DEFAULT IS UNCHANGED, AND THAT IS DELIBERATE.** Every other
-     * wallet journey in this product is one ask through one window, and for
-     * those the ask closing the window when it settles is the right
-     * behaviour and the reason a person never meets a wallet screen that is
-     * no longer about anything. Only a caller with a second ask coming says
-     * otherwise.
-     *
-     * Turning it red: make `askEnded` never close, or make
-     * `moreThanOneAsk` the default.
-     */
+    /* An ask on its own closes its window when it settles. */
     const view = new ARecordingView();
     const dialog = openWalletDialog(view, WALLET);
 
@@ -726,25 +531,7 @@ describe('§2 — TWO ASKS THROUGH ONE DIALOG', () => {
   });
 
   it('AND THE CALLER THAT CLAIMED IT IS WHAT CLOSES IT, ON EVERY OUTCOME', async () => {
-    /*
-     * **THE OTHER HALF OF THE CONTRACT.** A window an ask will not close has
-     * to be closed by somebody, and it is the `finally` of the journey that
-     * opened it — including when that journey fails half way, which is the
-     * case that would otherwise leave a wallet on screen for ever.
-     *
-     * Turning it red: make `giveUp` stop closing a dialog that has been
-     * claimed.
-     *
-     * **AND WHAT IT DOES NOT PIN, SAID HERE RATHER THAN LEFT TO BE ASSUMED.**
-     * This case builds its own dialog. **It says nothing about whether the
-     * invitation screen actually claims one or actually gives it up** —
-     * deleting either of those two lines from that screen turns nothing in
-     * this file red, and the journey breaks again. What stops that being a
-     * silent return of the same defect is that a second ask through an
-     * unclaimed dialog now meets a window that has gone, and refuses by name
-     * at once instead of waiting out twenty seconds and blaming the wallet.
-     * A test that would close the gap drives the screen itself.
-     */
+    /* A window an ask leaves open is closed by the journey that opened it, also when that journey fails. */
     const view = new ARecordingView();
     const dialog = openWalletDialog(view, WALLET);
     dialog.moreThanOneAsk();
@@ -767,14 +554,7 @@ describe('§2 — TWO ASKS THROUGH ONE DIALOG', () => {
 /* ------------------------------------------------------------------------ */
 
 describe('§3 — A JOURNEY WHOSE SERVER CALL FAILS PUTS ITS WALLET AWAY', () => {
-  /**
-   * **EVERY WALLET JOURNEY OPENS THE WALLET IN THE PRESS AND THEN TALKS TO THIS
-   * SERVER.** When that talk fails, the ask never runs, so nothing the ask does
-   * on its way out closes the wallet - and the page's *waiting* line, which
-   * carries the only control that could, is taken down at the same moment. A
-   * wallet left on screen with nothing able to put it away is the shape a
-   * person presses. One case per journey, because each was its own site.
-   */
+  /** Every wallet journey opens the wallet in the press and then talks to this server. */
   const realFetch = globalThis.fetch;
   const realWindow = (globalThis as { window?: unknown }).window;
 
@@ -788,32 +568,29 @@ describe('§3 — A JOURNEY WHOSE SERVER CALL FAILS PUTS ITS WALLET AWAY', () =>
   /** A server that answers everything, except the one path it falls over on, and keeps the saved keys written to it. */
   const aServerThatFails = (failsOn: (method: string, url: string) => boolean) => {
     let saved: { keyBundle: unknown; version: number } = { keyBundle: null, version: 0 };
-    return (async (url: string, init?: RequestInit) => {
+    const served: typeof fetch = async (url, init) => {
       const method = String(init?.method ?? 'GET');
       if (failsOn(method, String(url))) {
-        return { ok: false, status: 500, json: async () => ({ error: 'the server fell over' }) } as Response;
+        return Response.json({ error: 'the server fell over' }, { status: 500 });
       }
       if (String(url) === '/api/me/keys') {
         if (method === 'PUT')
           saved = { keyBundle: JSON.parse(String(init?.body)).keyBundle, version: saved.version + 1 };
-        return { ok: true, status: 200, json: async () => saved } as Response;
+        return Response.json(saved);
       }
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          nonce: 'n1',
-          handle: 'h1',
-          expiresAt: new Date(Date.now() + 600_000).toISOString(),
-          session: { expiresAt: new Date(Date.now() + 600_000).toISOString() },
-          address: SIGNED_IN,
-          created: true,
-          user: { id: 'usr_1', email: null, name: '' },
-          company: 'co_' + 'a1'.repeat(32),
-          account: 'a2'.repeat(32)
-        })
-      } as Response;
-    }) as typeof fetch;
+      return Response.json({
+        nonce: 'n1',
+        handle: 'h1',
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+        session: { expiresAt: new Date(Date.now() + 600_000).toISOString() },
+        address: SIGNED_IN,
+        created: true,
+        user: { id: 'usr_1', email: null, name: '' },
+        company: 'co_' + 'a1'.repeat(32),
+        account: 'a2'.repeat(32)
+      });
+    };
+    return served;
   };
 
   const signedIn = async (view: ARecordingView) => {
@@ -859,9 +636,7 @@ describe('§3 — A JOURNEY WHOSE SERVER CALL FAILS PUTS ITS WALLET AWAY', () =>
     const keyring = await signedIn(view);
     view.answers = givesTheKeys;
     globalThis.fetch = aServerThatFails((method, url) => method === 'GET' && url === '/api/me/keys');
-    /* RED WHEN: the wallet window opened for the saved keys stays on screen after the read of those keys fails - watched red
-     * by the ask no longer putting away the window it used; the journey's own put-away after the read is not reached here,
-     * because the window has already gone with the ask. */
+    /* RED WHEN: the wallet window opened for the saved keys stays on screen after the read of those keys fails. */
     await expect(keyring.openKeysWithWallet(WALLET, view, US)).rejects.toThrow();
     expect(view.made.length).toBeGreaterThan(0);
     expect(view.stillOpen()).toEqual([]);
@@ -873,7 +648,7 @@ describe('§3 — A JOURNEY WHOSE SERVER CALL FAILS PUTS ITS WALLET AWAY', () =>
     const creation = await import('./company-creation.js');
     const walletAsks = await import('./wallet-asks.js');
     view.answers = givesTheKeys;
-    const said: Array<unknown> = [];
+    const said: unknown[] = [];
     const stop = walletAsks.onWalletWaiting((d) => said.push(d === null ? 'done' : 'waiting'));
     globalThis.fetch = aServerThatFails((method, url) => method === 'POST' && url === '/api/accounts');
     await creation
@@ -883,54 +658,27 @@ describe('§3 — A JOURNEY WHOSE SERVER CALL FAILS PUTS ITS WALLET AWAY', () =>
         view,
         US
       )
-      .catch(() => {});
+      .catch(() => undefined);
     stop();
     expect(said).toEqual(['waiting', 'done']);
   });
 });
 
-describe('A PAYMENT THE PERSON APPROVED AND THE WALLET COULD NOT MAKE IS NOT A DECLINE', () => {
-  const refusedWith = async (body: Record<string, unknown>): Promise<WalletClosed> => {
-    const view = new ARecordingView();
-    const answer = askWallet(view, WALLET, { schema: 'an-ask' });
-    view.fromTheWallet({ schema: READY_PING });
-    view.fromTheWallet({ schema: 'midnight-identity/disclosure-refused/v1', ...body });
-    const refusal = await answer.then(
-      () => null,
-      (e: unknown) => e as WalletClosed
-    );
-    expect(refusal).toBeInstanceOf(WalletClosed);
-    expect(view.closed).toBe(1);
-    return refusal!;
-  };
-
-  it('reads failed as failed, with its reason, and never tells the person they did not approve', async () => {
-    for (const why of ['chain-unreadable', 'not-enough', 'not-as-approved', 'did-not-finish'] as const) {
-      const refusal = await refusedWith({ reason: 'failed', why });
-      /* RED WHEN: the page reads a failure as a decline, or drops which failure it was. */
-      expect(refusal.refusal, why).toEqual({ of: 'failed', why });
-      expect(refusal.message, why).toBe(PAYMENT_FAILED_SAYS[why]);
-      /* RED WHEN: any failure sentence says the person did not approve, or leaves out that nothing was paid. */
-      expect(refusal.message, why).not.toMatch(/did not approve|declined/u);
-      expect(refusal.message, why).toMatch(/paid nothing and nothing has been sent/u);
-      /* RED WHEN: a sentence sends the person to read the wallet's window, which the answer has just put away. */
-      expect(refusal.message, why).not.toMatch(/window/u);
+describe('A PERSON WHO SAYS NO IS TOLD THAT THEY SAID NO', () => {
+  it('reads a decline as a decline, whatever else the answer carries', async () => {
+    for (const body of [{ reason: 'declined' }, { reason: 'declined', why: 'not-enough' }]) {
+      const view = new ARecordingView();
+      const answer = askWallet(view, WALLET, { schema: 'an-ask' });
+      view.fromTheWallet({ schema: READY_PING });
+      view.fromTheWallet({ schema: 'midnight-identity/disclosure-refused/v1', ...body });
+      const refusal = await answer.catch((e: unknown) => e);
+      expect(refusal).toBeInstanceOf(WalletClosed);
+      expect(view.closed).toBe(1);
+      /* RED WHEN: a person who said no is told anything but that they said no. */
+      expect(refusal).toMatchObject({
+        refusal: { of: 'declined' },
+        message: expect.stringMatching(/you did not approve it in your wallet/u)
+      });
     }
-    /* The words a person reads when their wallet could not see its coins. */
-    expect(PAYMENT_FAILED_SAYS['chain-unreadable']).toMatch(/could not read the network to find your money/u);
-  });
-
-  it('a reason it does not know is still a failure, and a decline is still a decline', async () => {
-    for (const why of ['a-fifth-reason', undefined, 7, 'toString', '__proto__']) {
-      const refusal = await refusedWith({ reason: 'failed', why });
-      /* RED WHEN: an unknown or missing reason turns a failure back into a decline, or reads an inherited name as a reason. */
-      expect(refusal.refusal, String(why)).toEqual({ of: 'failed', why: 'did-not-finish' });
-    }
-    const declined = await refusedWith({ reason: 'declined' });
-    /* RED WHEN: a person who said no is told anything but that they said no. */
-    expect(declined.refusal).toEqual({ of: 'declined' });
-    expect(declined.message).toMatch(/you did not approve it in your wallet/u);
-    const declinedWithAWhy = await refusedWith({ reason: 'declined', why: 'not-enough' });
-    expect(declinedWithAWhy.refusal).toEqual({ of: 'declined' });
   });
 });

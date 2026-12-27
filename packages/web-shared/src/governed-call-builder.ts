@@ -130,6 +130,18 @@ export interface GovernedCallDeps extends AccountFunctions {
 }
 
 /**
+ * What a run's identity opens to, for its approval: a seat given rights shows it so the account can read which vault the
+ * run pays from. Every run's approval carries it; a change of the company needs none.
+ */
+const runOpeningsOf = (opened: OpenedRound): NonNullable<AccountPrivateState['runOpenings']> => ({
+  [opened.chainId]: {
+    payload: bytesOf("proposal's payload", opened.digest),
+    vault: bytesOf('vault', opened.vault),
+    salt: bytesOf("proposal's salt", opened.salt)
+  }
+});
+
+/**
  * The record for one call, used once: the signer's three, the account's half this device opened for a raise, the
  * salt a carried-out proposal names; every other account field refuses. No membership path is taken from anything handed in.
  */
@@ -171,10 +183,15 @@ export function recordForOneCall(
       : order.circuit === 'rotateCompanyKeys'
         ? { payKeys: rotationKeysOf(order, newestEpoch) }
         : {};
+  const aRunApproved = order.circuit === 'approve' && opened !== undefined && opened.governance === undefined;
   const record = withNoInvitation(
     signersRecord(
       signer,
-      { ...policyFields, ...(salt === null ? {} : { proposalSalt: salt }) },
+      {
+        ...policyFields,
+        ...(aRunApproved ? { runOpenings: runOpeningsOf(opened) } : {}),
+        ...(salt === null ? {} : { proposalSalt: salt })
+      },
       (field) => new NotReadByAnApproval(field)
     )
   );

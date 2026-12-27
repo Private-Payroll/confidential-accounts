@@ -4,8 +4,8 @@
  */
 import { ensureBuffer } from 'midnight-identity/browser';
 import { networkName } from 'midnight-identity/network';
-import { fromBase64 } from 'vaults-core/core/base64-bytes.js';
 import type { Hex } from 'vaults-core/core/crypto.js';
+import { RefusedBecause } from 'vaults-core/core/refused-because.js';
 import { roundsOnChainIn } from 'vaults-core/midnight/account-rounds-read.js';
 
 import { accountCallsAnswered } from './account-calls-answered.js';
@@ -18,14 +18,13 @@ import type { RoundOnChain } from './governed-call-builder.js';
 import { saysNothingWasSent } from './hand-over.js';
 import { payoutsAnswered } from './payouts-answered.js';
 import { provingToldOf, toldThePage } from './proving-told-to-the-page.js';
-import { SERVICE_READ_BOUND_MS } from './read-bound.js';
-import { aReadArrived, aReadEnded } from './reads-go-first.js';
 import { superAdminAnswered } from './super-admins-answered.js';
-import { readTransaction, type VaultBuilderDeps } from './vault-builder.js';
+import { transactionReadAndFinished } from './transaction-read-here.js';
+import type { VaultBuilderDeps } from './vault-builder.js';
 import { vaultCallOnChainAnswered } from './vault-call-on-chain-answered.js';
 import { vaultNotesAnswered } from './vault-notes-rebuilt-here.js';
 import { retireAnswered } from './vault-retire-built.js';
-import { ASK_STARTED, CHAIN_READS } from './vault-worker-ask.js';
+import { ASK_STARTED } from './vault-worker-ask.js';
 import type { VaultAnswer, VaultAsk } from './vault-worker-client.js';
 import { WALLET_VAULT_BUILDER } from './vault-worker-client.js';
 import { loadDeps, type LoaderScope, type WorkerDeps } from './vault-worker-deps.js';
@@ -34,13 +33,7 @@ import { whyItFailed } from './why-it-failed.js';
 
 export { creatingTransactionOfNote } from './deposits-and-notes-answered.js';
 export { provingToldOf, toldOfEachCall } from './proving-told-to-the-page.js';
-export { readsGoFirst } from './reads-go-first.js';
-export {
-  checkedAccountKeys,
-  provingWarmed,
-  type ThisBuild,
-  thisBuildsSources
-} from './this-builds-proving-material.js';
+export { checkedAccountKeys, type ThisBuild, thisBuildsSources } from './this-builds-proving-material.js';
 export { loadDeps, type WorkerDeps } from './vault-worker-deps.js';
 
 /** Every answerer an ask not answered in this file is handed to, in turn, until one answers it. */
@@ -89,7 +82,7 @@ async function roundsOnChainHere(
 const failureFor = (
   id: number,
   e: unknown
-): { id: number; ok: false; error: string; name?: string; kind?: string; nothingWasSent?: true } => {
+): { id: number; ok: false; error: string; name?: string; kind?: string; nothingWasSent?: true; because?: string } => {
   const name = typeof e === 'object' && e !== null && 'name' in e ? e.name : undefined;
   let kind: string | undefined;
   const seen = new Set<unknown>();
@@ -108,7 +101,8 @@ const failureFor = (
     error: whyItFailed(e),
     ...(typeof name === 'string' && name !== 'Error' ? { name } : {}),
     ...(kind === undefined ? {} : { kind }),
-    ...(saysNothingWasSent(e) ? { nothingWasSent: true as const } : {})
+    ...(saysNothingWasSent(e) ? { nothingWasSent: true as const } : {}),
+    ...(e instanceof RefusedBecause ? { because: whyItFailed(new Error(e.because, { cause: e.cause })) } : {})
   };
 };
 
@@ -195,10 +189,6 @@ export const answerVaultAsk = async (deps: () => Promise<WorkerDeps>, ask: Vault
       return writeSecretCopyAnswered(withNetwork, d.vault.pureCircuits, ask);
     case 'retire':
       return retireAnswered(withNetwork, ask);
-    case 'warm-proving': {
-      await d.provingWarmed();
-      return { id: ask.id, ok: true, ask: 'warm-proving' };
-    }
     case 'own-seat':
       return ownSeatAnswered(ask);
     case 'vault-call-on-chain':
@@ -210,12 +200,7 @@ export const answerVaultAsk = async (deps: () => Promise<WorkerDeps>, ask: Vault
     case 'super-admin-joined':
       return superAdminAnswered(d, ask);
     case 'transaction-read':
-      return {
-        id: ask.id,
-        ok: true,
-        ask: 'transaction-read',
-        read: readTransaction(withNetwork, fromBase64(ask.transaction))
-      };
+      return { id: ask.id, ok: true, ask: 'transaction-read', read: transactionReadAndFinished(withNetwork, ask) };
     default: {
       for (const answered of ANSWERED_ELSEWHERE) {
         const answer = await answered(d, withNetwork, ask);
@@ -249,38 +234,25 @@ export const startVaultWorker = (
   scope.addEventListener('message', (event) => {
     const ask = event.data;
     if (typeof ask !== 'object' || ask === null || typeof ask.id !== 'number') return;
-    let counted = CHAIN_READS.has(ask.ask);
-    let bound: ReturnType<typeof setTimeout> | undefined;
-    const noLongerCounted = (): void => {
-      clearTimeout(bound);
-      if (counted) {
-        counted = false;
-        aReadEnded();
-      }
-    };
-    if (counted) aReadArrived();
     let told = false;
     const loaded = (): Promise<WorkerDeps> =>
       deps().then((d) => {
         if (!told) {
           told = true;
           say({ kind: ASK_STARTED, started: ask.id });
-          if (counted) bound = setTimeout(noLongerCounted, SERVICE_READ_BOUND_MS);
         }
         return d;
       });
-    void answerVaultAsk(provingToldOf(loaded, ask, say), ask)
-      .then(
-        (answer) => {
-          try {
-            scope.postMessage(answer);
-          } catch (e) {
-            say(failureFor(ask.id, e));
-          }
-        },
-        (e: unknown) => say(failureFor(ask.id, e))
-      )
-      .finally(noLongerCounted);
+    void answerVaultAsk(provingToldOf(loaded, ask, say), ask).then(
+      (answer) => {
+        try {
+          scope.postMessage(answer);
+        } catch (e) {
+          say(failureFor(ask.id, e));
+        }
+      },
+      (e: unknown) => say(failureFor(ask.id, e))
+    );
   });
   scope.postMessage({ kind: 'vault-worker-ready' });
 };

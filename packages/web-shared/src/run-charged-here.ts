@@ -5,6 +5,7 @@
 import { type AssetId, assetIdHex } from 'vaults-core/core/assets.js';
 import type { KeysHeld } from 'vaults-core/core/company-key.js';
 import type { Hex } from 'vaults-core/core/crypto.js';
+import { becauseOf, RefusedBecause } from 'vaults-core/core/refused-because.js';
 import { assetOfLeg, isRunLeg } from 'vaults-core/core/run-legs.js';
 import type { PayrollRun } from 'vaults-core/core/types.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
@@ -12,7 +13,7 @@ import type { PrivatePaymentOrderOnTheWire } from 'vaults-core/midnight/private-
 import { type Vouched, vouchedFreshOf, vouchedRefusal } from 'vaults-core/midnight/record-tree.js';
 import { periodOf, periodWindowOf } from 'vaults-core/midnight/spending-policy-record.js';
 
-import { handedOver, type HandOver } from './hand-over.js';
+import { handedOver, type HandOver, RECORDED_ALREADY, saysNothingWasSent } from './hand-over.js';
 import type { KeptOnThisDevice } from './in-flight-on-this-device.js';
 import {
   type OneOffBelieved,
@@ -31,18 +32,14 @@ import {
 import { refuseARunALeaverRaisedHere } from './seats-leaving-here.js';
 import { spendingPolicyHere } from './spending-policy-read-here.js';
 import { type BuiltOnHereDoors, type Pacing, until } from './vault-doors.js';
-import { DEPOSIT_TIME_TO_LIVE_MS } from './vault-private-deposit.js';
 import { chainAtOneBlockHere } from './vault-read-here.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
 
 /** Why this device did not charge a run to its period. Nothing was sent. */
-export class RunNotChargedHere extends Error {
+export class RunNotChargedHere extends RefusedBecause {
   readonly nothingWasSent = true as const;
   constructor(why: string, options?: { cause?: unknown }) {
-    super(
-      `${why.replace(/\s*Nothing was (proved|built) or sent\.\s*$/u, '').replace(/\.?\s*$/u, '.')} Nothing was sent.`,
-      options
-    );
+    super(why.replace(/\.?\s*$/u, '.'), 'Nothing was sent.', options);
     this.name = 'RunNotChargedHere';
   }
 }
@@ -54,10 +51,9 @@ interface RecordsHereDoors {
   readonly viewingKey: KeysHeld;
 }
 
-/** A charge this device relayed and has not yet seen land: its proposal's identity on the chain and when it was kept. */
+/** A charge this device sent and has not yet seen land: its proposal's identity on the chain. */
 export interface ChargeInFlight {
   readonly proposal: string;
-  readonly recordedAt: number;
 }
 
 /** One charge in flight per vault on this device, changed or forgotten only under the claim it was kept with. */
@@ -66,18 +62,10 @@ export type ChargesInFlight = KeptOnThisDevice<ChargeInFlight>;
 /** What charging a run needs of this device beyond the records. */
 export interface ChargeDoors extends BuiltOnHereDoors, Pacing {
   readonly builder: BuiltOnHereDoors['builder'] & Pick<VaultBuilderClient, 'clearRun' | 'runCharged'>;
-  /**
-   * The company's service's route a proven charge is relayed by: it sends the
-   * call and takes the run's proposal, still open on the chain, as charged.
-   */
-  readonly charge?: (proposalId: string, body: { tx: string; filer: string }) => Promise<unknown>;
-  /** Where the proven charge goes: to `charge` (the default), or straight to the chain from the person's wallet. */
-  readonly handOver?: HandOver;
-  /** The filing key of the seat this device files under, sent with the charge so the service pays for that seat. */
-  readonly filer: Hex;
+  /** Where the proven charge goes: from the person's own wallet, or through the service the company hosts itself. */
+  readonly handOver: HandOver;
   /** Where this device keeps a charge it relayed until the chain shows it. A vault under a policy pays nothing without it. */
   readonly chargesInFlight?: ChargesInFlight;
-  readonly now?: () => Date;
 }
 
 /** **THE CHARGE WAS RELAYED, OR MAY HAVE BEEN, AND THE CHAIN THE WALLET READS DOES NOT SHOW IT YET.** Nothing was paid. */
@@ -87,15 +75,12 @@ export class ChargeNotYetSeen extends Error {
     why: string
   ) {
     super(
-      `${why} Nothing was paid. Try again in a minute: paying again waits for this charge, and does not charge the ` +
-        'run again while it can still land.'
+      `${why} Nothing was paid. Try again in a minute: paying again reads the chain first, and the run is never charged ` +
+        'twice, since the chain takes one charge of it only.'
     );
     this.name = 'ChargeNotYetSeen';
   }
 }
-
-const sentNothing = (e: unknown): boolean =>
-  typeof e === 'object' && e !== null && 'nothingWasSent' in e && e.nothingWasSent === true;
 
 /** Where the chain the person's own wallet reads holds a run's proposal now, at one block. */
 async function standingHere(doors: ChargeDoors, vault: Hex, proposal: string) {
@@ -128,18 +113,20 @@ async function whereItStandsOnceSeen(
 const butRead = (failed: string | null): string =>
   failed === null ? '' : ` The last read of it did not finish (${failed}).`;
 
-/** Settles a charge this device relayed earlier from this vault: forgotten once landed or unable to land, else waited for. */
+/**
+ * An earlier charge from this vault, read on the chain now and let go in any answer: the chain refuses a second charge of one
+ * run, so one it does not show is charged again at once. Held only while the chain cannot be read.
+ */
 async function earlierChargeSettled(doors: ChargeDoors, kept: ChargesInFlight, vault: Hex): Promise<void> {
   const earlier = await kept.get(vault);
   if (earlier === null) return;
-  const now = (doors.now?.() ?? new Date()).getTime();
-  const timedOut = now > earlier.recordedAt + DEPOSIT_TIME_TO_LIVE_MS;
-  const seen = timedOut ? null : await whereItStandsOnceSeen(doors, vault, earlier.proposal);
-  if (seen !== null && seen.where === null) {
+  try {
+    await standingHere(doors, vault, earlier.proposal);
+  } catch (e) {
     throw new ChargeNotYetSeen(
       vault,
-      'a charge of a run from this vault was sent from this device and the chain your wallet ' +
-        `reads does not show it yet, so no run from this vault is charged or paid from here until it does.${butRead(seen.failed)}`
+      'a charge of a run from this vault was sent from this device, and the chain your wallet reads could not be ' +
+        `read to say whether it landed (${messageOf(e).replace(/\.\s*$/u, '')}).`
     );
   }
   await kept.forget(vault, earlier.claim);
@@ -303,7 +290,7 @@ async function oneOffChargedHere(
   try {
     oneOff = await oneOffOfTheProposalHere(doors.records, doors.accountId, doors.viewingKey, run.proposalId, believed);
   } catch (e) {
-    throw new RunNotChargedHere(messageOf(e).replace(/\.$/u, ''), { cause: e });
+    throw new RunNotChargedHere(becauseOf(e), { cause: e });
   }
   if (
     oneOff !== null &&
@@ -318,7 +305,7 @@ async function oneOffChargedHere(
     try {
       await refuseAOneOffToAnotherVendorHere(doors.records, oneOff.oneOff);
     } catch (e) {
-      if (e instanceof OneOffRefused) throw new RunNotChargedHere(e.message.replace(/\.$/u, ''), { cause: e });
+      if (e instanceof OneOffRefused) throw new RunNotChargedHere(becauseOf(e), { cause: e });
       throw e;
     }
   }
@@ -331,29 +318,31 @@ async function oneOffChargedHere(
  */
 async function chargeSentAndSeen(
   doors: RecordsHereDoors & ChargeDoors,
-  sending: { readonly kept: ChargesInFlight; readonly charge: NonNullable<ChargeDoors['charge']> },
-  { vault, proposal, proposalId }: { readonly vault: Hex; readonly proposal: string; readonly proposalId: string },
+  kept: ChargesInFlight,
+  { vault, proposal }: { readonly vault: Hex; readonly proposal: string },
   built: { readonly tx: string; readonly spent: string | null },
   account: Awaited<ReturnType<typeof chainAtOneBlockHere>>['account']
 ): Promise<RunCharged> {
-  const claim = await sending.kept.claim(vault, { proposal, recordedAt: (doors.now?.() ?? new Date()).getTime() });
+  const claim = await kept.claim(vault, { proposal });
   if (claim === null) {
     throw new RunNotChargedHere(
       'another charge from this vault is being sent from this browser. Try again in a minute'
     );
   }
   try {
-    const { tx } = built;
-    const { charge } = sending;
     await handedOver(doors.handOver, {
-      tx,
+      tx: built.tx,
       call: { kind: 'account-call', contract: account, circuit: 'clearRun' },
-      viaService: () => charge(proposalId, { tx, filer: doors.filer }),
-      after: async () => undefined
+      before: RECORDED_ALREADY
     });
   } catch (e) {
-    if (sentNothing(e)) await sending.kept.forget(vault, claim);
-    throw e;
+    if (saysNothingWasSent(e)) {
+      await kept.forget(vault, claim);
+      throw e;
+    }
+    /* It may have left all the same: only the chain says, and a run it holds as charged is paid. */
+    const [now] = await Promise.allSettled([standingHere(doors, vault, proposal)]);
+    if (now.status === 'rejected' || now.value !== 'charged') throw e;
   }
   /* ---- the run is paid only once the chain the wallet reads holds it as charged ---- */
   const { where: seen, failed } = await whereItStandsOnceSeen(doors, vault, proposal);
@@ -364,7 +353,7 @@ async function chargeSentAndSeen(
         `it yet.${butRead(failed)}`
     );
   }
-  await sending.kept.forget(vault, claim);
+  await kept.forget(vault, claim);
   if (seen === 'not-open') {
     throw new Error(
       "the charge was sent, and the chain your wallet reads no longer holds this run's proposal open, so it cannot " +
@@ -402,7 +391,6 @@ async function chargeableHere(
   asset: string;
   standing: NonNullable<Awaited<ReturnType<typeof policySetHere>>>;
   kept: NonNullable<ChargeDoors['chargesInFlight']>;
-  charge: NonNullable<ChargeDoors['charge']>;
 } | null> {
   await refuseARunALeaverRaisedHere(doors.records, doors.accountId, doors.viewingKey, run.proposalId);
   const { order } = run;
@@ -411,14 +399,14 @@ async function chargeableHere(
   const standing = await policySetHere(doors, vault, asset);
   if (standing === null) return null;
   const kept = doors.chargesInFlight;
-  if (doors.charge === undefined || kept === undefined) {
+  if (kept === undefined) {
     throw new RunNotChargedHere(
       "this page cannot charge a run to its vault's period, and a vault under a spending policy pays " +
         'only a run that is charged. Reload the page to get the current version'
     );
   }
   await earlierChargeSettled(doors, kept, vault);
-  return { order, vault, asset, standing, kept, charge: doors.charge };
+  return { order, vault, asset, standing, kept };
 }
 
 /**
@@ -436,7 +424,7 @@ export async function chargeTheRunHere(
 ): Promise<RunCharged> {
   const ready = await chargeableHere(doors, run);
   if (ready === null) return { state: 'no-policy' };
-  const { order, vault, asset, standing, kept, charge } = ready;
+  const { order, vault, asset, standing, kept } = ready;
   const opensAt = BigInt(order.opensAt);
   const closesAt = BigInt(order.closesAt);
   const [runs, state, chain, oneOffs] = await Promise.all([
@@ -498,15 +486,9 @@ export async function chargeTheRunHere(
       chain: { accountState: chain.accountState, parameters: chain.parameters }
     });
   } catch (e) {
-    throw new RunNotChargedHere(messageOf(e), { cause: e });
+    throw new RunNotChargedHere(becauseOf(e), { cause: e });
   }
   if (built.tx === null) return { state: 'already-charged' };
   const proposal = String(order.proposal).toLowerCase();
-  return chargeSentAndSeen(
-    doors,
-    { kept, charge },
-    { vault, proposal, proposalId: run.proposalId },
-    { ...built, tx: built.tx },
-    chain.account
-  );
+  return chargeSentAndSeen(doors, kept, { vault, proposal }, { ...built, tx: built.tx }, chain.account);
 }

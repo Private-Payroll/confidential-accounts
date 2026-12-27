@@ -5,14 +5,10 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { IDBFactory } from 'fake-indexeddb';
-import { type Job, type JobRunner, NothingWasSent, saysNothingWasSent } from 'vaults-core/core/jobs.js';
 import { describe, expect, it } from 'vitest';
 
 import type { PayslipAsk } from './payslip-worker-client.js';
 import { answerPayslipAsk, type PayslipReaderDeps } from './payslip-worker-entry.js';
-import { workerNameFor } from './proving-session.js';
-import { startProvingWorker, withABuffer } from './proving-worker-entry.js';
 import type { VaultAsk } from './vault-worker-client.js';
 import { answerVaultAsk, type WorkerDeps } from './vault-worker-entry.js';
 
@@ -31,7 +27,6 @@ const hasBuffer = (): boolean => (globalThis as { Buffer?: unknown }).Buffer !==
 
 /* Every ask the vault worker answers, with only what reaches its case: the question is whether the `Buffer` was there first. */
 const BARE: Record<string, Record<string, unknown>> = {
-  deploy: { account: 'ab'.repeat(32) },
   'born-held-vault': { account: 'ab'.repeat(32), holders: { committee: [], threshold: 1 } },
   'vault-as-deployed': {
     vault: 'ab'.repeat(32),
@@ -39,7 +34,6 @@ const BARE: Record<string, Record<string, unknown>> = {
     holders: { committee: [], threshold: 1 },
     indexer: { indexerUri: '', indexerWsUri: '' }
   },
-  handover: { vault: 'ab'.repeat(32), counter: '0', temporaryKey: {}, to: {} },
   'deposit-coin': { vault: 'ab'.repeat(32), money: { token: '00', value: '1' }, chain: {} },
   deposit: {
     vault: 'ab'.repeat(32),
@@ -98,7 +92,6 @@ const BARE: Record<string, Record<string, unknown>> = {
     attempted: { payments: [] }
   },
   'own-seat': { material: {} },
-  'warm-proving': {},
   'secret-is-the-vaults': { vault: 'ab'.repeat(32), state: '', secret: 'cd'.repeat(32) },
   'own-chain-copy': { vault: 'ab'.repeat(32), state: '', reader: 'cd'.repeat(32), of: 'commitment' },
   'secret-set-at': {
@@ -324,117 +317,5 @@ describe('the payslip reader', () => {
     /* RED WHEN: the reader builds a payment's recorded value, or reads the chain, with no Buffer installed. */
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.filter(([, had]) => !had).map(([what]) => what)).toEqual([]);
-  });
-});
-
-describe('the proving worker', () => {
-  const job: Job = {
-    id: 'job_1',
-    accountId: 'acc_1',
-    kind: 'approve',
-    state: 'queued',
-    signerId: 'sgn_1',
-    payload: {},
-    attempts: 0,
-    createdAt: 'x',
-    updatedAt: 'x'
-  };
-
-  it.each(['prove', 'submit', 'recover'] as const)(
-    '%s: A TASK THE QUEUE HANDS IT BEGINS WITH A Buffer',
-    async (task) => {
-      let had: boolean | undefined;
-      const runner: JobRunner = {
-        prove: async () => {
-          had = hasBuffer();
-          return { proof: 1 };
-        },
-        submit: async () => {
-          had = hasBuffer();
-          return { txRef: 'r' };
-        },
-        recover: async () => {
-          had = hasBuffer();
-          return null;
-        }
-      };
-      const wrapped = withABuffer(runner);
-      await withoutBuffer(async () => {
-        if (task === 'prove') await wrapped.prove(job);
-        else if (task === 'submit') await wrapped.submit(job, { proof: 1 });
-        else await wrapped.recover?.(job);
-      });
-      /* RED WHEN: a task is handed to the runner with no Buffer installed first. */
-      expect(had).toBe(true);
-    }
-  );
-
-  it('PASSES A REFUSAL THAT SENT NOTHING THROUGH AS IT WAS, SO THE QUEUE STILL READS IT AS NOTHING SENT', async () => {
-    /* RED WHEN: the wrapper throws anew and loses the mark, so the queue tells a person a payment that never left may have settled. */
-    const refusal = new NothingWasSent('refused before anything was sent');
-    const wrapped = withABuffer({
-      prove: async () => ({ proof: 1 }),
-      submit: async () => {
-        throw refusal;
-      }
-    });
-    const thrown = await wrapped.submit(job, { proof: 1 }).catch((e: unknown) => e);
-    expect(thrown).toBe(refusal);
-    expect(saysNothingWasSent(thrown)).toBe(true);
-  });
-
-  it('LEAVES A RUNNER WITH NO RECOVERY WITHOUT ONE', () => {
-    /* RED WHEN: wrapping invents a recovery, which the queue would then trust to say whether a job settled. */
-    const wrapped = withABuffer({ prove: async () => ({ proof: 1 }), submit: async () => ({ txRef: 'r' }) });
-    expect(wrapped.recover).toBeUndefined();
-  });
-
-  it('THE WORKER THE PAGE STARTS PROVES A QUEUED JOB WITH A Buffer IN PLACE', async () => {
-    /* Its first act in proving is to fetch the job's material, so the fetch is where the Buffer is looked for; it then fails. */
-    const fetched: boolean[] = [];
-    let listener: ((e: { data: unknown }) => void) | undefined;
-    const replies: { kind?: string; id?: number }[] = [];
-    const scope = {
-      name: workerNameFor({ artefactBase: '/artefacts', dbName: 'every-task-has-a-buffer' }),
-      indexedDB: new IDBFactory(),
-      fetch: async () => {
-        fetched.push(hasBuffer());
-        return { ok: false, status: 404 };
-      },
-      postMessage: (m: { kind?: string; id?: number }) => {
-        replies.push(m);
-      },
-      addEventListener: (_: string, h: (e: { data: unknown }) => void) => {
-        listener = h;
-      },
-      setInterval,
-      clearInterval
-    };
-    await withoutBuffer(async () => {
-      await startProvingWorker(scope);
-      const answered = (id: number) =>
-        new Promise<void>((resolve) => {
-          const wait = () => (replies.some((r) => r.id === id) ? resolve() : setTimeout(wait, 5));
-          wait();
-        });
-      listener?.({
-        data: {
-          kind: 'enqueue',
-          id: 1,
-          args: {
-            accountId: 'acc_1',
-            kind: 'approve',
-            signerId: 'sgn_1',
-            payload: { circuit: 'propose', preimageUrl: '/preimage/1' }
-          }
-        }
-      });
-      await answered(1);
-      listener?.({ data: { kind: 'drain', id: 2 } });
-      await answered(2);
-    });
-    /* RED WHEN: the worker hands the queue its runner without installing a Buffer for each task. */
-    expect(fetched.length, 'the worker never began proving, so nothing here was measured').toBeGreaterThan(0);
-    expect(fetched.every(Boolean)).toBe(true);
   });
 });

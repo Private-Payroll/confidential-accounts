@@ -6,7 +6,14 @@ import type { KeysRead, SealedKeyring } from 'midnight-identity/profile/unlock';
 import { type CompanyFounded, foundTheCompanyHere } from 'vaults-core/core/company-founding.js';
 import { toHex } from 'vaults-core/core/crypto.js';
 import { MADE_ON_THE_DEVICE } from 'vaults-core/core/founding-request.js';
-import { type AccountKeys, type SavedCreation, withCreation, withNewSeat } from 'vaults-web-shared/keyring-blob.js';
+import { leavesRoomInSavedKeys } from 'vaults-core/core/saved-keys-room.js';
+import {
+  type AccountKeys,
+  type Keyring,
+  type SavedCreation,
+  withCreation,
+  withNewSeat
+} from 'vaults-web-shared/keyring-blob.js';
 
 import { foundingSeatOf } from './founding-seat.js';
 import { type KeyringMarks, openHeldKeyring } from './held-keyring.js';
@@ -76,7 +83,7 @@ export async function foundTheCompanyInTheWallet(input: {
           'was started. Start the company again from the page.'
       );
     }
-    const write = (k: Parameters<typeof withNewSeat>[0]) => withCreation(withNewSeat(k, accountId, mine), creation);
+    const write = (k: Keyring): Keyring => withCreation(withNewSeat(k, accountId, mine), creation);
     const read = readFor(identity, request, write(held.read()), held, [
       {
         accountId,
@@ -85,6 +92,7 @@ export async function foundTheCompanyInTheWallet(input: {
       }
     ]);
     const again = held.seal(write);
+    refuseWithoutRoom(write(held.read()), again.sealed);
     return Object.freeze({
       accountId,
       founded,
@@ -95,6 +103,17 @@ export async function foundTheCompanyInTheWallet(input: {
   } finally {
     held.letGo();
   }
+}
+
+const NO_ROOM =
+  'Your saved keys already keep as many companies you have started and not finished as they safely can. One more ' +
+  'could leave no room to save a seat or a key you are given later, so nothing was started. Finish one of those ' +
+  'companies, or start one again once the page offers it, then create this one.';
+
+/** Refuses a founding whose saved keys, once every company in them is built, would leave no room for other writes. */
+function refuseWithoutRoom(after: Keyring, sealed: SealedKeyring): void {
+  const notYetBuilt = Object.values(after.creations ?? {}).filter((c) => c.deploy === null && c.setAside !== true);
+  if (!leavesRoomInSavedKeys(sealed.body.length, notYetBuilt.length)) throw new NotFoundedHere(NO_ROOM);
 }
 
 /** The seat and the creation the saved keys keep for a company founded here. */

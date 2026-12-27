@@ -4,8 +4,7 @@
  */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
-import { ANOTHER_REQUEST_HOLDS_IT } from 'vaults-core/core/another-request-holds-it.js';
-import { WRITE_OVERDUE_AFTER_MS } from 'vaults-core/core/chain-write-bound.js';
+import { A_CLAIM_LAPSES_AFTER_MS } from 'vaults-core/core/claim-time.js';
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { accountPath, readPaths } from 'vaults-core/midnight/account-paths.js';
 import { type ManifestEntry, manifestPaths } from 'vaults-core/midnight/record-manifest.js';
@@ -25,9 +24,8 @@ import {
 } from 'vaults-core/midnight/sealed-record-wire.js';
 import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
 
-import type { HoldersMove } from './company-view-probe.js';
-import { type PathAsk, posted } from './person-asks.js';
 import type { ManifestService, TreeService } from './record-entered-here.js';
+import { fieldsOf, heldByAnother, heldPause, isFields } from './service-asks.js';
 
 /** The device's one way to the service: a path, and how to ask it. `read` marks a POST that reads and changes nothing. */
 export type ServiceCall = (path: string, init?: RequestInit & { read?: boolean }) => Promise<unknown>;
@@ -52,12 +50,6 @@ export interface VaultRecordAsked {
 /** The company's lists, each read whole in one ask. */
 export const LIST_KINDS = ['proposals', 'people', 'runs', 'invites', 'vaults', 'vault-key-offers'] as const;
 export type ListKind = (typeof LIST_KINDS)[number];
-
-/** An answer read as an object of named fields, or null when it is not one. */
-type Fields = Readonly<Record<string, unknown>> | null;
-const isFields = (answer: unknown): answer is Readonly<Record<string, unknown>> =>
-  answer !== null && typeof answer === 'object';
-const fieldsOf = (answer: unknown): Fields => (isFields(answer) ? answer : null);
 
 /** The company record each row of a list names, by the list's kind; a list not named here names none. */
 const LISTED_KIND: Partial<Record<ListKind, CompanyRecordKind>> = { people: 'person' };
@@ -142,18 +134,7 @@ export const servedFactsOf = (fact: ServedFact, answer: unknown): string => {
 };
 
 /** What a step of a filed proposal does, as the proposal's own route names it. */
-export type ProposalAct = 'send' | 'approve' | 'cancel' | 'carry' | 'charge' | 'closed';
-
-/** A call to one of the company's vaults this device proved, by the route that sends it: a new vault, or one already adopted. */
-export type VaultSend =
-  | { readonly act: 'deploy'; readonly vault?: undefined }
-  | {
-      readonly act: 'handover' | 'deposit' | 'public-deposit' | 'payout' | 'merge' | 'public-payout';
-      readonly vault: string;
-    };
-
-/** A step of starting a vault, as its route names it. */
-export type VaultStartStep = 'account' | 'secret' | 'copy';
+export type ProposalAct = 'cancel' | 'closed';
 
 /** The kinds the company records route files: a person and the roster are each filed by their own route, which this one refuses. */
 export type RecordRouteKind = Exclude<CompanyRecordKind, 'person' | 'roster'>;
@@ -162,7 +143,15 @@ export type RecordRouteKind = Exclude<CompanyRecordKind, 'person' | 'roster'>;
  * A write to the company's records, named by what it writes. Each is sent exactly as the record's own route takes it,
  * and the service refuses it on its own facts when it lands (a version already taken, a filer it does not believe).
  */
-export type RecordWrite =
+export type RecordWrite = WriteTo & {
+  /**
+   * The signed entries the service writes with it, all or none: a company record carries its own inside it, and the
+   * others are sent beside what they name. The view takes each as this side's own once it is kept.
+   */
+  readonly entering?: readonly ManifestEntry[];
+};
+
+type WriteTo =
   | { readonly to: 'entries'; readonly entries: readonly ManifestEntry[] }
   | { readonly to: 'header'; readonly header: TreeHeader; readonly entries?: readonly ManifestEntry[] }
   | { readonly to: 'directory'; readonly filing: DirectoryFiling }
@@ -186,16 +175,14 @@ export type RecordWrite =
   | { readonly to: 'admission'; readonly signer: string; readonly body: unknown }
   /** The readers of the read grants in force, as their signers signed them. */
   | { readonly to: 'readers'; readonly body: unknown }
-  /** A proposal filed, with the call that raises it on the chain when it carries one. */
+  /** A proposal filed. */
   | { readonly to: 'proposal-filed'; readonly body: unknown }
-  /** A step of a proposal already filed: a call sent, approved, carried or charged, its retirement, cancel or close. */
+  /** A step of a proposal already filed: withdrawn from the records, or closed as the chain closed it. */
   | { readonly to: 'proposal'; readonly id: string; readonly act: ProposalAct; readonly body: unknown }
   /** A proposal carried out on the chain without the service, told to it so it closes the proposal it keeps. */
   | { readonly to: 'carried'; readonly id: string; readonly body: unknown }
-  /** A call this device proved, sent to the chain through the service. */
-  | { readonly to: 'proven'; readonly tx: string }
-  /** A transaction this device proved, of one or more calls to the company's vaults, sent through the vault's own route. */
-  | { readonly to: 'vault-send'; readonly tx: string; readonly calls: readonly VaultSend[] }
+  /** A vault this wallet made, or found on the chain with no record kept of it: the service records it on the chain's word. */
+  | { readonly to: 'vault-made'; readonly vault: string }
   /** An invitation filed: the signed filing, and for a payee the first version of their entry with it. */
   | { readonly to: 'invitation'; readonly body: unknown }
   /** A waiting signer's request withdrawn, signed by the seat that withdraws it. */
@@ -206,18 +193,13 @@ export type RecordWrite =
   | { readonly to: 'run'; readonly body: unknown }
   /** A vendor's next entry with their payee code admitted. */
   | { readonly to: 'vendor-admitted'; readonly id: string; readonly body: unknown }
-  /** A finished call handed to our service to pay its fee, and the booking of that fee told done once the call is sent. */
-  | { readonly to: 'fee'; readonly body: unknown }
-  | { readonly to: 'fee-done'; readonly body: unknown }
   /** The entry of a signer who pays themself. */
   | { readonly to: 'self-payee'; readonly body: unknown }
-  /** A step of starting a vault this device proved, sent to the chain through the service: its account's call, its secret, or a copy of it. */
-  | { readonly to: 'vault-start'; readonly vault: string; readonly step: VaultStartStep; readonly body: unknown }
   /**
    * The change that brings the company's contracts to the committee holding its account: this device's signatures kept
-   * by the service until enough are given, or an update with enough signatures sent to the chain.
+   * by the service until a super admin's wallet sends the change.
    */
-  | { readonly to: 'committee-change'; readonly act: 'signatures' | 'send'; readonly body: unknown };
+  | { readonly to: 'committee-change'; readonly body: unknown };
 
 /** What one company's records answer, from wherever they are kept. */
 export interface RecordSource {
@@ -249,16 +231,12 @@ export interface RecordSource {
   /** The company's account's call chain as the service reads it on the chain. */
   callState(): Promise<unknown>;
   /** One vault as the service reads it on the chain, and the state of its payouts. */
-  vaultChain(vault: string): Promise<unknown>;
-  payoutState(vault: string): Promise<unknown>;
   /** Who holds the company's account on the chain, as the service reads it there, and whether a change of its contracts' committee is owed. */
   authority(): Promise<unknown>;
   /** The change of the contracts' committee owed: each contract's update and the signatures it has. */
   committeeChange(): Promise<unknown>;
   /** One write; what the service answered for it. */
   write(w: RecordWrite): Promise<unknown>;
-  /** How a write this source just sent moves who holds the company, where the one it is written for declared it. */
-  movesOf?(w: RecordWrite): HoldersMove | undefined;
 }
 
 /** An ask naming more records than one request carries: the caller splits it (`inParts`, company-view-batch.ts). */
@@ -317,16 +295,6 @@ const readPost = (body: unknown): RequestInit & { read: true } => ({
   read: true
 });
 
-/** Whether an answer, or one result of it, says another request holds the contract and nothing was done. */
-const heldByAnother = (answer: unknown): boolean => fieldsOf(answer)?.['code'] === ANOTHER_REQUEST_HOLDS_IT.code;
-
-/** Waits as long as a held answer says to before asking again. */
-const heldPause = (answer: unknown): Promise<void> => {
-  const said = fieldsOf(answer)?.['retryAfterSeconds'];
-  const seconds = typeof said === 'number' && said > 0 ? said : ANOTHER_REQUEST_HOLDS_IT.retryAfterSeconds;
-  return new Promise((resolve) => setTimeout(resolve, seconds * 1000));
-};
-
 /** The signatures of `body` given for one of `addresses`, the rest of it as it was. */
 const signaturesFor = (body: unknown, addresses: ReadonlySet<string>): unknown => {
   const signatures = fieldsOf(body)?.['signatures'];
@@ -335,18 +303,17 @@ const signaturesFor = (body: unknown, addresses: ReadonlySet<string>): unknown =
 };
 
 /**
- * The committee change's signatures given, or its update sent, at the change's own route: the one way both are sent,
- * through a view's write and as a super admin's ask, the latter with the headers its signed request carries.
+ * The committee change's signatures given at the change's own route: the one way they are, through a view's write and
+ * as a super admin's ask, the latter with the headers its signed request carries.
  */
-const committeeChangeSent = async (
+const committeeSignaturesGiven = async (
   call: ServiceCall,
   company: string,
-  act: 'signatures' | 'send',
   body: unknown,
   headers?: Record<string, string>
 ): Promise<unknown> => {
   const ask = (given: unknown) =>
-    call(accountPath(company, `/committee-change/${act}`), {
+    call(accountPath(company, '/committee-change/signatures'), {
       method: 'POST',
       body: JSON.stringify(given),
       ...(headers === undefined ? {} : { headers })
@@ -354,7 +321,7 @@ const committeeChangeSent = async (
   let given = body;
   let kept: unknown[] = [];
   /* Asked again until the holding request's claim would have lapsed: past that, the hold is not a send in flight. */
-  const until = Date.now() + WRITE_OVERDUE_AFTER_MS;
+  const until = Date.now() + A_CLAIM_LAPSES_AFTER_MS;
   const spent = () => Date.now() >= until;
   for (;;) {
     let answer: unknown;
@@ -383,6 +350,8 @@ const committeeChangeSent = async (
 /** Sends one write to the route that takes it. */
 const written = (call: ServiceCall, company: string, w: RecordWrite): Promise<unknown> => {
   const send = (path: string, method: string, body: unknown) => call(path, { method, body: JSON.stringify(body) });
+  /* A run, a proposal and a vault's record do not hold their entries, so these go beside them in the one request. */
+  const withItsEntries = (body: unknown) => ({ ...fieldsOf(body), entries: w.entering ?? [] });
   switch (w.to) {
     case 'entries':
       return send(manifestPaths.entries(company), 'POST', { entries: w.entries });
@@ -397,7 +366,7 @@ const written = (call: ServiceCall, company: string, w: RecordWrite): Promise<un
     case 'record':
       return send(companyWirePaths.one(company, w.kind, w.id, w.version), 'PUT', w.body);
     case 'vault-record':
-      return send(wirePaths.one(company, w.vault, w.record, w.version), 'PUT', w.body);
+      return send(wirePaths.one(company, w.vault, w.record, w.version), 'PUT', withItsEntries(w.body));
     case 'roster':
       return send(accountPath(company, '/roster'), 'POST', w.body);
     case 'vault-keys':
@@ -407,7 +376,7 @@ const written = (call: ServiceCall, company: string, w: RecordWrite): Promise<un
     case 'readers':
       return send(accountPath(company, '/readers'), 'POST', w.body);
     case 'proposal-filed':
-      return send(accountPath(company, '/proposals'), 'POST', w.body);
+      return send(accountPath(company, '/proposals'), 'POST', withItsEntries(w.body));
     case 'proposal':
       return send(proposalPath(company, w.id, w.act), 'POST', w.body);
     case 'invitation':
@@ -418,41 +387,16 @@ const written = (call: ServiceCall, company: string, w: RecordWrite): Promise<un
       return send(personPath(company, w.id, w.act), 'POST', w.body);
     case 'vendor-admitted':
       return send(accountPath(company, `/vendors/${encodeURIComponent(w.id)}/admit`), 'POST', w.body);
-    case 'fee':
-      return send(accountPath(company, '/fee'), 'POST', w.body);
-    case 'fee-done':
-      return send(accountPath(company, '/fee/done'), 'POST', w.body);
     case 'self-payee':
       return send(accountPath(company, '/self-payee'), 'POST', w.body);
     case 'run':
-      return send(accountPath(company, '/runs'), 'POST', w.body);
+      return send(accountPath(company, '/runs'), 'POST', withItsEntries(w.body));
     case 'carried':
       return send(proposalPath(company, w.id, 'carried'), 'POST', w.body);
-    case 'proven':
-      return send(accountPath(company, '/proven'), 'POST', { tx: w.tx });
     case 'committee-change':
-      return committeeChangeSent(call, company, w.act, w.body);
-    case 'vault-start':
-      return send(accountPath(company, `/vaults/${encodeURIComponent(w.vault)}/start/${w.step}`), 'POST', w.body);
-    case 'vault-send': {
-      const [c, ...more] = w.calls;
-      if (c === undefined || more.length > 0)
-        return Promise.reject(
-          Object.assign(
-            new Error(
-              `the service's vault routes file one call a transaction, and this one carries ${w.calls.length}, so nothing was sent.`
-            ),
-            { nothingWasSent: true, thisSendNotSent: true }
-          )
-        );
-      return send(
-        c.act === 'deploy'
-          ? accountPath(company, '/vaults')
-          : accountPath(company, `/vaults/${encodeURIComponent(c.vault)}/${c.act}`),
-        'POST',
-        { tx: w.tx }
-      );
-    }
+      return committeeSignaturesGiven(call, company, w.body);
+    case 'vault-made':
+      return send(accountPath(company, '/vaults'), 'POST', { vault: w.vault });
   }
 };
 
@@ -532,8 +476,6 @@ export const serviceSource = (call: ServiceCall, company: string): RecordSource 
     list: (kind) => call(accountPath(company, LIST_PATHS[kind])),
     standing: (proposal) => call(proposalPath(company, proposal, 'standing'), readPost({})),
     callState: () => call(accountPath(company, '/call-state')),
-    vaultChain: (vault) => call(accountPath(company, `/vaults/${encodeURIComponent(vault)}/chain`)),
-    payoutState: (vault) => call(accountPath(company, `/vaults/${encodeURIComponent(vault)}/payout-state`)),
     authority: () => call(accountPath(company, '/authority')),
     committeeChange: () => call(accountPath(company, '/committee-change')),
     write: (w) => written(call, company, w)
@@ -548,7 +490,6 @@ export interface SuperAdminAsks {
   join(body: unknown, headers: Record<string, string>): Promise<unknown>;
   kept(headers: Record<string, string>): Promise<unknown>;
   keep(body: unknown, headers: Record<string, string>): Promise<unknown>;
-  send(update: unknown, headers: Record<string, string>): Promise<unknown>;
   /** The indexer the person's own wallet names for the company at `where`, or null when it names none. */
   indexer(where: { readonly company: CompanyLabel; readonly account: AccountAddress }): Promise<WalletIndexer | null>;
 }
@@ -565,8 +506,7 @@ export const superAdminAsks = (
     raise: (body, headers) => post('/committee-change/raise', body, headers),
     join: (body, headers) => post('/committee-change/join', body, headers),
     kept: (headers) => call(accountPath(company, '/committee-change/signatures'), { headers }),
-    keep: (body, headers) => committeeChangeSent(call, company, 'signatures', body, headers),
-    send: (update, headers) => committeeChangeSent(call, company, 'send', update, headers),
+    keep: (body, headers) => committeeSignaturesGiven(call, company, body, headers),
     indexer
   });
 };
@@ -576,136 +516,6 @@ export const superAdminAsks = (
  * it, and refuses another.
  */
 export type CompanyWrites = (company: string, w: RecordWrite) => Promise<unknown>;
-
-/**
- * The body of an answer the service gave with a 2xx status; any other answer thrown as the service's refusal, with its
- * status, whether it says nothing was sent, its code, and what it said and why it refused (`error`, `refused`).
- */
-export const takenOrThrown = (answered: { readonly status: number; readonly body: unknown }): unknown => {
-  if (answered.status >= 200 && answered.status < 300) return answered.body;
-  const told = fieldsOf(answered.body);
-  const said = told?.['error'];
-  const why = typeof said === 'string' ? said : `the company's service answered ${answered.status}`;
-  const marked = told?.['nothingWasSent'];
-  const code = told?.['code'];
-  const refused = told?.['refused'];
-  throw Object.assign(new Error(why), {
-    status: answered.status,
-    body: answered.body,
-    nothingWasSent: marked === true,
-    ...(typeof code === 'string' ? { code } : {}),
-    ...(typeof said === 'string' ? { error: said } : {}),
-    ...(typeof refused === 'string' ? { refused } : {})
-  });
-};
-
-/** Whether `method` is one of the three a device ever sends the service. */
-export const isAMethod = (method: string): method is 'GET' | 'PUT' | 'POST' =>
-  method === 'GET' || method === 'PUT' || method === 'POST';
-
-/** A call made as a fetch over a send that answers with status and body: the body of a 2xx answer, any other thrown (`takenOrThrown`). */
-export const serviceCallOf =
-  (
-    send: (
-      path: string,
-      init: { readonly method: 'GET' | 'PUT' | 'POST'; readonly body?: string }
-    ) => Promise<{ readonly status: number; readonly body: unknown }>
-  ): ServiceCall =>
-  async (path, init) => {
-    const method = (init?.method ?? 'GET').toUpperCase();
-    if (!isAMethod(method)) throw new Error(`a ${method} is not a call this service takes`);
-    return takenOrThrown(await send(path, { method, ...(typeof init?.body === 'string' ? { body: init.body } : {}) }));
-  };
-
-/** A call answered with the service's status and body, whatever the status. */
-export type AnsweredCall = (
-  method: 'GET' | 'PUT' | 'POST',
-  path: string,
-  body?: string
-) => Promise<{ readonly status: number; readonly body: unknown }>;
-
-/** The status and body a call was answered with. */
-export type Answered = Awaited<ReturnType<AnsweredCall>>;
-
-/**
- * An invitation, asked by whoever holds its link before they are a member, so with no view of the company to check
- * first. Each ask answers with the status and body the service gave, for the step to read.
- */
-export interface InvitationSource {
-  offer(invitation: string): Promise<Answered>;
-  acceptPayee(invitation: string, body: unknown): Promise<Answered>;
-  acceptSigner(invitation: string, body: unknown): Promise<Answered>;
-  seat(invitation: string, body: unknown): Promise<Answered>;
-  seatsNamed(invitation: string, body: unknown): Promise<Answered>;
-  filedTo(invitation: string, body: unknown): Promise<Answered>;
-  /** The call a seat is taken with, as the gate of the step that sends it names it. */
-  seatCall(invitation: string): { readonly path: string };
-}
-
-const invitePath = (invitation: string, rest: string): string =>
-  `/api/invites/${encodeURIComponent(invitation)}/${rest}`;
-
-/** The invitations asked through `call`. */
-export const invitationSource = (call: AnsweredCall): InvitationSource => {
-  const post = (invitation: string, rest: string, body: unknown) =>
-    call('POST', invitePath(invitation, rest), JSON.stringify(body));
-  return Object.freeze<InvitationSource>({
-    offer: (invitation) => call('GET', invitePath(invitation, 'offer')),
-    acceptPayee: (invitation, body) => post(invitation, 'accept-payee', body),
-    acceptSigner: (invitation, body) => post(invitation, 'accept-signer', body),
-    seat: (invitation, body) => post(invitation, 'seat', body),
-    seatsNamed: (invitation, body) => post(invitation, 'seats-named', body),
-    filedTo: (invitation, body) => post(invitation, 'filed-to', body),
-    seatCall: (invitation) => ({ path: invitePath(invitation, 'seat') })
-  });
-};
-
-/** A company being created, as the page that starts it asks: each ask answers as `call` does. */
-export interface CreationAsks<R> {
-  standing(company: string): Promise<R>;
-  created(request: unknown): Promise<R>;
-  handedOn(company: string, body: unknown, again: boolean): Promise<R>;
-  finished(company: string, body: unknown): Promise<R>;
-  payKey(company: string, body: unknown): Promise<R>;
-  /** Whether a call the wallet hands the page is one of this creation's own routes, the only ones finishing it may call. */
-  isItsOwn(company: string, path: string): boolean;
-}
-
-const creationPath = (company: string): string => accountPath(company, '/creation');
-
-/** A company's creation, asked through `call`. */
-export const creationAsks = <R>(call: PathAsk<R>): CreationAsks<R> =>
-  Object.freeze<CreationAsks<R>>({
-    standing: (company) => call(creationPath(company)),
-    created: (request) => call('/api/accounts', posted(request)),
-    handedOn: (company, body, again) =>
-      call(again ? `${creationPath(company)}/again` : creationPath(company), posted(body)),
-    finished: (company, body) => call(`${creationPath(company)}/finish`, posted(body)),
-    payKey: (company, body) => call(`${creationPath(company)}/pay-key`, posted(body)),
-    isItsOwn: (company, path) => path.startsWith(`${creationPath(company)}/`)
-  });
-
-/**
- * A call proved in the proving worker, handed to the company's service to send to the chain. The worker holds no
- * sign-in and no view of the company, so it asks by its own send; the answer is read by the worker's own rules.
- */
-export const provenHandedOver =
-  (call: AnsweredCall) =>
-  (company: string, tx: string): Promise<Answered> =>
-    call('POST', accountPath(company, '/proven'), JSON.stringify({ tx }));
-
-/** The fee our service pays for one call a device proved, and that call's booking told done, for the company named. */
-export interface FeeSource {
-  fee(company: string, body: unknown): Promise<Answered>;
-  feeDone(company: string, body: unknown): Promise<Answered>;
-}
-
-/** The fee routes asked through `call`. */
-export const feeSource = (call: AnsweredCall): FeeSource =>
-  Object.freeze<FeeSource>({
-    fee: (company, body) => call('POST', accountPath(company, '/fee'), JSON.stringify(body)),
-    feeDone: (company, body) => call('POST', accountPath(company, '/fee/done'), JSON.stringify(body))
-  });
 
 const sameCompany = (source: RecordSource, accountId: string): void => {
   if (accountId !== source.company) {

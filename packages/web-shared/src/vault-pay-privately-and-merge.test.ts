@@ -1,6 +1,7 @@
 import { seatBarOf } from 'midnight-identity/profile/records-key';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { openNonceSecrets } from 'vaults-core/midnight/company-nonce-secret.js';
+import { INTENT_LIFETIME_MS } from 'vaults-core/midnight/intent-lifetime.js';
 import { vaultNoteCommitment } from 'vaults-core/midnight/note-index.js';
 import { describe, expect, it } from 'vitest';
 
@@ -48,7 +49,6 @@ describe('A PRIVATE PAYMENT OUT', () => {
     order,
     setUp,
     landsWhenSent,
-    withRealOutputs,
     A,
     B,
     MERGED,
@@ -68,17 +68,15 @@ describe('A PRIVATE PAYMENT OUT', () => {
     expect(asked).toEqual([]);
     /* RED WHEN: the payment is built at any block but the one this device read, or on any events but those it read. */
     expect(t.log).toContain('build payout spending 01 with 1 event(s) at B1');
-    expect(t.log.filter((l) => l.endsWith(' here'))).toEqual([
-      'read events of 0e here',
-      'read the block here',
-      'read events of dd here'
-    ]);
-    /* RED WHEN: the change is recorded under the service's history rather than this payment's own events, read here. */
-    expect(done.transactionHash).toBe(PAID_IN);
+    expect(t.log.filter((l) => l.endsWith(' here'))).toEqual(['read events of 0e here', 'read the block here']);
+    /* RED WHEN: the change is recorded under anything but the transaction the vault's own history, read here, shows made it. */
+    expect(await t.notesNow()).toEqual([{ ...CHANGE, createdIn: PAID_IN }]);
+    /* RED WHEN: a payment whose own transaction the chain shows is not said to be this person's. */
+    expect([done.seenAs, done.transactionHash]).toEqual(['its-own-transaction', PAID_IN]);
   });
 
-  it("WRITES THE PAYMENT DOWN ONCE IT IS BUILT AND BEFORE IT IS SENT, AND ADVANCES THE POOL ONLY ON THIS PAYMENT'S OWN EVENTS, UNDER ITS OWN HASH", async () => {
-    /* RED WHEN: the journal line moves below the send (the journal read inside the service stand-in is then empty) or above the build (the read inside the builder stand-in then finds it); the pool is advanced before this payment's own events are read (the log then lacks that read); or the change is saved under anything but this payment's hash. */
+  it('WRITES THE PAYMENT DOWN ONCE IT IS BUILT AND BEFORE IT IS SENT, AND ADVANCES THE POOL ONLY ON THE TRANSACTION THAT MADE ITS CHANGE', async () => {
+    /* RED WHEN: the journal line moves below the send (the journal read as the wallet sends is then empty) or above the build (the read inside the builder stand-in then finds it); the pool is advanced before the vault's history shows the change (the log then lacks that search); or the change is saved under anything but the transaction that made it. */
     const t = await setUp();
     let journalledAtBuild = -1;
     let journalledWhenSent = -1;
@@ -104,10 +102,9 @@ describe('A PRIVATE PAYMENT OUT', () => {
       'read events of 0e here',
       'read the block here',
       'build payout spending 01 with 1 event(s) at B1',
-      'read events of dd here'
+      expect.stringMatching(/^found [0-9a-f]{4} in dd$/u)
     ]);
     expect(done).toEqual({
-      txRef: 'o',
       transactionHash: PAID_IN,
       spent: NOTE.nonce,
       change: { ...CHANGE, value: '300' },
@@ -125,19 +122,21 @@ describe('A PRIVATE PAYMENT OUT', () => {
      * browser sent is settled, the rebuild files the piece and drops the note, and the payment is planned from that.
      */
     const PIECE = { nonce: '0a'.repeat(32), token: TOKEN, value: 300n };
+    const PIECE_MADE = await vaultNoteCommitment(PIECE, VAULT);
     const t = await setUp([NOTE], [`h${PIECE.nonce.slice(1)}`]);
     const views = [
       view({
         heldByCommittee: true,
         started: true,
         notes: [`h${PIECE.nonce.slice(1)}`],
-        everCreated: ['aa'.repeat(32)],
+        everCreated: [await vaultNoteCommitment(NOTE, VAULT), PIECE_MADE],
         nonceCommitment: '5c'.repeat(32),
         splitJournal: []
       })
     ];
     const d = t.doors(landsWhenSent({ ...CHANGE, value: 100n }), views);
     const asked: string[] = [];
+    const base = d.builder;
     d.builder = {
       ...d.builder,
       vaultRebuilt: async (a) => {
@@ -151,7 +150,7 @@ describe('A PRIVATE PAYMENT OUT', () => {
               token: TOKEN,
               value: '300',
               held: `h${PIECE.nonce.slice(1)}`,
-              output: 'aa'.repeat(32)
+              output: PIECE_MADE
             }
           ],
           unexplained: [],
@@ -159,8 +158,12 @@ describe('A PRIVATE PAYMENT OUT', () => {
           said: []
         };
       },
-      createdBy: async () => ({ transactionHash: '0e'.repeat(32), events: [standIn<EventOnTheWire>({})] }),
-      creatingTransaction: async () => ({ state: 'found', createdIn: '0e'.repeat(32) })
+      createdBy: async (i) =>
+        i.commitment === PIECE_MADE
+          ? { transactionHash: '0e'.repeat(32), events: [standIn<EventOnTheWire>({})] }
+          : base.createdBy(i),
+      creatingTransaction: async (i) =>
+        i.commitment === PIECE_MADE ? { state: 'found', createdIn: '0e'.repeat(32) } : base.creatingTransaction(i)
     };
     const done = await payPrivatelyFromCompanyVault(d, order());
     /* RED WHEN: opening the vault for a payment does not rebuild its record, so the note the chain no longer holds is chosen. */
@@ -175,8 +178,6 @@ describe('A PRIVATE PAYMENT OUT', () => {
       amount: '500',
       change: null,
       recordedAt: NOW.getTime(),
-      txRef: 'o0',
-      transactionHash: null,
       identifiers: ['O0 named'],
       timeToLive: NOW.getTime(),
       transaction: 'O0',
@@ -226,7 +227,7 @@ describe('A PRIVATE PAYMENT OUT', () => {
       'read events of 0f here',
       'read the block here',
       'build payout spending 02+03 with 1+1 event(s) at B1',
-      'read events of dd here'
+      expect.stringMatching(/^found [0-9a-f]{4} in dd$/u)
     ]);
     expect(done).toMatchObject({ spent: A.nonce, change: { ...change, value: '20' } });
     const [line] = await t.journal();
@@ -334,7 +335,6 @@ describe('A PRIVATE PAYMENT OUT', () => {
         payout: async () => {
           keptAtTheSend.push(...t.kept.values());
           paymentEvents.set(PAID_IN, await eventsOfAPayment(PAID_IN, null));
-          return { txRef: 'o', transactionHash: PAID_IN };
         }
       },
       [view({ heldByCommittee: true, started: true, notes: [`h${NOTE.nonce.slice(1)}`] }), gone]
@@ -345,7 +345,12 @@ describe('A PRIVATE PAYMENT OUT', () => {
     expect(await t.notesNow()).toEqual([NOTE]);
     /* RED WHEN: the record kept before the send does not name the payment's own transaction. */
     expect(keptAtTheSend).toHaveLength(1);
-    expect(keptAtTheSend[0]).toMatchObject({ identifiers: ['O named'], timeToLive: 0, transaction: 'O', change: null });
+    expect(keptAtTheSend[0]).toMatchObject({
+      identifiers: ['O named'],
+      timeToLive: NOW.getTime() + INTENT_LIFETIME_MS,
+      transaction: 'O',
+      change: null
+    });
     /* RED WHEN: settling records it on its note leaving while its own transaction is unseen. */
     await expect(settlePaymentInFlight(t.doors({}, [gone]), VAULT)).rejects.toBeInstanceOf(PaymentStillInFlight);
     expect(await t.notesNow()).toEqual([NOTE]);
@@ -355,15 +360,25 @@ describe('A PRIVATE PAYMENT OUT', () => {
     expect(t.kept.size).toBe(0);
   });
 
-  it('A PAYMENT THAT KEEPS NO CHANGE WHOSE OWN TRANSACTION CANNOT BE READ IS NOT SENT', async () => {
+  it('A PAYMENT WHOSE OWN TRANSACTION CANNOT BE READ IS NOT SENT', async () => {
     for (const [why, read] of [
+      [
+        'a transaction whose finished bytes are not given',
+        async () => ({
+          identifiers: ['O named'],
+          timeToLive: 1,
+          calls: [{ address: VAULT, entryPoint: 'payout', segments: [1] }],
+          claims: []
+        })
+      ],
       [
         'a transaction that names no identifier',
         async () => ({
           identifiers: [],
           timeToLive: 0,
           calls: [{ address: VAULT, entryPoint: 'payout', segments: [1] }],
-          claims: []
+          claims: [],
+          finished: 'O'
         })
       ],
       [
@@ -372,12 +387,13 @@ describe('A PRIVATE PAYMENT OUT', () => {
           identifiers: ['O named'],
           timeToLive: null,
           calls: [{ address: VAULT, entryPoint: 'payout', segments: [1] }],
-          claims: []
+          claims: [],
+          finished: 'O'
         })
       ],
       [
         'a transaction that carries no payout of this vault',
-        async () => ({ identifiers: ['O named'], timeToLive: 0, calls: [], claims: [] })
+        async () => ({ identifiers: ['O named'], timeToLive: 0, calls: [], claims: [], finished: 'O' })
       ],
       ['bytes that are no transaction', async () => null]
     ] as const) {
@@ -386,7 +402,6 @@ describe('A PRIVATE PAYMENT OUT', () => {
       const d = t.doors({
         payout: async () => {
           sent += 1;
-          return { txRef: 'o', transactionHash: PAID_IN };
         }
       });
       d.builder = { ...d.builder, readTransaction: read };
@@ -402,7 +417,6 @@ describe('A PRIVATE PAYMENT OUT', () => {
     const d = t.doors({
       payout: async () => {
         ownOnChain.set('O', { of: 'refused', transactionHash: 'af'.repeat(32) });
-        return { txRef: 'o', transactionHash: PAID_IN };
       }
     });
     const e = await payPrivatelyFromCompanyVault(d, order({}, { amount: '500' })).catch((x) => x);
@@ -427,41 +441,37 @@ describe('A PRIVATE PAYMENT OUT', () => {
     expect([await u.notesNow(), u.kept.size]).toEqual([[NOTE], 0]);
   });
 
-  it('TWO PAYMENTS FROM ONE NOTE FOR ONE AMOUNT: THE ONE WHOSE OWN TRANSACTION THE CHAIN DOES NOT HOLD IS NOT RECORDED AS PAID', async () => {
-    /*
-     * The other payment landed and made exactly this payment's change coin, so the vault's notes read as though this one had.
-     * RED WHEN: the pool is advanced on what the vault holds rather than on this payment's own events - it is then advanced, and its change recorded under a transaction that never landed.
-     */
+  it('TWO PAYMENTS FROM ONE NOTE FOR ONE AMOUNT: THE ONE WHOSE OWN TRANSACTION THE CHAIN DOES NOT HOLD IS NEVER NAMED AS LANDED, AND THE RECORD FOLLOWS THE ONE THAT DID', async () => {
+    /* The other payment landed and made exactly this payment's change coin, so what the vault holds cannot say whose it was. */
     const t = await setUp();
-    const e = await payPrivatelyFromCompanyVault(
+    const done = await payPrivatelyFromCompanyVault(
       t.doors({
         payout: async () => {
           paymentEvents.set('a1'.repeat(32), await eventsOfAPayment('a1'.repeat(32), CHANGE));
-          return { txRef: 'o', transactionHash: PAID_IN };
+          ownOnChain.set('O', { of: 'landed', transactionHash: 'b1'.repeat(32) });
         }
       }),
       order()
-    ).catch((x) => x);
-    expect(e).toBeInstanceOf(PaymentNotYetSeen);
-    expect(await t.notesNow()).toEqual([NOTE]);
+    );
+    /* RED WHEN: a payment found by the coin it left is said to be this person's, whose own transaction is another. */
+    expect([done.seenAs, done.transactionHash]).toEqual(['by-what-it-left', '']);
+    /* RED WHEN: the note the chain nullified stays in the record, or its change is recorded under any transaction but the one that made it. */
+    expect(await t.notesNow()).toEqual([{ ...CHANGE, createdIn: 'a1'.repeat(32) }]);
   });
 
-  it('A PAYMENT WHOSE OWN EVENTS DO NOT CARRY THE CHANGE, OR PAY NOBODY, IS NOT RECORDED, AND SAYS AT ONCE IT IS NOT AS BUILT', async () => {
-    /* RED WHEN: the confirmation stops requiring the change among this transaction's own outputs, or a person's output;
-     * or the wait reads a transaction that is there and not as built as "not yet". */
+  it('A PAYMENT WHOSE CHANGE NO TRANSACTION MADE IS NOT RECORDED, AND ONE WHOSE TRANSACTION PAYS NOBODY SAYS AT ONCE IT IS NOT AS BUILT', async () => {
+    /* RED WHEN: a payment is recorded with no transaction that made its change, or with one that pays nobody; or the wait
+     * reads a transaction that is there and not as built as "not yet". */
     const noChange = await setUp();
     const e1 = await payPrivatelyFromCompanyVault(
       noChange.doors({
         payout: async () => {
           paymentEvents.set(PAID_IN, await eventsOfAPayment(PAID_IN, null));
-          return { txRef: 'o', transactionHash: PAID_IN };
         }
       }),
       order()
     ).catch((x) => x);
-    expect(e1).toBeInstanceOf(PaymentNotAsBuilt);
-    expect(e1.message).toMatch(/did not create this note/);
-    expect(noChange.log.filter((l) => l === 'read events of dd here')).toHaveLength(1);
+    expect(e1).toBeInstanceOf(PaymentNotYetSeen);
     expect(await noChange.notesNow()).toEqual([NOTE]);
     const nobody = await setUp();
     const e2 = await payPrivatelyFromCompanyVault(
@@ -471,7 +481,6 @@ describe('A PRIVATE PAYMENT OUT', () => {
             PAID_IN,
             (await eventsOfAPayment(PAID_IN, CHANGE)).filter((ev) => ev.details.commitment !== 'f0'.repeat(32))
           );
-          return { txRef: 'o', transactionHash: PAID_IN };
         }
       }),
       order()
@@ -569,7 +578,7 @@ describe('A PRIVATE PAYMENT OUT', () => {
     const otherKeys = view({ heldByCommittee: false, started: true, notes: [`h${NOTE.nonce.slice(1)}`] });
     const done = await payPrivatelyFromCompanyVault(t.doors(landsWhenSent(), [otherKeys]), order());
     /* RED WHEN: a payment out reads who holds the vault - a committee change the service leaves half done would then stop every payment. */
-    expect(done.transactionHash).toBe(PAID_IN);
+    expect(done.spent).toBe(NOTE.nonce);
     expect(t.log).toContain('build payout spending 01 with 1 event(s) at B1');
   });
 
@@ -609,7 +618,7 @@ describe('A PRIVATE PAYMENT OUT', () => {
       { ...t.doors(landsWhenSent(), [held]), onChain: temporary },
       order()
     );
-    expect(other.transactionHash).toBe(PAID_IN);
+    expect(other.spent).toBe(NOTE.nonce);
   });
 
   it('A NOTE THAT DOES NOT NAME ITS TRANSACTION IS NOT SPENT, AND NOTHING IS WRITTEN OR SENT', async () => {
@@ -662,7 +671,7 @@ describe('A PRIVATE PAYMENT OUT', () => {
     const t = await setUp();
     const e = await payPrivatelyFromCompanyVault(t.doors(), order()).catch((x) => x);
     expect(e).toBeInstanceOf(PaymentNotYetSeen);
-    expect(e.message).toMatch(/Do not pay this person again/);
+    expect(e.message).toMatch(/sends this same payment, never a second one/);
     expect(await t.notesNow()).toEqual([NOTE]);
     expect(await t.journal()).toHaveLength(1);
   });
@@ -698,15 +707,14 @@ describe('A PRIVATE PAYMENT OUT', () => {
     expect(await t.notesNow()).toEqual([NOTE]);
   });
 
-  it('A SEND THE SERVICE CANNOT NAME, OR A RECORD THAT CANNOT BE WRITTEN AFTER IT LANDED, SAYS THE MONEY MAY HAVE MOVED', async () => {
+  it('A PAYMENT THE CHAIN NEVER SHOWS, OR A RECORD THAT CANNOT BE WRITTEN AFTER IT LANDED, SAYS THE MONEY MAY HAVE MOVED', async () => {
     /* RED WHEN: a failure after the send reaches the screen as an ordinary error. */
     const unnamed = await setUp();
-    const e1 = await payPrivatelyFromCompanyVault(
-      unnamed.doors({ payout: async () => ({ txRef: 'o', transactionHash: null }) }),
-      order()
-    ).catch((x) => x);
+    const e1 = await payPrivatelyFromCompanyVault(unnamed.doors({ payout: async () => undefined }), order()).catch(
+      (x) => x
+    );
     expect(e1).toBeInstanceOf(PaymentNotYetSeen);
-    expect(e1.message).toMatch(/could not name the transaction/);
+    expect(e1.message).toMatch(/it may still land\. [\s\S]*sends this same payment, never a second one/);
     expect(await unnamed.notesNow()).toEqual([NOTE]);
     const unwritable = await setUp();
     const b = unwritable.doors(landsWhenSent());
@@ -748,7 +756,8 @@ describe('A PRIVATE PAYMENT OUT', () => {
     };
     const done = await payPrivatelyFromCompanyVault(d, order());
     expect(failed).toBe(1);
-    expect(done.transactionHash).toBe(PAID_IN);
+    expect(await once.notesNow()).toEqual([{ ...CHANGE, createdIn: PAID_IN }]);
+    expect(done.spent).toBe(NOTE.nonce);
     /* RED WHEN: the worker's own sentence is put inside the notice - a notice whose job is to stop a second payment tells the person to try again. */
     const never = await setUp();
     const n = never.doors(landsWhenSent());
@@ -812,10 +821,9 @@ describe('A PRIVATE PAYMENT OUT', () => {
       'read events of 0f here',
       'read the block here',
       'build merge spending 02+03 with 1+1 event(s) at B1',
-      'read events of dc here'
+      expect.stringMatching(/^found [0-9a-f]{4} in dc$/u)
     ]);
     expect(done).toEqual({
-      txRef: 'm',
       transactionHash: MERGED_IN,
       spent: [A.nonce, B.nonce],
       kept: wireNote(MERGED),
@@ -885,7 +893,7 @@ describe('A PRIVATE PAYMENT OUT', () => {
     expect(t.kept.size).toBe(1);
     /* It landed after all: its coin is on the chain, under its own transaction. */
     paymentEvents.set(MERGED_IN, await eventsOfAMerge(MERGED_IN));
-    const real = withRealOutputs(t.doors().builder);
+    const real = t.doors().builder;
     const { held } = await real.commitments({ vault: VAULT, coin: wireNote(MERGED) });
     const shows = view({ heldByCommittee: true, started: true, notes: [held] });
     const d = { ...t.doors({}, [shows]), builder: { ...t.doors().builder, commitments: real.commitments } };
@@ -913,12 +921,11 @@ describe('A PRIVATE PAYMENT OUT', () => {
 
   it("A MERGE THAT FAILS AFTER IT WAS SENT SAYS IT MAY HAVE LANDED, IN A MERGE'S WORDS", async () => {
     const t = await twoNotes();
-    const b = t.doors({ merge: async () => ({ txRef: 'm', transactionHash: null }) });
+    const b = t.doors({ merge: async () => undefined });
     const commitments = b.builder.commitments;
     let sent = false;
     b.service.merge = async () => {
       sent = true;
-      return { txRef: 'm', transactionHash: null };
     };
     b.builder.commitments = async (i) => {
       if (sent) throw new Error('the worker stopped');

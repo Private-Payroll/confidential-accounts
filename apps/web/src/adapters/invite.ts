@@ -1,18 +1,19 @@
 import { NETWORK } from 'midnight-identity/network';
-import { checkShieldedAddress, checkUnshieldedAddress } from 'midnight-identity/wallet/address-shape';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { inviteInTheWallet, type InviteAsk } from 'vaults-web-shared/invite-in-the-wallet.js';
-import { assets, type Asset, type AssetRegistry } from 'vaults-core/core/assets.js';
+import { checkShieldedAddress, checkUnshieldedAddress } from 'midnight-identity/wallet/address-shape';
+import { type Asset, type AssetRegistry, assets } from 'vaults-core/core/assets.js';
 import { EMPLOYEE_CLASSIFICATIONS, tokenOfLink } from 'vaults-core/core/invitation.js';
-import { READER_ROLES, ROLES, SIGNER_ROLES, type Role } from 'vaults-core/core/roles.js';
+import { READER_ROLES, type Role, ROLES, SIGNER_ROLES } from 'vaults-core/core/roles.js';
 import type { NetworkName } from 'vaults-core/midnight/network.js';
-import { ACCOUNT_ORIGIN } from './session.js';
+import { type InviteAsk, inviteInTheWallet } from 'vaults-web-shared/invite-in-the-wallet.js';
+
 import { seatThresholdRefusedOnThePage } from './approvers-on-page.js';
+import type { PageView } from './filing-judge.js';
+import { namedIn } from './filing-judge.js';
 import { keyringFor } from './keyring-person.js';
 import { READ, type Read } from './reads.js';
-import { namedIn } from './filing-judge.js';
-import type { PageView } from './filing-judge.js';
-import { ACT_REFUSAL, refusalOf, type ActRefusal } from './refusals.js';
+import { ACT_REFUSAL, type ActRefusal, refusalOf } from './refusals.js';
+import { ACCOUNT_ORIGIN } from './session.js';
 import type { SignersApprovals } from './signers.js';
 
 /** Who can be invited. A super admin is shown and refused: a seat never invites one. */
@@ -29,6 +30,7 @@ export const INVITE_WAY = { link: 'link', address: 'address' } as const;
 type InviteWay = (typeof INVITE_WAY)[keyof typeof INVITE_WAY];
 
 /** The roles an invitation can give (`SIGNER_ROLES`), and the reader roles the form offers and sends to the Roles page (`READER_ROLES`): a reader is given a read grant, not an invitation. `ROLES` is both, signer roles first. */
+// eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- `fromEntries` forgets the keys it was given
 export const ROLE = Object.freeze(Object.fromEntries(ROLES.map((r) => [r, r])) as { readonly [R in Role]: R });
 export { READER_ROLES, ROLES, SIGNER_ROLES };
 /** The on-screen keypad an amount field asks a phone for. */
@@ -219,16 +221,42 @@ export function addressIsPrivate(entry: string, network: NetworkName = NETWORK a
 
 export interface Named {
   readonly record: string;
-  readonly company: string;
-  readonly account: string;
+  readonly company: CompanyLabel;
+  readonly account: AccountAddress;
 }
 
-/**
- * The ask made from what was chosen, or the first thing wrong with it, named by its field. A signer's approvals chosen for after the seat is
- * taken must be a whole number of one or more and, where the seats the chain holds are known (`seated`), no more than those and the new one:
- * the company could never meet more, so it is refused here with the most it could have (`most`). Left unchosen (null), the ask carries none and
- * the number the company has now is kept.
- */
+/** A signer's ask, or the first thing wrong with it. With the seats the chain holds known (`seated`), approvals can be no
+ * more than those and the new one; left unchosen, the number the company has now is kept. */
+function signerAskOf(
+  d: InviteDraft,
+  name: string,
+  company: Named,
+  network: NetworkName,
+  seated: number | null
+): AskMade {
+  if (!(SIGNER_ROLES as readonly string[]).includes(d.role)) {
+    return problem(
+      FIELD.role,
+      (READER_ROLES as readonly string[]).includes(d.role) ? PROBLEM.roleReader : PROBLEM.noRole
+    );
+  }
+  const wrong = addressProblem(d.address, true, network);
+  if (wrong !== null) return problem(FIELD.address, wrong);
+  const threshold = d.threshold;
+  if (threshold === null)
+    return {
+      of: MADE.ask,
+      ask: { ...company, kind: INVITE_KIND.signer, name, role: d.role, address: d.address.trim() }
+    };
+  if (!Number.isSafeInteger(threshold) || threshold < 1) return problem(FIELD.threshold, PROBLEM.badThreshold);
+  if (seated !== null && threshold > seated + 1) return problem(FIELD.threshold, PROBLEM.thresholdTooHigh, seated + 1);
+  return {
+    of: MADE.ask,
+    ask: { ...company, kind: INVITE_KIND.signer, name, role: d.role, address: d.address.trim(), threshold }
+  };
+}
+
+/** The ask made from what was chosen, or the first thing wrong with it, named by its field. */
 export function askOf(
   d: InviteDraft,
   named: Named,
@@ -241,32 +269,10 @@ export function askOf(
   if (name === '') return problem(FIELD.name, PROBLEM.noName);
   const company = {
     record: named.record,
-    company: named.company as CompanyLabel,
-    account: named.account as AccountAddress
+    company: named.company,
+    account: named.account
   };
-  if (d.kind === INVITE_KIND.signer) {
-    if (!(SIGNER_ROLES as readonly string[]).includes(d.role)) {
-      return problem(
-        FIELD.role,
-        (READER_ROLES as readonly string[]).includes(d.role) ? PROBLEM.roleReader : PROBLEM.noRole
-      );
-    }
-    const wrong = addressProblem(d.address, true, network);
-    if (wrong !== null) return problem(FIELD.address, wrong);
-    const threshold = d.threshold;
-    if (threshold === null)
-      return {
-        of: MADE.ask,
-        ask: { ...company, kind: INVITE_KIND.signer, name, role: d.role, address: d.address.trim() }
-      };
-    if (!Number.isSafeInteger(threshold) || threshold < 1) return problem(FIELD.threshold, PROBLEM.badThreshold);
-    if (seated !== null && threshold > seated + 1)
-      return problem(FIELD.threshold, PROBLEM.thresholdTooHigh, seated + 1);
-    return {
-      of: MADE.ask,
-      ask: { ...company, kind: INVITE_KIND.signer, name, role: d.role, address: d.address.trim(), threshold }
-    };
-  }
+  if (d.kind === INVITE_KIND.signer) return signerAskOf(d, name, company, network, seated);
   const email = d.email.trim();
   if (email !== '' && !EMAIL.test(email)) return problem(FIELD.email, PROBLEM.badEmail);
   if (d.startDate === '') return problem(FIELD.startDate, PROBLEM.noStart);
@@ -370,8 +376,8 @@ const WHY_KEY = /^act\.invite\.why\.([a-z-]+)$/u;
 export function whyOf(refused: string | undefined): InviteWhy {
   if (refused === undefined) return WHY.stopped;
   const m = WHY_KEY.exec(refused);
-  const code = (Object.values(WHY) as string[]).find((c) => c === m?.[1] && c !== WHY.stopped && c !== WHY.other);
-  return code === undefined ? WHY.other : (code as InviteWhy);
+  const code = Object.values(WHY).find((c) => c === m?.[1] && c !== WHY.stopped && c !== WHY.other);
+  return code ?? WHY.other;
 }
 /** The stops after which pressing again must carry on the SAME invitation: part of it may already be made. */
 const KEEPS_ITS_TOKEN: ReadonlySet<InviteWhy> = new Set<InviteWhy>([
@@ -422,14 +428,8 @@ export type Invited =
 const DONE = 'done';
 const STATE = 'state';
 const ALREADY_FILED = 'already-filed';
-/**
- * INVITES SOMEBODY FROM THE SHOWN COMPANY, through the person's wallet. For an employee or a vendor, `token`, when the
- * last press of this same invitation kept one, makes this press carry on that invitation; the wallet wrapper refuses a
- * token that is not a whole one before the wallet is asked, and that refusal comes back as a refusal. A signer's
- * invitation is sent with no token and comes back with no token or link: the wallet makes both, carries a press again
- * on under the invitation it kept for the address, and shows the link in its own window. `seated` is the seats the chain holds, as the page read them,
- * or null when it did not.
- */
+/** Invites somebody through the person's wallet. A `token` kept from the last press carries on that invitation; a signer's
+ * is made and kept by the wallet. `seated` is the seats the chain holds, or null when they were not read. */
 export async function sendInvite(
   personId: string,
   view: PageView,
@@ -473,7 +473,7 @@ export async function sendInvite(
       token: kept,
       keeps: KEEPS_ITS_TOKEN.has(why),
       link: why === WHY.raisedNotFiled ? sent.link : null,
-      handedOver: sent.ended.relayed > 0 || sent.ended.unconfirmed > 0
+      handedOver: sent.ended.unconfirmed > 0
     };
   } catch (e) {
     return { of: INVITED.refused, why: refusalOf(e) };

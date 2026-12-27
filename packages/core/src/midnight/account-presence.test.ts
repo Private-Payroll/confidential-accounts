@@ -1,7 +1,7 @@
 /** Whether an indexer holds the company's account is read by the chain's own time, and never guessed. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { accountPresenceAt } from './account-presence.js';
+import { accountPresenceAt, newestBlockNamed } from './account-presence.js';
 
 describe("WHETHER THE COMPANY'S ACCOUNT IS ON THE CHAIN, READ BY THE CHAIN'S OWN TIME", () => {
   const INDEXER = 'https://indexer.example/api/v4/graphql';
@@ -68,5 +68,23 @@ describe("WHETHER THE COMPANY'S ACCOUNT IS ON THE CHAIN, READ BY THE CHAIN'S OWN
     /* RED WHEN: the read is sent with no signal, so a silent indexer holds its reader for ever. */
     await expect(read).rejects.toThrow('aborted');
     expect(bound).toHaveBeenCalledWith(20_000);
+  });
+});
+
+describe('THE NEWEST BLOCK IS NAMED BY ITS HASH AND ITS OWN TIME', () => {
+  const naming = async (block: unknown) =>
+    newestBlockNamed(
+      'https://indexer.example/api/v4/graphql',
+      undefined,
+      async () => new Response(JSON.stringify({ data: { block } }), { status: 200 })
+    );
+
+  it('answers both of one block, null when none is named, and throws for one without its hash or its time', async () => {
+    /* RED WHEN: the time is lost, or taken from another block than the hash. */
+    expect(await naming({ hash: 'ab', timestamp: 1_800_000_000_000 })).toEqual({ hash: 'ab', time: 1_800_000_000_000 });
+    expect(await naming(null)).toBeNull();
+    /* RED WHEN: a block with no time is read as one, so a payment is judged over by a time nobody read. */
+    await expect(naming({ hash: 'ab' })).rejects.toThrow(/without its hash and time/u);
+    await expect(naming({ timestamp: 5 })).rejects.toThrow(/without its hash and time/u);
   });
 });

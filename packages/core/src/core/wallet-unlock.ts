@@ -1,5 +1,11 @@
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import type { CopyHandedIn, FoundingAsked, ServedHandedIn, TidyAsked } from 'midnight-identity/profile/request';
+import type {
+  CopyHandedIn,
+  FoundingAsked,
+  PayKeyCopyHandedIn,
+  ServedHandedIn,
+  TidyAsked
+} from 'midnight-identity/profile/request';
 import { REQUEST_SCHEMA } from 'midnight-identity/profile/request';
 import type { KeyringHandedIn } from 'midnight-identity/profile/unlock';
 
@@ -87,6 +93,8 @@ export interface KeyringAsk {
   readonly tidy?: readonly TidyAsked[];
   /** With `company`: its seat's sealed copies of vaults' secrets off the chain, for the wallet to open with the seat's key. */
   readonly copies?: readonly CopyHandedIn[];
+  /** With `company` and `account`: sealed copies of the company's pay keys, for the wallet to open its seat's own. */
+  readonly payKeyCopies?: readonly PayKeyCopyHandedIn[];
 }
 
 export const keyringAsk = (parts: {
@@ -107,6 +115,7 @@ export const keyringAsk = (parts: {
     readonly served: readonly ServedHandedIn[];
     readonly tidy: readonly TidyAsked[];
     readonly copies?: readonly CopyHandedIn[];
+    readonly payKeyCopies?: readonly PayKeyCopyHandedIn[];
   };
 }): KeyringAsk =>
   Object.freeze({
@@ -141,6 +150,12 @@ export const keyringAsk = (parts: {
     parts.keys?.copies !== undefined &&
     parts.keys.copies.length > 0
       ? { copies: parts.keys.copies }
+      : {}),
+    ...(parts.drawLabel !== true &&
+    parts.account !== null &&
+    parts.keys?.payKeyCopies !== undefined &&
+    parts.keys.payKeyCopies.length > 0
+      ? { payKeyCopies: parts.keys.payKeyCopies }
       : {})
   });
 

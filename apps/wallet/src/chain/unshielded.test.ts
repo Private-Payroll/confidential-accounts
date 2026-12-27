@@ -1,29 +1,25 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
-import { Buffer as PolyfillBuffer } from 'buffer/';
+import { LedgerParameters } from '@midnightntwrk/ledger-v9';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { createKeystore } from '@midnightntwrk/wallet-sdk';
 import { MidnightBech32m } from '@midnightntwrk/wallet-sdk-address-format';
-import { addressFor, identityFromWords } from 'midnight-identity';
+import { Buffer as PolyfillBuffer } from 'buffer/';
 import type { Identity } from 'midnight-identity';
-import { NETWORK } from '../config.js';
-import { shortUnshielded, unshieldedAddressFor, unshieldedKeystoreFor, unshieldedWalletFor } from './unshielded.js';
+import { addressFor, identityFromWords } from 'midnight-identity';
+import { describe, expect, it } from 'vitest';
+
 import { ownedAddressFor } from '../accounts/owned-address.js';
 import { WALLET_ACCOUNTS } from '../accounts/subwallets.js';
+import { NETWORK } from '../config.js';
+import {
+  oneCoinThatCovers,
+  shortUnshielded,
+  unshieldedAddressFor,
+  unshieldedKeystoreFor,
+  unshieldedWalletFor
+} from './unshielded.js';
 
-/*
- * THE UNSHIELDED DOOR, HELD TO THE SAME BAR AS THE SHIELDED ONE.
- *
- * The test that decides whether this is safe is the same one that decided it
- * for the shielded side (§1.1 of the balances rules): the wallet that SYNCS
- * and the address that is SHOWN must be the same wallet, proved by asking
- * the SDK wallet for its own address and comparing byte for byte. The traps
- * here are one argument away — a wrong signature KIND, or the wrong
- * thirty-two BYTES — and each is demonstrated below, not described.
- *
- * Nothing here touches the network: constructing the unshielded wallet and
- * asking its address is local, exactly as it is for the shielded one.
- */
+/* The unshielded door, held to the same bar as the shielded one. */
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
@@ -34,7 +30,7 @@ describe('the right unshielded door — the address-agreement test', () => {
     for (const account of [0, 2, 11]) {
       const wallet = await unshieldedWalletFor(ours, account);
       const fromWallet = MidnightBech32m.encode(NETWORK, await wallet.getAddress()).asString();
-      await wallet.stop().catch(() => {});
+      await wallet.stop().catch(() => undefined);
       expect(fromWallet).toBe(unshieldedAddressFor(ours, account));
     }
   }, 60_000);
@@ -83,9 +79,8 @@ describe('the right unshielded door — the address-agreement test', () => {
 
 describe('the unshielded address travels with its owner — the OwnedAddress rule', () => {
   it('ownedAddressFor carries the SAME string the unshielded wallet syncs', () => {
-    /* The one door from a slot to a renderable address now carries both
-     * kinds — so a screen cannot show an unshielded address that is not the
-     * synced wallet's own. */
+    /* The one door from a slot to a renderable address now carries both kinds — so a screen cannot show an
+     * unshielded address that is not the synced wallet's own. */
     for (const account of [0, 2, 11]) {
       expect(ownedAddressFor(ours, account, {}, NETWORK).unshieldedBech32).toBe(unshieldedAddressFor(ours, account));
     }
@@ -98,5 +93,35 @@ describe('the unshielded address travels with its owner — the OwnedAddress rul
     expect(short).toBe(`${address.slice(0, address.lastIndexOf('1') + 1)}${payload.slice(0, 8)}…${payload.slice(-8)}`);
     expect(short.startsWith(`mn_addr_${NETWORK}1`)).toBe(true);
     expect(short.endsWith(payload.slice(-8))).toBe(true);
+  });
+});
+
+describe('the coin a public payment is made from', () => {
+  const NIGHT = '00'.repeat(32);
+  const OTHER = 'cd'.repeat(32);
+  const coins = (
+    [
+      [NIGHT, 1n],
+      [NIGHT, 700n],
+      [NIGHT, 5_000n],
+      [NIGHT, 900n],
+      [OTHER, 750n]
+    ] as const
+  ).map(([type, value], i) => ({ type, value, owner: 'me', intentHash: String(i), outputNo: 0 }));
+  const prices = LedgerParameters.initialParameters().transactionCostModel;
+  /* The balancer asks with what is owed: a negative amount. */
+  const chosen = (amount: bigint, type = NIGHT) => oneCoinThatCovers(coins, type, -amount, prices)?.value;
+
+  it('is the smallest one that covers the amount alone, of that token only', () => {
+    /* RED WHEN: a wallet holding a coin that covers a deposit starts from a smaller one, so the deposit takes two and is refused. */
+    expect(chosen(800n)).toBe(900n);
+    expect(chosen(700n)).toBe(700n);
+    expect(chosen(901n)).toBe(5_000n);
+    expect(chosen(700n, OTHER)).toBe(750n);
+  });
+
+  it("is the SDK's own choice when no one coin covers the amount, so a plain send still goes", () => {
+    /* RED WHEN: a send that needs several coins finds none. */
+    expect(chosen(6_000n)).toBe(1n);
   });
 });

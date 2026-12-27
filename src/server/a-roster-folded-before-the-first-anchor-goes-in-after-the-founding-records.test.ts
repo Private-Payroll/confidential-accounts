@@ -5,6 +5,7 @@ import { signRecordsKey } from 'midnight-identity/profile/records-key';
 import { sealAccount } from 'vaults-core/core/account.js';
 import { type Hex, toHex } from 'vaults-core/core/crypto.js';
 import type { Account } from 'vaults-core/core/types.js';
+import { manifestFollowing, recordsEnteredFor } from 'vaults-web-shared/record-entered-here.js';
 import { type Folded, foldOffersHere, offerVaultKeysHere } from 'vaults-web-shared/roster-filed-here.js';
 import { type RosterDoors } from 'vaults-web-shared/roster-here.js';
 import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
@@ -31,15 +32,17 @@ import { signerRoutes } from './signer-routes.js';
 let before: { readonly entries: readonly string[]; readonly folded: Folded | Error } | null = null;
 let outcome: { readonly anchored: number } | Error | null = null;
 
+/* One view read, filed and entered through, as a step holds one. */
+const adasView = viewOver(apiAs('ada'), CO);
 const adasDevice: RosterDoors = {
-  view: viewOver(apiAs('ada'), CO),
+  view: adasView,
   accountId: CO,
   viewingKey: KEY,
   signingSecret: ADA.signingSecret as Hex,
   label: LABEL,
   account: ADDRESS,
   reads: acmeReads,
-  entered: ADA.entered
+  entered: recordsEnteredFor(manifestFollowing(adasView), CO, ADA.signingSecret as Hex)
 };
 
 aCompanyOfTwoSeats(

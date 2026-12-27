@@ -5,6 +5,7 @@
 import cors from 'cors';
 import express from 'express';
 import { bigintJsonReplacer } from 'vaults-core/core/crypto.js';
+import { MOST_SAVED_KEYS_BYTES } from 'vaults-core/core/saved-keys-room.js';
 import type { Invite } from 'vaults-core/core/types.js';
 import { z } from 'zod';
 
@@ -15,7 +16,7 @@ import { personOfTheCompany } from './people-route.js';
 import { parameterSources, startProvingParameters } from './proving-parameters.js';
 import { companyCheck } from './readers-route.js';
 import { mountRecordsAndChainRoutes } from './records-and-chain-routes.js';
-import { appendRefusal, refusalLogPath } from './refusal-log.js';
+import { refusalLogPath } from './refusal-log.js';
 import { companyScopeOf } from './request-scope.js';
 import {
   accounts,
@@ -30,15 +31,13 @@ import {
   limiter,
   NETWORK,
   payroll,
-  proofs,
   recordsSql,
   refuseToStart,
   settings,
   startup,
   store,
   walletIdentity,
-  walletIdentityRefusal,
-  writeCapability
+  walletIdentityRefusal
 } from './service-parts.js';
 import { signInRoutes } from './sign-in-routes.js';
 import type {} from './signed-in-request.js';
@@ -92,25 +91,6 @@ const artefactPlaces = vaultArtefactPlaces(process.cwd(), settings.MIDNIGHT_PARA
 /* Every account-scoped route passes this; the same 404 for a missing account and one not yours, so no id is enumerated. */
 const member: express.RequestHandler = companyCheck;
 
-/*
- * A body still carrying a signing secret is refused by reason, before anything does work with the secret in the request.
- * It reads the body, so it goes after `authed`, never before.
- */
-const refuseSigningSecret: express.RequestHandler = (req, res, next) => {
-  const body = req.body;
-  if (body && typeof body === 'object' && 'signingSecret' in body) {
-    const reason =
-      'this endpoint does not accept a signing secret. An approval is a call the ' +
-      "signer's own device proves, and the key never leaves it. Send the proven " +
-      'transaction alone. Treat any key that has already been sent this way as ' +
-      'disclosed and replace it.';
-    appendRefusal(req.method, req.originalUrl, 400, 'SigningSecretRefused', reason);
-    res.status(400).json({ error: reason, code: 'signing-secret-refused' });
-    return;
-  }
-  next();
-};
-
 await mountRecordsAndChainRoutes(app, {
   recordsSql,
   startup,
@@ -119,16 +99,14 @@ await mountRecordsAndChainRoutes(app, {
   store,
   book,
   companyRecords,
-  writeCapability,
   NETWORK,
   artefactPlaces,
   authed,
   member,
-  refuseSigningSecret,
   meteredOfferLookup
 });
 
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: MOST_SAVED_KEYS_BYTES }));
 
 /* Said at boot: such a company's address was invented here, and every key derived from it changes on a real deployment. */
 if (settings.ALLOW_SIMULATED_COMPANY_ADDRESS) {
@@ -161,7 +139,6 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ok: !writing?.overdue,
     ledger: ledger.describe(),
-    proofs: proofs.describe(),
     ...(tracked ? { writing } : {})
   });
 });
@@ -264,7 +241,6 @@ if (settings.SERVE) {
   app.listen(PORT, '127.0.0.1', () => {
     console.log(`api        http://localhost:${PORT}`);
     console.log(`ledger     ${ledger.describe()}`);
-    console.log(`proofs     ${proofs.describe()}`);
     console.log(`data       ${DATABASE}`);
     console.log(`refusals   ${refusalLogPath()}`);
     /* Fetched when missing, each checked against the digest Midnight publishes; a failed fetch does not hold up the start. */

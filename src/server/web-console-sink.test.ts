@@ -122,8 +122,6 @@ const start = async (overrides: Record<string, string>): Promise<Running> => {
       NODE_ENV: 'development',
       PORT: String(port),
       WEB_CONSOLE_LOG: report,
-      // not-a-secret: a port nothing listens on. Required with no default.
-      MIDNIGHT_PROVER_URL: 'http://127.0.0.1:1',
       ...(await aProjectTokenSettingForTheNetwork()),
       ...overrides
     },

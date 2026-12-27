@@ -9,8 +9,7 @@ import {
 } from 'vaults-core/core/assets.js';
 import type { KeysHeld } from 'vaults-core/core/company-key.js';
 import { sealingWith } from 'vaults-core/core/company-key.js';
-import { canonical, type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
-import { DEVICE_RAISE_VERSION } from 'vaults-core/core/device-raise.js';
+import { canonical, fromHex, type Hex, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
 import type { PaymentsAmong } from 'vaults-core/core/ledger.js';
 import type { Privacy } from 'vaults-core/core/movement.js';
 import {
@@ -46,8 +45,8 @@ import { type SealedCompanyRecord, verifiedCompanyFiler } from 'vaults-core/midn
 import { VaultPoolVersionAlreadyFiled } from 'vaults-core/midnight/vault-pool.js';
 
 import type { OpenedRound, RaiseRunOrder } from './governed-call-builder.js';
-import { builtOnTheChainNow, type RoundOnThePage, theRoundAsked } from './governed-call-on-device.js';
-import { FilingNotBelieved } from './http-sealed-pool-store.js';
+import { builtAndHandedOver, builtOnTheChainNow, type RoundOnThePage } from './governed-call-on-device.js';
+import { handedOver, RECORDED_ALREADY, saysNothingWasSent } from './hand-over.js';
 import { keysByPurpose } from './keys-by-purpose.js';
 import { LegNotRaisedHere, type RunIdentityFunctions } from './leg-raise-doors.js';
 import { seatThatMayFileHere } from './may-file-here.js';
@@ -60,12 +59,22 @@ import {
   type OneOffsHere,
   refuseAOneOffToAnotherVendorHere
 } from './one-off-here.js';
+import {
+  keptAsRaised,
+  mayHaveLeft,
+  type OneOffFound,
+  type OneOffsRaised,
+  type OneOffUnderWay,
+  oneOffUnderWay,
+  slotOfAPayment
+} from './one-off-under-way.js';
 import type { RaiseDoors } from './payroll-run-on-device.js';
 import { refuseWhatThePolicyWouldNotCharge } from './raise-checks-here.js';
 import { enteredAndAnchored } from './raise-written-here.js';
-import type { RecordsEntered } from './record-entered-here.js';
+import { filedWithItsEntries, type RecordsEntered } from './record-entered-here.js';
 import { approvalsItsBandNeeds } from './run-raised-here.js';
 import { assetBlindingHere, type CompanyRecordsHere } from './run-rebuilt-here.js';
+import { FilingNotBelieved } from './sealed-store-refusals.js';
 
 /** What filing a one-off needs beyond reading one: the seat's signing secret, the store's filings, and where filings are entered. */
 export interface OneOffFilingDoors extends Omit<OneOffReadDoors, 'open'> {
@@ -124,7 +133,7 @@ const mineAndTheSame = (doors: OneOffFilingDoors, rec: SealedCompanyRecord, give
   }
 };
 
-/** Files a one-off payment's record from this seat, sealed under the company's key in force, and enters it. Filed once:
+/** Files a one-off payment's record from this seat with its entry, sealed under the company's key in force. Filed once:
  * the same seat filing the same one-off again enters it again, and an id another record holds is refused. */
 export async function fileOneOffHere(
   doors: OneOffFilingDoors,
@@ -182,7 +191,6 @@ export async function fileOneOffHere(
     }
     throw e;
   }
-  await doors.entered.enter([companyRecordEntry(rec)]);
   return { state: 'filed', id: input.id, version: rec.version };
 }
 
@@ -195,6 +203,10 @@ export interface OneOffRaiseDoors extends RaiseDoors {
   readonly runs: RunIdentityFunctions;
   readonly recorded: { readonly entered: RecordsEntered; readonly anchor: () => Promise<unknown> };
   readonly now?: () => Date;
+  /** The chain's time, in milliseconds, which says whether one written down before may still stand. */
+  readonly chainTime: () => Promise<number>;
+  /** Where this browser keeps which proposal it raised each payment as. */
+  readonly raised: OneOffsRaised;
 }
 
 /** A one-off payment as it is asked for. */
@@ -210,11 +222,17 @@ export interface OneOffAsked {
   readonly closesAt: bigint;
 }
 
-const hex = (b: Uint8Array): Hex => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('') as Hex;
-const bytes = (h: string): Uint8Array => Uint8Array.from(h.match(/../gu) ?? [], (x) => Number.parseInt(x, 16));
-
 /** A summary every one-off's proposal carries alike: what it pays, to whom and why are in its record. */
 const SUMMARY = 'One-off payment from a vault';
+
+/** The one-off as its record keeps it, or refused with why. */
+const tidiedOrRefused = (given: OneOffGiven, registry: AssetRegistry): OneOffOpened => {
+  try {
+    return oneOffTidied(given, registry);
+  } catch (e) {
+    throw e instanceof OneOffRefused ? new LegNotRaisedHere(e.message) : e;
+  }
+};
 
 /** The checks a one-off passes before anything is filed or sent: its record, its vendor, its window, the policy and
  * what the vault can pay. @throws LegNotRaisedHere with the reason */
@@ -223,17 +241,11 @@ async function checkedBeforeAnythingIsFiled(
   input: OneOffAsked & { readonly viewingKey: KeysHeld },
   registry: AssetRegistry,
   vault: Hex,
-  draft: (chainId: Hex, required: bigint) => Parameters<typeof oneOffTidied>[0]
+  draft: (chainId: Hex, required: bigint) => OneOffGiven
 ) {
   const { records } = doors;
   const key = input.viewingKey;
-  let tidied: ReturnType<typeof oneOffTidied>;
-  try {
-    tidied = oneOffTidied(draft('00'.repeat(32) as Hex, 0n), registry);
-  } catch (e) {
-    if (e instanceof OneOffRefused) throw new LegNotRaisedHere(e.message);
-    throw e;
-  }
+  const tidied = tidiedOrRefused(draft('00'.repeat(32) as Hex, 0n), registry);
   try {
     await refuseAOneOffToAnotherVendorHere(records, tidied);
   } catch (e) {
@@ -247,7 +259,7 @@ async function checkedBeforeAnythingIsFiled(
   try {
     refuseARunNoVaultCanPay(
       { root, vault, ...window },
-      hex(doors.runs.noVault()),
+      toHex(doors.runs.noVault()),
       BigInt(Math.floor(now.getTime() / 1000))
     );
   } catch (e) {
@@ -279,56 +291,34 @@ async function checkedBeforeAnythingIsFiled(
   return { tidied, secrets, root, window, now, required };
 }
 
-/** A one-off's proposal made here and signed by this seat, with what its `propose` call is built from. */
-async function oneOffProposalMade(
+/** A one-off's `propose` call and the identity it raises, made here from its seed, its window and when it was written down. */
+async function oneOffCallMade(
   doors: OneOffRaiseDoors,
   made: {
     readonly key: KeysHeld;
     readonly vault: Hex;
-    readonly proposalId: string;
-    readonly seed: ReturnType<typeof newOneOffSeed>;
+    readonly seed: Hex;
+    readonly createdAt: string;
     readonly checked: Awaited<ReturnType<typeof checkedBeforeAnythingIsFiled>>;
   }
 ) {
   const { records, accountId } = doors;
-  const { key, vault, proposalId, seed } = made;
-  const { tidied, secrets, root, window, now, required } = made.checked;
+  const { key, vault, seed } = made;
+  const { tidied, secrets, root, window, required } = made.checked;
   const salt = oneOffSaltOf(secrets, doors.runs.retrySaltOf);
-  const digest = hex(doors.runs.runPayload(bytes(root), 1n, window.opensAt, window.closesAt, BigInt(required)));
-  const chainId = hex(doors.runs.proposalIdOf(bytes(digest), bytes(vault), bytes(salt)));
-  const sealing = sealingWith(key, doors.filing.keyEpoch);
-  const oneOffId = newOneOffId();
+  const digest = toHex(doors.runs.runPayload(fromHex(root), 1n, window.opensAt, window.closesAt, BigInt(required)));
+  const chainId = toHex(doors.runs.proposalIdOf(fromHex(digest), fromHex(vault), fromHex(salt)));
   const change = { asset: tidied.asset, amount: tidied.amount, batchDigest: batchDigestOf([]), salt };
-  const proposal = signProposalFiling(
-    accountId,
-    {
-      id: proposalId,
-      digest,
-      chainId,
-      keyEpoch: sealing.epoch,
-      createdAt: now.toISOString(),
-      sealed: sealTransferProposal({
-        accountId,
-        viewingKey: sealing.key,
-        vault,
-        summary: SUMMARY,
-        oneOff: { id: oneOffId, version: 1 },
-        change,
-        proposedBy: doors.filing.seat
-      })
-    },
-    doors.material.signingSecret as Hex
-  );
   const assetBlinding = await assetBlindingHere(records, accountId, key);
   const named = { assetId: assetIdBytes(tidied.asset) };
-  const assetId = hex(named.assetId);
+  const assetId = toHex(named.assetId);
   const opened: OpenedRound = {
     chainId,
     digest,
     vault,
     salt,
     summary: SUMMARY,
-    raiseBy: raiseByOf(proposal.createdAt, 'run'),
+    raiseBy: raiseByOf(made.createdAt, 'run'),
     half: { assetId, changeAmount: String(change.amount), changeBatchDigest: change.batchDigest },
     made: {
       kind: 'transfer',
@@ -352,17 +342,97 @@ async function oneOffProposalMade(
     },
     proposal: chainId
   };
-  return { chainId, salt, oneOffId, proposal, opened, order };
+  return { chainId, digest, salt, change, opened, order };
 }
 
-/** Raises a one-off payment from this device and answers where it stands; refused before anything is filed or sent
- * when it fails `checkedBeforeAnythingIsFiled`. */
+/** A one-off's proposal, sealed under the company's key in force and signed by this seat, naming its record. */
+const oneOffProposalSigned = (
+  doors: OneOffRaiseDoors,
+  key: KeysHeld,
+  of: { readonly id: string; readonly oneOffId: string; readonly vault: Hex; readonly createdAt: string },
+  call: Pick<Awaited<ReturnType<typeof oneOffCallMade>>, 'chainId' | 'digest' | 'change'>
+) => {
+  const sealing = sealingWith(key, doors.filing.keyEpoch);
+  return signProposalFiling(
+    doors.accountId,
+    {
+      id: of.id,
+      digest: call.digest,
+      chainId: call.chainId,
+      keyEpoch: sealing.epoch,
+      createdAt: of.createdAt,
+      sealed: sealTransferProposal({
+        accountId: doors.accountId,
+        viewingKey: sealing.key,
+        vault: of.vault,
+        summary: SUMMARY,
+        oneOff: { id: of.oneOffId, version: 1 },
+        change: call.change,
+        proposedBy: doors.filing.seat
+      })
+    },
+    doors.material.signingSecret as Hex
+  );
+};
+
+/** Which proposal a payment was raised as, as this browser keeps it. */
+const raisedAs = (
+  p: { readonly id: string; readonly chainId: string; readonly createdAt: string },
+  closesAt: bigint
+) => ({
+  id: p.id,
+  chainId: p.chainId.toLowerCase(),
+  createdAt: p.createdAt,
+  closesAt: closesAt.toString()
+});
+
+/** What the raise carries on with when this seat already wrote the same payment down: nothing sent when the chain holds
+ * it, else its own raise sent again, which the account takes once. */
+async function carriedOnWith(
+  doors: OneOffRaiseDoors,
+  key: KeysHeld,
+  registry: AssetRegistry,
+  under: OneOffUnderWay,
+  { kept, over }: Pick<OneOffFound, 'kept' | 'over'>
+): Promise<RoundOnThePage> {
+  const { proposal, oneOff: o } = under;
+  /* One raised elsewhere, or let go here, is kept again before its raise can go out again. */
+  if (!kept) await keptAsRaised(doors, o, raisedAs(proposal, o.run.closesAt), over);
+  if (under.on === 'not-yet') {
+    const checked = await checkedBeforeAnythingIsFiled(
+      doors,
+      { ...o, ...o.run, viewingKey: key },
+      registry,
+      o.vault,
+      (chainId, required) => ({ ...o, proposal: { ...o.proposal, chainId }, run: { ...o.run, required } })
+    );
+    const call = await oneOffCallMade(doors, {
+      key,
+      vault: o.vault,
+      seed: o.seed,
+      createdAt: proposal.createdAt,
+      checked
+    });
+    if (call.chainId !== proposal.chainId.toLowerCase())
+      throw new LegNotRaisedHere(
+        `You wrote this payment down as ${proposal.id}, and the approvals it needs have changed since, so it is not sent. ` +
+          'Withdraw that proposal, then press Pay again'
+      );
+    await builtAndHandedOver(doors, { opened: call.opened, order: call.order, before: RECORDED_ALREADY });
+  }
+  const round = { id: proposal.id, chainId: proposal.chainId, status: 'open', carriedOn: true as const };
+  return enteredAndAnchored(doors, round, [proposalEntry(doors.accountId, proposal)]);
+}
+
+/** Raises a one-off payment from this device and answers where it stands, carrying on the same payment this seat already
+ * wrote down; refused before anything is filed or sent when it fails `checkedBeforeAnythingIsFiled`. */
 export async function raiseOneOffHere(
   doors: OneOffRaiseDoors,
   input: OneOffAsked & { readonly viewingKey: KeysHeld }
 ): Promise<RoundOnThePage> {
   const { records, accountId, service } = doors;
-  if (!service.file)
+  const file = service.file?.bind(service);
+  if (file === undefined)
     throw new LegNotRaisedHere('This page cannot write proposals down. Reload the page to get the current version');
   const registry = doors.assets ?? records.oneOffs.registry ?? records.registry ?? theAssets;
   const key = input.viewingKey;
@@ -380,44 +450,57 @@ export async function raiseOneOffHere(
     run: { opensAt: input.opensAt, closesAt: input.closesAt, required },
     seed
   });
+  const asked = tidiedOrRefused(draft('00'.repeat(32) as Hex, 0n), registry);
+  const found = await oneOffUnderWay(doors, key, asked);
+  if (found.under !== null) return carriedOnWith(doors, key, registry, found.under, found);
   const checked = await checkedBeforeAnythingIsFiled(doors, input, registry, vault, draft);
-  const { chainId, salt, oneOffId, proposal, opened, order } = await oneOffProposalMade(doors, {
-    key,
-    vault,
-    proposalId,
-    seed,
-    checked
-  });
-  const { tx } = await builtOnTheChainNow(doors, opened, order);
+  const createdAt = checked.now.toISOString();
+  const oneOffId = newOneOffId();
+  const call = await oneOffCallMade(doors, { key, vault, seed, createdAt, checked });
+  const proposal = oneOffProposalSigned(doors, key, { id: proposalId, oneOffId, vault, createdAt }, call);
+  const { account, tx } = await builtOnTheChainNow(doors, call.opened, call.order);
+  /* Kept on this device before anything is filed: its record may be withheld from a later press, and its raise land first. */
+  const mark = raisedAs(proposal, checked.window.closesAt);
+  let claim = await keptAsRaised(doors, asked, { ...mark, notLeft: true }, found.over);
+  const letGo = () => Promise.allSettled([doors.raised.forget(slotOfAPayment(asked), claim)]);
   doors.progress?.('writing-down');
-  await fileOneOffHere(
-    {
-      accountId,
-      directory: records.directory,
-      records: { at: records.oneOffs.at, ...doors.oneOffFiling },
-      keys: key,
-      signingSecret: doors.material.signingSecret as Hex,
-      entered: doors.recorded.entered,
-      keyEpoch: doors.filing.keyEpoch,
-      registry
-    },
-    { id: oneOffId, given: draft(chainId, BigInt(checked.required)) }
-  );
-  doors.progress?.('sending');
-  const filed = [proposalEntry(accountId, proposal)];
-  let round: RoundOnThePage;
   try {
-    round = theRoundAsked(
-      await service.file(accountId, { proposal, tx, version: DEVICE_RAISE_VERSION, salt, vault }),
-      proposal.id,
-      chainId
+    await fileOneOffHere(
+      {
+        accountId,
+        directory: records.directory,
+        records: { at: records.oneOffs.at, ...doors.oneOffFiling },
+        keys: key,
+        signingSecret: doors.material.signingSecret as Hex,
+        entered: doors.recorded.entered,
+        keyEpoch: doors.filing.keyEpoch,
+        registry
+      },
+      { id: oneOffId, given: draft(call.chainId, BigInt(checked.required)) }
     );
   } catch (e) {
-    /* Written down and not sent is still written down: its filer enters it, as a payroll raise does. */
-    await doors.recorded.entered.enter(filed).catch(() => undefined);
+    /* Its raise was never handed over, so it can never stand. */
+    await letGo();
     throw e;
   }
-  return enteredAndAnchored(doors, round, filed);
+  doors.progress?.('sending');
+  try {
+    await handedOver(doors.handOver, {
+      tx,
+      call: { kind: 'account-call', contract: account, circuit: call.order.circuit },
+      before: async () => {
+        await filedWithItsEntries(doors.recorded.entered, [proposalEntry(accountId, proposal)], (entries) =>
+          file(accountId, { proposal, salt: call.salt, vault, entries })
+        );
+        /* Before any payer is asked: a press that finds the mark after this never makes a second proposal. */
+        claim = await mayHaveLeft(doors, asked, mark, claim);
+      }
+    });
+  } catch (e) {
+    if (saysNothingWasSent(e)) await letGo();
+    throw e;
+  }
+  return enteredAndAnchored(doors, { id: proposal.id, chainId: call.chainId, status: 'open' }, []);
 }
 
 /** What a vault is handed to pay an approved one-off, made again here from its record; offered only when the record
@@ -463,18 +546,18 @@ export async function oneOffToPayHere(
     leaves,
     window: { from: o.run.opensAt, until: o.run.closesAt },
     idFrom: (made, w) =>
-      hex(
+      toHex(
         deps.proposalIdOf(
-          deps.runPayload(bytes(rootOfPayments(made, [facts], o.asset)), 1n, w.from, w.until, o.run.required),
-          bytes(o.vault),
-          bytes(salt)
+          deps.runPayload(fromHex(rootOfPayments(made, [facts], o.asset)), 1n, w.from, w.until, o.run.required),
+          fromHex(o.vault),
+          fromHex(salt)
         )
       ),
     built: tree,
     facts: [facts],
     paid: paid?.known === true ? new Set(paid.paid) : null
   });
-  if ('refusal' in assembled) throw new LegNotRaisedHere(assembled.refusal.replace(/ Nothing was sent\.$/u, ''));
+  if ('refusal' in assembled) throw new LegNotRaisedHere(assembled.refusal);
   return {
     order: o.run.required === 0n ? assembled.order : { ...assembled.order, required: o.run.required.toString() },
     proposalId: o.proposal.id

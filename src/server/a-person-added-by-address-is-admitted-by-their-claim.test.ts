@@ -24,10 +24,11 @@ import { acceptanceProofOf, invitationIdOf, tokenOfLink } from 'vaults-core/core
 import { openPerson, sealPerson, whyNotPayable } from 'vaults-core/core/person-record.js';
 import { sealToInbox } from 'vaults-core/core/sealed-records.js';
 import { payeeOf } from 'vaults-core/midnight/payee-address.js';
-import { companyRecordEntry } from 'vaults-core/midnight/record-manifest.js';
-import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
+import { companyRecordEntry, signedWithItsEntry } from 'vaults-core/midnight/record-manifest.js';
+import { toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
 import { payeeFor } from 'vaults-core/testing/payees.js';
-import { inviteHere, type InvitingCompany } from 'vaults-web-shared/invitation-on-device.js';
+import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
+import { type InvitingCompany } from 'vaults-web-shared/invitation-refusals.js';
 import { openInvitationHere } from 'vaults-web-shared/invitation-taken-on-device.js';
 import {
   admitHere,
@@ -266,7 +267,7 @@ describe("A PERSON ADDED BY AN UNSHIELDED ADDRESS IS ADMITTED BY THEIR WALLET'S 
       address: payeeOf(other, NETWORK)
     };
     expect(whyNotPayable(moved, LABEL)).toBeNull();
-    const rec = signCompanyFiling(sealPerson(moved, 3, 0, KEY), ADA.signingSecret);
+    const rec = signedWithItsEntry(sealPerson(moved, 3, 0, KEY), ADA.signingSecret);
     expect(
       (
         await fromAda(`/api/accounts/${CO}/people/${person}/status`, {
@@ -292,7 +293,7 @@ describe("A PERSON ADDED BY AN UNSHIELDED ADDRESS IS ADMITTED BY THEIR WALLET'S 
     const forged = { ...signUnshieldedClaim(walletOf(90), 0, forOf(person, unshieldedOf(90))), address: typed };
     const moved = { ...admitted, addressClaim: forged };
     expect(whyNotPayable(moved, LABEL)).toBeNull();
-    const rec = signCompanyFiling(sealPerson(moved, 3, 0, KEY), ADA.signingSecret);
+    const rec = signedWithItsEntry(sealPerson(moved, 3, 0, KEY), ADA.signingSecret);
     expect(
       (
         await fromAda(`/api/accounts/${CO}/people/${person}/status`, {
@@ -324,7 +325,7 @@ describe("A PERSON ADDED BY AN UNSHIELDED ADDRESS IS ADMITTED BY THEIR WALLET'S 
       address: payeeOf(other, NETWORK)
     };
     expect(whyNotPayable(moved, LABEL)).toBeNull();
-    const rec = signCompanyFiling(sealPerson(moved, 3, 0, KEY), ADA.signingSecret);
+    const rec = signedWithItsEntry(sealPerson(moved, 3, 0, KEY), ADA.signingSecret);
     expect(
       (
         await fromAda(`/api/accounts/${CO}/people/${person}/status`, {
@@ -500,7 +501,7 @@ describe('A PERSON ADDED BY A SHIELDED ADDRESS IS ADMITTED ON THE FINGERPRINT TH
     /* Before anybody is admitted, a seat files a version of the waiting record with no typed address (the one route a
      * seat files a waiting person's next version through sets them a leaver; admitting them makes them active again). */
     const { invitedAddress: _typed, ...asIfByLink } = openPerson((await newestPerson(person))!, KEY);
-    const rec = signCompanyFiling(sealPerson({ ...asIfByLink, status: 'leaver' }, 2, 0, KEY), ADA.signingSecret);
+    const rec = signedWithItsEntry(sealPerson({ ...asIfByLink, status: 'leaver' }, 2, 0, KEY), ADA.signingSecret);
     expect(
       (
         await fromAda(`/api/accounts/${CO}/people/${person}/status`, {

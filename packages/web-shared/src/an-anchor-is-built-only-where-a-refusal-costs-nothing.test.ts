@@ -126,19 +126,20 @@ describe('ONE ANCHOR CALL', () => {
     expect(fieldHandedIn(asked, 'secretKey')).toEqual(new Uint8Array(32));
   });
 
-  it('A CALL THAT WOULD LAND IN THE FALLIBLE SECTION IS NEVER PROVED OR SENT', async () => {
+  it('A CALL TOO DEAR FOR THE GUARANTEED SECTION IS STILL PROVED, AND ONE NOT READ AS AN ANCHOR NEVER IS', async () => {
     const log: string[] = [];
-    /* RED WHEN: a call whose refusal would still pay its fee is proved. */
-    await expect(
-      buildAnchorCall(depsWith(log, txOf({ entryPoint: 'anchor', fallible: true })), {
-        account: ACCOUNT,
-        material,
-        chain,
-        previous: PREVIOUS,
-        batch: BATCH,
-        held: HELD
-      })
-    ).rejects.toThrow(/its fee would be paid and nothing written/u);
+    /* RED WHEN: a company whose anchor has grown past the guaranteed budget can never anchor again. */
+    const dear = await buildAnchorCall(depsWith(log, txOf({ entryPoint: 'anchor', fallible: true })), {
+      account: ACCOUNT,
+      material,
+      chain,
+      previous: PREVIOUS,
+      batch: BATCH,
+      held: HELD
+    });
+    expect(dear.proven).toBeInstanceOf(Uint8Array);
+    expect(log).toEqual(['built anchor', 'proved anchor']);
+    log.length = 0;
     await expect(
       buildAnchorCall(depsWith(log, 'UNPROVEN'), {
         account: ACCOUNT,
@@ -149,7 +150,7 @@ describe('ONE ANCHOR CALL', () => {
         held: HELD
       })
     ).rejects.toThrow(AnchorNotBuilt);
-    expect(log).toEqual(['built anchor', 'built anchor']);
+    expect(log).toEqual(['built anchor']);
   });
 
   it('is refused before anything is built for a head or a batch that is not thirty-two bytes, or no account', async () => {
@@ -505,7 +506,7 @@ describe("THE HEADS, MADE WITH THE ACCOUNT'S OWN FUNCTIONS", () => {
 });
 
 describe("THE ANCHOR'S ROUTES, THROUGH A VIEW OVER THE SERVICE", () => {
-  it("builds the call on the account the call-state route serves and sends the proven anchor to the account's proven-call route", async () => {
+  it('builds the call on the account the call-state route serves, and asks the service for nothing else', async () => {
     const asked: [string, RequestInit | undefined][] = [];
     const view = viewOver(
       readRoutesOver(
@@ -520,13 +521,8 @@ describe("THE ANCHOR'S ROUTES, THROUGH A VIEW OVER THE SERVICE", () => {
       'acct one'
     );
     await anchorServiceThrough(view).callState('acct one');
-    /* The anchor's send, as each attempt writes it through its own view (`throughTheView`). */
-    await view.current().write([{ to: 'proven', tx: 'beef' }]);
-    /* RED WHEN: the anchor reads another account's state, or is sent anywhere but the route that checks a proven call before it reaches the node. */
-    expect(asked).toEqual([
-      ['/api/accounts/acct%20one/call-state', undefined],
-      ['/api/accounts/acct%20one/proven', { method: 'POST', body: JSON.stringify({ tx: 'beef' }) }]
-    ]);
+    /* RED WHEN: the anchor reads another account's state, or the service is handed its call. */
+    expect(asked).toEqual([['/api/accounts/acct%20one/call-state', undefined]]);
   });
 });
 

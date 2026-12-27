@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { messageOf } from './company-view.test-support.js';
-import { InvitationRefused, writtenOrRefused } from './invitation-on-device.js';
-import { takenOrThrown } from './records-source.js';
+import { InvitationRefused, writtenOrRefused } from './invitation-refusals.js';
+import { takenOrThrown } from './service-asks.js';
 import type { RoutesKept } from './testing/service-routes-in-memory.js';
 import { NOTHING_FILED, writesOver } from './testing/writes-over-a-send.js';
 
@@ -86,8 +86,6 @@ describe("A WRITE OF THE COMPANY'S THE SERVICE REFUSES IS REFUSED AS AN INVITATI
     await writes('acc_1', { to: 'vendor-admitted', id: 'vnd_1', body: {} });
     await writes('acc_1', { to: 'self-payee', body: {} });
     await writes('acc_1', { to: 'signer-withdrawn', signer: 'sgn_1', body: {} });
-    await writes('acc_1', { to: 'fee', body: {} });
-    await writes('acc_1', { to: 'fee-done', body: {} });
     /* RED WHEN: a person's, vendor's or withdrawal's write goes to another route than the one the service takes it on. */
     expect(paths).toEqual([
       '/api/accounts/acc_1/people/emp%2F1/status',
@@ -95,15 +93,13 @@ describe("A WRITE OF THE COMPANY'S THE SERVICE REFUSES IS REFUSED AS AN INVITATI
       '/api/accounts/acc_1/employees/emp%2F1/admit',
       '/api/accounts/acc_1/vendors/vnd_1/admit',
       '/api/accounts/acc_1/self-payee',
-      '/api/accounts/acc_1/signers/sgn_1/withdraw',
-      '/api/accounts/acc_1/fee',
-      '/api/accounts/acc_1/fee/done'
+      '/api/accounts/acc_1/signers/sgn_1/withdraw'
     ]);
   });
 
   it('reaches the writer as a refusal when the service in memory has not been told what its directory holds', async () => {
     const { paths, writes } = over({ status: 201, body: {} }, { newest: 'none-entered' });
-    const refused = await writes('acc_1', { to: 'fee', body: {} }).catch((x: unknown) => x);
+    const refused = await writes('acc_1', { to: 'self-payee', body: {} }).catch((x: unknown) => x);
     /* RED WHEN: a write over a service in memory that was not told what its directory holds is sent anyway, or its directory is read as empty. */
     expect(refused).toBeInstanceOf(Error);
     expect(messageOf(refused)).toMatch(/answers no directory/u);

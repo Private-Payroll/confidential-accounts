@@ -1,30 +1,21 @@
-import type { ReactNode } from 'react';
-import { Section, useText } from 'vaults-ui';
-import type { Ask } from 'midnight-identity/profile/request';
 import { REGISTRY } from 'midnight-identity/profile/attributes';
-import type { LeavesTheWallet } from 'midnight-identity/profile/balance';
-import { StatusAlert } from '../components/status.js';
-import type { PageAskPays } from '../chain/balance-for-page.js';
-import { FirstSecretToConfirm } from './approve-records-key.js';
-import { NIGHT_TOKEN, describeLeaving } from './approve-balance.js';
-import { ActWhatItDoes } from '../actions/runner-screen.js';
-import type { ShownState } from '../actions/runner-screen.js';
+import type { Ask } from 'midnight-identity/profile/request';
+import type { ReactNode } from 'react';
+import { useText } from 'vaults-ui';
+
+import type { ShownState } from '../actions/act-said-in-its-window.js';
+import { ActWhatItDoes } from '../actions/act-said-in-its-window.js';
 import type { ActionDefinition } from '../actions/definition.js';
+import { StatusAlert } from '../components/status.js';
+import { FirstSecretToConfirm } from './approve-records-key.js';
 
-export type Payment =
-  | { readonly of: 'reading' }
-  | { readonly of: 'read'; readonly leaves: readonly LeavesTheWallet[]; readonly pays: PageAskPays }
-  | { readonly of: 'refused'; readonly says: string };
-
-/** What the ask does, in plain words, from the request and - for a payment - the transaction this wallet read. */
+/** What the ask does, in plain words, from the request. */
 export function WhatItDoes({
   request,
-  payment,
   action,
   shown
 }: {
   readonly request: Ask;
-  readonly payment: Payment;
   readonly action: ActionDefinition | null;
   readonly shown: ShownState;
 }): ReactNode {
@@ -42,53 +33,6 @@ export function WhatItDoes({
       return lede(t('ask.unlock.lede', { origin }));
     case 'keyring':
       return <KeyringAskShown request={request} />;
-    case 'balance':
-      if (payment.of === 'reading')
-        return (
-          <p className="lede" data-reading>
-            {t('ask.balance.reading')}
-          </p>
-        );
-      if (payment.of === 'refused') {
-        return (
-          <StatusAlert tone="danger" title={t('ask.balance.refused-title')}>
-            <p className="m-0" data-balance-refused>
-              {payment.says}
-            </p>
-          </StatusAlert>
-        );
-      }
-      return (
-        <Section
-          list={false}
-          box={false}
-          aria-label={t('ask.balance.leaves-title')}
-          title={t('ask.balance.leaves-title')}
-          description={t('ask.balance.leaves-why')}
-        >
-          <div data-leaves>
-            {payment.leaves.map((l) => (
-              <div key={`${l.kind}:${l.token}`}>
-                <p className="m-0 text-foreground text-lg" data-leaving-amount>
-                  {describeLeaving(l)}
-                </p>
-                <p className="m-0 font-mono break-all text-sm text-muted-foreground" data-leaving-token>
-                  {t('ask.balance.token', { kind: l.kind, token: l.token })}
-                </p>
-              </div>
-            ))}
-          </div>
-          <p className="m-0 text-sm text-muted-foreground" data-no-fee>
-            {t('ask.balance.no-fee')}
-          </p>
-          <p className="m-0 text-sm text-muted-foreground" data-which-account-pays>
-            {t('ask.pays.which-account')}
-          </p>
-          <p className="m-0 text-sm text-muted-foreground break-all" data-vault>
-            {t('ask.balance.vault', { vault: request.vault })}
-          </p>
-        </Section>
-      );
     case 'committee':
       return <CommitteeAskShown request={request} />;
     case 'records-key':
@@ -104,7 +48,7 @@ export function WhatItDoes({
             </p>
           )}
           {request.vault !== undefined && request.firstSecret !== undefined && (
-            <FirstSecretToConfirm vault={request.vault} firstSecret={request.firstSecret} />
+            <FirstSecretToConfirm firstSecret={request.firstSecret} />
           )}
           <p className="m-0 text-sm" data-compare-fingerprint>
             {t('ask.records-key.compare-press')}
@@ -120,20 +64,7 @@ export function WhatItDoes({
         </StatusAlert>
       );
     case 'join-code':
-      return (
-        <>
-          {lede(
-            request.parts.kind === 'signer'
-              ? t('ask.join-code.lede-signer')
-              : request.parts.kind === 'payee'
-                ? t('ask.join-code.lede-payee', { address: request.parts.address })
-                : t('ask.join-code.lede-reader')
-          )}
-          <p className="m-0 text-sm break-all" data-join-code-person>
-            {t('ask.join-code.person', { person: request.person })}
-          </p>
-        </>
-      );
+      return <JoinCodeAskShown request={request} />;
     case 'addresses-and-balances':
       return lede(t('ask.addresses.lede', { origin }));
     case 'act':
@@ -149,29 +80,56 @@ export function WhatItDoes({
       return <ActWhatItDoes request={request} action={action} shown={shown} />;
     case 'disclosure':
     case 'join':
-      return (
-        <>
-          {lede(t('ask.disclosure.lede'))}
-          <ul className="m-0 ps-6" data-asked-for>
-            {request.wants.map((want) => {
-              const label = REGISTRY.definitionOf(want.attribute)?.render.label ?? want.attribute;
-              return (
-                <li key={want.attribute} className="text-sm">
-                  {t(want.required ? 'ask.disclosure.wants' : 'ask.disclosure.wants-optional', { label })}
-                </li>
-              );
-            })}
-          </ul>
-          {request.kind === 'join' && (
-            <p className="m-0 text-sm break-all" data-inbox-key>
-              {t('ask.join.sealed', { key: request.inboxPublicKey })}
-            </p>
-          )}
-        </>
-      );
+      return <DisclosureAskShown request={request} />;
     default:
       return null;
   }
+}
+
+/** What a join-code ask gives: what the code is for, and the person it is made for. */
+function JoinCodeAskShown({ request }: { request: Extract<Ask, { kind: 'join-code' }> }) {
+  const t = useText();
+  return (
+    <>
+      <p className="lede" data-what-it-does>
+        {request.parts.kind === 'signer'
+          ? t('ask.join-code.lede-signer')
+          : request.parts.kind === 'payee'
+            ? t('ask.join-code.lede-payee', { address: request.parts.address })
+            : t('ask.join-code.lede-reader')}
+      </p>
+      <p className="m-0 text-sm break-all" data-join-code-person>
+        {t('ask.join-code.person', { person: request.person })}
+      </p>
+    </>
+  );
+}
+
+/** What a disclosure or a join ask gives: each thing asked for, and the key a join's answer is sealed to. */
+function DisclosureAskShown({ request }: { request: Extract<Ask, { kind: 'disclosure' | 'join' }> }) {
+  const t = useText();
+  return (
+    <>
+      <p className="lede" data-what-it-does>
+        {t('ask.disclosure.lede')}
+      </p>
+      <ul className="m-0 ps-6" data-asked-for>
+        {request.wants.map((want) => {
+          const label = REGISTRY.definitionOf(want.attribute)?.render.label ?? want.attribute;
+          return (
+            <li key={want.attribute} className="text-sm">
+              {t(want.required ? 'ask.disclosure.wants' : 'ask.disclosure.wants-optional', { label })}
+            </li>
+          );
+        })}
+      </ul>
+      {request.kind === 'join' && (
+        <p className="m-0 text-sm break-all" data-inbox-key>
+          {t('ask.join.sealed', { key: request.inboxPublicKey })}
+        </p>
+      )}
+    </>
+  );
 }
 
 /** What a keyring ask gives, before the passkey: whose saved keys, and the company named beside them. */
@@ -247,15 +205,7 @@ function CommitteeAskShown({ request }: { request: Extract<Ask, { kind: 'committ
 }
 
 /** The warnings a screen gives about this ask, kept in sight above Approve. */
-export function Warnings({
-  request,
-  pays,
-  payment
-}: {
-  readonly request: Ask;
-  readonly pays: PageAskPays | null;
-  readonly payment: Payment;
-}): ReactNode {
+export function Warnings({ request }: { readonly request: Ask }): ReactNode {
   const t = useText();
   const origin = request.requester.origin;
   if (request.kind === 'sign-in') {
@@ -288,47 +238,21 @@ export function Warnings({
       </StatusAlert>
     );
   }
-  if (request.kind === 'balance' && payment.of === 'read') {
-    return (
-      <>
-        {pays === 'public' && (
-          <StatusAlert tone="warning" role={null} title={t('ask.balance.public-title')}>
-            <p className="m-0" data-public-deposit>
-              {t('ask.balance.public')}
-            </p>
-            {payment.leaves.some((l) => l.token === NIGHT_TOKEN) && (
-              <p className="m-0" data-night-stops-dust>
-                {t('ask.balance.night-stops-dust')}
-              </p>
-            )}
-          </StatusAlert>
-        )}
-        <StatusAlert tone="warning" role={null} title={t('ask.balance.paid-title')}>
-          <p className="m-0" data-warning>
-            {t('ask.balance.paid')}
-          </p>
-        </StatusAlert>
-      </>
-    );
-  }
   return null;
 }
 
 /** The window's headline: what the ask does, in one line. */
 export function headlineFor(
   request: Ask,
-  pays: PageAskPays | null,
   action: ActionDefinition | null,
   t: (key: string, values?: Record<string, unknown>) => string
 ): string {
   const origin = request.requester.origin;
-  return request.kind === 'balance' && pays === 'public'
-    ? t('ask.balance.headline-public', { origin })
-    : request.kind === 'join'
-      ? t('ask.join.headline', { origin })
-      : request.kind === 'committee' && request.press === 'request'
-        ? t('ask.committee.request-headline', { origin })
-        : request.kind === 'act'
-          ? t(action?.headline ?? 'ask.act.headline', { origin })
-          : t(`ask.${request.kind === 'addresses-and-balances' ? 'addresses' : request.kind}.headline`, { origin });
+  return request.kind === 'join'
+    ? t('ask.join.headline', { origin })
+    : request.kind === 'committee' && request.press === 'request'
+      ? t('ask.committee.request-headline', { origin })
+      : request.kind === 'act'
+        ? t(action?.headline ?? 'ask.act.headline', { origin })
+        : t(`ask.${request.kind === 'addresses-and-balances' ? 'addresses' : request.kind}.headline`, { origin });
 }

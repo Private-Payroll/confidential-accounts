@@ -64,7 +64,7 @@ export class RosterNotBelieved extends Error {
    */
   readonly stoppedBy: readonly string[];
   /**
-   * For a roster refused for its filer, the code of the reason (`filingRefusalCodeOf`): a fixed word such as `no-entry` or
+   * For a roster refused for its filer, the code of the reason (`FilingRefusal`): a fixed word such as `no-entry` or
    * `newer-withheld`, never the reason's sentence. Null for every other refusal.
    */
   readonly because: string | null;

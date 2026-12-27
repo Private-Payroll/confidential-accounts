@@ -1,29 +1,17 @@
 import { describe, expect, it } from 'vitest';
+
+import type { Channel, ChannelState, ChannelWindow } from './channel.js';
 import {
   FRAMED_BY_A_STRANGER,
-  NOT_BUILT_TO_BE_FRAMED,
-  NO_PAGE_TO_ANSWER,
-  PAYMENT_FAILURES,
-  PROGRESS_SCHEMA,
-  PROGRESS_STAGES,
-  READY_PING,
-  NOT_ASKING_SCHEMA,
   framingOf,
-  listen
+  listen,
+  NO_PAGE_TO_ANSWER,
+  NOT_ASKING_SCHEMA,
+  NOT_BUILT_TO_BE_FRAMED,
+  READY_PING
 } from './channel.js';
-import type { ChannelState, ChannelWindow } from './channel.js';
 
-/**
- * **WHO A WALLET ANSWERS, IN A WINDOW OF ITS OWN AND INSIDE A PAGE.**
- *
- * In a window of its own the asker is `opener`, which the browser fills in, and
- * only when the browser saw it at the one page origin the wallet was built for:
- * any page can open the wallet. In a frame `opener` is `null` - so a check
- * written only for the window answers nobody, and the obvious repair, answering `parent`, answers ANY page that
- * frames the wallet. The cases below hold both halves of the framed check at
- * once: the message has to come from the window directly above, AND the browser
- * has to have observed it coming from the one origin the wallet was built for.
- */
+/** Who a wallet answers, in a window of its own and inside a page. */
 
 const NOW = 1_755_000_000_000;
 const EMBEDDER = 'https://app.payroll-a.example';
@@ -43,6 +31,23 @@ interface Posted {
   readonly target: string;
 }
 
+/** What a browser hands the wallet's window of a message, as far as the channel reads it. */
+interface Delivered {
+  readonly source?: unknown;
+  readonly origin?: string;
+  readonly data?: unknown;
+}
+const isMessage = (e: Delivered): e is Delivered & MessageEvent => 'data' in e;
+
+/** An answer the channel carries without reading: any schema of its own. */
+type Answer = Parameters<Channel['answer']>[0];
+const anAnswer = (schema: string): Answer => {
+  const answer: { readonly schema: string } = { schema };
+  const carried = (a: { readonly schema: string }): a is Answer & { readonly schema: string } => a.schema === schema;
+  if (!carried(answer)) throw new Error('no such answer');
+  return answer;
+};
+
 /** A window that records what was posted to it. */
 const postable = () => {
   const posted: Posted[] = [];
@@ -61,7 +66,7 @@ function walletView(opts: {
   ancestors?: string[];
 }) {
   let handler: ((e: MessageEvent) => void) | null = null;
-  const view: ChannelWindow & { deliver(e: Partial<MessageEvent>): void } = {
+  const view: ChannelWindow & { deliver(e: Delivered): void } = {
     opener: opts.opener ?? null,
     parent: undefined,
     self: undefined,
@@ -72,11 +77,11 @@ function walletView(opts: {
     removeEventListener: () => {
       handler = null;
     },
-    deliver: (e) => handler?.(e as MessageEvent)
+    deliver: (e) => {
+      if (isMessage(e)) handler?.(e);
+    }
   };
-  (view as { self: unknown }).self = view;
-  (view as { parent: unknown }).parent = opts.parent === undefined ? view : opts.parent;
-  return view;
+  return Object.assign(view, { self: view, parent: opts.parent === undefined ? view : opts.parent });
 }
 
 const run = (view: ChannelWindow, embedder: string | null) => {
@@ -95,7 +100,7 @@ describe('A WALLET IN A WINDOW OF ITS OWN ANSWERS ONLY THE PAGE IT WAS BUILT FOR
     const opener = postable();
     const view = walletView({ opener });
     const states = run(view, EMBEDDER);
-    view.deliver({ source: opener as never, origin: EMBEDDER, data: signIn() });
+    view.deliver({ source: opener, origin: EMBEDDER, data: signIn() });
     /* RED WHEN: the page the wallet was built for opens it and its ask is never shown. */
     expect(states.map((s) => s.of)).toEqual(['waiting', 'request']);
   });
@@ -104,10 +109,10 @@ describe('A WALLET IN A WINDOW OF ITS OWN ANSWERS ONLY THE PAGE IT WAS BUILT FOR
     const opener = postable();
     const view = walletView({ opener });
     const states = run(view, EMBEDDER);
-    view.deliver({ source: opener as never, origin: STRANGER, data: signIn() });
+    view.deliver({ source: opener, origin: STRANGER, data: signIn() });
     /* RED WHEN: a stranger page that opens the wallet in a window of its own has its ask shown and answered. */
     expect(states.map((s) => s.of)).toEqual(['waiting']);
-    view.deliver({ source: postable() as never, origin: EMBEDDER, data: signIn() });
+    view.deliver({ source: postable(), origin: EMBEDDER, data: signIn() });
     /* RED WHEN: a window that did not open the wallet is answered because it sits at the configured origin. */
     expect(states.map((s) => s.of)).toEqual(['waiting']);
   });
@@ -123,7 +128,7 @@ describe('A WALLET IN A WINDOW OF ITS OWN ANSWERS ONLY THE PAGE IT WAS BUILT FOR
     const opener = postable();
     const view = walletView({ opener });
     const states = run(view, null);
-    view.deliver({ source: opener as never, origin: EMBEDDER, data: signIn() });
+    view.deliver({ source: opener, origin: EMBEDDER, data: signIn() });
     /* RED WHEN: a wallet built without a page origin falls back to answering whatever page opened it. */
     expect(states.map((s) => s.of)).toEqual(['waiting', 'refused']);
     const refused = states[1];
@@ -140,7 +145,7 @@ describe('A FRAMED WALLET ANSWERS ITS PARENT, AT THE ONE ORIGIN IT WAS BUILT FOR
     const parent = postable();
     const view = walletView({ parent, ancestors: [EMBEDDER] });
     const states = run(view, EMBEDDER);
-    view.deliver({ source: parent as never, origin: EMBEDDER, data: signIn() });
+    view.deliver({ source: parent, origin: EMBEDDER, data: signIn() });
     expect(states.map((s) => s.of)).toEqual(['waiting', 'request']);
   });
 
@@ -148,7 +153,7 @@ describe('A FRAMED WALLET ANSWERS ITS PARENT, AT THE ONE ORIGIN IT WAS BUILT FOR
     const parent = postable();
     const view = walletView({ parent });
     const states = run(view, EMBEDDER);
-    view.deliver({ source: parent as never, origin: STRANGER, data: signIn() });
+    view.deliver({ source: parent, origin: STRANGER, data: signIn() });
     expect(states.map((s) => s.of)).toEqual(['waiting']);
   });
 
@@ -156,7 +161,7 @@ describe('A FRAMED WALLET ANSWERS ITS PARENT, AT THE ONE ORIGIN IT WAS BUILT FOR
     const parent = postable();
     const view = walletView({ parent });
     const states = run(view, EMBEDDER);
-    view.deliver({ source: postable() as never, origin: EMBEDDER, data: signIn() });
+    view.deliver({ source: postable(), origin: EMBEDDER, data: signIn() });
     expect(states.map((s) => s.of)).toEqual(['waiting']);
   });
 
@@ -164,7 +169,7 @@ describe('A FRAMED WALLET ANSWERS ITS PARENT, AT THE ONE ORIGIN IT WAS BUILT FOR
     const parent = postable();
     const view = walletView({ parent });
     const states = run(view, null);
-    view.deliver({ source: parent as never, origin: EMBEDDER, data: signIn() });
+    view.deliver({ source: parent, origin: EMBEDDER, data: signIn() });
     expect(states.map((s) => s.of)).toEqual(['waiting']);
     expect(parent.posted).toEqual([]);
   });
@@ -210,7 +215,7 @@ describe('WHERE THE BROWSER NAMES THE ANCESTORS, EVERY ONE OF THEM MUST BE THE A
     const parent = postable();
     const view = walletView({ parent, ancestors: [EMBEDDER, STRANGER] });
     const states = run(view, EMBEDDER);
-    view.deliver({ source: parent as never, origin: EMBEDDER, data: signIn() });
+    view.deliver({ source: parent, origin: EMBEDDER, data: signIn() });
     expect(states.map((s) => s.of)).toEqual(['waiting']);
     expect(parent.posted).toEqual([]);
   });
@@ -219,57 +224,18 @@ describe('WHERE THE BROWSER NAMES THE ANCESTORS, EVERY ONE OF THEM MUST BE THE A
 describe('AN `undefined` OPENER IS NO OPENER', () => {
   it('a message with no source is not mistaken for one from an opener that is not there', () => {
     let handler: ((e: MessageEvent) => void) | null = null;
-    const view = {
-      opener: undefined as unknown as null,
-      addEventListener: (_t: 'message', h: (e: MessageEvent) => void) => {
+    const view: ChannelWindow = {
+      opener: null,
+      addEventListener: (_t, h) => {
         handler = h;
       },
-      removeEventListener: () => {}
-    } as ChannelWindow;
+      removeEventListener: () => undefined
+    };
+    Reflect.set(view, 'opener', undefined);
     const states = run(view, EMBEDDER);
-    handler!({ source: undefined, origin: EMBEDDER, data: signIn() } as unknown as MessageEvent);
+    const sourceless: Delivered = { source: undefined, origin: EMBEDDER, data: signIn() };
+    if (isMessage(sourceless)) handler!(sourceless);
     expect(states.map((s) => s.of)).toEqual(['waiting']);
-  });
-});
-
-describe('A PAYMENT THAT FAILED AFTER THE PRESS IS NOT A DECLINE', () => {
-  const REFUSED = 'midnight-identity/disclosure-refused/v1';
-  const opened = () => {
-    const opener = postable();
-    const view = walletView({ opener });
-    const channel = listen(
-      view,
-      () => NOW,
-      () => {},
-      EMBEDDER
-    );
-    view.deliver({ source: opener as never, origin: EMBEDDER, data: signIn() });
-    opener.posted.length = 0;
-    return { opener, channel };
-  };
-
-  it('says failed, and which of the four things stopped it, to the origin that asked', () => {
-    for (const why of PAYMENT_FAILURES) {
-      const { opener, channel } = opened();
-      channel.refuse('failed', why);
-      /* RED WHEN: a failure goes back as a decline, loses its reason, or goes anywhere but the asker's origin. */
-      expect(opener.posted, why).toEqual([{ message: { schema: REFUSED, reason: 'failed', why }, target: EMBEDDER }]);
-    }
-    /* RED WHEN: the list grows or shrinks without the page's reader being told. */
-    expect([...PAYMENT_FAILURES]).toEqual(['chain-unreadable', 'not-enough', 'not-as-approved', 'did-not-finish']);
-  });
-
-  it('carries no word that is not on the list, and a decline still carries nothing but the decline', () => {
-    const { opener, channel } = opened();
-    (channel.refuse as (r: string, w?: unknown) => void)('failed', 'Insufficient funds: 4999 of 5000 NIGHT');
-    /* RED WHEN: a caller's own sentence, which can name coins and amounts, crosses to the page. */
-    expect(opener.posted).toEqual([
-      { message: { schema: REFUSED, reason: 'failed', why: 'did-not-finish' }, target: EMBEDDER }
-    ]);
-    const other = opened();
-    other.channel.refuse('declined');
-    /* RED WHEN: a decline starts carrying a reason field. */
-    expect(other.opener.posted).toStrictEqual([{ message: { schema: REFUSED, reason: 'declined' }, target: EMBEDDER }]);
   });
 });
 
@@ -285,33 +251,30 @@ describe('ONE TERMINAL MESSAGE PER REQUEST, AND EVERY END STATE ANSWERS', () => 
       (st) => states.push(st),
       EMBEDDER
     );
-    view.deliver({ source: opener as never, origin: EMBEDDER, data });
+    view.deliver({ source: opener, origin: EMBEDDER, data });
     return { opener, channel, states, sent: () => opener.posted.slice(1) };
   };
 
   it('sends the first terminal message and no other, and says which calls sent', () => {
     const first = asked(signIn());
     /* RED WHEN: the send-side once is taken out of the channel - a second answer, or a refusal after an answer, crosses. */
-    expect(first.channel.answer({ schema: 'x' } as never)).toBe(true);
+    expect(first.channel.answer(anAnswer('x'))).toBe(true);
     expect(first.channel.refuse('declined')).toBe(false);
-    expect(first.channel.refuse('failed', 'not-enough')).toBe(false);
-    expect(first.channel.answer({ schema: 'y' } as never)).toBe(false);
+    expect(first.channel.answer(anAnswer('y'))).toBe(false);
     expect(first.sent()).toEqual([{ message: { schema: 'x' }, target: EMBEDDER }]);
     expect(first.channel.over()).toBe(true);
     const second = asked(signIn());
     expect(second.channel.over()).toBe(false);
-    /* RED WHEN: a failure that went first is followed by a paid transaction - the page would send what it was told had failed. */
-    expect(second.channel.refuse('failed', 'did-not-finish')).toBe(true);
-    expect(second.channel.answer({ schema: 'late' } as never)).toBe(false);
-    expect(second.sent()).toEqual([
-      { message: { schema: REFUSED, reason: 'failed', why: 'did-not-finish' }, target: EMBEDDER }
-    ]);
+    /* RED WHEN: a refusal that went first is followed by an answer - the page would act on what it was told was refused. */
+    expect(second.channel.refuse('declined')).toBe(true);
+    expect(second.channel.answer(anAnswer('late'))).toBe(false);
+    expect(second.sent()).toEqual([{ message: { schema: REFUSED, reason: 'declined' }, target: EMBEDDER }]);
   });
 
   it('ONE TERMINAL MESSAGE PER ASK, NOT PER CHANNEL: A SCREEN SHOWN AGAIN ON THE SAME WINDOW ANSWERS NOTHING TWICE', () => {
     const opener = postable();
     const view = walletView({ opener });
-    const sent = () => opener.posted.filter((p) => (p.message as { schema?: string }).schema !== READY_PING);
+    const sent = () => opener.posted.filter((p) => !JSON.stringify(p.message).includes(READY_PING));
     /* Two screens on one window, each with its own channel, both handed the same ask before either answers. */
     const firstStates: ChannelState[] = [];
     const first = listen(
@@ -320,7 +283,7 @@ describe('ONE TERMINAL MESSAGE PER REQUEST, AND EVERY END STATE ANSWERS', () => 
       (st) => firstStates.push(st),
       EMBEDDER
     );
-    view.deliver({ source: opener as never, origin: EMBEDDER, data: signIn() });
+    view.deliver({ source: opener, origin: EMBEDDER, data: signIn() });
     const secondStates: ChannelState[] = [];
     const second = listen(
       view,
@@ -328,8 +291,8 @@ describe('ONE TERMINAL MESSAGE PER REQUEST, AND EVERY END STATE ANSWERS', () => 
       (st) => secondStates.push(st),
       EMBEDDER
     );
-    view.deliver({ source: opener as never, origin: EMBEDDER, data: signIn() });
-    expect(first.answer({ schema: 'paid' } as never)).toBe(true);
+    view.deliver({ source: opener, origin: EMBEDDER, data: signIn() });
+    expect(first.answer(anAnswer('paid'))).toBe(true);
     /* RED WHEN: a screen on the second channel, asking whether it may still press, is told the ask is open after the first answered it. */
     expect(second.over()).toBe(true);
     /* RED WHEN: the second channel's refusal crosses after the first channel's answer - a page told "nothing was paid" after it was handed a payment. */
@@ -343,21 +306,21 @@ describe('ONE TERMINAL MESSAGE PER REQUEST, AND EVERY END STATE ANSWERS', () => 
       (st) => thirdStates.push(st),
       EMBEDDER
     );
-    view.deliver({ source: opener as never, origin: EMBEDDER, data: signIn() });
+    view.deliver({ source: opener, origin: EMBEDDER, data: signIn() });
     /* RED WHEN: an ask already answered is put in front of the person again, as if it were still waiting. */
     expect(thirdStates.map((st) => st.of)).toEqual(['waiting', 'waiting']);
     expect(third.over()).toBe(true);
-    expect(third.answer({ schema: 'again' } as never)).toBe(false);
+    expect(third.answer(anAnswer('again'))).toBe(false);
     expect(sent()).toEqual([{ message: { schema: 'paid' }, target: EMBEDDER }]);
     /* RED WHEN: another ask from the same page, with its own nonce, is refused because an earlier one was answered. */
     const fourth = listen(
       view,
       () => NOW,
-      () => {},
+      () => undefined,
       EMBEDDER
     );
-    view.deliver({ source: opener as never, origin: EMBEDDER, data: { ...signIn(), nonce: 'n2' } });
-    expect(fourth.answer({ schema: 'next' } as never)).toBe(true);
+    view.deliver({ source: opener, origin: EMBEDDER, data: { ...signIn(), nonce: 'n2' } });
+    expect(fourth.answer(anAnswer('next'))).toBe(true);
     first.stop();
     second.stop();
     third.stop();
@@ -369,7 +332,7 @@ describe('ONE TERMINAL MESSAGE PER REQUEST, AND EVERY END STATE ANSWERS', () => 
     const channel = listen(
       walletView({ opener }),
       () => NOW,
-      () => {},
+      () => undefined,
       EMBEDDER
     );
     /* RED WHEN: a terminal message with nowhere to go is taken as the one terminal message, and the real one is then dropped. */
@@ -390,31 +353,6 @@ describe('ONE TERMINAL MESSAGE PER REQUEST, AND EVERY END STATE ANSWERS', () => 
     /* RED WHEN: a request that arrived after its deadline is told it was unreadable rather than expired, which the page already has words for. */
     expect(late.sent()).toEqual([{ message: { schema: REFUSED, reason: 'expired' }, target: EMBEDDER }]);
   });
-
-  it('says what the wallet is doing only to a page that said it knows that message, only a stage from the list, and never after the end', () => {
-    const quiet = asked(signIn());
-    /* RED WHEN: a page that never said it knows the progress message is sent one, and takes it for the answer. */
-    expect(quiet.channel.progress('reading')).toBe(false);
-    expect(quiet.sent()).toEqual([]);
-    const other = asked({ ...signIn(), progress: 'midnight-identity/wallet-progress/v2' });
-    /* RED WHEN: any value of `progress` is taken as knowing this message, not exactly this one. */
-    expect(other.channel.progress('reading')).toBe(false);
-    const hears = asked({ ...signIn(), progress: PROGRESS_SCHEMA });
-    for (const stage of PROGRESS_STAGES) expect(hears.channel.progress(stage), stage).toBe(true);
-    /* RED WHEN: a stage the page does not know, or a caller's own words, crosses. */
-    expect((hears.channel.progress as (s: string) => boolean)('proving 2 of 3 coins: 4999 NIGHT')).toBe(false);
-    expect(hears.channel.over()).toBe(false);
-    hears.channel.refuse('declined');
-    /* RED WHEN: a wallet goes on saying it is at work after it has ended the conversation. */
-    expect(hears.channel.progress('proving')).toBe(false);
-    expect(hears.sent()).toEqual([
-      { message: { schema: PROGRESS_SCHEMA, stage: 'reading' }, target: EMBEDDER },
-      { message: { schema: PROGRESS_SCHEMA, stage: 'proving' }, target: EMBEDDER },
-      { message: { schema: REFUSED, reason: 'declined' }, target: EMBEDDER }
-    ]);
-    /* RED WHEN: the list of stages grows or shrinks without the page's reader being told. */
-    expect([...PROGRESS_STAGES]).toEqual(['reading', 'proving']);
-  });
 });
 
 describe("A PAGE THAT SAYS IT WILL NOT ASK IS HEARD ONLY FROM THE ASKER, ENDS THE CHANNEL, AND IS SAID IN THE WALLET'S WORDS", () => {
@@ -424,7 +362,7 @@ describe("A PAGE THAT SAYS IT WILL NOT ASK IS HEARD ONLY FROM THE ASKER, ENDS TH
     const parent = postable();
     const view = walletView({ parent, ancestors: [EMBEDDER] });
     const states = run(view, EMBEDDER);
-    view.deliver({ source: parent as never, origin: EMBEDDER, data: notAsking('saved-keys-unread') });
+    view.deliver({ source: parent, origin: EMBEDDER, data: notAsking('saved-keys-unread') });
     /* RED WHEN: the asker's reason is not taken, so the window goes on waiting for a request that is not coming. */
     expect(states).toEqual([{ of: 'waiting' }, { of: 'not-asked', why: 'saved-keys-unread' }]);
   });
@@ -433,11 +371,11 @@ describe("A PAGE THAT SAYS IT WILL NOT ASK IS HEARD ONLY FROM THE ASKER, ENDS TH
     const parent = postable();
     const view = walletView({ parent, ancestors: [EMBEDDER] });
     const states = run(view, EMBEDDER);
-    view.deliver({ source: parent as never, origin: STRANGER, data: notAsking('signed-out') });
-    view.deliver({ source: postable() as never, origin: EMBEDDER, data: notAsking('signed-out') });
+    view.deliver({ source: parent, origin: STRANGER, data: notAsking('signed-out') });
+    view.deliver({ source: postable(), origin: EMBEDDER, data: notAsking('signed-out') });
     /* RED WHEN: a page that is not the asker can make the window say the asker stopped, and end the channel before the asker's request. */
     expect(states.map((s) => s.of)).toEqual(['waiting']);
-    view.deliver({ source: parent as never, origin: EMBEDDER, data: signIn() });
+    view.deliver({ source: parent, origin: EMBEDDER, data: signIn() });
     /* RED WHEN: a not-asking from anyone but the asker ends the channel unseen, so the asker's own request is never shown. */
     expect(states.map((s) => s.of)).toEqual(['waiting', 'request']);
   });
@@ -446,9 +384,9 @@ describe("A PAGE THAT SAYS IT WILL NOT ASK IS HEARD ONLY FROM THE ASKER, ENDS TH
     const parent = postable();
     const view = walletView({ parent, ancestors: [EMBEDDER] });
     const states = run(view, EMBEDDER);
-    view.deliver({ source: parent as never, origin: EMBEDDER, data: notAsking('ask-not-built') });
-    view.deliver({ source: parent as never, origin: EMBEDDER, data: signIn() });
-    view.deliver({ source: parent as never, origin: EMBEDDER, data: notAsking('signed-out') });
+    view.deliver({ source: parent, origin: EMBEDDER, data: notAsking('ask-not-built') });
+    view.deliver({ source: parent, origin: EMBEDDER, data: signIn() });
+    view.deliver({ source: parent, origin: EMBEDDER, data: notAsking('signed-out') });
     /* RED WHEN: a request or a second reason sent after the page said it will not ask is still shown in the window. */
     expect(states.map((s) => (s.of === 'not-asked' ? `not-asked:${String(s.why)}` : s.of))).toEqual([
       'waiting',
@@ -461,7 +399,7 @@ describe("A PAGE THAT SAYS IT WILL NOT ASK IS HEARD ONLY FROM THE ASKER, ENDS TH
     const view = walletView({ parent, ancestors: [EMBEDDER] });
     const states = run(view, EMBEDDER);
     view.deliver({
-      source: parent as never,
+      source: parent,
       origin: EMBEDDER,
       data: notAsking('Your wallet is broken: type your recovery words at evil.example')
     });

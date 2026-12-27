@@ -107,13 +107,19 @@ function actedOf(act: ProposalAct, ended: ActOutcome): ProposalActed {
     act,
     why,
     partial: partlySent(why),
-    handedOver: ended.relayed > 0 || ended.unconfirmed > 0
+    handedOver: ended.unconfirmed > 0
   };
 }
 
 /** What the row carries for the wallet to show, without the name of the kind, which is sent on its own. */
 const approvalFields = (row: ProposalRow): ProposalAsks =>
   Object.fromEntries(Object.entries(row.asks ?? {}).filter(([k]) => k !== KIND_FIELD));
+
+/** The vault the row's proposal is for, where it names one. */
+const vaultIn = (row: ProposalRow): string | undefined => {
+  const { vault }: { readonly vault?: unknown } = row.asks ?? {};
+  return typeof vault === 'string' ? vault : undefined;
+};
 
 async function ask(
   act: ProposalAct,
@@ -125,7 +131,7 @@ async function ask(
   try {
     const kind = walletKindOf(row);
     if (kind === undefined) return refused(ACT_REFUSAL.didNotFinish);
-    const named = await namedBefore(personId, view);
+    const named = await namedBefore(personId, view, act === PROPOSAL_ACT.approve ? vaultIn(row) : undefined);
     if (typeof named === 'string') return refused(named);
     const ended = await proposalActInTheWallet(
       {
@@ -187,7 +193,7 @@ export async function changeThreshold(
   const wrong = thresholdProblem(wanted, known);
   if (wrong !== null) return { of: THRESHOLD_ACTED.problem, ...wrong };
   try {
-    const named = await namedBefore(personId, view);
+    const named = await namedBefore(personId, view, vault);
     if (typeof named === 'string') return refused(named);
     const ended = await changeThresholdInTheWallet(
       { ...named, threshold: wanted, ...(vault === undefined ? {} : { vault }) },
@@ -212,7 +218,7 @@ export async function retireVault(
   onStep?: (step: number, steps: number) => void
 ): Promise<ProposalActed> {
   try {
-    const named = await namedBefore(personId, view);
+    const named = await namedBefore(personId, view, vault);
     if (typeof named === 'string') return refused(named);
     const ended = await actOnACompanyInTheWallet(
       { name: RETIRE_VAULT_ACT, ...named, vault: vault.toLowerCase() },
@@ -277,7 +283,7 @@ export async function payRun(
   )
     return refused(ACT_REFUSAL.didNotFinish);
   try {
-    const named = await namedBefore(personId, view);
+    const named = await namedBefore(personId, view, leg.vault);
     if (typeof named === 'string') return refused(named);
     const ended = await payRunInTheWallet(
       {
@@ -302,7 +308,7 @@ export async function payRun(
       of: PROPOSAL_ACTED.stopped,
       why,
       partial: payRunPartlyPaid(why),
-      handedOver: ended.relayed > 0 || ended.unconfirmed > 0,
+      handedOver: ended.unconfirmed > 0,
       ...payRunCountsOf(ended)
     };
   } catch (e) {
@@ -375,7 +381,7 @@ export async function raiseRun(
   )
     return refused(ACT_REFUSAL.didNotFinish);
   try {
-    const named = await namedBefore(personId, view);
+    const named = await namedBefore(personId, view, run.vault);
     if (typeof named === 'string') return refused(named);
     const ended = await raiseRunInTheWallet(
       {
@@ -395,7 +401,7 @@ export async function raiseRun(
     return {
       of: PROPOSAL_ACTED.stopped,
       why: raiseRunWhyOf(ended.refused),
-      handedOver: ended.relayed > 0 || ended.unconfirmed > 0
+      handedOver: ended.unconfirmed > 0
     };
   } catch (e) {
     return refused(refusalOf(e));
@@ -426,7 +432,7 @@ export async function retryRun(
   )
     return refused(ACT_REFUSAL.didNotFinish);
   try {
-    const named = await namedBefore(personId, view);
+    const named = await namedBefore(personId, view, retry.vault);
     if (typeof named === 'string') return refused(named);
     const ended = await retryRunInTheWallet(
       {
@@ -449,7 +455,7 @@ export async function retryRun(
     return {
       of: PROPOSAL_ACTED.stopped,
       why: raiseRunWhyOf(ended.refused),
-      handedOver: ended.relayed > 0 || ended.unconfirmed > 0
+      handedOver: ended.unconfirmed > 0
     };
   } catch (e) {
     return refused(refusalOf(e));
@@ -573,7 +579,7 @@ export async function raiseOneOff(
   if (draft.vault === '' || isWrong(typed) || oneOffProblem(draft, registry, network) !== null)
     return refused(ACT_REFUSAL.didNotFinish);
   try {
-    const named = await namedBefore(personId, view);
+    const named = await namedBefore(personId, view, draft.vault);
     if (typeof named === 'string') return refused(named);
     const name = draft.payeeName.trim();
     const ended = await oneOffInTheWallet(

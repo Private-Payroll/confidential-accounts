@@ -10,6 +10,7 @@ import { newSeatBlinding, type SeatOpening } from 'vaults-core/core/seat-opening
 import { storedSignerLeaf } from 'vaults-core/core/signer-leaf.js';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import { bodyField, bodyString } from 'vaults-core/testing/answer-body.js';
+import { theWalletSendsTo } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 
 type CommitteeKey = ReturnType<typeof committeeKeyFor>;
 
@@ -43,7 +44,8 @@ ledger.removeSigner = onlyThroughTheDoor('removeSigner', ledger.removeSigner.bin
 ledger.setThreshold = onlyThroughTheDoor('setThreshold', ledger.setThreshold.bind(ledger));
 ledger.setVaultThreshold = onlyThroughTheDoor('setVaultThreshold', ledger.setVaultThreshold.bind(ledger));
 ledger.cancel = onlyThroughTheDoor('cancel', ledger.cancel.bind(ledger));
-Object.assign(ledger, {
+/** The same ledger, taking a call a device proved. */
+const takesProvenCalls = Object.assign(ledger, {
   submitProvenCall: async (accountId: string, bytes: Uint8Array, circuit: string) => {
     const built: unknown = JSON.parse(Buffer.from(bytes).toString('utf8'));
     const signer = bodyString(built, 'signer');
@@ -188,3 +190,6 @@ export const walletOf = (
 };
 export const entryOf = (w: Wallet, label: CompanyLabel, account: AccountAddress) =>
   signDirectoryEntry(w.identity, label, account, w.companyKey, w.signing.publicKey, w.seat);
+
+/** The person's own wallet over this file's chain: each call it is handed goes to `company`'s account there. */
+export const sentByTheWalletOf = (company: string) => theWalletSendsTo(company, takesProvenCalls.submitProvenCall);

@@ -158,13 +158,13 @@ export type AccountBuilderAnswer =
   | {
       readonly id: number;
       readonly ok: true;
-      readonly ask: 'governed-call' | 'anchor' | 'seal-to-seat';
+      readonly ask: 'governed-call' | 'seal-to-seat';
       readonly tx: string;
     }
   | {
       readonly id: number;
       readonly ok: true;
-      readonly ask: 'recover-anchor';
+      readonly ask: 'anchor' | 'recover-anchor';
       readonly tx: string;
       readonly placement: AnchorPlacement;
     }
@@ -485,7 +485,7 @@ export const answerAccountAsk = async (
           held: ask.held,
           chain: chainOf(ask.chain)
         });
-        return { id: ask.id, ok: true, ask: 'anchor', tx: toBase64(built.proven) };
+        return { id: ask.id, ok: true, ask: 'anchor', tx: toBase64(built.proven), placement: built.placement };
       }
       case 'recover-anchor': {
         const built = await buildRecoverAnchorCall(d, {

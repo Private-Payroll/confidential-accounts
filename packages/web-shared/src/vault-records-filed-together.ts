@@ -1,31 +1,25 @@
-/*
- * RECORDS FILED AS ONE CHECKED BATCH: a step's vault records, and a company's records sent together (`filedTogether`).
- * A vault filing that is held (`VaultRecordsHeld`) is not sent when its store is
- * asked to file it: it waits, and the store answers a read of that vault's record with it, so a step builds each next
- * version on the one it holds. Then every held filing is sent at once (`filedTogether`): the view checks once that
- * nothing moved before the first write, as it does before one write, then sends each write in order and stops at the
- * first that is refused or whose outcome is not known. What landed before the stop is this device's own, and is
- * entered in the company's records with one entry write; the refused one is answered with the same refusal a filing
- * sent alone gets, and every one after it is not sent and is answered as not filed, so the next attempt files it again.
- * A change found before the first write sends nothing, and every filing of the batch is answered with that change.
+/**
+ * Records filed as one checked batch: a step's vault records held back, or a company's records sent together. Each write
+ * is sent in order with its entry, stopping at the first refused or not known; what landed before it stays filed.
  */
-import { VaultRecordRefused, type SealedPool } from 'vaults-core/midnight/vault-pool.js';
-import type { ManifestEntryBody } from 'vaults-core/midnight/record-manifest.js';
+import { saysNothingWasSent } from 'vaults-core/core/nothing-was-sent.js';
+import type { ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
+import { type SealedPool, VaultRecordRefused } from 'vaults-core/midnight/vault-pool.js';
+
 import type { RecordsEntered } from './record-entered-here.js';
 import type { RecordWrite } from './records-source.js';
 
 /** One record signed and ready to send: its write, its entry, and how the service's answer to it is taken. */
 export interface RecordFiling {
   readonly write: RecordWrite;
-  /** The entry that names it in the company's records, entered once it is filed. */
-  readonly entry: ManifestEntryBody;
-  /** How what was filed is entered: the view's manifest, as this seat signs it. */
-  readonly entered: RecordsEntered;
+  /** The signed entry that names it in the company's records, which its write carries. */
+  readonly entry: ManifestEntry;
+  /** Where the entry of one that landed is kept until the anchor holds it. */
+  readonly entered: Pick<RecordsEntered, 'kept'>;
   /** Throws unless the service's answer names this record, version and body as filed. */
   readonly answered: (answer: unknown) => void;
   /**
-   * What a refusal of it means: resolves when the version the service already holds is this one (it is entered with
-   * the rest), and otherwise throws what a filing sent alone throws for that refusal.
+   * What a refusal of it means: resolves when the version the service already holds is this one, and otherwise throws what a filing sent alone throws for that refusal.
    */
   readonly refused: (cause: unknown) => Promise<void>;
   /** What it is answered with when a write before it in the same batch was refused or its outcome is not known. */
@@ -54,17 +48,13 @@ type FiledOutcome = PromiseSettledResult<void>;
 
 /** The answers of the writes that landed before the one that failed, as the view's write hands them on its error. */
 const answeredBefore = (cause: unknown): readonly unknown[] => {
-  const answered = (cause as { readonly answered?: unknown } | null)?.answered;
+  const answered: unknown = typeof cause === 'object' && cause !== null ? Reflect.get(cause, 'answered') : undefined;
   return Array.isArray(answered) ? answered : [];
 };
 
-const nothingWasSent = (cause: unknown): boolean =>
-  (cause as { readonly nothingWasSent?: unknown } | null)?.nothingWasSent === true;
-
 /**
  * Sends `filings` through `send` (the view's one checked write of a batch) and takes each answer: each filing's
- * outcome, in order. Every filing that landed is entered with one entry write; if entering fails, each of them is
- * answered with that failure, as a filing sent alone is.
+ * outcome, in order. Each write carries its entry, so one that landed is entered.
  */
 export async function filedTogether(
   send: (writes: readonly RecordWrite[]) => Promise<readonly unknown[]>,
@@ -76,29 +66,22 @@ export async function filedTogether(
   try {
     answers = await send(filings.map((f) => f.write));
   } catch (e) {
-    if (nothingWasSent(e)) return filings.map(() => ({ status: 'rejected', reason: e }));
+    if (saysNothingWasSent(e)) return filings.map(() => ({ status: 'rejected', reason: e }));
     cause = e;
     answers = answeredBefore(e);
   }
   const stoppedAt = cause === undefined ? filings.length : answers.length;
   const outcomes: FiledOutcome[] = [];
-  const landed: number[] = [];
   for (const [i, f] of filings.entries()) {
     try {
       if (i < stoppedAt) f.answered(answers[i]);
       else if (i === stoppedAt) await f.refused(cause);
       else throw f.notSent();
-      landed.push(i);
+      f.entered.kept([f.entry]);
       outcomes.push({ status: 'fulfilled', value: undefined });
     } catch (e) {
       outcomes.push({ status: 'rejected', reason: e });
     }
-  }
-  if (landed.length === 0) return outcomes;
-  try {
-    await filings[landed[0]!]!.entered.enter(landed.map((i) => filings[i]!.entry));
-  } catch (e) {
-    for (const i of landed) outcomes[i] = { status: 'rejected', reason: e };
   }
   return outcomes;
 }

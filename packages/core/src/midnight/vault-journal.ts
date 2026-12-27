@@ -6,7 +6,6 @@ import type { Hex } from '../core/crypto.js';
 import type { VaultCoin } from './vault-coins.js';
 import type { DepositAttempt, DepositJournal, PaymentAttempt, PaymentJournal } from './vault-journals.js';
 import {
-  assertNoSignerWouldLoseAccess,
   type FiledPoolVersion,
   openPool,
   passedOverAbove,
@@ -18,6 +17,7 @@ import {
   sealPool
 } from './vault-pool.js';
 import type { AttemptedVaultCalls } from './vault-pool-reconciled.js';
+import { assertNoSeatLosesAccess } from './vault-readers-kept.js';
 
 /** One signer who can open a sealed record here. */
 export interface JournalOpener {
@@ -147,11 +147,7 @@ export class SealedJournal<K extends JournalKind, Line> {
       const to = await this.signers();
       /* Checked against the journal's own wrapped list on every write, so no signer loses the only record of a lost
        * note. */
-      assertNoSignerWouldLoseAccess(
-        now.wrappedFor,
-        to.map((s) => s.id),
-        this.page.called
-      );
+      await assertNoSeatLosesAccess(this.store, now.wrappedFor, to, this.page.called);
       passedOverAbove(this.store, this.vault, this.page.record, now.version);
       const version = now.version + 1;
       const line = lineAt(version);
@@ -185,11 +181,7 @@ export class SealedJournal<K extends JournalKind, Line> {
       const lines = change(now.lines);
       if (lines === null) return false;
       const to = await this.signers();
-      assertNoSignerWouldLoseAccess(
-        now.wrappedFor,
-        to.map((s) => s.id),
-        this.page.called
-      );
+      await assertNoSeatLosesAccess(this.store, now.wrappedFor, to, this.page.called);
       passedOverAbove(this.store, this.vault, this.page.record, now.version);
       try {
         await this.store.put(
