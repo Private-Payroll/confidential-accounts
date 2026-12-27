@@ -26,6 +26,7 @@ import {
   codeOfError,
   type ShownLine,
   type StepContext,
+  type StepEnd,
   StepRefused,
   type Words
 } from './definition.js';
@@ -112,7 +113,7 @@ async function filedHere(r: CompanyReach, read: WindowRead, change: WindowChange
 }
 
 /** The file step: reads the window whole, then signs and files this seat's change, and tells how many have signed it. */
-async function fileTheWindow(ctx: StepContext, r: CompanyReach, seconds: number): Promise<void> {
+async function fileTheWindow(ctx: StepContext, r: CompanyReach, seconds: number): Promise<StepEnd> {
   const read = await recoveryWindowHere(r);
   if ('unread' in read) throw new StepRefused(why('unread', { says: read.unread }));
   const signingSecret = r.seat.signingSecret as Hex;
@@ -120,7 +121,7 @@ async function fileTheWindow(ctx: StepContext, r: CompanyReach, seconds: number)
   const bar = Number(read.here.holders.seatBar);
   if (read.inForce?.seconds === seconds && read.waiting === null) {
     ctx.tell({ state: WINDOW_STATE.inForce, signed: bar, needed: bar });
-    return;
+    return 'not-needed';
   }
   const { change, starts } = changeFiled(
     read,
@@ -138,6 +139,7 @@ async function fileTheWindow(ctx: StepContext, r: CompanyReach, seconds: number)
   );
   const signed = typeof n === 'number' ? n : 0;
   ctx.tell({ state: signed >= bar ? WINDOW_STATE.inForce : WINDOW_STATE.waiting, signed, needed: bar });
+  return signed >= bar ? 'done' : 'needs-approvals';
 }
 
 /** The act: read the company and the seat, the upkeep's first step, file, the upkeep's last step. */
@@ -193,7 +195,7 @@ export function setRecoveryWindowAction(reach: SetRecoveryWindowReach): ActionDe
         run: async (ctx) => {
           const seconds = secondsOf(intent);
           if (typeof seconds !== 'number') throw new StepRefused(seconds);
-          await fileTheWindow(ctx, await read.at(ctx), seconds);
+          return fileTheWindow(ctx, await read.at(ctx), seconds);
         }
       };
       return [seat, upkeep.first, file, upkeep.last];

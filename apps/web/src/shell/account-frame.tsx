@@ -1,40 +1,31 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, useText } from 'vaults-ui';
+
 import { accountFrame, onWaiting, stopWaiting } from '../adapters/session.js';
 
 /** What the browser itself reads: the marks an open panel's library hides the rest of the page with, and the event a guard of the window hears. */
-const BROWSER = { hiddenMarks: ['aria-hidden', 'data-aria-hidden'], focus: 'focus' } as const;
+const BROWSER = {
+  hiddenMarks: ['aria-hidden', 'data-aria-hidden'],
+  focus: 'focus',
+  /* Where focus goes when the button that opened the window can take it no more. */
+  behind: '[data-panel], [data-page-body]'
+} as const;
 
-/**
- * THE PERSON'S ACCOUNT, SHOWN IN THIS PAGE, AND WHAT THE PAGE IS WAITING FOR.
- *
- * The account's own screen is in the frame, where this page can draw nothing:
- * whatever the person approves, they approve there. This page draws a line
- * saying it is waiting, and a way out that puts the account away and stops
- * the request, so a page never holds the account on screen with nothing able
- * to close it. The frame sits beside the screen and is never moved while it is
- * in use, because moving a frame reloads what is in it. It is drawn afresh only
- * when the application passes between a visitor, a signed-in person and a
- * service it cannot reach, and by then no request is waiting on it.
- *
- * It stacks above the right-hand panel, a modal sheet at layer 50 that switches
- * off presses outside itself: the account's window is at layer 60 and takes
- * presses, so a window opened from a panel can be pressed.
- *
- * IT IS DRAWN IN THE PAGE'S BODY, NOT IN THE APPLICATION'S ROOT, because an
- * open panel tells assistive tools that everything outside it is not there,
- * and a window inside the root would go with it. While it is shown it is
- * never hidden from them, and it is a dialog of its own. When it is shown,
- * focus goes into the account (the frame), so a keyboard can use it, and when
- * it is put away focus goes back to where it was. The right-hand panel lets
- * focus into it (`useLeaveTheWalletWindowItsOwn`).
+/*
+ * The frame is drawn once and never moved, since moving it reloads what is in it, and in the page's body, above the
+ * right-hand panel, since an open panel hides the rest of the application's root from assistive tools and from presses.
  */
+
+/** The person's account, shown in this page, what the page waits for in it, and the way to put it away. */
 export function AccountFrame() {
   const t = useText();
-  const [shown, setShown] = useState<boolean>(accountFrame.shown());
+  const [state, setState] = useState(accountFrame.state());
+  const shown = state !== 'away';
+  /* The account has ended what it was asked and is left open for the person to read: nothing is waited for any more. */
+  const over = state === 'over';
   const [waiting, setWaiting] = useState(false);
-  useEffect(() => accountFrame.onShown(setShown), []);
+  useEffect(() => accountFrame.onState(setState), []);
   useEffect(() => onWaiting(setWaiting), []);
   const card = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement | null>(null);
@@ -67,19 +58,20 @@ export function AccountFrame() {
     frame.current?.focus();
     return () => {
       const now = node.ownerDocument.activeElement;
-      if (
-        was instanceof HTMLElement &&
-        was.isConnected &&
-        (now === null || now === node.ownerDocument.body || node.contains(now))
-      )
+      if (now !== null && now !== node.ownerDocument.body && !node.contains(now)) return;
+      if (was instanceof HTMLElement && was !== node.ownerDocument.body && !node.contains(was)) {
         was.focus();
+        if (node.ownerDocument.activeElement === was) return;
+      }
+      /* The action is over, so its button may be gone or switched off: on to what the page now shows. */
+      const behind = [...node.ownerDocument.querySelectorAll<HTMLElement>(BROWSER.behind)].at(-1);
+      if (behind === undefined) return;
+      behind.tabIndex = -1;
+      behind.focus();
     };
   }, [shown]);
-  /*
-   * Tab goes round inside the window: past the account's last control to the stop button, and back past the stop
-   * button to the account, and never on to the page behind it, which the window covers. Heard as the guards'
-   * own `focus`, not React's `onFocus`, which the panel does not let through (`useLeaveTheWalletWindowItsOwn`).
-   */
+  /* Tab goes round inside the window and never on to the page behind it. Heard as the guards' own `focus`, not React's
+   * `onFocus`, which the panel does not let through (`useLeaveTheWalletWindowItsOwn`). */
   useEffect(() => {
     const ends: [HTMLElement | null, () => void][] = [
       [start.current, () => frame.current?.focus()],
@@ -93,12 +85,12 @@ export function AccountFrame() {
   return createPortal(
     <div
       ref={card}
-      className="pointer-events-auto fixed inset-0 z-[60] flex items-center justify-center bg-foreground/20 p-4 backdrop-blur-xs"
+      className="pointer-events-auto fixed inset-0 z-[60] flex items-center-safe justify-center overflow-y-auto bg-foreground/20 p-4 backdrop-blur-xs max-[22rem]:px-0"
       hidden={!shown}
       data-account-frame
     >
       <div
-        className="flex w-full max-w-md flex-col gap-3 rounded-xl bg-background p-4 shadow-lg ring-1 ring-foreground/10"
+        className="flex max-h-full min-h-[29rem] w-full max-w-md flex-col gap-3 rounded-xl bg-background p-4 shadow-lg ring-1 ring-foreground/10 max-[22rem]:rounded-none"
         role="dialog"
         aria-modal={true}
         aria-labelledby={title}
@@ -107,21 +99,25 @@ export function AccountFrame() {
         <div className="flex items-start justify-between gap-3" role="status">
           <div className="flex flex-col gap-1">
             <strong className="text-sm font-medium" id={title}>
-              {t('accountFrame.waiting')}
+              {over ? t('accountFrame.over') : t('accountFrame.waiting')}
             </strong>
             <p className="text-xs text-muted-foreground">
-              {waiting ? t('accountFrame.nothingSignedYet') : t('accountFrame.open')}
+              {over
+                ? t('accountFrame.readThenClose')
+                : waiting
+                  ? t('accountFrame.nothingSignedYet')
+                  : t('accountFrame.open')}
             </p>
           </div>
           <Button ref={stop} variant="outline" size="sm" onClick={stopWaiting} data-action="stop-waiting">
-            {t('accountFrame.stop')}
+            {over ? t('accountFrame.close') : t('accountFrame.stop')}
           </Button>
         </div>
         <iframe
           ref={mountFrame}
           title={t('accountFrame.title')}
           allow={accountFrame.allow}
-          className="h-[36rem] w-full rounded-lg border"
+          className="h-[36rem] min-h-[23rem] w-full shrink rounded-lg border"
         />
         <span ref={end} className="sr-only" tabIndex={0} data-focus-guard="end" />
       </div>

@@ -98,7 +98,7 @@ export function admitSignerAction(reach: AdmitSignerReach): ActionDefinition {
             ) {
               read.renew();
               ctx.tell({ state: ADMIT_STATE.alreadyAdmitted });
-              return;
+              return 'not-needed';
             }
             await admitSignerHere(
               { ...roster, commitments },

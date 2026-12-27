@@ -200,14 +200,14 @@ export function approveStep(
           approvals: before.approvals,
           ...(before.needed === undefined ? {} : { needed: before.needed })
         });
-        return;
+        return 'not-needed';
       }
       if (kind.changesTheCompany && before.outrun === true) throw new StepRefused(kind.why('outrun'));
       if (before.expired === true) throw new StepRefused(kind.why('expired'));
       const held = await r.holders();
       let counted = false;
       let approvedNow = false;
-      if (!counted && !atTheBar(before, kind.needed(before, held, intent))) {
+      if (!atTheBar(before, kind.needed(before, held, intent))) {
         const handed: Handed = { over: false };
         try {
           await kind.approve(ctx, r, intent, here.round, handed);
@@ -235,6 +235,7 @@ export function approveStep(
         approvals: after.approvals,
         ...(here.needed === null ? {} : { needed: here.needed })
       });
+      return approvedNow ? 'done' : 'not-needed';
     }
   };
 }
@@ -302,7 +303,7 @@ export function carryStep(
   return {
     title,
     run: async (outer) => {
-      if (here.round === null) return;
+      if (here.round === null) return 'not-needed';
       const round = here.round;
       let account = '';
       const ctx = carrying(outer, kind, intent, round, () => account);
@@ -319,7 +320,7 @@ export function carryStep(
       const told = { approvals: now.approvals, ...(needed === null ? {} : { needed }) };
       if (!atTheBar(now, needed)) {
         ctx.tell({ state: CARRY_STATE.waiting, ...told });
-        return;
+        return 'needs-approvals';
       }
       const handed: Handed = { over: false };
       let carried: void | { readonly state: string };
@@ -335,6 +336,7 @@ export function carryStep(
         throw new StepRefused(kind.why(mayBeSent ? 'may-be-sent' : 'not-carried', { says: said(e) }), codeOfError(e));
       }
       ctx.tell({ state: carried?.state ?? CARRY_STATE.carried, ...told });
+      return carried?.state === undefined ? 'done' : 'needs-approvals';
     }
   };
 }

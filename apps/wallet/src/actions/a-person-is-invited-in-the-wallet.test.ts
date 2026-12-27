@@ -615,7 +615,7 @@ describe('SOMEBODY IS INVITED FROM THE WALLET, WITH ITS OWN SEAT', () => {
     expect(shown).toEqual([
       { key: 'act.invite.over.link', values: { name: 'Dee', link: invitationLink('https://app.example', made) } }
     ]);
-    expect(WORDS['act.invite.over.link']).toMatch(/\{link\}/u);
+    expect(WORDS['act.invite.over.link']).toMatch(/send it only to them/u);
   });
 
   it("a token a page gives for a signer is not the invitation's: the wallet makes its own", async () => {

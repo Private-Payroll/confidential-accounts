@@ -7,26 +7,21 @@ import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Button, useText } from 'vaults-ui';
 
+import { StopBar } from '../components/ask-bar.js';
 import { type Consent, FRAMING } from '../framing.js';
+import { ConsentRefused } from '../screens/approve-consent-refused.js';
 import { useSession } from '../session.js';
-import { ActWhatItDoes, say, type ShownState, stepsOf, useShown } from './act-said-in-its-window.js';
+import { ActWhatItDoes, type ShownState, useShown } from './act-said-in-its-window.js';
 import type { Asks } from './action-run-shapes.js';
+import { ActionSteps } from './action-steps.js';
 import { ConfirmWhatWasRead } from './confirm-what-was-read.js';
-import type { ActionDefinition, ActionStep, WalletRecord, Words } from './definition.js';
+import type { ActionDefinition, WalletRecord, Words } from './definition.js';
 import { keepTheEnd } from './ended-here.js';
+import { stepsOf } from './how-it-ended.js';
 import type { RunState } from './run.js';
 import { runAction } from './run.js';
-
-/** How the running window lists step `n`: passed steps are done, or not needed when the step says nothing was owed of it. */
-export const stepStateOf = (
-  step: ActionStep,
-  n: number,
-  at: RunState
-): 'done' | 'not-needed' | 'running' | 'waiting' => {
-  if (n === at.step) return 'running';
-  if (n > at.step) return 'waiting';
-  return step.notNeeded?.(at.told ?? {}) === true ? 'not-needed' : 'done';
-};
+import { stateWhileItRuns, type StepShown, stepsShown } from './step-words.js';
+import { HeadlineWithItsSite, say } from './window-lines.js';
 
 /** What running an action needs of its window. */
 interface ActionToRun {
@@ -120,54 +115,68 @@ function useActionRun(
   return { state, asked, halt: () => stop.current?.abort() };
 }
 
+/** The step the action is at, read aloud each time it changes; it stays in the window for as long as the action runs. */
+function StepSaid({ steps, at }: { readonly steps: readonly StepShown[]; readonly at: RunState }): ReactNode {
+  const t = useText();
+  const now = steps[at.step - 1];
+  return (
+    <p className="sr-only" role="status" data-act-said>
+      {now !== undefined &&
+        t('act.running.said', {
+          step: at.step,
+          steps: at.steps,
+          what: say(t, now.title),
+          state: t(`act.step.${now.state}`)
+        })}
+    </p>
+  );
+}
+
 /** The steps while they run, and Stop beside every one of them. */
 function RunningSteps({
   steps,
   at,
   onStop
 }: {
-  readonly steps: readonly ActionStep[];
+  readonly steps: readonly StepShown[];
   readonly at: RunState;
   readonly onStop: () => void;
 }): ReactNode {
   const t = useText();
   const [stopping, setStopping] = useState(false);
+  /* The press that brought this up has gone with its button: a keyboard or a screen reader carries on from the title. */
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+  }, []);
   return (
     <>
-      <h1 data-act-running data-headline>
-        {t('act.running.title', { step: at.step, steps: at.steps })}
-      </h1>
-      <p className="lede">{t('act.running.lede')}</p>
-      <ol className="m-0 ps-6" data-act-steps>
-        {steps.map((step, i) => {
-          const n = i + 1;
-          const where = stepStateOf(step, n, at);
-          return (
-            <li key={i} className="text-sm" data-step={n} data-step-state={where}>
-              {say(t, step.title)} <span className="text-muted-foreground">{t(`act.step.${where}`)}</span>
-            </li>
-          );
-        })}
-      </ol>
-      <div
-        className="sticky bottom-0 z-10 -mx-1 flex flex-col gap-2 border-t border-border bg-background px-1 py-3"
-        data-ask-actions
-      >
-        <Button
-          size="lg"
-          type="button"
-          variant="outline"
-          data-act-stop
-          disabled={stopping}
-          onClick={() => {
-            setStopping(true);
-            onStop();
-          }}
-        >
-          {t('act.stop')}
-        </Button>
-        <p className="m-0 text-sm text-muted-foreground">{t(stopping ? 'act.stopping' : 'act.stop-why')}</p>
+      <div className="flex flex-col gap-1">
+        <h1 ref={heading} tabIndex={-1} className="mb-0" data-act-running data-headline>
+          {t('act.running.title', { step: at.step, steps: at.steps })}
+        </h1>
+        <p className="m-0 text-sm text-muted-foreground">{t('act.running.lede')}</p>
       </div>
+      <ActionSteps steps={steps} />
+      <StopBar
+        buttons={
+          <Button
+            size="lg"
+            type="button"
+            variant="outline"
+            data-act-stop
+            disabled={stopping}
+            onClick={() => {
+              setStopping(true);
+              onStop();
+            }}
+          >
+            {t('act.stop')}
+          </Button>
+        }
+      >
+        <p>{t(stopping ? 'act.stopping' : 'act.stop-why')}</p>
+      </StopBar>
     </>
   );
 }
@@ -196,7 +205,9 @@ function ApproveHere({
   return (
     <>
       <h1 data-ask-window="act" data-headline>
-        {t(action.headline, { origin: request.requester.origin })}
+        <HeadlineWithItsSite site={request.requester.origin}>
+          {t(action.headline, { origin: request.requester.origin })}
+        </HeadlineWithItsSite>
       </h1>
       <ActWhatItDoes request={request} action={action} shown={shown} />
       {payingFrom}
@@ -214,11 +225,7 @@ function ApproveHere({
           {t('ask.decline')}
         </Button>
       </div>
-      {!consent.ok && (
-        <p className="m-0 w-full text-sm text-muted-foreground" data-consent-refused>
-          {consent.says}
-        </p>
-      )}
+      <ConsentRefused consent={consent} />
     </>
   );
 }
@@ -268,10 +275,18 @@ export function ActionRunner({
     );
   }
   const steps = stepsOf(action, request);
-  const at = state ?? { step: 1, steps: Math.max(1, steps.length) };
-  return asked === null ? (
-    <RunningSteps steps={steps} at={at} onStop={halt} />
-  ) : (
-    <ConfirmWhatWasRead {...asked} framing={framing} step={at.step} steps={at.steps} />
+  const at = state ?? { step: 1, steps: Math.max(1, steps.length), passed: [] };
+  const listed = stepsShown(steps, stateWhileItRuns(at, asked !== null), at.proposingApproves);
+  /* As tall as the window under the line that says whose wallet this is, so Stop stands in one place while steps run
+   * and while one asks, and a press meant for it never lands on Confirm. */
+  return (
+    <div className="-mb-4 flex min-h-[calc(100svh-3rem)] flex-col gap-4">
+      <StepSaid steps={listed} at={at} />
+      {asked === null ? (
+        <RunningSteps steps={listed} at={at} onStop={halt} />
+      ) : (
+        <ConfirmWhatWasRead {...asked} framing={framing} step={at.step} listed={listed} />
+      )}
+    </div>
   );
 }

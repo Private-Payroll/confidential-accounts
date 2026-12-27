@@ -241,7 +241,7 @@ export function setPolicyAction(reach: SetPolicyReach, act: SetPolicyAct): Actio
       const carry: ActionStep = {
         title: { key: `act.${act}.step.carry` },
         run: async (ctx) => {
-          if (here.round !== null) await kind.carry!(here, read, filed)[0]!.run(ctx);
+          return here.round === null ? 'not-needed' : kind.carry!(here, read, filed)[0]!.run(ctx);
         }
       };
       return [seat, upkeep.first, raise, carry, upkeep.last];

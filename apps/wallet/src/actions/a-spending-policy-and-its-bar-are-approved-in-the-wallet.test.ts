@@ -363,8 +363,8 @@ describe('A SPENDING POLICY ANOTHER SIGNER RAISED IS APPROVED AND CARRIED OUT IN
     const titleOf = (fields: Record<string, string>) =>
       approveProposalAction(reach()).steps(intent(fields))[0]!.title.key;
     expect(titleOf(POLICY)).toBe('act.approve-proposal.step.seat-and-confirm');
-    expect(WORDS['act.approve-proposal.step.seat-and-confirm']).toMatch(
-      /what you approve, and show it to you to confirm/u
+    expect(WORDS['act.approve-proposal.step.seat-and-confirm.detail']).toMatch(
+      /what you approve, then shows it to you\. Nothing is signed or sent until you confirm/u
     );
     expect(titleOf({ kind: 'policy-bar', bar: '2' })).toBe('act.approve-proposal.step.seat');
   });

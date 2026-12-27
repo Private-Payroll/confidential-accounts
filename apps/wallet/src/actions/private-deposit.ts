@@ -217,6 +217,7 @@ export function privateDepositAction(reach: DepositReach): ActionDefinition {
             const doors = depositDoorsFor(ctx, r, reach, asked, wallet);
             const done = await depositIntoCompanyVault(doors, asked.vault, asked.money);
             const created = bare(done.note.createdIn ?? '');
+            if (done.notYetSpendable !== undefined) ctx.show({ key: 'act.private-deposit.end.not-yet-spendable' });
             ctx.tell({
               state: done.notYetSpendable === undefined ? DEPOSIT_STATE.recorded : DEPOSIT_STATE.notYetSpendable,
               ...(HEX64.test(created) ? { created } : {})

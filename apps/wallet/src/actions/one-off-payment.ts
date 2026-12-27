@@ -82,6 +82,7 @@ import {
   type ProposalKind,
   type ReadCompany
 } from './proposal-kinds.js';
+import { saidWhetherProposingApproves } from './proposing-approves.js';
 import { ActionStopped } from './run.js';
 import { UPKEEP_CHECK, upkeepShown, upkeepSteps } from './upkeep.js';
 import { vaultCalled } from './vault-named.js';
@@ -247,13 +248,12 @@ const paymentShown = (intent: ActIntent, network: NetworkName, registry: AssetRe
 function oneOffCarry(reach: OneOffPaymentReach, read: ReadCompany, here: Approving): readonly ActionStep[] {
   const charge: ActionStep = {
     title: { key: 'act.one-off-payment.step.charge' },
-    notNeeded: (said) => said['state'] === ONE_OFF_STATE.awaitingApprovals || said['charge'] === ONE_OFF_CHARGE.none,
     run: async (ctx) => {
       if (here.round === null || here.standing === null) throw new StepRefused(why('closed'));
       if (!atTheBar(here.standing, here.needed)) {
         here.short = true;
         ctx.tell({ state: ONE_OFF_STATE.awaitingApprovals });
-        return;
+        return 'needs-approvals';
       }
       const r = await read.at(ctx);
       const pure = await pureCircuits();
@@ -273,7 +273,7 @@ function oneOffCarry(reach: OneOffPaymentReach, read: ReadCompany, here: Approvi
           await keptPaymentSettled(ctx, r, reach, toPay.order.vault);
           here.paid = true;
           ctx.tell({ charge: ONE_OFF_CHARGE.none });
-          return;
+          return 'not-needed';
         }
         const charged = await chargeWith(
           { ...payDoorsFor(ctx, r, reach, handed), records, accountId: r.accountId },
@@ -282,6 +282,7 @@ function oneOffCarry(reach: OneOffPaymentReach, read: ReadCompany, here: Approvi
         );
         if (charged.state === 'charged') ctx.tell({ state: ONE_OFF_STATE.charged, charge: ONE_OFF_CHARGE.charged });
         else ctx.tell({ charge: charged.state === 'no-policy' ? ONE_OFF_CHARGE.none : ONE_OFF_CHARGE.already });
+        return charged.state === 'no-policy' ? 'not-needed' : 'done';
       } catch (e) {
         if (e instanceof LegNotRaisedHere) throw new StepRefused(why('not-found', { says: e.message }));
         if (e instanceof ChargeNotYetSeen) throw new StepRefused(why('charge-not-seen'));
@@ -291,7 +292,7 @@ function oneOffCarry(reach: OneOffPaymentReach, read: ReadCompany, here: Approvi
           if (since === 'paid') {
             here.paid = true;
             ctx.tell({ charge: ONE_OFF_CHARGE.none });
-            return;
+            return 'not-needed';
           }
           if (since !== null) throw new StepRefused(why('payment-on-its-way', { says: since.message }));
         }
@@ -299,7 +300,7 @@ function oneOffCarry(reach: OneOffPaymentReach, read: ReadCompany, here: Approvi
           here.short = true;
           if (standing.outrun === true && standing.removals === undefined) throw new StepRefused(why('outrun'));
           ctx.tell({ state: ONE_OFF_STATE.awaitingApprovals });
-          return;
+          return 'needs-approvals';
         }
         if (handed.over && !(e instanceof StepRefused || e instanceof ActionStopped)) {
           /* A charge refused after it was handed over: a proposal the chain shows closed meanwhile is not charged again. */
@@ -307,19 +308,19 @@ function oneOffCarry(reach: OneOffPaymentReach, read: ReadCompany, here: Approvi
           const now = (await records.roundsOnChain!([id]).catch(() => ({}) as Record<string, RoundOnChain>))[id];
           if (now?.held === 'closed') throw new StepRefused(why('closed'));
         }
-        refusedAfter(e, handed, 'not-charged', 'charge-may-be-sent');
+        return refusedAfter(e, handed, 'not-charged', 'charge-may-be-sent');
       }
     }
   };
 
   const pay: ActionStep = {
     title: { key: 'act.one-off-payment.step.pay' },
-    notNeeded: (said) => said['state'] === ONE_OFF_STATE.awaitingApprovals,
     run: async (ctx) => {
-      if (here.round === null || here.standing === null || here.short || !atTheBar(here.standing, here.needed)) return;
+      if (here.round === null || here.standing === null || here.short || !atTheBar(here.standing, here.needed))
+        return 'needs-approvals';
       if (here.paid) {
         ctx.tell({ state: ONE_OFF_STATE.alreadyPaid });
-        return;
+        return 'not-needed';
       }
       const r = await read.at(ctx);
       const pure = await pureCircuits();
@@ -337,7 +338,7 @@ function oneOffCarry(reach: OneOffPaymentReach, read: ReadCompany, here: Approvi
         if (payment.paid === true) {
           await keptPaymentSettled(ctx, r, reach, order.vault);
           ctx.tell({ state: ONE_OFF_STATE.alreadyPaid });
-          return;
+          return 'not-needed';
         }
         const doors = payDoorsFor(ctx, r, reach, handed);
         if (order.form === 'shielded') await payPrivatelyFromCompanyVault(doors, { order, payment });
@@ -347,6 +348,7 @@ function oneOffCarry(reach: OneOffPaymentReach, read: ReadCompany, here: Approvi
             { order, payment }
           );
         ctx.tell({ state: ONE_OFF_STATE.paid });
+        return 'done';
       } catch (e) {
         if (e instanceof LegNotRaisedHere) throw new StepRefused(why('not-found', { says: e.message }));
         if (e instanceof PaymentNotYetSeen || e instanceof PublicPaymentNotYetSeen)
@@ -362,9 +364,9 @@ function oneOffCarry(reach: OneOffPaymentReach, read: ReadCompany, here: Approvi
           if (here.standing.outrun === true && here.standing.removals === undefined)
             throw new StepRefused(why('outrun'));
           ctx.tell({ state: ONE_OFF_STATE.awaitingApprovals });
-          return;
+          return 'needs-approvals';
         }
-        refusedAfter(e, handed, 'not-paid', 'payment-not-seen');
+        return refusedAfter(e, handed, 'not-paid', 'payment-not-seen');
       }
     }
   };
@@ -487,7 +489,7 @@ export function oneOffPaymentAction(reach: OneOffPaymentReach): ActionDefinition
       const seat: ActionStep = {
         title: { key: 'act.one-off-payment.step.seat' },
         run: async (ctx) => {
-          await read.at(ctx);
+          saidWhetherProposingApproves(ctx, (await read.at(ctx)).seat, intent);
         }
       };
       const upkeep = upkeepSteps({ reach: read.at, renew: read.renew }, kind.upkeep ?? {});

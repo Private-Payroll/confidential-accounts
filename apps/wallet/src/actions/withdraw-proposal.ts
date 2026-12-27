@@ -28,6 +28,7 @@ import {
   codeOfError,
   type ShownLine,
   type StepContext,
+  type StepEnd,
   StepRefused,
   type Words
 } from './definition.js';
@@ -50,6 +51,14 @@ const SEALED_NEVER: Readonly<Record<string, string>> = Object.fromEntries(
     k.sealedAs !== undefined && k.never !== undefined && neverWithdrawn(k) ? [[k.sealedAs, k.never] as const] : []
   )
 );
+
+/** What the step says of each outcome: only a proposal the chain shows withdrawn is said as withdrawn. */
+const ENDS_AS: Readonly<Record<WithdrawalOutcome, StepEnd>> = {
+  withdrawn: 'done',
+  'withdrawn-or-closed': 'not-finished',
+  'closed-otherwise': 'not-finished',
+  'records-withdrawn-not-on-chain': 'not-finished'
+};
 
 const NAMED = ['record', 'proposal', 'kind'] as const;
 const kindAsked = (intent: ActIntent): KindInTheWallet | null => kindInTheWallet(intent.fields['kind'] ?? '');
@@ -139,6 +148,9 @@ export function withdrawProposalAction(reach: WithdrawProposalReach): ActionDefi
             );
           }
           ctx.tell({ state, proposal });
+          if (state === 'withdrawn-or-closed' || state === 'closed-otherwise')
+            ctx.show({ key: 'act.withdraw-proposal.end.closed-otherwise' });
+          return ENDS_AS[state];
         }
       };
       return [seat, withdraw];

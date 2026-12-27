@@ -1,12 +1,11 @@
-import type * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
-import { cn } from 'vaults-ui/lib/utils';
 import { Slot } from 'radix-ui';
+import type * as React from 'react';
+import { cn } from 'vaults-ui/lib/utils';
 
 /*
- * shadcn's item, less the four parts nothing here draws: its group, its
- * separator, its header and its footer. Fetch them again through the kit's
- * door when a screen needs one.
+ * shadcn's item, less the parts nothing here draws (its group, separator, header and footer), and with a second content
+ * that gives way to the first, so a long value wraps inside its row.
  */
 
 const itemVariants = cva(
@@ -87,7 +86,7 @@ function ItemContent({ className, ...props }: React.ComponentProps<'div'>) {
     <div
       data-slot="item-content"
       className={cn(
-        'flex flex-1 flex-col gap-1 group-data-[size=xs]/item:gap-0 [&+[data-slot=item-content]]:flex-none',
+        'flex flex-1 flex-col gap-1 group-data-[size=xs]/item:gap-0 [&+[data-slot=item-content]]:min-w-0 [&+[data-slot=item-content]]:flex-initial',
         className
       )}
       {...props}
@@ -125,4 +124,4 @@ function ItemActions({ className, ...props }: React.ComponentProps<'div'>) {
   return <div data-slot="item-actions" className={cn('flex items-center gap-2', className)} {...props} />;
 }
 
-export { Item, ItemMedia, ItemContent, ItemActions, ItemTitle, ItemDescription };
+export { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle };

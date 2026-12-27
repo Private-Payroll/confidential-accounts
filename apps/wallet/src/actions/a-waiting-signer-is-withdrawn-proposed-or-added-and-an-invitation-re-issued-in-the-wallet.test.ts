@@ -289,7 +289,7 @@ const REACH = {
   reachFor: async () => reachOf()
 };
 const run = async (
-  a: { steps: (i: ActIntent) => readonly { run: (c: StepContext) => Promise<void> }[] },
+  a: { steps: (i: ActIntent) => readonly { run: (c: StepContext) => Promise<unknown> }[] },
   i: ActIntent,
   ctx: StepContext
 ): Promise<void> => {

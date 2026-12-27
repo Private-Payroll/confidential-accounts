@@ -770,7 +770,8 @@ describe('the upkeep says what it could not do, and stops only for what the page
     const { ctx, told } = ctxWith('private-deposit');
     const u = upkeepSteps(company().doors, {});
     /* RED WHEN: a deposit recorded is reported as failed because what the upkeep owes could not be done, inviting a second deposit. */
-    await expect(u.first.run(ctx)).resolves.toBeUndefined();
+    /* RED WHEN: earlier work this wallet could not finish is listed as done. */
+    await expect(u.first.run(ctx)).resolves.toBe('not-finished');
     await expect(u.last.run(ctx)).resolves.toBeUndefined();
     expect(told).toEqual({ upkeep: UPKEEP.partial, anchored: 0 });
   });
@@ -793,7 +794,7 @@ describe('the upkeep says what it could not do, and stops only for what the page
     /* RED WHEN: a proposal written down with nothing for the chain, refused by the service, stops the step as something that may have been sent. */
     await expect(
       upkeepSteps(company([withItsView(reachWith(), bare.ctx)]).doors, {}).first.run(bare.ctx)
-    ).resolves.toBeUndefined();
+    ).resolves.toBe('not-finished');
     expect(bare.calls).toContain('POST /api/accounts/acc_1/proposals');
   });
 

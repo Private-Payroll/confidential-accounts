@@ -248,6 +248,8 @@ export function retireVaultAction(reach: RetireVaultReach): ActionDefinition {
             approvals: found.onChain.approvals,
             needed: here.needed ?? 0
           });
+          /* One another signer had raised is carried on from here with nothing sent, and takes no approval of this seat. */
+          return handed.over ? 'done' : 'not-needed';
         }
       };
       /* The record the raise found names the retire carried, whatever the page named. */

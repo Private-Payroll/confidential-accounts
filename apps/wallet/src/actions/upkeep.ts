@@ -34,7 +34,14 @@ import { giveEachVaultSecretHere } from 'vaults-web-shared/vault-secret-given.js
 import { seatsWithNoRightsRead } from './approvers-here.js';
 import { enteredFor, governanceRecordsFor } from './company-doors-of-the-step.js';
 import { type CompanyReach } from './company-reach.js';
-import { type ActionStep, type ShownLine, type StepContext, StepRefused, type Words } from './definition.js';
+import {
+  type ActionStep,
+  type ShownLine,
+  type StepContext,
+  type StepEnd,
+  StepRefused,
+  type Words
+} from './definition.js';
 import { grantsFilingDoorsIn } from './grant-read.js';
 import { stopsFor } from './leaving-read-in-the-wallet.js';
 import { payKeyChangedInTheUpkeep } from './pay-key-rotated-here.js';
@@ -310,12 +317,24 @@ const NOT_YET_ANCHORED = /not yet anchored/u;
  */
 export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { readonly ownEntry?: boolean } = {}) {
   let partial = false;
+  let payKeyWaits = false;
+  const waits = (): void => {
+    payKeyWaits = true;
+  };
+  /* A change that waits for other signers says so before anything else that was left. */
+  const endOf = (ctx: StepContext, didAnything: boolean): StepEnd => {
+    ctx.tell({ upkeep: partial ? UPKEEP.partial : UPKEEP.done });
+    if (payKeyWaits) return 'needs-approvals';
+    if (partial) return 'not-finished';
+    return didAnything ? 'done' : 'not-needed';
+  };
   const offersRefused: string[] = [];
   /* Something left for the next seat action; an offer of vault keys the fold refused is named, seat and reason, to the person in this window. */
   const left = (offerRefused?: string): void => {
     partial = true;
     if (offerRefused !== undefined) offersRefused.push(offerRefused);
   };
+  const payKeyDoors = { rotationDoorsIn, left, waits, pause: pauseUntil };
   /* Why who is leaving went unread for the anchor: its own line with its own remedy, said once for each step. */
   const leavingUnread = (ctx: StepContext) => {
     const said = new Set<string>();
@@ -396,7 +415,7 @@ export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { rea
       }
       const at = r;
       const sealed = async (key: Hex) => payKeySealedHere(ctx, at, w, left, payKeySealingIn(at, true, key));
-      if (await payKeyChangedInTheUpkeep(r, ctx, { rotationDoorsIn, left, pause: pauseUntil, sealed })) changed = true;
+      if (await payKeyChangedInTheUpkeep(r, ctx, { ...payKeyDoors, sealed })) changed = true;
       w.rethrow();
       /* The read grants in force, wrapped again to the company's newest key and sealed to every seat, when owed. */
       const rewrapped = await grantsWrappedAgainHere(grantsFilingDoorsIn(r)).catch((e: unknown) => {
@@ -429,8 +448,8 @@ export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { rea
       const unread = await orLeft(seatsWithNoRightsRead(r), [], left);
       w.rethrow();
       if (changed) company.renew();
-      ctx.tell({ upkeep: partial ? UPKEEP.partial : UPKEEP.done });
       whatIsLeftShown(ctx, offersRefused, unread);
+      return endOf(ctx, changed || rotated?.state === 'rotated');
     }
   };
 

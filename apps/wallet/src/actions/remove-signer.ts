@@ -512,7 +512,7 @@ export function removeSignerAction(reach: RemoveSignerReach, within?: RemovalWit
               return stoppedAs(e, handed, 'not-finished', why);
             }
             ctx.tell({ state: REMOVE_SIGNER_STATE.carried });
-            return;
+            return 'not-needed';
           }
           let out: RemovalOutcome;
           try {
@@ -537,7 +537,12 @@ export function removeSignerAction(reach: RemoveSignerReach, within?: RemovalWit
           });
         }
       };
-      const carry = carryStep(kind, intent, read, here, { key: 'act.remove-signer.step.carry' }, carryOutFor(reach));
+      const carrying = carryStep(kind, intent, read, here, { key: 'act.remove-signer.step.carry' }, carryOutFor(reach));
+      /* A removal carried out before and finished by this act is done here; only the proposing of it was not needed. */
+      const carry: ActionStep = {
+        title: carrying.title,
+        run: async (ctx) => (finishing ? 'done' : carrying.run(ctx))
+      };
       return [seat, upkeep.first, raise, carry, upkeep.last];
     }
   } satisfies ActionDefinition);

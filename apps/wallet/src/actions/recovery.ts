@@ -277,11 +277,11 @@ const carryStep = (
     const count = { approvals: round.approvals, needed, ...told() };
     if (round.approvals < needed) {
       ctx.tell({ state: 'waiting-for-approvals', ...count });
-      return;
+      return 'needs-approvals';
     }
     if (afterApproval && !(await raisedHere(doors, file))) {
       ctx.tell(count);
-      return;
+      return 'waits-for-signer';
     }
     try {
       await carryOutRecoveryHere(doors, file, { withoutTheService: true });
@@ -289,6 +289,7 @@ const carryStep = (
       refusedAs(e, handed, 'not-carried');
     }
     ctx.tell({ state: 'carried-out', ...count });
+    return 'done';
   }
 });
 
@@ -453,12 +454,15 @@ export function recoveryKind(reach: RecoveryReach | undefined) {
           /* An approval of a recovery a removal outran can never be carried out: it would only spend a fee. */
           if (round.held === 'open' && round.outrun === true) throw new StepRefused(why('outrun'));
           if (round.held === 'open' && round.expired === true) throw new StepRefused(why('expired'));
-          if (round.held === 'open' && round.approvals >= neededFor(round, await here.r!.holders())) return;
+          if (round.held === 'open' && round.approvals >= neededFor(round, await here.r!.holders()))
+            return 'not-needed';
           try {
             await approveRecoveryHere(doors, here.file, { withoutTheService: true });
           } catch (e) {
             if (!(e instanceof ApprovalNotOwed && e.why === 'counted')) refusedAs(e, handed, 'not-approved');
+            return 'not-needed';
           }
+          return 'done';
         }
       };
       return [

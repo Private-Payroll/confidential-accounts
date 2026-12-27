@@ -2,19 +2,21 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { KitProvider } from '../kit-provider.js';
-import { languagesFrom } from '../i18n/languages.js';
-import { privateAmount, publicAmount, type PrivateAmount, type PublicAmount } from '../format/token-amount.js';
-import { Amount, AmountFigureOnly } from './amount.js';
-import { AmountState, PrivatePill } from './public-pill.js';
+
 import { formatTimeAgo } from '../format/intl.js';
+import { type PrivateAmount, privateAmount, type PublicAmount, publicAmount } from '../format/token-amount.js';
+import { languagesFrom } from '../i18n/languages.js';
+import * as kit from '../index.js';
+import { KitProvider } from '../kit-provider.js';
+import { Alert, AlertDescription } from './alert.js';
+import { Amount, AmountFigureOnly } from './amount.js';
 import { Balance } from './balance.js';
 import { ComingSoon } from './coming-soon.js';
 import { ConfirmInYourAccount } from './confirm-in-your-account.js';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from './tabs.js';
-import { Alert, AlertDescription } from './alert.js';
+import { CopyText } from './copy-text.js';
 import {
   InputGroup,
   InputGroupAddon,
@@ -23,23 +25,29 @@ import {
   InputGroupText,
   InputGroupTextarea
 } from './input-group.js';
+import { AmountState, PrivatePill } from './public-pill.js';
 import { Spinner } from './spinner.js';
-import * as kit from '../index.js';
-import { CopyText } from './copy-text.js';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './tabs.js';
 
 afterEach(cleanup);
 
 /* The tooltip's arrow measures itself with ResizeObserver, which a browser has and this test's page does not. */
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe(): void {
+    /* nothing to measure */
+  }
+  unobserve(): void {
+    /* nothing to measure */
+  }
+  disconnect(): void {
+    /* nothing to measure */
+  }
 };
 
 /* The application's own English file: the words below come from it, and from nothing in the kit. */
-const EN = JSON.parse(
+const EN: Readonly<Record<string, string>> = JSON.parse(
   readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../../../apps/web/src/locales/en.json'), 'utf8')
-) as Record<string, string>;
+);
 const LANGUAGES = languagesFrom({ './locales/en.json': EN, './locales/de.json': {} });
 const inKit = (ui: React.ReactNode, pick = 'en') =>
   render(
@@ -77,7 +85,7 @@ describe('an amount', () => {
   it('carries the Public pill when public, without being told, and explains it on a tap', async () => {
     const { container } = inKit(<Amount value={publicAmount(1n, 0, 'NIGHT')} kind="payment" />);
     expect(container.querySelector('[data-slot=amount]')?.getAttribute('data-visibility')).toBe('public');
-    const pill = container.querySelector('[data-slot=public-pill]') as HTMLElement;
+    const pill = container.querySelector<HTMLElement>('[data-slot=public-pill]')!;
     expect(pill.textContent).toBe(EN['kit.public.label']);
     expect(screen.queryAllByText(EN['kit.public.explanation.payment']!)).toEqual([]);
     await act(async () => {
@@ -88,9 +96,8 @@ describe('an amount', () => {
   });
 
   /*
-   * RED WHEN: a payment not made yet is explained as one made ("who received
-   * it"), a payment made is explained as one to come, or a payment to come
-   * uses the balance wording.
+   * RED WHEN: a payment not made yet is explained as one made ("who received it"), one made as one to come, or one to
+   * come in the balance wording.
    */
   it('explains a payment not made yet as one to come, and only that one', async () => {
     expect(
@@ -123,7 +130,7 @@ describe('an amount', () => {
 
   /* RED WHEN: a bare bigint or a number can be shown as an amount, an amount can be told its visibility, or an amount, private or public, can be shown without saying whether it is a payment or a balance. */
   it('cannot be shown unless it was made as an amount, and says whether it is a payment or a balance', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
     // @ts-expect-error an amount is made by publicAmount or privateAmount, never a bare bigint
     expect(() => inKit(<Amount value={1n} kind="payment" />)).toThrow(
       /made by publicAmount or privateAmount, and this is a value of type bigint/
@@ -146,9 +153,8 @@ describe('an amount', () => {
   });
 
   /*
-   * RED WHEN: an amount or a balance takes a class from a screen, which a
-   * screen could use to hide the Public pill inside it. Each line is an error
-   * the typecheck must report.
+   * RED WHEN: an amount or a balance takes a class from a screen, which could hide the Public pill inside it. Each line
+   * is an error the typecheck must report.
    */
   it('takes no class from a screen', () => {
     // @ts-expect-error an amount takes no class
@@ -169,13 +175,11 @@ describe('an amount', () => {
 
 describe('an amount anywhere but in Amount', () => {
   /*
-   * RED WHEN: an amount written straight into a screen, as a child, an
-   * attribute or text, reaches the page as its digits. React refuses an object
-   * as a child, and every other way of making text of one throws, so the page
-   * stops instead of showing a figure with no decimals and no Public pill.
+   * RED WHEN: an amount written straight into a screen, as a child, an attribute or text, reaches the page as its digits,
+   * a figure with no decimals and no Public pill, where the page should stop.
    */
   it('cannot reach the page', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const amount = privateAmount(12_345_678_901_234_567_890n, 6, 'tUSD');
     // @ts-expect-error an amount is not something React can show
     expect(() => inKit(<span>{amount}</span>)).toThrow(/Objects are not valid as a React child/);
@@ -183,7 +187,8 @@ describe('an amount anywhere but in Amount', () => {
     expect(() => inKit(<p>{[amount]}</p>)).toThrow(/Objects are not valid as a React child/);
     // @ts-expect-error nor as the value of an attribute
     expect(() => inKit(<span title={amount} />)).toThrow(/shown only by Amount/);
-    expect(() => inKit(<span>{`${amount as unknown as string}`}</span>)).toThrow(/shown only by Amount/);
+    // @ts-expect-error nor made into text
+    expect(() => inKit(<span>{''.concat(amount)}</span>)).toThrow(/shown only by Amount/);
     expect(document.body.textContent).not.toContain('12345678901234567890');
     vi.restoreAllMocks();
   });
@@ -236,9 +241,8 @@ describe('how long ago', () => {
 
 describe('a balance', () => {
   /*
-   * RED WHEN: the two are added into one figure, the public line has no pill,
-   * the private line has one, or "Public" is written on the public line twice:
-   * once as a label and once as the pill.
+   * RED WHEN: the two are added into one figure, the public line has no pill, the private line has one, or "Public" is on
+   * the public line twice, as a label and as the pill.
    */
   it('shows private and public on two lines, never a total, and says Public once', () => {
     const { container } = inKit(
@@ -263,16 +267,15 @@ describe('a balance', () => {
   });
 
   /*
-   * RED WHEN: the public line of a balance explains itself as a payment. A
-   * balance's public amount says anyone can see the account it is in; a
-   * payment's, who received it.
+   * RED WHEN: the public line of a balance explains itself as a payment, saying who received it and not that anyone can
+   * see the account it is in.
    */
   it('explains its public line as a balance, not as a payment', async () => {
     const { container } = inKit(
       <Balance private={privateAmount(1n, 0, 'tUSD')} public={publicAmount(2n, 0, 'tUSD')} />
     );
     await act(async () => {
-      fireEvent.click(container.querySelector('[data-slot=public-pill]') as HTMLElement);
+      fireEvent.click(container.querySelector<HTMLElement>('[data-slot=public-pill]')!);
     });
     expect(EN['kit.public.explanation.balance']).not.toBe(EN['kit.public.explanation.payment']);
     expect(screen.queryAllByText(EN['kit.public.explanation.balance']!).length).toBeGreaterThan(0);
@@ -280,24 +283,21 @@ describe('a balance', () => {
   });
 
   /*
-   * RED WHEN: a public amount can be put on the private side or a private one
-   * on the public side, when typechecked or, through a cast, when shown; or
-   * the balance grows a prop for a total.
+   * RED WHEN: a public amount can be put on the private side or a private one on the public side, when typechecked or when
+   * shown; or the balance grows a prop for a total.
    */
   it('takes a private amount on its private side and a public one on its public side, and no total', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const held: PrivateAmount = privateAmount(1n, 0, 'tUSD');
     const shown: PublicAmount = publicAmount(2n, 0, 'tUSD');
     // @ts-expect-error the two sides swapped do not typecheck
     expect(() => inKit(<Balance private={shown} public={held} />)).toThrow(
       /private amount on its private side and a public amount on its public side/
     );
-    expect(() => inKit(<Balance private={held} public={held as unknown as PublicAmount} />)).toThrow(
-      /public amount on its public side/
-    );
-    expect(() => inKit(<Balance private={shown as unknown as PrivateAmount} public={shown} />)).toThrow(
-      /private amount on its private side/
-    );
+    // @ts-expect-error nor a private amount on both sides
+    expect(() => inKit(<Balance private={held} public={held} />)).toThrow(/public amount on its public side/);
+    // @ts-expect-error nor a public amount on both sides
+    expect(() => inKit(<Balance private={shown} public={shown} />)).toThrow(/private amount on its private side/);
     // @ts-expect-error there is no total
     inKit(<Balance private={held} public={shown} total={shown} />);
     vi.restoreAllMocks();
@@ -348,15 +348,14 @@ describe('the confirm step', () => {
         <ConfirmInYourAccount summary={summary} onConfirm={onConfirm} onCancel={onCancel} busy />
       </KitProvider>
     );
-    for (const b of screen.getAllByRole('button')) expect((b as HTMLButtonElement).disabled).toBe(true);
+    for (const b of screen.getAllByRole('button')) expect(b.hasAttribute('disabled')).toBe(true);
   });
 });
 
 describe('the tabs across the top of a page', () => {
   /*
-   * RED WHEN: the tabs are not a tab list the browser reads as one, the tab
-   * shown is not marked, pressing a tab or an arrow key does not move to it,
-   * or only the shown tab's panel is on the page.
+   * RED WHEN: the tabs are not a tab list the browser reads as one, the tab shown is not marked, a press or an arrow key
+   * does not move to it, or more than the shown tab's panel is on the page.
    */
   it('are one tab list, mark the tab shown, and move by press and by arrow key', async () => {
     const { container } = inKit(
@@ -369,9 +368,9 @@ describe('the tabs across the top of a page', () => {
         <TabsContent value="b">second</TabsContent>
       </Tabs>
     );
-    const list = container.querySelector('[data-slot=tabs-list]') as HTMLElement;
+    const list = container.querySelector<HTMLElement>('[data-slot=tabs-list]')!;
     expect(list.getAttribute('role')).toBe('tablist');
-    const [a, b] = [...list.querySelectorAll('[data-slot=tabs-trigger]')] as HTMLElement[];
+    const [a, b] = [...list.querySelectorAll<HTMLElement>('[data-slot=tabs-trigger]')];
     expect([a!.getAttribute('aria-selected'), b!.getAttribute('aria-selected')]).toEqual(['true', 'false']);
     expect(container.textContent).toContain('first');
     expect(container.textContent).not.toContain('second');
@@ -400,6 +399,14 @@ describe('a spinner', () => {
     expect(german.container.querySelector('[data-slot=spinner]')!.getAttribute('aria-label')).toBe('Warten');
     expect(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'spinner.tsx'), 'utf8')).not.toMatch(
       /aria-label\s*=\s*["']/
+    );
+  });
+
+  /* RED WHEN: the spinner turns for a person who asked their device for less motion. */
+  it('keeps still for a person who asked for less motion', () => {
+    const { container } = inKit(<Spinner aria-label={EN['accountTokens.waiting']!} />);
+    expect(container.querySelector('[data-slot=spinner]')!.getAttribute('class')).toContain(
+      'motion-reduce:animate-none'
     );
   });
 });

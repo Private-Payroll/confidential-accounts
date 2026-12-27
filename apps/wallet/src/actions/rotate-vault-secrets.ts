@@ -85,6 +85,9 @@ export function rotateVaultSecretsAction(reach: RotateVaultSecretsReach): Action
           );
           const told = toldOf(changed);
           ctx.tell({ state: stillOwed(changed) ? STATE.partial : STATE.done, ...told });
+          if (told.vaultsNotChanged === 0 && told.vaultsAwaiting > 0) return 'needs-approvals';
+          if (stillOwed(changed)) return 'not-finished';
+          return told.vaultsRotated === 0 ? 'not-needed' : 'done';
         }
       };
       return [upkeep.first, change, upkeep.last];

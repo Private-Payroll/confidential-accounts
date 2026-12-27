@@ -1,36 +1,12 @@
+/** The wallet shown inside this page: one frame that a wallet ask opens, fills and puts away as if it were a window. */
 import type { Openable, WalletWindow } from './wallet-sign-in.js';
 
-/**
- * **THE WALLET, SHOWN INSIDE THIS PAGE RATHER THAN IN A WINDOW OF ITS OWN.**
- *
- * The wallet and this application are two origins under one site. A frame of
- * one inside the other shares the wallet's real storage - the passkey and the
- * sealed keys are there - so the person meets their own wallet in place, with
- * no second window to find and nothing for a browser's pop-up rules to block.
- *
- * **WHAT THIS FILE IS: the `Openable` the wallet asks already speak to.**
- * `openWalletDialog` calls `open(url, name, features)` and posts into whatever
- * comes back; here `open` points the one frame at that address and hands back a
- * handle whose messages arrive from the frame's window and whose `close` hides
- * and empties it. Nothing above this file had to learn that the window became
- * a frame.
- *
- * **WHAT THIS FILE IS NOT: the check on who may talk to whom.** The wallet
- * answers only its parent at the one origin it was built for; a
- * `frame-ancestors` header naming that origin keeps strangers from framing it
- * wherever the serving host sends one; and its approval screen holds a press
- * until the frame is large enough, showing, and the request has been read. A
- * frame with fewer than all three is worse than the window it replaces, which is
- * why they arrive together.
- */
+/* The wallet and this application are two origins under one site, so the frame shares the wallet's own storage. Who may
+ * talk to whom is not checked here: the wallet answers only the one origin it was built for, and holds each press itself. */
 
-/**
- * **THE ONLY PERMISSION THE FRAME IS GIVEN: TO USE A PASSKEY.** A browser refuses
- * `navigator.credentials` inside a frame unless the page around it delegates
- * it, and delegates it by name. Written without an origin, each applies to the
- * frame's own origin and nowhere else.
- */
-export const WALLET_FRAME_ALLOW = 'publickey-credentials-get; publickey-credentials-create';
+/** What the page lets the frame do, each for the frame's own origin and nowhere else: use a passkey, and copy what the
+ * person presses Copy beside. A browser refuses both inside a frame unless the page names them. */
+export const WALLET_FRAME_ALLOW = 'publickey-credentials-get; publickey-credentials-create; clipboard-write';
 
 /** What this file needs of the `<iframe>` element, and nothing more. */
 export interface FrameElement {
@@ -39,55 +15,57 @@ export interface FrameElement {
   focus?(): void;
 }
 
+/** What the wallet's window is to the page: put away, open with an ask under way, or over and left for the person to read. */
+export type WalletFrameState = 'away' | 'asking' | 'over';
+
 let frame: FrameElement | null = null;
-let shown = false;
+let state: WalletFrameState = 'away';
+/* What the ask on screen does when its window is put away under it. */
+let onPutAway: (() => void) | null = null;
 /* Every `open` is a new generation. A handle from an earlier one is closed. */
 let generation = 0;
-const watching = new Set<(shown: boolean) => void>();
+const watching = new Set<(state: WalletFrameState) => void>();
 
-const setShown = (next: boolean): void => {
-  shown = next;
+const nowIs = (next: WalletFrameState): void => {
+  if (state === next) return;
+  state = next;
   for (const watch of watching) watch(next);
 };
 
-/** Whether the wallet is on screen in this page. */
-export const walletFrameShown = (): boolean => shown;
+export const walletFrameState = (): WalletFrameState => state;
 
 /** Returns the way to stop watching. Call it from an effect's cleanup. */
-export function onWalletFrame(watch: (shown: boolean) => void): () => void {
+export function onWalletFrame(watch: (state: WalletFrameState) => void): () => void {
   watching.add(watch);
   return () => {
     watching.delete(watch);
   };
 }
 
-/**
- * **THE FRAME REGISTERS ITSELF, AND IS NEVER MOVED.** Moving an `<iframe>` in
- * the document reloads it, so the one frame is rendered once, where it stays,
- * and hands itself here. Unmounted, it takes the wallet with it.
- */
+/** The window is gone: an ask still under way in it is given up, so it never speaks to the next one's window. */
+const nowAway = (): void => {
+  const tell = onPutAway;
+  onPutAway = null;
+  generation += 1;
+  nowIs('away');
+  tell?.();
+};
+
+/** The frame hands itself here once and is never moved, since moving a frame reloads it; unmounted, it takes the wallet with it. */
 export function mountWalletFrame(element: FrameElement | null): void {
   frame = element;
-  if (element === null && shown) {
-    generation += 1;
-    setShown(false);
-  }
+  if (element === null && state !== 'away') nowAway();
 }
 
 /** Put the wallet away: empty the frame and hide it. Safe to call when nothing is shown. */
 export function closeWalletFrame(): void {
-  generation += 1;
   if (frame !== null) frame.src = 'about:blank';
-  if (shown) setShown(false);
+  nowAway();
 }
 
 /**
- * **THE WINDOW THE WALLET ASKS OPEN, WHEN THE WALLET LIVES IN THIS PAGE.**
- *
- * `view` supplies the listeners and the timers - the page's own window, where
- * the frame's messages arrive. `open` refuses with `null` when no frame is
- * mounted, which the ask reports as a wallet that did not open rather than
- * waiting out a deadline for one that was never there.
+ * The window a wallet ask opens, when the wallet lives in this page; `view` gives the listeners and the timers. `open`
+ * gives null when no frame is mounted, which the ask says as a wallet that did not open.
  */
 export function walletInThisPage(
   view: Pick<Openable, 'addEventListener' | 'removeEventListener' | 'setTimeout' | 'clearTimeout'>
@@ -101,21 +79,28 @@ export function walletInThisPage(
       const element = frame;
       if (element === null || element.contentWindow === null) return null;
       generation += 1;
+      onPutAway = null;
       const mine = generation;
       element.src = url;
-      if (!shown) setShown(true);
+      nowIs('asking');
       const target = element.contentWindow;
       return {
         postMessage: (message, targetOrigin) => target.postMessage(message, targetOrigin),
         messageSource: target,
         focus: () => element.focus?.(),
-        /* Only the handle for what is on screen may put it away: an older ask
-         * closing late must not hide the newer one a person is reading. */
+        /* Only the handle for what is on screen may put it away or say it is over: an older ask ending late must not
+         * touch the newer one a person is reading. */
         close: () => {
           if (mine === generation) closeWalletFrame();
         },
+        whenPutAway: (run) => {
+          if (mine === generation) onPutAway = run;
+        },
+        leftToRead: () => {
+          if (mine === generation && state === 'asking') nowIs('over');
+        },
         get closed(): boolean {
-          return mine !== generation || !shown || frame !== element;
+          return mine !== generation || state === 'away' || frame !== element;
         }
       };
     }
@@ -127,26 +112,16 @@ export function walletInThisPage(
 /** What this file needs of the page's document to make a frame nobody sees. */
 interface QuietDocument {
   createElement(tag: 'iframe'): HTMLIFrameElement;
-  readonly body: {
-    appendChild(node: unknown): unknown;
-    removeChild(node: unknown): unknown;
-    contains(node: unknown): boolean;
-  };
+  readonly body: Pick<HTMLElement, 'appendChild' | 'removeChild' | 'contains'>;
 }
 
 /**
- * **THE WALLET ASKED FOR PUBLIC FACTS, IN A FRAME NOBODY SEES.**
- *
- * Who holds a company's account is public on the chain, and the wallet answers
- * it without a press and without being unlocked. So it is asked in a frame of
- * its own, made for the one ask and hidden from the person and from assistive
- * technology, and taken away when the ask ends: the wallet the person sees,
- * and any ask shown in it, is never touched by it, and two such asks never
- * share a frame.
+ * The wallet asked for facts that are public on the chain, which it answers with no press and still locked: in a hidden
+ * frame made for the one ask and taken away with it, so the wallet the person sees is never touched by it.
  */
 export function walletQuietlyInThisPage(
   view: Pick<Openable, 'addEventListener' | 'removeEventListener' | 'setTimeout' | 'clearTimeout'>,
-  doc: QuietDocument = document as unknown as QuietDocument
+  doc: QuietDocument = document
 ): Openable {
   return {
     addEventListener: (type, handler) => view.addEventListener(type, handler),

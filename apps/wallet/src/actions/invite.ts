@@ -444,7 +444,7 @@ export function inviteAction(reach: InviteReach, own?: { readonly token: Hex }):
       };
       const upkeep = upkeepSteps({ reach: read.at, renew: read.renew }, {});
       const invite: ActionStep = {
-        title: { key: 'act.invite.step.invite' },
+        title: { key: intent.fields['kind'] === 'signer' ? 'act.invite.step.invite-signer' : 'act.invite.step.invite' },
         run: async (ctx) => {
           const r = await read.at(ctx);
           const asked = askedOf(intent, network, registry);

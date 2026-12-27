@@ -128,14 +128,14 @@ describe('signing in', () => {
     answers['/api/auth/wallet/challenge'] = reply(200, CHALLENGE);
     const signing = m.signIn({ name: 'n', purpose: 'p' });
     await settle();
-    expect(m.accountFrame.shown()).toBe(true);
+    expect(m.accountFrame.state()).toBe('asking');
     fromTheAccount({ schema: READY });
     fromTheAccount({ schema: 'midnight-identity/disclosure-refused/v1', reason: 'declined' });
     const r = await signing;
     expect(r).toEqual({ of: m.OF.refused, why: m.REFUSAL.declined, retryAfterSeconds: null });
     const codes = new Set<string>([...Object.values(m.REFUSAL), ...Object.values(m.OF)]);
     expect(stringsIn(r).filter((s) => !codes.has(s))).toEqual([]);
-    expect(m.accountFrame.shown()).toBe(false);
+    expect(m.accountFrame.state()).toBe('away');
 
     answers['/api/auth/wallet'] = reply(401, {
       error: 'that is not something this wallet could have signed.',
@@ -216,7 +216,7 @@ describe('signing in', () => {
       why: m.REFUSAL.tooMany,
       retryAfterSeconds: 120
     });
-    expect(m.accountFrame.shown()).toBe(false);
+    expect(m.accountFrame.state()).toBe('away');
     delete answers['/api/auth/wallet/challenge'];
     expect(await m.signIn({ name: 'n', purpose: 'p' })).toMatchObject({
       why: m.REFUSAL.unreachable
@@ -262,7 +262,7 @@ describe('signing in', () => {
     await settle();
     m.stopWaiting();
     expect(await signing).toMatchObject({ of: m.OF.refused, why: m.REFUSAL.gaveUp });
-    expect(m.accountFrame.shown()).toBe(false);
+    expect(m.accountFrame.state()).toBe('away');
     expect(seen).toEqual([true, false]);
     stop();
   });
@@ -639,7 +639,7 @@ describe('who holds a company, asked of the account with nothing shown', () => {
     };
     fromTheQuietFrame({ schema: READY });
     expect(quietPosted.map((x) => x.kind)).toEqual(['holders']);
-    expect(m.accountFrame.shown()).toBe(false);
+    expect(m.accountFrame.state()).toBe('away');
     expect(posted).toEqual([]);
     fromTheQuietFrame({
       schema: 'midnight-identity/holders-answer/v1',
@@ -664,7 +664,7 @@ describe('who holds a company, asked of the account with nothing shown', () => {
     expect((await asking).holders.approvals).toBe(1);
     expect(document.querySelector('iframe')).toBeNull();
     expect(seen).toEqual([]);
-    expect(m.accountFrame.shown()).toBe(false);
+    expect(m.accountFrame.state()).toBe('away');
     stop();
   });
 });

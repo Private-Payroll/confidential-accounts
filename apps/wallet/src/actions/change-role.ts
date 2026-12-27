@@ -30,6 +30,7 @@ import {
   codeOfError,
   type ShownLine,
   type StepContext,
+  type StepEnd,
   StepRefused,
   type Words
 } from './definition.js';
@@ -228,19 +229,24 @@ async function nextActHere(
 }
 
 /**
- * A step of the act `stage` names, as this act's own: it runs only when the change was decided to be at that stage,
- * and is listed as not needed otherwise.
+ * A step of the act `stage` names, as this act's own: it runs only when the change was decided to be at that stage. The
+ * removal behind the second press is not needed; the invitation ahead of the first is for that second press.
  */
 const atStage = (
   stage: Stage,
   decided: () => Stage | null,
   step: ActionStep,
-  current: () => ActionStep = () => step
+  current: () => ActionStep = () => step,
+  ended?: (end: StepEnd | void) => void
 ): ActionStep => ({
   title: step.title,
-  notNeeded: (told) => told['stage'] !== stage || (current().notNeeded?.(told) ?? false),
   run: async (ctx) => {
-    if (decided() === stage) await current().run(ctx);
+    if (decided() === stage) {
+      const end = await current().run(ctx);
+      ended?.(end);
+      return end;
+    }
+    return stage === 'invite' ? 'not-run' : 'not-needed';
   }
 });
 
@@ -285,6 +291,8 @@ export function changeRoleAction(reach: ChangeRoleReach): ActionDefinition {
       };
       let accountId = '';
       let unfinished = false;
+      /* How the carrying out of the removal ended. */
+      let removal: StepEnd | void;
       /* The invitation's steps, made again once the second press knows the token and vaults it invites under. */
       let inviting: readonly ActionStep[] = 'key' in a ? [] : inviteAction(reach).steps(invitationIntent(intent, a));
       const decide: ActionStep = {
@@ -308,9 +316,8 @@ export function changeRoleAction(reach: ChangeRoleReach): ActionDefinition {
       const decided = (): Stage | null => stage;
       const finish: ActionStep = {
         title: { key: 'act.change-role.step.finish' },
-        notNeeded: (told) => told['stage'] !== undefined && !unfinished,
         run: async (ctx) => {
-          if (!unfinished) return;
+          if (!unfinished) return 'not-needed';
           const handed: Handed = { over: false };
           try {
             await finishTheRemoval(ctx, read, reach, a.leaf as Hex, handed);
@@ -318,21 +325,29 @@ export function changeRoleAction(reach: ChangeRoleReach): ActionDefinition {
             if (e instanceof StepRefused || e instanceof ActionStopped) throw e;
             throw new StepRefused(why('removal-not-finished', { says: messageOf(e) }), codeOfError(e));
           }
+          return 'done';
         }
       };
       const done: ActionStep = {
         title: { key: 'act.change-role.step.done' },
-        notNeeded: (told) => told['stage'] !== 'invite',
         run: async (ctx) => {
-          if (stage === 'invite' && ctx.keyring !== null)
-            await ctx.keyring.keep((k) => withRoleChangeDone(k, accountId, a.leaf));
+          if (stage !== 'invite') {
+            if (removal === 'done') ctx.show({ key: 'act.change-role.end.press-again' });
+            return 'not-run';
+          }
+          if (ctx.keyring !== null) await ctx.keyring.keep((k) => withRoleChangeDone(k, accountId, a.leaf));
+          return 'done';
         }
       };
       return [
         decide,
         ...removeSignerAction(reach, within)
           .steps(removalIntent(intent, a))
-          .map((s) => atStage('remove', decided, s)),
+          .map((s) =>
+            atStage('remove', decided, s, undefined, (end) => {
+              if (s.title.key === 'act.remove-signer.step.carry') removal = end ?? 'done';
+            })
+          ),
         finish,
         ...inviting.map((s, i) => atStage('invite', decided, s, () => inviting[i] ?? s)),
         done
@@ -375,11 +390,12 @@ export function dropRoleChangeAction(): ActionDefinition {
           if (ctx.keyring === null) throw new StepRefused(why('no-saved-keys'));
           if (ctx.keyring.open().read().roleChangesKept?.[roleChangeKeyOf(a.accountId, a.leaf)] === undefined) {
             ctx.tell({ state: 'not-kept' });
-            return;
+            return 'not-needed';
           }
           await ctx.confirm([{ key: 'act.drop-role-change.confirm.drop', values: { leaf: a.leaf } }]);
           await ctx.keyring.keep((k) => withRoleChangeDone(k, a.accountId, a.leaf));
           ctx.tell({ state: 'dropped' });
+          return 'done';
         }
       }
     ]

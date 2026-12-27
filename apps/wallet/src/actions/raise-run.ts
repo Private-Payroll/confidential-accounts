@@ -53,6 +53,7 @@ import { type Handed } from './hand-over-in-the-wallet.js';
 import { oneOffNeeded, type OneOffPaymentReach } from './one-off-payment.js';
 import { governedDoorsFor, raiseDoorsFor } from './one-off-payment-doors.js';
 import { type ApprovalStop, onTheChain, type ProposalKind } from './proposal-kinds.js';
+import { saidWhetherProposingApproves } from './proposing-approves.js';
 import { ActionStopped } from './run.js';
 import {
   FORMS,
@@ -292,6 +293,7 @@ export function raiseRunAction(reach: RaiseRunReach): ActionDefinition {
         },
         run: async (ctx) => {
           const r = await read.at(ctx);
+          saidWhetherProposingApproves(ctx, r.seat, intent);
           const asked = runAskedOf(intent);
           if ('key' in asked) throw new StepRefused(asked);
           if (isShown(asked)) return;

@@ -1,13 +1,12 @@
 import { createInstance, type i18n as I18n } from 'i18next';
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { Direction } from 'radix-ui';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { I18nextProvider, useTranslation } from 'react-i18next';
-import { FALLBACK, chooseLanguage, directionOf, type Language, type Messages } from 'vaults-ui/i18n/languages';
+import { chooseLanguage, directionOf, FALLBACK, type Language, type Messages } from 'vaults-ui/i18n/languages';
 
-/**
- * A translator for these languages, showing `language`, with English for
- * anything missing. Each language's words are copied in, so words added to
- * the translator later never reach the caller's `Language` objects. Keys are flat: the dots in `kit.public.label` are part of
- * the key, not a path.
+/*
+ * A translator for these languages, with English for anything missing. Keys are flat, dots and all, and each language's
+ * words are copied in, so words added later never reach the caller's own.
  */
 export function createTranslator(languages: readonly Language[], language: string): I18n {
   const i18n = createInstance();
@@ -34,17 +33,16 @@ export interface LanguageProviderProps {
   children?: ReactNode;
 }
 
-/**
- * THE ONE LANGUAGE PROVIDER. Every word a screen shows is asked for by its key
- * through `useText`, and comes from the language files the application passes
- * in, and from the words `WithMessages` adds later. A phrase missing from a language falls back to English; a phrase with a
- * count takes the plural form its language needs; a placeholder is written
- * `{name}`. The page's `lang` and `dir` follow the language shown.
+/*
+ * The one language provider: the words come from the files the application passes in and from `WithMessages`. The page's
+ * `lang` and `dir` follow the language shown, and so does the direction the kit's own parts are drawn in.
  */
 export function LanguageProvider({ languages, pick, children }: LanguageProviderProps) {
   const browser = typeof navigator === 'undefined' ? [] : navigator.languages;
   const language = chooseLanguage(languages, pick, browser);
-  const i18n = useMemo(() => createTranslator(languages, language), [languages]);
+  /* Made once in the language first shown: a later pick changes the language of the same translator. */
+  const [first] = useState(language);
+  const i18n = useMemo(() => createTranslator(languages, first), [languages, first]);
   useEffect(() => {
     if (i18n.language !== language) void i18n.changeLanguage(language);
   }, [i18n, language]);
@@ -52,7 +50,11 @@ export function LanguageProvider({ languages, pick, children }: LanguageProvider
     document.documentElement.lang = language;
     document.documentElement.dir = directionOf(language);
   }, [language]);
-  return <I18nextProvider i18n={i18n}>{children}</I18nextProvider>;
+  return (
+    <I18nextProvider i18n={i18n}>
+      <Direction.Provider dir={directionOf(language)}>{children}</Direction.Provider>
+    </I18nextProvider>
+  );
 }
 
 /** The phrase for a key, in the language shown: `t('kit.public.label')`, `t('run.people', { count })`. */
@@ -71,27 +73,20 @@ export type MoreMessages = Readonly<Record<string, Messages>>;
 
 const ADDED = new WeakMap<I18n['store'], Set<MoreMessages>>();
 
-/**
- * Puts `more`, words that came after the provider was made, into the
- * provider's translator before `children` are drawn, so a screen is never
- * drawn showing keys. A set of words is put in once per provider however
- * often this draws, and a provider's words reach no other provider. The
- * translator is found by its store, which is the one thing every hook hands
- * back the same.
+/*
+ * Puts words that came later into the translator before `children` are drawn, once per provider, so no screen shows a
+ * key. The translator is found by its store, the one thing every hook hands back the same.
  */
 export function WithMessages({ more, children }: { more: MoreMessages; children?: ReactNode }) {
   const { i18n } = useTranslation();
   const added = ADDED.get(i18n.store) ?? new Set<MoreMessages>();
   ADDED.set(i18n.store, added);
   if (!added.has(more)) {
-    for (const [tag, messages] of Object.entries(more))
-      i18n.addResourceBundle(
-        tag,
-        [i18n.options.defaultNS].flat().find((n) => typeof n === 'string') as string,
-        messages,
-        true,
-        true
-      );
+    for (const [tag, messages] of Object.entries(more)) {
+      for (const words of [i18n.options.defaultNS].flat()) {
+        if (typeof words === 'string') i18n.addResourceBundle(tag, words, messages, true, true);
+      }
+    }
     added.add(more);
   }
   return <>{children}</>;

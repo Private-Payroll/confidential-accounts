@@ -71,7 +71,7 @@ export function repairCompanyKeyAction(reach: RepairCompanyKeyReach): ActionDefi
           const r = await read.at(ctx);
           if (r.companyKeys.newest > newestAtStart) {
             ctx.tell({ state: 'rotated-elsewhere', epoch: r.companyKeys.newest });
-            return;
+            return 'not-needed';
           }
           let rotated: Awaited<ReturnType<typeof rotateTheCompanyKeyHere>>;
           try {
@@ -84,6 +84,7 @@ export function repairCompanyKeyAction(reach: RepairCompanyKeyReach): ActionDefi
             throw new StepRefused(why(rotated.state, { says: 'why' in rotated ? rotated.why : '' }));
           ctx.tell({ state: rotated.state, ...('epoch' in rotated ? { epoch: rotated.epoch } : {}) });
           read.renew();
+          return rotated.state === 'rotated-elsewhere' ? 'not-needed' : 'done';
         }
       };
       return [seat, upkeep.first, repair, upkeep.last];

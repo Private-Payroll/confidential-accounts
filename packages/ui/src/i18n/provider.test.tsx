@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LanguageProvider, WithMessages, useLanguage, useText } from './provider.js';
+
+import { RadioGroup } from '../components/radio-group.js';
 import { chooseLanguage, directionOf, languagesFrom } from './languages.js';
+import { LanguageProvider, useLanguage, useText, WithMessages } from './provider.js';
 
 afterEach(cleanup);
 
@@ -64,6 +66,21 @@ describe('the language provider', () => {
     expect(shown('fr', 'x.only.english')).toBe('Only in English');
   });
 
+  /* RED WHEN: a person picks another language and the words on the page stay in the first. */
+  it('changes the words already shown when another language is picked', () => {
+    const languages = languagesFrom(FILES);
+    const page = (pick: string) => (
+      <LanguageProvider languages={languages} pick={pick}>
+        <Show k="x.hello" values={{ name: 'Ana' }} />
+      </LanguageProvider>
+    );
+    const { rerender } = render(page('en'));
+    expect(screen.getByTestId('p').textContent).toBe('Hello Ana');
+    rerender(page('fr'));
+    expect(screen.getByTestId('p').textContent).toBe('Bonjour Ana');
+    expect(screen.getByTestId('p').getAttribute('data-lang')).toBe('fr');
+  });
+
   /* RED WHEN: the page's lang or dir does not follow the language shown. */
   it("sets the page's language and direction", () => {
     const files = { ...FILES, './locales/ar.json': { 'x.hello': 'مرحبا {name}' } };
@@ -80,6 +97,19 @@ describe('the language provider', () => {
       </LanguageProvider>
     );
     expect([document.documentElement.lang, document.documentElement.dir]).toEqual(['fr', 'ltr']);
+  });
+
+  /* RED WHEN: the page turns round for a right-to-left language and the kit's own parts stay as they were. */
+  it.each([
+    ['ar', 'rtl'],
+    ['fr', 'ltr']
+  ])("draws the kit's own parts the way %s is written", (tag, dir) => {
+    render(
+      <LanguageProvider languages={languagesFrom({ ...FILES, './locales/ar.json': {} })} pick={tag}>
+        <RadioGroup aria-label="Kind" />
+      </LanguageProvider>
+    );
+    expect(screen.getByRole('radiogroup').getAttribute('dir')).toBe(dir);
   });
 });
 
@@ -135,17 +165,21 @@ describe('words that arrive after the provider', () => {
   /* RED WHEN: a draw again puts the same words in again, so a phrase changed since is put back; or two sets of words in one provider do not both stay. */
   it('puts a set of words in once, and keeps every set', () => {
     /* The store takes the words the translator is given; its type does not list the method, so the test names what it spies on. */
-    let store!: { addResourceBundle: (...args: unknown[]) => unknown };
-    function Grab() {
-      store = useTranslation().i18n.store as unknown as typeof store;
+    const takesWords = (s: object): s is { addResourceBundle: (...args: unknown[]) => unknown } =>
+      'addResourceBundle' in s;
+    let store: object = {};
+    function Grab({ give }: { give: (s: object) => void }) {
+      const { i18n } = useTranslation();
+      useEffect(() => give(i18n.store), [give, i18n]);
       return null;
     }
+    const keep = (s: object): void => void (store = s);
     const OTHER = { en: { 'y.other': 'Other words' } };
     const tree = (more: typeof PAGE, key: string) =>
       around(
         'en',
         <>
-          <Grab />
+          <Grab give={keep} />
           <WithMessages more={more}>
             <WithMessages more={OTHER}>
               <Show k={key} />
@@ -154,6 +188,7 @@ describe('words that arrive after the provider', () => {
         </>
       );
     const view = render(tree(PAGE, 'y.page'));
+    if (!takesWords(store)) throw new Error('the translator keeps its words another way');
     const put = vi.spyOn(store, 'addResourceBundle');
     view.rerender(tree(PAGE, 'y.other'));
     view.rerender(tree(PAGE, 'y.page'));

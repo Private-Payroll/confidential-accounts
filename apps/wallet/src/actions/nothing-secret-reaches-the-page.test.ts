@@ -197,9 +197,9 @@ describe('NO SECRET OF THE SAVED KEYS REACHES THE PAGE', () => {
       ],
       page
     );
-    /* RED WHEN: the end answer is sent as built, seat and all. */
+    /* RED WHEN: the end answer is sent as built, seat and all, or its window goes before the person reads that it stopped. */
     expect(page.ended).toHaveLength(1);
-    expect(page.ended[0]).toMatchObject({ ended: 'stopped', why: 'step-failed' });
+    expect(page.ended[0]).toMatchObject({ ended: 'stopped', why: 'step-failed', stays: true });
     expect(bodyField(page.ended[0], 'keys')).toBeUndefined();
     noSecretIn(JSON.stringify(page.ended));
     expect(end.ended).toEqual(page.ended[0]);

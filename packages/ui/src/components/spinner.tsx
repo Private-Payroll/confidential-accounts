@@ -1,6 +1,6 @@
-import { cn } from 'vaults-ui/lib/utils';
-import { HugeiconsIcon } from '@hugeicons/react';
 import { Loading03Icon } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { cn } from 'vaults-ui/lib/utils';
 
 function Spinner({
   className,
@@ -12,7 +12,7 @@ function Spinner({
       strokeWidth={2}
       data-slot="spinner"
       role="status"
-      className={cn('size-4 animate-spin', className)}
+      className={cn('size-4 animate-spin motion-reduce:animate-none', className)}
       {...props}
     />
   );

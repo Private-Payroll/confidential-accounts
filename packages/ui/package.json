@@ -12,6 +12,7 @@
     ".": "./src/index.ts",
     "./data-table": "./src/data-table.ts",
     "./styles.css": "./src/styles.css",
+    "./trace.css": "./src/trace.css",
     "./components/*": "./src/components/*.tsx",
     "./lib/*": "./src/lib/*.ts",
     "./hooks/*": "./src/hooks/*.ts",

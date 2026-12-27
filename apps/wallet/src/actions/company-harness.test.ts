@@ -190,7 +190,12 @@ describe(
       const at2N = await invite('eve');
       expect(total(at2N)).toBe(company.served() - before);
       /* RED WHEN: a step that made no call is left out of a count, so the steps at the two sizes do not line up. */
-      const steps = ['act.upkeep.step.first', 'act.invite.step.seat', 'act.invite.step.invite', 'act.upkeep.step.last'];
+      const steps = [
+        'act.upkeep.step.first',
+        'act.invite.step.seat',
+        'act.invite.step.invite-signer',
+        'act.upkeep.step.last'
+      ];
       expect([atN, at2N].map((c) => c.steps.map((s) => `${s.step} ${s.title}`))).toEqual(
         [0, 1].map(() => steps.map((t, i) => `${i + 1} ${t}`))
       );

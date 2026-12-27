@@ -2,7 +2,8 @@ import type { ActEnded, ActingChannel, ActStop } from 'midnight-identity/profile
 import type { ActRequest } from 'midnight-identity/profile/request';
 
 import type { KeyringMarks } from '../keyring/held-keyring.js';
-import type { ActionDefinition, Held, Words } from './definition.js';
+import type { ActionDefinition, Held, StepEnd, Words } from './definition.js';
+import type { StepShown } from './step-words.js';
 
 /** A signal aborted at Stop, and abortable on its own when the action ends or runs out of time. */
 export const cutAtStop = (stop: AbortSignal): AbortController => {
@@ -83,8 +84,10 @@ export class ActionStopped extends Error {
 export interface RunState {
   readonly step: number;
   readonly steps: number;
-  /** What the action has told so far, so a passed step that had nothing to do is listed as such. */
-  readonly told?: Readonly<Record<string, string | number>>;
+  /** How each step before this one ended, in order. */
+  readonly passed: readonly StepEnd[];
+  /** Whether proposing counts as this seat's approval; absent until a step has read the seat. */
+  readonly proposingApproves?: boolean;
 }
 
 /** What a question is about: what a step read, a fee from DUST after a hand-over, or how an earlier deposit ended. */
@@ -117,6 +120,8 @@ export interface RunEnded {
   /** Further words a done action's steps gave to show, after `says`, in the order given. */
   readonly more: readonly Words[];
   readonly abandoned: boolean;
+  /** Its steps, each as it was left. */
+  readonly listed: readonly StepShown[];
 }
 
 export type Raced =

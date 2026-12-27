@@ -244,7 +244,9 @@ export function createVaultAction(reach: CreateVaultReach): ActionDefinition {
                 approvals: done.awaiting.approvals,
                 needed: done.awaiting.needed
               });
+              return 'needs-approvals';
             }
+            return 'done';
           } catch (e) {
             throw startRefusalOf(e, ctx) ?? e;
           }

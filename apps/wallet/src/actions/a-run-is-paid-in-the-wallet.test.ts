@@ -358,12 +358,12 @@ const reach: PayRunReach = {
   mergesProvedHere: async () => true
 };
 const action = (r: PayRunReach = reach) => payRunAction(r);
+/* How each step of the last run said it ended. */
+const ended: string[] = [];
 const run = async (i: ActIntent, r: PayRunReach = reach) => {
   const { ctx, told } = ctxWith(i);
-  for (const s of action(r).steps(i)) {
-    if (s.notNeeded?.(told)) continue;
-    await s.run(ctx);
-  }
+  ended.length = 0;
+  for (const s of action(r).steps(i)) ended.push((await s.run(ctx)) ?? 'done');
   return told;
 };
 const stopped = async (
@@ -512,6 +512,8 @@ describe('AN APPROVED RUN IS PAID THROUGH THE ONE PAYMENT PATH', () => {
     t.held = [hexOf(P.paidMovementOf(Buffer.from(payment.leaf, 'hex')))];
     expect(await doors.paidYet(payment)).toBe(true);
     expect(told).toMatchObject({ state: 'paid' });
+    /* RED WHEN: a run paid whole is listed as anything but done. */
+    expect(new Set(ended)).toEqual(new Set(['done']));
   });
 
   it('pays a retry raised on the leg as the retry, not the leg', async () => {
@@ -530,6 +532,9 @@ describe('NOTHING IS SENT UNTIL THE RUN IS THE ONE SHOWN, AT ITS BAR AND INSIDE 
     /* RED WHEN: a run under its bar is charged or paid - the payout build meets "not enough approvals yet" after a journal line. */
     expect(t.calls.filter((c) => c === 'pay' || c.startsWith('made'))).toEqual([]);
     expect(told).toMatchObject({ state: 'awaiting-approvals', approvals: 1, needed: 2 });
+    /* RED WHEN: a payment that waits for other signers is listed as done, or as not needed. */
+    expect(ended).toContain('needs-approvals');
+    expect(ended).not.toContain('not-needed');
   });
 
   it('a run that is not the one shown, or whose proposal pays from another vault, is refused, and nothing is paid', async () => {

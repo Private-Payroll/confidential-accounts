@@ -1,4 +1,8 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { KitProvider, languagesFrom } from 'vaults-ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,11 +13,11 @@ const names = vi.hoisted(() => ({
   approvals: new Map<string, { needed: number; because: 'account' | 'policy-bar' | { vault: string } }>()
 }));
 const wallet = vi.hoisted(() => ({
-  shown: false,
-  watchers: new Set<(shown: boolean) => void>(),
-  set(shown: boolean) {
-    this.shown = shown;
-    for (const w of [...this.watchers]) w(shown);
+  state: 'away' as WalletFrameState,
+  watchers: new Set<(state: WalletFrameState) => void>(),
+  set(state: WalletFrameState) {
+    this.state = state;
+    for (const w of [...this.watchers]) w(state);
   }
 }));
 vi.mock('../adapters/session.js', async (real) => {
@@ -25,8 +29,8 @@ vi.mock('../adapters/session.js', async (real) => {
     accountFrame: {
       ...r.accountFrame,
       mount: () => undefined,
-      shown: () => wallet.shown,
-      onShown: (watch: (shown: boolean) => void) => {
+      state: () => wallet.state,
+      onState: (watch: (state: WalletFrameState) => void) => {
         wallet.watchers.add(watch);
         return () => {
           wallet.watchers.delete(watch);
@@ -73,6 +77,9 @@ const { takeAsked } = await import('../setup/asked.js');
 await import('../adapters/creation-standing.js');
 /* The records are read lazily by the page; loaded here once so no test ends with that read still arriving. */
 await import('../adapters/company-records.js');
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import type { WalletFrameState } from 'vaults-web-shared/wallet-frame.js';
+
 import type * as accountBalances from '../adapters/account-balances.js';
 import type * as companyRecords from '../adapters/company-records.js';
 import type * as creationStanding from '../adapters/creation-standing.js';
@@ -676,6 +683,144 @@ describe('the right-hand panel', () => {
   });
 });
 
+describe('a press beside the panel', () => {
+  function Opener() {
+    const { open } = usePanel();
+    return (
+      <button
+        type="button"
+        data-open-panel
+        onClick={() =>
+          open({
+            title: 'x',
+            body: (
+              <>
+                <input data-typed defaultValue="as filed" />
+                <textarea data-typed-long />
+              </>
+            )
+          })
+        }
+      />
+    );
+  }
+  const drawn = async (): Promise<HTMLInputElement> => {
+    render(
+      <KitProvider languages={TEST_LANGUAGES} pick="en">
+        <PanelProvider>
+          <Opener />
+          <RightPanel />
+        </PanelProvider>
+      </KitProvider>
+    );
+    await act(async () => {
+      fireEvent.click(document.querySelector('[data-open-panel]')!);
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    return document.querySelector<HTMLInputElement>('[data-panel] [data-typed]')!;
+  };
+  const pressBeside = () =>
+    act(async () => {
+      fireEvent.pointerDown(document.body);
+      fireEvent.click(document.body);
+      await new Promise((r) => setTimeout(r, 5));
+    });
+
+  it('does nothing while something typed is in it, and the close button and Esc still close it', async () => {
+    for (const close of [
+      () => fireEvent.click(document.querySelector('[data-panel] [data-slot=sheet-close]')!),
+      () => fireEvent.keyDown(document.querySelector('[data-panel]')!, { key: 'Escape' })
+    ]) {
+      const field = await drawn();
+      fireEvent.input(field, { target: { value: 'December retainer' } });
+      await pressBeside();
+      /* RED WHEN: a press on the dimmed page throws away what was typed in the panel. */
+      expect(document.querySelector<HTMLInputElement>('[data-panel] [data-typed]')?.value).toBe('December retainer');
+      await act(async () => {
+        close();
+      });
+      /* RED WHEN: a person who typed something can no longer leave the panel. */
+      expect(document.querySelector('[data-panel]')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('does nothing while a longer text, or a date typed in part, is in it', async () => {
+    await drawn();
+    fireEvent.input(document.querySelector('[data-typed-long]')!, { target: { value: 'For the Goa office' } });
+    await pressBeside();
+    /* RED WHEN: a press beside the panel throws away what was typed in a field of several lines. */
+    expect(document.querySelector('[data-panel]')).not.toBeNull();
+    cleanup();
+    const field = await drawn();
+    /* As a browser says a date whose year is still to come: no value, and an entry it cannot read. */
+    Object.defineProperty(field, 'validity', { value: { badInput: true } });
+    await pressBeside();
+    /* RED WHEN: a date somebody is part way through typing is thrown away. */
+    expect(document.querySelector('[data-panel]')).not.toBeNull();
+  });
+
+  it('keeps the field being typed in on the screen when a keyboard makes the page shorter', async () => {
+    const field = await drawn();
+    const shown = vi.spyOn(field, 'scrollIntoView');
+    field.focus();
+    fireEvent(window, new Event('resize'));
+    /* RED WHEN: the keyboard opens over the field a person is typing in, and nothing brings it back. */
+    expect(shown).toHaveBeenCalledWith({ block: 'nearest' });
+    /* RED WHEN: the page no longer asks a phone's browser to give the keyboard its own room, so it is told nothing. */
+    expect(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../index.html'), 'utf8')).toContain(
+      'interactive-widget=resizes-content'
+    );
+  });
+
+  it('closes it when nothing was typed, or what was typed is gone again', async () => {
+    await drawn();
+    await pressBeside();
+    /* RED WHEN: a value the page filled in itself holds the panel open. */
+    expect(document.querySelector('[data-panel]')).toBeNull();
+    cleanup();
+    const field = await drawn();
+    fireEvent.input(field, { target: { value: 'x' } });
+    fireEvent.input(field, { target: { value: '' } });
+    await pressBeside();
+    expect(document.querySelector('[data-panel]')).toBeNull();
+  });
+});
+
+describe('where the panel opens', () => {
+  it('opens at the end of the line on a desk, and from the bottom on a phone', async () => {
+    const was = window.matchMedia;
+    for (const [phone, side] of [
+      [false, 'end'],
+      [true, 'bottom']
+    ] as const) {
+      window.matchMedia = () => standIn<MediaQueryList>({ matches: phone });
+      try {
+        function Opener() {
+          const { open } = usePanel();
+          return <button type="button" data-open-panel onClick={() => open({ title: 'x', body: null })} />;
+        }
+        render(
+          <KitProvider languages={TEST_LANGUAGES} pick="en">
+            <PanelProvider>
+              <Opener />
+              <RightPanel />
+            </PanelProvider>
+          </KitProvider>
+        );
+        await act(async () => {
+          fireEvent.click(document.querySelector('[data-open-panel]')!);
+        });
+        /* RED WHEN: a form on a phone is squeezed into a strip at the side, or a desk's panel covers the page from below. */
+        expect(document.querySelector('[data-panel]')?.getAttribute('data-side')).toBe(side);
+        cleanup();
+      } finally {
+        window.matchMedia = was;
+      }
+    }
+  });
+});
+
 describe("the account's window over the right-hand panel", () => {
   function Opener() {
     const { open } = usePanel();
@@ -768,7 +913,7 @@ describe("the account's window over the right-hand panel, by keyboard and to ass
       await new Promise((r) => setTimeout(r, 5));
     });
   async function drawPanel() {
-    wallet.shown = false;
+    wallet.state = 'away';
     const view = render(
       <KitProvider languages={TEST_LANGUAGES} pick="en">
         <PanelProvider>
@@ -787,14 +932,14 @@ describe("the account's window over the right-hand panel, by keyboard and to ass
     };
     const show = async (shown: boolean) => {
       await act(async () => {
-        wallet.set(shown);
+        wallet.set(shown ? 'asking' : 'away');
       });
       await settleFocus();
     };
     return { view, frame, openPanel, show };
   }
   afterEach(() => {
-    wallet.set(false);
+    wallet.set('away');
     wallet.watchers.clear();
   });
 

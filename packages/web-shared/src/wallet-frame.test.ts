@@ -7,7 +7,7 @@ import {
   mountWalletFrame,
   onWalletFrame,
   WALLET_FRAME_ALLOW,
-  walletFrameShown,
+  walletFrameState,
   walletInThisPage
 } from './wallet-frame.js';
 import { askWallet } from './wallet-sign-in.js';
@@ -48,24 +48,25 @@ afterEach(() => {
 });
 
 describe('the wallet in this page', () => {
-  it('delegates a passkey to the frame and nothing else', () => {
-    expect(WALLET_FRAME_ALLOW).toBe('publickey-credentials-get; publickey-credentials-create');
+  it('delegates to the frame a passkey and copying, and nothing else', () => {
+    /* RED WHEN: the frame may do more than the wallet needs, or the wallet's Copy beside an invitation's link is refused by the browser. */
+    expect(WALLET_FRAME_ALLOW).toBe('publickey-credentials-get; publickey-credentials-create; clipboard-write');
   });
 
   it('REFUSES to open with no frame mounted, rather than handing back something to wait on', () => {
     expect(walletInThisPage(aPage()).open('https://wallet.example/?ask=1#/approve', 'n')).toBeNull();
-    expect(walletFrameShown()).toBe(false);
+    expect(walletFrameState()).toBe('away');
   });
 
   it('OPENS by pointing the frame at the wallet and showing it; messages come FROM the frame window', () => {
     const { element, contentWindow, posted } = aFrame();
     mountWalletFrame(element);
-    const seen: boolean[] = [];
-    const stop = onWalletFrame((shown) => seen.push(shown));
+    const seen: string[] = [];
+    const stop = onWalletFrame((state) => seen.push(state));
     const handle = walletInThisPage(aPage()).open('https://wallet.example/?ask=1#/approve', 'n')!;
     expect(element.src).toBe('https://wallet.example/?ask=1#/approve');
-    expect(walletFrameShown()).toBe(true);
-    expect(seen).toEqual([true]);
+    expect(walletFrameState()).toBe('asking');
+    expect(seen).toEqual(['asking']);
     expect(handle.messageSource).toBe(contentWindow);
     expect(handle.closed).toBe(false);
     handle.postMessage({ hello: 1 }, 'https://wallet.example');
@@ -81,7 +82,7 @@ describe('the wallet in this page', () => {
     const handle = walletInThisPage(aPage()).open('https://wallet.example/?ask=1#/approve', 'n')!;
     handle.close?.();
     expect(element.src).toBe('about:blank');
-    expect(walletFrameShown()).toBe(false);
+    expect(walletFrameState()).toBe('away');
     expect(handle.closed).toBe(true);
   });
 
@@ -92,8 +93,11 @@ describe('the wallet in this page', () => {
     const first = host.open('https://wallet.example/?ask=1#/approve', 'n')!;
     const second = host.open('https://wallet.example/?ask=2#/approve', 'n')!;
     expect(first.closed, 'a handle a newer ask replaced is not still open').toBe(true);
+    first.leftToRead?.();
+    /* RED WHEN: an older ask ending late says a newer one, still under way, is over. */
+    expect(walletFrameState()).toBe('asking');
     first.close?.();
-    expect(walletFrameShown()).toBe(true);
+    expect(walletFrameState()).toBe('asking');
     expect(element.src).toBe('https://wallet.example/?ask=2#/approve');
     expect(second.closed).toBe(false);
   });
@@ -103,7 +107,7 @@ describe('the wallet in this page', () => {
     mountWalletFrame(element);
     const handle = walletInThisPage(aPage()).open('https://wallet.example/?ask=1#/approve', 'n')!;
     mountWalletFrame(null);
-    expect(walletFrameShown()).toBe(false);
+    expect(walletFrameState()).toBe('away');
     expect(handle.closed).toBe(true);
   });
 });
@@ -134,7 +138,7 @@ describe('an ask, spoken through the frame', () => {
     say(contentWindow, { schema: 'an-answer' });
     expect(await asked).toEqual({ schema: 'an-answer' });
     /* and the wallet is put away once it has answered */
-    expect(walletFrameShown()).toBe(false);
+    expect(walletFrameState()).toBe('away');
     expect(element.src).toBe('about:blank');
   });
 });

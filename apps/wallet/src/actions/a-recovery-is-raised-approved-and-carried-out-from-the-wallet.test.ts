@@ -207,6 +207,9 @@ const aCompany = async () => {
   return c;
 };
 
+/* How each step of the last act run said it ended. */
+const ended: string[] = [];
+
 /** One signer's wallet: its saved seat, the heads its device kept from reading the records, the chain and its own wallet. */
 const aWallet = async (
   c: Awaited<ReturnType<typeof aCompany>>,
@@ -286,7 +289,8 @@ const aWallet = async (
   const run = async (def: ActionDefinition, asked: ActIntent, told: Record<string, string | number> = {}) => {
     const { ctx, told: here } = ctxOf(asked);
     try {
-      for (const step of def.steps(asked)) await step.run(ctx);
+      ended.length = 0;
+      for (const step of def.steps(asked)) ended.push((await step.run(ctx)) ?? 'done');
     } finally {
       Object.assign(told, here);
     }
@@ -360,9 +364,13 @@ describe("A RECOVERY RUN FROM EACH SIGNER'S OWN WALLET, ON THE CHAIN ALONE", () 
       resumesFrom: c.checkedAt(0).head
     });
     expect(chain.sent).toEqual(['propose']);
+    /* RED WHEN: a recovery short of its approvals is listed as carried out, or as needing nothing. */
+    expect(ended).toEqual(['done', 'done', 'needs-approvals']);
     const approved = await b.run(approveProposalAction(anApprovalReach({ recovery: b.reach })), approving(raised));
     /* RED WHEN: the approval of a recovery is not the one approval action's recovery kind, or a wallet that did not raise it carries it out. */
     expect(approved).toEqual({ approvals: 2, needed: 2 });
+    /* RED WHEN: a recovery only the wallet that proposed it can carry out is listed as done, or as short of approvals. */
+    expect(ended.at(-1)).toBe('waits-for-signer');
     expect(chain.sent).toEqual(['propose', 'approve']);
     /* RED WHEN: the raiser's wallet does not carry out, from the file's parts, a recovery the chain counts at its bar. */
     expect(await a.run(recoveryAction(a.reach), carrying(raised))).toMatchObject({

@@ -799,7 +799,6 @@ async function countedSteps(
   const service = serviceAs(w.person);
   try {
     for (const [i, s] of steps.entries()) {
-      if (s.notNeeded?.(told) === true) continue;
       tally.step = i + 1;
       tally.doors = doors;
       try {

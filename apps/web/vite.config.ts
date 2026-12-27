@@ -20,7 +20,7 @@ const ROOT = fileURLToPath(new URL('.', import.meta.url));
  * The most bytes the first download may be: the entry's script, what it imports without waiting, and their
  * stylesheets, fonts excluded. The first-download test holds it within a kilobyte, so lower it when the download falls.
  */
-export const FIRST_DOWNLOAD_BUDGET = 694_423;
+export const FIRST_DOWNLOAD_BUDGET = 694_000;
 
 /**
  * The workers this application starts, by entry path, each with why: loaded when it starts, outside the first
