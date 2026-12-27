@@ -421,3 +421,39 @@ describe('the window that says how an action ended keeps its steps', () => {
     expect(document.querySelector('[data-step="2"]')?.textContent).toContain('Pay the run');
   });
 });
+
+describe('a running step says what it is doing now', () => {
+  const START = 'act.create-vault.step.start';
+  const drawn = (state: StepState | null, doing?: 'opening-pool') =>
+    render(<ActionSteps steps={stepsShown([step(START)], () => state, undefined, doing)} />).container;
+
+  it('says it in the place of the note, and says nothing once the step is over', () => {
+    /* RED WHEN: a person watching a vault being created sees one fixed sentence and cannot tell that it moves. */
+    expect(drawn('running', 'opening-pool').querySelector('[data-step-doing]')?.textContent).toBe('Opening vault pool');
+    cleanup();
+    /* RED WHEN: "May approve for you" stands beside a step that is running or done, in the place of what it does. */
+    for (const state of ['running', 'done', 'waiting'] as const) {
+      expect(drawn(state).textContent, state).not.toContain('May approve for you');
+      cleanup();
+    }
+    expect(drawn('done', 'opening-pool').querySelector('[data-step-doing]')).toBeNull();
+    cleanup();
+    /* RED WHEN: a person is no longer told before they press that their wallet can approve for them. */
+    expect(drawn(null).textContent).toContain('May approve for you');
+  });
+
+  it('has the words agreed for each stage', () => {
+    /* RED WHEN: a stage's words are changed, or a stage is added with none. */
+    expect(Object.fromEntries(Object.entries(WORDS).filter(([k]) => k.startsWith('act.step.doing.')))).toEqual({
+      'act.step.doing.building-vault': 'Building the vault',
+      'act.step.doing.awaiting-network': 'Awaiting network confirmation',
+      'act.step.doing.adopting-vault': 'Adopting to company',
+      'act.step.doing.opening-pool': 'Opening vault pool',
+      'act.step.doing.setting-secret': 'Setting vault secret',
+      'act.step.doing.checking-records': 'Checking vault records',
+      'act.step.doing.encrypting-secrets': 'Encrypting vault secrets for signers',
+      'act.step.doing.encrypting-pay-key': 'Encrypting pay key for signers',
+      'act.step.doing.anchoring-records': 'Anchoring company records'
+    });
+  });
+});

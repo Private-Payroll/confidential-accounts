@@ -37,7 +37,7 @@ export const carriedBy = (tx: unknown): unknown => {
  */
 export const actsOnThisWalletsLedger = async (
   facade: Pick<WalletFacade, 'state'>,
-  waitMs = 180_000
+  waitMs = 7 * 60_000
 ): Promise<boolean> => {
   /* A part still syncing reports the earlier ledger until it crosses the fork, so this waits for that, up to `waitMs`. */
   const crossed = firstValueFrom(

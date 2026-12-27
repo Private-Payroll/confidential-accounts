@@ -73,9 +73,9 @@ export interface ViewTiming {
   sleep(ms: number): Promise<void>;
 }
 
-/** The fee payer's timing; the write limit is the lane's own (four of the slowest writes and the waits between them). */
+/** The fee payer's timing. The view is read whole each time, 13 to 28 s on preprod, and a fee may need two reads and the pause between them; the write limit is the lane's own (four of the slowest writes and the waits between them). */
 export const VIEW_TIMING: ViewTiming = {
-  waitMs: 45_000,
+  waitMs: 120_000,
   pollMs: 1_000,
   now: () => Date.now(),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms))

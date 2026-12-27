@@ -122,8 +122,9 @@ class Recorder {
   withDefaults() {
     return this.with('defaults');
   }
-  withSync(service: string, capability: string) {
-    return this.with(`sync ${service} ${capability}`);
+  withSync(service: (configuration: object) => { sync: string; updates?: unknown }, capability: string) {
+    const { sync, updates } = service({});
+    return this.with(`sync ${sync}${updates === undefined ? '' : ' since the last read'} ${capability}`);
   }
   withStartAuxDefaults() {
     return this.with('start aux');
@@ -134,7 +135,10 @@ class Recorder {
 }
 vi.mock('@midnightntwrk/wallet-sdk/dust/v2', () => ({
   V2Builder: Recorder,
-  SyncService: { makeEventLessSyncService: 'PROJECTIONS', makeEventLessSyncCapability: 'PROJECTIONS-APPLY' }
+  SyncService: {
+    makeEventLessSyncService: () => ({ sync: 'PROJECTIONS' }),
+    makeEventLessSyncCapability: 'PROJECTIONS-APPLY'
+  }
 }));
 vi.mock('@midnightntwrk/midnight-js-protocol/v9', () => ({
   LedgerParameters: { initialParameters: () => ({ dust: 'dust-params' }) }
@@ -142,7 +146,6 @@ vi.mock('@midnightntwrk/midnight-js-protocol/v9', () => ({
 vi.mock('@midnightntwrk/wallet-sdk/dust/v1', () => ({ V1Builder: Recorder }));
 
 const {
-  networkHeightAt,
   waitForDustAtTip,
   dustNumbers,
   buildWalletWithDust,
@@ -156,6 +159,7 @@ const {
   waitForDustCatchUp,
   registrationSidesSynced
 } = await import('./dust-wallet.js');
+const { networkHeightAt } = await import('./indexer-answers.js');
 
 /** Stand-ins the stand-in library hands on without reading. */
 const LOGGER: MidnightWalletProvider['logger'] = Object.create(null);
@@ -241,14 +245,14 @@ describe('waiting for the view to reach the network, strictly', () => {
   /*
    * RED WHEN: a stalled view, which reports itself complete, is waited for as long as a moving one, or taken as reached.
    */
-  it('refuses a view that has not moved for a minute, and says where it stands', async () => {
+  it('refuses a view that has not moved for three minutes, and says where it stands', async () => {
     const r = rig(50n);
     const at = await waitForDustAtTip(r.wallet, async () => 100n, r.note, r.opts);
     expect(at).toEqual({
       ok: false,
-      why: expect.stringMatching(/has not moved for 60 s \(dust view at block 50 of 100\)/)
+      why: expect.stringMatching(/has not moved for 180 s \(dust view at block 50 of 100\)/)
     });
-    expect(r.elapsed()).toBe(60_000);
+    expect(r.elapsed()).toBe(180_000);
   });
 
   /*
@@ -382,7 +386,7 @@ describe('the DUST wallet, syncing by projections', () => {
     const { wallet } = await build();
     expect(forking!.v2.builder.steps).toEqual([
       'defaults',
-      'sync PROJECTIONS PROJECTIONS-APPLY',
+      'sync PROJECTIONS since the last read PROJECTIONS-APPLY',
       'start aux',
       'migration CROSS-LEDGER'
     ]);
@@ -435,6 +439,26 @@ describe('the DUST wallet, syncing by projections', () => {
 });
 
 describe('the DUST sync, made visible', () => {
+  /* RED WHEN: a DUST wallet still at its first read prints "0 of 0", which reads as an indexer that never answered. */
+  it('says that it is reading, never 0 of 0, until the first read has ended', () => {
+    vi.useFakeTimers();
+    try {
+      const notes: string[] = [];
+      const state = {
+        subscribe: (o: { next: (s: unknown) => void }) => {
+          o.next({ progress: { appliedIndex: 0n, highestRelevantWalletIndex: 0n, isStrictlyComplete: () => false } });
+          return { unsubscribe: silent };
+        }
+      };
+      const stop = reportSync({ state }, 'dust wallet', (s) => notes.push(s));
+      vi.advanceTimersByTime(10_000);
+      stop();
+      expect(notes).toEqual([expect.stringMatching(/^\s+10s {2}dust wallet reading; it says how far only once/)]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   /*
    * RED WHEN: a run waiting on the DUST wallet prints nothing, so a person cannot tell a slow sync from a stuck one;
    * or it keeps printing after the wallet has caught up.
@@ -580,8 +604,8 @@ describe('the shielded and unshielded wallets, cached beside the DUST wallet', (
     expect(wallet.wallet.shielded).toBe(built.facadeShielded);
   });
 
-  /* RED WHEN: a cache older than the DUST cache's limit is restored, or a refused one stops the run or is not named. */
-  it("keeps the DUST cache's rules: an old cache is not used, a refused one is named and replaced", async () => {
+  /* RED WHEN: a cache is thrown away for its age, or a refused one stops the run or is not named. */
+  it('uses an old cache, the DUST one too, and names and replaces a refused one', async () => {
     const root = fresh();
     const seed = '34'.repeat(32);
     const shieldedFile = walletCachePath(root, NETWORK, seed, 'shielded');
@@ -590,11 +614,18 @@ describe('the shielded and unshielded wallets, cached beside the DUST wallet', (
     writeFileSync(unshieldedFile, 'AN OLD SNAPSHOT');
     const old = new Date(Date.now() - 4 * 3_600_000);
     utimesSync(unshieldedFile, old, old);
+    const dustFile = dustCachePath(root, NETWORK, seed);
+    writeFileSync(dustFile, '{"syncKind":"projections"}');
+    const lastMonth = new Date(Date.now() - 31 * 24 * 3_600_000);
+    utimesSync(dustFile, lastMonth, lastMonth);
     shieldedRestoreThrows = 'not a snapshot this library reads';
     const notes: string[] = [];
     await build(root, { note: (l: string) => notes.push(l) }, seed);
-    /* An unshielded state resumes at any age: only the DUST wallet's cache has an age limit. */
-    expect(restoredFrom).toEqual(['shielded A REFUSED SNAPSHOT', 'unshielded AN OLD SNAPSHOT']);
+    expect(restoredFrom).toEqual([
+      'shielded A REFUSED SNAPSHOT',
+      'unshielded AN OLD SNAPSHOT',
+      '{"syncKind":"projections"}'
+    ]);
     expect(built.facadeShielded).toEqual({ shielded: true });
     expect(built.facadeUnshielded).toEqual({ unshielded: 'restored' });
     expect(notes.join('\n')).toContain(shieldedFile);

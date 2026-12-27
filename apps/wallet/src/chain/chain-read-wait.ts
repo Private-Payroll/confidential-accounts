@@ -4,10 +4,10 @@ import { ChainUnread } from './balance-refused.js';
 import type { ReadingProgress, WalletPartForBalancing } from './deposit-paid-here.js';
 
 /**
- * How long the read may go without moving before the wallet gives up; every report that moved restarts it. Set well
- * clear of the 30 s a wallet started from nothing may take to hear its first answer.
+ * How long the read may go without moving before the wallet gives up; every report that moved restarts it. A first read
+ * of a wallet's DUST reports nothing until it ends, and makes one search of the chain for each fee the wallet ever paid.
  */
-export const CHAIN_SILENCE_GIVE_UP_MS = 120_000;
+export const CHAIN_SILENCE_GIVE_UP_MS = 7 * 60_000;
 
 export const CHAIN_WOULD_NOT_ANSWER =
   'this wallet could not reach the network to find your coins, so it paid nothing. Check your connection ' +

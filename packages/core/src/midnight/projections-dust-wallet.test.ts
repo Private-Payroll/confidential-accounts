@@ -10,7 +10,11 @@ import { firstValueFrom } from 'rxjs';
 import { DefaultForkSchedule, NoOpTransactionHistoryStorage } from '@midnightntwrk/wallet-sdk';
 import { DustSecretKey as V8DustSecretKey } from '@midnightntwrk/wallet-sdk/ledger/v8';
 import { DustSecretKey } from '@midnightntwrk/ledger-v9';
-import { projectionsDustWallet, tipProtocolVersion } from './projections-dust-wallet.js';
+import { Effect, Stream } from 'effect';
+import { LedgerParameters } from '@midnightntwrk/ledger-v9';
+import { CoreWallet } from '@midnightntwrk/wallet-sdk/dust/v2';
+import { anIndexerOverItsSocket } from '../testing/an-indexer-over-its-socket.test-support.js';
+import { projectionsDustWallet, READ_AGAIN_BLOCKS, spendsSinceTheLastRead, tipProtocolVersion } from './projections-dust-wallet.js';
 
 const TIP = 'https://tip.invalid/api/v4/graphql';
 
@@ -68,5 +72,42 @@ describe('A NEW PROJECTIONS DUST WALLET STARTS ON THE NEWEST BLOCK\'S LEDGER', (
     const version = await startedWith(async () => Response.json({ data: { block: null } }));
     /* RED WHEN: a start that learned nothing is placed past the fork anyway. */
     expect(version < DefaultForkSchedule.v9).toBe(true);
+  });
+});
+
+describe('A WALLET LOOKS FOR ITS OWN SPENDS FROM THE BLOCK IT HAD READ', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const NEWEST = {
+    height: 4_028_000, hash: 'ab'.repeat(32), protocolVersion: 2001100, timestamp: 1,
+    ledgerParameters: Buffer.from(LedgerParameters.initialParameters().serialize()).toString('hex'),
+    zswapEndIndex: 10, dustCommitmentEndIndex: 200_000, dustGenerationEndIndex: 0,
+    dustCommitmentMerkleTreeRoot: null, dustGenerationMerkleTreeRoot: null,
+  };
+
+  /** Where one pass of the sync looks for spends from, for a wallet that holds one coin and had read to `read`. */
+  const looksFrom = async (read: bigint): Promise<unknown> => {
+    const asked = anIndexerOverItsSocket(NEWEST);
+    const sync = (await spendsSinceTheLastRead())({
+      networkId: 'undeployed',
+      indexerClientConnection: { indexerHttpUrl: 'http://i.invalid/graphql', indexerWsUrl: 'ws://i.invalid/graphql/ws' },
+    });
+    const key = DustSecretKey.fromSeed(new Uint8Array(32).fill(7));
+    const empty = CoreWallet.initEmpty(LedgerParameters.initialParameters().dust, key, 'undeployed');
+    const holdingOne = { commitmentTreeFirstFree: 0n, generatingTreeFirstFree: 0n, nullifiers: new Map([[5n, null]]) };
+    const state = Object.assign({ ...empty }, { state: holdingOne, progress: { ...empty.progress, highestIndex: read } });
+    await Effect.runPromise(
+      sync.updates(state, key).pipe(Stream.runDrain, Effect.scoped, Effect.timeout('5 seconds')),
+    ).catch(() => undefined);
+    return asked.find((v) => 'nullifierLeBytesPrefixes' in v)?.fromBlock;
+  };
+
+  it('a wallet that had read nearly to the tip looks from there, a little earlier, and a new one from block 0', async () => {
+    /* RED WHEN: every pass looks through the whole chain, which takes longer than the chain takes to move on, so a payer never catches up. */
+    await expect(looksFrom(4_027_900n)).resolves.toBe(4_027_900 - READ_AGAIN_BLOCKS);
+    /* RED WHEN: a wallet that has read nothing misses the spends before the tip, and offers coins the chain has spent. */
+    await expect(looksFrom(0n)).resolves.toBe(0);
+    /* RED WHEN: a wallet near the first block asks for a block below it. */
+    await expect(looksFrom(300n)).resolves.toBe(0);
   });
 });

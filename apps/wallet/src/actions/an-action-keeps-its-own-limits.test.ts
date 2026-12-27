@@ -1,12 +1,14 @@
 import type { ActEnded, ActingChannel, StepAt } from 'midnight-identity/profile/channel';
 import { MOST_ACT_STEPS } from 'midnight-identity/profile/channel';
 import type { ActRequest } from 'midnight-identity/profile/request';
+import { VIEW_TIMING } from 'vaults-core/midnight/fee-payer-view.js';
+import { A_WALLET_WAITS_FOR_ITS_FEE_MS, OUR_PAYER_ANSWERS_WITHIN_MS } from 'vaults-core/midnight/payer-time.js';
 import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ActionDefinition, ActionStep, Held } from './definition.js';
 import { StepRefused } from './definition.js';
-import { DEADLINE_MARGIN_MS, HEARTBEAT_MS, runAction } from './run.js';
+import { DEADLINE_MARGIN_MS, HEARTBEAT_MS, PAGE_PATIENCE_MS, runAction } from './run.js';
 
 /* An action keeps its own limits, whatever the page does: the runner is driven on a clock the test moves, over a channel
  * that records what the wallet would post. */
@@ -303,5 +305,14 @@ describe('the running window is shown what the action has told so far', () => {
     });
     /* RED WHEN: the running window is not told how a step ended, so one that waits for other signers is listed as done. */
     expect(seen.at(-1)).toEqual(['needs-approvals']);
+  });
+});
+
+describe('the waits for a fee end from the inside out', () => {
+  it('the payer gives up on its view first, then our service on the payer, then the wallet, then the wallet on the page', () => {
+    /* RED WHEN: a wallet stops waiting for a fee our payer still adds, so the person is asked to pay it themselves. */
+    expect(VIEW_TIMING.waitMs + 15_000).toBeLessThan(OUR_PAYER_ANSWERS_WITHIN_MS);
+    expect(OUR_PAYER_ANSWERS_WITHIN_MS).toBeLessThan(A_WALLET_WAITS_FOR_ITS_FEE_MS);
+    expect(A_WALLET_WAITS_FOR_ITS_FEE_MS).toBeLessThan(PAGE_PATIENCE_MS);
   });
 });

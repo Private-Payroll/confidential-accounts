@@ -22,6 +22,7 @@ export type OwnWalletFacade = Pick<
   | 'signRecipe'
   | 'finalizeRecipe'
   | 'submitTransaction'
+  | 'submissionService'
   | 'revert'
 > &
   NightAndDust;

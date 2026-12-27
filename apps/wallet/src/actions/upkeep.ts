@@ -191,10 +191,15 @@ async function vaultSecretsGiven(
     left();
     return;
   }
-  const sealingKeys = publishedKeysOnce(
+  const published = publishedKeysOnce(
     { account: r.account, builder: r.builder, indexer: async () => r.chain.indexer },
     others
   );
+  /* Asked only for seats that lack a secret, so it is said only where a copy is made. */
+  const sealingKeys: typeof published = (vault, asked) => {
+    ctx.doing?.('encrypting-secrets');
+    return published(vault, asked);
+  };
   for (const vault of vaults) {
     try {
       const done = await giveEachVaultSecretHere({
@@ -456,6 +461,7 @@ export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { rea
   const last: ActionStep = {
     title: { key: 'act.upkeep.step.last' },
     run: async (ctx) => {
+      ctx.doing?.('checking-records');
       const w = watchedSteps(ctx);
       const r = w.watching(await company.reach(ctx));
       let vaults: readonly string[] = [];
@@ -491,11 +497,13 @@ export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { rea
       /* A retired vault whose secret is still kept, or half changed, is finished and given as an adopted one is. */
       await vaultSecretsFinished(ctx, r, w, reach, { adopted: vaults, retired }, left);
       await vaultSecretsGiven(ctx, r, w, reach, [...vaults, ...retired], seats, left, held);
+      ctx.doing?.('checking-records');
       await heldFilingsSent(held, left);
       w.rethrow();
       await payKeySealedHere(ctx, r, w, left, payKeySealingIn(r, false));
       await policiesSealedAgain(ctx, r, w, left);
       let anchored = 0;
+      ctx.doing?.('anchoring-records');
       try {
         const done = await anchoredAtTheEnd(await anchorDoorsIn(r, leavingUnread(ctx)));
         if ('notAnchored' in done) left();

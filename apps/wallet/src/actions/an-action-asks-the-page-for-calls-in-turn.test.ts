@@ -3,6 +3,7 @@ import type { ActEnded, CalledOver, StepAt } from 'midnight-identity/profile/cha
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { anActingChannel, anActRequest, endedInto, HELD as held } from './a-company-reach.test-support.js';
+import { saidAsItGoes } from './create-vault.js';
 import { type ActionDefinition, type ActionStep, type StepContext } from './definition.js';
 import { PAGE_PATIENCE_MS, runAction } from './run.js';
 
@@ -233,5 +234,66 @@ describe("the end tells the page only the outcome the action's entry lists", () 
     ]);
     /* RED WHEN: an action's end can carry anything beyond the public parts its entry names. */
     expect(two.ended[0]?.outcome).toBeUndefined();
+  });
+});
+
+describe('a running step says what it is doing', () => {
+  const watched = async (steps: readonly ActionStep[]) => {
+    const said: string[] = [];
+    await runAction({
+      definition: actionOf(steps),
+      request,
+      channel: channelThat(() => ok()).channel,
+      held,
+      stop: new AbortController().signal,
+      now: () => Date.now(),
+      watch: (at) => {
+        const now = `${at.step} ${at.doing ?? '-'}`;
+        if (said.at(-1) !== now) said.push(now);
+      }
+    });
+    return said;
+  };
+
+  it('says each stage, that it awaits the network while a transaction is out, and nothing of it at the next step', async () => {
+    const said = await watched([
+      stepThat(async (c) => {
+        c.doing?.('opening-pool');
+        await sends(c, []);
+        c.doing?.('setting-secret');
+      }),
+      stepThat(async () => undefined)
+    ]);
+    /* RED WHEN: a stage is not shown, a send that waits on the network looks like work, or a stage outlives its step. */
+    expect(said).toEqual(['1 -', '1 opening-pool', '1 awaiting-network', '1 opening-pool', '1 setting-secret', '2 -']);
+  });
+
+  it('says nothing for a step that names no stage, though it sends', async () => {
+    /* RED WHEN: a step whose words nobody agreed starts to say something beside its note. */
+    expect(await watched([stepThat(async (c) => sends(c, []))])).toEqual(['1 -']);
+  });
+
+  it("has words for each stage of a vault's start, and drops them while other signers are waited for", () => {
+    const said: (string | null)[] = [];
+    const say = saidAsItGoes({ doing: (stage) => said.push(stage) });
+    for (const stage of [
+      'building the vault',
+      'sending the vault',
+      'filing the name',
+      'adopting the vault',
+      'opening the pool',
+      'setting the secret',
+      'waiting for approvals'
+    ] as const)
+      say(stage);
+    /* RED WHEN: the person is told less, or something else, than where the vault's start is. */
+    expect(said).toEqual([
+      'building-vault',
+      'awaiting-network',
+      'adopting-vault',
+      'opening-pool',
+      'setting-secret',
+      null
+    ]);
   });
 });

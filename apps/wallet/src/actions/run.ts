@@ -56,6 +56,7 @@ import {
   type StepContext,
   type StepEnd,
   StepRefused,
+  type StepStage,
   type Words
 } from './definition.js';
 import {
@@ -66,6 +67,13 @@ import {
   StepViews,
   type StraightDoor
 } from './step-views.js';
+
+/** What the window shows of the steps: how each ended, whether proposing approves, and what the one running is doing. */
+interface SeenOfTheSteps {
+  readonly passed: StepEnd[];
+  proposingApproves?: boolean;
+  doing?: StepStage | undefined;
+}
 
 /**
  * Runs one action step by step over its ask's one channel, within the wallet's own deadline and limits, and always ends
@@ -93,7 +101,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
   const shownAtTheEnd: Words[] = [];
   const told: Record<string, string | number> = {};
   /* How each step ended, by its place, once it has. */
-  const seen: { readonly passed: StepEnd[]; proposingApproves?: boolean } = { passed: [] };
+  const seen: SeenOfTheSteps = { passed: [] };
   /* The read keys a reader's action hands over, sent only when it ends done (`releaseReadKeys`). */
   let readKeys: ReadKeysReleased | null = null;
   /* Set once the action is ending: nothing is handed over after it. */
@@ -126,13 +134,32 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       ...(refusedCode !== undefined && ACT_REFUSED_CODE.test(refusedCode) ? { code: refusedCode } : {})
     };
   };
+  /* A step begins with nothing said of what it is doing. */
+  const startsStep = (n: number): void => {
+    current = n;
+    seen.doing = undefined;
+  };
   const endedAs = (n: number, end: StepEnd | void) => {
     seen.passed[n - 1] = end ?? 'done';
     return { of: 'ran' as const };
   };
-  const where = (): RunState => ({ step: current, steps: total, ...seen, passed: [...seen.passed] });
+  const where = (): RunState => {
+    const { doing, ...rest } = seen;
+    return {
+      step: current,
+      steps: total,
+      ...rest,
+      ...(doing === undefined ? {} : { doing }),
+      passed: [...seen.passed]
+    };
+  };
   const watch = (): void => {
     run.watch?.(where());
+  };
+  const nowDoing = (stage: StepStage | undefined): void => {
+    if (seen.doing === stage) return;
+    seen.doing = stage;
+    watch();
   };
   /* A message refused for holding a secret stops the action where it is: nothing more is sent for it. */
   const sending = <T>(send: () => T): T => {
@@ -191,6 +218,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     readAgain: CompanyReadAgain = 'as-it-starts'
   ): Promise<T> => {
     let handed = false;
+    const before = seen.doing;
     let readAgainNow = false;
     const ready = async (): Promise<void> => {
       await inTurn(() => gate(into, calls));
@@ -206,6 +234,8 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
           handed = true;
           handedOver += 1;
           sentStraight += 1;
+          /* From here to its end the send waits on its fee and the network: said so by a step that says what it does. */
+          if (seen.doing !== undefined) nowDoing('awaiting-network');
         }
       });
       if (handed) went += 1;
@@ -213,6 +243,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     } finally {
       if (handed) views?.sent(calls);
       else views?.notSent(calls);
+      if (seen.doing === 'awaiting-network') nowDoing(before);
     }
   };
   const callOne = async (
@@ -467,6 +498,10 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
         seen.proposingApproves = approves;
         watch();
       },
+      doing: (stage) => {
+        /* A step cut off and still running says nothing of the one after it. */
+        if (at.step === current) nowDoing(stage ?? undefined);
+      },
       releaseReadKeys,
       viewFor: stepViews.viewFor,
       sendStraight,
@@ -530,7 +565,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     });
 
     for (let i = 0; i < steps.length; i += 1) {
-      current = i + 1;
+      startsStep(i + 1);
       if (latched !== null) return finish(latched, i);
       if (run.stop.aborted) return finish('stopped', current);
       if (now() >= deadline) return finish('out-of-time', current);

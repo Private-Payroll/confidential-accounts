@@ -2,6 +2,7 @@
 import { rmSync } from 'node:fs';
 
 import type { MidnightWalletProvider } from '@midnightntwrk/testkit-js';
+import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { registerNightForDust } from 'vaults-core/midnight/dust-registration.js';
 import type { NetworkName } from 'vaults-core/midnight/network.js';
 import { sleep } from 'vaults-core/midnight/retry.js';
@@ -16,11 +17,11 @@ import {
   dustCachePath,
   dustIndexerHttpOf,
   facadeAtLedger9,
-  networkHeightAt,
   registrationSidesSynced,
   waitForDustAtTip,
   type WalletWithDust
 } from './dust-wallet.js';
+import { networkHeightAt } from './indexer-answers.js';
 import { loggerWithoutSecret } from './logger-without-secret.js';
 import { type ShieldedWaitOutcome, waitForShieldedScan } from './shielded-wallet.js';
 
@@ -57,9 +58,9 @@ const complete = (side: { readonly progress: { isCompleteWithin(gap: bigint): bo
 export interface BringUpOptions {
   /** Install the cached dust sub-wallet. Skip for a wallet that has no funds. */
   withDust?: boolean;
-  /** How long to wait when the dust state came from cache. Default 2 minutes. */
+  /** How long to wait when the dust state came from cache. Default 8 minutes. */
   cachedTimeoutMs?: number;
-  /** How long to wait when syncing from genesis. Default 12 minutes — it measured 284s. */
+  /** How long to wait when syncing from genesis. Default 30 minutes: a wallet's first read grows with every fee it ever paid. */
   coldTimeoutMs?: number;
   /** Throw when DUST never arrives, for a wallet that will pay; off for one expected to be empty. */
   requireDust?: boolean;
@@ -121,16 +122,30 @@ async function walletWithOurDust(
   return built;
 }
 
+/** How long a wallet's first DUST read may take: from its kept state, and from the chain's first block. */
+export const FIRST_READ_WITHIN_MS = { kept: 8 * 60_000, fromTheChain: 30 * 60_000 } as const;
+
 /** Registers the NIGHT of a wallet that holds no DUST, waiting only when the wallet says that NIGHT has not yet made the registration's fee. */
 async function registerOwnNightWhenNoDust(
   provider: MidnightWalletProvider,
   forkV9: bigint,
-  bound: number,
+  read: { readonly bound: number; readonly usedCache: boolean },
   note: (s: string) => void
-): Promise<void> {
-  const sides = () => registrationSidesSynced(provider.wallet, forkV9, note);
-  const synced = await withTimeout('the wallet syncing before its NIGHT is registered for DUST', bound, sides());
-  if (synced.dust.balance(new Date()) > 0n) return;
+): Promise<'read' | 'not in time'> {
+  const sides = registrationSidesSynced(provider.wallet, forkV9, note);
+  /* A kept state that cannot read on would stop every later run the same way, so its caller reads afresh instead. */
+  const late = Symbol('late');
+  const synced = await withTimeout(
+    'the wallet syncing before its NIGHT is registered for DUST',
+    read.bound,
+    sides
+  ).catch((e: unknown) => {
+    if (!read.usedCache) throw e;
+    note(`  the kept DUST state could not be read on from: ${messageOf(e)}`);
+    return late;
+  });
+  if (typeof synced === 'symbol') return 'not in time';
+  if (synced.dust.balance(new Date()) > 0n) return 'read';
   const done = await registerNightForDust(
     provider.wallet,
     {
@@ -149,6 +164,7 @@ async function registerOwnNightWhenNoDust(
         `(fee ${done.fee}, transaction ${done.transaction.slice(0, 24)}…)`
     );
   }
+  return 'read';
 }
 
 /** Why a wallet that must pay still has no DUST at the deadline, by what it holds: no NIGHT, or a DUST view that did not catch up. */
@@ -304,15 +320,17 @@ export async function bringUpWallet(
     }
 
     /* A restored wallet reads only what happened since it was saved, but an indexer can still take minutes over that. */
-    const bound = usedCache ? (options.cachedTimeoutMs ?? 8 * 60_000) : (options.coldTimeoutMs ?? 12 * 60_000);
+    const bound = usedCache
+      ? (options.cachedTimeoutMs ?? FIRST_READ_WITHIN_MS.kept)
+      : (options.coldTimeoutMs ?? FIRST_READ_WITHIN_MS.fromTheChain);
     note(
       usedCache
         ? 'catching the restored dust wallet up to the tip'
-        : 'waiting for the dust wallet to sync from genesis (this is the ~5 minutes)'
+        : 'waiting for the dust wallet to sync from genesis (10 minutes or more for a wallet that has paid many fees)'
     );
 
-    await registerOwnNightWhenNoDust(mine, forkV9, bound, note);
-    const dust = await waitForTheDust(live, bound, note);
+    const first = await registerOwnNightWhenNoDust(mine, forkV9, { bound, usedCache }, note);
+    const dust = first === 'read' ? await waitForTheDust(live, bound, note) : { timedOut: true, waited: 0 };
     const timedOut = dust.timedOut;
     waited = dust.waited;
 

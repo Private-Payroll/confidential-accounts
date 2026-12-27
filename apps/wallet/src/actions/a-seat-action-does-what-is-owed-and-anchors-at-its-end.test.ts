@@ -359,7 +359,10 @@ describe('the tail finishes a change of a vault secret that stopped part way, an
       { vault: VAULTS[1], did: [], state: 'not-owed' }
     ];
     const { ctx, told } = ctxWith('private-deposit');
-    await upkeepSteps(company().doors, {}).last.run(ctx);
+    const doing: (string | null)[] = [];
+    await upkeepSteps(company().doors, {}).last.run({ ...ctx, doing: (stage) => doing.push(stage) });
+    /* RED WHEN: the person is not told that the company's records are being checked, or that they are being anchored. */
+    expect([doing.at(0), doing.at(-1)]).toEqual(['checking-records', 'anchoring-records']);
     /* RED WHEN: the upkeep raises or approves a vault secret's run, which only a person's press may do. */
     expect(t.changed.map((x) => x.may)).toEqual(['finish']);
     /* RED WHEN: a change stopped after its secret was set waits for a press, though the upkeep can finish it. */

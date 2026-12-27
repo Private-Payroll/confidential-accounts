@@ -21,7 +21,8 @@ export const sentFromTheOwnWallet = (r: Pick<CompanyReach, 'handOver'>) => {
   return send;
 };
 
-const sealedFromTheOwnWallet = (r: CompanyReach) => async (wrap: PayKeyWrap) => {
+const sealedFromTheOwnWallet = (ctx: Pick<StepContext, 'doing'>, r: CompanyReach) => async (wrap: PayKeyWrap) => {
+  if (wrap.recipient.toLowerCase() !== r.leaf.toLowerCase()) ctx.doing?.('encrypting-pay-key');
   const send = sentFromTheOwnWallet(r);
   const chain = await governedCallServiceThrough(r.stepView).callState(r.accountId);
   const tx = await r.builder.sealToSeat({ account: r.account, material: signerMaterialOf(r.seat), wrap, chain });
@@ -62,7 +63,7 @@ export async function payKeySealedHere(
         r.builder.payKeyWraps((await governedCallServiceThrough(r.stepView).callState(r.accountId)).accountState),
       open: r.ownPayKey,
       commitmentOf: (key) => pureCircuits.payKeyCommitmentOf(key),
-      sealed: sealedFromTheOwnWallet(r),
+      sealed: sealedFromTheOwnWallet(ctx, r),
       stops: (e) => e instanceof ActionStopped,
       ...(o.held === undefined ? {} : { held: o.held }),
       ...(o.selfSealing === undefined ? {} : { selfSealing: o.selfSealing })

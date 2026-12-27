@@ -20,7 +20,9 @@ import type { Keyring, KeyringMetadata } from 'vaults-web-shared/keyring-blob.js
 import type * as RosterFiledHere from 'vaults-web-shared/roster-filed-here.js';
 import type { AnsweredCall } from 'vaults-web-shared/service-asks.js';
 import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
-import type { SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
+import type * as VaultStarted from 'vaults-web-shared/vault-created-and-started.js';
+import type { CreateVaultDoors, SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
+import type { VaultsMadeHere } from 'vaults-web-shared/vault-made-here.js';
 import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import type { AccountCallChainOnTheWire, VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
@@ -31,6 +33,7 @@ import EN from '../locales/en.json' with { type: 'json' };
 import type { CompanyChain, CompanyReach } from './company-reach.js';
 import type { CreateVaultReach } from './create-vault.js';
 import { type Held, type StepContext, StepRefused, type Words } from './definition.js';
+import type * as GiveVaultKeys from './give-vault-keys.js';
 import { pinnedIn } from './seats-the-words-make.test-support.js';
 import { firstReadsAnswered, NO_VIEW_OPENED, stepOverItsCall, viewOverItsApi } from './step-views.test-support.js';
 import type { VaultDoorsReach } from './vault-doors-here.js';
@@ -44,7 +47,8 @@ const t = vi.hoisted(() => ({
   refusalSeats: [] as unknown[],
   refusal: null as null | { code: string; says: string },
   order: [] as string[],
-  filed: 'filed' as unknown
+  filed: 'filed' as unknown,
+  company: null as unknown
 }));
 vi.mock('vaults-core/midnight/secret-readers.js', async (real) => ({
   ...(await real<typeof SecretReaders>()),
@@ -80,6 +84,19 @@ vi.mock('vaults-web-shared/roster-filed-here.js', async (real) => ({
     t.order.push('folded');
     return { folded: [], refused: [] };
   }
+}));
+/* The start itself is another test's: here it only names what it is doing, through the doors the step gave it. */
+vi.mock('vaults-web-shared/vault-created-and-started.js', async (real) => ({
+  ...(await real<typeof VaultStarted>()),
+  createCompanyVault: async (doors: CreateVaultDoors) => {
+    doors.progress?.('adopting the vault');
+    doors.progress?.('opening the pool');
+    return { state: 'started', vault: 'DE'.repeat(32) };
+  }
+}));
+vi.mock('./give-vault-keys.js', async (real) => ({
+  ...(await real<typeof GiveVaultKeys>()),
+  vaultKeysSteps: () => ({ steps: [], given: async () => undefined, company: async () => t.company, renew: undefined })
 }));
 
 const { companyReachFor } = await import('./company-reach.js');
@@ -597,5 +614,27 @@ describe("a refused start names its kind of stop to the page only from the start
     });
     /* RED WHEN: any other error is taken for a refusal of the start. */
     expect(startRefusalOf(new Error('no'), ctx)).toBeNull();
+  });
+});
+
+describe("the step that starts a vault says in the window what the vault's start is doing", () => {
+  it('names the building from the press on, then each stage as the start reaches it', async () => {
+    t.company = reach();
+    const said: unknown[] = [];
+    const { ctx } = ctxWith({ doing: (stage) => said.push(stage) });
+    const action = createVaultAction(
+      standIn<CreateVaultReach>({
+        ...doorsReach('x'),
+        chain: () => chainWith([LEAF]),
+        builder: () => builder,
+        vaultsMade: () => standIn<VaultsMadeHere>({})
+      })
+    );
+    const start = action
+      .steps(intent({ vault: 'de'.repeat(32) }))
+      .find((s) => s.title.key === 'act.create-vault.step.start');
+    expect(await start!.run(ctx)).toBe('done');
+    /* RED WHEN: the start is run without telling the window its stages, so one line stands for as long as it takes. */
+    expect(said).toEqual(['building-vault', 'adopting-vault', 'opening-pool']);
   });
 });

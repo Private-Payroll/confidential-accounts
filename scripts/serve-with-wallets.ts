@@ -19,9 +19,10 @@ import { vaultArtefactPlaces } from '../src/server/vault-artefacts.js';
 import { settingsFrom } from '../src/settings.js';
 import { localDatabaseDir, storeDir } from '../src/wiring/deployment.js';
 import { handInFundedParties } from '../src/wiring/handed-in-wallets.js';
-import { describeDustView } from './dust-wallet.js';
+import { describeDustView, saveWalletState } from './dust-wallet.js';
 import { feePayerHeldFrom } from './fee-payer-held.js';
 import { feePayerHeldOver, paidFeeFrom } from './funded-wallets.js';
+import { refuseAnIndexerThatDoesNotAnswer } from './indexer-answers.js';
 import { type LocalDatabase, startTheLocalDatabase } from './local-database.js';
 import { startThePages, startTheServer, stopChildren, stopEverythingOnExit, stopOnExit } from './serve-product.js';
 import { applicationPageFrom, pageStartsFor, refuseWhatTheServerSaid } from './serve-rules.js';
@@ -137,6 +138,8 @@ async function bringUpThePayer() {
   const cfg = await startEnvironment(env, new StaticProofServerContainer(settingsFrom().MIDNIGHT_PROVER_PORT), (s) =>
     good(s)
   );
+  /* Asked first: the DUST read below says nothing until it ends, so a silent indexer would look like a slow one. */
+  await refuseAnIndexerThatDoesNotAnswer({ http: cfg.indexer, ws: cfg.indexerWS }, good);
 
   const payerSeed = readFileSync(SPONSOR_SEED_FILE, 'utf8').trim();
   const bringUpPayer = (): Promise<LiveWallet> =>
@@ -146,6 +149,8 @@ async function bringUpThePayer() {
       onNote: (m) => good(m)
     });
   const payerLive = await bringUpPayer();
+  /* Kept at once: a run closed before its first fee would otherwise lose the whole read. */
+  await saveWalletState(payerLive.wallet, payerSeed, NETWORK, ROOT);
   const payer = feePayerHeldFrom(payerLive, bringUpPayer, { seed: payerSeed, network: NETWORK, root: ROOT }, (note) =>
     good(note)
   );
