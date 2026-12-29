@@ -157,6 +157,10 @@ export const savedKeysNotAllRead = (): { readonly unread: readonly UnreadName[];
 export const seatHeldHere = (accountId: string): SeatPublicHalves | null =>
   read !== null && Object.prototype.hasOwnProperty.call(read.seats, accountId) ? read.seats[accountId]! : null;
 
+/** The companies the saved keys the wallet read hold a seat in, by id, and whether that is all of them; null before any read. */
+export const companiesWithASeatHere = (): { readonly ids: readonly string[]; readonly all: boolean } | null =>
+  read === null ? null : { ids: Object.keys(read.seats), all: read.partial !== true };
+
 /** The public half of this signer's seat for a company, by which a read finds its directory entry, and nothing that
  * signs or proves; null when the saved keys the wallet read hold no seat for it. */
 export async function seatShownHere(accountId: string): Promise<{ readonly signingPublicKey: Hex } | null> {

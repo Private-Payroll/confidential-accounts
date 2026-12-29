@@ -17,6 +17,7 @@ import {
 } from '../adapters/person-acts.js';
 import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
 import { useSession } from '../session.js';
+import { useHolds } from '../shell/right-panel.js';
 
 /** What the wallet's stops come to in the page's words, one for each code the adapter gives. */
 function useWhySays(): Record<PersonWhy, string> {
@@ -138,6 +139,8 @@ export function ActedSays({ acted, name, act }: { acted: PersonActed; name: stri
 /** The line shown while the wallet works, with the step it has come to when it says. */
 export function ActWorking({ phase }: { phase: { readonly step: number; readonly steps: number } | null }) {
   const t = useText();
+  /* A panel cannot be closed while the act runs, so its answer is not lost. */
+  useHolds(false, phase !== null);
   if (phase === null) return null;
   return (
     <p role="status" className="text-sm text-muted-foreground" data-working>

@@ -2,21 +2,19 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cleanup, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { KitProvider, languagesFrom } from 'vaults-ui';
-import { untilPageShown, untilShown } from './page-shown.test-support.js';
-import { ENGLISH } from './english.test-support.js';
 
-/*
- * A TEST WAITS FOR A PAGE THROUGH THE ONE SHARED HELPER. A page's screen loads
- * when it is first opened and its records are read after, so a test that
- * read it a fixed number of turns later would pass on one machine and fail on
- * another. Its own file, so the page drawn here has not been loaded by any
- * test before it.
- */
+import { cleanup, render } from '@testing-library/react';
+import { KitProvider, languagesFrom } from 'vaults-ui';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as companyRecordsModule from './adapters/company-records.js';
+import { ENGLISH } from './english.test-support.js';
+import { untilPageShown, untilShown } from './page-shown.test-support.js';
+
+/* A test waits for a page through the one shared helper, since a page read after a fixed number of turns passes on one machine and
+ * fails on another. Its own file, so that no test before it has loaded the page drawn here. */
 vi.mock('./adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('./adapters/company-records.js')>()),
+  ...(await real<typeof companyRecordsModule>()),
   readCompany: async () => ({ of: 'locked' })
 }));
 
@@ -27,9 +25,15 @@ const { DEFAULT_PREFERENCES } = await import('./preferences.js');
 const { VIEWS } = await import('./pages.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    return undefined;
+  }
+  unobserve() {
+    return undefined;
+  }
+  disconnect() {
+    return undefined;
+  }
 };
 const SRC = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(SRC, '../../..');
@@ -47,7 +51,7 @@ const TESTS = walk('apps/web/src');
 const HERE = 'apps/web/src/page-shown.test.tsx';
 
 beforeEach(() => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 afterEach(() => {
   cleanup();
@@ -55,11 +59,7 @@ afterEach(() => {
 });
 
 describe('a test waits for a page through the one helper', () => {
-  /*
-   * RED WHEN: a page loaded on demand could be read the moment it is drawn,
-   * so a test reading it then would see the page; or the helper hands back
-   * before the page is on screen, loaded and read.
-   */
+  /* RED WHEN: a page loaded on demand can be read the moment it is drawn, or the helper hands back before it is loaded and read. */
   it('finds a page on screen only once it has loaded and been read', async () => {
     const session = {
       person: { id: 'u1', name: 'Priya' },
@@ -72,7 +72,7 @@ describe('a test waits for a page through the one helper', () => {
       choose: vi.fn(),
       signOut: vi.fn(),
       mac: true,
-      companiesChanged: vi.fn(async () => {})
+      companiesChanged: vi.fn(async () => undefined)
     };
     const { container } = render(
       <KitProvider languages={LANGUAGES} pick="en">
@@ -99,24 +99,21 @@ describe('a test waits for a page through the one helper', () => {
     await expect(untilPageShown(view.container, 50)).rejects.toThrow(/not on screen/);
   });
 
-  /*
-   * RED WHEN: a test that opens a page (the application, the frame's page
-   * view, the wizard, or any screen) reads it without waiting through the
-   * shared helper; or a test file keeps a wait of its own: a helper of its
-   * own, a counted loop that waits, or turns waited one after another. The
-   * loading placeholder's own test reads the page before it loads, on
-   * purpose, and is the one named.
-   */
+  /* RED WHEN: a test that opens a page reads it without the shared helper, or keeps a wait of its own. The loading placeholder's own test
+   * reads the page before it loads, on purpose, and is named here. */
   it('is the only way a test waits for a page', () => {
     const OPENS =
       /<(PageView|Root|Setup)\b|^import\b[^;]*from '(?:\.\.?\/)+screens\/|\bawait import\('(?:\.\.?\/)+screens\//m;
     const NAMED = ['apps/web/src/records/page-loading.test.tsx', HERE];
     const opening = TESTS.filter((f) => OPENS.test(f.text) && !NAMED.includes(f.path));
     expect(opening.map((f) => f.path).sort()).toEqual([
+      'apps/web/src/a-form-stays-in-its-company.test.tsx',
+      'apps/web/src/a-run-not-read-is-said.test.tsx',
       'apps/web/src/actions/one-off.test.tsx',
       'apps/web/src/actions/person-panel.test.tsx',
       'apps/web/src/actions/raise-run.test.tsx',
       'apps/web/src/actions/vendor-panel.test.tsx',
+      'apps/web/src/actions/what-was-chosen-is-what-is-paid.test.tsx',
       'apps/web/src/app.test.tsx',
       'apps/web/src/foundation-look.test.tsx',
       'apps/web/src/join-link.test.tsx',

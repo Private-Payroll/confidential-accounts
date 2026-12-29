@@ -1,5 +1,6 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import { Button, Section, useText } from 'vaults-ui';
+
 import { OPENED, READ, type VendorRow } from '../adapters/company-records.js';
 import { FIELD, payAssets, TERMS } from '../adapters/invite.js';
 import {
@@ -7,15 +8,16 @@ import {
   PERSON_ACT,
   PERSON_ACTED,
   PERSON_KIND,
-  VENDOR_CHANGE,
   type PersonActed,
+  VENDOR_CHANGE,
   type VendorChange
 } from '../adapters/person-acts.js';
+import { DATE, DayForm, TermsChoice } from '../fields/form-fields.js';
+import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
 import { Details } from '../records/details.js';
 import { CalendarDate, PaidWords, StandingBadge, TermsOf, useMoment, WithRecords } from '../records/parts.js';
-import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
 import { useSession } from '../session.js';
-import { DATE, DayForm, TermsChoice } from '../fields/form-fields.js';
+import { useHolds } from '../shell/right-panel.js';
 import {
   ActedSays,
   ActWorking,
@@ -43,20 +45,15 @@ interface Draft {
   endDate: string;
 }
 
-/**
- * A vendor's panel: what is known of them and what can be done to them from here. The vendor is read by their id from the company's
- * records, and the last one read is kept while the records are read again after an act, so the panel stays open and keeps what the
- * wallet answered. A vendor this device will not pay is shown with why, and every form is drawn disabled, as one who has not been
- * admitted yet or has left is: an action is never hidden.
- */
+/** A vendor's panel: what is known of them and what can be done from here, a form that does not apply drawn disabled with why.
+ * The last vendor read is kept while the records are read again, so the panel keeps what the wallet answered. */
 export function VendorPanel({ id }: { id: string }) {
   const t = useText();
   const { company } = useCompanyRecords();
-  const seen = useRef<VendorRow | null>(null);
+  const [seen, setSeen] = useState<VendorRow | null>(null);
   const belief = company?.of === OPENED.open ? company.vendorsBelief : undefined;
-  if (belief !== undefined && belief.of === READ.read)
-    seen.current = belief.value.rows.find((v) => v.id === id) ?? null;
-  const vendor = seen.current;
+  const vendor = belief?.of === READ.read ? (belief.value.rows.find((v) => v.id === id) ?? null) : seen;
+  if (vendor !== seen) setSeen(vendor);
   if (vendor === null) {
     return (
       <WithRecords>
@@ -71,6 +68,19 @@ export function VendorPanel({ id }: { id: string }) {
   return <Body vendor={vendor} reading={company === null} />;
 }
 
+/** What the forms start from: the vendor's terms, currency and end date now, and no amount. */
+const draftOf = (vendor: VendorRow): Draft => ({
+  terms: vendor.termsKind,
+  asset: vendor.asset ?? payAssets()[0]?.code ?? '',
+  amount: '',
+  endDate: vendor.endDate ?? ''
+});
+
+const termsChange = (draft: Draft): VendorChange =>
+  draft.terms === TERMS.monthly
+    ? { kind: VENDOR_CHANGE.terms, terms: TERMS.monthly, asset: draft.asset, amount: draft.amount }
+    : { kind: VENDOR_CHANGE.terms, terms: TERMS.oneOff };
+
 function Body({ vendor, reading }: { vendor: VendorRow; reading: boolean }) {
   const view = useCompanyView();
   const t = useText();
@@ -82,12 +92,8 @@ function Body({ vendor, reading }: { vendor: VendorRow; reading: boolean }) {
   const [phase, setPhase] = useState<Phase | null>(null);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [admittedHere, setAdmittedHere] = useState(false);
-  const [draft, setDraft] = useState<Draft>({
-    terms: vendor.termsKind,
-    asset: vendor.asset ?? payAssets()[0]?.code ?? '',
-    amount: '',
-    endDate: vendor.endDate ?? ''
-  });
+  const [draft, setDraft] = useState(() => draftOf(vendor));
+  useHolds(draft.amount !== '' || draft.endDate !== (vendor.endDate ?? '') || answer !== null, phase !== null);
   const set = (over: Partial<Draft>): void => setDraft((d) => ({ ...d, ...over }));
   const busy = phase !== null || reading;
   const changeWhy = locked.change(vendor.standing, vendor.notPayable);
@@ -117,10 +123,6 @@ function Body({ vendor, reading }: { vendor: VendorRow; reading: boolean }) {
       e.preventDefault();
       void run(change);
     };
-  const termsChange = (): VendorChange =>
-    draft.terms === TERMS.monthly
-      ? { kind: VENDOR_CHANGE.terms, terms: TERMS.monthly, asset: draft.asset, amount: draft.amount }
-      : { kind: VENDOR_CHANGE.terms, terms: TERMS.oneOff };
 
   return (
     <div className="flex flex-col gap-4 text-sm" data-vendor-panel={vendor.id}>
@@ -149,7 +151,7 @@ function Body({ vendor, reading }: { vendor: VendorRow; reading: boolean }) {
             <ActedSays acted={answer.acted} name={vendor.name} act={PERSON_ACT.change} />
           </div>
         )}
-        <form className="flex flex-col gap-2" data-form="terms" onSubmit={submit(termsChange())}>
+        <form className="flex flex-col gap-2" data-form="terms" onSubmit={submit(termsChange(draft))}>
           <TermsChoice
             terms={draft.terms}
             onTerms={(terms) => set({ terms })}

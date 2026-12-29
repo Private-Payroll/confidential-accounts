@@ -1,24 +1,19 @@
-/**
- * **A COMPANY'S RUNS AND PROPOSALS, READ BY A READER.** A reader holds no company key and no seat: the only keys it
- * has are the purpose keys its wallet released for this company on this visit (`PurposeWrapsHeld`), and every record
- * here is opened with those and nothing else. A purpose the grant does not name, and an epoch it never wrapped, open
- * nothing: that record reads as unreadable. A kind the service does not let this reader fetch answers "not found",
- * which is said as `not-in-access`, never as a grant taken away: whether the grant still stands is the wallet's answer
- * to a release, not a route's. What a proposal pays is sealed under the company key and is not read here.
- */
+/* A company's runs and proposals, read by a reader, who holds no company key and no seat: every record is opened with the
+ * purpose keys the wallet released on this visit. One they do not open is unread, and a kind not in the access is said so. */
+import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import { reviveBigints } from 'vaults-core/core/crypto.js';
 import { openRoster } from 'vaults-core/core/roster-record.js';
 import type { PayrollRun, SealedAccount, SealedProposal, SealedRun } from 'vaults-core/core/types.js';
 import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { NotOnTheService } from 'vaults-web-shared/service-transport.js';
 import { accountOnPage, indexerOnPage } from 'vaults-web-shared/company-view-on-page.js';
 import { purposeKeysAt, type PurposeWrapsHeld } from 'vaults-web-shared/purpose-wraps.js';
-import { readerDirectoryIn, readThroughAReaderView, type ReaderView } from './reader-judge.js';
-import { proposalRow, runRow } from './company-records.js';
+import { NotOnTheService } from 'vaults-web-shared/service-transport.js';
+
+import { type ChainReadAt, proposalsHere, runRowsOf, runsHere, runsPaidFromTheChain } from './company-proposals.js';
+import { proposalRow, rowsOf } from './company-records.js';
 import { type ProposalRow, type RunRow, type SignerRow } from './company-rows.js';
-import { proposalsHere, runsPaidFromTheChain, type ChainReadAt } from './company-proposals.js';
-import { openRun } from './runs-and-proposals-opened.js';
+import { sealedAccountOf } from './filing-judge.js';
+import { readerDirectoryIn, type ReaderView, readThroughAReaderView } from './reader-judge.js';
 import { READ, type Read } from './reads.js';
 import { LIST } from './view-asks.js';
 
@@ -42,7 +37,7 @@ export type ReaderCompany =
       readonly of: typeof READER_OF.open;
       readonly id: string;
       readonly label: CompanyLabel;
-      readonly runs: ReaderRead<ReaderRuns>;
+      readonly runs: ReaderRead<readonly RunRow[]>;
       readonly proposals: ReaderRead<readonly ProposalRow[]>;
     }
   | { readonly of: typeof READER_OF.refused; readonly why: (typeof READER_REFUSED)[keyof typeof READER_REFUSED] };
@@ -79,39 +74,6 @@ function signersOf(held: PurposeWrapsHeld, sealed: SealedWithRoster): Signers {
   }
 }
 
-/** The runs of a company that open with this reader's keys, and the id and period of each that does not. */
-interface RunsOpened {
-  readonly opened: readonly PayrollRun[];
-  readonly unreadable: readonly ReaderRunUnread[];
-}
-
-/** A run this reader's keys do not open: it is named by what the service serves beside the seal. */
-interface ReaderRunUnread {
-  readonly id: string;
-  readonly period: string;
-}
-
-/** The runs the reader's payroll key opens, each opened on its own so one sealed at an epoch the grant never wrapped is listed, not fatal. */
-async function readReaderRuns(held: PurposeWrapsHeld, view: ReaderView): Promise<RunsOpened> {
-  const served = (await listed(view, LIST.runs)) as SealedRun[];
-  const opened: PayrollRun[] = [];
-  const unreadable: ReaderRunUnread[] = [];
-  for (const r of served) {
-    try {
-      opened.push(openRun(r, held));
-    } catch {
-      unreadable.push({ id: r.id, period: r.period });
-    }
-  }
-  return { opened, unreadable };
-}
-
-/** A company's runs as rows, newest period first, and the runs that did not open. */
-interface ReaderRuns {
-  readonly rows: readonly RunRow[];
-  readonly unreadable: readonly ReaderRunUnread[];
-}
-
 /** The chain as a reader's page reads it for the company of `view`: at the indexer the reader's own wallet named when the view asked it who holds the company. */
 const chainAt = (view: ReaderView): ChainReadAt => ({ company: view.company, indexer: () => indexerOnPage(view) });
 
@@ -119,12 +81,12 @@ const chainAt = (view: ReaderView): ChainReadAt => ({ company: view.company, ind
 async function readReaderProposals(
   held: PurposeWrapsHeld,
   view: ReaderView,
-  link: ReaderLink,
   sealed: SealedWithRoster,
-  runs: readonly PayrollRun[]
+  runs: readonly PayrollRun[],
+  directory: ReturnType<typeof readerDirectoryIn>
 ): Promise<readonly ProposalRow[]> {
-  const served = (await listed(view, LIST.proposals)) as SealedProposal[];
-  const here = await proposalsHere(chainAt(view), sealed, served, readerDirectoryIn(view, link, held), held);
+  const served = rowsOf<SealedProposal>(await listed(view, LIST.proposals));
+  const here = await proposalsHere(chainAt(view), sealed, served, directory, held);
   const signers = signersOf(held, sealed);
   return [...here.believed.map((p) => proposalRow(p.opened, p.standing, signers, runs)), ...here.unreadable];
 }
@@ -137,7 +99,7 @@ export const readReaderCompany = (held: PurposeWrapsHeld, link: ReaderLink): Pro
 async function readThrough(held: PurposeWrapsHeld, link: ReaderLink, view: ReaderView): Promise<ReaderCompany> {
   let sealed: SealedWithRoster;
   try {
-    sealed = reviveBigints(await accountOnPage(view)) as SealedWithRoster;
+    sealed = sealedAccountOf(reviveBigints(await accountOnPage(view)));
   } catch {
     return { of: READER_OF.refused, why: READER_REFUSED.unreached };
   }
@@ -148,20 +110,16 @@ async function readThrough(held: PurposeWrapsHeld, link: ReaderLink, view: Reade
   ) {
     return { of: READER_OF.refused, why: READER_REFUSED.notTheCompanys };
   }
-  const opened = await readerRead(() => readReaderRuns(held, view));
-  const runs: ReaderRead<ReaderRuns> =
+  const directory = readerDirectoryIn(view, link, held);
+  const opened = await readerRead(async () =>
+    runsHere(view.company, rowsOf<SealedRun>(await listed(view, LIST.runs)), directory, held)
+  );
+  const runs: ReaderRead<readonly RunRow[]> =
     opened.of !== READ.read
       ? opened
-      : await readerRead(async () => ({
-          rows: await runsPaidFromTheChain(
-            chainAt(view),
-            sealed,
-            opened.value.opened.map((r) => runRow(r)).sort((a, b) => b.period.localeCompare(a.period))
-          ),
-          unreadable: opened.value.unreadable
-        }));
+      : await readerRead(() => runsPaidFromTheChain(chainAt(view), sealed, runRowsOf(opened.value)));
   const proposals = await readerRead(() =>
-    readReaderProposals(held, view, link, sealed, opened.of === READ.read ? opened.value.opened : [])
+    readReaderProposals(held, view, sealed, opened.of === READ.read ? opened.value.opened : [], directory)
   );
   return { of: READER_OF.open, id: link.id, label: link.label, runs, proposals };
 }

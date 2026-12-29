@@ -26,12 +26,13 @@ import {
   signIn,
   type SignInRefusal
 } from '../adapters/session.js';
-import { HOME, VIEWS } from '../pages.js';
-import { go } from '../router.js';
+import { HOME, PAGES, VIEWS } from '../pages.js';
+import { go, useAddress } from '../router.js';
 import { type Session, useSessionIfAny } from '../session.js';
 import { openCompany, startSetupAt } from '../setup/asked.js';
 import { STEP } from '../setup/step-ids.js';
 import { CompanyFacts, useCompanyName } from '../shell/company-facts.js';
+import { CompanyNotListed } from '../shell/company-not-listed.js';
 import { useVisitor } from '../visitor.js';
 
 /** The landing page: what the product is, and the way in; once signed in, every company the person signs for and
@@ -106,6 +107,7 @@ function SavedKeysKept({ kept, session, names }: { kept: SavedKeysKept; session:
 function ChooseACompany({ session }: { session: Session }) {
   const t = useText();
   const nameOf = useCompanyName();
+  const address = useAddress();
   const [names, setNames] = useState<CompanyNames>(NO_NAMES);
   const [again, setAgain] = useState(0);
   const [pressing, setPressing] = useState<string | null>(null);
@@ -134,7 +136,8 @@ function ChooseACompany({ session }: { session: Session }) {
   const open = (id: string): void =>
     openCompany(id, () => {
       session.chooseCompany(id);
-      session.chooseView(VIEWS.company);
+      /* Shown in place of a page that waits for a company, the list leaves its address alone, and that page opens. */
+      if (address === PAGES[HOME.visitor].path) session.chooseView(VIEWS.company);
     });
   const create = (): void => {
     startSetupAt(STEP.createCompany, true);
@@ -184,6 +187,7 @@ function ChooseACompany({ session }: { session: Session }) {
           ))}
         </ul>
       )}
+      <CompanyNotListed after={names} />
       <Button
         className="w-full"
         variant={session.companies.length === 0 ? 'default' : 'ghost'}

@@ -1,6 +1,16 @@
 import { FileSecurityIcon } from '@hugeicons/core-free-icons';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, AlertDescription, Button, EmptyState, FieldLegend, FieldSet, Section, useText } from 'vaults-ui';
+import {
+  Alert,
+  AlertDescription,
+  Button,
+  EmptyState,
+  FieldError,
+  FieldLegend,
+  FieldSet,
+  Section,
+  useText
+} from 'vaults-ui';
 
 import { RecoveryWindowSection } from '../actions/recovery-window.js';
 import { READ, type Read } from '../adapters/reads.js';
@@ -112,6 +122,20 @@ function useStanding(view: View, held: RecoveryHere | null, reads: number): Reco
     : null;
 }
 
+/** How long a recovery is raised for unless the person picks another. */
+const USUAL_WITHIN = RECOVERY_WITHIN[1].id;
+
+/** How long a recovery is raised for, among the times the company's window allows. Filled in, it is the usual one or the longest
+ * allowed below it; picked by the person, it is never another, and none stands once theirs is no longer allowed. */
+function useWithin(windowInForce: number | null) {
+  const [picked, pick] = useState<RecoveryWithin | null>(null);
+  const choices = recoveryWithinUpTo(windowInForce);
+  const allowed = (id: RecoveryWithin): boolean => choices.some((w) => w.id === id);
+  const wanted = picked ?? (allowed(USUAL_WITHIN) ? USUAL_WITHIN : choices[choices.length - 1]?.id);
+  const chosen = wanted !== undefined && allowed(wanted) ? wanted : null;
+  return { choices, chosen, gone: picked !== null && chosen === null, pick };
+}
+
 /** Recovery of the company's records: each press opens the person's wallet, so this page holds nothing secret and sends
  * nothing, and where the chain holds a recovery is read from the chain each time, never from its file. */
 export function Recovery() {
@@ -119,10 +143,8 @@ export function Recovery() {
   const t = useText();
   const { person, company } = useSession();
   const { reload } = useCompanyRecords();
-  const [within, setWithin] = useState<RecoveryWithin>(RECOVERY_WITHIN[1].id);
   const [windowInForce, setWindowInForce] = useState<number | null>(null);
-  const choices = recoveryWithinUpTo(windowInForce);
-  const chosen = choices.some((w) => w.id === within) ? within : (choices[choices.length - 1]?.id ?? within);
+  const within = useWithin(windowInForce);
   const [held, setHeld] = useState<RecoveryHere | null>(null);
   const [phase, setPhase] = useState<Phase>(null);
   const [result, setResult] = useState<RecoveryActed | null>(null);
@@ -189,34 +211,21 @@ export function Recovery() {
           data-recovery-raise
           onSubmit={(e) => {
             e.preventDefault();
-            if (view !== null)
+            const { chosen } = within;
+            if (view !== null && chosen !== null)
               void press(RECOVERY_ACT.raise, (onStep) => raiseRecovery(person.id, view, chosen, onStep));
           }}
         >
-          <FieldSet disabled={busy}>
-            <FieldLegend variant="label">{t('recovery.raise.within')}</FieldLegend>
-            <div className="flex flex-wrap gap-2" role="group" aria-label={t('recovery.raise.within')}>
-              {choices.map((w) => (
-                <Button
-                  key={w.id}
-                  type="button"
-                  size="sm"
-                  variant={w.id === chosen ? 'default' : 'outline'}
-                  aria-pressed={w.id === chosen}
-                  disabled={busy}
-                  data-within={w.id}
-                  onClick={() => setWithin(w.id)}
-                >
-                  {withinSays(t, w.id)}
-                </Button>
-              ))}
-            </div>
-          </FieldSet>
+          <WithinChoice within={within} busy={busy} />
           <p className="text-muted-foreground" data-recovery-horizon>
             {t('recovery.horizon', { days: daysUpTo(RECOVERY_WINDOW_RANGE.longest) })}
           </p>
           <div>
-            <Button type="submit" disabled={busy || company === null} data-action="raise-recovery">
+            <Button
+              type="submit"
+              disabled={busy || company === null || within.chosen === null}
+              data-action="raise-recovery"
+            >
               {t('recovery.raise.press')}
             </Button>
           </div>
@@ -272,6 +281,33 @@ export function Recovery() {
       </Section>
       <Says phase={phase} result={result} />
     </div>
+  );
+}
+
+function WithinChoice({ within, busy }: { within: ReturnType<typeof useWithin>; busy: boolean }) {
+  const { choices, chosen, gone, pick } = within;
+  const t = useText();
+  return (
+    <FieldSet disabled={busy}>
+      <FieldLegend variant="label">{t('recovery.raise.within')}</FieldLegend>
+      <div className="flex flex-wrap gap-2" role="group" aria-label={t('recovery.raise.within')}>
+        {choices.map((w) => (
+          <Button
+            key={w.id}
+            type="button"
+            size="sm"
+            variant={w.id === chosen ? 'default' : 'outline'}
+            aria-pressed={w.id === chosen}
+            disabled={busy}
+            data-within={w.id}
+            onClick={() => pick(w.id)}
+          >
+            {withinSays(t, w.id)}
+          </Button>
+        ))}
+      </div>
+      {!gone ? null : <FieldError data-problem="within">{t('recovery.raise.within.gone')}</FieldError>}
+    </FieldSet>
   );
 }
 

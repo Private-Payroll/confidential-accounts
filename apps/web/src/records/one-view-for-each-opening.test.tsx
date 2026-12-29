@@ -1,20 +1,21 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readsAreStale, STALE } from 'vaults-web-shared/company-reads-stale.js';
-import type { PageView } from '../adapters/filing-judge.js';
-import { VIEWS } from '../pages.js';
-import { SessionProvider } from '../session.js';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
+import type * as keyringModule from 'vaults-web-shared/keyring.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * THE FRAME OPENS ONE VIEW OF THE SHOWN COMPANY FOR EACH OPENING OF A PAGE, HANDS IT DOWN, AND ENDS IT. What is checked
- * is when the view handed down ends and whether another is opened: the page going away, the wallet releasing the
- * company's key, an action in the wallet having run on the company, and the sign-in ending.
- */
-const state = vi.hoisted(() => ({ released: new Set<(accountId: string) => void>(), reads: [] as unknown[] }));
+import type * as companyRecordsModule from '../adapters/company-records.js';
+import type { PageView } from '../adapters/filing-judge.js';
+import type * as sessionModule from '../adapters/session.js';
+import { type View, VIEWS } from '../pages.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
+import { type Session, SessionProvider } from '../session.js';
+
+/* The frame opens one view of the shown company for each opening of a page, hands it down and ends it, and hands no page what was
+ * read of another company. What is checked is when a view ends, whether another is opened, and what each drawing was handed. */
+const state = vi.hoisted(() => ({ released: new Set<(accountId: string) => void>(), reads: [] as PageView[] }));
 vi.mock('vaults-web-shared/keyring.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/keyring.js')>()),
+  ...(await real<typeof keyringModule>()),
   watchCompanyKeyReleased: (watch: (accountId: string) => void) => {
     state.released.add(watch);
     return () => {
@@ -23,18 +24,19 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
   }
 }));
 vi.mock('../adapters/company-records.js', async (real) => ({
-  ...(await real<typeof import('../adapters/company-records.js')>()),
-  readCompany: async (_person: string, view: unknown) => {
+  ...(await real<typeof companyRecordsModule>()),
+  readCompany: async (_person: string, view: PageView) => {
     state.reads.push(view);
-    return { of: 'open', id: 'c-1', name: 'Northwind', signers: [] };
+    return { of: 'open', id: view.company, name: 'Northwind', signers: [] };
   }
 }));
 vi.mock('../adapters/session.js', async (real) => ({
-  ...(await real<typeof import('../adapters/session.js')>()),
+  ...(await real<typeof sessionModule>()),
   companyNamesFor: async () => Object.assign(new Map<string, string>(), { whyNot: new Map<string, string>() })
 }));
 
 const { CompanyRecordsProvider, useCompanyView } = await import('./company-records.js');
+const { useCompanyRecords } = await import('./company-records.js');
 
 /* Every view the frame handed down, in order, null where it handed none. */
 const handed: (PageView | null)[] = [];
@@ -43,7 +45,14 @@ function Tile() {
   if (handed.at(-1) !== view) handed.push(view);
   return null;
 }
-const sessionOf = (person: string) => ({
+/** What each drawing of a tile was handed, beside the company it was drawn for. */
+const together: { readonly shown: string | null; readonly records: string | null; readonly view: string | null }[] = [];
+function Beside({ shown }: { shown: string | null }) {
+  const { company, view } = useCompanyRecords();
+  together.push({ shown, records: company?.of === 'open' ? company.id : null, view: view?.company ?? null });
+  return null;
+}
+const sessionOf = (person: string): Session => ({
   person: { id: person, name: 'Priya' },
   companies: [{ id: 'c-1', createdAt: '2026-09-01T00:00:00.000Z', signers: 1 }],
   company: 'c-1',
@@ -54,10 +63,10 @@ const sessionOf = (person: string) => ({
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {})
+  companiesChanged: vi.fn(async () => undefined)
 });
 const frame = (person = 'u1') => (
-  <SessionProvider session={sessionOf(person) as never}>
+  <SessionProvider session={sessionOf(person)}>
     <CompanyRecordsProvider>
       <Tile />
     </CompanyRecordsProvider>
@@ -98,6 +107,37 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+});
+
+describe('the records of another company', () => {
+  const at = (company: string, view: View = VIEWS.company) => (
+    <SessionProvider session={{ ...sessionOf('u1'), company, viewer: { signedIn: true, view, signs: true } }}>
+      <CompanyRecordsProvider>
+        <Beside shown={view === VIEWS.company ? company : null} />
+      </CompanyRecordsProvider>
+    </SessionProvider>
+  );
+  const whenRead = (company: string) =>
+    vi.waitFor(() => expect(together.at(-1)).toEqual({ shown: company, records: company, view: company }), 20_000);
+
+  /* RED WHEN: a page drawn for one company is handed the records or the view of another, even for one drawing. */
+  it('are never handed on, not for one drawing', async () => {
+    together.length = 0;
+    const drawn = render(at('c-1'));
+    await whenRead('c-1');
+    drawn.rerender(at('c-2'));
+    await whenRead('c-2');
+    drawn.rerender(at('c-2', VIEWS.employee));
+    await settle();
+    const mixed = together.filter(({ shown, records, view }) =>
+      [records, view].some((of) => of !== null && of !== shown)
+    );
+    expect(mixed).toEqual([]);
+    /* RED WHEN: a company read before the person went to their own pay is shown again as if it were read now. */
+    const before = together.length;
+    drawn.rerender(at('c-2'));
+    expect(together.slice(before).every(({ records }) => records === null)).toBe(true);
+  });
 });
 
 describe('one view for each opening of a page', () => {

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from './input-group.js';
 
 /** How long the button says it copied before it goes back to its first words. */
@@ -13,16 +14,16 @@ export interface CopyTextProps {
   readonly copied: string;
   /** What is said under the field when the browser would not copy (no permission, or a page that is not secure), until the next press or a change of `text`. */
   readonly refused: string;
+  /** Told each time the text was copied by the button. */
+  readonly onCopied?: () => void;
 }
 
-/**
- * A line of text with a button that copies it: built from the input group, once, so no screen paints its own.
- * It goes back to `label` after its timer and as soon as `text` changes; its timer is cleared when it is removed.
- * When the browser would not copy, it says `refused` under the field instead of saying nothing.
- */
-export function CopyText({ text, label, copied, refused }: CopyTextProps): ReactNode {
-  const [done, setDone] = useState(false);
-  const [wouldNot, setWouldNot] = useState(false);
+/** A line of text with a button that copies it. The button goes back to `label` after a moment, or as soon as `text` changes;
+ * when the browser would not copy, `refused` is said under the field. */
+export function CopyText({ text, label, copied, refused, onCopied }: CopyTextProps): ReactNode {
+  /* Which text the last press copied, or could not: said of that text and of no other. */
+  const [done, setDone] = useState<string | null>(null);
+  const [wouldNot, setWouldNot] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stop = (): void => {
     if (timer.current !== null) {
@@ -31,13 +32,8 @@ export function CopyText({ text, label, copied, refused }: CopyTextProps): React
     }
   };
   useEffect(() => stop, []);
-  useEffect(() => {
-    stop();
-    setDone(false);
-    setWouldNot(false);
-  }, [text]);
   const press = (): void => {
-    setWouldNot(false);
+    setWouldNot(null);
     const written = (): Promise<void> => {
       try {
         return navigator.clipboard.writeText(text);
@@ -48,16 +44,17 @@ export function CopyText({ text, label, copied, refused }: CopyTextProps): React
     void written().then(
       () => {
         stop();
-        setDone(true);
+        setDone(text);
+        onCopied?.();
         timer.current = setTimeout(() => {
           timer.current = null;
-          setDone(false);
+          setDone(null);
         }, COPIED_FOR_MS);
       },
       () => {
         stop();
-        setDone(false);
-        setWouldNot(true);
+        setDone(null);
+        setWouldNot(text);
       }
     );
   };
@@ -67,11 +64,11 @@ export function CopyText({ text, label, copied, refused }: CopyTextProps): React
         <InputGroupInput readOnly value={text} aria-label={label} dir="ltr" />
         <InputGroupAddon align="inline-end">
           <InputGroupButton type="button" variant="outline" size="sm" onClick={press}>
-            {done ? copied : label}
+            {done === text ? copied : label}
           </InputGroupButton>
         </InputGroupAddon>
       </InputGroup>
-      {wouldNot ? (
+      {wouldNot === text ? (
         <p className="text-sm text-destructive" role="alert" data-copy-refused>
           {refused}
         </p>

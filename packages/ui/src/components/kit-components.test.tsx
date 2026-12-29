@@ -26,6 +26,7 @@ import {
   InputGroupTextarea
 } from './input-group.js';
 import { AmountState, PrivatePill } from './public-pill.js';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './select.js';
 import { Spinner } from './spinner.js';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './tabs.js';
 
@@ -560,5 +561,40 @@ describe('the copy control', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     await press();
     expect(screen.getByRole('alert').textContent).toBe('Not copied');
+  });
+});
+
+describe('a choice from a list', () => {
+  /* RED WHEN: a list drawn again without the item chosen tells whoever drew it that the person chose nothing. */
+  it('is never reported as an empty one when its list is drawn again', async () => {
+    const heard = vi.fn();
+    const drawn = (value: string, items: readonly string[]) => (
+      <form>
+        <Select value={value} onValueChange={heard}>
+          <SelectTrigger>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {items.map((i) => (
+              <SelectItem key={i} value={i}>
+                {i}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </form>
+    );
+    const view = render(drawn('a', ['a', 'b']));
+    await act(async () => undefined);
+    for (const [value, items] of [
+      ['', ['b']],
+      ['b', ['b']],
+      ['a', ['b']],
+      ['', []]
+    ] as const) {
+      view.rerender(drawn(value, items));
+      await act(async () => undefined);
+    }
+    expect(heard).not.toHaveBeenCalledWith('');
   });
 });

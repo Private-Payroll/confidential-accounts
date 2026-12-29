@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { KitProvider, languagesFrom } from 'vaults-ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -217,7 +218,7 @@ describe('the left menu', () => {
 describe('the command bar', () => {
   const open = async () => {
     await press({ key: 'k', code: 'KeyK', metaKey: true });
-    return document.querySelector<HTMLElement>('[data-command-bar]')!;
+    return untilShown(() => document.querySelector<HTMLElement>('[data-command-bar]'), 'the command bar');
   };
   const search = (bar: HTMLElement, text: string) =>
     act(async () => {
@@ -307,7 +308,7 @@ describe('the shortcuts', () => {
   it('lists every shortcut in the table, with Coming soon for one not built', async () => {
     await draw(sessionFor(signer), 'settingsAppearance');
     await press({ key: '?', code: 'Slash', shiftKey: true });
-    const help = document.querySelector<HTMLElement>('[data-shortcuts-help]')!;
+    const help = await untilShown(() => document.querySelector<HTMLElement>('[data-shortcuts-help]'), 'the shortcuts');
     expect([...help.querySelectorAll('[data-shortcut-line]')].map((l) => l.getAttribute('data-shortcut-line'))).toEqual(
       EVERY_SHORTCUT.map((s) => s.id)
     );
@@ -680,6 +681,43 @@ describe('the right-hand panel', () => {
       fireEvent.keyDown(document.querySelector('[data-panel]')!, { key: 'Escape' });
     });
     expect(document.querySelector('[data-panel]')).toBeNull();
+  });
+});
+
+describe('a page and the panel over it', () => {
+  function Form() {
+    const { open } = usePanel();
+    const [typed, setTyped] = useState('');
+    return (
+      <>
+        <input data-on-the-page value={typed} onChange={(e) => setTyped(e.target.value)} />
+        <button type="button" data-open-panel onClick={() => open({ title: 'x', body: <p data-panel-body /> })} />
+      </>
+    );
+  }
+  const at = (company: string) => (
+    <KitProvider languages={TEST_LANGUAGES} pick="en">
+      <SessionProvider session={sessionFor(signer, { company })}>
+        <Shell current="settingsAppearance">
+          <Form />
+        </Shell>
+      </SessionProvider>
+    </KitProvider>
+  );
+
+  /* RED WHEN: what was typed on a page for one company, such as its service's address, or a panel opened over it, is still there for the next. */
+  it('start again when the company shown changes under them', async () => {
+    window.history.replaceState(null, '', PAGES.settingsAppearance.path);
+    const drawn = render(at('c-1'));
+    const typed = () => document.querySelector<HTMLInputElement>('[data-on-the-page]')!.value;
+    fireEvent.change(document.querySelector('[data-on-the-page]')!, { target: { value: 'https://records.example' } });
+    await act(async () => {
+      fireEvent.click(document.querySelector('[data-open-panel]')!);
+    });
+    drawn.rerender(at('c-1'));
+    expect([typed(), document.querySelector('[data-panel-body]') !== null]).toEqual(['https://records.example', true]);
+    drawn.rerender(at('c-2'));
+    expect([typed(), document.querySelector('[data-panel-body]') !== null]).toEqual(['', false]);
   });
 });
 

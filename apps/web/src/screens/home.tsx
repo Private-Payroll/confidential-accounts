@@ -1,5 +1,3 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
-import { HugeiconsIcon } from '@hugeicons/react';
 import {
   Activity01Icon,
   Add01Icon,
@@ -10,18 +8,37 @@ import {
   SafeIcon,
   UserAdd01Icon
 } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { type ReactNode, useId, useState } from 'react';
 import { Badge, Button, ComingSoon, EmptyState, PageHeader, Progress, Section, SectionRow, useText } from 'vaults-ui';
 import { DataTable, type DataTableColumn, type DataTableFilter } from 'vaults-ui/data-table';
-import { READ, type CompanyRecords, type Read } from '../adapters/company-records.js';
+
+import { Approve } from '../actions/approve.js';
+import { InvitePeople } from '../actions/invite.js';
+import { RaiseRun } from '../actions/raise-run.js';
+import { type CompanyRecords, READ, type Read } from '../adapters/company-records.js';
 import { type ProposalRow } from '../adapters/company-rows.js';
 import { browserKeep, keepFold, readFolds } from '../adapters/kept-folds.js';
 import { HOME, PAGE } from '../pages.js';
+import { runsNotRead } from '../records/counts.js';
+import {
+  Approvals,
+  CheckFingerprint,
+  Day,
+  ProposalStatus,
+  ProposalWhat,
+  ReadOf,
+  RunMoney,
+  useMonth,
+  VaultTiles,
+  WaitingName,
+  waitingRead,
+  WithRecords
+} from '../records/parts.js';
+import { RunsNotRead, RunStatus } from '../records/run-standing.js';
 import { go, PageLink } from '../router.js';
-import { Approve } from '../actions/approve.js';
-import { RaiseRun } from '../actions/raise-run.js';
-import { CreateMenu } from '../shell/create-menu.js';
-import { usePanel } from '../shell/right-panel.js';
-import { InvitePeople } from '../actions/invite.js';
+import { useSession } from '../session.js';
+import { startSetupAt } from '../setup/asked.js';
 import {
   blockedBy,
   skippedFor,
@@ -31,26 +48,11 @@ import {
   stepsLeft,
   useCreationFact
 } from '../setup/standing.js';
-import { startSetupAt } from '../setup/asked.js';
-import { useSession } from '../session.js';
-import { useCompanyName } from '../shell/company-facts.js';
-import { EVERY_STEP, type SetupFacts } from '../setup/steps.js';
 import type { StepId } from '../setup/step-ids.js';
-import {
-  Approvals,
-  CheckFingerprint,
-  Day,
-  ProposalStatus,
-  ProposalWhat,
-  ReadOf,
-  RunMoney,
-  RunStatus,
-  useMonth,
-  VaultTiles,
-  WaitingName,
-  waitingRead,
-  WithRecords
-} from '../records/parts.js';
+import { EVERY_STEP, type SetupFacts } from '../setup/steps.js';
+import { useCompanyName } from '../shell/company-facts.js';
+import { CreateMenu } from '../shell/create-menu.js';
+import { usePanel } from '../shell/right-panel.js';
 
 /** How many rows of a list Home shows before "View all". */
 const SHOWN = 3;
@@ -66,17 +68,8 @@ const PASSED = {
   executed: 'executed'
 } as const;
 
-/**
- * HOME: WHAT IS WAITING ON THIS PERSON ON TOP, MONEY IN THE MIDDLE, THE REST
- * BELOW. The setup card while any setup step is left; proposals and people
- * pending approval; the vaults; the latest payroll run and the proposals
- * recently passed; and recent activity, not built yet. Every part is the
- * kit's section, tile, table or empty state, and each is read on its own, so
- * one that could not be read says so and hides nothing else.
- *
- * New run, when there is no run yet, opens the same panel the Payroll page's
- * New run opens.
- */
+/** Home: what waits on this person on top, money in the middle, the rest below. Each part is read on its own, so one that could
+ * not be read says so and hides nothing else. */
 export function Home() {
   const t = useText();
   const nameOf = useCompanyName();
@@ -91,7 +84,12 @@ export function Home() {
                 <span data-company-name>{nameOf(companies.find((c) => c.id === records.id) ?? {}, records.name)}</span>
               }
             />
-            <SetupCard company={records.id} vaults={records.vaults} invited={someoneInvited(records)} />
+            <SetupCard
+              key={records.id}
+              company={records.id}
+              vaults={records.vaults}
+              invited={someoneInvited(records)}
+            />
             <div className="flex flex-col gap-3" data-part="pending-approval">
               <h2 className="text-sm font-medium text-muted-foreground">{t('home.pendingApproval')}</h2>
               <div className="grid gap-4 lg:grid-cols-2">
@@ -123,12 +121,8 @@ export function Home() {
   );
 }
 
-/**
- * ONE PART OF HOME, READ ON ITS OWN: drawn by `children` from what was read,
- * or, when it could not be read, as a section under its usual title, with
- * the part's actions still beside it, that says it could not be read, so a part not read is never shown as a part
- * with nothing in it.
- */
+/** One part of Home, drawn from what was read; one not read keeps its title and actions and says so, never as a part with
+ * nothing in it. */
 function Part<T>({
   read,
   title,
@@ -151,18 +145,8 @@ function Part<T>({
   return <>{children(read.value)}</>;
 }
 
-/**
- * FINISH SETTING UP: how far setup has come, as a bar and in words, and every
- * step not done yet, each opening the wizard at it. A step skipped is not
- * done, so it is here, marked Skipped. The card can be folded to its title and
- * bar, and stays as the person left it for this company, in this browser. It
- * goes when every step is done, and is not drawn until the company's creation has
- * been read, so a finished company is never shown as unfinished for a moment. A
- * step that an unfinished step blocks cannot be opened from here: its reason is
- * shown and a button leads to the step that blocks it. Whether somebody is
- * invited, which makes People done, comes from the same records, by the same
- * function, as the wizard's.
- */
+/** How far setup has come, and each step not done yet, a skipped one marked. It folds, kept for the company in this browser, and
+ * is not drawn until the company's creation was read, so a finished company is never shown as unfinished for a moment. */
 function SetupCard({
   company,
   vaults,
@@ -175,9 +159,6 @@ function SetupCard({
   const t = useText();
   const [folded, fold] = useState(() => readFolds(browserKeep()).has(company));
   const { creation } = useCreationFact(company);
-  useEffect(() => {
-    fold(readFolds(browserKeep()).has(company));
-  }, [company]);
   /* Vaults that could not be read are read as none created, so the step is never shown done on a guess. */
   if (creation === null) return null;
   const facts = { company, vaults: vaults.of === READ.read ? vaults.value : [], creation, invited };
@@ -414,12 +395,13 @@ function LatestRun({ records }: { records: CompanyRecords }) {
   return (
     <Part read={records.runs} title={t('home.nextRun')} data-part="next-run">
       {(runs) => {
-        const latest = runs[0];
+        const latest = runs.find((r) => !r.unread);
         return (
           <Section
             title={t('home.nextRun')}
+            description={runsNotRead(runs) > 0 ? <RunsNotRead runs={runs} /> : undefined}
             actions={
-              latest === undefined ? undefined : (
+              runs.length === 0 ? undefined : (
                 <Button variant="outline" asChild>
                   <PageLink to={PAGE.payroll} data-action="view-all-runs">
                     {t('home.viewAll')}
@@ -428,9 +410,11 @@ function LatestRun({ records }: { records: CompanyRecords }) {
               )
             }
             empty={
-              <EmptyState icon={Invoice01Icon} action={newRun}>
-                {t('home.nextRun.none')}
-              </EmptyState>
+              runs.length > 0 ? null : (
+                <EmptyState icon={Invoice01Icon} action={newRun}>
+                  {t('home.nextRun.none')}
+                </EmptyState>
+              )
             }
             data-part="next-run"
           >

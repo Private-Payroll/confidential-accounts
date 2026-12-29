@@ -93,13 +93,14 @@ const ACTS_FOR: Record<string, string> = {
 const ALSO_READ_BY: Record<string, string[]> = {
   'adapters/change-super-admins.js': ['adapters/committee-change.ts', 'adapters/super-admins.ts'],
   'adapters/person-acts.js': ['records/parts.tsx'],
-  'adapters/proposal-acts.js': ['records/proposal-act.tsx', 'screens/proposals.tsx'],
+  'adapters/proposal-acts.js': ['fields/payment-window.tsx', 'records/proposal-act.tsx', 'screens/proposals.tsx'],
   'adapters/invite.js': [
     'actions/signers.tsx',
     'actions/vendor-panel.tsx',
     'adapters/person-acts.ts',
     'adapters/roles-here.ts',
     'fields/form-fields.tsx',
+    'records/invite-sent.tsx',
     'screens/vendors.tsx'
   ]
 };

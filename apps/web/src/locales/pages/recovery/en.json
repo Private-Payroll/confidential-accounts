@@ -2,6 +2,7 @@
   "recovery.intro": "A recovery lets the signers carry on from the last batch of the company's records that your wallet checked, and gives up every batch the network anchored after it. It needs the approvals the company's account asks for. Each press opens your wallet, which asks for your passkey and sends from your own account, paying the network fee and nothing else.",
   "recovery.raise.heading": "Raise a recovery",
   "recovery.raise.within": "The last time it may be carried out",
+  "recovery.raise.within.gone": "This company's recovery window does not reach that far. Choose again.",
   "recovery.within.hour": "1 hour from now",
   "recovery.within.day": "1 day from now",
   "recovery.within.three-days": "3 days from now",

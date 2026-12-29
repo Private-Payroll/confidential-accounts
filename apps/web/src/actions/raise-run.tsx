@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import {
   AlertDescription,
   Button,
@@ -13,9 +13,7 @@ import {
   useText
 } from 'vaults-ui';
 
-import { mayPayOut } from '../adapters/company-rows.js';
 import {
-  paymentWindow,
   PROPOSAL_ACTED,
   RAISE_RUN_WHY,
   raiseRun,
@@ -26,21 +24,25 @@ import {
   runCurrencies,
   type RunForm,
   type RunList,
-  WINDOW_OF,
-  WINDOW_PROBLEM,
-  type WindowProblem
+  runMayBeSent,
+  WINDOW_OF
 } from '../adapters/proposal-acts.js';
-import { OPENED, READ } from '../adapters/reads.js';
+import { READ } from '../adapters/reads.js';
+import { PaymentWindow, usePaymentWindow } from '../fields/payment-window.js';
+import { CHOICE, useChosen } from '../fields/use-chosen.js';
+import { ReadAgain, useVaultChoice, type VaultChoice } from '../fields/vault-choice.js';
 import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
 import { ActDone, ActOutcome, type ActPhase, ActStopped } from '../records/proposal-act.js';
-import { useVaultCalled } from '../records/vault-names.js';
 import { useSession } from '../session.js';
-import { PanelFooter } from '../shell/right-panel.js';
-import { useTicker } from '../stage-progress.js';
+import { CompanyNotListed } from '../shell/company-not-listed.js';
+import { PanelFooter, useHolds } from '../shell/right-panel.js';
 
 /** The choice of `from` a control names, or undefined for none of them. */
 const chosenOf = <T extends string>(from: Readonly<Record<string, T>>, named: string): T | undefined =>
   Object.values(from).find((one) => one === named);
+
+/** A month as the wallet draws a run for one. */
+const A_MONTH = /^[0-9]{4}-[0-9]{2}$/u;
 
 const thisMonth = (): string => new Date().toISOString().slice(0, 7);
 
@@ -49,38 +51,49 @@ const thisMonth = (): string => new Date().toISOString().slice(0, 7);
 export function RaiseRun() {
   const view = useCompanyView();
   const t = useText();
-  const id = useId();
   const formId = useId();
   const { person, company: companyId } = useSession();
-  const { company, reload } = useCompanyRecords();
-  const [month, setMonth] = useState(thisMonth);
+  const { reload } = useCompanyRecords();
+  const [startedAt] = useState(thisMonth);
+  const [month, setMonth] = useState(startedAt);
   const [list, setList] = useState<RunList>(RUN_LIST.employees);
-  const [vaultChosen, setVaultChosen] = useState<string | null>(null);
-  const [tokenChosen, setTokenChosen] = useState<string | null>(null);
+  const vault = useVaultChoice();
+  const currencies = runCurrencies();
+  const currency = useChosen({ of: READ.read, value: currencies }, (c) => c.code);
+  const token = currency.stands === CHOICE.chosen ? currency.value : '';
   const [form, setForm] = useState<RunForm>(RUN_FORM.shielded);
-  const [opens, setOpens] = useState('');
-  const [closes, setCloses] = useState('');
+  const period = usePaymentWindow(true);
+  /* Whether the person has changed what the form started with, which a press beside the panel then keeps. */
+  const [changed, setChanged] = useState(false);
+  const change =
+    (to: (named: string) => void) =>
+    (named: string): void => {
+      setChanged(true);
+      to(named);
+    };
   const [phase, setPhase] = useState<ActPhase>(null);
   const [result, setResult] = useState<RaiseRunActed | null>(null);
-  const open = company?.of === OPENED.open ? company : null;
-  const vaultsRead = open?.vaults;
-  const vaults = vaultsRead?.of === READ.read ? vaultsRead.value.filter(mayPayOut) : [];
-  const currencies = runCurrencies();
-  const vaultCalled = useVaultCalled();
-  const vault = vaults.find((v) => v.vault === vaultChosen)?.vault ?? vaults[0]?.vault ?? '';
-  const token = tokenChosen ?? currencies[0]?.code ?? '';
-  const busy = phase !== null;
-  const span = paymentWindow(opens, closes, useTicker());
-  const raised = result?.of === PROPOSAL_ACTED.done;
+  const locked = phase !== null || result?.of === PROPOSAL_ACTED.done || runMayBeSent(result);
+  const { given } = period;
+  const off = companyId === null || vault.vault === '' || token === '' || !A_MONTH.test(month);
+  /* What the press waits for that the form does not say beside a field already. */
+  const whyOff = !A_MONTH.test(month)
+    ? t('raiseRun.problem.no-month')
+    : vault.stands === CHOICE.none && vault.rows.length > 0
+      ? t('oneOff.problem.no-vault')
+      : currency.stands !== CHOICE.chosen
+        ? t('oneOff.problem.no-asset')
+        : null;
+  useHolds(changed || period.touched || month !== startedAt);
 
   const raise = async (): Promise<void> => {
-    if (view === null || busy || raised || vault === '' || token === '' || span.of !== WINDOW_OF.given) return;
+    if (view === null || locked || off || given.of !== WINDOW_OF.given) return;
     setResult(null);
     setPhase({ step: 0, steps: 0 });
     const ended = await raiseRun(
       person.id,
       view,
-      { period: month, list, vault, token, form, opensAt: span.opensAt, closesAt: span.closesAt },
+      { period: month, list, vault: vault.vault, token, form, opensAt: given.opensAt, closesAt: given.closesAt },
       (step, steps) => setPhase({ step, steps })
     );
     setPhase(null);
@@ -98,100 +111,171 @@ export function RaiseRun() {
         void raise();
       }}
     >
-      <FieldSet disabled={busy || raised}>
+      <CompanyNotListed after={vault.stands} />
+      <FieldSet disabled={locked}>
         <FieldLegend variant="label">{t('raiseRun.month')}</FieldLegend>
-        <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} data-field="month" />
+        <Input
+          type="month"
+          value={month}
+          onChange={(e) => setMonth(e.target.value)}
+          aria-label={t('raiseRun.month')}
+          data-field="month"
+        />
       </FieldSet>
-      <FieldSet disabled={busy || raised}>
-        <FieldLegend variant="label">{t('raiseRun.list')}</FieldLegend>
-        <RadioGroup value={list} onValueChange={(v) => setList(chosenOf(RUN_LIST, v) ?? list)} data-field="list">
-          {[
-            [RUN_LIST.employees, t('raiseRun.list.employees')],
-            [RUN_LIST.vendors, t('raiseRun.list.vendors')]
-          ].map(([k, words]) => (
-            <Field key={k} orientation="horizontal">
-              <RadioGroupItem value={k!} id={id + k!} data-list={k} />
-              <FieldLabel htmlFor={id + k!}>{words}</FieldLabel>
-            </Field>
-          ))}
-        </RadioGroup>
-      </FieldSet>
-      <FieldSet disabled={busy || raised}>
-        <FieldLegend variant="label">{t('raiseRun.vault')}</FieldLegend>
-        {vaults.length === 0 ? (
-          <NoVault read={vaultsRead?.of === READ.read} />
-        ) : (
-          <RadioGroup value={vault} onValueChange={setVaultChosen} data-field="vault">
-            {vaults.map((v) => (
-              <Field key={v.vault} orientation="horizontal">
-                <RadioGroupItem value={v.vault} id={id + v.vault} data-vault={v.vault} />
-                <FieldLabel htmlFor={id + v.vault}>{vaultCalled(v.vault)}</FieldLabel>
-              </Field>
-            ))}
-          </RadioGroup>
-        )}
-      </FieldSet>
-      <FieldSet disabled={busy || raised}>
-        <FieldLegend variant="label">{t('raiseRun.currency')}</FieldLegend>
-        <RadioGroup value={token} onValueChange={setTokenChosen} data-field="currency">
-          {currencies.map((c) => (
-            <Field key={c.code} orientation="horizontal">
-              <RadioGroupItem value={c.code} id={id + c.code} data-token={c.code} />
-              <FieldLabel htmlFor={id + c.code}>{c.name}</FieldLabel>
-            </Field>
-          ))}
-        </RadioGroup>
-      </FieldSet>
-      <FieldSet disabled={busy || raised}>
-        <FieldLegend variant="label">{t('raiseRun.form')}</FieldLegend>
-        <RadioGroup value={form} onValueChange={(v) => setForm(chosenOf(RUN_FORM, v) ?? form)} data-field="form">
-          {[
-            [RUN_FORM.shielded, t('raiseRun.form.private')],
-            [RUN_FORM.unshielded, t('raiseRun.form.public')]
-          ].map(([k, words]) => (
-            <Field key={k} orientation="horizontal">
-              <RadioGroupItem value={k!} id={id + k!} data-form={k} />
-              <FieldLabel htmlFor={id + k!}>{words}</FieldLabel>
-            </Field>
-          ))}
-        </RadioGroup>
-      </FieldSet>
-      <FieldSet disabled={busy || raised}>
-        <FieldLegend variant="label">{t('raiseRun.opens')}</FieldLegend>
-        <Input type="datetime-local" value={opens} onChange={(e) => setOpens(e.target.value)} data-field="opens" />
-        <FieldLegend variant="label">{t('raiseRun.closes')}</FieldLegend>
-        <Input type="datetime-local" value={closes} onChange={(e) => setCloses(e.target.value)} data-field="closes" />
-        {span.of === WINDOW_OF.given ? null : (
-          <FieldError data-window-problem={span.problem}>{windowSays(t, span.problem)}</FieldError>
-        )}
-      </FieldSet>
+      <Choice
+        data-field="list"
+        legend={t('raiseRun.list')}
+        value={list}
+        locked={locked}
+        onChoose={change((v) => setList(chosenOf(RUN_LIST, v) ?? list))}
+      >
+        <Option value={RUN_LIST.employees} data-list={RUN_LIST.employees}>
+          {t('raiseRun.list.employees')}
+        </Option>
+        <Option value={RUN_LIST.vendors} data-list={RUN_LIST.vendors}>
+          {t('raiseRun.list.vendors')}
+        </Option>
+      </Choice>
+      <VaultToPayFrom vault={vault} locked={locked} onChoose={change(vault.choose)} />
+      <Choice
+        data-field="currency"
+        legend={t('raiseRun.currency')}
+        value={currency.value}
+        locked={locked}
+        onChoose={change(currency.choose)}
+      >
+        {currencies.map((c) => (
+          <Option key={c.code} value={c.code} data-token={c.code}>
+            {c.name}
+          </Option>
+        ))}
+      </Choice>
+      <Choice
+        data-field="form"
+        legend={t('raiseRun.form')}
+        value={form}
+        locked={locked}
+        onChoose={change((v) => setForm(chosenOf(RUN_FORM, v) ?? form))}
+      >
+        <Option value={RUN_FORM.shielded} data-form={RUN_FORM.shielded}>
+          {t('raiseRun.form.private')}
+        </Option>
+        <Option value={RUN_FORM.unshielded} data-form={RUN_FORM.unshielded}>
+          {t('raiseRun.form.public')}
+        </Option>
+      </Choice>
+      <PaymentWindow period={period} missing={t('raiseRun.window.missing')} locked={locked} />
       <p className="text-muted-foreground" data-raise-run-note>
         {t('raiseRun.walletNote')}
       </p>
-      <PanelFooter>
-        <div className="flex flex-col gap-4">
+      <Press form={formId} off={off || given.of !== WINDOW_OF.given} whyOff={whyOff} phase={phase} result={result} />
+    </form>
+  );
+}
+
+/** The press that draws the run, gone once the run may be on its way, with what it waits for and what came of it. */
+function Press({
+  form,
+  off,
+  whyOff,
+  phase,
+  result
+}: {
+  form: string;
+  off: boolean;
+  whyOff: string | null;
+  phase: ActPhase;
+  result: RaiseRunActed | null;
+}) {
+  const t = useText();
+  const whyId = useId();
+  const locked = phase !== null || result?.of === PROPOSAL_ACTED.done;
+  return (
+    <PanelFooter>
+      <div className="flex flex-col gap-4">
+        {runMayBeSent(result) ? null : (
           <div>
-            <Button
-              type="submit"
-              form={formId}
-              disabled={
-                busy ||
-                raised ||
-                companyId === null ||
-                vault === '' ||
-                token === '' ||
-                !/^[0-9]{4}-[0-9]{2}$/u.test(month) ||
-                span.of !== WINDOW_OF.given
-              }
-              data-action="raise-run"
-            >
+            <Button type="submit" form={form} disabled={locked || off} aria-describedby={whyId} data-action="raise-run">
               {t('raiseRun.raise')}
             </Button>
           </div>
-          <Said phase={phase} result={result} />
-        </div>
-      </PanelFooter>
-    </form>
+        )}
+        {whyOff === null || locked || runMayBeSent(result) ? null : (
+          <p id={whyId} className="text-xs text-muted-foreground" data-why-off>
+            {whyOff}
+          </p>
+        )}
+        <Said phase={phase} result={result} />
+      </div>
+    </PanelFooter>
+  );
+}
+
+type Marks = Readonly<Partial<Record<`data-${string}`, string>>>;
+
+/** One choice of the form among a few, all shown. */
+function Choice({
+  legend,
+  value,
+  locked,
+  onChoose,
+  children,
+  ...marks
+}: {
+  legend: string;
+  value: string;
+  locked: boolean;
+  onChoose: (value: string) => void;
+  children: ReactNode;
+} & Marks) {
+  return (
+    <FieldSet disabled={locked}>
+      <FieldLegend variant="label">{legend}</FieldLegend>
+      <RadioGroup value={value} onValueChange={onChoose} {...marks}>
+        {children}
+      </RadioGroup>
+    </FieldSet>
+  );
+}
+
+function Option({ value, children, ...marks }: { value: string; children: ReactNode } & Marks) {
+  const id = useId();
+  return (
+    <Field orientation="horizontal">
+      <RadioGroupItem value={value} id={id} {...marks} />
+      <FieldLabel htmlFor={id}>{children}</FieldLabel>
+    </Field>
+  );
+}
+
+/** The vaults the run can be paid from, none filled in when there are several. */
+function VaultToPayFrom({
+  vault,
+  locked,
+  onChoose
+}: {
+  vault: VaultChoice;
+  locked: boolean;
+  onChoose: (vault: string) => void;
+}) {
+  const t = useText();
+  return (
+    <FieldSet disabled={locked}>
+      <FieldLegend variant="label">{t('raiseRun.vault')}</FieldLegend>
+      {vault.rows.length === 0 && vault.stands === CHOICE.unread ? null : vault.rows.length === 0 ? (
+        <NoVault read={vault.stands === CHOICE.none} />
+      ) : (
+        <RadioGroup value={vault.value} onValueChange={onChoose} data-field="vault">
+          {vault.rows.map((v) => (
+            <Option key={v.value} value={v.value} data-vault={v.vault}>
+              {v.called}
+            </Option>
+          ))}
+        </RadioGroup>
+      )}
+      {vault.problem === null || locked ? null : <FieldError data-problem="vault">{vault.problem}</FieldError>}
+      {vault.stands === CHOICE.unread && !locked ? <ReadAgain /> : null}
+    </FieldSet>
   );
 }
 
@@ -207,14 +291,6 @@ function NoVault({ read }: { read: boolean }) {
       {t('raiseRun.vaultsNotRead')}
     </p>
   );
-}
-
-function windowSays(t: (key: string) => string, problem: WindowProblem): string {
-  return problem === WINDOW_PROBLEM.missing
-    ? t('raiseRun.window.missing')
-    : problem === WINDOW_PROBLEM.past
-      ? t('raiseRun.window.past')
-      : t('raiseRun.window.order');
 }
 
 function Said({ phase, result }: { phase: ActPhase; result: RaiseRunActed | null }) {

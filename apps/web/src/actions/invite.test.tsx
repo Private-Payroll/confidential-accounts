@@ -264,6 +264,55 @@ describe("inviting each kind, through the wallet's invite act", () => {
   });
 });
 
+describe('a press beside the panel an invitation is typed in', () => {
+  const pressBeside = async () => {
+    fireEvent.pointerDown(document.body);
+    fireEvent.click(document.body);
+    await settle();
+  };
+  const typeInto = (field: string, value: string) =>
+    fireEvent.input(q(`[data-panel] [data-field=${field}]`)!, { target: { value } });
+
+  it.each([
+    ['name', 'Ada', ['data-kind=signer'], 'data-role=limited', 'data-role=approver'],
+    ['email', 'ada@example.com', [], 'data-kind=signer', 'data-kind=employee'],
+    ['title', 'Engineer', [], 'data-kind=vendor', 'data-kind=employee'],
+    ['start-date', '2026-11-01', [], 'data-kind=signer', 'data-kind=employee'],
+    ['end-date', '2027-11-01', [], 'data-kind=signer', 'data-kind=employee'],
+    ['amount', '12.5', [], 'data-kind=vendor', 'data-kind=employee'],
+    ['address', PRIVATE, ['data-way=address'], 'data-way=link', 'data-way=address'],
+    ['termsAmount', '3', ['data-kind=vendor', 'data-terms=monthly'], 'data-terms=one-off', 'data-terms=monthly']
+  ])(
+    'keeps the %s typed while the form hides it, and once it is shown again',
+    async (field, value, before, hide, show) => {
+      inPanel(<InvitePeople />);
+      await settle();
+      await openPanel();
+      before.forEach(pick);
+      typeInto(field, value);
+      pick(hide);
+      expect(q(`[data-field=${field}]`)).toBeNull();
+      await pressBeside();
+      /* RED WHEN: a press beside the panel throws away what the form has hidden. */
+      expect(q('[data-panel]')).not.toBeNull();
+      pick(show);
+      await pressBeside();
+      /* RED WHEN: a press beside the panel throws away what the form has shown again. */
+      expect(input(`[data-panel] [data-field=${field}]`)?.value).toBe(value);
+    }
+  );
+
+  /* RED WHEN: a choice made with nothing typed holds the panel open. */
+  it('closes it when nothing was typed', async () => {
+    inPanel(<InvitePeople />);
+    await settle();
+    await openPanel();
+    pick('data-kind=vendor');
+    await pressBeside();
+    expect(q('[data-panel]')).toBeNull();
+  });
+});
+
 describe('what is shown and refused before anything is sent', () => {
   /* RED WHEN: a super admin can be chosen or sent, or is hidden. */
   it('shows super admin, disabled with its sentence, and sends nothing for it', async () => {
@@ -745,6 +794,8 @@ describe('the panel words, controls and sent state', () => {
     type('address', PRIVATE);
     pick('data-action=threshold-more');
     expect(q('[data-threshold-value]')!.textContent).toBe(EN['invite.threshold.value_other']!.replace('{count}', '3'));
+    /* RED WHEN: a number raised at an invitation is not said to hold the runs already waiting too. */
+    expect(q('[data-threshold-hint]')!.textContent).toBe(EN['invite.threshold.higher']!.replace('{count}', '2'));
     await press();
     expect(kr.acts).toHaveLength(1);
     expect(kr.acts[0]).toMatchObject({ kind: 'signer', threshold: '3' });
@@ -799,7 +850,10 @@ describe('the panel words, controls and sent state', () => {
     type('address', PRIVATE);
     pick('data-action=threshold-fewer');
     expect(q('[data-threshold-value]')!.textContent).toBe(EN['invite.threshold.value_one']!.replace('{count}', '1'));
+    /* RED WHEN: a number lowered at an invitation is not said to leave the runs already raised as they are. */
+    expect(q('[data-threshold-hint]')!.textContent).toBe(EN['invite.threshold.lower']);
     pick('data-action=threshold-keep');
+    expect(q('[data-threshold-hint]')!.textContent).toBe(EN['invite.threshold.hint']);
     await press();
     expect(kr.acts[0]).not.toHaveProperty('threshold');
   });

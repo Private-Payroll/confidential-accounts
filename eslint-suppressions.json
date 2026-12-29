@@ -1346,20 +1346,6 @@
       "count": 1
     }
   },
-  "apps/web/src/actions/invite.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/web/src/actions/person-panel.tsx": {
     "comments/at-most-two-lines": {
       "count": 1
@@ -1373,17 +1359,6 @@
   },
   "apps/web/src/actions/retire-vault.tsx": {
     "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/actions/retry-run.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "react-hooks/purity": {
       "count": 1
     },
     "simple-import-sort/imports": {
@@ -1407,17 +1382,6 @@
   "apps/web/src/actions/start-again.tsx": {
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/actions/vendor-panel.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "react-hooks/refs": {
-      "count": 2
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -1527,11 +1491,6 @@
       "count": 1
     }
   },
-  "apps/web/src/adapters/kept-sign-in.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    }
-  },
   "apps/web/src/adapters/kept-skips.test.ts": {
     "simple-import-sort/imports": {
       "count": 1
@@ -1583,53 +1542,12 @@
       "count": 1
     }
   },
-  "apps/web/src/adapters/reader-records.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 7
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/adapters/reader-records.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/web/src/adapters/reads.ts": {
     "comments/at-most-two-lines": {
       "count": 1
     }
   },
   "apps/web/src/adapters/retired-vault-on-chain.ts": {
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/adapters/runs-and-proposals-opened.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/adapters/runs-and-proposals-opened.ts": {
     "comments/at-most-two-lines": {
       "count": 2
     },
@@ -1750,26 +1668,6 @@
       "count": 1
     }
   },
-  "apps/web/src/app.tsx": {
-    "@typescript-eslint/no-shadow": {
-      "count": 1
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
-    },
-    "react-hooks/exhaustive-deps": {
-      "count": 2
-    },
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/web/src/dev-error-report.test.ts": {
     "@typescript-eslint/no-empty-function": {
       "count": 2
@@ -1881,20 +1779,6 @@
       "count": 2
     }
   },
-  "apps/web/src/page-shown.test.tsx": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/web/src/preferences.test.ts": {
     "@typescript-eslint/no-empty-function": {
       "count": 1
@@ -1920,42 +1804,6 @@
       "count": 1
     }
   },
-  "apps/web/src/records/company-records.tsx": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "react-hooks/set-state-in-effect": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/records/counts.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    }
-  },
-  "apps/web/src/records/one-view-for-each-opening.test.tsx": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 3
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/web/src/records/page-loading.test.tsx": {
     "comments/at-most-two-lines": {
       "count": 1
@@ -1972,17 +1820,6 @@
   "apps/web/src/records/policy-review.tsx": {
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/records/proposal-act.tsx": {
-    "@typescript-eslint/consistent-indexed-object-style": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -2097,17 +1934,6 @@
       "count": 1
     }
   },
-  "apps/web/src/screens/home.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/web/src/screens/invitations.tsx": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
@@ -2135,14 +1961,6 @@
       "count": 1
     }
   },
-  "apps/web/src/screens/payroll.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/web/src/screens/people.tsx": {
     "simple-import-sort/imports": {
       "count": 1
@@ -2151,31 +1969,6 @@
   "apps/web/src/screens/proposals.tsx": {
     "comments/at-most-two-lines": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/reader.test.tsx": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 2
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 6
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/reader.tsx": {
-    "react-hooks/exhaustive-deps": {
-      "count": 1
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -2224,17 +2017,6 @@
     }
   },
   "apps/web/src/screens/roles.tsx": {
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/run.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "react-hooks/purity": {
-      "count": 1
-    },
     "simple-import-sort/imports": {
       "count": 1
     }
@@ -2296,14 +2078,6 @@
       "count": 1
     }
   },
-  "apps/web/src/session.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/web/src/setup/asked.ts": {
     "comments/at-most-two-lines": {
       "count": 3
@@ -2341,43 +2115,10 @@
       "count": 1
     }
   },
-  "apps/web/src/shell/account-menu.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/web/src/shell/coming-soon-page.tsx": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
     },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/shell/command-bar.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/shell/company-switcher.tsx": {
     "comments/at-most-two-lines": {
       "count": 1
     },
@@ -2410,20 +2151,6 @@
     }
   },
   "apps/web/src/shell/no-page.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/shell/shell.tsx": {
-    "@typescript-eslint/no-shadow": {
-      "count": 12
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
     "comments/at-most-two-lines": {
       "count": 1
     },
@@ -3796,17 +3523,6 @@
       "count": 1
     }
   },
-  "packages/ui/src/components/copy-text.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/ui/src/components/data-table.tsx": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 3
@@ -3901,11 +3617,6 @@
   "packages/ui/src/components/section.tsx": {
     "comments/at-most-two-lines": {
       "count": 3
-    }
-  },
-  "packages/ui/src/components/select.tsx": {
-    "simple-import-sort/imports": {
-      "count": 1
     }
   },
   "packages/ui/src/components/separator.tsx": {

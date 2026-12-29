@@ -5,6 +5,7 @@ import { servedAccountOf } from 'vaults-core/core/company-records-served.js';
 import { bigintJsonReplacer, type Hex, newSigningKeypair, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import { sealPerson } from 'vaults-core/core/person-record.js';
 import type * as ProposalFiling from 'vaults-core/core/proposal-filing.js';
+import { signRunFiling } from 'vaults-core/core/run-filing.js';
 import { sealRecord } from 'vaults-core/core/sealed-records.js';
 import type { RosterEmployee } from 'vaults-core/core/types.js';
 import { signCompanyFiling, toCompanyWire } from 'vaults-core/midnight/sealed-record-wire.js';
@@ -233,6 +234,13 @@ vi.mock('vaults-web-shared/vault-info-here.js', async (real) => ({
     return info.answer;
   }
 }));
+/** The ids of the rows of a list as the service serves one. */
+const idsIn = vi.hoisted(() => (served: unknown): string[] => {
+  const rows: readonly unknown[] = Array.isArray(served) ? served : [];
+  return rows.flatMap((r) =>
+    typeof r === 'object' && r !== null && 'id' in r && typeof r.id === 'string' ? [r.id] : []
+  );
+});
 vi.mock('vaults-web-shared/vault-page-doors.js', async (real) => ({
   ...(await real<typeof VaultPageDoors>()),
   judgeIn: () =>
@@ -241,7 +249,9 @@ vi.mock('vaults-web-shared/vault-page-doors.js', async (real) => ({
         kr.unbelieved.some((id) => key.includes(id)) ? 'a seat this device does not believe filed it' : null,
       {}
     ),
-  namedHere: (_here: unknown, _store: string, kind: string) => kr.named[kind] ?? [],
+  /* Unless a test says which runs the records name, they name every one the service gives. */
+  namedHere: (_here: unknown, _store: string, kind: string) =>
+    kr.named[kind] ?? (kind === 'run' ? idsIn(kr.answers['/api/accounts/c1/runs']) : []),
   /* The list as this device believes it, stood in for: the records named in `kr.leftOut` are left out as sealed under an older key. */
   listedHere: <T extends { id: string }>(
     here: { records?: { history?: Map<string, unknown> } },
@@ -325,32 +335,50 @@ vi.mock('vaults-web-shared/service-transport.js', async (real) =>
 );
 
 export const ROUTE = (r = '') => `/api/accounts/c1${r}`;
-/* A run as a device seals it: its payout sealed with its people, and what else `extra` gives served beside the seal. */
+/* The seat that files the company's runs from its device. */
+const RUNS_FILED_BY = newSigningKeypair().secret;
+/* A run as a device seals and signs it: its payout sealed with its people, and what else `extra` gives signed beside the seal. */
 export const sealedRun = (
   id: string,
   period: string,
-  status: string,
+  status: 'draft' | 'proposed' | 'settled',
   employees: unknown[],
-  extra: Record<string, unknown> = {},
-  key = VK
+  extra: Record<string, unknown> & {
+    readonly payout?: Record<string, object>;
+  } = {},
+  key = VK,
+  inside: Record<string, unknown> = {}
 ) => {
   const { payout, ...served } = extra;
-  return {
-    id,
-    accountId: 'c1',
-    period,
-    status,
-    payslips: [],
-    keyEpoch: 1,
-    proposalIds: ['p1'],
-    sealed: sealRecord(
-      'payroll',
-      'c1',
-      { employees, totals: {}, proposalIds: { [NIGHT_PUBLICLY]: 'p1' }, ...(payout === undefined ? {} : { payout }) },
-      key
-    ),
-    ...served
-  };
+  const retried = Object.values(payout ?? {}).flatMap((leg) =>
+    ((leg as { retries?: { proposalId: string }[] }).retries ?? []).map((r) => r.proposalId)
+  );
+  return signRunFiling(
+    'c1',
+    {
+      id,
+      accountId: 'c1',
+      period,
+      status,
+      payslips: [],
+      keyEpoch: 1,
+      proposalIds: ['p1', ...retried],
+      sealed: sealRecord(
+        'payroll',
+        'c1',
+        {
+          employees,
+          totals: {},
+          proposalIds: { [NIGHT_PUBLICLY]: 'p1' },
+          ...(payout === undefined ? {} : { payout }),
+          ...inside
+        },
+        key
+      ),
+      ...served
+    },
+    RUNS_FILED_BY
+  );
 };
 /** The company's label, as its record names it: every payee's code is signed for it. */
 export const LABEL = `co_${'c1'.repeat(32)}`;
@@ -458,7 +486,7 @@ export function everything() {
   kr.approvals = 2;
   kr.answers[ROUTE('/runs')] = [
     sealedRun(
-      'r1',
+      'run_0000000000r1',
       '2026-10',
       'draft',
       [
@@ -471,7 +499,7 @@ export function everything() {
       { payout: { [NIGHT_PUBLICLY]: { vault: 'ab'.repeat(32), payees: 3n, leaves: ['01', '02', '03'] } } }
     ),
     sealedRun(
-      'r0',
+      'run_0000000000r0',
       '2026-09',
       'settled',
       [{ id: 'e1', name: 'Ana', asset: NIGHT.code, amount: 5n, paidTo: PRIVATE_ADDRESS }],

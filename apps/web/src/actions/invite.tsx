@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState } from 'react';
 import {
   Alert,
   AlertDescription,
@@ -12,16 +12,14 @@ import {
   FieldLabel,
   FieldLegend,
   FieldSet,
-  CopyText,
   Input,
   RadioGroup,
   RadioGroupItem,
   useText
 } from 'vaults-ui';
+
+import { ActRefused } from '../act-refused.js';
 import {
-  addressIsPrivate,
-  APPROVALS,
-  approvalsSentence,
   CLASSIFICATIONS,
   emptyDraft,
   FIELD,
@@ -29,32 +27,30 @@ import {
   INVITE_KIND,
   INVITE_WAY,
   INVITED,
-  PROBLEM,
-  payAssets,
-  READER_ROLES,
-  ROLE,
-  ROLES,
-  sendInvite,
-  SCOPE,
-  TERMS,
-  WHY,
-  WORDS_OF_SENT,
+  type Invited,
   type InviteDraft,
   type InviteKind,
   type InviteProblem,
   type InviteWhy,
-  type Invited
+  PROBLEM,
+  READER_ROLES,
+  ROLE,
+  ROLES,
+  SCOPE,
+  sendInvite,
+  WHY,
+  WORDS_OF_SENT
 } from '../adapters/invite.js';
 import { OPENED, READ } from '../adapters/reads.js';
-import { ActRefused } from '../act-refused.js';
 import { PayField, TermsChoice } from '../fields/form-fields.js';
-import { useCalendarDay } from '../records/parts.js';
-import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
-import { useSession } from '../session.js';
 import { PAGE } from '../pages.js';
+import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
+import { atAddressOf, InviteLink, InviteSent, SignerApprovals } from '../records/invite-sent.js';
 import { PageLink } from '../router.js';
-import { usePanel } from '../shell/right-panel.js';
+import { useSession } from '../session.js';
 import type { StepProps } from '../setup/step-ids.js';
+import { CompanyNotListed } from '../shell/company-not-listed.js';
+import { useHolds, usePanel } from '../shell/right-panel.js';
 
 /** The kinds the wizard's People step offers: signers have a step of their own. */
 const WIZARD_KINDS: readonly InviteKind[] = [INVITE_KIND.employee, INVITE_KIND.vendor];
@@ -248,10 +244,6 @@ function InviteOpener({
   );
 }
 
-const atAddressOf = (d: InviteDraft): boolean =>
-  d.kind === INVITE_KIND.signer ||
-  ((d.kind === INVITE_KIND.employee || d.kind === INVITE_KIND.vendor) && d.way === INVITE_WAY.address);
-
 function InviteForm({
   kinds,
   onInvited,
@@ -268,8 +260,8 @@ function InviteForm({
   const whySays = useWhySays();
   const kindSays = useKindSays();
   const classSays = useClassSays();
-  const day = useCalendarDay();
   const { person, company } = useSession();
+  const { company: records } = useCompanyRecords();
   const ids = {
     wayLink: useId(),
     wayAddress: useId(),
@@ -305,23 +297,27 @@ function InviteForm({
   const held = token !== undefined;
   const busy = phase.of === 'busy';
   const locked = busy || held;
-  const linkToCopy = (link: string) => (
-    <CopyText
-      text={link}
-      label={t('invite.link.copy')}
-      copied={t('invite.link.copied')}
-      refused={t('invite.link.refused')}
-    />
-  );
+  const typed = [
+    draft.name,
+    draft.email,
+    draft.title,
+    draft.startDate,
+    draft.endDate,
+    draft.amount,
+    draft.termsAmount,
+    draft.address
+  ];
+  const [startedAs] = useState({ role: draft.role, threshold: draft.threshold });
+  const chosen = draft.role !== startedAs.role || draft.threshold !== startedAs.threshold;
+  useHolds(phase.of !== FORM.sent && (chosen || typed.some((entry) => entry !== '') || stopped !== null), busy);
   const set = (patch: Partial<InviteDraft>): void => {
     setDraft((d) => ({ ...d, ...patch }));
     setWrong(null);
   };
   const problemOf = (field: keyof InviteDraft): string | null =>
     wrong?.field === field ? problemSays[wrong.problem] : null;
-  const assets = payAssets();
   const signer = draft.kind === INVITE_KIND.signer;
-  const person0 = draft.kind === INVITE_KIND.employee || draft.kind === INVITE_KIND.vendor;
+  const employeeOrVendor = draft.kind === INVITE_KIND.employee || draft.kind === INVITE_KIND.vendor;
   const atAddress = atAddressOf(draft);
   /* A reader holds no seat, so what an invitation asks for is not asked: the form points to where read access is given. */
   const reader = signer && (READER_ROLES as readonly string[]).includes(draft.role);
@@ -337,9 +333,11 @@ function InviteForm({
     [FIELD.asset]: ids.asset,
     [FIELD.threshold]: ids.threshold
   };
+  const wrongAt = wrong === null ? null : (idOfField[wrong.field] ?? null);
+  /* Each press that finds something wrong brings the person back to it, the same field as before included. */
   useEffect(() => {
-    if (wrong !== null) document.getElementById(idOfField[wrong.field] ?? '')?.focus();
-  }, [wrong]);
+    if (wrong !== null && wrongAt !== null) document.getElementById(wrongAt)?.focus();
+  }, [wrong, wrongAt]);
 
   const send = async (): Promise<void> => {
     if (view === null || busy) return;
@@ -372,65 +370,18 @@ function InviteForm({
     }
   };
 
-  if (phase.of === 'sent') {
-    const d = phase.draft;
-    const name = d.name.trim();
-    const symbolOf = (code: string): string => assets.find((a) => a.code === code)?.symbol ?? code;
-    const pay =
-      d.kind === INVITE_KIND.employee
-        ? { what: t('invite.pay'), amount: d.amount.trim(), asset: symbolOf(d.asset) }
-        : d.kind === INVITE_KIND.vendor && d.terms === TERMS.monthly
-          ? { what: t('invite.monthlyAmount'), amount: d.termsAmount.trim(), asset: symbolOf(d.termsAsset) }
-          : null;
+  if (phase.of === 'sent')
     return (
-      <div className="flex flex-col gap-4 text-sm" data-invite="sent">
-        <SentLink draft={d} link={phase.link} already={phase.already} copy={linkToCopy} />
-        {d.kind === INVITE_KIND.signer ? (
-          <>
-            <SignerSent name={name} />
-            {d.threshold === null ? null : (
-              <p className="text-muted-foreground" data-invite-threshold>
-                {t('invite.done.threshold', { name, count: d.threshold })}
-              </p>
-            )}
-            <SignerApprovals />
-          </>
-        ) : null}
-        {d.kind !== INVITE_KIND.signer && day(d.startDate) !== '' ? (
-          <p className="text-muted-foreground" data-invite-starts>
-            {t('invite.done.starts', { date: day(d.startDate) })}
-          </p>
-        ) : null}
-        {d.kind !== INVITE_KIND.signer && day(d.endDate) !== '' ? (
-          <p className="text-muted-foreground" data-invite-ends>
-            {t('invite.done.ends', { date: day(d.endDate) })}
-          </p>
-        ) : null}
-        {pay !== null ? (
-          <p className="text-muted-foreground" data-invite-pay>
-            {t('invite.done.pay', pay)}
-          </p>
-        ) : null}
-        {atAddressOf(d) ? (
-          <p className="text-muted-foreground break-all" dir="ltr" data-invite-address>
-            {t('invite.done.address', { address: d.address.trim() })}
-          </p>
-        ) : null}
-        <div>
-          <Button
-            variant="outline"
-            data-action="invite-another"
-            onClick={() => {
-              setDraft(emptyDraft(first));
-              setPhase({ of: FORM.edit });
-            }}
-          >
-            {t('invite.again')}
-          </Button>
-        </div>
-      </div>
+      <InviteSent
+        draft={phase.draft}
+        link={phase.link}
+        already={phase.already}
+        onAnother={() => {
+          setDraft(emptyDraft(first));
+          setPhase({ of: FORM.edit });
+        }}
+      />
     );
-  }
 
   return (
     <form
@@ -441,10 +392,15 @@ function InviteForm({
         void send();
       }}
     >
+      <CompanyNotListed after={records} />
       {kinds.length > 1 ? (
         <FieldSet disabled={locked}>
           <FieldLegend variant="label">{t('invite.kind.label')}</FieldLegend>
-          <RadioGroup value={draft.kind} onValueChange={(v) => set({ kind: v as InviteKind })} data-field="kind">
+          <RadioGroup
+            value={draft.kind}
+            onValueChange={(v) => set({ kind: kinds.find((k) => k === v) ?? draft.kind })}
+            data-field="kind"
+          >
             {kinds.map((k) => (
               <Field key={k} orientation="horizontal">
                 <RadioGroupItem
@@ -493,10 +449,14 @@ function InviteForm({
           </Field>
         )}
 
-        {person0 ? (
+        {employeeOrVendor ? (
           <FieldSet disabled={locked}>
             <FieldLegend variant="label">{t('invite.way.label')}</FieldLegend>
-            <RadioGroup value={draft.way} onValueChange={(v) => set({ way: v as typeof draft.way })} data-field="way">
+            <RadioGroup
+              value={draft.way}
+              onValueChange={(v) => set({ way: Object.values(INVITE_WAY).find((w) => w === v) ?? draft.way })}
+              data-field="way"
+            >
               <Field orientation="horizontal">
                 <RadioGroupItem value={INVITE_WAY.link} id={ids.wayLink} disabled={locked} data-way="link" />
                 <FieldLabel htmlFor={ids.wayLink}>{t('invite.way.link')}</FieldLabel>
@@ -532,7 +492,7 @@ function InviteForm({
           </Field>
         ) : null}
 
-        {person0 ? (
+        {employeeOrVendor ? (
           <>
             <Field data-invalid={problemOf(FIELD.email) !== null || undefined}>
               <FieldLabel htmlFor={ids.email}>{t('invite.email')}</FieldLabel>
@@ -690,7 +650,7 @@ function InviteForm({
           ) : null}
         </Alert>
       ) : null}
-      {stopped?.link != null ? linkToCopy(stopped.link) : null}
+      {stopped?.link != null ? <InviteLink link={stopped.link} /> : null}
       {refused === null ? null : <ActRefused why={refused} />}
       {busy ? (
         <p role="status" className="text-muted-foreground" data-invite-working>
@@ -792,12 +752,8 @@ function ScopeChoice({ idAll, idChosen }: { idAll: string; idChosen: string }) {
   );
 }
 
-/** What a sent signer invitation leaves to do: at a bar of 1 the raise is the approval, so the person takes the seat next; above 1 the proposal waits for the other signers. */
-/**
- * The approvals the company will need once the invited signer has a seat: by default the number it asks for now, or a number chosen
- * from one up to the signers it would then have. It tells the form how many seats the chain holds, as this page read them, so the
- * choice stops at what the company could meet; where that was not read, the number cannot be changed from here.
- */
+/** The approvals the company will need once the invited signer has a seat: the number it asks for now, or one up to the signers it
+ * would then have. Where the seats the chain holds were not read, the number cannot be changed from here. */
 function ThresholdField({
   id,
   value,
@@ -848,7 +804,7 @@ function ThresholdField({
         >
           -
         </Button>
-        <span id={id} tabIndex={-1} className="min-w-32 text-center" data-threshold-value>
+        <span id={id} tabIndex={-1} role="status" className="min-w-32 text-center" data-threshold-value>
           {shown}
         </span>
         <Button
@@ -875,89 +831,18 @@ function ThresholdField({
           </Button>
         )}
       </div>
-      <FieldDescription data-threshold-hint>
-        {most === null ? t('invite.threshold.unread') : t('invite.threshold.hint')}
+      <FieldDescription role="status" data-threshold-hint>
+        {most === null
+          ? t('invite.threshold.unread')
+          : value === null || value === now
+            ? t('invite.threshold.hint')
+            : now === null
+              ? t('invite.threshold.changed')
+              : value > now
+                ? t('invite.threshold.higher', { count: now })
+                : t('invite.threshold.lower')}
       </FieldDescription>
       {problem === null ? null : <FieldError data-problem="threshold">{problem}</FieldError>}
     </FieldSet>
-  );
-}
-
-/**
- * What the sent state says of the link: who may use it and the link to copy, for an employee or a vendor; for a signer,
- * that the person's wallet showed the link, which this page never holds.
- */
-function SentLink({
-  draft: d,
-  link,
-  already,
-  copy
-}: {
-  draft: InviteDraft;
-  link: string | null;
-  already: boolean;
-  copy: (link: string) => ReactNode;
-}) {
-  const t = useText();
-  const name = d.name.trim();
-  const person = d.kind === INVITE_KIND.employee || d.kind === INVITE_KIND.vendor;
-  const toHolder = d.kind === INVITE_KIND.signer || (d.way === INVITE_WAY.address && person);
-  const atPrivate = person && d.way === INVITE_WAY.address && addressIsPrivate(d.address);
-  return (
-    <>
-      <Alert data-invite-sent>
-        <AlertTitle>{already ? t('invite.done.already') : t('invite.done.title')}</AlertTitle>
-        <AlertDescription>
-          {link === null
-            ? t('invite.done.link.inWallet', { name })
-            : atPrivate
-              ? t('invite.done.link.privateAddress', { name })
-              : toHolder
-                ? t('invite.done.link.holder', { name })
-                : t('invite.done.link.anyone', { name })}
-        </AlertDescription>
-      </Alert>
-      {link === null ? null : (
-        <>
-          {copy(link)}
-          <p className="text-muted-foreground" data-invite-link-once>
-            {t('invite.done.linkOnce')}
-          </p>
-        </>
-      )}
-    </>
-  );
-}
-
-function SignerSent({ name }: { name: string }) {
-  const t = useText();
-  const { company } = useCompanyRecords();
-  const open = company?.of === OPENED.open ? company : null;
-  const complete = approvalsSentence(open?.approvalsForSigners)?.values.count === 1;
-  const page = t('page.settingsSigners.name');
-  return (
-    <p data-invite-signer-pending={complete ? 'complete' : 'waiting'}>
-      {complete ? t('invite.done.signerComplete', { name, page }) : t('invite.done.signer', { name, page })}
-    </p>
-  );
-}
-
-/** What the signers' approvals need, said before the wallet is asked; nothing when it could not be read. */
-function SignerApprovals() {
-  const t = useText();
-  const { company } = useCompanyRecords();
-  const open = company?.of === OPENED.open ? company : null;
-  const says = approvalsSentence(open?.approvalsForSigners);
-  if (says === null) return null;
-  const words =
-    says.code === APPROVALS.account
-      ? t('invite.approvals.account', says.values)
-      : says.code === APPROVALS.raised
-        ? t('invite.approvals.raised', says.values)
-        : t('invite.approvals.raisedUnnamed', says.values);
-  return (
-    <p className="text-muted-foreground" data-approvals-needed={says.code}>
-      {words}
-    </p>
   );
 }

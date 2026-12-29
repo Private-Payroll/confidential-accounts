@@ -1367,8 +1367,8 @@ export const CODES: Readonly<Record<string, string>> = {
     "the ids of the proposals table's filters, compared by the code and set as a mark tests find them by",
   'apps/web/src/screens/people.tsx#COLUMN':
     "the ids of the people table's columns, compared by the code and never shown",
-  'apps/web/src/screens/payroll.tsx#COLUMN':
-    "the ids of the runs table's columns, compared by the code and never shown",
+  'apps/web/src/fields/use-chosen.ts#CHOICE': 'where a choice from a list stands, compared by the code and never shown',
+  'apps/web/src/screens/payroll.tsx#COLUMN': "the ids of the runs table's columns, compared by the code",
   'apps/web/src/screens/invitations.tsx#TABS':
     "the ids of the invitations page's tabs, compared by the code and set as a mark tests find them by",
   'packages/ui/src/format/intl.ts#UNIT':

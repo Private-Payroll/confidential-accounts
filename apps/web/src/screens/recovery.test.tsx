@@ -2,6 +2,7 @@
 /** The recovery screen over the real adapter and wallet wrapper, with only the wallet, the chain's read and the records stood in for. */
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { KitProvider, languagesFrom } from 'vaults-ui';
+import { readsAreStale, STALE } from 'vaults-web-shared/company-reads-stale.js';
 import type * as KeyringModule from 'vaults-web-shared/keyring.js';
 import type * as ServiceTransportModule from 'vaults-web-shared/service-transport.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -264,6 +265,24 @@ describe('raising', () => {
     const latest = Number(kr.acts[0]!['latest']);
     expect(latest - before).toBeGreaterThanOrEqual(3 * 86400);
     expect(latest - before).toBeLessThan(3 * 86400 + 60);
+  });
+
+  /* RED WHEN: a time the person chose is swapped for a shorter one when the company's window shrinks, and raised with it. */
+  it('never swaps the time chosen for another when the window no longer allows it', async () => {
+    await draw();
+    await press('[data-within=six-days]');
+    kr.window = { of: 'read', inForce: 3 * 86400, waiting: null };
+    await act(async () => {
+      readsAreStale({ company: 'c-1', why: STALE.actedInTheWallet, signedIn: true });
+    });
+    await settle();
+    expect(document.body.querySelector('[data-within][aria-pressed=true]')).toBeNull();
+    expect(text('[data-problem=within]')).toBe(EN['recovery.raise.within.gone']);
+    await press('[data-action=raise-recovery]');
+    expect(kr.acts).toEqual([]);
+    await press('[data-within=three-days]');
+    await press('[data-action=raise-recovery]');
+    expect(kr.acts).toHaveLength(1);
   });
 
   /* RED WHEN: with no window in force the screen offers a time past the window a device then holds, or says another. */

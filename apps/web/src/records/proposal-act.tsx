@@ -1,10 +1,12 @@
-import { useState, type ReactNode } from 'react';
+import { Children, type ReactNode, useState } from 'react';
 import { Alert, AlertDescription, useText } from 'vaults-ui';
-import { PROPOSAL_ACTED, WHY, type ProposalActed, type ProposalWhy } from '../adapters/proposal-acts.js';
+
 import { ActRefused } from '../act-refused.js';
+import type { PageView } from '../adapters/filing-judge.js';
+import { PROPOSAL_ACTED, type ProposalActed, type ProposalWhy, WHY } from '../adapters/proposal-acts.js';
 import type { ActRefusal } from '../adapters/refusals.js';
 import { useSession } from '../session.js';
-import type { PageView } from '../adapters/filing-judge.js';
+import { useHolds } from '../shell/right-panel.js';
 import { useCompanyRecords, useCompanyView } from './company-records.js';
 
 /** How far a wallet act has got: which step of how many (both 0 until the wallet says). */
@@ -66,14 +68,10 @@ function useWhySays(own: Partial<Record<ProposalWhy, string>>): Record<ProposalW
   };
 }
 
-type DataMarks = { readonly [mark: `data-${string}`]: string | boolean };
+type DataMarks = Readonly<Record<`data-${string}`, string | boolean>>;
 
-/**
- * WHAT A WALLET ACT IS DOING AND WHAT IT ENDED AS, IN ONE PLACE: working, refused, or what the act's own screen says it
- * ended as (`children`: an `ActDone` or an `ActStopped`). It is a polite live region (the status role is polite) that is always on the page, empty
- * until the act starts, so a screen reader hears the words arrive; a region that appears with its words already in it
- * is often not read out.
- */
+/** What a wallet act is doing and what it ended as: working, refused, or its own words (`children`). It is a live region that is always
+ * on the page, empty until the act starts, because one that appears with its words in it is often not read out. */
 export function ActOutcome({
   phase,
   refused = null,
@@ -84,6 +82,8 @@ export function ActOutcome({
   children?: ReactNode;
 }) {
   const t = useText();
+  /* A panel stays until the person closes it once it holds an answer, and cannot be closed while the act runs. */
+  useHolds(refused !== null || Children.toArray(children).length > 0, phase !== null);
   return (
     <div role="status" className="flex flex-col gap-2 empty:hidden" data-act-outcome>
       {phase !== null ? (
@@ -124,11 +124,8 @@ export function ActStopped({ calm, children, ...marks }: { calm: boolean; childr
   );
 }
 
-/**
- * What a wallet act on a proposal is doing while it runs, and what it ended as, in words; `done` is what a finished act
- * says, and `own` the words for reasons only this act has. Only a stop the wallet says may have sent part of it, or one
- * that handed transactions over, is told as anything but a refusal that sent nothing.
- */
+/** What an act on a proposal is doing and what it ended as: `done` is what a finished act says, `own` the words of reasons only it has.
+ * Only a stop that may have sent something is told as anything but a refusal that sent nothing. */
 export function ActedSays({
   phase,
   result,

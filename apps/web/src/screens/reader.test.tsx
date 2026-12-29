@@ -1,18 +1,20 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readCompanyLabel } from 'midnight-identity/profile/company-label';
 import { KitProvider, languagesFrom } from 'vaults-ui';
-import { DEFAULT_PREFERENCES } from '../preferences.js';
-import { VIEWS } from '../pages.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as readerOpenModule from '../adapters/reader-open.js';
+import type { ReaderCompany } from '../adapters/reader-records.js';
+import { unreadRunRow } from '../adapters/records-as-rows.js';
 import { ENGLISH } from '../english.test-support.js';
 import { untilPageShown } from '../page-shown.test-support.js';
+import { VIEWS } from '../pages.js';
+import { DEFAULT_PREFERENCES } from '../preferences.js';
+import type * as routerModule from '../router.js';
 
-/*
- * THE READER'S TWO PAGES, DRAWN over the real words and parts, with only what the reader's wallet and the company's records answer
- * stood in for: what a reader who opens payroll is shown, what an access that does not include payroll says, what a check of the
- * access does when it finds the access gone (the rows are cleared, the app is told, and the sign-up page says why), and what the
- * sign-up page asks of the wallet.
- */
+/* The reader's two pages, drawn over the real words and parts: only what the reader's wallet and the company's records answer is
+ * stood in for. */
 const st = vi.hoisted(() => ({
   opened: null as unknown,
   checked: null as unknown,
@@ -25,7 +27,7 @@ const st = vi.hoisted(() => ({
   readerOpened: 0
 }));
 vi.mock('../adapters/reader-open.js', async (real) => ({
-  ...(await real<typeof import('../adapters/reader-open.js')>()),
+  ...(await real<typeof readerOpenModule>()),
   readOpened: async () => {
     st.reads += 1;
     return st.opened;
@@ -43,7 +45,7 @@ vi.mock('../adapters/reader-join-code.js', () => ({
   }
 }));
 vi.mock('../router.js', async (real) => ({
-  ...(await real<typeof import('../router.js')>()),
+  ...(await real<typeof routerModule>()),
   go: (...a: unknown[]) => {
     st.went.push(a);
   }
@@ -56,11 +58,19 @@ const { VisitorProvider } = await import('../visitor.js');
 const { rememberWhyNotOpen } = await import('../adapters/reader-open.js');
 
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe() {
+    return undefined;
+  }
+  unobserve() {
+    return undefined;
+  }
+  disconnect() {
+    return undefined;
+  }
 };
-Element.prototype.scrollIntoView ??= function scrollIntoView() {};
+Element.prototype.scrollIntoView ??= function scrollIntoView() {
+  return undefined;
+};
 Element.prototype.hasPointerCapture ??= function hasPointerCapture() {
   return false;
 };
@@ -79,7 +89,7 @@ const session = () => ({
   choose: vi.fn(),
   signOut: vi.fn(),
   mac: true,
-  companiesChanged: vi.fn(async () => {}),
+  companiesChanged: vi.fn(async () => undefined),
   readerOpened: () => {
     st.readerOpened += 1;
   }
@@ -109,11 +119,18 @@ const open = (over: Record<string, unknown> = {}) => ({
     of: 'open',
     id: 'c-9',
     label: LABEL,
-    runs: { of: 'read', value: { rows: [run('r1', '2026-10'), run('r0', '2026-09')], unreadable: [] } },
+    runs: { of: 'read', value: [run('r1', '2026-10'), run('r0', '2026-09')] },
     proposals: { of: 'read', value: [proposal] },
     ...over
   }
 });
+const OPENED: ReaderCompany & { readonly of: 'open' } = {
+  of: 'open',
+  id: 'c-9',
+  label: readCompanyLabel(LABEL)!,
+  runs: { of: 'unreadable' },
+  proposals: { of: 'unreadable' }
+};
 const turn = () => new Promise((r) => setTimeout(r, 5));
 const settle = async () => {
   await act(async () => {
@@ -149,7 +166,7 @@ const drawSignUp = async (visitor = false, params: Record<string, string> = PARA
   const view = render(
     <KitProvider languages={LANGUAGES} pick="en">
       {visitor ? (
-        <VisitorProvider signedInNow={async () => {}}>{page}</VisitorProvider>
+        <VisitorProvider signedInNow={async () => undefined}>{page}</VisitorProvider>
       ) : (
         <SessionProvider session={session()}>{page}</SessionProvider>
       )}
@@ -197,10 +214,10 @@ describe('a reader who opens payroll', () => {
     expect(q('[data-proposal="p1"]')).not.toBeNull();
   });
 
-  /* RED WHEN: a run the reader's keys do not open is dropped without a word, or makes the runs that do open disappear. */
-  it('is told how many runs its keys did not open, beside the ones they did', async () => {
+  /* RED WHEN: a run this page could not read is dropped without a word, or makes the runs that do open disappear. */
+  it('is told how many runs could not be read, beside the ones they did', async () => {
     st.opened = open({
-      runs: { of: 'read', value: { rows: [run('r0', '2026-09')], unreadable: [{ id: 'r2', period: '2026-11' }] } }
+      runs: { of: 'read', value: [unreadRunRow('r2', '2026-11'), run('r0', '2026-09')] }
     });
     await drawReader();
     expect(q('[data-run="r0"]')).not.toBeNull();
@@ -275,7 +292,9 @@ describe("the reader's sign-up page", () => {
     await drawSignUp();
     await press('[data-action="make-code"]');
     expect(st.codes).toEqual([['u1', { id: 'c-9', label: LABEL, account: 'c0'.repeat(32) }, EN['app.title']]]);
-    expect((q('[data-field="reader-code-text"]') as HTMLTextAreaElement).value).toBe('mnjoin1.abc');
+    expect(document.body.querySelector<HTMLTextAreaElement>('[data-field="reader-code-text"]')?.value).toBe(
+      'mnjoin1.abc'
+    );
     st.code = { of: 'refused', why: 'declined' };
     await press('[data-action="make-code"]');
     expect(q('[data-field="reader-code-text"]')).toBeNull();
@@ -300,7 +319,7 @@ describe("the reader's sign-up page", () => {
 describe('the reason a company did not open', () => {
   it('is forgotten when the company opens again', async () => {
     rememberWhyNotOpen('c-9', { of: 'closed', why: 'no-grant' });
-    rememberWhyNotOpen('c-9', { of: 'open', company: open().company as never });
+    rememberWhyNotOpen('c-9', { of: 'open', company: OPENED });
     await drawSignUp();
     expect(q('[data-reader-closed]')).toBeNull();
   });
