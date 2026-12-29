@@ -13,6 +13,7 @@ import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js
 import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
 import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import { ServiceNotReached } from 'vaults-web-shared/hand-over.js';
+import { openerFrom } from 'vaults-web-shared/in-flight-on-this-device.js';
 import type * as LegPaid from 'vaults-web-shared/leg-paid-here.js';
 import type * as PaymentsMade from 'vaults-web-shared/payments-made-here.js';
 import type * as Rounds from 'vaults-web-shared/payroll-rounds-here.js';
@@ -21,7 +22,7 @@ import type * as RunRebuilt from 'vaults-web-shared/run-rebuilt-here.js';
 import { aOneSeatDirectory } from 'vaults-web-shared/testing/a-companys-records-read-here.js';
 import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
-import type { PaymentInFlight } from 'vaults-web-shared/vault-payment-in-flight.js';
+import { paymentsInFlight } from 'vaults-web-shared/vault-payment-in-flight.js';
 import type * as VaultPaymentSettledModule from 'vaults-web-shared/vault-payment-settled.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -34,8 +35,6 @@ import {
   HELD,
   intent as anIntent,
   judgesServing,
-  keptInMemory,
-  nothingElse,
   refusedAs,
   setFirst,
   WORDS
@@ -150,7 +149,6 @@ const { LegStopped } = await import('vaults-web-shared/leg-paid-here.js');
 const { PaymentLandedUnrecorded, PaymentNotYetSeen, PaymentRefusedOnChain, PaymentStillInFlight } =
   await import('vaults-web-shared/vault-payment-in-flight.js');
 const { RunNotChargedHere } = await import('vaults-web-shared/run-charged-here.js');
-const { inFlightInMemory } = await import('vaults-web-shared/vault-operation.test-support.js');
 const { StepOvertaken } = await import('vaults-web-shared/vault-step-out-refused.js');
 const { PublicPaymentNotYetSeen } = await import('vaults-web-shared/vault-public-payout.js');
 const { pureCircuits: P } = await import('vaults-contracts/account');
@@ -344,17 +342,11 @@ const reach: PayRunReach = {
   builder: () => aWorkerAnswering({}),
   now: () => NOW_MS,
   pause: async () => undefined,
-  secrets: () => ({
-    keep: nothingElse('keeping a vault secret'),
-    held: nothingElse('reading a vault secret'),
-    drop: nothingElse('dropping a vault secret')
-  }),
   reachFor: async () => reachOf(),
   assets: registryWithTestPrivateForms(),
   network: 'undeployed',
   waitMs: 3,
   everyMs: 1,
-  kept: keptInMemory,
   mergesProvedHere: async () => true
 };
 const action = (r: PayRunReach = reach) => payRunAction(r);
@@ -590,29 +582,22 @@ describe('NOTHING IS SENT UNTIL THE RUN IS THE ONE SHOWN, AT ITS BAR AND INSIDE 
     t.standing = { held: 'open', approvals: 2, needed: 2, raisedAt: 1, approvedHere: true };
     t.payAnswer = nothingToCharge;
     const chainId = OPENED(VAULT).chainId;
-    const holding = (proposal: string): PayRunReach => {
-      const payments = inFlightInMemory<PaymentInFlight>(
-        new Map([
-          [
-            VAULT,
-            {
-              claim: 'claim-of-the-other-window',
-              spent: { nonce: '01'.repeat(32) as Hex, token: '02'.repeat(32) as Hex, value: '1' },
-              amount: '1',
-              change: null,
-              recordedAt: NOW_MS,
-              pays: { proposal, leaf: '03'.repeat(32) as Hex }
-            }
-          ]
-        ])
-      );
-      return { ...reach, kept: (opener) => ({ ...keptInMemory(opener), payments }) };
+    const holding = async (proposal: string): Promise<PayRunReach> => {
+      const r = reachOf();
+      await paymentsInFlight(r.onDevice, openerFrom(r.companyKey)).claim(VAULT, {
+        spent: { nonce: '01'.repeat(32) as Hex, token: '02'.repeat(32) as Hex, value: '1' },
+        amount: '1',
+        change: null,
+        recordedAt: NOW_MS,
+        pays: { proposal, leaf: '03'.repeat(32) as Hex }
+      });
+      return { ...reach, reachFor: async () => r };
     };
     t.settles = new PaymentStillInFlight(VAULT as Hex, NOW_MS + 60_000);
     /* RED WHEN: a payment of this run this browser still holds on its way is not what the person is told of. */
-    expect((await stopped(intent(), holding(chainId))).key).toBe('act.pay-run.why.payment-on-its-way');
+    expect((await stopped(intent(), await holding(chainId))).key).toBe('act.pay-run.why.payment-on-its-way');
     /* RED WHEN: another run's payment is told as this one's. */
-    expect((await stopped(intent(), holding('ee'.repeat(32)))).key).toBe('act.pay-run.why.not-charged');
+    expect((await stopped(intent(), await holding('ee'.repeat(32)))).key).toBe('act.pay-run.why.not-charged');
     t.settles = null;
   });
 

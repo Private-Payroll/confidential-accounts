@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -42,7 +43,7 @@ import { describe, expect, it } from 'vitest';
 import { WALLET_ACCOUNTS } from './subwallets.js';
 
 /* The key the wallet releases for a company or a person, checked against a walk of the derivation written out here.
- * That walk shares @scure/bip32 with the SDK, so a defect inside the library would move both sides together. */
+ * It shares only @noble/hashes' HKDF with the wallet. */
 
 /** The unlock's own source, which three checks here read as text. */
 const UNLOCK = fileURLToPath(new URL('../../../../packages/identity/src/profile/unlock.ts', import.meta.url));
@@ -105,12 +106,15 @@ const codeOf = (run: () => unknown): string => {
 
 /* ── THE INDEPENDENT WALK. Nothing below it goes through `unlock.ts`. ────── */
 
-const AUTHORITY_PATH = "m/44'/2400'/1'/0/0";
-const AUTHORITY_SALT = new TextEncoder().encode('midnight-identity/authority/v1');
 const UNLOCK_SALT = new TextEncoder().encode('midnight-identity/unlock/v3');
-const independentRoot = HDKey.fromMasterSeed(seedFromWords(TEST_MNEMONIC)).derive(AUTHORITY_PATH).privateKey!;
-const independentAuthority = (purpose: string, index: number): Uint8Array =>
-  hkdf(sha256, independentRoot, AUTHORITY_SALT, new TextEncoder().encode(`${purpose}/${index}`), 32);
+/** The key at SLIP-0021's m / "midnight-identity" / purpose / index, by node's own HMAC. */
+const independentAuthority = (purpose: string, index: number): Uint8Array => {
+  let node = createHmac('sha512', 'Symmetric key seed').update(seedFromWords(TEST_MNEMONIC)).digest();
+  for (const label of ['midnight-identity', purpose, String(index)]) {
+    node = createHmac('sha512', node.subarray(0, 32)).update(`\0${label}`).digest();
+  }
+  return new Uint8Array(node.subarray(32));
+};
 const independentUnlockKey = (company: string): Uint8Array =>
   hkdf(sha256, independentAuthority('unlock', 0), UNLOCK_SALT, new TextEncoder().encode(company), 32);
 
@@ -386,11 +390,11 @@ describe('THE SAME COMPANY FROM TWO DIFFERENT HOSTS GETS THE SAME KEY', () => {
     /* Each vector was produced by the independent walk above and is checked against it and unlock.ts, so the code is
      * not agreeing with itself. */
     const VECTORS: Readonly<Record<string, string>> = {
-      [CO_A]: 'f213b0ee0326c1c1b54e2024dc4c3e643d3d5808881d42fc488792574b7c76be',
-      [CO_B]: 'd53f45bb2d57f00cbd8d6e0e4da208d97fe3dcfb7d65dabedf7acab6b6a6b4ad',
+      [CO_A]: '1f161be1c6a3b8dc9c83a7b122652648b98d3ce6750099c75e7fc66406c94d94',
+      [CO_B]: 'b83ea836bd6ab736d8968760b9799f20c1278902eae72def06924bd191c4c2a0',
       /* The smallest label there is: thirty-one zero bytes and a one. The
        * all-zero one is refused (the account refuses it), below. */
-      [`co_${'0'.repeat(63)}1`]: '599cbb8fd6a9bc1b576c4c25f6556ef91d6542104df03a72e8bf7efd19cb1f0e'
+      [`co_${'0'.repeat(63)}1`]: 'e380d057aa4b11517a142c346b718ef161aa76ab420cdd5762ea63c3c3601b7f'
     };
     let checked = 0;
     for (const [company, expected] of Object.entries(VECTORS)) {
@@ -510,7 +514,7 @@ describe('IT IS NEVER A MONEY KEY', () => {
      * inherits no belief about where a wallet lives. */
     const root = HDKey.fromMasterSeed(seedFromWords(TEST_MNEMONIC));
     const spendable = new Set<string>();
-    for (const account of [...WALLET_ACCOUNTS, 1, 12, 13]) {
+    for (const account of [...WALLET_ACCOUNTS, 11, 12, 13]) {
       for (const role of [0, 1, 2, 3, 4]) {
         for (const index of [0, 1, 2, 3]) {
           const k = root.derive(`m/44'/2400'/${account}'/${role}/${index}`).privateKey;
@@ -540,8 +544,8 @@ describe('IT IS NEVER A MONEY KEY', () => {
     }
   });
 
-  it('is not the authority root, not its parent, and not any other purpose’s key', () => {
-    const authority = new Set<string>([hex(independentRoot)]);
+  it('is not its parent, and not any other purpose’s key', () => {
+    const authority = new Set<string>();
     for (const purpose of Object.values(Purposes)) {
       for (const index of [0, 1, 2, 41]) {
         authority.add(hex(independentAuthority(purpose as Purpose, index)));
@@ -917,10 +921,10 @@ describe("THE KEYRING KEY IS THE PERSON'S AT THE SITE, AND NEVER A COMPANY'S", (
     /* Recorded from a walk outside this repository's derivation, so a changed salt,
      * parent or encoding cannot pass by moving both sides of this file together. */
     expect(hex(keyringKeyFor(identity, keyringAt(A)))).toBe(
-      'e6a594f1c3837597fbf9d8417c924d0aefd10083efc13ca2e9aa9a480beb37cc'
+      '8c47cae992dbcdfc7fefc0dbc55f0234a43b60bfdf48aee5151882913668c49a'
     );
     expect(hex(keyringKeyFor(identity, keyringAt(A, { person: OTHER_PERSON })))).toBe(
-      '8a0e2fc66cb70ec34eeb707135976e4ef1051751c3f5673fb3c8b572bb81f38b'
+      'd8f60ec26ac66b6779f6ded67cb4aa4d542ba4a43c2f06112e77903e4b653dff'
     );
   });
 

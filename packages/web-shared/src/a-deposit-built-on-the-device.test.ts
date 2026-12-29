@@ -29,13 +29,14 @@ import { refusalForDeposit } from 'vaults-core/wiring/deposit-submission.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import type { HandOver } from './hand-over.js';
-import { inFlightInMemory, type InFlightRecords, sealedOnThisDevice } from './in-flight-on-this-device.js';
-import { type DepositInFlight, type DepositsInFlight } from './private-deposit-in-flight.js';
+import { depositsInFlight } from './private-deposit-in-flight.js';
 import { aWorkerOnThePageThread } from './testing/a-worker-answering-on-the-page-thread.js';
 import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { recordsHere } from './testing/records-here.js';
 import { readTransaction, type TransactionRead, type VaultBuilderDeps } from './vault-builder.js';
 import { buildVaultBornHeld } from './vault-creation-built.js';
 import type { StandInService, TestView } from './vault-operation.test-support.js';
+import { NO_COINS_COMPARED } from './vault-operation.test-support.js';
 import { openCompanyVaultPool } from './vault-pool-opened.js';
 import { depositIntoCompanyVault, type DepositToPay } from './vault-private-deposit.js';
 import type { Provable } from './vault-proof-workers.js';
@@ -50,10 +51,6 @@ function present<T>(value: T | undefined): T {
 
 /* Ada's seat: its leaf is her signer id, and the opener of its own copies is on her device, as her wallet hands it. */
 const ADA = aSeat(7);
-
-/** Deposits in flight, sealed as the page keeps them, over this test's own record of every write. */
-const inFlightOver = (records: InFlightRecords, wrappingSecret: string): DepositsInFlight =>
-  sealedOnThisDevice<DepositInFlight>(records, { signerId: ADA.seat, wrappingSecret }, 'deposit');
 
 const NET = 'undeployed';
 /* The company's account, and the label it carries. */
@@ -457,18 +454,15 @@ describe.skipIf(!KEYS_ON_DISK)(
         }
       };
       /* What this browser keeps of the deposit on its way, every write watched. */
-      const sealedStore = inFlightInMemory();
-      const inFlightRecords: InFlightRecords = {
-        get: (slot) => sealedStore.get(slot),
-        add: (slot, record) => {
-          catching('browser in-flight', [slot, record]);
-          return sealedStore.add(slot, record);
-        },
-        replace: (slot, claim, record) => {
-          catching('browser in-flight', [slot, claim, record]);
-          return sealedStore.replace(slot, claim, record);
-        },
-        remove: (slot, claim) => sealedStore.remove(slot, claim)
+      const store = recordsHere();
+      const watchedStore: typeof store = {
+        ...store,
+        change: (names, decide) =>
+          store.change(names, (found) => {
+            const decided = decide(found);
+            if (decided.put !== undefined) catching('browser in-flight', [...decided.put]);
+            return decided;
+          })
       };
       const companyKey = new Uint8Array(32).map((_, i) => 200 - i);
       const wrapping = recordsKeypairFrom(companyKey);
@@ -536,7 +530,8 @@ describe.skipIf(!KEYS_ON_DISK)(
           company: LABEL,
           account: ACCOUNT,
           builder: watched,
-          inFlight: inFlightOver(inFlightRecords, wrapping.secret),
+          inFlight: depositsInFlight(watchedStore, { wrappingSecret: wrapping.secret }),
+          ...NO_COINS_COMPARED,
           pay,
           handOver,
           indexer: async () => ({

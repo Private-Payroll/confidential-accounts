@@ -1,14 +1,15 @@
+/** Who a reader's page believes filed a company's records. */
 import { companyJudges } from 'vaults-web-shared/company-judges.js';
 import { payKeyCircuitsOf } from 'vaults-web-shared/company-key-here.js';
 import type { JudgeView } from 'vaults-web-shared/company-view-judges.js';
 import { indexerOnPage, openOnPage, type PageDoors } from 'vaults-web-shared/company-view-on-page.js';
 import type { PurposeWrapsHeld } from 'vaults-web-shared/purpose-wraps.js';
 import { readerDirectoryFor } from 'vaults-web-shared/reader-directory-here.js';
-import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
 import type { DirectoryRead } from 'vaults-web-shared/vault-page-doors.js';
 
 import { FAULT, Fault } from '../faults.js';
 import { onlyItsOwn } from './filing-judge.js';
+import { treeKeptOnThisPage } from './kept-on-this-page.js';
 import type { ReaderLink } from './reader-records.js';
 import { ACCOUNT_ORIGIN } from './session.js';
 import { theVaultBuilder } from './vault-builder.js';
@@ -38,7 +39,7 @@ export const readerJudgesOf = (view: ReaderView) =>
     servedKeyFor: readerHoldsNoSeat,
     released: () => null,
     askReleased: async () => null,
-    treeKept: () => treeKeptHere(),
+    treeKept: treeKeptOnThisPage,
     openAccount: async () => null,
     seatsAdmittedFor: async () => readerHoldsNoSeat(),
     noAccount: readerHoldsNoSeat
@@ -63,6 +64,7 @@ export const readerDirectoryIn = (view: ReaderView, link: ReaderLink, held: Purp
 const readerDoors = (link: ReaderLink, held: PurposeWrapsHeld): PageDoors => ({
   walletOrigin: ACCOUNT_ORIGIN,
   builder: () => theVaultBuilder(),
+  kept: treeKeptOnThisPage,
   /* A reader's records are proven against its own directory with no checkpoint kept (`anchoredForAReader`), never through a seat's held read. */
   held: () => readerHoldsNoSeat,
   directory: (view) => readerDirectoryIn(view, link, held)()

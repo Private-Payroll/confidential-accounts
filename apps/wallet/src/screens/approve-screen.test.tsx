@@ -1,26 +1,19 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '../testing/render.js';
-import { Buffer as PolyfillBuffer } from 'buffer/';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
+import { Buffer as PolyfillBuffer } from 'buffer/';
 import { identityFromWords, secretFromWords } from 'midnight-identity/keys/derivation';
 import { EMAIL, GIVEN_NAME, REGISTRY } from 'midnight-identity/profile/attributes';
-import { emptyProfile, grantTo, selfAssert } from 'midnight-identity/profile/model';
-import { load, save } from 'midnight-identity/profile/store';
-/* Second cause — `answerDisclosure` (`approve-answer-disclosure.ts`) writes its history entry with
- * `void save(...)`, which is correct and is not awaited, so a test that reads
- * the store after a press needs a way to wait for the write itself. */
-import { afterWrites, watchedStore } from '../testing/settled-store.js';
-import type { WatchedPort } from '../testing/settled-store.js';
-/* REOPENED — the answer is AWAITED rather than polled for. The two
- * waits that went red at 5,014ms were both waiting for a real signature, which
- * is the one step in this file that loses a race for a core. */
-import { afterTheAnswer, settled, watchedOpener } from '../testing/settled-channel.js';
-import { verify } from 'midnight-identity/profile/disclosure';
-import type { DisclosureResponse } from 'midnight-identity/profile/disclosure';
 import type { ChannelWindow } from 'midnight-identity/profile/channel';
-import { Approve } from './approve.js';
+import { verify } from 'midnight-identity/profile/disclosure';
+import { emptyProfile, grantTo, selfAssert } from 'midnight-identity/profile/model';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
 import { NETWORK } from '../config.js';
+import { disclosureIn, messageFrom } from '../testing/a-message.js';
+import { aBrowserWith, afterTheSave, detailsOf, keepDetails } from '../testing/open-wallet.js';
+import { cleanup, fireEvent, render, screen } from '../testing/render.js';
+import { afterTheAnswer, settled, watchedOpener } from '../testing/settled-channel.js';
+import { Approve } from './approve.js';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
@@ -29,9 +22,8 @@ const identity = identityFromWords(TEST_MNEMONIC);
 const SECRET = secretFromWords(TEST_MNEMONIC);
 const ORIGIN = 'https://payroll-a.example';
 
-let port: WatchedPort;
-beforeEach(() => {
-  port = watchedStore();
+beforeEach(async () => {
+  await aBrowserWith(SECRET);
 });
 afterEach(() => {
   cleanup();
@@ -63,10 +55,10 @@ const open = (data: unknown = wire(), origin = ORIGIN) => {
       /* torn down by cleanup */
     }
   };
-  render(<Approve identity={identity} secret={SECRET} port={port} view={view} now={() => NOW} embedder={origin} />);
+  render(<Approve identity={identity} secret={SECRET} view={view} now={() => NOW} embedder={origin} />);
   const deliver = (payload: unknown): void => {
     for (const h of handlers) {
-      h({ source: opener, origin, data: payload } as unknown as MessageEvent);
+      h(messageFrom(opener, origin, payload));
     }
   };
   deliver(data);
@@ -78,26 +70,15 @@ const open = (data: unknown = wire(), origin = ORIGIN) => {
 const someone = async (): Promise<string[]> => {
   let profile = selfAssert(emptyProfile(NOW), REGISTRY, GIVEN_NAME, 'Sarah', 'legal', NOW);
   profile = selfAssert(profile, REGISTRY, EMAIL, 'sarah@work.example', 'work', NOW);
-  await save(port, identity, profile);
+  await keepDetails(SECRET, profile);
   return profile.held.map((h) => h.id);
 };
-
-const responseFrom = (sent: { message: unknown }[]): DisclosureResponse =>
-  sent[sent.length - 1]!.message as DisclosureResponse;
 
 /** The button is the observed origin's words, not the asker's. */
 const sendTo = (origin = ORIGIN): string => `Send these to ${origin}`;
 
-/**
- * **THE OPTION ROW, ONCE THE PROFILE HAS REACHED THE SCREEN.**
- *
- * This was `waitFor(() => { … if (!found) throw new Error('waiting') })` at
- * every call site — a poll with a deadline, for a profile that arrives on a
- * promise already resolved by an in-memory store. `settled` turns the loop a
- * fixed number of times instead, so there is no number here for a loaded
- * machine to defeat, and a screen that really stopped rendering the row fails
- * everywhere rather than intermittently.
- */
+/** The option row, once the details have reached the screen: the loop turns a fixed number of times, so no slow
+ * machine fails it. */
 const optionFor = async (attribute: string): Promise<HTMLInputElement> => {
   await settled();
   const found = document.querySelector<HTMLInputElement>(`[data-row="${attribute}"] [data-option] input`);
@@ -117,7 +98,7 @@ const onScreen = async (selector: string): Promise<Element> => {
   return found;
 };
 
-describe('§5.3 — the person is told where the page ACTUALLY came from', () => {
+describe('the person is told where the page ACTUALLY came from', () => {
   it('the name and the origin are labelled as different kinds of thing', async () => {
     await someone();
     open();
@@ -131,12 +112,8 @@ describe('§5.3 — the person is told where the page ACTUALLY came from', () =>
   });
 
   it('THE BUTTON AND THE WARNING ARE THE OBSERVED ORIGIN, AND THE NAME IS NOT IN THEM', async () => {
-    /*
-     * **THIS IS THE TEST THAT CLOSES IT FOR DISCLOSURE.** The change did
-     * this to the unlock screen; this kind was still writing the button a
-     * person presses, and the sentence about what they cannot take back, in
-     * the one field on the whole ask that the ASKER chose.
-     */
+    /* What a person presses, and what they are told cannot be taken back, name the origin and never the name the
+     * page chose. */
     await someone();
     open();
     await settled();
@@ -186,15 +163,13 @@ describe('§5.3 — the person is told where the page ACTUALLY came from', () =>
   });
 });
 
-describe('§6 — no silent disclosure, and a remembered grant only pre-ticks', () => {
+describe('no silent disclosure, and a remembered grant only pre-ticks', () => {
   it('a remembered grant PRE-TICKS the boxes and still shows the screen', async () => {
     const ids = await someone();
-    const opened = await load(port, identity);
-    if (opened.of !== 'profile') throw new Error('unreachable');
-    await save(
-      port,
-      identity,
-      grantTo(opened.profile, { origin: ORIGIN, name: 'Payroll A', rdns: 'example.payroll-a' }, 0, ids, NOW)
+    const opened = await detailsOf(SECRET);
+    await keepDetails(
+      SECRET,
+      grantTo(opened, { origin: ORIGIN, name: 'Payroll A', rdns: 'example.payroll-a' }, 0, ids, NOW)
     );
 
     const { sent } = open();
@@ -210,7 +185,7 @@ describe('§6 — no silent disclosure, and a remembered grant only pre-ticks', 
     const { sent } = open();
     await settled();
     screen.getByText('Who is asking');
-    expect(sent.filter((s) => (s.message as { payload?: unknown }).payload)).toHaveLength(0);
+    expect(sent.filter(({ message }) => JSON.stringify(message).includes('"payload"'))).toHaveLength(0);
   });
 });
 
@@ -225,7 +200,7 @@ describe('approving, per value', () => {
     await answered();
     const answer = sent[sent.length - 1]!;
     expect(answer.target).toBe(ORIGIN);
-    const response = responseFrom(sent);
+    const response = disclosureIn(sent);
     expect(
       verify(response, {
         atOrigin: ORIGIN,
@@ -244,7 +219,7 @@ describe('approving, per value', () => {
     fireEvent.click(option);
     fireEvent.click(screen.getByText(sendTo()));
     await answered();
-    const response = responseFrom(sent);
+    const response = disclosureIn(sent);
     expect(response.payload.disclosed.map((s) => s.about)).toEqual([GIVEN_NAME]);
     expect(response.payload.declined).toEqual([EMAIL]);
   });
@@ -257,7 +232,7 @@ describe('approving, per value', () => {
     expect(document.querySelector('[data-missing-required]')?.textContent).toContain('First name');
     fireEvent.click(screen.getByText(sendTo()));
     await answered();
-    const response = responseFrom(sent);
+    const response = disclosureIn(sent);
     expect(response.payload.disclosed).toHaveLength(0);
     expect(response.payload.declined).toEqual([GIVEN_NAME, EMAIL]);
   });
@@ -297,40 +272,26 @@ describe('approving, per value', () => {
     const { answered } = open();
     const option = await optionFor(GIVEN_NAME);
     fireEvent.click(option);
-    /* Declared BEFORE the press and awaited after it. The history
-     * entry is written with `void save(...)`, which is correct and is not
-     * awaited, so `afterWrites` is what waits for the write itself rather
-     * than polling the store for what the write said. */
-    const written = afterWrites(port);
+    const written = afterTheSave(SECRET);
     fireEvent.click(screen.getByText(sendTo()));
     await answered();
     await written();
-    const opened = await load(port, identity);
-    if (opened.of !== 'profile') throw new Error('the profile could not be opened');
-    expect(opened.profile.grants[0]!.disclosures[0]!.sent[0]!.says).toEqual({ of: 'value', value: 'Sarah' });
-    expect(opened.profile.grants[0]!.recipient.origin).toBe(ORIGIN);
+    const opened = await detailsOf(SECRET);
+    expect(opened.grants[0]!.disclosures[0]!.sent[0]!.says).toEqual({ of: 'value', value: 'Sarah' });
+    expect(opened.grants[0]!.recipient.origin).toBe(ORIGIN);
   });
 });
 
 describe('what the screen says once it is done', () => {
   it('THE SENTENCE AFTERWARDS IS THE OBSERVED ORIGIN TOO, AND THE NAME IS NOT IN IT', async () => {
-    /*
-     * **THE RULE REACHES PAST THE PRESS**, and this half was unpinned: nothing in this file looked at `[data-details-sent]`, so the
-     * sentence could be rebuilt from `requester.name` with every test green.
-     *
-     * *"On 23 Aug you sent details to Payroll A"* is the wallet's own account
-     * of what a person did, written in the one field the asker chose — and
-     * unlike the button, it is what they would read coming back to check.
-     */
+    /* The sentence afterwards is the wallet's own account of what the person did, so it names the origin and never
+     * the page's own name. */
     await someone();
     const { sent, answered } = open();
     await settled();
     screen.getByText('Who is asking');
-    const written = afterWrites(port);
+    const written = afterTheSave(SECRET);
     fireEvent.click(screen.getByText(sendTo()));
-    /* `findByText('Sent')` is a poll with a deadline, and what it
-     * was really waiting for was the signature. The answer is awaited
-     * instead; by the time it has crossed, the word is on the screen. */
     await answered();
     expect(screen.getByText('Sent')).toBeTruthy();
     await written();
@@ -353,7 +314,7 @@ describe('the subwallet the disclosure is about', () => {
     const shown = (await onScreen('[data-address]')).textContent ?? '';
     fireEvent.click(screen.getByText(sendTo()));
     await answered();
-    const response = responseFrom(sent);
+    const response = disclosureIn(sent);
     expect(response.payload.address).toBe(shown);
     expect(
       verify(response, {
@@ -373,7 +334,7 @@ describe('the subwallet the disclosure is about', () => {
     screen.getByText('Who is asking');
     fireEvent.click(screen.getByText(sendTo()));
     await answered();
-    const response = responseFrom(sent);
+    const response = disclosureIn(sent);
     expect(
       verify(response, {
         atOrigin: 'https://payroll-b.example',
@@ -386,22 +347,8 @@ describe('the subwallet the disclosure is about', () => {
   });
 });
 
-/* ------------------------------------------------------------------------ */
-
-/**
- * **THE WINDOW IS OPEN BEFORE THE ASK EXISTS, AND IT SAYS SO.**
- *
- * The requester now opens this window **inside the click**, before it has asked
- * its own server for a nonce, because a browser only grants that permission for
- * the length of a press. So this wallet is routinely on screen for a moment
- * with the ask still in flight — and *Nothing is asking* would be a wallet
- * telling somebody the press they just made did nothing.
- *
- * **`window.opener` is what tells the two apart, and the browser fills it in.**
- * It is the same property `channel.ts` already refuses messages on, read the
- * other way: a page cannot set it on a window it did not open, so it cannot
- * make this wallet claim to be waiting for it.
- */
+/** A page opens this window inside the click, before its ask is ready, so the wallet says that it waits. Only the
+ * browser says that another window opened it. */
 describe('a window that was opened FOR an ask, before the ask arrives', () => {
   const renderWith = (opener: ChannelWindow['opener']): void => {
     const view: ChannelWindow = {
@@ -413,20 +360,18 @@ describe('a window that was opened FOR an ask, before the ask arrives', () => {
         /* torn down by cleanup */
       }
     };
-    render(<Approve identity={identity} secret={SECRET} port={port} view={view} now={() => NOW} embedder={ORIGIN} />);
+    render(<Approve identity={identity} secret={SECRET} view={view} now={() => NOW} embedder={ORIGIN} />);
   };
 
   it('WATCHED FAILING: IT SAYS IT IS WAITING FOR THE REQUEST, not that nothing is asking', async () => {
     await someone();
     const opener = watchedOpener();
-    renderWith(opener as unknown as ChannelWindow['opener']);
+    renderWith(opener);
     await settled();
 
     expect(document.querySelector('[data-waiting-for-ask]')).not.toBeNull();
     expect(document.body.textContent).not.toContain('Nothing is asking');
-    /* **AND IT NAMES NOBODY.** At this moment this wallet does not know who
-     * is asking: the origin is observed on the first message and not before,
-     * so a screen naming the requester here would be naming a guess. */
+    /* Nobody is named: the origin is seen with the first message, so a name shown before it would be a guess. */
     expect(document.body.textContent).not.toContain(ORIGIN);
     expect(document.body.textContent).not.toContain('Payroll A');
     /* Nothing has gone back but the ready ping. */

@@ -5,6 +5,7 @@ import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/com
 import type { CopyHandedIn, FoundingAsked, PayKeyCopyHandedIn } from 'midnight-identity/profile/request';
 import type { KeyringHandedIn, KeysRead, SealedKeyring, UnreadName } from 'midnight-identity/profile/unlock';
 import { type Hex, type Sealed, toHex } from 'vaults-core/core/crypto.js';
+import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
 import { z } from 'zod';
 
 import { walletCallsOnPage } from './asks-on-page.js';
@@ -28,7 +29,7 @@ import {
   putAway,
   theWalletNamedItsIndexer
 } from './wallet-asks.js';
-import { askWalletToSignIn, type Openable, US_TO_A_WALLET, WalletClosed, type WalletDialog } from './wallet-sign-in.js';
+import { askWalletToSignIn, type Openable, WalletClosed, type WalletDialog } from './wallet-sign-in.js';
 /* The screen that draws the waiting needs the type, and it should not have to
  * know which file below this one the wallet plumbing lives in. */
 export type { WalletDialog } from './wallet-sign-in.js';

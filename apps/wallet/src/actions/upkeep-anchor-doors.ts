@@ -4,7 +4,6 @@ import { anchoredOnTheWayIn } from 'vaults-web-shared/anchored-on-the-way-in.js'
 import { anchorServiceThrough } from 'vaults-web-shared/anchored-through-the-view.js';
 import { signerMaterialOf } from 'vaults-web-shared/private-state.js';
 import { type AnchorDoors, anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
-import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
 
 import { type CompanyReach } from './company-reach.js';
 import { type Handed } from './hand-over-in-the-wallet.js';
@@ -21,7 +20,7 @@ export async function anchorDoorsIn(r: CompanyReach, unread?: (why: string) => v
     material: signerMaterialOf(r.seat),
     manifest: r.stepView.current().manifest,
     tree: r.stepView.current().tree,
-    ...treeKeptHere(),
+    ...r.treeKept,
     directory: () => r.stepView.current().directory(),
     directoryFilings: () => r.stepView.current().filings(),
     fileDirectory: async (filing) => {

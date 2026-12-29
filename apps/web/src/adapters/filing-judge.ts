@@ -1,3 +1,4 @@
+/** Why a company's records did or did not open on this page. */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
 import type { CompanyKeys } from 'vaults-core/core/company-key.js';
@@ -36,11 +37,11 @@ import { payKeyReleasedHere } from 'vaults-web-shared/own-copy-opened.js';
 import { newerKeysIn, payKeyCopiesIn } from 'vaults-web-shared/pay-key-copies-asked.js';
 import { type RosterReads, signersCheckNoted } from 'vaults-web-shared/roster-here.js';
 import { type FreshJudge, readsJoinedIn, type ReadsThroughTheView } from 'vaults-web-shared/sealed-store-reach.js';
-import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
 import type { DirectoryRead } from 'vaults-web-shared/vault-page-doors.js';
 import type { VaultOnChainOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
 
 import { FAULT, Fault } from '../faults.js';
+import { treeKeptOnThisPage } from './kept-on-this-page.js';
 import { ACCOUNT_ORIGIN } from './session.js';
 import { theVaultBuilder } from './vault-builder.js';
 
@@ -86,6 +87,7 @@ const QUIETLY = 'not-opened';
 const pageDoors: PageDoors = {
   walletOrigin: ACCOUNT_ORIGIN,
   builder: () => theVaultBuilder(),
+  kept: treeKeptOnThisPage,
   held: (view, where) => judgesOf(view).heldReaderFor(view.company, where.account),
   directory: async (view) => {
     const opened = judgesOf(view).openedInOrder(await sealedIn(view), QUIETLY);
@@ -143,7 +145,7 @@ function judgesOf(view: PageView): Judges {
           : null
       });
     },
-    treeKept: () => treeKeptHere(),
+    treeKept: treeKeptOnThisPage,
     openAccount: (...a) => openAccountWith(roster, ...a),
     seatsAdmittedFor: (...a) => seatsAdmittedWith(roster, ...a),
     noAccount: () => {

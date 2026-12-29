@@ -30,6 +30,10 @@ import { firstReadsAnswered } from './step-views.test-support.js';
 // Every reach of a company is held to the account its label is pinned to, and to the seat this wallet's words make
 // for it; with no pin the registry is asked once and the reach refused.
 
+vi.mock(
+  'vaults-web-shared/the-wallets-store.js',
+  () => import('vaults-web-shared/testing/a-browser-for-each-wallet.js')
+);
 vi.mock('vaults-web-shared/company-judges.js', async (real) => ({
   ...(await real<typeof companyJudgesModule>()),
   companyJudges: () => ({ companyKeysFor: async () => ({}), openedHere: async () => ({ signers: [] }) })

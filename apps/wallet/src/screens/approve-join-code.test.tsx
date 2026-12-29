@@ -1,43 +1,44 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
-import { act, cleanup, fireEvent, render } from '../testing/render.js';
-import { Buffer as PolyfillBuffer } from 'buffer/';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
+import { Buffer as PolyfillBuffer } from 'buffer/';
 import { identityFromWords } from 'midnight-identity/keys/derivation';
-import { parseAsk, type JoinCodeRequest } from 'midnight-identity/profile/request';
-import type { Channel } from 'midnight-identity/profile/channel';
-import { joinCodeSignedBy, type JoinCode, type PayeeParts } from 'midnight-identity/profile/join-code';
-import { payslipKeyOfThisWallet } from './join-code-payslip-key.js';
-import { payeeCodeFingerprint, readerCodeFingerprint } from 'midnight-identity/profile/fingerprint';
-import { readerKeyOfThisWallet } from './join-code-reader-key.js';
-import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
 import { secretFromWords } from 'midnight-identity/keys/derivation';
-import type { ChannelWindow } from 'midnight-identity/profile/channel';
 import { NETWORK } from 'midnight-identity/network';
-import { payslipKeypairFrom } from 'vaults-core/core/payslip-key-derive.js';
-import { unlockKeyFor } from 'midnight-identity/profile/unlock';
+import type { Channel } from 'midnight-identity/profile/channel';
+import type { ChannelWindow } from 'midnight-identity/profile/channel';
+import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
+import { payeeCodeFingerprint, readerCodeFingerprint } from 'midnight-identity/profile/fingerprint';
+import { companyFingerprint } from 'midnight-identity/profile/fingerprint';
+import { type JoinCode, joinCodeSignedBy, type PayeeParts } from 'midnight-identity/profile/join-code';
 import type { UnlockRequest } from 'midnight-identity/profile/request';
+import { type JoinCodeRequest, parseAsk } from 'midnight-identity/profile/request';
+import { unlockKeyFor } from 'midnight-identity/profile/unlock';
+import { payslipKeypairFrom } from 'vaults-core/core/payslip-key-derive.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
 import { receivingAddressesOf } from '../accounts/derived.js';
-import { watchedStore } from '../testing/settled-store.js';
+import type { Consent } from '../framing.js';
+import { messageFrom } from '../testing/a-message.js';
+import { aBrowserWith } from '../testing/open-wallet.js';
+import { act, cleanup, fireEvent, render } from '../testing/render.js';
 import { watchedOpener } from '../testing/settled-channel.js';
 import { Approve } from './approve.js';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import type { LabelReader } from './company-on-chain.js';
-import { companyFingerprint } from 'midnight-identity/profile/fingerprint';
 import { ApproveJoinCode } from './approve-join-code.js';
+import type { LabelReader } from './company-on-chain.js';
+import { payslipKeyOfThisWallet } from './join-code-payslip-key.js';
+import { readerKeyOfThisWallet } from './join-code-reader-key.js';
 
-/*
- * The screen a person sees when a page asks this wallet to make a code for
- * joining a company: the company, their sign-in, the fingerprint they read
- * out, one press, and a signed code only after it.
- */
+/* A page asks this wallet for a code to join a company with: the company, the sign-in, one press, and a signed code. */
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
 const NOW = 1_755_000_000_000;
 const identity = identityFromWords(TEST_MNEMONIC);
+const SECRET = secretFromWords(TEST_MNEMONIC);
 const ORIGIN = 'https://payroll-a.example';
-const CO = `co_${'d5'.repeat(32)}` as CompanyLabel;
-const ACCOUNT = 'dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8' as AccountAddress;
+const CO = companyLabelFrom(`co_${'d5'.repeat(32)}`);
+const ACCOUNT = accountAddressFrom('dbe119a304f8e7ea882353435c1d536cf2faf4298236a9aae77670e750af65c8');
 /* The chain, as this wallet reads it: the account carries the company's label. */
 const carries: LabelReader = async (account) =>
   account === ACCOUNT ? { of: 'carries', label: CO } : { of: 'no-account' };
@@ -48,8 +49,8 @@ const SIGNER = {
   leafCommitment: '33'.repeat(32)
 } as const;
 const ADDRESS = `mn_shield-addr_test1${'r'.repeat(60)}`;
-const ask = (parts: unknown = SIGNER) =>
-  parseAsk(
+const ask = (parts: unknown = SIGNER): JoinCodeRequest => {
+  const asked = parseAsk(
     {
       schema: 'midnight-identity/disclosure-request/v1',
       kind: 'join-code',
@@ -64,24 +65,30 @@ const ask = (parts: unknown = SIGNER) =>
     },
     ORIGIN,
     NOW
-  ) as JoinCodeRequest;
+  );
+  if (asked.kind !== 'join-code') throw new Error('that asks for no join code');
+  return asked;
+};
 const channelFor = (answers: unknown[]): Channel =>
-  ({
-    answer: (a) => {
-      answers.push(a);
-    },
-    refuse: (r) => {
-      answers.push({ refused: r });
-    },
-    stop: () => {}
-  }) as Channel;
+  standIn<Channel>({
+    answer: (a) => answers.push(a) > 0,
+    refuse: (r) => answers.push({ refused: r }) > 0,
+    stop: () => undefined
+  });
+const isCode = (answer: unknown): answer is JoinCode =>
+  typeof answer === 'object' && answer !== null && 'parts' in answer;
+const codeIn = (answers: readonly unknown[]): JoinCode => {
+  const [first] = answers;
+  if (!isCode(first)) throw new Error('the first answer is no join code');
+  return first;
+};
 /** The payslip key this wallet gives for the company, by the one derivation the wallet hands in. */
 const OWN_PAYSLIP_KEY = payslipKeyOfThisWallet(identity, ask());
 const draw = (
   answers: unknown[],
   request: JoinCodeRequest,
   receives: string[] = [],
-  consent = { ok: true } as never,
+  consent: Consent = { ok: true },
   ownPayslipKey: string | null = OWN_PAYSLIP_KEY,
   readLabel: LabelReader = carries
 ) =>
@@ -112,8 +119,11 @@ const settle = async () => {
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
   });
 };
-const button = (c: HTMLElement) => c.querySelector('[data-make-join-code]') as HTMLButtonElement;
+const button = (c: HTMLElement) => c.querySelector<HTMLButtonElement>('[data-make-join-code]')!;
 
+beforeEach(async () => {
+  await aBrowserWith(SECRET);
+});
 afterEach(() => {
   cleanup();
 });
@@ -121,24 +131,9 @@ afterEach(() => {
 describe('THE PAYSLIP KEY THIS WALLET GIVES FOR A COMPANY', () => {
   /* RED WHEN: the key the wallet checks a payee's code against is not the payslip key its released company key gives, or does not follow the company. */
   it("is the payslip key of the key this wallet releases for the company, and another company's is another", () => {
-    const released = unlockKeyFor(identity, { ...ask(), kind: 'unlock' } as unknown as UnlockRequest);
+    const released = unlockKeyFor(identity, standIn<UnlockRequest>({ ...ask(), kind: 'unlock' }));
     expect(OWN_PAYSLIP_KEY).toBe(payslipKeypairFrom(released).publicKey.toLowerCase());
-    const other = parseAsk(
-      {
-        schema: 'midnight-identity/disclosure-request/v1',
-        kind: 'join-code',
-        requester: { name: 'Payroll A', rdns: 'example.payroll-a' },
-        purpose: 'To join.',
-        nonce: 'j2',
-        expiresAt: NOW + 600_000,
-        company: `co_${'d6'.repeat(32)}`,
-        account: ACCOUNT,
-        person: 'usr_cleo',
-        parts: SIGNER
-      },
-      ORIGIN,
-      NOW
-    ) as JoinCodeRequest;
+    const other = { ...ask(), company: companyLabelFrom(`co_${'d6'.repeat(32)}`) };
     expect(payslipKeyOfThisWallet(identity, other)).not.toBe(OWN_PAYSLIP_KEY);
   });
 });
@@ -159,7 +154,7 @@ describe('THE SCREEN FOR MAKING A JOIN CODE', () => {
       fireEvent.click(button(container));
     });
     expect(answers).toHaveLength(1);
-    const code = answers[0] as JoinCode;
+    const code = codeIn(answers);
     expect(joinCodeSignedBy(code)).toBe(true);
     expect(code).toMatchObject({ company: CO, person: 'usr_cleo', parts: payeeParts() });
     /* RED WHEN: the fingerprint is not shown on its own after the press, to be read out and copied. */
@@ -217,7 +212,7 @@ describe('THE SCREEN FOR MAKING A JOIN CODE', () => {
     await act(async () => {
       fireEvent.click(button(mine.container));
     });
-    expect((answers[0] as JoinCode).parts).toEqual(payeeParts());
+    expect(codeIn(answers).parts).toEqual(payeeParts());
   });
 
   it('A REFUSAL AT THE PRESS IS SAID, AND DECLINING ANSWERS ONLY THAT IT WAS DECLINED', async () => {
@@ -250,18 +245,10 @@ describe('THE SCREEN FOR MAKING A JOIN CODE', () => {
       addEventListener: (_t, h) => {
         handlers.push(h);
       },
-      removeEventListener: () => {}
+      removeEventListener: () => undefined
     };
     const { container } = render(
-      <Approve
-        identity={identity}
-        secret={secretFromWords(TEST_MNEMONIC)}
-        port={watchedStore()}
-        view={view}
-        now={() => NOW}
-        readLabel={carries}
-        embedder={ORIGIN}
-      />
+      <Approve identity={identity} secret={SECRET} view={view} now={() => NOW} readLabel={carries} embedder={ORIGIN} />
     );
     const parts = payeeParts(OWN_PAYSLIP_KEY, receivingAddressesOf(identity, NETWORK)[0]!);
     const wire = {
@@ -277,7 +264,7 @@ describe('THE SCREEN FOR MAKING A JOIN CODE', () => {
       parts
     };
     await act(async () => {
-      for (const h of handlers) h({ source: opener, origin: ORIGIN, data: wire } as unknown as MessageEvent);
+      for (const h of handlers) h(messageFrom(opener, ORIGIN, wire));
     });
     await settle();
     expect(container.querySelector('[data-join-code-not-yours]')).toBeNull();
@@ -297,18 +284,10 @@ describe('THE SCREEN FOR MAKING A JOIN CODE', () => {
       addEventListener: (_t, h) => {
         handlers.push(h);
       },
-      removeEventListener: () => {}
+      removeEventListener: () => undefined
     };
     const { container } = render(
-      <Approve
-        identity={identity}
-        secret={secretFromWords(TEST_MNEMONIC)}
-        port={watchedStore()}
-        view={view}
-        now={() => NOW}
-        readLabel={carries}
-        embedder={ORIGIN}
-      />
+      <Approve identity={identity} secret={SECRET} view={view} now={() => NOW} readLabel={carries} embedder={ORIGIN} />
     );
     const wire = {
       schema: 'midnight-identity/disclosure-request/v1',
@@ -323,7 +302,7 @@ describe('THE SCREEN FOR MAKING A JOIN CODE', () => {
       parts: { kind: 'reader' }
     };
     await act(async () => {
-      for (const h of handlers) h({ source: opener, origin: ORIGIN, data: wire } as unknown as MessageEvent);
+      for (const h of handlers) h(messageFrom(opener, ORIGIN, wire));
     });
     await settle();
     const own = readerKeyOfThisWallet(identity, CO);
@@ -361,9 +340,9 @@ describe('THE SCREEN FOR MAKING A JOIN CODE', () => {
     expect(button(container).disabled).toBe(false);
     cleanup();
     const elsewhere: unknown[] = [];
-    const other = draw(elsewhere, ask(payeeParts()), [ADDRESS], { ok: true } as never, OWN_PAYSLIP_KEY, async () => ({
+    const other = draw(elsewhere, ask(payeeParts()), [ADDRESS], { ok: true }, OWN_PAYSLIP_KEY, async () => ({
       of: 'carries',
-      label: `co_${'d6'.repeat(32)}` as CompanyLabel
+      label: companyLabelFrom(`co_${'d6'.repeat(32)}`)
     }));
     await settle();
     /* RED WHEN: a code is signed while the account the page names carries another company's label. */
@@ -376,7 +355,7 @@ describe('THE SCREEN FOR MAKING A JOIN CODE', () => {
 
   it('WITHOUT CONSENT FROM THE FRAME, NOTHING IS SIGNED', async () => {
     const answers: unknown[] = [];
-    const { container } = draw(answers, ask(), [], { ok: false } as never);
+    const { container } = draw(answers, ask(), [], { ok: false, says: 'not read yet' });
     expect(button(container).disabled).toBe(true);
     await act(async () => {
       fireEvent.click(button(container));
@@ -392,7 +371,7 @@ describe('a join code approved before the passkey', () => {
         request={request}
         identity={identity}
         channel={channelFor(answers)}
-        consent={{ ok: true } as never}
+        consent={{ ok: true }}
         whoIsAsking={<p>asker</p>}
         onDecline={() => answers.push('declined')}
         receives={receives}
@@ -410,7 +389,7 @@ describe('a join code approved before the passkey', () => {
     await settle();
     /* RED WHEN: a join code approved before the passkey waits for the screen's own press once the wallet is open. */
     expect(answers).toHaveLength(1);
-    expect(joinCodeSignedBy(answers[0] as JoinCode)).toBe(true);
+    expect(joinCodeSignedBy(codeIn(answers))).toBe(true);
     expect(container.querySelector('[data-join-code-fingerprint]')?.textContent).toBe(payeeFingerprint(payeeParts()));
   });
 

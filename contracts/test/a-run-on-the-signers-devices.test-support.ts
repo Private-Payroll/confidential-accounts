@@ -75,10 +75,6 @@ import {
 import { type GovernedCallDoors } from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import { HttpSealedPoolStore } from 'vaults-web-shared/http-sealed-pool-store.js';
-import {
-  inFlightInMemory as inFlightRecordsInMemory,
-  sealedOnThisDevice
-} from 'vaults-web-shared/in-flight-on-this-device.js';
 import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-refusals.js';
 import { payAnApprovedLeg } from 'vaults-web-shared/leg-paid-here.js';
 import type { LegRaiseDoors } from 'vaults-web-shared/leg-raise-doors.js';
@@ -102,6 +98,10 @@ import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sen
 import { makingInMemory } from 'vaults-web-shared/testing/vaults-made-in-memory.js';
 import { storeReachOver, viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { createCompanyVault } from 'vaults-web-shared/vault-created-and-started.js';
+import {
+  inFlightInMemory as inFlightInMemoryOf,
+  NO_COINS_COMPARED
+} from 'vaults-web-shared/vault-operation.test-support.js';
 import { attestedIn, directoryHere, directoryJudge } from 'vaults-web-shared/vault-page-doors.js';
 import { openCompanyVaultPool } from 'vaults-web-shared/vault-pool-opened.js';
 import { depositIntoCompanyVault } from 'vaults-web-shared/vault-private-deposit.js';
@@ -920,6 +920,7 @@ export const aRunOnTheSignersDevices = () => {
     );
     const deposited = await depositIntoCompanyVault(
       {
+        ...NO_COINS_COMPARED,
         ...poolDoors,
         company: LABEL,
         account: readAccountAddress(company)!,
@@ -1201,11 +1202,7 @@ export const aRunOnTheSignersDevices = () => {
     paidYet: async () => null,
     /* No seat is believed on this device, so a rebuild on the way to the payment files nothing. */
     seatHere: undefined,
-    chargesInFlight: sealedOnThisDevice<ChargeInFlight>(
-      inFlightRecordsInMemory(),
-      { signerId: 'ada', wrappingSecret: newWrappingKeypair().secret },
-      'charge'
-    )
+    chargesInFlight: inFlightInMemoryOf<ChargeInFlight>()
   });
   const paidAmongNow = async (leaves: readonly Hex[]) => {
     const l = accountLedgerOf(chain.held(company));

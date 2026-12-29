@@ -1,3 +1,4 @@
+/** Founding a company in this wallet. */
 import type { Identity } from 'midnight-identity/keys/derivation';
 import type { CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { KeyringRequest } from 'midnight-identity/profile/request';
@@ -16,7 +17,8 @@ import {
 } from 'vaults-web-shared/keyring-blob.js';
 
 import { foundingSeatOf } from './founding-seat.js';
-import { type KeyringMarks, openHeldKeyring } from './held-keyring.js';
+import { openHeldKeyring } from './held-keyring.js';
+import type { KeyringMarks } from './keyring-marks.js';
 import { readFor } from './read-for-the-page.js';
 
 /**
@@ -93,6 +95,8 @@ export async function foundTheCompanyInTheWallet(input: {
     ]);
     const again = held.seal(write);
     refuseWithoutRoom(write(held.read()), again.sealed);
+    // Nothing is handed to the page before this device has noted the copy it opened.
+    await held.noted;
     return Object.freeze({
       accountId,
       founded,

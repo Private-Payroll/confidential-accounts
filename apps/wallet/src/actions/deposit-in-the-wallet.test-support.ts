@@ -9,11 +9,8 @@ import type { Hex } from 'vaults-core/core/crypto.js';
 import { aCoinPaid, callsIn, type Unproven } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
 import { accountAddressFrom, vaultAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import type { OpenedAccount } from 'vaults-web-shared/company-judges.js';
-import type { Kept } from 'vaults-web-shared/in-flight-on-this-device.js';
-import type { DepositInFlight } from 'vaults-web-shared/private-deposit-in-flight.js';
-import type { PublicDepositsKept } from 'vaults-web-shared/public-deposits-in-flight.js';
-import type { CoinsKeptHere } from 'vaults-web-shared/vault-coins-kept-here.js';
-import { inFlightInMemory, standIn, THE_CHAINS_TIME } from 'vaults-web-shared/vault-operation.test-support.js';
+import { recordsHere } from 'vaults-web-shared/testing/records-here.js';
+import { standIn, THE_CHAINS_TIME } from 'vaults-web-shared/vault-operation.test-support.js';
 import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import { vi } from 'vitest';
@@ -24,7 +21,7 @@ import type { HeldKeyring } from '../keyring/held-keyring.js';
 import { askedAsTheRunnerAsks } from './asked-as-the-runner-asks.test-support.js';
 import type { CompanyChain, CompanyReach } from './company-reach.js';
 import type { ActionDefinition, ActKeyring, StepContext, Words } from './definition.js';
-import type { DepositReach } from './deposit-in-the-wallet.js';
+import { type DepositReach, depositsKeptFor } from './deposit-in-the-wallet.js';
 import { pinnedIn } from './seats-the-words-make.test-support.js';
 import { stepOverItsCall, viewOverItsApi } from './step-views.test-support.js';
 
@@ -101,15 +98,11 @@ export const balance = (tx: Unproven, paid: string[]) => (): BalanceDoors => ({
   }
 });
 
-/** The wallet's own storage for deposits on their way, in memory: what is kept can be read back as a later press would. */
+const COMPANY_KEY = '11'.repeat(32);
+/** A wallet's store of its own: what is kept in it can be read back as a later press would. */
 export const keptHere = () => {
-  const inFlight = new Map<string, Kept<DepositInFlight>>();
-  const publicInFlight = new Map<string, Kept<PublicDepositsKept>>();
-  return {
-    inFlight: inFlightInMemory(inFlight),
-    publicInFlight: inFlightInMemory(publicInFlight),
-    coins: standIn<CoinsKeptHere>({})
-  };
+  const onDevice = recordsHere();
+  return { onDevice, ...depositsKeptFor({ onDevice, companyKey: COMPANY_KEY }) };
 };
 
 /** One step's context: what it told the page, and what it asked the person to confirm. */
@@ -144,7 +137,7 @@ export const builderAt = (blockTime = THE_CHAINS_TIME) =>
     vaultCallOnChain: async () => ({ of: 'not-seen' }),
     accountPresence: async () => ({ held: true, blockHeight: 1, blockTime, ttl: null })
   });
-export const reachOf = (over: Partial<Pick<CompanyReach, 'builder' | 'handOver'>> = {}) =>
+export const reachOf = (over: Partial<Pick<CompanyReach, 'builder' | 'handOver' | 'onDevice'>> = {}) =>
   standIn<CompanyReach>(
     viewOverItsApi({
       accountId: 'acc_1',
@@ -152,7 +145,8 @@ export const reachOf = (over: Partial<Pick<CompanyReach, 'builder' | 'handOver'>
       account: ACCOUNT,
       seat: SEAT,
       leaf: LEAF,
-      companyKey: '11'.repeat(32),
+      companyKey: COMPANY_KEY,
+      onDevice: recordsHere(),
       api: async (path: string, init?: RequestInit): Promise<unknown> => {
         throw Object.assign(new Error(`no answer for ${init?.method ?? 'GET'} ${path}`), { status: 404 });
       },

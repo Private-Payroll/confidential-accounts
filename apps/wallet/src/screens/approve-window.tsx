@@ -1,3 +1,4 @@
+/** The window for an ask that reaches a locked wallet. */
 import type { Channel, Framing } from 'midnight-identity/profile/channel';
 import {
   type AccountAddress,
@@ -6,12 +7,11 @@ import {
   readCompanyLabel
 } from 'midnight-identity/profile/company-label';
 import { type Ask, intentShapeOf } from 'midnight-identity/profile/request';
-import type { Port } from 'midnight-identity/profile/store';
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Section, useText } from 'vaults-ui';
+import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
-import { allPasskeys } from '../accounts/passkey-records.js';
 import { useShown } from '../actions/act-said-in-its-window.js';
 import { actionFor } from '../actions/registry.js';
 import { HeadlineWithItsSite } from '../actions/window-lines.js';
@@ -48,16 +48,6 @@ const companyOf = (request: Ask): { readonly label: CompanyLabel; readonly accou
     (request.kind === 'keyring' && request.company !== null)
     ? { label: request.company!, account: request.account }
     : null;
-};
-
-/** How many passkeys this browser keeps for a wallet; none when they cannot be read. */
-const passkeysKept = (walletId: string): number => {
-  try {
-    return allPasskeys(walletId).length;
-  } catch {
-    // Storage this page cannot read keeps no passkey it could use.
-    return 0;
-  }
 };
 
 function useCompanyOnChain(
@@ -191,13 +181,11 @@ export function ApproveWindow({
   request,
   channel,
   framing,
-  port,
   readLabel = liveLabelReader
 }: {
   readonly request: Ask;
   readonly channel: Channel | null;
   readonly framing: Framing;
-  readonly port: Port;
   readonly readLabel?: LabelReader;
 }): ReactNode {
   const t = useText();
@@ -220,8 +208,8 @@ export function ApproveWindow({
   useEffect(() => {
     if (notRun || retired) channel?.refuse('unreadable');
   }, [notRun, retired, channel]);
-  const which = useWalletThatOpens(request, port, cannotOpen);
-  const { held, refused, offerList, opens, nameOf } = which;
+  const which = useWalletThatOpens(request, cannotOpen);
+  const { refused, offerList, opens, nameOf } = which;
 
   if (declined) {
     return <AskOver framed={framing.of === 'framed'} />;
@@ -238,7 +226,7 @@ export function ApproveWindow({
     setCannotOpen(null);
     /* A wallet with no passkey kept here cannot be asked for one; said here rather than switched to, which would
      * replace this window with that wallet's own screen. */
-    if (passkeysKept(opens) === 0) {
+    if (walletStore().passkeysOf(opens).length === 0) {
       setCannotOpen(t('ask.passkey.none-here', { wallet: nameOf(opens) }));
       return;
     }
@@ -249,11 +237,9 @@ export function ApproveWindow({
     /* A wallet picked from the list for an ask that is not a sign-in is kept for this page, so the list is not
      * offered again; a sign-in keeps the wallet that answers it when it is answered. */
     if (offerList && request.kind !== 'sign-in') {
-      try {
-        rememberPick(port, origin, opens, held.find((wallet) => wallet.id === opens)?.fingerprint ?? null);
-      } catch {
-        /* the list is offered again */
-      }
+      rememberPick(origin, opens).catch((cause: unknown) => {
+        console.warn('Which wallet was picked for this page was not noted, so the list is offered again.', cause);
+      });
     }
     if (opens !== walletId && switchTo(opens).name !== 'locked') return;
     void unlock({ onlyTheOpenWallet: true, onlyThatWallet: true });

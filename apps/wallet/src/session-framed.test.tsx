@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://identity.payroll.example/"}
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from './testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
+import type * as Identity from 'midnight-identity';
 import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { isFields } from './accounts/record-checks.js';
+import { cleanup, fireEvent, render, screen, waitFor } from './testing/render.js';
 
 /* THE EMBEDDER IS CONFIGURED BEFORE ANYTHING LOADS, the way a build carries it. */
 vi.hoisted(() => {
@@ -11,33 +13,26 @@ vi.hoisted(() => {
 });
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): void => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
 }));
 vi.mock('midnight-identity', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('midnight-identity')>();
+  const actual = await importOriginal<typeof Identity>();
   return { ...actual, verifyRegistration: vi.fn(), verifyAssertion: vi.fn() };
 });
 
-import { createPasskey, usePasskey } from 'midnight-identity/browser';
 import { verifyAssertion, verifyRegistration } from 'midnight-identity';
-import type { Passkey } from 'midnight-identity/passkey/verify';
+import { createPasskey, usePasskey } from 'midnight-identity/browser';
 import { newSecret } from 'midnight-identity/keys/derivation';
-import { SessionProvider, useSession } from './session.js';
-import { ORIGINAL_SLOT, forgetOpenWallet } from './accounts/wallets-held.js';
-import { savePasskey, saveSecret } from './accounts/storage.js';
+import type { Passkey } from 'midnight-identity/passkey/verify';
 
-/**
- * **WHICH PASSKEY CEREMONIES MAY RUN INSIDE THE APPLICATION'S FRAME, AND WHICH MAY NOT.**
- *
- * The verifier refuses a ceremony whose surrounding page it was not told to
- * accept - found by walking the frame in a real browser, where making a wallet
- * inside it created a passkey and then refused it. Making a wallet and unlocking
- * one are the two an approval inside the application needs, and they accept the
- * embedder; starting again replaces what this browser holds and stays refused.
- */
+import { SessionProvider, useSession } from './session.js';
+import { aFreshBrowser, aWalletHere } from './testing/wallets-here.js';
+
+/** Making a wallet and opening one may run inside the application's frame, since an approval needs them; a new
+ * passkey for a stored wallet may not. */
 
 const EMBEDDER = 'https://app.payroll.example';
 const passkey = (credentialId: string): Passkey => ({
@@ -86,26 +81,22 @@ function Probe(): ReactNode {
       <button
         type="button"
         onClick={() => {
-          void session.startFresh();
+          void session.adoptPasskey();
         }}
       >
-        fresh
+        adopt
       </button>
     </div>
   );
 }
 const phase = (): string => screen.getByTestId('phase').textContent ?? '';
-const expected = (calls: unknown[][]): { allowFramedBy?: readonly string[] } =>
-  calls[0]!.find((a) => typeof a === 'object' && a !== null && 'challenge' in a) as {
-    allowFramedBy?: readonly string[];
-  };
+const framedBy = (calls: readonly (readonly unknown[])[]): unknown =>
+  calls[0]?.filter(isFields).find((a) => 'challenge' in a)?.['allowFramedBy'];
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
   vi.clearAllMocks();
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
-  forgetOpenWallet();
+  await aFreshBrowser();
 });
 
 describe("passkey ceremonies inside the application's frame", () => {
@@ -119,12 +110,11 @@ describe("passkey ceremonies inside the application's frame", () => {
     );
     fireEvent.click(screen.getByText('create'));
     await waitFor(() => expect(phase()).toBe('unlocked'));
-    expect(expected(vi.mocked(verifyRegistration).mock.calls).allowFramedBy).toEqual([EMBEDDER]);
+    expect(framedBy(vi.mocked(verifyRegistration).mock.calls)).toEqual([EMBEDDER]);
   });
 
   it('UNLOCKING accepts the embedder as the page around it', async () => {
-    savePasskey(passkey('cred-1'), ORIGINAL_SLOT);
-    await saveSecret(newSecret());
+    await aWalletHere({ secret: newSecret(), passkeys: [passkey('cred-1')] });
     vi.mocked(usePasskey).mockResolvedValue({
       credentialId: 'cred-1',
       clientDataJSON: new Uint8Array(),
@@ -146,12 +136,11 @@ describe("passkey ceremonies inside the application's frame", () => {
     );
     fireEvent.click(screen.getByText('unlock'));
     await waitFor(() => expect(phase()).toBe('unlocked'));
-    expect(expected(vi.mocked(verifyAssertion).mock.calls).allowFramedBy).toEqual([EMBEDDER]);
+    expect(framedBy(vi.mocked(verifyAssertion).mock.calls)).toEqual([EMBEDDER]);
   });
 
-  it('STARTING AGAIN accepts no page around it - it replaces what this browser holds', async () => {
-    savePasskey(passkey('cred-1'), ORIGINAL_SLOT);
-    await saveSecret(newSecret());
+  it('A NEW PASSKEY FOR A STORED WALLET accepts no page around it', async () => {
+    await aWalletHere({ secret: newSecret(), passkeys: [passkey('cred-1')] });
     vi.mocked(createPasskey).mockResolvedValue(registration);
     vi.mocked(verifyRegistration).mockResolvedValue(passkey('cred-2'));
     render(
@@ -159,8 +148,8 @@ describe("passkey ceremonies inside the application's frame", () => {
         <Probe />
       </SessionProvider>
     );
-    fireEvent.click(screen.getByText('fresh'));
+    fireEvent.click(screen.getByText('adopt'));
     await waitFor(() => expect(vi.mocked(verifyRegistration)).toHaveBeenCalled());
-    expect(expected(vi.mocked(verifyRegistration).mock.calls).allowFramedBy ?? []).toEqual([]);
+    expect(framedBy(vi.mocked(verifyRegistration).mock.calls) ?? []).toEqual([]);
   });
 });

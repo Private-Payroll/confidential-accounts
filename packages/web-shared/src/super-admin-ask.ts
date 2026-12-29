@@ -1,6 +1,7 @@
 /** What a super admin's page asks of the person's wallet, and the signed request it carries to the service. They need hold
  * no seat, so the company is named by its label and account, and the wallet checks both on the chain. */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
+import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
 import { SUPER_ADMIN_HEADER, superAdminHeaderFor } from 'vaults-core/midnight/super-admin-request.js';
 
 import { walletCallsOnPage } from './asks-on-page.js';
@@ -15,7 +16,7 @@ import {
   askWalletToSignTheRequest
 } from './wallet-committee.js';
 import { walletInThisPage } from './wallet-frame.js';
-import { type Openable, openWalletDialog, US_TO_A_WALLET, type WalletDialog } from './wallet-sign-in.js';
+import { type Openable, openWalletDialog, type WalletDialog } from './wallet-sign-in.js';
 
 type Key = { readonly tag: string; readonly value: string };
 

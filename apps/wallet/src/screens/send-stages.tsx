@@ -1,5 +1,6 @@
+/** The send screen while a payment is worked on and when it ends. */
 import type { ReactNode } from 'react';
-import { Button, Card, CardContent, Section } from 'vaults-ui';
+import { Button, Card, CardContent, Section, useText } from 'vaults-ui';
 
 import { dustFromSpecks, nightFromStars } from '../chain/amount.js';
 import type { SendState } from '../chain/send.js';
@@ -111,14 +112,23 @@ function FailureDetails({ details }: { readonly details: string | undefined }): 
   return <p className="m-0 text-xs text-muted-foreground break-all">Details, for support: {details}</p>;
 }
 
-function CancelledCard({ reset }: { readonly reset: () => void }): ReactNode {
+/** The card a send ends on, with the way back to the form. */
+function Ending({
+  name,
+  title = name,
+  reset,
+  children
+}: {
+  readonly name: string;
+  readonly title?: ReactNode;
+  readonly reset: () => void;
+  readonly children: ReactNode;
+}): ReactNode {
   return (
-    <Section list={false} box={false} aria-label="Nothing was sent." title="Nothing was sent.">
+    <Section list={false} box={false} aria-label={name} title={title}>
       <Card>
         <CardContent className="flex flex-col gap-4">
-          <p className="m-0 text-sm text-muted-foreground">
-            The transaction was discarded and the coins it had set aside are released. No money moved.
-          </p>
+          {children}
           <p className="m-0">
             <Button type="button" variant="outline" onClick={reset}>
               Start again
@@ -130,6 +140,16 @@ function CancelledCard({ reset }: { readonly reset: () => void }): ReactNode {
   );
 }
 
+function CancelledCard({ reset }: { readonly reset: () => void }): ReactNode {
+  return (
+    <Ending name="Nothing was sent." reset={reset}>
+      <p className="m-0 text-sm text-muted-foreground">
+        The transaction was discarded and the coins it had set aside are released. No money moved.
+      </p>
+    </Ending>
+  );
+}
+
 function RefusedCard({
   engineState,
   reset
@@ -137,21 +157,13 @@ function RefusedCard({
   readonly engineState: Stage<'refused'>;
   readonly reset: () => void;
 }): ReactNode {
+  const say = useText();
+  const { code, message, details } = engineState;
   return (
-    <Section list={false} box={false} aria-label="This payment was refused." title="This payment was refused.">
-      <Card>
-        <CardContent className="flex flex-col gap-4">
-          {/* The engine's message is shown as it came: it says what happened and that nothing moved. */}
-          <Refusal>{engineState.message}</Refusal>
-          <FailureDetails details={engineState.details} />
-          <p className="m-0">
-            <Button type="button" variant="outline" onClick={reset}>
-              Start again
-            </Button>
-          </p>
-        </CardContent>
-      </Card>
-    </Section>
+    <Ending name="This payment was refused." reset={reset}>
+      <Refusal>{code === undefined ? message : say(`send.refused.${code}`)}</Refusal>
+      <FailureDetails details={details} />
+    </Ending>
   );
 }
 
@@ -163,32 +175,18 @@ function FailedCard({
   readonly reset: () => void;
 }): ReactNode {
   return (
-    <Section
-      list={false}
-      box={false}
-      aria-label="This payment did not go through."
-      title="This payment did not go through."
-    >
-      <Card>
-        <CardContent className="flex flex-col gap-4">
-          <Refusal>{engineState.message}</Refusal>
-          <div>
-            <p className="m-0 text-sm text-muted-foreground">
-              The identifier{engineState.identifiers.length === 1 ? '' : 's'}, for records:
-            </p>
-            {engineState.identifiers.map((id) => (
-              <Bytes key={id}>{id}</Bytes>
-            ))}
-            <FailureDetails details={engineState.details} />
-          </div>
-          <p className="m-0">
-            <Button type="button" variant="outline" onClick={reset}>
-              Start again
-            </Button>
-          </p>
-        </CardContent>
-      </Card>
-    </Section>
+    <Ending name="This payment did not go through." reset={reset}>
+      <Refusal>{engineState.message}</Refusal>
+      <div>
+        <p className="m-0 text-sm text-muted-foreground">
+          The identifier{engineState.identifiers.length === 1 ? '' : 's'}, for records:
+        </p>
+        {engineState.identifiers.map((id) => (
+          <Bytes key={id}>{id}</Bytes>
+        ))}
+        <FailureDetails details={engineState.details} />
+      </div>
+    </Ending>
   );
 }
 
@@ -200,41 +198,51 @@ function SentCard({
   readonly reset: () => void;
 }): ReactNode {
   return (
-    <Section
-      list={false}
-      box={false}
-      aria-label="Sent."
+    <Ending
+      name="Sent."
       title={
         <span className="flex items-center gap-2">
           <Glyph icon={GLYPH.success} className="size-5 text-good" />
           Sent.
         </span>
       }
+      reset={reset}
     >
-      <Card>
-        <CardContent className="flex flex-col gap-4">
-          <p className="m-0 text-sm text-muted-foreground">
-            The network accepted the transaction: {nightFromStars(engineState.facts.stars)} tNIGHT to{' '}
-            {shortUnshieldedOrPayee(engineState.facts)} — with a fee of {dustFromSpecks(engineState.facts.feeSpecks)}{' '}
-            tDUST. DUST grows back on its own; the fee is not gone for ever, only for a while.
-          </p>
-          <div>
-            <p className="m-0 text-sm text-muted-foreground">Its identifier, for checking or for records:</p>
-            <Bytes>{engineState.txId}</Bytes>
-            <CopyButton kit text={engineState.txId} label="Copy the transaction identifier" />
-          </div>
-          <p className="m-0">
-            <Button type="button" variant="outline" onClick={reset}>
-              Start again
-            </Button>
-          </p>
-        </CardContent>
-      </Card>
-    </Section>
+      <p className="m-0 text-sm text-muted-foreground">
+        The network accepted the transaction: {nightFromStars(engineState.facts.stars)} tNIGHT to{' '}
+        {shortUnshieldedOrPayee(engineState.facts)} — with a fee of {dustFromSpecks(engineState.facts.feeSpecks)} tDUST.
+        DUST grows back on its own; the fee is not gone for ever, only for a while.
+      </p>
+      <div>
+        <p className="m-0 text-sm text-muted-foreground">Its identifier, for checking or for records:</p>
+        <Bytes>{engineState.txId}</Bytes>
+        <CopyButton kit text={engineState.txId} label="Copy the transaction identifier" />
+      </div>
+    </Ending>
+  );
+}
+
+/** A payment nobody could confirm: neither sent nor failed, so the person is told how to find out. */
+function UnconfirmedCard({
+  engineState,
+  reset
+}: {
+  readonly engineState: Stage<'unconfirmed'>;
+  readonly reset: () => void;
+}): ReactNode {
+  const say = useText();
+  return (
+    <Ending name={say('send.unconfirmed.title')} reset={reset}>
+      <Refusal>{say('send.unconfirmed.says')}</Refusal>
+      {engineState.identifiers.map((id) => (
+        <Bytes key={id}>{id}</Bytes>
+      ))}
+    </Ending>
   );
 }
 
 function UnknownCard({ engineState }: { readonly engineState: Stage<'unknown'> }): ReactNode {
+  const say = useText();
   return (
     <Section
       list={false}
@@ -244,7 +252,9 @@ function UnknownCard({ engineState }: { readonly engineState: Stage<'unknown'> }
     >
       <StatusAlert tone="warning" role="alert">
         <div className="flex flex-col gap-3 text-foreground">
-          <p className="m-0 text-sm">{engineState.message}</p>
+          <p className="m-0 text-sm">
+            {engineState.code === undefined ? engineState.message : say('send.unknown.final')}
+          </p>
           <div>
             <p className="m-0 text-sm">The identifier{engineState.identifiers.length === 1 ? '' : 's'} to check:</p>
             {engineState.identifiers.map((id) => (
@@ -255,8 +265,7 @@ function UnknownCard({ engineState }: { readonly engineState: Stage<'unknown'> }
           </div>
           {/* The unknown state is always watched; copying the identifiers is a courtesy, never the remedy. */}
           <p className="m-0 text-sm" role="status" aria-live="polite">
-            Still confirming — this wallet is watching the chain and will say sent or failed on its own. This payment is
-            also carried on the home screen until it settles. Do not send it again.
+            Still checking. The result shows here and on the home screen while the wallet is open. Do not send it again.
           </p>
         </div>
       </StatusAlert>
@@ -278,6 +287,7 @@ export function SendEnding({
       {engineState?.name === 'refused' && <RefusedCard engineState={engineState} reset={reset} />}
       {engineState?.name === 'failed' && <FailedCard engineState={engineState} reset={reset} />}
       {engineState?.name === 'sent' && <SentCard engineState={engineState} reset={reset} />}
+      {engineState?.name === 'unconfirmed' && <UnconfirmedCard engineState={engineState} reset={reset} />}
       {engineState?.name === 'unknown' && <UnknownCard engineState={engineState} />}
     </>
   );

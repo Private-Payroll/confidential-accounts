@@ -98,6 +98,9 @@ export function ownPartOf(answer: ChainAnswer | null, own?: readonly number[]): 
   return results.every((success) => success === false) ? 'failed' : 'unread';
 }
 
+/** How long the indexer is waited for to show a transaction the node says is final. */
+export const SHOWN_ONCE_FINAL_MS = 30_000;
+
 /** How often a transaction with no answer yet is asked about again. */
 export const LOOK_EVERY_MS = 15_000;
 

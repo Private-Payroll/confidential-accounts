@@ -3,7 +3,6 @@
  * It listens on the window it is given and reads the stored record; it sends nothing.
  */
 import { NETWORK } from 'midnight-identity/network';
-import { toBase64Url } from 'midnight-identity/passkey/bytes';
 import type { ActingChannel, ChannelState } from 'midnight-identity/profile/channel';
 import { framingOf, listen } from 'midnight-identity/profile/channel';
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
@@ -15,18 +14,20 @@ import { emptyProfile, selfAssert } from 'midnight-identity/profile/model';
 import { drewTheLabelFor } from 'midnight-identity/profile/model';
 import type { Ask, Wanting } from 'midnight-identity/profile/request';
 import type { Opened } from 'midnight-identity/profile/seal';
-import { load, save } from 'midnight-identity/profile/store';
-import { fingerprintOf } from 'midnight-identity/recovery/pieces';
+import { loadProfile } from 'midnight-identity/profile/store';
+import { walletIdOf } from 'midnight-identity/store';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
 import { ownedAddressFor } from '../accounts/owned-address.js';
 /* Which wallet a company is OFFERED, which is a rule and a default
  * rather than a refusal: `../accounts/slot-choice.ts`. */
 import { chooseSlot } from '../accounts/slot-choice.js';
-import { loadSubwallets } from '../accounts/subwallet-record.js';
+import { accountNamesOf, openAccountOf } from '../accounts/wallet-names.js';
 import type { WalletRecord } from '../actions/definition.js';
 import { useConsent } from '../framing.js';
 import { checkedChannel } from '../keyring/nothing-secret-crosses.js';
+import { profileChanged, type ProfileKept } from '../lib/profile-here.js';
 import type { ApproveInputs } from './approve-inputs.js';
 import { rowsFor } from './approve-rows.js';
 import { isPayingAsk } from './approve-slot.js';
@@ -34,14 +35,16 @@ import { accountCarriesTheLabel, useCompanyCheck } from './company-on-chain.js';
 import { thisWindow } from './this-window.js';
 
 export function useApproveState(a: ApproveInputs) {
-  const { identity, secret, port, view, now, embedder } = a;
+  const { secret, view, now, embedder } = a;
+  /** This wallet, by its id: the fingerprint of the secret that is answering. */
+  const thisWallet = useMemo(() => walletIdOf(secret), [secret]);
   /* Every press that sends something is gated on what can be seen. In a window of its own this is always yes. */
   const framing = useMemo(() => framingOf(view ?? thisWindow(), embedder), [view, embedder]);
   const [channelState, setChannelState] = useState<ChannelState>({ of: 'waiting' });
   const [channel, setChannel] = useState<ActingChannel | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
-  const [subwallet, setSubwallet] = useState<number>(() => loadSubwallets(secret).lastUsed);
+  const [subwallet, setSubwallet] = useState<number>(() => openAccountOf(thisWallet));
   /**
    * Whether the person has touched the picker. The offered wallet is a DEFAULT, and a default that overwrites a
    * deliberate choice is not one.
@@ -62,8 +65,19 @@ export function useApproveState(a: ApproveInputs) {
     readonly company: CompanyLabel;
     readonly account: AccountAddress | null;
   } | null>(null);
-  /** This wallet, by the fingerprint of the secret that is answering - not by the slot it sits in. */
-  const thisWallet = useMemo(() => toBase64Url(fingerprintOf(secret)), [secret]);
+  /** The details as shown now: a change the store refuses is made on these. */
+  const profileNow = useRef(profile);
+  useLayoutEffect(() => {
+    profileNow.current = profile;
+  }, [profile]);
+  const keepProfile = useCallback(
+    async (change: (now: Profile) => Profile): Promise<ProfileKept> => {
+      const kept = await profileChanged(thisWallet, profileNow.current ?? emptyProfile(now()), change);
+      setProfile(kept.profile);
+      return kept;
+    },
+    [now, thisWallet]
+  );
 
   useEffect(() => {
     const target = view ?? thisWindow();
@@ -86,7 +100,7 @@ export function useApproveState(a: ApproveInputs) {
 
   useEffect(() => {
     let alive = true;
-    void load(port, identity).then((state) => {
+    void loadProfile(walletStore().of(thisWallet)).then((state) => {
       if (!alive) return;
       setOpened(state);
       setProfile(state.of === 'profile' ? state.profile : emptyProfile(now()));
@@ -94,14 +108,14 @@ export function useApproveState(a: ApproveInputs) {
     return () => {
       alive = false;
     };
-  }, [identity, port, now]);
+  }, [now, thisWallet]);
   return {
     framing,
     channelState,
     setChannelState,
     channel,
     profile,
-    setProfile,
+    keepProfile,
     opened,
     subwallet,
     setSubwallet,
@@ -166,7 +180,7 @@ export function useWhatIsAsked(a: ApproveInputs & ApproveState) {
    * object, so changing the picker changes every address shown and every address sent, together.
    */
   const owned = useMemo(
-    () => ownedAddressFor(identity, subwallet, loadSubwallets(secret).names, NETWORK),
+    () => ownedAddressFor(identity, subwallet, accountNamesOf(walletIdOf(secret)), NETWORK),
     [identity, subwallet, secret]
   );
 
@@ -184,7 +198,7 @@ export function useWhatIsAsked(a: ApproveInputs & ApproveState) {
     setSubwallet(chooseSlot(profile, request.requester.origin).account);
   }, [choseWallet, request, profile, setSubwallet]);
 
-  /* A REMEMBERED GRANT PRE-TICKS AND NEVER SKIPS. §6. */
+  /* A remembered grant ticks the boxes in advance and never skips the press. */
   useEffect(() => {
     if (wanting === null || request === null || profile === null) return;
     const grant = profile.grants.find(
@@ -203,8 +217,7 @@ export function useWhatIsAsked(a: ApproveInputs & ApproveState) {
 export type WhatIsAsked = ReturnType<typeof useWhatIsAsked>;
 
 export function useRowEntry(a: ApproveInputs & ApproveState & WhatIsAsked) {
-  const { identity, registry, port, now, profile, setProfile, picked, setPicked, refused, setTyped, setProblem, rows } =
-    a;
+  const { registry, now, profile, keepProfile, picked, setPicked, refused, setTyped, setProblem, rows } = a;
   const fill = useCallback(
     (definition: AttributeDefinition, text: string): void => {
       if (profile === null) return;
@@ -213,19 +226,18 @@ export function useRowEntry(a: ApproveInputs & ApproveState & WhatIsAsked) {
         setProblem(outcome.says);
         return;
       }
-      try {
-        const next = selfAssert(profile, registry, definition.name, text, '', now());
-        const added = next.held[next.held.length - 1]!;
-        setProfile(next);
+      const add = async (): Promise<void> => {
+        const next = await keepProfile((held) => selfAssert(held, registry, definition.name, text, '', now()));
+        const added = next.profile.held[next.profile.held.length - 1]!;
         setPicked((current) => ({ ...current, [definition.name]: added.id }));
         setTyped((current) => ({ ...current, [definition.name]: '' }));
-        setProblem(null);
-        void save(port, identity, next).catch(() => setProblem('That could not be saved.'));
-      } catch (e) {
+        setProblem(next.failed === null ? null : 'That could not be saved.');
+      };
+      add().catch((e: unknown) => {
         setProblem(e instanceof Error ? e.message : 'That could not be added.');
-      }
+      });
     },
-    [profile, registry, port, identity, now, setPicked, setProblem, setProfile, setTyped]
+    [profile, registry, now, keepProfile, setPicked, setProblem, setTyped]
   );
 
   /*

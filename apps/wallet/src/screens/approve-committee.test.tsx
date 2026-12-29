@@ -24,9 +24,9 @@ import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { approveBeforeThePasskey, type Consent, forgetApprovalBeforeThePasskey } from '../framing.js';
+import { aBrowserWith } from '../testing/open-wallet.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
 import { settled, watchedOpener } from '../testing/settled-channel.js';
-import { watchedStore } from '../testing/settled-store.js';
 import { Approve } from './approve.js';
 import { ApproveCommittee, type ChainReader } from './approve-committee.js';
 import type { LabelReader } from './company-on-chain.js';
@@ -439,9 +439,8 @@ describe("A CHANGE OF THE SUPER ADMINS, AND A JOINING KEY'S OWN SIGNATURE, ON TH
 });
 
 describe('THE APPROVAL SURFACE ROUTES A COMMITTEE CHANGE TO THIS SCREEN', () => {
-  let port: ReturnType<typeof watchedStore>;
-  beforeEach(() => {
-    port = watchedStore();
+  beforeEach(async () => {
+    await aBrowserWith(SECRET);
   });
 
   it('and nothing is signed until the person presses', async () => {
@@ -455,15 +454,7 @@ describe('THE APPROVAL SURFACE ROUTES A COMMITTEE CHANGE TO THIS SCREEN', () => 
       removeEventListener: () => undefined
     };
     render(
-      <Approve
-        identity={identity}
-        secret={SECRET}
-        port={port}
-        view={view}
-        now={() => NOW}
-        readLabel={carries}
-        embedder={ORIGIN}
-      />
+      <Approve identity={identity} secret={SECRET} view={view} now={() => NOW} readLabel={carries} embedder={ORIGIN} />
     );
     for (const h of handlers) h(readAs<MessageEvent>({ source: opener, origin: ORIGIN, data: wire() }));
     /* RED WHEN: a committee ask is routed anywhere but its own screen. */
@@ -478,9 +469,8 @@ describe('THE APPROVAL SURFACE ROUTES A COMMITTEE CHANGE TO THIS SCREEN', () => 
 });
 
 describe("a change approved in the locked wallet's window", () => {
-  let port: ReturnType<typeof watchedStore>;
-  beforeEach(() => {
-    port = watchedStore();
+  beforeEach(async () => {
+    await aBrowserWith(SECRET);
     forgetApprovalBeforeThePasskey();
   });
 
@@ -499,7 +489,6 @@ describe("a change approved in the locked wallet's window", () => {
       <Approve
         identity={identity}
         secret={SECRET}
-        port={port}
         view={view}
         now={() => NOW}
         readLabel={carries}
@@ -517,7 +506,7 @@ describe("a change approved in the locked wallet's window", () => {
       );
     /* RED WHEN: a committee change approved before the passkey is signed before the person has seen who joins and who leaves. */
     expect(signed()).toEqual([]);
-    expect(document.querySelector('[data-joins]')).not.toBeNull();
+    await waitFor(() => expect(document.querySelector('[data-joins]')).not.toBeNull());
     expect(document.querySelector('[data-leaves]')).not.toBeNull();
     fireEvent.click(button);
     await waitFor(() => expect(signed()).toHaveLength(1));

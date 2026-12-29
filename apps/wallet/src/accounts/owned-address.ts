@@ -1,47 +1,19 @@
-import { addressFor } from 'midnight-identity';
+/** An address and the wallet it belongs to, as one value, so no screen can show one with another's name. */
 import type { Identity, PayeeAddress } from 'midnight-identity';
+import { addressFor } from 'midnight-identity';
 import type { NetworkName } from 'midnight-identity/network';
+
 import { unshieldedAddressFor } from '../chain/unshielded.js';
-import { MAIN_ACCOUNT, defaultNameOf, displayNameOf, isWalletAccount, slotNumberOf } from './subwallets.js';
+import { assertWalletAccount, defaultNameOf, displayNameOf, MAIN_ACCOUNT } from './subwallets.js';
 
-/**
- * AN ADDRESS AND ITS OWNER, ONE VALUE — the durable half.
- *
- * The failure subwallets invent is paying into the wrong one of your own
- * wallets, and a later reading found its residue: the rule "the name travels
- * with the address" was held at one call site, true only while home is the
- * only screen with an address, and the copy confirmation printed a name two
- * wallets are allowed to share. The shape of the fix is the shape that
- * worked for `PayeeAddress`: when two things must never disagree, make them
- * one value that cannot be constructed apart.
- *
- * So: the ONLY way the app turns a wallet account into a renderable address
- * is this function, and what it returns already carries the owner — the
- * name, and the SLOT, which is the half a shared name drops. The brand is a
- * module-private unique symbol, so no screen (and no test) can conjure an
- * `OwnedAddress` from an object literal with the wrong owner attached; a
- * future screen that wants to show an address either goes through this door
- * and gets the owner with it, or fails to compile.
- *
- * `owner` is the line every surface prints. For a slot wearing its own
- * fixed name ("Subwallet 2", "Main wallet") the name IS the slot, so it
- * stands alone. For a personal name the slot rides along in brackets —
- * "Rent (subwallet 2)" — because two subwallets may share a name and the
- * surface where that matters most is exactly the one deciding whether the
- * right thing was copied.
- */
-
+/* Private to this file, so `ownedAddressFor` is the only way to have one. */
 declare const ownedBrand: unique symbol;
 
 export interface OwnedAddress {
   readonly [ownedBrand]: true;
-  /** The SHIELDED address — private payments; what the payroll pays. One
-   * decode, both halves — `wallet/address.ts`. */
+  /** The shielded address: private payments, and what payroll pays. */
   readonly address: PayeeAddress;
-  /** The UNSHIELDED address — ordinary NIGHT transfers, and the faucet,
-   * which rejects shielded and DUST addresses. Derived through the
-   * same door the unshielded wallet syncs with, so the address shown and
-   * the balance read can never be two different wallets. */
+  /** The unshielded address: ordinary NIGHT transfers, and the faucet, which rejects shielded and DUST addresses. */
   readonly unshieldedBech32: string;
   /** The slot this address belongs to. Always one the interface offers. */
   readonly account: number;
@@ -49,29 +21,26 @@ export interface OwnedAddress {
   readonly name: string;
   /** The slot stated as itself: 'main wallet' or 'subwallet N'. */
   readonly slot: string;
-  /** Name and slot together — what every surface prints. Never a bare name. */
+  /** What every surface prints: the slot's own name, or a personal one with the slot in brackets, since two may share a name. */
   readonly owner: string;
 }
 
+/**
+ * The addresses of one account, with their owner.
+ *
+ * @throws for an account the pickers do not offer
+ */
 export function ownedAddressFor(
   identity: Identity,
   account: number,
   names: Readonly<Record<string, string>>,
   network: NetworkName
 ): OwnedAddress {
-  /* The fourth wall for the reserved account, and the first for slots the
-   * interface does not offer at all: `moneyAt` would happily derive account
-   * 12, but no screen may show an address the picker cannot reach — that is
-   * §2.3's invisible-money trap from the other side. */
-  if (!isWalletAccount(account)) {
-    throw new Error(
-      `account ${account} is not a wallet this interface offers` +
-        (account === 1 ? ' — account 1 is the authority compartment, never a wallet.' : '.')
-    );
-  }
+  assertWalletAccount(account);
   const name = displayNameOf(account, names);
-  const slot = account === MAIN_ACCOUNT ? 'main wallet' : `subwallet ${slotNumberOf(account)}`;
+  const slot = account === MAIN_ACCOUNT ? 'main wallet' : `subwallet ${account}`;
   const owner = name === defaultNameOf(account) ? name : `${name} (${slot})`;
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the brand is given here and nowhere else
   return Object.freeze({
     address: addressFor(identity.moneyAt(account).zswap, network),
     unshieldedBech32: unshieldedAddressFor(identity, account),

@@ -1,23 +1,32 @@
 /** A public deposit made in a signer's own wallet: exactly one, kept before anybody is asked for its fee, and done only once
  * the chain at the wallet's indexer shows it; the chain and the vault worker are stood in. */
+import { testBrowser } from 'midnight-identity/store/browser-store.test-support';
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { LANDS_BY_MARGIN_MS } from 'vaults-core/midnight/intent-lifetime.js';
 import type { VaultCallOnChain } from 'vaults-core/midnight/note-index.js';
 import { accountAddressFrom, companyLabelFrom, vaultAddressFrom } from 'vaults-core/testing/branded-ids.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { CallKept, HandOver } from './hand-over.js';
 import type { Kept } from './in-flight-on-this-device.js';
-import { NotAVaultAddress } from './private-deposit-in-flight.js';
-import { DepositNotSent, DepositNotYetSeen, DepositRefusedOnChain } from './private-deposit-in-flight.js';
+import {
+  DepositNotSent,
+  DepositNotYetSeen,
+  DepositRefusedOnChain,
+  DepositStartedElsewhere,
+  NotAVaultAddress
+} from './private-deposit-in-flight.js';
 import {
   earlierPublicDepositsHere,
   publicDepositKept,
+  publicDepositNeverLeft,
   type PublicDepositsInFlight,
+  publicDepositsInFlight,
   type PublicDepositsKept,
-  publicDepositsLetGo
+  publicDepositsOver
 } from './public-deposits-in-flight.js';
+import { recordsHere } from './testing/records-here.js';
 import type { TransactionRead } from './transaction-read-here.js';
 import { whyNotOnlyThisPublicDeposit } from './vault-builder.js';
 import { asTheLedgerReads, inFlightInMemory, standIn } from './vault-operation.test-support.js';
@@ -122,14 +131,12 @@ const setUp = (over: Over = {}, list = new Map<string, Kept<PublicDepositsKept>>
   const inMemory = inFlightInMemory<PublicDepositsKept>(list);
   const publicInFlight: PublicDepositsInFlight = {
     ...inMemory,
-    claim: async (v, d) => {
-      log.push(`kept ${d.deposits.length}`);
-      return inMemory.claim(v, d);
-    },
-    reclaim: async (v, c, d) => {
-      log.push(`kept ${d.deposits.length}`);
-      return inMemory.reclaim(v, c, d);
-    }
+    change: (v, decide) =>
+      inMemory.change(v, (there) => {
+        const next = decide(there);
+        log.push(`kept ${next?.deposits.filter((d) => d.over !== true).length ?? 0}`);
+        return next;
+      })
   };
   const handOver: HandOver = {
     path: 'chain',
@@ -149,6 +156,7 @@ const setUp = (over: Over = {}, list = new Map<string, Kept<PublicDepositsKept>>
     onChain: async (v) =>
       standIn<Awaited<ReturnType<PublicDepositDoors['onChain']>>>({ holders: { adoptedVaults: [v] } }),
     publicInFlight,
+    shown: new Set(),
     addressOf: async () => () => 'aa'.repeat(32),
     pay: async (ask) => {
       log.push('asked the wallet');
@@ -156,7 +164,8 @@ const setUp = (over: Over = {}, list = new Map<string, Kept<PublicDepositsKept>>
     },
     handOver
   };
-  const open = async () => (await publicInFlight.get(VAULT))?.deposits.map((d) => d.transaction) ?? [];
+  const open = async () =>
+    ((await publicInFlight.get(VAULT))?.deposits ?? []).filter((d) => d.over !== true).map((d) => d.transaction);
   return { log, doors, open, list, looks: () => looks };
 };
 
@@ -433,7 +442,7 @@ describe('THE PUBLIC DEPOSITS A VAULT STILL HAS OPEN FROM THIS DEVICE', () => {
   const kept = (transaction: string) => ({ token: PUBLIC_TOKEN as Hex, value: '40', transaction, timeToLive: TTL });
   const nowWith = async (over: Over) => {
     const t = setUp(over);
-    await publicDepositKept(t.doors.publicInFlight, VAULT, kept('one'));
+    await publicDepositKept(t.doors.publicInFlight, VAULT, kept('one'), new Set());
     const [found] = await earlierPublicDepositsHere(t.doors, VAULT);
     /* RED WHEN: a deposit's record goes by looking, before the person was shown how it ended. */
     expect(await t.open()).toEqual(['one']);
@@ -460,26 +469,85 @@ describe('THE PUBLIC DEPOSITS A VAULT STILL HAS OPEN FROM THIS DEVICE', () => {
     expect(await nowWith({ shown: notSeen, blockTime: () => Number.NaN })).toBe('may-arrive');
   });
 
-  it('two tabs that each keep one lose neither, and one let go takes only itself off the list', async () => {
-    const list = new Map<string, Kept<PublicDepositsKept>>();
-    const [a, b] = [setUp({}, list), setUp({}, list)];
-    await Promise.all([
-      publicDepositKept(a.doors.publicInFlight, VAULT, kept('one')),
-      publicDepositKept(b.doors.publicInFlight, VAULT, kept('two'))
+  it('one that never left takes only itself off the list, and the last one takes the list with it', async () => {
+    const t = setUp();
+    await publicDepositKept(t.doors.publicInFlight, VAULT, kept('one'), new Set());
+    await publicDepositKept(t.doors.publicInFlight, VAULT, kept('two'), new Set(['one']));
+    await publicDepositNeverLeft(t.doors.publicInFlight, VAULT, 'one');
+    expect(await t.open()).toEqual(['two']);
+    await publicDepositNeverLeft(t.doors.publicInFlight, VAULT, 'two');
+    /* RED WHEN: an empty list is kept, which has no day to end on. */
+    expect(t.list.size).toBe(0);
+  });
+
+  it('one that is over goes at the first write past its day', async () => {
+    const t = setUp();
+    await publicDepositKept(t.doors.publicInFlight, VAULT, kept('one'), new Set());
+    await publicDepositsOver(t.doors.publicInFlight, VAULT, new Set(['one']));
+    vi.useFakeTimers({ toFake: ['Date'], now: TTL + LANDS_BY_MARGIN_MS + 86_400_001 });
+    try {
+      /* RED WHEN: the list keeps every deposit ever made, or an old one stops a press that never saw it. */
+      await publicDepositKept(t.doors.publicInFlight, VAULT, kept('two'), new Set());
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await t.open()).toEqual(['two']);
+  });
+
+  it('the same deposit pressed in two tabs leaves once: the second stops at one the person was not asked about', async () => {
+    const browser = testBrowser();
+    const inTab = () => publicDepositsInFlight(recordsHere(browser), { wrappingSecret: '4d'.repeat(32) as Hex });
+    const [a, b] = [setUp({ shown: [LANDED] }), setUp({ shown: [LANDED] })];
+    const ended = await Promise.all([
+      failureOf(
+        put({
+          ...a.doors,
+          publicInFlight: inTab(),
+          handOver: { path: 'chain', toChain: async () => void a.log.push('handed over') }
+        })
+      ),
+      failureOf(
+        put({
+          ...b.doors,
+          publicInFlight: inTab(),
+          handOver: { path: 'chain', toChain: async () => void b.log.push('handed over') }
+        })
+      )
     ]);
-    /* RED WHEN: a tab writes the list it read over the one another tab has written since. */
-    expect([...(await a.open())].sort()).toEqual(['one', 'two']);
-    await publicDepositsLetGo(a.doors.publicInFlight, VAULT, new Set(['one']));
-    expect(await b.open()).toEqual(['two']);
+    /* RED WHEN: the list is looked at before the transaction that adds to it, so both tabs find it empty. */
+    expect([...handedOverIn(a.log), ...handedOverIn(b.log)]).toHaveLength(1);
+    expect(ended.filter((e) => e instanceof DepositStartedElsewhere)).toHaveLength(1);
+  });
+
+  it('one that landed before the second tab wrote its own down still stops it, and stops nothing asked for after it', async () => {
+    const browser = testBrowser();
+    const inTab = () => publicDepositsInFlight(recordsHere(browser), { wrappingSecret: '4d'.repeat(32) as Hex });
+    const [first, second, later] = [setUp({ shown: [LANDED] }), setUp({ shown: [LANDED] }), setUp({ shown: [LANDED] })];
+    const seenBySecond = await earlierPublicDepositsHere({ ...second.doors, publicInFlight: inTab() }, VAULT);
+    expect(seenBySecond).toEqual([]);
+    await put({ ...first.doors, publicInFlight: inTab() });
+    /* RED WHEN: a deposit that landed leaves the list at once, so the second tab finds it empty and puts the money in again. */
+    expect(await failureOf(put({ ...second.doors, publicInFlight: inTab() }))).toBeInstanceOf(DepositStartedElsewhere);
+    expect(handedOverIn(second.log)).toEqual([]);
+    const seen = await earlierPublicDepositsHere({ ...later.doors, publicInFlight: inTab() }, VAULT);
+    /* RED WHEN: a person is told again of one that is over. */
+    expect(seen.map((d) => d.now)).toEqual(['over']);
+    const shown = new Set(seen.map((d) => d.deposit.transaction));
+    await put({ ...later.doors, publicInFlight: inTab(), shown });
+    expect(handedOverIn(later.log)).toHaveLength(1);
   });
 
   it('a deposit that cannot be kept is not handed over', async () => {
     const t = setUp();
-    const never = { ...t.doors.publicInFlight, claim: async () => null, reclaim: async () => null };
-    const e = await failureOf(put({ ...t.doors, publicInFlight: never }));
+    const browser = testBrowser();
+    const records = recordsHere(browser);
+    await records.read([]);
+    browser.fill('for-good');
+    const full = publicDepositsInFlight(records, { wrappingSecret: '4d'.repeat(32) as Hex });
+    const e = await failureOf(put({ ...t.doors, publicInFlight: full }));
     /* RED WHEN: a deposit nobody has a record of is handed over. */
     expect(e).toHaveProperty('nothingWasSent', true);
-    expect(messageOf(e)).toMatch(/could not keep its record of the deposit.*it wasn't sent/u);
+    expect(messageOf(e)).toMatch(/no money moved. This browser is out of space/u);
     expect(handedOverIn(t.log)).toEqual([]);
   });
 });

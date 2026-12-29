@@ -1,6 +1,9 @@
 /** The wire shape of a sign-in ask, apart from the service that checks it, so a page can build one without loading WebAssembly. */
 import { REQUEST_SCHEMA } from 'midnight-identity/profile/request';
 
+/** What payroll calls itself to a wallet, which shows it as untrusted text beside the origin it observed. */
+export const US_TO_A_WALLET = Object.freeze({ name: 'Confidential Accounts', rdns: 'confidential-accounts' });
+
 /** What the wallet is opened with. */
 export const SIGN_IN_KIND = 'sign-in' as const;
 

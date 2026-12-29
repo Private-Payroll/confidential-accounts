@@ -9,7 +9,7 @@ import { type Keyring, type SavedCreation, sealKeyring } from 'vaults-web-shared
 import { aCreation } from 'vaults-web-shared/saved-entries.test-support.js';
 import { describe, expect, it } from 'vitest';
 
-import type { KeyringMark, KeyringMarks } from '../keyring/held-keyring.js';
+import type { KeyringMark, KeyringMarks } from '../keyring/keyring-marks.js';
 import { keyringSealKeyFor } from '../keyring/seal-key.js';
 import { anActingChannel, nothingElse } from './a-company-reach.test-support.js';
 import type { ActionDefinition, Held } from './definition.js';

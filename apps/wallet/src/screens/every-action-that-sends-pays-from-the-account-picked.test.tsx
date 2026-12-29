@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { act, cleanup, fireEvent, render } from '../testing/render.js';
+import { aFreshBrowser } from '../testing/wallets-here.js';
 
 /* Every action the wallet runs that can send pays from the account picked before the passkey, never the one open last;
  * the actions are found from the wallet's own list and the doors each is given, so one added later is held here too. */
@@ -55,8 +56,8 @@ import { forgetPayingPick, keepPayingPick, OFFERED } from './paying-pick.js';
 
 const ASKER = 'https://app.payroll.example';
 const SECRET = newSecret();
-const PICKED = 'fingerprint-of-the-wallet-picked';
-const OTHER = 'fingerprint-of-another-wallet';
+const PICKED = 'the-wallet-picked';
+const OTHER = 'another-wallet';
 /* The account picked in the window before the passkey, and the account open last, which must never pay. */
 const PICKED_ACCOUNT = 3;
 const OPEN_LAST = 0;
@@ -120,7 +121,7 @@ const profileWithTheSite = (): Profile => ({
   ]
 });
 
-/** The opened approval screen for this ask, in the wallet whose fingerprint is `opened`, with the account open last. */
+/** The opened approval screen for this ask, in the wallet `opened`, with the account open last. */
 const screenFor = (
   request: ActRequest,
   opened: string,
@@ -149,9 +150,9 @@ const screenFor = (
 
 const shown = (selector: string): Element | null => document.querySelector(selector);
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
-  localStorage.clear();
+  await aFreshBrowser();
   forgetPayingPick();
   ran.accounts = [];
   ran.pressOnceOpen = [];
@@ -188,7 +189,7 @@ describe('which actions pay from the account picked', () => {
 describe('an action that can send, opened in a wallet that is not the one picked, sends nothing', () => {
   it.each(PAYS_FROM_THE_PICK)('%s is refused, says what to do, and does not run', (name) => {
     const request = askFor(name);
-    keepPayingPick(request, { walletId: 'w-picked', fingerprint: PICKED, account: PICKED_ACCOUNT });
+    keepPayingPick(request, { walletId: PICKED, account: PICKED_ACCOUNT });
     render(<SessionProvider>{screenFor(request, OTHER)}</SessionProvider>);
     /* RED WHEN: the action runs in a wallet other than the one picked, from any account. */
     expect(ran.accounts).toEqual([]);
@@ -206,7 +207,7 @@ describe('an action that can send, opened in a wallet that is not the one picked
 describe('an action that can send, opened in the wallet picked, goes on from the account picked', () => {
   it.each(PAYS_FROM_THE_PICK)('%s runs from the account picked, not the account open last', (name) => {
     const request = askFor(name);
-    keepPayingPick(request, { walletId: 'w-picked', fingerprint: PICKED, account: PICKED_ACCOUNT });
+    keepPayingPick(request, { walletId: PICKED, account: PICKED_ACCOUNT });
     render(<SessionProvider>{screenFor(request, PICKED)}</SessionProvider>);
     /* RED WHEN: the run is handed the account open last, or no account, rather than the one picked. */
     expect(ran.accounts).toEqual([PICKED_ACCOUNT]);
@@ -258,7 +259,7 @@ describe('an action that pays only a fee keeps paying from the account kept for 
     /* RED WHEN: a fee-only action's pick before the passkey starts on a fixed account rather than the site's own. */
     expect(firstPickOf(askFor(name))).toBe(OFFERED);
     const request = askFor(name);
-    keepPayingPick(request, { walletId: 'w-picked', fingerprint: PICKED, account: OFFERED });
+    keepPayingPick(request, { walletId: PICKED, account: OFFERED });
     render(<SessionProvider>{screenFor(request, PICKED, profileWithTheSite())}</SessionProvider>);
     /* RED WHEN: the pick left on the site's account runs from any account but the one kept for the site. */
     expect(ran.accounts).toEqual([SITE_SLOT]);
@@ -272,7 +273,7 @@ describe('an action that pays only a fee keeps paying from the account kept for 
 
   it('runs nothing while the account kept for the site is still being read', () => {
     const request = askFor('pay-run');
-    keepPayingPick(request, { walletId: 'w-picked', fingerprint: PICKED, account: OFFERED });
+    keepPayingPick(request, { walletId: PICKED, account: OFFERED });
     render(<SessionProvider>{screenFor(request, PICKED, null)}</SessionProvider>);
     /* RED WHEN: a fee-only action runs before the account kept for the site is known. */
     expect(ran.accounts).toEqual([]);
@@ -320,7 +321,7 @@ const everyAccountGiven = (): Profile => ({
 describe('a fee-only action left on the account offered to the site says what that account is, and waits when it should', () => {
   const leftOnOffered = (): ActRequest => {
     const request = askFor('pay-run');
-    keepPayingPick(request, { walletId: 'w-picked', fingerprint: PICKED, account: OFFERED });
+    keepPayingPick(request, { walletId: PICKED, account: OFFERED });
     return request;
   };
 
@@ -352,7 +353,7 @@ describe('a fee-only action left on the account offered to the site says what th
 describe('the line naming the account says how it was picked', () => {
   it('picked before the passkey says so; picked in a wallet already open says it was picked here', () => {
     const before = askFor('pay-run');
-    keepPayingPick(before, { walletId: 'w-picked', fingerprint: PICKED, account: PICKED_ACCOUNT });
+    keepPayingPick(before, { walletId: PICKED, account: PICKED_ACCOUNT });
     render(<SessionProvider>{screenFor(before, PICKED, profileWithTheSite())}</SessionProvider>);
     /* RED WHEN: an account picked before the passkey is not said to have been. */
     expect(shown('[data-pays-from-account]')?.textContent).toContain('You picked it before your passkey.');

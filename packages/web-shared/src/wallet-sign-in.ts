@@ -1,3 +1,4 @@
+/** Opening the wallet and asking it one thing, from the page's side. */
 import type { NotAskedWhy, ProgressStage } from 'midnight-identity/profile/channel';
 import {
   ACT_CALL_SCHEMA,
@@ -16,12 +17,6 @@ export type { ActAsked, ActOutcome } from './wallet-act.js';
 /** Opening the wallet and asking it one thing: the browser half, which judges only the origin a message came from. */
 /* The ask comes from vaults-core/core/wallet-sign-in-ask.js, never from the service's verifier: that import puts the ledger's
  * WebAssembly on the page. */
-
-/** What this product calls itself to a wallet, which shows it as untrusted text beside the origin it observed. */
-export const US_TO_A_WALLET = {
-  name: 'Confidential Accounts',
-  rdns: 'social.lemonade.confidential-accounts'
-} as const;
 
 /** How long to wait for the wallet to say it is listening, then how long it may stay silent: every report starts that wait again,
  * and the ask's own deadline bounds the whole. */

@@ -1,39 +1,25 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '../testing/render.js';
-import { Buffer as PolyfillBuffer } from 'buffer/';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
+import { Buffer as PolyfillBuffer } from 'buffer/';
 import { identityFromWords, secretFromWords } from 'midnight-identity/keys/derivation';
 import { EMAIL, GIVEN_NAME, REGISTRY } from 'midnight-identity/profile/attributes';
+import type { ChannelWindow } from 'midnight-identity/profile/channel';
+import { verify } from 'midnight-identity/profile/disclosure';
 import { emptyProfile, grantTo, selfAssert } from 'midnight-identity/profile/model';
-import { load, save } from 'midnight-identity/profile/store';
-/* Second cause — `answerDisclosure` (`approve-answer-disclosure.ts`) writes its history entry with
- * `void save(...)`, which is correct and is not awaited, so a test that reads
- * the store after a press needs a way to wait for the write itself. */
-import { afterWrites, watchedStore } from '../testing/settled-store.js';
-import type { WatchedPort } from '../testing/settled-store.js';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { NETWORK } from '../config.js';
+import { disclosureIn, messageFrom } from '../testing/a-message.js';
+import { aBrowserWith, afterTheSave, detailsOf, keepDetails } from '../testing/open-wallet.js';
+import { cleanup, fireEvent, render, screen } from '../testing/render.js';
+import type { WatchedOpener } from '../testing/settled-channel.js';
 /* REOPENED — the answer is AWAITED rather than polled for. Both waits
  * that went red at 5,014ms were waiting for a real signature. */
 import { afterTheAnswer, settled, watchedOpener } from '../testing/settled-channel.js';
-import type { WatchedOpener } from '../testing/settled-channel.js';
-import { verify } from 'midnight-identity/profile/disclosure';
-import type { DisclosureResponse } from 'midnight-identity/profile/disclosure';
-import type { ChannelWindow } from 'midnight-identity/profile/channel';
 import { Approve } from './approve.js';
-import { NETWORK } from '../config.js';
 
-/**
- * **THE SCREEN SAYS A DIFFERENT SENTENCE.**
- *
- * An approval screen listing nothing is not an approval screen. A sign-in asks
- * ONE question — do you want this site to know it is you — and names the site
- * and the wallet that answers. **It is the same surface and every rule on it is
- * the same one**, which is what the first two describes below check: the origin
- * is the browser's, and no code path answers without a press.
- *
- * `approve-screen.test.tsx` is UNCHANGED by this change and still drives the
- * disclosure through the same component.
- */
+/** A sign-in asks one question: whether this site may know that it is you. Every other rule of the approval screen
+ * holds for it too. */
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
@@ -42,21 +28,8 @@ const identity = identityFromWords(TEST_MNEMONIC);
 const SECRET = secretFromWords(TEST_MNEMONIC);
 const ORIGIN = 'https://payroll-a.example';
 
-/**
- * **THE SCREEN AFTER THE PRESS.**
- *
- * It used to be `findByText('Signed in')`. The heading is no longer a bare
- * outcome — it names the act and the site — and it is built from two nodes, so
- * there is no single text node to find. The attribute is the stable handle.
- *
- * **AND IT USED TO POLL FOR IT.** That poll is the one that failed at 5,014ms
- * on a real machine, inside the full 64-file run, one tick past a budget
- * had just been raised — because what it was really waiting for was a Schnorr
- * signature that had not been given a core. So it awaits the ANSWER, which the
- * screen posts before it renders anything, and then reads the heading. There is
- * no interval and no budget left in it: a busier machine makes this slower and
- * cannot make it fail.
- */
+/** The heading after the press, found by its attribute since it is made of two pieces of text. It is read once the
+ * answer has crossed. */
 let asking: WatchedOpener | null = null;
 
 const afterTheSigning = async (): Promise<Element> => {
@@ -72,9 +45,8 @@ const afterTheSigning = async (): Promise<Element> => {
   return found;
 };
 
-let port: WatchedPort;
-beforeEach(() => {
-  port = watchedStore();
+beforeEach(async () => {
+  await aBrowserWith(SECRET);
 });
 afterEach(() => {
   cleanup();
@@ -105,9 +77,9 @@ const open = (data: unknown = signIn(), origin = ORIGIN) => {
       /* torn down by cleanup */
     }
   };
-  render(<Approve identity={identity} secret={SECRET} port={port} view={view} now={() => NOW} embedder={origin} />);
+  render(<Approve identity={identity} secret={SECRET} view={view} now={() => NOW} embedder={origin} />);
   for (const h of handlers) {
-    h({ source: opener, origin, data } as unknown as MessageEvent);
+    h(messageFrom(opener, origin, data));
   }
   /** The answer has crossed and the screen has caught up with it. */
   const answered = () => afterTheAnswer(opener);
@@ -117,12 +89,9 @@ const open = (data: unknown = signIn(), origin = ORIGIN) => {
 const someone = async (): Promise<string[]> => {
   let profile = selfAssert(emptyProfile(NOW), REGISTRY, GIVEN_NAME, 'Sarah', 'legal', NOW);
   profile = selfAssert(profile, REGISTRY, EMAIL, 'sarah@work.example', 'work', NOW);
-  await save(port, identity, profile);
+  await keepDetails(SECRET, profile);
   return profile.held.map((h) => h.id);
 };
-
-const responseFrom = (sent: { message: unknown }[]): DisclosureResponse =>
-  sent[sent.length - 1]!.message as DisclosureResponse;
 
 /** The button is written in the OBSERVED origin's words, so the label
  * follows it rather than being typed at each call site. */
@@ -134,8 +103,7 @@ describe('a sign-in asks one question and lists nothing', () => {
     open();
     await settled();
     screen.getByText('Who is asking');
-    /* The question is written in what the BROWSER observed. It used to
-     * read *"Do you want Payroll A to know it is you?"*, in the asker's words. */
+    /* The question names the origin the browser saw, never the asker's own name for itself. */
     expect(document.querySelector('[data-sign-in-question]')?.textContent).toBe(
       `Do you want ${ORIGIN} to know it is you?`
     );
@@ -145,13 +113,7 @@ describe('a sign-in asks one question and lists nothing', () => {
   });
 
   it('THE QUESTION AND THE BUTTON ARE THE OBSERVED ORIGIN, AND THE NAME IS NOT IN THEM', async () => {
-    /*
-     * **THIS IS THE TEST THAT CLOSES IT FOR SIGN-IN.** The change did
-     * this to the unlock screen and left the other two kinds writing
-     * themselves in `request.requester.name` — the one field on the whole ask
-     * the ASKER chose. **A person who skims reads the question and the button
-     * and nothing else**, so those two are exactly where a claim must not be.
-     */
+    /* The question and the button name the origin, and never the name that the page chose for itself. */
     await someone();
     open();
     await settled();
@@ -210,12 +172,7 @@ describe('a sign-in asks one question and lists nothing', () => {
   });
 
   it('AND THE REFUSAL NAMES NO KIND, because a refused ask has no parsed kind', () => {
-    /*
-     * Found in an earlier walk: the refused screen said *Share your details* over
-     * a refused SIGN-IN, because that heading was written when there was one
-     * kind of ask. A heading that names one of two things it did not read is a
-     * screen asserting something nobody checked.
-     */
+    /* A refused sign-in is called a sign-in: a heading for another kind of ask would say something nobody checked. */
     open(signIn({ wants: [] }));
     return settled().then(() => {
       const heading = document.querySelector('h1');
@@ -233,7 +190,7 @@ describe('a sign-in asks one question and lists nothing', () => {
   });
 });
 
-describe('§6 — NO SILENT SIGN-IN, EVER', () => {
+describe('NO SILENT SIGN-IN, EVER', () => {
   it('NOTHING IS ANSWERED UNTIL A PERSON PRESSES SOMETHING', async () => {
     await someone();
     const { sent } = open();
@@ -248,12 +205,10 @@ describe('§6 — NO SILENT SIGN-IN, EVER', () => {
     /* A site that could sign a person in without a press is a site that can act
      * as them, which is a strictly larger power than reading one attribute. */
     const ids = await someone();
-    const opened = await load(port, identity);
-    if (opened.of !== 'profile') throw new Error('unreachable');
-    await save(
-      port,
-      identity,
-      grantTo(opened.profile, { origin: ORIGIN, name: 'Payroll A', rdns: 'example.payroll-a' }, 0, ids, NOW)
+    const opened = await detailsOf(SECRET);
+    await keepDetails(
+      SECRET,
+      grantTo(opened, { origin: ORIGIN, name: 'Payroll A', rdns: 'example.payroll-a' }, 0, ids, NOW)
     );
 
     const { sent } = open();
@@ -293,7 +248,7 @@ describe('what crosses back, and what it is bound to', () => {
     await someone();
     const sent = await pressIt();
     expect(sent[sent.length - 1]!.target).toBe(ORIGIN);
-    const response = responseFrom(sent);
+    const response = disclosureIn(sent);
     expect(response.payload.disclosed).toEqual([]);
     expect(response.payload.declined).toEqual([]);
     expect(
@@ -310,7 +265,7 @@ describe('what crosses back, and what it is bound to', () => {
   it('AND THE SAME SIGN-IN IS REFUSED AT A SECOND SITE', async () => {
     await someone();
     const sent = await pressIt();
-    const response = responseFrom(sent);
+    const response = disclosureIn(sent);
     expect(
       verify(response, {
         atOrigin: 'https://payroll-b.example',
@@ -331,7 +286,7 @@ describe('what crosses back, and what it is bound to', () => {
     const shown = address.textContent ?? '';
     fireEvent.click(screen.getByText(signInTo()));
     await answered();
-    expect(responseFrom(sent).payload.address).toBe(shown);
+    expect(disclosureIn(sent).payload.address).toBe(shown);
   });
 });
 
@@ -341,42 +296,28 @@ describe('what the wallet writes down about it', () => {
     const { sent } = open();
     await settled();
     screen.getByText('Who is asking');
-    /* Declared BEFORE the press and awaited after it. `answerDisclosure`
-     * writes its history entry with `void save(...)`, correctly and without
-     * awaiting it, so this waits for the WRITE rather than polling the store
-     * for what the write said. */
-    const written = afterWrites(port);
+    const written = afterTheSave(SECRET);
     fireEvent.click(screen.getByText(signInTo()));
     await afterTheSigning();
     await written();
-    const opened = await load(port, identity);
-    if (opened.of !== 'profile') throw new Error('the profile could not be opened');
-    const entry = opened.profile.grants[0]!.disclosures[0]!;
+    const opened = await detailsOf(SECRET);
+    const entry = opened.grants[0]!.disclosures[0]!;
     expect(entry.kind).toBe('sign-in');
     expect(entry.sent).toEqual([]);
     expect(entry.declined).toEqual([]);
     expect(entry.signed).not.toBeNull();
-    expect(opened.profile.grants[0]!.recipient.origin).toBe(ORIGIN);
+    expect(opened.grants[0]!.recipient.origin).toBe(ORIGIN);
     expect(sent.length).toBeGreaterThan(1);
   });
 
   it('THE SENTENCE AFTERWARDS IS THE OBSERVED ORIGIN TOO, AND THE NAME IS NOT IN IT', async () => {
-    /*
-     * **THE RULE REACHES PAST THE PRESS.** This half was unpinned:
-     * the sentence had been rebuilt from the observed origin and **nothing
-     * looked at `[data-signed-in]` at all**, so putting `requester.name` back
-     * into it left all seventeen tests in this file green.
-     *
-     * It matters as much as the button. *"On 23 Aug you signed in to Payroll
-     * A"* is the wallet telling a person, in its own voice and after the
-     * fact, that they did business with whoever the page said it was — and it
-     * is the sentence they would be reading if they had come back to check.
-     */
+    /* The sentence afterwards is what a person comes back to check, so it names the origin and never the page's own
+     * name. */
     await someone();
     const { sent } = open();
     await settled();
     screen.getByText('Who is asking');
-    const written = afterWrites(port);
+    const written = afterTheSave(SECRET);
     fireEvent.click(screen.getByText(signInTo()));
     await afterTheSigning();
     await written();
@@ -392,29 +333,24 @@ describe('what the wallet writes down about it', () => {
   });
 
   it('A SIGN-IN DOES NOT ERASE WHAT THE PERSON ALREADY AGREED THAT SITE MAY SEE', async () => {
-    /* `grantTo` REPLACES a grant's value list, so a sign-in that called it
-     * with the empty list it has would wipe the remembered values — and the
-     * next disclosure screen would pre-tick nothing, with no way to tell that
-     * from never having agreed. */
+    /* A sign-in brings no list of details, so it must not empty the list that the person agreed to for this site
+     * before. */
     const ids = await someone();
-    const opened = await load(port, identity);
-    if (opened.of !== 'profile') throw new Error('unreachable');
-    await save(
-      port,
-      identity,
-      grantTo(opened.profile, { origin: ORIGIN, name: 'Payroll A', rdns: 'example.payroll-a' }, 0, ids, NOW)
+    const opened = await detailsOf(SECRET);
+    await keepDetails(
+      SECRET,
+      grantTo(opened, { origin: ORIGIN, name: 'Payroll A', rdns: 'example.payroll-a' }, 0, ids, NOW)
     );
 
     open();
     await settled();
     screen.getByText('Who is asking');
-    const written = afterWrites(port);
+    const written = afterTheSave(SECRET);
     fireEvent.click(screen.getByText(signInTo()));
     await afterTheSigning();
     await written();
-    const after = await load(port, identity);
-    if (after.of !== 'profile') throw new Error('the profile could not be opened');
-    const grant = after.profile.grants.find((g) => g.subwallet === 0);
+    const after = await detailsOf(SECRET);
+    const grant = after.grants.find((g) => g.subwallet === 0);
     if (!grant) throw new Error('the sign-in left no grant for this subwallet');
     expect([...grant.values].sort()).toEqual([...ids].sort());
   });
@@ -436,21 +372,8 @@ describe('what the wallet writes down about it', () => {
   });
 });
 
-/* ------------------------------------------------------------------------ */
-
-/**
- * **THE WALLET SAID "SIGNED IN" WHILE THE OTHER SIDE WAS REFUSING.**
- *
- * On the first walk-through of the two applications the person approved, this
- * screen said *Signed in*, and the payroll tab refused the answer it had just
- * been handed. **Both facts were true.** The wallet signed and posted; whether
- * anybody accepted is on the far side of a channel to a different origin, and
- * this wallet never hears it.
- *
- * **The screen a person trusts most was the one furthest from the fact.** So
- * the heading is now the act and the site it was done for, and the outcome it
- * cannot observe is not claimed.
- */
+/** The wallet says what it did and never what came of it: whether the page accepted the answer is not seen from
+ * here. */
 describe('what this wallet says it DID, and never what it achieved', () => {
   it('THE HEADING NAMES THE ACT AND THE SITE, AND IS NOT A BARE "SIGNED IN"', async () => {
     await someone();

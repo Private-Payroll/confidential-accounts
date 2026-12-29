@@ -251,7 +251,11 @@ describe('A RECORD KEPT IN A WALLET, AND THE SECRET A CARRY MUST CARRY', () => {
       [view({ heldByCommittee: true, state: 'AAAA', nonceCommitment: '5c'.repeat(32), notes: [], everCreated: [] })],
       []
     );
-    const wallet = { keep: async () => undefined, held: async () => kept, drop: async () => undefined };
+    const wallet = {
+      keep: async () => undefined,
+      held: async () => ({ records: [kept], unread: 0 }),
+      drop: async () => undefined
+    };
     const s0 = (await recordSecretsOf(doors, VAULT))[0]!;
     const back = await openCompanyVaultPool(
       {
@@ -296,7 +300,11 @@ describe('A RECORD KEPT IN A WALLET, AND THE SECRET A CARRY MUST CARRY', () => {
         service,
         indexer: indexerOf(service),
         builder: { vaultOnChain: readOnTheDevice },
-        secretKeptHere: { keep: async () => undefined, held: async () => kept, drop: async () => undefined }
+        secretKeptHere: {
+          keep: async () => undefined,
+          held: async () => ({ records: [kept], unread: 0 }),
+          drop: async () => undefined
+        }
       },
       VAULT,
       nothingToCheck,
@@ -334,7 +342,11 @@ describe('A RECORD KEPT IN A WALLET, AND THE SECRET A CARRY MUST CARRY', () => {
           service,
           indexer: indexerOf(service),
           builder: { vaultOnChain: readOnTheDevice },
-          secretKeptHere: { keep: async () => undefined, held: async () => kept, drop: async () => undefined }
+          secretKeptHere: {
+            keep: async () => undefined,
+            held: async () => ({ records: [kept], unread: 0 }),
+            drop: async () => undefined
+          }
         },
         VAULT,
         nothingToCheck,

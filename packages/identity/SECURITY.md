@@ -25,44 +25,44 @@ access to their funds, say so in the title.
 ### Key derivation
 
 - **The seed and the account-0 keys are byte-identical to the Midnight Foundation's own testkit.**
-  Not "compatible with" — the same bytes. A 64-byte `mnemonicToSeedSync` master seed, no passphrase.
+  Not "compatible with": the same bytes. A 64-byte `mnemonicToSeedSync` master seed, no passphrase.
   **PINNED:** `packages/identity/src/keys/derivation.portability.test.ts` (the seed with
   its 64-byte length, and the three account-0 keys, each compared against `@midnightntwrk/testkit-js`). Divergence here would produce a wallet no other Midnight tool can
   open, and it would happen silently, which is why the comparison is against somebody else's
   implementation rather than a recorded vector of our own.
 
-- **The path is the SDK's, not ours.** `m/44'/2400'/{account}'/{role}/{index}`; purpose, coin type
+- **Every account is an ordinary wallet, and none is kept back.** Account 1 here is account 1 in any
+  other Midnight wallet given the same twenty-four words. **PINNED:**
+  `packages/identity/src/keys/derivation.portability.test.ts` (the three keys of accounts 0, 1, 2, 10 and 49) and
+  `apps/wallet/src/accounts/subwallets.test.ts` (the private, public and DUST addresses of accounts 0, 1, 2
+  and 10). The expected values were worked out once from a public test phrase by the Lace wallet's own
+  code, and again by the reference code of Midnight's wallet specification.
+
+- **The reference wallet offers accounts 0 to 10.** Another wallet may offer more, and money received there
+  at an account above 10 is real and is the person's, and is not shown by this one. **PINNED:** the offered set at
+  `apps/wallet/src/accounts/subwallets.test.ts` and `apps/wallet/src/shell/shell.test.tsx`; the refusal of any other at
+  `apps/wallet/src/accounts/subwallets.test.ts` and `apps/wallet/src/chain/balance.test.tsx`.
+
+- **The path of a money key is the SDK's, not ours.** `m/44'/2400'/{account}'/{role}/{index}`; purpose, coin type
   and account hardened, role and index not. **DESCRIPTION — CHECK BY READING**
   the installed `@midnightntwrk/wallet-sdk-hd`, `dist/HDWallet.js` (the `PURPOSE` and `COIN_TYPE`
   constants, the path construction and the hardening pattern). This
   library never writes a path string; it calls `selectAccount().selectRoles().deriveKeysAt()`
   (`packages/identity/src/keys/derivation.ts`).
-  **The authority path specifically is pinned** — `m/44'/2400'/1'/0/0`, walked independently through
-  `@scure/bip32` and compared byte for byte at
-  `packages/identity/src/keys/derivation.portability.test.ts`.
 
-- **An authority key is never a spending key at any BIP-44 path the ecosystem walks.** Authority
-  keys are an HKDF-SHA256 expansion of a single SDK-derived key, domain-separated per purpose
-  (`packages/identity/src/keys/derivation.ts`). **PINNED:** `packages/identity/src/keys/derivation.portability.test.ts`
-  (45 keys across three accounts, five roles and three indices) and `apps/wallet/src/accounts/unlock.test.ts`
-  (280 keys). Both walk the BIP-44 grid with `@scure/bip32` and assert the authority keys are
-  nowhere in it. **WHAT THAT PINS IS THE PATH AND THE DOMAIN-SEPARATION CONSTANTS, NOT THE
-  CRYPTOGRAPHIC PRIMITIVES**, and the difference is worth stating plainly: `@scure/bip32` is the
-  same library the SDK itself derives with — `@midnightntwrk/wallet-sdk-hd` declares `@scure/bip32`
-  as a dependency and calls its `HDKey` directly, which you can check in the installed package — so
-  a defect inside it moves both sides of the comparison together and both tests stay green.
-  **This repository now declares `@scure/bip32` in its own `devDependencies`, at the same version
-  the SDK resolves**, and that changes where the package comes from without changing whose choice
-  it is: the comparison library is still the one `@midnightntwrk/wallet-sdk-hd` depends on, not a
-  second, independently chosen one. **The reason for declaring it is not that a clone was broken.**
-  The repository's single `package-lock.json` already carried `@scure/bip32` as that SDK's own
-  transitive, so `npm ci` placed it. It is that the pin under the claims above rested on somebody
-  else's dependency list: a release of `@midnightntwrk/wallet-sdk-hd` that stopped depending on `@scure/bip32` would take
-  these tests down with a missing module rather than a wrong answer, and nothing in this
-  repository said it needed the package at all.
-  **An earlier version of this document called it an independent walk and concluded that the
-  library and its test cannot agree by being wrong in the same way. At the level of the primitives
-  they can.**
+- **An authority key, which is every key that is not money, comes from a tree of its own over the same seed.**
+  It is the SLIP-0021 key at `m / "midnight-identity" / purpose / index` (`packages/identity/src/keys/derivation.ts`).
+  That tree starts from HMAC-SHA512 under the words "Symmetric key seed", where the wallet's starts under
+  "Bitcoin seed", so the two part at the first step, and a key in one is a key in the other only by a chance match of
+  32 bytes. **PINNED:** `packages/identity/src/keys/derivation.portability.test.ts` (SLIP-0021's four published examples;
+  every purpose at two indexes, against values worked out with Python's `hmac` and `hashlib`; and no authority key
+  among the 765 keys of accounts 0 to 49 and the last one, at five roles and three indexes, nor among
+  the expansions of any of them) and `apps/wallet/src/accounts/unlock.test.ts` (the key released for a company is at no such path).
+
+- **One key both pays and signs in.** A sign-in, a disclosure and an address claim are signed by the subwallet's own
+  public-money key, because only that key ties what was said to the address it is said about. Each signs bytes
+  that begin with a heading of its own, and no exported function signs bytes a caller supplies. **DESCRIPTION — CHECK BY
+  READING** `packages/identity/src/profile/disclosure.ts` and `packages/identity/src/profile/address-claim-signed.ts`.
 
 - **No extended public key above the leaf leaves this library, and that is a rule rather than an
   omission.** Because role and index are not hardened, an extended _public_ key at the account or
@@ -73,49 +73,27 @@ access to their funds, say so in the title.
   are all ordinary features that would reach for one; the scan is there so that whoever writes one
   is told, rather than having to already know.
 
-### The reserved account
-
-- **Account 1 of this seed is reserved and must never be offered as a wallet.** Its NIGHT key —
-  the plain BIP-44 key at `m/44'/2400'/1'/0/0` — **is the root every authority credential expands
-  from**: expanding it with this library's HKDF reproduces every login, device and seat credential
-  byte for byte. A wallet offered at account 1 would hand its holder a spending key that is also the
-  credential root.
-  **PINNED, four ways:** the expansion itself at `apps/wallet/src/accounts/subwallets.test.ts` and
-  `packages/identity/src/keys/derivation.portability.test.ts`; the refusal at the derivation door —
-  `moneyAt(1)` throws `account-reserved` — at `apps/wallet/src/accounts/subwallets.test.ts`; the offered set,
-  accounts **0 and 2–11**, at `apps/wallet/src/shell/shell.test.tsx`; and the refusals at the storage and
-  balance doors at `apps/wallet/src/shell/wallets.test.ts` and `apps/wallet/src/chain/balance.test.tsx`. **Anything built on this seed must hold the same line.**
-
-  **What this means for a person who imports these twenty-four words into another wallet:** that
-  wallet knows nothing of the reservation. It will offer a plain series — account 0, 1, 2, 3 — and
-  money received into what it calls account 1 is real, is theirs, and **this wallet can never
-  display it, never balance it and never spend it.** Not stolen; stranded, in the wallet they use.
-  If you are auditing an integration, check that nothing you build pays into, or displays, account 1
-  of this seed.
-
 ### Where key material lives
 
 - **No DERIVED key — money or authority — is ever written down. Every one is rebuilt from the one
-  secret on demand.** **PINNED:** `packages/identity/src/profile/seal.test.ts` (the profile key is created
-  non-extractable, and `crypto.subtle.exportKey` on it rejects, and the same key comes back
-  from the secret alone).
+  secret on demand.** **PINNED:** `packages/identity/src/store/landing.test.ts` (what is on the disk for a
+  wallet is its sealed secret and the key that opens it, and the key gives its bytes to nobody).
 
-- **THE SECRET ITSELF IS AT REST IN THIS BROWSER, AND SO IS THE KEY THAT OPENS IT.** The account
-  secret is AES-GCM sealed into `localStorage` (`apps/wallet/src/accounts/storage.ts`) and the key that unseals it
-  is generated non-extractable and kept in IndexedDB (`apps/wallet/src/accounts/storage.ts`).
-  **DESCRIPTION — CHECK BY READING** that file. **Non-extractable means the ciphertext cannot
-  be carried off and opened somewhere else. It does not mean there is no key at rest**, and the
-  passkey does not gate these bytes: the sealed copy is opened without any ceremony
-  (`apps/wallet/src/accounts/storage.ts`, and the same limitation is stated again below). **THAT KEY CAN ALSO
-  BE LOST**, and losing it costs the local copy of the wallet — the failure has a name in the type
-  system, `sealed-copy-unopenable` (`apps/wallet/src/accounts/storage.ts`) — after which recovery is only from
-  pieces. **An earlier version of this document said there was no key at rest to steal and none to
-  lose. Both halves were false, and this repository's own storage layer is where they are false.**
+- **THE SECRET ITSELF IS AT REST IN THIS BROWSER, AND SO IS THE KEY THAT OPENS IT.** Both are one row
+  of one IndexedDB database (`packages/identity/src/store/wallet-row.ts`): the secret sealed with
+  AES-GCM, and the key, generated non-extractable. **DESCRIPTION — CHECK BY READING** that file.
+  **Non-extractable means the ciphertext cannot be carried off and opened somewhere else. It does not
+  mean there is no key at rest**, and the passkey does not gate these bytes: the sealed copy is opened
+  without any ceremony, and the same limitation is stated again below. **THAT ROW CAN ALSO BE LOST**,
+  with the site's data, and a damaged one opens no more — after which recovery is only from pieces.
 
-- **An 8-byte fingerprint of the secret, and each account's coin public key, are stored
-  UNENCRYPTED.** **DESCRIPTION — CHECK BY READING** `apps/wallet/src/accounts/storage.ts` for the fingerprint — an HKDF-SHA256 of the secret, `fingerprintOf` in `packages/identity/src/recovery/pieces.ts` — and for the coin public key. **Neither is a spending key and neither
-  is invertible; both are stable correlators** that link records in this browser to one another and
-  the coin public key to on-chain activity.
+- **What this browser keeps of a wallet is sealed under a key made from its secret, or is there
+  UNENCRYPTED because a locked screen shows it or needs it.** **DESCRIPTION — CHECK BY READING**
+  `packages/identity/src/store/kinds.ts`, which says `sealed` or `clear` of every kind: the person's own
+  details are sealed; the names given to a wallet and its accounts, where its pieces are, and which
+  wallet answers which page are not. **An 8-byte fingerprint of the secret names each wallet**
+  (`fingerprintOf` in `packages/identity/src/recovery/pieces.ts`). It is not a spending key and is not
+  invertible; it is a **stable correlator** that links records in this browser to one another.
 
 - **This library ships no destination that phones home.** **DESCRIPTION — CHECK BY READING**
   `apps/wallet/src/config.ts`: `INBOX_HOST` is `null`, not an unreachable address — there is no server
@@ -124,7 +102,7 @@ access to their funds, say so in the title.
   **AND THE LIMITATION THAT BELONGS BESIDE THAT, SAID PLAINLY:** the secret is held in this
   browser, so **script running on this origin can read it without any ceremony** — a cross-site
   scripting hole here is a total compromise of the wallet, and the passkey does not stand in its
-  way. `apps/wallet/src/accounts/storage.ts` says the same thing where the storage is written.
+  way.
 
 ### Recovery
 
@@ -134,7 +112,7 @@ access to their funds, say so in the title.
 - **A threshold of one is refused**, and **no two pieces may sit behind the same holder**.
   **PINNED:** `packages/identity/src/recovery/pieces.test.ts` (`holders-collide`, including the
   case-folded duplicate), `packages/identity/src/recovery/session.test.ts`, and the stored-record read path at
-  `apps/wallet/src/accounts/storage.test.ts`.
+  `apps/wallet/src/accounts/pieces.test.ts`.
 
 - **A recovery piece carries the threshold and a fingerprint of the account it belongs to**, and
   **the rebuilt answer is checked.** Shamir itself has no integrity check and no knowledge of its own
@@ -166,11 +144,10 @@ access to their funds, say so in the title.
   `waiting` is precisely the state designed to be serialised and carried between devices.**
   **THIS IS AN INSTRUCTION TO A HOST AND NOTHING IN THIS LIBRARY ENFORCES IT: a session that has
   reached its threshold must not be written anywhere a host can read without being sealed first.**
-  The reference wallet keeps it in memory only (`apps/wallet/src/session.tsx`), and no test would notice if
+  The reference wallet keeps it in memory only (`apps/wallet/src/session/recovering.ts`), and no test would notice if
   that changed. The terminal states are safe by construction — `completeRecovery`
   (`packages/identity/src/recovery/session.ts`) and `cancelRecovery` beside it both return a session with
-  `gathered` emptied. **An earlier version of this document said a gathering session holds more than
-  one piece, which is false and pointed the warning at the wrong state.**
+  `gathered` emptied.
 
 ### Device pairing
 

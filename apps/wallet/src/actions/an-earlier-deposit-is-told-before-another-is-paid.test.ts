@@ -36,18 +36,24 @@ type Name = 'private-deposit' | 'public-deposit';
 const t = vi.hoisted(() => ({
   order: [] as string[],
   /* How the private deposit kept on this device stands on the chain. */
-  privately: 'owed-its-record' as 'arrived' | 'owed-its-record' | 'never-arrived' | 'may-arrive'
+  privately: 'owed-its-record' as 'arrived' | 'owed-its-record' | 'record-closed' | 'never-arrived' | 'may-arrive',
+  /* The public deposits on their way the person was asked about, as the second step is told them. */
+  asked: [] as string[],
+  /* The coins kept here when the person was asked, as a private deposit's second step is told them. */
+  coinsBefore: undefined as ReadonlySet<string> | undefined
 }));
 vi.mock('vaults-web-shared/vault-private-deposit.js', async (real) => ({
   ...(await real<typeof VaultPrivateDeposit>()),
-  depositIntoCompanyVault: async () => {
+  depositIntoCompanyVault: async (doors: VaultPrivateDeposit.DepositDoors) => {
+    t.coinsBefore = doors.coinsBefore;
     t.order.push('another is built');
     return { note: { nonce: '01'.repeat(32), token: '9b'.repeat(32), value: 1n } };
   }
 }));
 vi.mock('vaults-web-shared/vault-public-deposit.js', async (real) => ({
   ...(await real<typeof VaultPublicDeposit>()),
-  depositPubliclyIntoCompanyVault: async () => {
+  depositPubliclyIntoCompanyVault: async (doors: VaultPublicDeposit.PublicDepositDoors) => {
+    t.asked = [...doors.shown];
     t.order.push('another is built');
     return { transactionHash: 'ab'.repeat(32) };
   }
@@ -94,6 +100,7 @@ const ranWith = async (
   const read: { asks: Asks | undefined; text: string }[] = [];
   const intent = intentOf(name, { amount: o.amount ?? '1500000', token: o.token ?? TOKEN });
   const reach = reachOf({
+    onDevice: kept.onDevice,
     builder: standIn<VaultBuilderClient>({
       vaultCallOnChain: async () =>
         o.shown === undefined || o.shown === 'not-seen'
@@ -109,7 +116,7 @@ const ranWith = async (
       })
     })
   });
-  const handed = reachWith({ kept: () => kept, reachFor: async () => reach, balance: balance(builtTx(1n), []) });
+  const handed = reachWith({ reachFor: async () => reach, balance: balance(builtTx(1n), []) });
   const action = name === 'private-deposit' ? privateDepositAction(handed) : publicDepositAction(handed);
   const { ended } = await runAction({
     definition: {
@@ -137,7 +144,12 @@ const ranWith = async (
 };
 const publiclyKept = async (value = '5', token: string = TOKEN) => {
   const kept = keptHere();
-  await publicDepositKept(kept.publicInFlight, VAULT, { token, value, transaction: 'T', timeToLive: THE_CHAINS_TIME });
+  await publicDepositKept(
+    kept.publicInFlight,
+    VAULT,
+    { token, value, transaction: 'T', timeToLive: THE_CHAINS_TIME },
+    new Set()
+  );
   return kept;
 };
 const privatelyKept = async (value = '7') => {
@@ -166,7 +178,7 @@ describe('AN EARLIER DEPOSIT IS TOLD BEFORE ANOTHER IS BUILT OR PAID', () => {
           expect(EN).toHaveProperty([`act.confirm.earlier-${part}`]);
         expect(read[0]?.text).toMatch(/^Your earlier deposit of 5 of the token 9b.* arrived in this vault\./u);
         expect(read[0]?.text).toContain(`Do you still want to put another ${amount} of the token`);
-        expect((await kept.publicInFlight.get(VAULT))?.deposits).toEqual([]);
+        expect((await kept.publicInFlight.get(VAULT))?.deposits.map((d) => d.over)).toEqual([true]);
       }
   });
 
@@ -175,7 +187,7 @@ describe('AN EARLIER DEPOSIT IS TOLD BEFORE ANOTHER IS BUILT OR PAID', () => {
     const { ended, order } = await ranWith('public-deposit', kept, { shown: 'landed', yes: false });
     expect([ended.ended, ended.why]).toEqual(['stopped', 'stopped']);
     expect(order).toEqual(['told']);
-    expect((await kept.publicInFlight.get(VAULT))?.deposits).toEqual([]);
+    expect((await kept.publicInFlight.get(VAULT))?.deposits.map((d) => d.over)).toEqual([true]);
   });
 
   it('one the network lists and does not say the end of is told as that, and stays kept', async () => {
@@ -185,6 +197,8 @@ describe('AN EARLIER DEPOSIT IS TOLD BEFORE ANOTHER IS BUILT OR PAID', () => {
       blockTime: THE_CHAINS_TIME + 60 * 60_000
     });
     expect(order).toEqual(['told', 'another is built']);
+    /* RED WHEN: the deposit the person said yes to going beside stops the one they asked for. */
+    expect(t.asked).toEqual(['T']);
     /* RED WHEN: a deposit that may be in the vault is told as one that never will be, and its record goes. */
     expect(read[0]?.text).toMatch(/lists your earlier deposit of 5 .* does not say how it ended/u);
     expect((await kept.publicInFlight.get(VAULT))?.deposits).toHaveLength(1);
@@ -235,15 +249,38 @@ describe('AN EARLIER DEPOSIT IS TOLD BEFORE ANOTHER IS BUILT OR PAID', () => {
     expect((await ranWith('public-deposit', kept)).order).toEqual(['another is built']);
   });
 
+  it("says one arrived whose vault's record does not open for this seat yet, and a public deposit goes on", async () => {
+    t.privately = 'record-closed';
+    const { read, order } = await ranWith('public-deposit', await privatelyKept());
+    expect(order).toEqual(['told', 'another is built']);
+    expect(read[0]?.text).toMatch(
+      /earlier deposit of 7 .* arrived in this vault\. This wallet can't open the vault's record/u
+    );
+  });
+
+  it('hands a private deposit the coins kept here as the person was asked, so one that lands meanwhile is seen', async () => {
+    const kept = await privatelyKept();
+    const coin = { nonce: '0c'.repeat(32), token: TOKEN, value: '7' };
+    await kept.coins.keep(VAULT, [coin]);
+    await ranWith('private-deposit', kept);
+    /* RED WHEN: nothing is compared at the claim, and the same money goes in twice from two tabs. */
+    expect(t.coinsBefore).toEqual(new Set([coin.nonce]));
+  });
+
   it('refuses a private deposit for its own one still on its way before it asks about a public one', async () => {
     t.privately = 'may-arrive';
     const kept = await privatelyKept();
-    await publicDepositKept(kept.publicInFlight, VAULT, {
-      token: TOKEN,
-      value: '5',
-      transaction: 'T',
-      timeToLive: THE_CHAINS_TIME
-    });
+    await publicDepositKept(
+      kept.publicInFlight,
+      VAULT,
+      {
+        token: TOKEN,
+        value: '5',
+        transaction: 'T',
+        timeToLive: THE_CHAINS_TIME
+      },
+      new Set()
+    );
     for (const shown of ['not-seen', 'landed'] as const) {
       const { ended, order } = await ranWith('private-deposit', kept, { shown });
       /* RED WHEN: the person says yes beside a public deposit, and is then refused for the private one. */
@@ -278,12 +315,13 @@ describe('AN EARLIER DEPOSIT IS TOLD BEFORE ANOTHER IS BUILT OR PAID', () => {
       }
     });
     const reach = reachOf({
+      onDevice: kept.onDevice,
       builder: standIn<VaultBuilderClient>({
         vaultCallOnChain: async () => ({ of: 'landed', transactionHash: 'e1'.repeat(32) }),
         accountPresence: async () => ({ held: true, blockHeight: 1, blockTime: THE_CHAINS_TIME, ttl: null })
       })
     });
-    const action = publicDepositAction(reachWith({ kept: () => kept, reachFor: async () => reach }));
+    const action = publicDepositAction(reachWith({ reachFor: async () => reach }));
     await expect(action.steps(intentOf('public-deposit'))[0]!.run(ctx)).rejects.toThrow();
     /* RED WHEN: a window put away unread takes the record of the earlier deposit with it. */
     expect((await kept.publicInFlight.get(VAULT))?.deposits).toHaveLength(1);

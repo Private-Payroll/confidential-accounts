@@ -14,6 +14,7 @@ import { drawCompanyLabel, readAccountAddress } from 'midnight-identity/profile/
 import { parseAsk } from 'midnight-identity/profile/request';
 import { unlockKeyFor } from 'midnight-identity/profile/unlock';
 import { fromHex, type Hex, newSigningKeypair, newWrappingKeypair, toHex } from 'vaults-core/core/crypto.js';
+import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
 import { UNLOCK_PURPOSE, UNLOCK_WINDOW_MS, unlockAsk } from 'vaults-core/core/wallet-unlock.js';
 import {
   admitToNonceSecret,
@@ -117,8 +118,7 @@ const LABEL = drawCompanyLabel();
 const releasedCompanyKey = (words: string, account: string): Uint8Array => {
   const ask = parseAsk(
     unlockAsk({
-      name: 'Confidential Accounts',
-      rdns: 'social.lemonade.confidential-accounts',
+      ...US_TO_A_WALLET,
       purpose: UNLOCK_PURPOSE,
       nonce: 'derivation-has-no-conversation',
       expiresAt: 0 + UNLOCK_WINDOW_MS,

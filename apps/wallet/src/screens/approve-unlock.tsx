@@ -1,18 +1,17 @@
-/*
- * The screen that asks whether a page may open a company's records: who is asking and which company, what is being agreed to, how long the page keeps the key, and what stops the press.
- * It refuses the press when another wallet answered that page's last sign-in or the company's account has not been read.
- */
-import type { ReactNode } from 'react';
+/* Asks whether a page may open a company's records: who asks, which company, for how long, and what stops the
+ * press. */
 import { emptyProfile, originsFor } from 'midnight-identity/profile/model';
-import { CompanyOnChain } from './company-on-chain.js';
-import { seenElsewhere } from './approve-seen-elsewhere.js';
+import type { UnlockRequest } from 'midnight-identity/profile/request';
+import type { ReactNode } from 'react';
 import { Button, Section } from 'vaults-ui';
+
 import { StatusAlert } from '../components/status.js';
 import { whyNotThisWallet } from '../lib/signed-in-here.js';
-import { FACT_TEXT, FINGERPRINT_TEXT } from './approve-text.js';
 import { ConsentRefused } from './approve-consent-refused.js';
+import { seenElsewhere } from './approve-seen-elsewhere.js';
 import type { AskedScreen } from './approve-shape.js';
-import type { UnlockRequest } from 'midnight-identity/profile/request';
+import { FACT_TEXT, FINGERPRINT_TEXT } from './approve-text.js';
+import { CompanyOnChain } from './company-on-chain.js';
 
 type Unlock = AskedScreen<UnlockRequest>;
 
@@ -33,13 +32,8 @@ export function unlockFacts(v: Unlock): ReactNode {
       <p className="m-0 text-sm text-muted-foreground" style={{ marginTop: '0.75rem' }}>
         The company whose records it wants to open, as the page names it
       </p>
-      {/*
-       * **THE THING A PERSON CAN ACTUALLY COMPARE**, rendered twenty
-       * characters wide from the company's label and its account together,
-       * and only once this wallet has read the account and found the label
-       * on it. `profile/fingerprint.ts` carries the arithmetic for the
-       * width and the reason it covers both.
-       */}
+      {/* What a person can compare: made of the label and its account together, and shown once this wallet has found
+       * the label on that account. */}
       <CompanyOnChain
         label={request.company}
         account={request.account}
@@ -120,64 +114,26 @@ function unlockNotPerWallet(): ReactNode {
   );
 }
 
-/**
- * An unlock is not a sign-in with a key attached. A sign-in and a disclosure end in a statement about the past that a
- * recipient can check; an unlock ends in something that keeps working: the site can read from now on, and nobody
- * can watch it or take it back. So the screen says what they will be able to do, for how long, and that it does not
- * come back, rather than how the key is made.
- * It has no wallet picker, on purpose. The key is a function of the account and the origin (`releaseFor`, in
- * `midnight-identity/profile/unlock`), not of a wallet slot, so a picker would claim a separation the mechanism does
- * not provide; the screen says the wallet does not matter and offers no control that implies it does.
- * There is no box to tick and no silent unlock: a release is one press, here or in the locked wallet's window, or it
- * does not happen. A site that could obtain a key without a person present could read a company whenever it liked.
- */
+/** Unlike a sign-in, this keeps working after it is given, so the screen says what the page can do and that it does
+ * not come back. No wallet is picked here: it is the one that signed in. */
 export function unlockView(v: Unlock): ReactNode {
-  const {
-    port,
-    now,
-    setChannelState,
-    channel,
-    profile,
-    thisWallet,
-    request,
-    companyOnChain,
-    consent,
-    release,
-    whoIsAsking
-  } = v;
-  /*
-   * **WHERE ELSE THIS COMPANY'S KEY HAS ALREADY GONE.**
-   *
-   * A convenience and never an ingredient: `originsFor` reads the history and
-   * nothing reads it back into a key. **An empty list is not a refusal** — a
-   * company legitimately moves host, and that is the whole reason the key
-   * stopped depending on one. Losing every row costs this warning and cannot
-   * cost access.
-   */
+  const { now, setChannelState, channel, profile, thisWallet, request, companyOnChain, consent, release, whoIsAsking } =
+    v;
+  /* Where else this company's key went, from the history alone. A company may move to another host, so it warns and
+   * refuses nothing. */
   const elsewhere = originsFor(profile ?? emptyProfile(now()), request.company, request.account).filter(
     (origin) => origin !== request.requester.origin
   );
   /* Read at render, from this browser's own record of which wallet signed in to this page. */
-  const notThisWallet = whyNotThisWallet(port, request.requester.origin, thisWallet);
+  const notThisWallet = whyNotThisWallet(request.requester.origin, thisWallet);
 
   return (
     <>
-      {/*
-       * **THE HEADLINE IS BUILT FROM THE OBSERVED ORIGIN.** It used
-       * to be built from `request.requester.name` — the one field on the
-       * whole ask that the ASKER chose — which is how a page served from
-       * `payroll-b.example` came to sit under a wallet headline reading
-       * *"Let Payroll A open your records"*. The name is still shown, in the
-       * card below, labelled as what they call themselves.
-       */}
+      {/* The headline names the origin the browser saw. The name that the page chose stands in the card below, as
+       * its own word. */}
       <h1 data-headline>{`Let ${request.requester.origin} open a company’s records`}</h1>
 
-      {/*
-       * **THE TWO FACTS, TOGETHER, AND NEITHER SMALLER THAN A NAME.**
-       * One of them your browser observed; the other the
-       * page claims, and the screen says which is which rather than
-       * presenting both as though the wallet checked them.
-       */}
+      {/* One of these the browser saw and the other the page claims, and each is labelled as what it is. */}
       {unlockFacts(v)}
 
       {whoIsAsking}
@@ -196,11 +152,8 @@ export function unlockView(v: Unlock): ReactNode {
 
       {unlockHowLong()}
 
-      {/*
-       * SAID BECAUSE IT IS TRUE AND BECAUSE IT IS THE REASON THIS IS SAFE
-       * ENOUGH TO DO AT ALL. One key per site, and the same key for ever —
-       * which is also why a recovery gets the records back.
-       */}
+      {/* Said because it is why this is safe to do: one key for a site, always the same, so a recovery opens the
+       * records again. */}
       {unlockNotPerWallet()}
 
       {notThisWallet !== null && (
@@ -212,7 +165,7 @@ export function unlockView(v: Unlock): ReactNode {
         </StatusAlert>
       )}
 
-      {/* §6 — NO REVOCATION LANGUAGE, ANYWHERE. */}
+      {/* No word here may suggest that this can be taken back. */}
       <StatusAlert tone="warning" role={null} title="What is given, is given">
         <p className="m-0">
           You can refuse the next time they ask. That is the whole of what stopping means: whoever is behind that page
@@ -222,12 +175,9 @@ export function unlockView(v: Unlock): ReactNode {
       </StatusAlert>
 
       <div className="flex flex-wrap gap-2">
-        {/* THE BUTTON IS THE HEADLINE'S RULE AGAIN. The rule names the button
-         * as well as the `<h1>`: a person who skims reads those two and
-         * nothing else, so neither may be written in the asker's own words. */}
-        {/* Disabled for a wallet that did not answer this page's last sign-in: a
-         * disabled button fires no press in React, by click or by key, so this is
-         * the gate and `release` has no second copy of it. */}
+        {/* The button names the origin too: a person in a hurry reads the headline and the button, and nothing else. */}
+        {/* A disabled button takes no press, by pointer or by key, so this is the one place where another wallet is
+         * refused. */}
         <Button
           size="lg"
           type="button"

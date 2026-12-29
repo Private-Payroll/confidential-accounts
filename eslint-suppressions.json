@@ -51,56 +51,12 @@
       "count": 1
     }
   },
-  "apps/wallet/src/accounts/owned-address.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/accounts/passkey-records.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "no-useless-assignment": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/accounts/receiving-addresses.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
     },
     "comments/at-most-two-lines": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/accounts/record-checks.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/accounts/record-shelf.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -139,80 +95,6 @@
     },
     "comments/no-dates-or-ids": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/accounts/storage.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 27
-    },
-    "comments/at-most-two-lines": {
-      "count": 40
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/exports": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/accounts/subwallet-record.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/accounts/subwallets.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 11
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/accounts/subwallets.ts": {
-    "comments/at-most-two-lines": {
-      "count": 3
-    }
-  },
-  "apps/wallet/src/accounts/wallet-name.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/accounts/wallets-held.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 14
-    }
-  },
-  "apps/wallet/src/actions/a-new-vaults-secret-is-kept-in-the-wallet.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 8
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -581,17 +463,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/actions/vault-secret-kept.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/actions/vaults-a-removal-reaches.test.ts": {
     "@typescript-eslint/array-type": {
       "count": 1
@@ -612,17 +483,6 @@
   "apps/wallet/src/alias.test.ts": {
     "comments/at-most-two-lines": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/app.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 21
-    },
-    "no-fallthrough": {
-      "count": 1
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -661,65 +521,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/chain/amount.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/chain/balance-engine.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/chain/balance.test.tsx": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 7
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 10
-    },
-    "comments/at-most-two-lines": {
-      "count": 37
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/chain/balance.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 17
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/chain/carried.test.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 3
@@ -739,39 +540,9 @@
       "count": 1
     }
   },
-  "apps/wallet/src/chain/dust.test.ts": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/chain/dust.ts": {
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/chain/facade-on-a-network.test.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 10
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/chain/facade.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 7
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -898,14 +669,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/chain/send-context.ts": {
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/chain/send-recipe.ts": {
     "@typescript-eslint/no-use-before-define": {
       "count": 2
@@ -954,28 +717,6 @@
       "count": 2
     }
   },
-  "apps/wallet/src/chain/terms.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/chain/terms.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/chain/vault-builder-client.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
@@ -1009,14 +750,6 @@
   "apps/wallet/src/components/inbox-card.tsx": {
     "comments/at-most-two-lines": {
       "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/components/piece-map.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -1093,28 +826,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/framed-app-embedded.test.tsx": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "apps/wallet/src/framed-app-refused.test.tsx": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/framed-wallet-policy.test.ts": {
     "@typescript-eslint/no-empty-function": {
       "count": 2
@@ -1159,34 +870,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/keyring/seat-at.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/keyring/the-wallet-lets-go-of-the-saved-keys.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/languages.ts": {
     "comments/at-most-two-lines": {
       "count": 1
@@ -1212,32 +895,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 6
-    }
-  },
-  "apps/wallet/src/lib/signed-in-here.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    }
-  },
-  "apps/wallet/src/lib/unopenable-details.test.ts": {
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/lib/unopenable-details.ts": {
-    "comments/at-most-two-lines": {
-      "count": 2
-    }
-  },
-  "apps/wallet/src/main.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
     }
   },
   "apps/wallet/src/no-network-name-in-words.test.ts": {
@@ -1293,67 +950,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/screens/account-no-passkey.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/add-device.test.tsx": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "apps/wallet/src/screens/add-device.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 11
-    },
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/another-wallet-in-this-browser.test.tsx": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/approve-addresses-and-balances.test.tsx": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/screens/approve-addresses-and-balances.tsx": {
     "@typescript-eslint/no-use-before-define": {
       "count": 1
@@ -1362,36 +958,6 @@
       "count": 2
     },
     "react-hooks/immutability": {
-      "count": 1
-    },
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/approve-answers.ts": {
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/approve-asking.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/approve-at-once.ts": {
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "react-hooks/refs": {
       "count": 1
     },
     "react-hooks/set-state-in-effect": {
@@ -1431,80 +997,9 @@
       "count": 1
     }
   },
-  "apps/wallet/src/screens/approve-early-views.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/approve-inputs.ts": {
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/approve-join-code.test.tsx": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 17
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/screens/approve-join-code.tsx": {
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/approve-key-answers.ts": {
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "react-hooks/exhaustive-deps": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/approve-keyring.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/approve-no-wallet.test.tsx": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "apps/wallet/src/screens/approve-pays-from.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 2
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -1526,31 +1021,9 @@
       "count": 1
     }
   },
-  "apps/wallet/src/screens/approve-screen.test.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/screens/approve-seen-elsewhere.tsx": {
     "comments/at-most-two-lines": {
       "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/approve-sent-views.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 6
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -1574,50 +1047,7 @@
       "count": 2
     }
   },
-  "apps/wallet/src/screens/approve-unlock.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/screens/approve-view.tsx": {
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/approve-window-wallets.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/approve.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/broken.test.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/broken.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
     "simple-import-sort/imports": {
       "count": 1
     }
@@ -1660,67 +1090,9 @@
       "count": 1
     }
   },
-  "apps/wallet/src/screens/framed-approve.test.tsx": {
-    "@typescript-eslint/array-type": {
-      "count": 3
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "apps/wallet/src/screens/home-on-a-network-with-no-faucet.test.tsx": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/home-securing.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/screens/home-shortcuts.tsx": {
     "comments/at-most-two-lines": {
       "count": 7
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/home-wallet-cards.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/home.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 8
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -1734,30 +1106,8 @@
       "count": 1
     }
   },
-  "apps/wallet/src/screens/join-code-reader-key.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/screens/join-code-reader-key.ts": {
     "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/join-screen.test.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 14
-    },
-    "comments/no-dates-or-ids": {
       "count": 1
     },
     "simple-import-sort/imports": {
@@ -1796,17 +1146,6 @@
   "apps/wallet/src/screens/kit-specimens.ts": {
     "comments/at-most-two-lines": {
       "count": 2
-    }
-  },
-  "apps/wallet/src/screens/kit.test.tsx": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
-    },
-    "simple-import-sort/imports": {
-      "count": 1
     }
   },
   "apps/wallet/src/screens/kit.tsx": {
@@ -1849,153 +1188,10 @@
       "count": 1
     }
   },
-  "apps/wallet/src/screens/opening-a-company-also-opens-its-vault-balances.test.tsx": {
-    "@typescript-eslint/array-type": {
-      "count": 4
-    },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 2
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 6
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 17
-    },
-    "@typescript-eslint/no-use-before-define": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "apps/wallet/src/screens/passkey-no-account.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/payee-disclosure.test.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 19
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/paying-pick.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/profile-screen.test.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/profile.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 21
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/receive-shielded-address.test.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/recover.test.tsx": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 12
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "apps/wallet/src/screens/recover.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/registry-open.test.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/secure.test.tsx": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/secure.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/screens/send-confirm.tsx": {
     "comments/at-most-two-lines": {
       "count": 1
     },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/send-form.tsx": {
     "simple-import-sort/imports": {
       "count": 1
     }
@@ -2016,115 +1212,9 @@
       "count": 1
     }
   },
-  "apps/wallet/src/screens/send.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/settings.test.tsx": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 20
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 3
-    }
-  },
-  "apps/wallet/src/screens/settings.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 19
-    },
-    "comments/no-dates-or-ids": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/sign-in-screen.test.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/subwallet-picker.test.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/screens/the-page-asks-a-wallet-that-was-listening-first.test.tsx": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "apps/wallet/src/screens/unlock.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/screens/unsupported.tsx": {
     "simple-import-sort/imports": {
       "count": 1
-    }
-  },
-  "apps/wallet/src/screens/wallets-here.test.tsx": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 10
-    },
-    "simple-import-sort/imports": {
-      "count": 2
     }
   },
   "apps/wallet/src/screens/wallets-here.tsx": {
@@ -2141,57 +1231,6 @@
     },
     "simple-import-sort/imports": {
       "count": 1
-    }
-  },
-  "apps/wallet/src/session-framed.test.tsx": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "apps/wallet/src/session.test.tsx": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 7
-    },
-    "comments/at-most-two-lines": {
-      "count": 22
-    },
-    "simple-import-sort/imports": {
-      "count": 2
-    }
-  },
-  "apps/wallet/src/session.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 69
-    },
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    },
-    "react-hooks/refs": {
-      "count": 1
-    },
-    "react-hooks/rules-of-hooks": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 2
     }
   },
   "apps/wallet/src/shell/account.tsx": {
@@ -2226,70 +1265,8 @@
       "count": 1
     }
   },
-  "apps/wallet/src/shell/rail.test.tsx": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 11
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "simple-import-sort/imports": {
-      "count": 3
-    }
-  },
   "apps/wallet/src/shell/rail.ts": {
     "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/shell/shell.test.tsx": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "simple-import-sort/imports": {
-      "count": 3
-    }
-  },
-  "apps/wallet/src/shell/sidebar.test.tsx": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 9
-    },
-    "comments/at-most-two-lines": {
-      "count": 5
-    },
-    "simple-import-sort/imports": {
-      "count": 3
-    }
-  },
-  "apps/wallet/src/shell/switcher.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 10
-    },
-    "react-hooks/exhaustive-deps": {
       "count": 1
     },
     "simple-import-sort/imports": {
@@ -2318,88 +1295,6 @@
   "apps/wallet/src/shell/themes.ts": {
     "comments/at-most-two-lines": {
       "count": 3
-    }
-  },
-  "apps/wallet/src/shell/wallet-balances.test.tsx": {
-    "@typescript-eslint/no-empty-function": {
-      "count": 6
-    },
-    "@typescript-eslint/prefer-for-of": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/shell/wallet-balances.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 15
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/shell/wallets.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 7
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/shell/wallets.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 9
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/testing/render.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/testing/settled-store.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/testing/snapshot.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/wallet/src/wallet-name-landings.test.tsx": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-empty-function": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 12
-    },
-    "simple-import-sort/imports": {
-      "count": 2
     }
   },
   "apps/web/src/actions/account-tokens.test.tsx": {
@@ -2571,28 +1466,6 @@
       "count": 1
     }
   },
-  "apps/web/src/adapters/account-balances.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/adapters/account-balances.ts": {
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/web/src/adapters/change-asked.ts": {
     "comments/at-most-two-lines": {
       "count": 1
@@ -2686,25 +1559,6 @@
   "apps/web/src/adapters/proposal-standing-on-chain.ts": {
     "comments/at-most-two-lines": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/adapters/reader-join-code.test.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/adapters/reader-join-code.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -3025,14 +1879,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 2
-    }
-  },
-  "apps/web/src/main.ts": {
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
     }
   },
   "apps/web/src/page-shown.test.tsx": {
@@ -3754,17 +2600,6 @@
       "count": 1
     }
   },
-  "packages/core/src/core/payslip-key.ts": {
-    "comments/at-most-two-lines": {
-      "count": 3
-    },
-    "comments/no-dates-or-ids": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/core/src/core/payslip-page.ts": {
     "comments/at-most-two-lines": {
       "count": 1
@@ -4375,17 +3210,6 @@
       "count": 1
     }
   },
-  "packages/identity/src/keys/derivation.portability.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 21
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/identity/src/passkey/bytes.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 2
@@ -4524,25 +3348,6 @@
       "count": 3
     }
   },
-  "packages/identity/src/profile/committee-key.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 4
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/identity/src/profile/committee-key.ts": {
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/identity/src/profile/committee-request.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
@@ -4592,28 +3397,6 @@
   "packages/identity/src/profile/definition.test.ts": {
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/identity/src/profile/disclosure.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 11
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/identity/src/profile/disclosure.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
-    },
-    "comments/at-most-two-lines": {
-      "count": 10
-    },
-    "no-useless-assignment": {
-      "count": 2
     },
     "simple-import-sort/imports": {
       "count": 1
@@ -4680,14 +3463,6 @@
       "count": 2
     },
     "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/identity/src/profile/index.ts": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/exports": {
       "count": 1
     }
   },
@@ -4805,65 +3580,8 @@
       "count": 1
     }
   },
-  "packages/identity/src/profile/seal.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/identity/src/profile/seal.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 6
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "packages/identity/src/profile/seat-bar.ts": {
     "comments/at-most-two-lines": {
-      "count": 1
-    }
-  },
-  "packages/identity/src/profile/store.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 8
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/identity/src/profile/travel.test.ts": {
-    "comments/at-most-two-lines": {
-      "count": 4
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/identity/src/profile/travel.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
-    }
-  },
-  "packages/identity/src/recovery/locks.test.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
-    },
-    "comments/at-most-two-lines": {
-      "count": 6
-    },
-    "simple-import-sort/imports": {
       "count": 1
     }
   },
@@ -6141,20 +4859,6 @@
   "packages/web-shared/src/vault-call-on-chain-answered.ts": {
     "comments/at-most-two-lines": {
       "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/vault-coins-kept-here.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 5
-    },
-    "comments/at-most-two-lines": {
-      "count": 2
     },
     "simple-import-sort/imports": {
       "count": 1

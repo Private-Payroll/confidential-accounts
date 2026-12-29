@@ -1,3 +1,4 @@
+/** A one-off payment out of a company's vault, made in the wallet. */
 import { NETWORK } from 'midnight-identity/network';
 import { readVaultAddress } from 'midnight-identity/profile/company-label';
 import type { AccountGovernance } from 'midnight-identity/profile/records-key';
@@ -18,7 +19,6 @@ import {
 } from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import { serviceNotReached } from 'vaults-web-shared/hand-over.js';
-import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
 import { LegNotRaisedHere } from 'vaults-web-shared/leg-raise-doors.js';
 import { oneOffRaisedByHere, refuseAOneOffToAnotherVendorHere } from 'vaults-web-shared/one-off-here.js';
 import {
@@ -28,19 +28,16 @@ import {
   spendingPolicyWith
 } from 'vaults-web-shared/one-off-in-the-wallet.js';
 import { oneOffToPayHere } from 'vaults-web-shared/one-off-raised-here.js';
-import { OneOffPaidAlready, type OneOffsRaised } from 'vaults-web-shared/one-off-under-way.js';
+import { OneOffPaidAlready, OneOffRaisedAtAnotherSeat } from 'vaults-web-shared/one-off-under-way.js';
 import { ApprovalNotOwed, notEnoughApprovalsYet } from 'vaults-web-shared/proposal-approved-on-device.js';
-import { ChargeNotYetSeen, type ChargesInFlight, RunNotChargedHere } from 'vaults-web-shared/run-charged-here.js';
+import { ChargeNotYetSeen, RunNotChargedHere } from 'vaults-web-shared/run-charged-here.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
-import { type CoinsKeptHere } from 'vaults-web-shared/vault-coins-kept-here.js';
-import { type SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
 import { payPrivatelyFromCompanyVault } from 'vaults-web-shared/vault-pay-privately-and-merge.js';
 import {
   PaymentLandedUnrecorded,
   PaymentNotAsBuilt,
   PaymentNotYetSeen,
   PaymentRefusedOnChain,
-  type PaymentsInFlight,
   PaymentStillInFlight
 } from 'vaults-web-shared/vault-payment-in-flight.js';
 import { payPubliclyFromCompanyVault, PublicPaymentNotYetSeen } from 'vaults-web-shared/vault-public-payout.js';
@@ -65,13 +62,7 @@ import {
 } from './definition.js';
 import { type Handed } from './hand-over-in-the-wallet.js';
 import { HEX64, NEVER_MATCHES, notAsShown, oneOffAskedOf, why } from './one-off-payment-asked.js';
-import {
-  governedDoorsFor,
-  keptInTheWallet,
-  keptPaymentSettled,
-  payDoorsFor,
-  raiseDoorsFor
-} from './one-off-payment-doors.js';
+import { governedDoorsFor, keptPaymentSettled, payDoorsFor, raiseDoorsFor } from './one-off-payment-doors.js';
 import { paidMeanwhile } from './paid-meanwhile.js';
 import {
   type ApprovalStop,
@@ -98,17 +89,8 @@ export interface OneOffPaymentReach {
   readonly builder: () => VaultBuilderClient;
   readonly now: () => number;
   readonly pause: (ms: number, signal: AbortSignal) => Promise<void>;
-  /** The vault secrets this wallet keeps for the person, which a private payment out is made with. */
-  readonly secrets: (person: string) => SecretKeptHere;
   /** A test's own company read; the wallet reads it from the saved keys and the chain. */
   readonly reachFor?: (ctx: StepContext) => Promise<CompanyReach>;
-  /** Where a payment and a charge on their way, and each one-off raised here, are kept on this device; the wallet's own storage unless given. */
-  readonly kept?: (opener: InFlightOpener) => {
-    readonly payments: PaymentsInFlight;
-    readonly charges: ChargesInFlight;
-    readonly oneOffs: OneOffsRaised;
-    readonly coins?: CoinsKeptHere;
-  };
   /** The currencies a payment may be made in; the product's own unless given. */
   readonly assets?: AssetRegistry;
   /** The network a typed-in address must be on; this wallet's own unless given. */
@@ -440,7 +422,7 @@ export function oneOffKind(reach: OneOffPaymentReach): ProposalKind {
     },
     stateAt: (_atItsBar, approvedNow) => (approvedNow ? ONE_OFF_STATE.approved : null),
     carry: (here, read) => oneOffCarry(reach, read, here),
-    upkeep: { coins: (opener) => (reach.kept ?? keptInTheWallet)(opener).coins },
+    upkeep: {},
     why: oneOffWhy
   };
 }
@@ -524,6 +506,8 @@ export function oneOffPaymentAction(reach: OneOffPaymentReach): ActionDefinition
                     await keptPaymentSettled(ctx, r, reach, asked.vault);
                     throw new StepRefused(why('paid-already', { says: e.message }));
                   }
+                  if (e instanceof OneOffRaisedAtAnotherSeat)
+                    throw new StepRefused(why('raised-at-another-seat', { proposal: e.proposal }));
                   return refusedAfter(e, handed, 'not-raised', 'raise-may-be-sent');
                 }
                 ctx.tell({ state: ONE_OFF_STATE.raised });

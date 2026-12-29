@@ -5,16 +5,16 @@
 import { NETWORK } from 'midnight-identity/network';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import { keyringReleaseFor, withTheFounding, withTheKeysRead } from 'midnight-identity/profile/keyring-answer';
-import { recordRelease } from 'midnight-identity/profile/model';
-import { save } from 'midnight-identity/profile/store';
+import { recordRelease, type Release } from 'midnight-identity/profile/model';
 import { releaseFor } from 'midnight-identity/profile/unlock';
+import type { useText } from 'vaults-ui';
 
 /* This wallet's own receiving addresses, which an unlock answer carries so the page can
  * check whether a payslip was paid to one of them: `../accounts/derived.ts`. */
 import { receivingAddressesOf } from '../accounts/derived.js';
 import { INDEXER_HTTP_URL, INDEXER_WS_URL } from '../config.js';
 import { foundTheCompanyInTheWallet } from '../keyring/found-company.js';
-import { keyringMarksFor } from '../keyring/held-keyring.js';
+import { keyringMarksFor, MARK_UNREAD } from '../keyring/keyring-marks.js';
 import { refuseIfItCarriesASecret } from '../keyring/nothing-secret-crosses.js';
 import { keysReadForThePage } from '../keyring/read-for-the-page.js';
 import { whyNotThisWallet } from '../lib/signed-in-here.js';
@@ -26,16 +26,7 @@ type Held = ApproveInputs & ApproveState & WhatIsAsked;
 
 export type UnlockKeyAnswer = Pick<
   Held,
-  | 'request'
-  | 'profile'
-  | 'channel'
-  | 'identity'
-  | 'port'
-  | 'now'
-  | 'companyOnChain'
-  | 'setProblem'
-  | 'setProfile'
-  | 'setSentAt'
+  'request' | 'profile' | 'channel' | 'identity' | 'now' | 'companyOnChain' | 'setProblem' | 'keepProfile' | 'setSentAt'
 >;
 
 export type KeyringAnswer = Pick<
@@ -45,26 +36,28 @@ export type KeyringAnswer = Pick<
   | 'channel'
   | 'identity'
   | 'secret'
-  | 'port'
   | 'now'
   | 'thisWallet'
   | 'companyOnChain'
   | 'openedCompanyRead'
   | 'setProblem'
-  | 'setProfile'
+  | 'keepProfile'
   | 'setSentAt'
   | 'setGivenCompany'
 > & {
   readonly addressesHeld: ReadonlyMap<string, number>;
   readonly releasing: { current: unknown };
+  readonly say: ReturnType<typeof useText>;
 };
+
+const GIVEN_AND_NOT_WRITTEN = 'The key was given, and this wallet could not write down that it was.';
 
 /**
  * Gives the unlock key the page asked for; kept apart from `answerDisclosure` so a release touches no grant, mints
  * nothing and signs nothing.
  */
 export function giveUnlockKey(a: UnlockKeyAnswer): void {
-  const { request, profile, channel, identity, port, now, companyOnChain, setProblem, setProfile, setSentAt } = a;
+  const { request, profile, channel, identity, now, companyOnChain, setProblem, keepProfile, setSentAt } = a;
   if (request === null || request.kind !== 'unlock' || profile === null || channel === null || !companyOnChain) return;
   const at = now();
   // `releaseFor` takes the parsed ask, whose origin came from `MessageEvent.origin`, so no page-supplied origin reaches
@@ -80,27 +73,22 @@ export function giveUnlockKey(a: UnlockKeyAnswer): void {
   );
 
   // Only that a key went, to whom and when: `Release` has no field the key could go in.
-  const next = recordRelease(
-    profile,
-    {
-      at,
-      nonce: request.nonce,
-      recipient: {
-        origin: request.requester.origin,
-        name: request.requester.name,
-        rdns: request.requester.rdns
-      },
-      // So a later ask for the same company from a different host is shown as such; read to warn, never into a key.
-      company: request.company,
-      account: request.account
+  const given: Release = {
+    at,
+    nonce: request.nonce,
+    recipient: {
+      origin: request.requester.origin,
+      name: request.requester.name,
+      rdns: request.requester.rdns
     },
-    at
-  );
-  setProfile(next);
+    // So a later ask for the same company from a different host is shown as such; read to warn, never into a key.
+    company: request.company,
+    account: request.account
+  };
   setSentAt(at);
-  void save(port, identity, next).catch(() =>
-    setProblem('The key was given, and this wallet could not write down that it was.')
-  );
+  void keepProfile((held) => recordRelease(held, given, at)).then(({ failed }) => {
+    if (failed !== null) setProblem(GIVEN_AND_NOT_WRITTEN);
+  });
 }
 
 /**
@@ -114,7 +102,6 @@ export function giveKeyring(a: KeyringAnswer): void {
     channel,
     identity,
     secret,
-    port,
     now,
     addressesHeld,
     thisWallet,
@@ -122,9 +109,10 @@ export function giveKeyring(a: KeyringAnswer): void {
     openedCompanyRead,
     releasing,
     setProblem,
-    setProfile,
+    keepProfile,
     setSentAt,
-    setGivenCompany
+    setGivenCompany,
+    say
   } = a;
   if (
     request === null ||
@@ -143,13 +131,17 @@ export function giveKeyring(a: KeyringAnswer): void {
   // With no address named, this browser's note of which wallet answered the page's last sign-in is the only gate, so it
   // is checked here as well as on the button.
   if (request.signedInAs === null) {
-    const refused = whyNotThisWallet(port, request.requester.origin, thisWallet);
+    const refused = whyNotThisWallet(request.requester.origin, thisWallet);
     if (refused !== null) {
       setProblem(`${refused} Nothing has been given.`);
       return;
     }
   }
   releasing.current = request;
+  let markUnread = false;
+  const marks = keyringMarksFor(secret, () => {
+    markUnread = true;
+  });
   void (async () => {
     let answer;
     let handedOver: (() => void) | undefined;
@@ -158,7 +150,7 @@ export function giveKeyring(a: KeyringAnswer): void {
         // The company is founded and its seat kept in the saved keys before anything is answered; only then is the
         // release made, for the label drawn.
         const label = drawCompanyLabel();
-        const founded = await foundTheCompanyInTheWallet({ identity, request, label, marks: keyringMarksFor(secret) });
+        const founded = await foundTheCompanyInTheWallet({ identity, request, label, marks });
         answer = withTheKeysRead(
           withTheFounding(
             keyringReleaseFor(
@@ -174,58 +166,51 @@ export function giveKeyring(a: KeyringAnswer): void {
         );
       } else {
         const released = keyringReleaseFor(identity, asked, at, (address) => addressesHeld.has(address));
-        const here = keysReadForThePage({ identity, request, marks: keyringMarksFor(secret) });
+        const here = keysReadForThePage({ identity, request, marks });
         answer = here === null ? released : withTheKeysRead(released, { ...here.read, indexer: THIS_WALLETS_INDEXER });
         handedOver = here?.handedOver;
+        // The page is given nothing before this device has noted the copy of the saved keys it opened.
+        await here?.noted;
       }
       refuseIfItCarriesASecret(answer);
     } catch (e) {
       releasing.current = null;
-      setProblem(e instanceof Error ? e.message : 'Nothing has been given.');
+      const why = e instanceof Error ? e.message : 'Nothing has been given.';
+      setProblem(markUnread ? `${why} ${say(MARK_UNREAD)}` : why);
       return;
     }
     // A company's key in the answer is written down as any is, a just-founded company's included; the keyring key has no
     // company, and nothing about it is written down.
-    const next =
+    const given: Release | null =
       answer.company === null
         ? null
-        : recordRelease(
-            profile,
-            {
-              at,
-              nonce: request.nonce,
-              recipient: {
-                origin: request.requester.origin,
-                name: request.requester.name,
-                rdns: request.requester.rdns
-              },
-              company: answer.company,
-              account: answer.account
+        : {
+            at,
+            nonce: request.nonce,
+            recipient: {
+              origin: request.requester.origin,
+              name: request.requester.name,
+              rdns: request.requester.rdns
             },
-            at
-          );
+            company: answer.company,
+            account: answer.account
+          };
     // A founding is written down before it is answered: only a label this record says the wallet drew can be finished
     // here, so a founding that cannot be written down is not answered.
-    if (request.drawLabel && next !== null) {
-      try {
-        await save(port, identity, next);
-      } catch {
-        releasing.current = null;
-        setProblem(
-          'This wallet could not write down the company it was starting, so nothing was created and nothing was given. ' +
-            "Check that this browser keeps this site's data (not a private window, and with room left), then press again."
-        );
-        return;
-      }
+    const writtenDown = (release: Release) => keepProfile((held) => recordRelease(held, release, at));
+    if (request.drawLabel && given !== null && (await writtenDown(given)).failed !== null) {
+      releasing.current = null;
+      setProblem(
+        'This wallet could not write down the company it was starting, so nothing was created and nothing was given. ' +
+          "Check that this browser keeps this site's data (not a private window, and with room left), then press again."
+      );
+      return;
     }
     if (channel.answer(answer)) handedOver?.();
     setSentAt(at);
+    if (markUnread) setProblem(say(MARK_UNREAD));
     setGivenCompany(answer.company === null ? null : { company: answer.company, account: answer.account });
-    if (next === null) return;
-    setProfile(next);
-    if (request.drawLabel) return;
-    void save(port, identity, next).catch(() =>
-      setProblem('The key was given, and this wallet could not write down that it was.')
-    );
+    if (given === null || request.drawLabel) return;
+    if ((await writtenDown(given)).failed !== null) setProblem(GIVEN_AND_NOT_WRITTEN);
   })();
 }

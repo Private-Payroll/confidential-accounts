@@ -17,26 +17,17 @@ import type {
 } from '@midnightntwrk/wallet-sdk-unshielded-wallet';
 import type { Identity } from 'midnight-identity';
 
-import { isWalletAccount } from '../accounts/subwallets.js';
+import { assertWalletAccount } from '../accounts/subwallets.js';
 import { INDEXER_HTTP_URL, INDEXER_WS_URL, NETWORK } from '../config.js';
 import { describeFailure } from '../lib/failure-text.js';
 import type { BalanceEngine, BalanceState } from './balance.js';
 import { withOwnClock } from './balance.js';
 import { splitShielded } from './shielded-tokens.js';
 
-const guardAccount = (account: number): void => {
-  if (!isWalletAccount(account)) {
-    throw new Error(
-      `account ${account} is not a wallet this interface offers` +
-        (account === 1 ? ' — account 1 is the authority compartment, never a wallet.' : '.')
-    );
-  }
-};
-
 /** The SDK's keystore over the account's NIGHT key. The kind is part of the address: the same bytes under another kind
  * name an address this wallet never shows. */
 export function unshieldedKeystoreFor(identity: Identity, account: number): UnshieldedKeystore {
-  guardAccount(account);
+  assertWalletAccount(account);
   return createKeystore({ kind: 'schnorr', secret: identity.moneyAt(account).night }, NETWORK);
 }
 

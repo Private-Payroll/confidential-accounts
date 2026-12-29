@@ -16,16 +16,17 @@ import {
 } from 'midnight-identity/profile/records-key';
 import type { RecordsKeyRequest } from 'midnight-identity/profile/request';
 import { parseAsk } from 'midnight-identity/profile/request';
-import { load } from 'midnight-identity/profile/store';
+import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
 import type { ComponentProps } from 'react';
 import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { liveLeafReader } from '../chain/seat-leaf.js';
+import { aBrowserWith } from '../testing/open-wallet.js';
 import { recordingChannel } from '../testing/recording-channel.js';
 import { act, cleanup, fireEvent, render } from '../testing/render.js';
 import { watchedOpener } from '../testing/settled-channel.js';
-import { watchedStore } from '../testing/settled-store.js';
+import { allKept } from '../testing/wallets-here.js';
 import { Approve } from './approve.js';
 import { ApproveRecordsKey, type VaultReader } from './approve-records-key.js';
 import type { LabelReader } from './company-on-chain.js';
@@ -36,6 +37,7 @@ import type { LabelReader } from './company-on-chain.js';
 
 const NOW = 1_755_000_000_000;
 const identity = identityFromWords(TEST_MNEMONIC);
+const SECRET = secretFromWords(TEST_MNEMONIC);
 const ORIGIN = 'https://payroll-a.example';
 const CO = companyLabelFrom('co_1f2e3d4c5b6a79880a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071');
 const OTHER = companyLabelFrom('co_54ef954a25aefff8e1675af10a852ef29d5de5c63a51b64b978bf7bd0eaeca4e');
@@ -141,6 +143,10 @@ const draw = async (
 };
 const button = (c: HTMLElement) => c.querySelector<HTMLButtonElement>('[data-sign-records-key]')!;
 
+let browser: TestBrowser;
+beforeEach(async () => {
+  browser = await aBrowserWith(SECRET);
+});
 afterEach(() => {
   cleanup();
 });
@@ -351,17 +357,9 @@ describe('THE SCREEN FOR SIGNING A RECORDS KEY FOR A SEAT', () => {
         },
         removeEventListener: () => undefined
       };
-      const port = watchedStore();
+      const before = await allKept(browser);
       const { container } = render(
-        <Approve
-          identity={identity}
-          secret={secretFromWords(TEST_MNEMONIC)}
-          port={port}
-          view={view}
-          now={() => NOW}
-          readLabel={joined}
-          embedder={ORIGIN}
-        />
+        <Approve identity={identity} secret={SECRET} view={view} now={() => NOW} readLabel={joined} embedder={ORIGIN} />
       );
       const wire = {
         schema: 'midnight-identity/disclosure-request/v1',
@@ -382,8 +380,7 @@ describe('THE SCREEN FOR SIGNING A RECORDS KEY FOR A SEAT', () => {
       /* RED WHEN: the approval screen hands the window a pin it read from anywhere but the saved keys, or offers to keep one. */
       expect(sign(container).disabled).toBe(true);
       expect(container.querySelector('[data-confirm-fingerprint]')).toBeNull();
-      const opened = await load(port, identity);
-      expect(opened.of === 'profile' ? 'pinned' in opened.profile : false).toBe(false);
+      expect(await allKept(browser)).toBe(before);
     });
   });
 
@@ -406,15 +403,7 @@ describe('THE SCREEN FOR SIGNING A RECORDS KEY FOR A SEAT', () => {
       removeEventListener: () => undefined
     };
     const { container } = render(
-      <Approve
-        identity={identity}
-        secret={secretFromWords(TEST_MNEMONIC)}
-        port={watchedStore()}
-        view={view}
-        now={() => NOW}
-        readLabel={chain()}
-        embedder={ORIGIN}
-      />
+      <Approve identity={identity} secret={SECRET} view={view} now={() => NOW} readLabel={chain()} embedder={ORIGIN} />
     );
     const wire = {
       schema: 'midnight-identity/disclosure-request/v1',

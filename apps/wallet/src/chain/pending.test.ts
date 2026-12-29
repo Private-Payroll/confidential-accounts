@@ -1,108 +1,269 @@
 // @vitest-environment jsdom
-import { Buffer as PolyfillBuffer } from 'buffer/';
+/** The record of a payment on its way: sealed before it is sent, settled by the chain alone, and holding a second one back. */
 import { newSecret } from 'midnight-identity';
+import { walletIdOf, WalletKinds } from 'midnight-identity/store';
+import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
 import { LANDS_BY_MARGIN_MS } from 'vaults-core/midnight/intent-lifetime.js';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { PendingDraft, PendingOutcome, PendingSend, ResolutionDoors } from './pending.js';
+import { aBrowserWith } from '../testing/open-wallet.js';
+import { allKept, aSecondTab, aWalletHere, loadedAgain } from '../testing/wallets-here.js';
 import {
-  dismissPendingSend,
-  duplicateUnresolved,
-  loadPendingSends,
-  observedPendingGuard,
+  letGoOfUnread,
   outcomeOfAnswer,
-  pendingGuardFor,
+  readSends,
+  type ResolutionDoors,
   resolvePendingSends,
-  settlePendingSend,
-  throwawayPendingGuard,
-  unresolvedPendingSends,
-  writePendingSend
+  type SendDraft,
+  sendRecordsFor,
+  throwawaySendRecords,
+  understoodSend
 } from './pending.js';
 import { answerFromTransactions, isKnownStatus, ownPartOf } from './seen-on-the-chain.js';
 
-/* The record of a payment on its way: kept before it is sent, settled by the chain alone, and holding a second one back. */
+const askIndexer = vi.hoisted(() => vi.fn());
+vi.mock('@midnightntwrk/wallet-sdk-indexer-client/effect', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  QueryRunner: { runPromise: askIndexer }
+}));
 
-(globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
+const DAY_MS = 86_400_000;
+const PAYEE = 'mn_addr_stagenet1recipient';
+const PAYMENT = { recipientBech32: PAYEE, stars: 25_000_000n };
+const SENT = { name: 'sent', at: 1 } as const;
+const FAILED = { name: 'failed', at: 1, reason: 'the chain said no' } as const;
+const NONE: ReadonlySet<string> = new Set();
 
-const draft = (over: Partial<PendingDraft> = {}): PendingDraft => ({
-  identifiers: ['aa11', 'bb22'],
-  account: 0,
+const draft = (key = 'aa11', over: Partial<SendDraft> = {}): SendDraft => ({
+  identifiers: [key, `${key}-b`],
   kind: 'unshielded',
-  recipientBech32: 'mn_addr_stagenet1recipient',
-  stars: 25_000_000n,
+  ...PAYMENT,
   feeSpecks: 681_461_485_385_268n,
   ttlAt: Date.now() + 60 * 60 * 1000,
   ...over
 });
 
-beforeEach(() => {
-  localStorage.clear();
+const secret = newSecret();
+const id = walletIdOf(secret);
+const records = sendRecordsFor(secret, 3);
+const kept = async () => (await readSends(secret)).records;
+const keysKept = async () => (await kept()).map((r) => r.key);
+
+let browser: TestBrowser;
+beforeEach(async () => {
+  vi.restoreAllMocks();
+  browser = await aBrowserWith(secret);
 });
 
-describe("the record survives, and it is the account's own", () => {
-  it('written, read back, exact — bigints and all', () => {
-    const secret = newSecret();
-    writePendingSend(secret, draft());
-    const [record] = loadPendingSends(secret);
-    if (!record) throw new Error('nothing was written');
-    expect(record.key).toBe('aa11');
-    expect(record.identifiers).toEqual(['aa11', 'bb22']);
-    expect(record.stars).toBe('25000000');
-    expect(record.outcome).toBeNull();
-    expect(record.ttlAt).toBeGreaterThan(Date.now());
-  });
+interface RawSend {
+  readonly key: IDBValidKey;
+  readonly row: Readonly<Record<string, unknown>>;
+}
+/** The rows of payments as the browser holds them, read past the store. */
+async function rawSends(): Promise<readonly RawSend[]> {
+  const keys = await browser.raw('midnight-wallet', 'records', 'readonly', (s) => s.getAllKeys());
+  const rows = await browser.raw<RawSend['row'][]>('midnight-wallet', 'records', 'readonly', (s) => s.getAll());
+  return keys.flatMap((key, i) =>
+    Array.isArray(key) && key[1] === WalletKinds.sends.name ? [{ key, row: rows[i] ?? {} }] : []
+  );
+}
+/** Changes the one payment's row past the store, and loads the page again with the wallet open. */
+async function rawSendEdited(over: Readonly<Record<string, unknown>>): Promise<void> {
+  const [only] = await rawSends();
+  if (only === undefined) throw new Error('no payment is kept');
+  await browser.raw('midnight-wallet', 'records', 'readwrite', (s) => s.put({ ...only.row, ...over }, only.key));
+  await loadedAgain(browser);
+  await walletStore().openRoot(id);
+}
 
-  it("another account's pending payment is never shown here", () => {
-    const mine = newSecret();
+describe('the record of a payment', () => {
+  it('is read back exact, belongs to one wallet, and says nothing to who holds the device', async () => {
+    await records.write(draft(), NONE);
+    const [record] = await kept();
+    expect(record).toMatchObject({ key: 'aa11', identifiers: ['aa11', 'aa11-b'], account: 3, stars: '25000000' });
+    expect(record?.outcome).toBeNull();
     const theirs = newSecret();
-    writePendingSend(theirs, draft());
-    expect(loadPendingSends(mine)).toEqual([]);
-    /* And writing mine does not disturb theirs. */
-    writePendingSend(mine, draft({ identifiers: ['cc33'] }));
-    expect(loadPendingSends(theirs).length).toBe(1);
-    expect(loadPendingSends(mine).length).toBe(1);
+    await walletStore().openRoot(await aWalletHere({ secret: theirs }));
+    expect(await readSends(theirs)).toEqual({ records: [], unread: [] });
+    // RED WHEN: the payee, the amount or the transaction can be read without the wallet's key.
+    const all = await allKept(browser);
+    for (const told of [PAYEE, '25000000', 'aa11']) expect(all).not.toContain(told);
   });
 
-  it('a damaged entry is skipped; the healthy ones still answer', () => {
-    const secret = newSecret();
-    writePendingSend(secret, draft());
-    const raw: unknown[] = JSON.parse(localStorage.getItem('midnight-identity:pending-sends') ?? '[]');
-    localStorage.setItem('midnight-identity:pending-sends', JSON.stringify([...raw, { half: 'a record' }, 42]));
-    expect(loadPendingSends(secret).length).toBe(1);
+  it('is kept for one day past the hour of its payment, said at every write', async () => {
+    const ttlAt = Date.now() + 60 * 60 * 1000;
+    const until = Math.ceil((ttlAt + DAY_MS) / DAY_MS) * DAY_MS;
+    await records.write(draft('aa11', { ttlAt }), NONE);
+    expect((await rawSends())[0]?.row['until']).toBe(until);
+    await records.settle('aa11', SENT);
+    await understoodSend(secret, 'aa11');
+    expect((await rawSends())[0]?.row['until']).toBe(until);
   });
 
-  it('settle keeps the record until a person dismisses it — an answer must find somebody', () => {
-    const secret = newSecret();
-    writePendingSend(secret, draft());
-    settlePendingSend(secret, 'aa11', { name: 'sent', at: Date.now() });
-    expect(loadPendingSends(secret)[0]?.outcome?.name).toBe('sent');
-    expect(unresolvedPendingSends(secret)).toEqual([]);
-    dismissPendingSend(secret, 'aa11');
-    expect(loadPendingSends(secret)).toEqual([]);
+  it('is settled once, and Understood marks it and leaves it there', async () => {
+    await records.write(draft(), NONE);
+    await understoodSend(secret, 'aa11');
+    // RED WHEN: a payment with no outcome can be hidden.
+    expect((await kept())[0]?.understood).toBe(false);
+    await records.settle('aa11', SENT);
+    await records.settle('aa11', FAILED);
+    expect((await kept())[0]?.outcome).toEqual(SENT);
+    await understoodSend(secret, 'aa11');
+    expect((await kept())[0]).toMatchObject({ understood: true, outcome: SENT });
+  });
+
+  it('is dropped by the next payment once settled, understood and past its day, and never before all three', async () => {
+    const old = Date.now() - 3 * DAY_MS;
+    for (const key of ['over', 'unseen', 'open'])
+      await records.write(draft(key, { ttlAt: old, recipientBech32: key }), NONE);
+    await records.write(draft('young', { recipientBech32: 'young' }), NONE);
+    for (const key of ['over', 'unseen', 'young']) await records.settle(key, SENT);
+    for (const key of ['over', 'open', 'young']) await understoodSend(secret, key);
+    const [open] = (await kept()).filter((r) => r.key === 'open');
+    const row = { kind: WalletKinds.sends, sub: ['open'], value: { ...open, understood: true }, until: old };
+    await walletStore()
+      .of(id)
+      .change([row], () => ({ put: [row], answer: undefined }));
+    await records.write(draft('next'), NONE);
+    // RED WHEN: time alone takes away a payment the chain has not settled, or one nobody has seen the end of.
+    expect((await keysKept()).sort()).toEqual(['next', 'open', 'unseen', 'young']);
+  });
+
+  it('is refused for a payment the chain could never be asked about', async () => {
+    await expect(records.write(draft('x', { identifiers: [] }), NONE)).rejects.toThrow(/no identifier/u);
+    expect(await kept()).toEqual([]);
   });
 });
 
-describe('the double-send question', () => {
-  it('same recipient, same exact amount, unresolved: yes; anything else: no', () => {
-    const secret = newSecret();
-    writePendingSend(secret, draft());
-    expect(duplicateUnresolved(secret, 'mn_addr_stagenet1recipient', 25_000_000n)).toBe(true);
-    expect(duplicateUnresolved(secret, 'mn_addr_stagenet1recipient', 25_000_001n)).toBe(false);
-    expect(duplicateUnresolved(secret, 'mn_addr_stagenet1other', 25_000_000n)).toBe(false);
-    /* Resolution unlocks the payment again. */
-    settlePendingSend(secret, 'aa11', { name: 'sent', at: Date.now() });
-    expect(duplicateUnresolved(secret, 'mn_addr_stagenet1recipient', 25_000_000n)).toBe(false);
+describe('a record as this version of the wallet writes it', () => {
+  /** Kept as text: a payment may be on its way in somebody's browser on the day a later version is loaded. */
+  const WRITTEN = `{
+    "key": "aa11", "identifiers": ["aa11", "aa11-b"], "account": 3, "kind": "unshielded",
+    "recipientBech32": "mn_addr_stagenet1recipient", "stars": "25000000", "feeSpecks": "681461485385268",
+    "submittedAt": 1798500000000, "ttlAt": 1798503600000, "outcome": null, "understood": false
+  }`;
+
+  it('is still read, and still stops the same payment', async () => {
+    const value: unknown = JSON.parse(WRITTEN);
+    const row = { kind: WalletKinds.sends, sub: ['aa11'], value, until: 1_798_590_000_000 };
+    await walletStore()
+      .of(id)
+      .change([row], () => ({ put: [row], answer: undefined }));
+    // RED WHEN: a field added later is asked for, so a whole record reads as damaged and stops every payment.
+    expect(await readSends(secret)).toEqual({ records: [value], unread: [] });
+    await expect(records.atThePress(PAYMENT)).rejects.toMatchObject({ code: 'on-its-way' });
   });
 
-  it("the rehearsal's throwaway guard behaves the same and touches no storage", () => {
-    const guard = throwawayPendingGuard();
-    guard.write({ ...draft(), stars: 1n });
-    expect(guard.duplicateUnresolved('mn_addr_stagenet1recipient', 1n)).toBe(true);
-    guard.settle('aa11', { name: 'sent', at: Date.now() });
-    expect(guard.duplicateUnresolved('mn_addr_stagenet1recipient', 1n)).toBe(false);
-    expect(localStorage.getItem('midnight-identity:pending-sends')).toBeNull();
+  it('holds these fields and no other', async () => {
+    await records.write(draft(), NONE);
+    const wrote: unknown = JSON.parse(WRITTEN);
+    expect(Object.keys((await kept())[0] ?? {}).sort()).toEqual(Object.keys(wrote ?? {}).sort());
   });
 });
+
+describe('the same payment, to one person for one amount', () => {
+  it('is refused at the press and at the write while it has no outcome, and another one is not', async () => {
+    await records.write(draft(), NONE);
+    await expect(records.atThePress(PAYMENT)).rejects.toMatchObject({ code: 'on-its-way' });
+    await expect(records.write(draft('bb22'), new Set(['aa11']))).rejects.toMatchObject({ code: 'on-its-way' });
+    expect(await keysKept()).toEqual(['aa11']);
+    expect(await records.atThePress({ ...PAYMENT, stars: 25_000_001n })).toEqual(NONE);
+    expect(await records.atThePress({ ...PAYMENT, recipientBech32: 'mn_addr_stagenet1other' })).toEqual(NONE);
+  });
+
+  it('may be made again once the first ended before the press', async () => {
+    await records.write(draft(), NONE);
+    await records.settle('aa11', SENT);
+    const before = await records.atThePress(PAYMENT);
+    expect([...before]).toEqual(['aa11']);
+    await records.write(draft('bb22'), before);
+    expect(await kept()).toHaveLength(2);
+  });
+
+  it('stops at one that left and landed after the press, understood or not, and not at one that failed', async () => {
+    const before = await records.atThePress(PAYMENT);
+    await records.write(draft('failed'), before);
+    await records.settle('failed', FAILED);
+    await records.write(draft('landed'), before);
+    await records.settle('landed', SENT);
+    await understoodSend(secret, 'landed');
+    // RED WHEN: an old confirm screen pays again what another tab paid and the person has already seen.
+    await expect(records.write(draft('second'), before)).rejects.toMatchObject({ code: 'already-sent' });
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 60 * 60 * 1000);
+    await expect(records.write(draft('second'), before)).rejects.toMatchObject({ code: 'already-sent' });
+    expect((await keysKept()).sort()).toEqual(['failed', 'landed']);
+  });
+
+  it('written from two tabs at once is written once', async () => {
+    const tab = await aSecondTab(browser, secret);
+    const theirs = tab.sendRecordsFor(secret, 0);
+    const [here, there] = [await records.atThePress(PAYMENT), await theirs.atThePress(PAYMENT)];
+    const both = await Promise.allSettled([records.write(draft('here'), here), theirs.write(draft('there'), there)]);
+    // RED WHEN: the look is made outside the transaction that writes, so both tabs find nothing.
+    expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(both.find((r) => r.status === 'rejected')).toMatchObject({ reason: { code: 'on-its-way' } });
+    expect(await kept()).toHaveLength(1);
+    tab.store.close();
+  });
+
+  it('is still refused in a wallet kept here again after its site data was cleared', async () => {
+    await records.write(draft(), NONE);
+    await browser.clearSiteData();
+    await expect(records.atThePress(PAYMENT)).rejects.toMatchObject({ code: 'gone' });
+    await walletStore().landWallet({ root: secret, arrived: 'made', seen: [] });
+    await expect(records.atThePress(PAYMENT)).rejects.toMatchObject({ code: 'on-its-way' });
+  });
+
+  it('is refused the same way in a rehearsal, which writes nothing to the store', async () => {
+    const pretend = throwawaySendRecords();
+    await pretend.write(draft(), await pretend.atThePress(PAYMENT));
+    await expect(pretend.atThePress(PAYMENT)).rejects.toMatchObject({ code: 'on-its-way' });
+    await pretend.settle('aa11', SENT);
+    expect([...(await pretend.atThePress(PAYMENT))]).toEqual(['aa11']);
+    expect(await rawSends()).toEqual([]);
+  });
+});
+
+describe('a record that cannot be opened', () => {
+  it('stops every payment until the person lets it go by the name it is stored under', async () => {
+    await records.write(draft(), NONE);
+    await rawSendEdited({ value: { iv: new Uint8Array(12), sealed: new Uint8Array(40) } });
+    const other = { ...PAYMENT, recipientBech32: 'mn_addr_stagenet1other' };
+    // RED WHEN: a row that does not open reads as none.
+    await expect(records.atThePress(other)).rejects.toMatchObject({ code: 'unread' });
+    await expect(records.write(draft('bb22', other), NONE)).rejects.toMatchObject({ code: 'unread' });
+    const { unread } = await readSends(secret);
+    expect(unread).toMatchObject([{ newer: false }]);
+    if (unread[0] === undefined) throw new Error('nothing to let go');
+    await letGoOfUnread(secret, unread[0].stored);
+    expect(await records.atThePress(other)).toEqual(NONE);
+    expect(await rawSends()).toEqual([]);
+  });
+
+  it('stays when a newer wallet wrote it, and says to reload', async () => {
+    await records.write(draft(), NONE);
+    await rawSendEdited({ v: 99 });
+    await expect(records.atThePress(PAYMENT)).rejects.toMatchObject({ code: 'newer' });
+    const [row] = (await readSends(secret)).unread;
+    expect(row?.newer).toBe(true);
+    await expect(letGoOfUnread(secret, row?.stored ?? never())).rejects.toMatchObject({ code: 'newer' });
+    expect(await rawSends()).toHaveLength(1);
+  });
+
+  it('is not let go when it is a payment that opens', async () => {
+    await records.write(draft(), NONE);
+    const [found] = await walletStore()
+      .of(id)
+      .read([{ kind: WalletKinds.sends, under: [] }]);
+    await letGoOfUnread(secret, found?.[0]?.sub ?? never());
+    expect(await keysKept()).toEqual(['aa11']);
+  });
+});
+
+function never(): never {
+  throw new Error('no row was found');
+}
 
 describe('what one chain answer means — shared by the engine and the home screen', () => {
   const record = { ttlAt: 1_000_000 };
@@ -110,7 +271,10 @@ describe('what one chain answer means — shared by the engine and the home scre
     expect(outcomeOfAnswer(record, { found: true, status: 'SUCCESS' }, 0)?.name).toBe('sent');
     const failed = outcomeOfAnswer(record, { found: true, status: 'FAILURE' }, 0);
     expect(failed?.name).toBe('failed');
-    expect(failed?.name === 'failed' && failed.reason).toMatch(/FAILURE/u);
+    /* RED WHEN: the person reads the chain's own status, or a part's number, in place of what became of the money. */
+    expect(failed?.name === 'failed' && failed.reason).toBe(
+      'The network refused this payment, so the money was not sent. The network fee may still have been used. Before you send it again, check that the address and amount are right.'
+    );
     expect(outcomeOfAnswer(record, { found: true, status: 'PARTIAL_SUCCESS' }, 0)?.name).toBe('failed');
   });
 
@@ -119,206 +283,146 @@ describe('what one chain answer means — shared by the engine and the home scre
     expect(outcomeOfAnswer(record, { found: false }, 1_000_000 + LANDS_BY_MARGIN_MS)).toBeNull();
   });
 
-  it('not found PAST the TTL (plus margin) settles as failed — the middle must end', () => {
-    const outcome = outcomeOfAnswer(record, { found: false }, 1_000_001 + LANDS_BY_MARGIN_MS);
-    expect(outcome?.name).toBe('failed');
-    expect(outcome?.name === 'failed' && outcome.reason).toMatch(/can no longer be included/u);
-  });
-
-  it('that failure NEVER claims nothing moved, and never says sending again is safe', () => {
-    /* RED WHEN: the words say what the chain did, when all that is known is that it has not shown the payment. */
-    const outcome = outcomeOfAnswer(record, { found: false }, 1_000_001 + LANDS_BY_MARGIN_MS);
-    const reason = outcome?.name === 'failed' ? outcome.reason : '';
-    expect(reason).not.toMatch(/[Nn]othing moved/u);
-    expect(reason).not.toMatch(/safe to send/u);
-    expect(reason).toMatch(/NOT known/u);
-    expect(reason).toMatch(/silence/u);
+  it('not found PAST the TTL (plus margin) ends as not confirmed, never as failed', () => {
+    /* RED WHEN: silence is told as "did not go through", so a payment that may have landed is sent again. */
+    expect(outcomeOfAnswer(record, { found: false }, 1_000_001 + LANDS_BY_MARGIN_MS, 5)).toEqual({
+      name: 'unconfirmed',
+      at: 5
+    });
   });
 
   it('NO answer at all is not "not found" — silence never becomes failed', () => {
-    /* null answer = every ask threw. Even a TTL long past decides nothing,
-     * because "the indexer was unreachable" says nothing about the chain. */
+    /* No answer means every ask threw, which says nothing about the chain even long past the deadline. */
     expect(outcomeOfAnswer(record, null, 1_000_001 + LANDS_BY_MARGIN_MS)).toBeNull();
   });
 });
 
+describe('a payment the chain never showed', () => {
+  const silentPast = (ttlAt: number): ResolutionDoors => ({
+    status: () => Promise.resolve({ found: false }),
+    newestBlockTime: () => Promise.resolve(ttlAt + 2 * LANDS_BY_MARGIN_MS),
+    now: Date.now
+  });
+  const ended = async (ttlAt = Date.now() - 60_000): Promise<void> => {
+    await records.write(draft('aa11', { ttlAt }), NONE);
+    await resolvePendingSends(secret, silentPast(ttlAt));
+  };
+
+  it('ends past its deadline as not confirmed, never as failed', async () => {
+    await ended();
+    expect((await kept())[0]?.outcome?.name).toBe('unconfirmed');
+  });
+
+  it('is settled as the chain says when it is shown before its deadline', async () => {
+    await records.write(draft(), NONE);
+    const shows = (status: string): ResolutionDoors => ({
+      ...silentPast(0),
+      status: () => Promise.resolve({ found: true, status })
+    });
+    await resolvePendingSends(secret, shows('FAILURE'));
+    expect((await kept())[0]?.outcome?.name).toBe('failed');
+  });
+
+  it('stops the same payment until Understood, and an older press for good; then it may be paid on purpose', async () => {
+    const older = await records.atThePress(PAYMENT);
+    await ended();
+    await expect(records.atThePress(PAYMENT)).rejects.toMatchObject({ code: 'not-confirmed' });
+    await expect(records.write(draft('bb22'), older)).rejects.toMatchObject({ code: 'not-confirmed' });
+    await understoodSend(secret, 'aa11');
+    await expect(records.write(draft('bb22'), older)).rejects.toMatchObject({ code: 'already-sent' });
+    // RED WHEN: somebody can never pay this person this amount again.
+    await records.write(draft('bb22'), await records.atThePress(PAYMENT));
+    expect((await keysKept()).sort()).toEqual(['aa11', 'bb22']);
+  });
+});
+
+describe('an indexer that takes a question and never answers', () => {
+  it('is given up after a while, so the next payment is still looked at', async () => {
+    await records.write(draft('hangs'), NONE);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await records.write(draft('answered', { recipientBech32: 'mn_addr_stagenet1other' }), NONE);
+    const order = await keysKept();
+    const asked: string[] = [];
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      // The first record asked about hangs, whichever it is; the block and the other one answer.
+      askIndexer.mockImplementation((_query: unknown, variables: { transactionId?: string }) => {
+        const { transactionId } = variables;
+        if (transactionId === undefined) return Promise.resolve({ block: null });
+        asked.push(transactionId);
+        if (transactionId.startsWith(order[0] ?? '')) return new Promise(() => undefined);
+        const landed = { __typename: 'RegularTransaction', transactionResult: { status: 'SUCCESS' } };
+        return Promise.resolve({ transactions: [landed] });
+      });
+      const looking = resolvePendingSends(secret);
+      await vi.waitFor(() => expect(asked).toHaveLength(1));
+      // RED WHEN: a question has no end, so one that hangs keeps every later record from being settled.
+      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.waitFor(() => expect(asked).toHaveLength(2));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect((await looking).map((r) => r.key)).toEqual([order[1]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('resolution runs by itself and believes only answers', () => {
+  const chainSays = (status: ResolutionDoors['status']): ResolutionDoors => ({
+    status,
+    newestBlockTime: async () => Date.now(),
+    now: Date.now
+  });
+
   it('settles what the chain confirms, leaves the silent one alone', async () => {
-    const secret = newSecret();
-    writePendingSend(secret, draft({ identifiers: ['found1'] }));
-    writePendingSend(
+    await records.write(draft('found1'), NONE);
+    await records.write(draft('quiet1', { recipientBech32: 'mn_addr_stagenet1other' }), NONE);
+    const settled = await resolvePendingSends(
       secret,
-      draft({
-        identifiers: ['quiet1'],
-        recipientBech32: 'mn_addr_stagenet1other'
-      })
+      chainSays(async (asked) => (asked === 'found1' ? { found: true, status: 'SUCCESS' } : { found: false }))
     );
-    const doors: ResolutionDoors = {
-      status: async (id) => (id === 'found1' ? { found: true, status: 'SUCCESS' } : { found: false }),
-      newestBlockTime: async () => Date.now(),
-      now: Date.now
-    };
-    const settled = await resolvePendingSends(secret, doors);
     expect(settled.map((r) => r.key)).toEqual(['found1']);
-    expect(unresolvedPendingSends(secret).map((r) => r.key)).toEqual(['quiet1']);
+    expect((await kept()).filter((r) => r.outcome === null).map((r) => r.key)).toEqual(['quiet1']);
   });
 
   it('an indexer that cannot be reached resolves NOTHING — even past the TTL', async () => {
-    const secret = newSecret();
-    writePendingSend(secret, draft({ ttlAt: Date.now() - 24 * 60 * 60 * 1000 }));
-    const settled = await resolvePendingSends(secret, {
-      status: async () => {
-        throw new Error('the indexer is down');
-      },
-      newestBlockTime: async () => Date.now(),
-      now: Date.now
-    });
-    expect(settled).toEqual([]);
-    expect(unresolvedPendingSends(secret).length).toBe(1);
+    await records.write(draft('aa11', { ttlAt: Date.now() - DAY_MS }), NONE);
+    const down = chainSays(() => Promise.reject(new Error('the indexer is down')));
+    expect(await resolvePendingSends(secret, down)).toEqual([]);
+    expect((await kept())[0]?.outcome).toBeNull();
   });
 
   it('a second identifier answers when the first is silent', async () => {
-    const secret = newSecret();
-    writePendingSend(secret, draft({ identifiers: ['dead1', 'live2'] }));
-    const settled = await resolvePendingSends(secret, {
-      status: async (id) => {
-        if (id === 'dead1') throw new Error('no answer');
+    await records.write(draft('dead1', { identifiers: ['dead1', 'live2'] }), NONE);
+    const settled = await resolvePendingSends(
+      secret,
+      chainSays(async (asked) => {
+        if (asked === 'dead1') throw new Error('no answer');
         return { found: true, status: 'SUCCESS' };
-      },
-      newestBlockTime: async () => Date.now(),
-      now: Date.now
-    });
+      })
+    );
     expect(settled[0]?.outcome?.name).toBe('sent');
   });
 
-  it('the guard the engine holds writes through to the same store', () => {
-    const secret = newSecret();
-    const guard = pendingGuardFor(secret, 3);
-    guard.write({
-      identifiers: ['gg77'],
-      kind: 'unshielded',
-      recipientBech32: 'mn_addr_stagenet1recipient',
-      stars: 5n,
-      feeSpecks: 1n,
-      ttlAt: Date.now() + 1000
+  it('one that cannot be settled now does not stop the next, and says why in the console', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await records.write(draft('first'), NONE);
+    await records.write(draft('second', { recipientBech32: 'mn_addr_stagenet1other' }), NONE);
+    let asked = 0;
+    const settled = await resolvePendingSends(secret, {
+      ...chainSays(async () => {
+        asked += 1;
+        // The browser is full for the first of the two and has room again for the second.
+        browser.fill(asked === 1 ? 'for-good' : 'freed');
+        return { found: true, status: 'SUCCESS' };
+      })
     });
-    expect(loadPendingSends(secret)[0]?.account).toBe(3);
-    guard.settle('gg77', { name: 'failed', at: Date.now(), reason: 'test' });
-    expect(loadPendingSends(secret)[0]?.outcome?.name).toBe('failed');
+    expect(settled).toHaveLength(1);
+    expect((await kept()).filter((r) => r.outcome === null)).toHaveLength(1);
+    expect(warned.mock.calls[0]?.[1]).toMatchObject({ code: 'full' });
   });
 });
 
-/* The doors a real send is driven through, judged by what the record holds and never by what a stand-in chain accepts. */
-describe('the watched guard reads the record back off disk', () => {
-  const observerSpy = () => {
-    const wrote: PendingSend[] = [];
-    const settled: { key: string; outcome: PendingOutcome }[] = [];
-    return {
-      wrote,
-      settled,
-      observer: {
-        wrote: (r: PendingSend) => {
-          wrote.push(r);
-        },
-        settled: (key: string, outcome: PendingOutcome) => {
-          settled.push({ key, outcome });
-        }
-      }
-    };
-  };
-
-  it('THE PIN: what the run reports is what STORAGE holds, not the draft', () => {
-    const secret = newSecret();
-    const spy = observerSpy();
-    const guard = observedPendingGuard(secret, 0, spy.observer);
-
-    guard.write(draft());
-
-    /* Counted on the store, not taken from the call. */
-    const onDisk = loadPendingSends(secret);
-    expect(onDisk).toHaveLength(1);
-    expect(spy.wrote).toHaveLength(1);
-    expect(spy.wrote[0]).toEqual(onDisk[0]);
-    /* And it is UNRESOLVED at the moment it is written — the whole point is
-     * that a tab dying here leaves an open question, not an answer. */
-    expect(spy.wrote[0]?.outcome).toBeNull();
-  });
-
-  it("THE PIN, sharpened: the STORE's key is reported, not the draft's", () => {
-    /* A draft with no identifiers is where the stored record and the draft part: only the stored one answers a later question. */
-    const secret = newSecret();
-    const spy = observerSpy();
-    observedPendingGuard(secret, 0, spy.observer).write(draft({ identifiers: [] }));
-
-    const onDisk = loadPendingSends(secret)[0];
-    expect(onDisk?.key).toBe('no-identifier:mn_addr_stagenet1recipient:25000000');
-    expect(spy.wrote[0]?.key).toBe(onDisk?.key);
-    expect(spy.wrote[0]?.key).not.toBe('');
-    expect(spy.wrote[0]).toEqual(onDisk);
-  });
-
-  it('THE PIN: the key is an identifier the chain can be asked about', () => {
-    const secret = newSecret();
-    const spy = observerSpy();
-    observedPendingGuard(secret, 0, spy.observer).write(draft());
-    /* RED WHEN: the record's key is not one of its own identifiers, so the chain cannot be asked about it. */
-    expect(spy.wrote[0]?.key).toBe('aa11');
-    expect(spy.wrote[0]?.identifiers).toEqual(['aa11', 'bb22']);
-  });
-
-  it('THE PIN: a write that does not land THROWS, so the engine refuses the send', () => {
-    const secret = newSecret();
-    const spy = observerSpy();
-    const guard = observedPendingGuard(secret, 0, spy.observer);
-
-    /* RED WHEN: storage that takes the write and forgets it is reported as kept. */
-    const realSetItem = Storage.prototype.setItem;
-    Storage.prototype.setItem = function noop() {
-      /* swallowed */
-    };
-    try {
-      expect(() => guard.write(draft())).toThrow(/not in storage/u);
-    } finally {
-      Storage.prototype.setItem = realSetItem;
-    }
-    expect(spy.wrote).toHaveLength(0);
-    expect(loadPendingSends(secret)).toHaveLength(0);
-  });
-
-  it('settling goes through the real guard and is observed with its outcome', () => {
-    const secret = newSecret();
-    const spy = observerSpy();
-    const guard = observedPendingGuard(secret, 0, spy.observer);
-    guard.write(draft());
-    guard.settle('aa11', { name: 'sent', at: 1_000 });
-
-    expect(spy.settled).toEqual([{ key: 'aa11', outcome: { name: 'sent', at: 1_000 } }]);
-    expect(loadPendingSends(secret)[0]?.outcome).toEqual({ name: 'sent', at: 1_000 });
-    /* And a settled record is no longer unresolved, which is what stops the
-     * duplicate guard refusing the NEXT payment for ever. */
-    expect(unresolvedPendingSends(secret)).toHaveLength(0);
-  });
-
-  it('the duplicate guard still refuses the same payment while it is unresolved', () => {
-    const secret = newSecret();
-    const spy = observerSpy();
-    const guard = observedPendingGuard(secret, 0, spy.observer);
-    guard.write(draft());
-    expect(guard.duplicateUnresolved('mn_addr_stagenet1recipient', 25_000_000n)).toBe(true);
-    guard.settle('aa11', { name: 'sent', at: 1_000 });
-    expect(guard.duplicateUnresolved('mn_addr_stagenet1recipient', 25_000_000n)).toBe(false);
-  });
-
-  it("the record is the ACCOUNT's own — another account cannot read it back", () => {
-    const secret = newSecret();
-    const other = newSecret();
-    observedPendingGuard(secret, 0, observerSpy().observer).write(draft());
-    expect(loadPendingSends(secret)).toHaveLength(1);
-    expect(loadPendingSends(other)).toHaveLength(0);
-  });
-});
-
-/* An answer this wallet cannot read is never a definite failure, and a partial success names its parts. */
 describe('an answer this wallet cannot read resolves nothing', () => {
   const ttl = { ttlAt: 1_000_000 };
 
@@ -341,63 +445,6 @@ describe('an answer this wallet cannot read resolves nothing', () => {
     expect(outcomeOfAnswer(ttl, { found: true, status: 'PARTIAL_SUCCESS' }, 0)?.name).toBe('failed');
     expect(isKnownStatus('SUCCESS')).toBe(true);
     expect(isKnownStatus('%future added value')).toBe(false);
-  });
-});
-
-describe('which part failed is READ, not guessed', () => {
-  const ttl = { ttlAt: 1_000_000 };
-  const reasonOf = (answer: Parameters<typeof outcomeOfAnswer>[1]): string => {
-    const outcome = outcomeOfAnswer(ttl, answer, 0);
-    return outcome?.name === 'failed' ? outcome.reason : '';
-  };
-
-  it('THE PIN: the segments the query already selects appear in the answer', () => {
-    const reason = reasonOf({
-      found: true,
-      status: 'PARTIAL_SUCCESS',
-      segments: [
-        { id: 0, success: true },
-        { id: 1, success: false }
-      ]
-    });
-    expect(reason).toContain('part 1 failed');
-    expect(reason).toContain('part 0 succeeded');
-  });
-
-  it('THE PIN: no segments means it SAYS it does not know, and does not guess', () => {
-    const reason = reasonOf({ found: true, status: 'PARTIAL_SUCCESS' });
-    expect(reason).toContain('did not say which part');
-    expect(reason).toContain('does not guess');
-    /* And it must not invent a part number out of nothing. */
-    expect(reason).not.toMatch(/part \d/u);
-  });
-
-  it('an EMPTY segment list is also "did not say" — not "nothing failed"', () => {
-    const reason = reasonOf({ found: true, status: 'FAILURE', segments: [] });
-    expect(reason).toContain('did not say which part');
-  });
-
-  it('the same rule lives here too: this failure does not claim the money is safe', () => {
-    const reason = reasonOf({
-      found: true,
-      status: 'FAILURE',
-      segments: [{ id: 0, success: false }]
-    });
-    expect(reason).not.toMatch(/[Nn]othing moved/u);
-    expect(reason).not.toMatch(/safe to send/u);
-    expect(reason).toContain('block explorer');
-  });
-
-  it('the answer carries segments as the chain gives them, ids and all', () => {
-    const reason = reasonOf({
-      found: true,
-      status: 'PARTIAL_SUCCESS',
-      segments: [
-        { id: 3, success: false },
-        { id: 7, success: false }
-      ]
-    });
-    expect(reason).toContain('part 3, 7 failed');
   });
 });
 
@@ -479,8 +526,7 @@ describe("this wallet's own part of a transaction a fee payer added to", () => {
 
 describe('a payment is over by the time of a block, never by this device', () => {
   it('is kept while no block past its deadline was read, however late the clock here says it is', async () => {
-    const secret = newSecret();
-    writePendingSend(secret, draft({ ttlAt: 1_000_000 }));
+    await records.write(draft('aa11', { ttlAt: 1_000_000 }), NONE);
     const asked: string[] = [];
     const doors = (blockTime: () => Promise<number | null>): ResolutionDoors => ({
       newestBlockTime: async () => {
@@ -514,7 +560,7 @@ describe('a payment is over by the time of a block, never by this device', () =>
       secret,
       doors(async () => 1_000_001 + LANDS_BY_MARGIN_MS)
     );
-    expect(over[0]?.outcome?.name).toBe('failed');
+    expect(over[0]?.outcome?.name).toBe('unconfirmed');
     /* RED WHEN: the payment is looked for before the block that ends it is read, so one that landed between is missed. */
     expect(asked.slice(0, 2)).toEqual(['block', 'payment']);
   });

@@ -1,7 +1,8 @@
+/** The card with the three balances. */
 import type { Identity, Secret } from 'midnight-identity';
 import type { CSSProperties, ReactNode } from 'react';
 import { useContext, useEffect, useRef, useState } from 'react';
-import { Button, Card, CardContent, CardDescription, CardHeader, Input, Label, Separator, Skeleton } from 'vaults-ui';
+import { Button, Card, CardContent, CardDescription, CardHeader, Separator, Skeleton } from 'vaults-ui';
 
 import type { OwnedAddress } from '../accounts/owned-address.js';
 import { defaultNameOf, hueOf, MAIN_ACCOUNT } from '../accounts/subwallets.js';
@@ -9,6 +10,7 @@ import { dustFromSpecks, exactSpecks, exactStars, nightFromStars } from '../chai
 import type { BalanceState, StopBalance } from '../chain/balance.js';
 import { BalanceEnginesContext } from '../chain/balance-context.js';
 import { otherTokenLines, shortColour, smallestUnits } from '../chain/shielded-tokens.js';
+import { RenameForm } from '../components/rename-form.js';
 import { StatusBadge } from '../components/status.js';
 import { INDEXER_HOST } from '../config.js';
 import { GLYPH, Glyph } from '../glyphs.js';
@@ -51,13 +53,12 @@ export function HeroCard({
   readonly secret: Secret;
   readonly owned: OwnedAddress;
   readonly names: Readonly<Record<string, string>>;
-  readonly onRename: (name: string) => void;
+  readonly onRename: (name: string) => Promise<void>;
   readonly onEstablished?: () => void;
 }): ReactNode {
   const { account } = owned;
   const personal = names[String(account)] !== undefined && names[String(account)] !== '';
   const [renaming, setRenaming] = useState(false);
-  const [draft, setDraft] = useState('');
 
   const engines = useContext(BalanceEnginesContext);
   const [shielded, setShielded] = useState<BalanceState | null>(null);
@@ -108,22 +109,28 @@ export function HeroCard({
         identity={identity}
         secret={secret}
         owned={owned}
-        names={names}
         personal={personal}
         renaming={renaming}
-        setDraft={setDraft}
         setRenaming={setRenaming}
       />
 
       <CardContent className="flex flex-col gap-4">
-        <HeroRenameForm
-          owned={owned}
-          renaming={renaming}
-          draft={draft}
-          setDraft={setDraft}
-          setRenaming={setRenaming}
-          onRename={onRename}
-        />
+        {renaming && (
+          <RenameForm
+            id="wallet-name"
+            label={account === MAIN_ACCOUNT ? 'A name for the main wallet' : `A name for ${owned.slot}`}
+            before={names[String(account)] ?? ''}
+            placeholder={defaultNameOf(account)}
+            save={onRename}
+            onDone={() => {
+              setRenaming(false);
+            }}
+          >
+            Naming a wallet is what makes it yours to find again. Names live in this browser only — after a recovery
+            every wallet comes back and the names are the part you re-type. Leave it empty to go back to the
+            slot&rsquo;s own name.
+          </RenameForm>
+        )}
 
         <HeroBalances
           asked={asked}
@@ -144,19 +151,15 @@ function HeroHeader({
   identity,
   secret,
   owned,
-  names,
   personal,
   renaming,
-  setDraft,
   setRenaming
 }: {
   readonly identity: Identity;
   readonly secret: Secret;
   readonly owned: OwnedAddress;
-  readonly names: Readonly<Record<string, string>>;
   readonly personal: boolean;
   readonly renaming: boolean;
-  readonly setDraft: (draft: string) => void;
   readonly setRenaming: (update: (now: boolean) => boolean) => void;
 }): ReactNode {
   const { account, name } = owned;
@@ -185,7 +188,6 @@ function HeroHeader({
             title={personal ? 'Rename this wallet' : 'Name this wallet'}
             aria-expanded={renaming}
             onClick={() => {
-              setDraft(names[String(account)] ?? '');
               setRenaming((now) => !now);
             }}
           >
@@ -198,63 +200,6 @@ function HeroHeader({
             : 'Its own address and its own money, under the same passkey and the same ' + 'recovery pieces.'}
         </CardDescription>
       </CardHeader>
-    </>
-  );
-}
-
-/** The form that names or renames the wallet, shown only while it is open. */
-function HeroRenameForm({
-  owned,
-  renaming,
-  draft,
-  setDraft,
-  setRenaming,
-  onRename
-}: {
-  readonly owned: OwnedAddress;
-  readonly renaming: boolean;
-  readonly draft: string;
-  readonly setDraft: (draft: string) => void;
-  readonly setRenaming: (open: boolean) => void;
-  readonly onRename: (name: string) => void;
-}): ReactNode {
-  const { account } = owned;
-  return (
-    <>
-      {renaming && (
-        <form
-          className="flex flex-col gap-2 rounded-md border border-border bg-muted p-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            onRename(draft);
-            setRenaming(false);
-          }}
-        >
-          <Label htmlFor="wallet-name" className="mb-2">
-            {account === MAIN_ACCOUNT ? 'A name for the main wallet' : `A name for ${owned.slot}`}
-          </Label>
-          <Input
-            id="wallet-name"
-            value={draft}
-            maxLength={24}
-            placeholder={defaultNameOf(account)}
-            onChange={(e) => setDraft(e.target.value)}
-          />
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" variant="default" size="sm">
-              Save the name
-            </Button>
-            <Button type="button" variant="outline" size="sm" onClick={() => setRenaming(false)}>
-              Cancel
-            </Button>
-          </div>
-          <p className="m-0 text-xs text-muted-foreground">
-            Naming a wallet is what makes it yours to find again. Names live in this browser only — after a recovery
-            every wallet comes back and the names are the part you re-type. Leave it empty to go back to the
-            slot&rsquo;s own name.
-          </p>
-        </form>
-      )}
     </>
   );
 }

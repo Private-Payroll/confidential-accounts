@@ -1,7 +1,4 @@
-/**
- * The doubles and readings the vault operation's tests share: one company, its vault, its service and its builder,
- * as `vault-operation.test.ts` and `vault-secret-run.test.ts` stand them in.
- */
+/** The doubles and readings the vault tests share: one company, its vault, its service and its builder. */
 import { schnorr } from '@noble/curves/secp256k1.js';
 import { identityFromSecret } from 'midnight-identity';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
@@ -40,6 +37,7 @@ import { makingInMemory } from './testing/vaults-made-in-memory.js';
 import { confirmPayment, type EventOnTheWire, notesForPayment, poolAfterPayment } from './vault-builder.js';
 import type { SecretReaderSources, VaultChainView } from './vault-doors.js';
 import type { PaymentInFlight, PaymentsInFlight } from './vault-payment-in-flight.js';
+import type { DepositDoors } from './vault-private-deposit.js';
 import type { SecretRunOnTheWire } from './vault-secret-built.js';
 import type { VaultService } from './vault-service.js';
 import type { VaultBuilderClient, VaultOnChainOnTheWire } from './vault-worker-client.js';
@@ -93,6 +91,12 @@ export type TestView = VaultChainView & ShownOfAVault & { readonly started?: boo
 export const walletKey = (n: number): string =>
   Buffer.from(schnorr.getPublicKey(new Uint8Array(32).fill(n))).toString('hex');
 
+/** A deposit whose test compares no coin kept on the device with those there when the person was asked. */
+export const NO_COINS_COMPARED: Pick<DepositDoors, 'kept' | 'coinsBefore'> = {
+  kept: { coins: async () => ({ coins: [], unread: 0 }), keep: async () => undefined },
+  coinsBefore: new Set()
+};
+
 /**
  * Deposits or payments in flight, kept for the length of one test in the clear, one per vault, each changed only
  * under its claim. The sealing is in-flight-on-this-device.ts's, tested in a-deposit-in-flight-stays-in-this-browser.test.ts.
@@ -117,6 +121,12 @@ export const inFlightInMemory = <T>(kept = new Map<string, Kept<T>>()): KeptOnTh
   },
   forget: async (v, c) => {
     if (kept.get(v)?.claim === c) kept.delete(v);
+  },
+  change: async (v, decide) => {
+    const next = decide(kept.get(v) ?? null);
+    claims += 1;
+    if (next === null) kept.delete(v);
+    else kept.set(v, { ...next, claim: `claim-${claims}` });
   }
 });
 

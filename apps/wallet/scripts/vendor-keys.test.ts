@@ -616,6 +616,8 @@ describe("the ledger's own keys the wallet serves are the ones it declares", () 
     const keysDir = mkdtempSync(join(tmpdir(), 'ledger-keys-'));
     mkdirSync(join(keysDir, 'dust', '8'), { recursive: true });
     writeFileSync(join(keysDir, 'dust', '8', 'spend.prover'), 'old');
+    // The file the macOS Finder leaves in a folder it was opened on is neither a generation nor a key.
+    for (const at of ['dust', join('dust', '8')]) writeFileSync(join(keysDir, at, '.DS_Store'), '');
     const artefacts = {
       'dust/9/spend.verifier': { bytes: 1, sha256: 'a' },
       'dust/10/spend.prover': { bytes: 1, sha256: 'b' },

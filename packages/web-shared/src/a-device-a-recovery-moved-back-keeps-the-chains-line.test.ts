@@ -1,6 +1,5 @@
 // A device a recovery moved back keeps the heads of the chain's line in seq order, in memory and in the browser's
 // database, and a write from a read that never checked the kept head never sets it back.
-import { IDBFactory } from 'fake-indexeddb';
 import type { Hex } from 'vaults-core/core/crypto.js';
 import type { CheckedHead } from 'vaults-core/midnight/record-tree.js';
 import { describe, expect, it } from 'vitest';
@@ -9,6 +8,7 @@ import { anchorDoorsServing } from './company-view.test-support.js';
 import type { AnchorLanded } from './governed-call-builder.js';
 import { headsHere } from './held-heads-here.js';
 import { keptAfter } from './records-as-anchored.js';
+import { recordsHere } from './testing/records-here.js';
 import { type CheckedHeads, checkedHeadsInMemory, type CheckedHeadsStore } from './tree-kept-here.js';
 import { treeKeptHere } from './tree-kept-in-the-browser.js';
 
@@ -44,7 +44,7 @@ const checkedFour = async (store: CheckedHeadsStore): Promise<CheckedHeads> => {
 
 const STORES: readonly (readonly [string, () => CheckedHeadsStore])[] = [
   ['in memory', () => checkedHeadsInMemory()],
-  ["in the browser's database", () => treeKeptHere(new IDBFactory()).checked]
+  ["in the browser's database", () => treeKeptHere(recordsHere(), () => null).checked]
 ];
 
 describe.each(STORES)('WHAT A DEVICE KEEPS %s AFTER A RECOVERY MOVED IT BACK', (_where, storeOf) => {
@@ -105,7 +105,7 @@ describe.each(STORES)('WHAT A DEVICE KEEPS %s AFTER A RECOVERY MOVED IT BACK', (
 
 describe("THE BROWSER'S DATABASE, AFTER A RECOVERY MOVED A DEVICE BACK", () => {
   it("READS BACK THE SHORTER HEADS WHERE THE RECOVERY'S HEAD ENDS A ROW, AND EVERY HEAD AS THEY GROW AGAIN", async () => {
-    const store = treeKeptHere(new IDBFactory()).checked;
+    const store = treeKeptHere(recordsHere(), () => null).checked;
     const kept = checkedUpTo(1025);
     expect(kept.heads).toHaveLength(1026);
     await store.write(CO, kept);

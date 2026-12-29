@@ -5,7 +5,7 @@ import {
   type EarlierPublicDeposit,
   earlierPublicDepositsHere,
   publicDepositLandsBy,
-  publicDepositsLetGo
+  publicDepositsOver
 } from 'vaults-web-shared/public-deposits-in-flight.js';
 import { timeShown } from 'vaults-web-shared/vault-step-reads.js';
 
@@ -43,7 +43,9 @@ const linesOf = (
   const untold = publicly.filter((d) => d.now === 'not-told').map(({ deposit }) => deposit);
   if (privately?.now === 'may-arrive') ends.push(privately.until);
   const over = publicly.flatMap(({ deposit, now }) =>
-    now === 'may-arrive' || now === 'not-told' ? [] : [{ now, token: deposit.token, value: deposit.value }]
+    now === 'may-arrive' || now === 'not-told' || now === 'over'
+      ? []
+      : [{ now, token: deposit.token, value: deposit.value }]
   );
   const mine = privately === null || privately.now === 'may-arrive' ? [] : [privately];
   const ended = [...over, ...mine];
@@ -52,6 +54,7 @@ const linesOf = (
     ended: ended.length > 0,
     lines: [
       ...ended.map((d) => money(d.now === 'never-arrived' ? 'never-arrived' : 'arrived', d.token, d.value)),
+      ...(privately?.now === 'record-closed' ? [{ key: 'act.deposit.confirm.record-closed' }] : []),
       ...(privately?.now === 'owed-its-record'
         ? [{ key: `act.deposit.confirm.${recorded ? 'recorded-either-way' : 'recorded-later'}` }]
         : []),
@@ -72,7 +75,9 @@ const saidNo = (ctx: Pick<StepContext, 'signal'>, e: unknown): boolean =>
 
 /**
  * Asks the person once, before anything is built or any payer asked: a vault their records call otherwise than the page,
- * and how each earlier deposit ended. One is let go, and money that arrived recorded, once they answered, yes or no.
+ * and how each earlier deposit ended. One is over, and money that arrived recorded, once they answered, yes or no.
+ *
+ * @returns the transactions in this vault's list of public deposits as they were asked
  */
 export async function askedBeforeADeposit(
   ctx: Pick<StepContext, 'confirm' | 'intent' | 'signal'>,
@@ -80,19 +85,20 @@ export async function askedBeforeADeposit(
   kept: DepositsKept,
   asked: DepositAsked,
   privately: EarlierPrivately
-): Promise<void> {
+): Promise<ReadonlySet<string>> {
   const { account, builder } = r;
   const doors = { account, builder, indexer: async () => r.chain.indexer, publicInFlight: kept.publicInFlight };
   const named = await vaultNameToConfirm(r, asked.vault, ctx.intent);
   const publicly = await earlierPublicDepositsHere(doors, asked.vault);
   const mine = await privately.look();
   const { lines, ended } = linesOf(publicly, mine, asked, privately.record !== undefined);
-  if (named.length + lines.length === 0) return;
+  const shown = new Set(publicly.map((d) => d.deposit.transaction));
+  if (named.length + lines.length === 0) return shown;
   const told = async (): Promise<void> => {
     const over = publicly
       .filter((d) => d.now === 'arrived' || d.now === 'never-arrived')
       .map((d) => d.deposit.transaction);
-    await publicDepositsLetGo(kept.publicInFlight, asked.vault, new Set(over));
+    await publicDepositsOver(kept.publicInFlight, asked.vault, new Set(over));
     if (mine !== null && mine.now !== 'may-arrive') await earlierDepositTold(kept, asked.vault, mine.claim);
   };
   try {
@@ -106,4 +112,5 @@ export async function askedBeforeADeposit(
     throw e;
   }
   await told();
+  return shown;
 }

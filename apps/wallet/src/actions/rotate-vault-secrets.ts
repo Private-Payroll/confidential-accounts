@@ -21,7 +21,7 @@ import { stillOwed, toldOf, vaultSecretsChangedHere } from './vault-secrets-chan
 // Changes a vault's secret that a removal still owes, for the vault the page names or every adopted vault; a run already
 // open on the chain is never raised again, and a vault that owes nothing is left as it is.
 
-/** What the action reads: the company's chain and builder, and where this wallet keeps a vault's new secret. */
+/** What the action reads: the company's chain and builder. */
 export interface RotateVaultSecretsReach extends VaultDoorsReach {
   readonly chain: () => CompanyChain;
   readonly builder: () => VaultBuilderClient;

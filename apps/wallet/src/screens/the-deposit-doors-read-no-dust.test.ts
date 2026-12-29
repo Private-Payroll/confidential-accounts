@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { Buffer as PolyfillBuffer } from 'buffer/';
-import { IDBFactory } from 'fake-indexeddb';
 import { identityFromSecret, newSecret } from 'midnight-identity';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as FacadeModule from '../chain/facade.js';
+import { aFreshBrowser, aWalletHere } from '../testing/wallets-here.js';
 
 /* The doors a deposit is paid through (`liveBalanceDoors`), with only the SDK's facade replaced: restored from this
  * wallet's own checkpoint, starting its private and public parts and never DUST. */
@@ -49,29 +49,27 @@ vi.mock('../chain/facade.js', async (original) => {
 });
 
 const { liveBalanceDoors } = await import('../chain/balance-doors.js');
-const { saveWalletCheckpoint } = await import('../accounts/storage.js');
+const { saveWalletCheckpoint } = await import('../accounts/saved-balances.js');
 const { coinPublicKeyOf } = await import('../chain/balance.js');
-const { ORIGINAL_SLOT, forgetOpenWallet } = await import('../accounts/wallets-held.js');
 const { snapshotForTest } = await import('../testing/snapshot.js');
 
-beforeEach(() => {
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
-  forgetOpenWallet();
+beforeEach(async () => {
+  await aFreshBrowser();
   asked.length = 0;
   started.length = 0;
 });
 
 describe("THE DEPOSIT SCREEN'S DOORS", () => {
   it("RESTORE THE PRIVATE PART FROM THIS WALLET'S OWN CHECKPOINT, AND START NO DUST", async () => {
-    const identity = identityFromSecret(newSecret());
-    const snapshot = snapshotForTest({ coinPublicKey: coinPublicKeyOf(identity, 0) });
+    const secret = newSecret();
+    const identity = identityFromSecret(secret);
+    const walletId = await aWalletHere({ secret });
+    const coinPublicKey = coinPublicKeyOf(identity, 0);
+    const snapshot = snapshotForTest({ coinPublicKey });
     expect(
       await saveWalletCheckpoint(
-        coinPublicKeyOf(identity, 0),
-        0,
-        { serialized: snapshot, night: 5n, asOf: 1 },
-        ORIGINAL_SLOT
+        { identity, walletId, account: 0, coinPublicKey },
+        { serialized: snapshot, night: 5n, asOf: 1 }
       )
     ).toBe(true);
     const doors = liveBalanceDoors(identity, 0);

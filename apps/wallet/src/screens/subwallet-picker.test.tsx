@@ -1,79 +1,33 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '../testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
 import { Buffer as PolyfillBuffer } from 'buffer/';
-import { identityFromSecret, newSecret, splitSecret } from 'midnight-identity';
 import type { Placement, Secret } from 'midnight-identity';
-import {
-  forgetEverything,
-  loadSecuredSetup,
-  loadSubwallets,
-  saveLastUsedWallet,
-  saveSecuredSetup,
-  saveSubwalletName
-} from '../accounts/storage.js';
-import { ORIGINAL_SLOT } from '../accounts/wallets-held.js';
-import { mapAsText } from '../components/piece-map.js';
-import { switchWallet } from '../shell/wallets.js';
-import { Home } from './home.js';
-import { NETWORK } from '../config.js';
+import { identityFromSecret, newSecret, splitSecret } from 'midnight-identity';
+import { walletIdOf, WalletKinds } from 'midnight-identity/store';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * THE PICKER, HELD TO ITS RULES.
- *
- * Two promises are pinned here because each one is a defect waiting to
- * happen. §2.3: EVERY slot is always offered, named or not — a picker built
- * from stored names makes a subwallet holding money invisible to the person
- * who just recovered. §3: the wallet's NAME travels with its ADDRESS — on
- * the card, in the copy confirmation, in the reveal — because the address is
- * the one thing people copy without reading, and money paid into the wrong
- * one of your own wallets is the failure this feature invents.
- *
- * These render the real Home screen and drive the real storage underneath;
- * nothing is stubbed but the clipboard, which jsdom does not have.
- */
+import { piecesOf, placePieces } from '../accounts/pieces.js';
+import { nameAccount, namesOf, openAccount } from '../accounts/wallet-names.js';
+import { mapAsText } from '../components/piece-map.js';
+import { NETWORK } from '../config.js';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
+import { aFreshBrowser, aWalletHere, rowPut } from '../testing/wallets-here.js';
+import { Home } from './home.js';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
 const NOTICE = /If you lose this device, the money in this wallet is gone/;
 
-/*
- * THE SAME THINGS, IN THE PLACES THE DESIGN PUT THEM. Every helper below reads
- * exactly what it read before; what moved is where it is, and each move is
- * named here so a reader can check the assertion rather than the selector.
- *
- *   `.wallet-bar h2` -> `[data-wallet-name]`. The open wallet's name is now the
- *     hero card's kit `Badge` instead of the old bar's heading. Same string.
- *
- *   `.wallet-owner strong` -> UNCHANGED. `screens/send.tsx` draws the owner
- *     line the same way, so the class stayed; it is now the hero's header row.
- *
- *   `.wallet-row` -> `[data-wallet-row]`. The picker is the shell's one
- *     switcher (`shell/switcher.tsx`), reached from Home and from the sidebar,
- *     and its rows carry an attribute rather than a styling class.
- *
- *   `Show all 10 subwallets` -> `Show every slot`. The same control, revealing
- *     the same eleven rows — it is the switcher's wording, and the switcher is
- *     now one implementation rather than two.
- *
- *   THE ADDRESSES ARE BEHIND `Receive`. The design makes it a popup, so
- *     the address helpers open it, read, and close it. It is portalled to
- *     `document.body`, which is why they query `document`.
- *
- *   `.wallet-bar` -> `[data-hero]` for `data-account` and `--wallet-hue`.
- */
 const barName = (container: HTMLElement): string | null =>
   container.querySelector('[data-wallet-name]')?.textContent ?? null;
 const ownerName = (container: HTMLElement): string | null =>
   container.querySelector('.wallet-owner strong')?.textContent ?? null;
-const hero = (container: HTMLElement): HTMLElement => container.querySelector('[data-hero]') as HTMLElement;
+const hero = (container: HTMLElement): HTMLElement => container.querySelector<HTMLElement>('[data-hero]')!;
 
 function openReceive(): void {
   fireEvent.click(screen.getByText('Receive'));
 }
 function closeReceive(): void {
-  fireEvent.click(document.querySelector('[data-slot="dialog-close"]') as HTMLElement);
+  fireEvent.click(document.querySelector<HTMLElement>('[data-slot="dialog-close"]')!);
 }
 /** Open Receive, read, close — for the assertions that only need the value. */
 function inReceive<T>(read: () => T): T {
@@ -110,28 +64,29 @@ function renderHome(secret: Secret): ReturnType<typeof render> {
 
 const writeText = vi.fn(() => Promise.resolve());
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
-  localStorage.clear();
   writeText.mockClear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+  await aFreshBrowser();
   Object.defineProperty(globalThis.navigator, 'clipboard', {
     value: { writeText },
     configurable: true
   });
 });
 
-describe('the picker after unlock, and instant switching — §3', () => {
-  it('opens into the main wallet and says so on the address card', () => {
+describe('the picker after unlock, and instant switching', () => {
+  it('opens into the main wallet and says so on the address card', async () => {
     const secret = newSecret();
+    await aWalletHere({ secret });
     const { container } = renderHome(secret);
     expect(barName(container)).toBe('Main wallet');
     expect(ownerName(container)).toBe('Main wallet');
     expect(hero(container).getAttribute('data-account')).toBe('0');
   });
 
-  it('switches instantly, and the screen visibly becomes another wallet', () => {
+  it('switches instantly, and the screen visibly becomes another wallet', async () => {
     const secret = newSecret();
+    await aWalletHere({ secret });
     const { container } = renderHome(secret);
     const before = shortAddress();
     const beforeNight = shortNightAddress();
@@ -143,7 +98,7 @@ describe('the picker after unlock, and instant switching — §3', () => {
      * frame's colour, the data-account and the address ALL change. */
     expect(barName(container)).toBe('Subwallet 1');
     expect(ownerName(container)).toBe('Subwallet 1');
-    expect(hero(container).getAttribute('data-account')).toBe('2');
+    expect(hero(container).getAttribute('data-account')).toBe('1');
     expect(hero(container).style.getPropertyValue('--wallet-hue')).not.toBe(hueBefore);
     expect(shortAddress()).not.toBe(before);
     /* BOTH addresses become the other wallet's — an unshielded string left
@@ -153,8 +108,9 @@ describe('the picker after unlock, and instant switching — §3', () => {
     expect(screen.getByText('Now showing Subwallet 1')).toBeTruthy();
   });
 
-  it('every subwallet is a different address, and the main wallet comes back unchanged', () => {
+  it('every subwallet is a different address, and the main wallet comes back unchanged', async () => {
     const secret = newSecret();
+    await aWalletHere({ secret });
     renderHome(secret);
     const main = shortAddress();
     const seen = new Set<string>([main]);
@@ -168,11 +124,12 @@ describe('the picker after unlock, and instant switching — §3', () => {
   });
 });
 
-describe('the slots always exist and are always offered — §2.3', () => {
-  it('offers five up front and every one of the ten behind “Show more”, named or not', () => {
+describe('the slots always exist and are always offered', () => {
+  it('offers five up front and every one of the ten behind “Show more”, named or not', async () => {
     /* The recovery story: a fresh browser, the secret just rebuilt, NO names
      * anywhere — and subwallet 7 with money in it must be reachable. */
     const secret = newSecret();
+    await aWalletHere({ secret });
     renderHome(secret);
     openPicker();
     expect(rows()).toHaveLength(1 + 5);
@@ -180,11 +137,10 @@ describe('the slots always exist and are always offered — §2.3', () => {
     fireEvent.click(screen.getByText('Show every slot'));
     const all = rows();
     expect(all).toHaveLength(1 + 10);
-    /* The exact accounts on offer: 0 and 2–11. Never 1 — the authority
-     * compartment is not a wallet, and no rearrangement of this list may
-     * put a button in front of it. */
+    /* RED WHEN: a slot that may hold money is not offered. */
     expect(all.map((r) => r.getAttribute('data-account'))).toEqual([
       '0',
+      '1',
       '2',
       '3',
       '4',
@@ -193,26 +149,27 @@ describe('the slots always exist and are always offered — §2.3', () => {
       '7',
       '8',
       '9',
-      '10',
-      '11'
+      '10'
     ]);
   });
 
-  it('the tenth slot works like the first', () => {
+  it('the tenth slot works like the first', async () => {
     const secret = newSecret();
+    await aWalletHere({ secret });
     const { container } = renderHome(secret);
     openPicker();
     fireEvent.click(screen.getByText('Show every slot'));
-    const last = rows().find((r) => r.getAttribute('data-account') === '11');
+    const last = rows().find((r) => r.getAttribute('data-account') === '10');
     fireEvent.click(last!);
     expect(barName(container)).toBe('Subwallet 10');
     expect(shortAddress()).toMatch(new RegExp(`^mn_shield-addr_${NETWORK}1`));
   });
 });
 
-describe('names are decoration — §2.3, and they travel with the address — §3', () => {
-  it('renaming shows on the bar, the picker, the address card — and empties back to the slot', () => {
+describe('names are decoration, and they travel with the address', () => {
+  it('renaming shows on the bar, the picker, the address card — and empties back to the slot', async () => {
     const secret = newSecret();
+    await aWalletHere({ secret });
     const { container } = renderHome(secret);
     switchTo('Subwallet 1');
 
@@ -221,6 +178,7 @@ describe('names are decoration — §2.3, and they travel with the address — �
       target: { value: '  Client money  ' }
     });
     fireEvent.click(screen.getByText('Save the name'));
+    await waitFor(() => expect(screen.queryByText('Save the name')).toBeNull());
 
     expect(barName(container)).toBe('Client money');
     expect(ownerName(container)).toBe('Client money');
@@ -238,11 +196,13 @@ describe('names are decoration — §2.3, and they travel with the address — �
       target: { value: '' }
     });
     fireEvent.click(screen.getByText('Save the name'));
+    await waitFor(() => expect(screen.queryByText('Save the name')).toBeNull());
     expect(barName(container)).toBe('Subwallet 1');
   });
 
   it('the name is in the copy confirmation and the reveal, not only on the card', async () => {
     const secret = newSecret();
+    await aWalletHere({ secret });
     renderHome(secret);
     switchTo('Subwallet 2');
     fireEvent.click(screen.getByLabelText('Name this wallet'));
@@ -250,15 +210,11 @@ describe('names are decoration — §2.3, and they travel with the address — �
       target: { value: 'Rent' }
     });
     fireEvent.click(screen.getByText('Save the name'));
+    await waitFor(() => expect(screen.queryByText('Save the name')).toBeNull());
 
-    /* The copy controls live in the Receive popup now, so the popup is
-     * opened and STAYS open for the whole sequence. Every assertion below is
-     * the one that was here before. */
     openReceive();
     fireEvent.click(screen.getByText('Copy the shielded address'));
-    /* The confirmation carries the SLOT with the name — two subwallets
-     * may share a name, and this is the surface where that matters. The second kind adds
-     * the KIND, because one wallet now shows two copyable addresses. */
+    /* The slot goes with the name, since two may share one, and the kind too, since two addresses can be copied. */
     expect(await screen.findByText('Copied: the shielded address of Rent (subwallet 2)')).toBeTruthy();
 
     fireEvent.click(document.querySelector('[data-addr="shielded"] details summary')!);
@@ -277,8 +233,9 @@ describe('names are decoration — §2.3, and they travel with the address — �
     expect(unshielded).toMatch(new RegExp(`^mn_addr_${NETWORK}1`));
   });
 
-  it('opens into the last-used wallet next time', () => {
+  it('opens into the last-used wallet next time', async () => {
     const secret = newSecret();
+    await aWalletHere({ secret });
     const first = renderHome(secret);
     switchTo('Subwallet 3');
     expect(barName(first.container)).toBe('Subwallet 3');
@@ -290,10 +247,10 @@ describe('names are decoration — §2.3, and they travel with the address — �
 });
 
 describe('another account’s record is not this one’s', () => {
-  it('neither names nor the last-used slot carry over to a different secret', () => {
-    const stranger = newSecret();
-    saveSubwalletName(stranger, 3, 'Savings');
-    saveLastUsedWallet(stranger, 3);
+  it('neither names nor the last-used slot carry over to a different secret', async () => {
+    const stranger = await aWalletHere();
+    await nameAccount(stranger, 3, 'Savings');
+    openAccount(stranger, 3);
 
     const mine = newSecret();
     const { container } = renderHome(mine);
@@ -302,9 +259,9 @@ describe('another account’s record is not this one’s', () => {
     expect(rows().some((r) => r.textContent?.includes('Savings'))).toBe(false);
   });
 
-  it('a damaged record is an absence, never a dead end — names are losable by design', () => {
-    localStorage.setItem('midnight-identity:subwallets', '{not json');
+  it('a damaged record is an absence, never a dead end — names are losable by design', async () => {
     const secret = newSecret();
+    await rowPut(await aWalletHere({ secret }), WalletKinds.names, 'not names');
     const { container } = renderHome(secret);
     expect(barName(container)).toBe('Main wallet');
     /* And the wallet works on: renaming writes a fresh record. */
@@ -314,41 +271,21 @@ describe('another account’s record is not this one’s', () => {
       target: { value: 'Groceries' }
     });
     fireEvent.click(screen.getByText('Save the name'));
+    await waitFor(() => expect(screen.queryByText('Save the name')).toBeNull());
     expect(barName(container)).toBe('Groceries');
-  });
-
-  it('storage refuses account 1 in both writers, and ignores it on disk', () => {
-    const secret = newSecret();
-    expect(() => saveSubwalletName(secret, 1, 'nope')).toThrow(/authority/);
-    expect(() => saveLastUsedWallet(secret, 1)).toThrow(/authority/);
-    /* A hand-written record pointing at account 1 is not a record. */
-    saveSubwalletName(secret, 2, 'kept?');
-    const raw = JSON.parse(localStorage.getItem('midnight-identity:subwallets')!) as {
-      lastUsed: number;
-    };
-    localStorage.setItem('midnight-identity:subwallets', JSON.stringify({ ...raw, lastUsed: 1 }));
-    expect(loadSubwallets(secret)).toEqual({ names: {}, lastUsed: 0 });
-  });
-
-  it('forgetting everything forgets the names and the last-used slot', () => {
-    const secret = newSecret();
-    saveSubwalletName(secret, 2, 'Client money');
-    saveLastUsedWallet(secret, 2);
-    forgetEverything(ORIGINAL_SLOT);
-    expect(loadSubwallets(secret)).toEqual({ names: {}, lastUsed: 0 });
-    expect(localStorage.getItem('midnight-identity:subwallets')).toBeNull();
   });
 });
 
-describe('securing is about the secret, and the screen says so — §4', () => {
+describe('securing is about the secret, and the screen says so', () => {
   const PLACEMENTS: readonly Placement[] = [
     { label: 'My Google account', holder: 'google:me' },
     { label: 'Printed card', holder: 'paper' },
     { label: 'Old laptop', holder: 'device:old' }
   ];
 
-  it('the standing notice says one set of pieces covers every subwallet', () => {
+  it('the standing notice says one set of pieces covers every subwallet', async () => {
     const secret = newSecret();
+    await aWalletHere({ secret });
     renderHome(secret);
     expect(screen.getByText(NOTICE)).toBeTruthy();
     expect(screen.getByText(/One set of pieces covers every subwallet/)).toBeTruthy();
@@ -356,7 +293,8 @@ describe('securing is about the secret, and the screen says so — §4', () => {
 
   it('the tick stays one tick — per secret, never per subwallet — and says it covers them all', async () => {
     const secret = newSecret();
-    await saveSecuredSetup(secret, await splitSecret(secret, PLACEMENTS, 2), {
+    await aWalletHere({ secret });
+    await placePieces(secret, await splitSecret(secret, PLACEMENTS, 2), {
       'google:me': 'never',
       paper: null,
       'device:old': 'never'
@@ -372,19 +310,21 @@ describe('securing is about the secret, and the screen says so — §4', () => {
 });
 
 describe('two wallets, one name, on the screen', () => {
-  function nameCurrent(value: string): void {
+  async function nameCurrent(value: string): Promise<void> {
     fireEvent.click(screen.getByLabelText('Name this wallet'));
     const input = screen.getByPlaceholderText(/Subwallet \d+/);
     fireEvent.change(input, { target: { value } });
     fireEvent.click(screen.getByText('Save the name'));
+    await waitFor(() => expect(screen.queryByText('Save the name')).toBeNull());
   }
 
   it('the copy confirmation tells them apart by slot', async () => {
     const secret = newSecret();
+    await aWalletHere({ secret });
     renderHome(secret);
 
     switchTo('Subwallet 1');
-    nameCurrent('Savings');
+    await nameCurrent('Savings');
     openReceive();
     fireEvent.click(screen.getByText('Copy the shielded address'));
     expect(await screen.findByText('Copied: the shielded address of Savings (subwallet 1)')).toBeTruthy();
@@ -392,18 +332,19 @@ describe('two wallets, one name, on the screen', () => {
     closeReceive();
 
     switchTo('Subwallet 2');
-    nameCurrent('Savings');
+    await nameCurrent('Savings');
     openReceive();
     fireEvent.click(screen.getByText('Copy the shielded address'));
     expect(await screen.findByText('Copied: the shielded address of Savings (subwallet 2)')).toBeTruthy();
     expect(document.querySelector('[data-addr="shielded"] .address-full')?.textContent).not.toBe(first);
   });
 
-  it('the owner line on the card carries the slot whenever the name is personal', () => {
+  it('the owner line on the card carries the slot whenever the name is personal', async () => {
     const secret = newSecret();
+    await aWalletHere({ secret });
     const { container } = renderHome(secret);
     switchTo('Subwallet 1');
-    nameCurrent('Savings');
+    await nameCurrent('Savings');
     const ownerRow = container.querySelector('.wallet-owner');
     expect(ownerRow?.textContent).toContain('Savings');
     expect(ownerRow?.textContent).toContain('subwallet 1');
@@ -420,7 +361,8 @@ describe('the sheet is a snapshot, and renaming says so — the honest half (a)'
 
   it('renaming on a SECURED account warns the printed sheet is out of date, with the way to reprint', async () => {
     const secret = newSecret();
-    await saveSecuredSetup(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION);
+    await aWalletHere({ secret });
+    await placePieces(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION);
     renderHome(secret);
     switchTo('Subwallet 1');
     fireEvent.click(screen.getByLabelText('Name this wallet'));
@@ -428,14 +370,16 @@ describe('the sheet is a snapshot, and renaming says so — the honest half (a)'
       target: { value: 'Invoices' }
     });
     fireEvent.click(screen.getByText('Save the name'));
+    await waitFor(() => expect(screen.queryByText('Save the name')).toBeNull());
 
     expect(screen.getByText(/printed sheet of pieces is now out of date/)).toBeTruthy();
     const reprint = screen.getByText('Reprint it from the securing screen.');
     expect(reprint.getAttribute('href')).toBe('#/secure');
   });
 
-  it('renaming on an UNSECURED account says nothing about a sheet that does not exist', () => {
+  it('renaming on an UNSECURED account says nothing about a sheet that does not exist', async () => {
     const secret = newSecret();
+    await aWalletHere({ secret });
     renderHome(secret);
     switchTo('Subwallet 1');
     fireEvent.click(screen.getByLabelText('Name this wallet'));
@@ -443,17 +387,19 @@ describe('the sheet is a snapshot, and renaming says so — the honest half (a)'
       target: { value: 'Invoices' }
     });
     fireEvent.click(screen.getByText('Save the name'));
+    await waitFor(() => expect(screen.queryByText('Save the name')).toBeNull());
     expect(screen.queryByText(/out of date/)).toBeNull();
   });
 
   it('mapAsText carries the names, their fixed slots, and the snapshot caveat', async () => {
     const secret = newSecret();
-    await saveSecuredSetup(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION);
-    saveSubwalletName(secret, 2, 'Client money');
-    saveSubwalletName(secret, 0, 'Everything');
-    const record = loadSecuredSetup(secret);
+    await aWalletHere({ secret });
+    await placePieces(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION);
+    await nameAccount(walletIdOf(secret), 1, 'Client money');
+    await nameAccount(walletIdOf(secret), 0, 'Everything');
+    const record = piecesOf(walletIdOf(secret));
     expect(record).not.toBeNull();
-    const sheet = mapAsText(record!, loadSubwallets(secret).names);
+    const sheet = mapAsText(record!, namesOf(walletIdOf(secret)).accounts);
     expect(sheet).toContain('Wallet names on this account');
     expect(sheet).toContain('- Main wallet: “Everything”');
     expect(sheet).toContain('- Subwallet 1: “Client money”');
@@ -465,38 +411,25 @@ describe('the sheet is a snapshot, and renaming says so — the honest half (a)'
 
   it('mapAsText without names says nothing about names — no empty ceremony', async () => {
     const secret = newSecret();
-    await saveSecuredSetup(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION);
-    const record = loadSecuredSetup(secret);
+    await aWalletHere({ secret });
+    await placePieces(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION);
+    const record = piecesOf(walletIdOf(secret));
     expect(mapAsText(record!)).not.toContain('Wallet names');
   });
 });
 
 describe('the confirmation is about the value that was copied', () => {
   it('switching wallets clears a live confirmation instead of relabelling it', async () => {
-    /* Found writing the owner test: the "Copied" state lived 1.6 seconds, and a
-     * switch inside that window re-rendered the confirmation with the NEW
-     * wallet's owner while the clipboard still held the OLD wallet's
-     * address — the wrong-wallet mistake on the surface built to catch it.
-     *
-     * THE SWITCH ARRIVES THROUGH THE STORE RATHER THAN THROUGH THE ROW,
-     * AND THAT IS THE ONLY WAY TO KEEP THIS TEST HONEST. The copy control is
-     * inside the Receive popup and the switcher is another modal behind it, so
-     * a picker row cannot be clicked while the confirmation is live — and
-     * closing Receive to reach it would UNMOUNT the button, which resets the
-     * confirmation for free and would leave this test green with the defect put
-     * back. `switchWallet` is exactly what the sidebar's chip calls; the
-     * subscribers re-render, the popup's address becomes the other wallet's,
-     * and the assertion is untouched: the confirmation must CLEAR rather than
-     * be relabelled. Verified by mutation — deleting `ui.tsx`'s reset on a new
-     * `text` turns this test red and no other. */
+    /* RED WHEN: a switch made while "Copied" still shows puts the new wallet's name on the old wallet's address. */
     const secret = newSecret();
+    await aWalletHere({ secret });
     renderHome(secret);
     openReceive();
     fireEvent.click(screen.getByText('Copy the shielded address'));
     expect(await screen.findByText('Copied: the shielded address of Main wallet')).toBeTruthy();
 
     act(() => {
-      switchWallet(secret, 2);
+      openAccount(walletIdOf(secret), 2);
     });
     expect(screen.queryByText(/Copied: the/)).toBeNull();
     expect(screen.getByText('Copy the shielded address')).toBeTruthy();

@@ -1,54 +1,25 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '../testing/render.js';
-import { Buffer as PolyfillBuffer } from 'buffer/';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
-import { x25519 } from '@noble/curves/ed25519.js';
 import { gcm } from '@noble/ciphers/aes.js';
+import { x25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
+import { Buffer as PolyfillBuffer } from 'buffer/';
 import { identityFromWords, secretFromWords } from 'midnight-identity/keys/derivation';
-import { GIVEN_NAME, RECEIVING_ADDRESS, REGISTRY } from 'midnight-identity/profile/attributes';
-import { emptyProfile, selfAssert } from 'midnight-identity/profile/model';
-import { save } from 'midnight-identity/profile/store';
-import { afterWrites, watchedStore } from '../testing/settled-store.js';
-import type { WatchedPort } from '../testing/settled-store.js';
-import { afterTheAnswer, settled, watchedOpener } from '../testing/settled-channel.js';
-import type { Posted, WatchedOpener } from '../testing/settled-channel.js';
-import { verify } from 'midnight-identity/profile/disclosure';
-import type { DisclosureResponse } from 'midnight-identity/profile/disclosure';
-import type { ChannelWindow } from 'midnight-identity/profile/channel';
-import { ownedAddressFor } from '../accounts/owned-address.js';
 import { NETWORK } from 'midnight-identity/network';
-import { Approve } from './approve.js';
+import { GIVEN_NAME, RECEIVING_ADDRESS, REGISTRY } from 'midnight-identity/profile/attributes';
+import type { ChannelWindow } from 'midnight-identity/profile/channel';
+import type { DisclosureResponse } from 'midnight-identity/profile/disclosure';
+import { verify } from 'midnight-identity/profile/disclosure';
+import { emptyProfile, selfAssert } from 'midnight-identity/profile/model';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-/**
- * **AN INVITATION IS APPROVED ON THE WALLET'S OWN SURFACE, AND WHAT LEAVES IS
- * SEALED.**
- *
- * Three properties, and they are three different arguments.
- *
- * **1. IT IS THE SAME SURFACE.** A join renders in the frame a disclosure
- * already had -- the same origin card, the same wallet picker, the same rows,
- * approved item by item -- and what it discloses is SHOWN, the address
- * included. If this file had to reach for a second component to find any of
- * that, the change had forked the screen.
- *
- * **2. NOTHING THE ASKING PARTY SUPPLIES IS DRAWN AS MARKUP.** This is the
- * refusal the change is built around: a company that could style, order or word
- * what the person sees would be drawing the screen that approves it. The
- * asking party chooses five values -- `requester.name`, `requester.rdns`,
- * `purpose`, and each want's `attribute` and `reason` -- and every one arrives
- * as a text node. **Two of them are mutation-proved**
- * (mutations 08 and 09): render either as
- * markup and the assertions below go red.
- *
- * **3. THE ADDRESS NEVER CROSSES IN THE CLEAR.** §5, decided 22 Aug. The
- * acceptance is sealed to the key the ask carried, on this device, and the
- * envelope is opened here by an implementation of the READER written from its
- * description rather than from `profile/inbox.ts` -- so a wrong encoding is a
- * red test and not a matching pair of wrong implementations.
- */
+import { ownedAddressFor } from '../accounts/owned-address.js';
+import { aBrowserWith, afterTheSave, keepDetails } from '../testing/open-wallet.js';
+import { cleanup, fireEvent, render, screen } from '../testing/render.js';
+import type { Posted, WatchedOpener } from '../testing/settled-channel.js';
+import { afterTheAnswer, settled, watchedOpener } from '../testing/settled-channel.js';
+import { Approve } from './approve.js';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
@@ -57,28 +28,19 @@ const identity = identityFromWords(TEST_MNEMONIC);
 const SECRET = secretFromWords(TEST_MNEMONIC);
 const ORIGIN = 'https://payroll-a.example';
 /** The first slot `slot-choice.ts` offers a company nobody has met before. */
-const FIRST_OFFERED = 2;
+const FIRST_OFFERED = 1;
 
 const inbox = x25519.keygen();
 const INBOX_KEY = bytesToHex(inbox.publicKey);
 
-/**
- * **WHAT AN ATTACKING INVITER WOULD PUT IN EVERY FIELD IT OWNS.**
- *
- * Two shapes on purpose. `MARKUP` would become an ELEMENT if it were ever
- * parsed as HTML, so the assertion can be *there is no such element anywhere on
- * this page* rather than a guess about escaping. `document.title` is read
- * afterwards because the `<img onerror>` form is what actually runs in a
- * browser and is worth having in the fixture even though jsdom will not fetch.
- */
+/** What an attacking inviter would put in every field it owns: `MARKUP` would become an element if it were ever parsed. */
 const MARKUP = '<b data-injected="yes">not the wallet\'s own words</b>';
 const MARKUP_TOO = '<img data-injected-too="yes" src="x" onerror="document.title=\'owned\'">';
 
 const shieldedOf = (account: number): string => ownedAddressFor(identity, account, {}, NETWORK).address.bech32;
 
-let port: WatchedPort;
-beforeEach(() => {
-  port = watchedStore();
+beforeEach(async () => {
+  await aBrowserWith(SECRET);
 });
 afterEach(() => {
   cleanup();
@@ -122,37 +84,41 @@ const open = (data: unknown = invitation(), origin = ORIGIN): Opened => {
       /* torn down by cleanup */
     }
   };
-  render(<Approve identity={identity} secret={SECRET} port={port} view={view} now={() => NOW} embedder={origin} />);
+  render(<Approve identity={identity} secret={SECRET} view={view} now={() => NOW} embedder={origin} />);
   for (const h of handlers) {
-    h({ source: opener, origin, data } as unknown as MessageEvent);
+    const event = new MessageEvent('message', { origin, data });
+    Object.defineProperty(event, 'source', { value: opener });
+    h(event);
   }
   return { sent, answered: () => afterTheAnswer(opener) };
 };
 
-/** The same fixed number of turns `payee-disclosure.test.tsx` settles for, and
- * for the same reason: the address row lands through a chain of effects, none
- * of which is work that might take a while. */
+/** A fixed number of turns of the loop: the address row lands through a chain of effects, and none of them waits. */
 const settle = (): Promise<void> => settled(20);
 
 const someone = async (): Promise<void> => {
-  await save(port, identity, selfAssert(emptyProfile(NOW), REGISTRY, GIVEN_NAME, 'Sarah', 'legal', NOW));
+  await keepDetails(SECRET, selfAssert(emptyProfile(NOW), REGISTRY, GIVEN_NAME, 'Sarah', 'legal', NOW));
 };
 
-/**
- * THE READER, REIMPLEMENTED FROM ITS DESCRIPTION. `profile/join.test.ts`
- * carries the same function and the same argument for why it is duplicated
- * rather than imported: **a helper that called `inbox.ts` would agree with a
- * wrong `inbox.ts`.**
- */
+interface Sealed {
+  readonly ephemeral: string;
+  readonly iv: string;
+  readonly body: string;
+}
+const isSealed = (v: unknown): v is Sealed =>
+  typeof v === 'object' && v !== null && 'ephemeral' in v && 'iv' in v && 'body' in v;
+
+/** The reader, written again from its description: a helper that called `inbox.ts` would agree with a wrong one. */
 const unsealAsTheOtherSideDoes = (envelope: unknown): string => {
-  const e = envelope as { ephemeral: string; iv: string; body: string };
+  if (!isSealed(envelope)) throw new Error('the answer is not sealed');
+  const e = envelope;
   const shared = x25519.getSharedSecret(inbox.secretKey, hexToBytes(e.ephemeral));
   return new TextDecoder().decode(gcm(sha256(shared), hexToBytes(e.iv)).decrypt(hexToBytes(e.body)));
 };
 
 const press = async (channel: Opened): Promise<Posted> => {
   await settle();
-  const button = document.querySelector('[data-approve][data-join]') as HTMLElement | null;
+  const button = document.querySelector<HTMLElement>('[data-approve][data-join]');
   if (button === null) {
     throw new Error(
       'the invitation screen has no accept button. That is the defect, not a wait that ' + 'needed longer.'
@@ -160,7 +126,7 @@ const press = async (channel: Opened): Promise<Posted> => {
   }
   /* Second cause -- the history entry is written with `void save(...)`,
    * which is correct and is not awaited. */
-  const written = afterWrites(port);
+  const written = afterTheSave(SECRET);
   fireEvent.click(button);
   const answer = await channel.answered();
   await written();
@@ -200,9 +166,7 @@ describe('AN INVITATION RENDERS ON THE SURFACE THE DISCLOSURE ALREADY HAD', () =
   });
 
   it('a disclosure on the same component shows no inbox key and no join button', async () => {
-    /* **THE FRAME IS SHARED AND THE JOIN-ONLY PARTS ARE NOT LEAKING INTO IT.**
-     * One surface serving two kinds is only correct if the difference is still
-     * a difference. */
+    /* RED WHEN: what only an invitation shows leaks into the screen it shares with a disclosure. */
     open({
       schema: 'midnight-identity/disclosure-request/v1',
       requester: { name: 'Payroll A', rdns: 'example.payroll-a' },
@@ -223,9 +187,7 @@ describe('NOTHING THE ASKING PARTY SUPPLIES REACHES THE SCREEN AS MARKUP', () =>
   it('THE PURPOSE IS A TEXT NODE, AND MARKUP IN IT DRAWS NOTHING', async () => {
     open(invitation({ purpose: MARKUP }));
     await settle();
-    /* **THE ELEMENT DOES NOT EXIST ANYWHERE ON THE PAGE.** Not "is escaped" --
-     * an assertion about escaping is an assertion about a mechanism, and this
-     * is an assertion about the outcome. */
+    /* The outcome and not the escaping: there is no such element anywhere on the page. */
     expect(document.querySelector('[data-injected]')).toBeNull();
     /* And it is still SHOWN, as the words they chose. A screen that silently
      * dropped a hostile purpose would be a screen lying about what was asked. */
@@ -237,9 +199,6 @@ describe('NOTHING THE ASKING PARTY SUPPLIES REACHES THE SCREEN AS MARKUP', () =>
     await settle();
     expect(document.querySelector('[data-injected-too]')).toBeNull();
     expect(document.querySelector('[data-requester-name]')?.textContent).toBe(MARKUP_TOO);
-    /* The `onerror` form, in case it ever became an element that a browser
-     * would run. jsdom does not fetch, so this is belt and braces on top of
-     * the assertion above rather than the assertion itself. */
     expect(document.title).not.toBe('owned');
   });
 
@@ -249,9 +208,7 @@ describe('NOTHING THE ASKING PARTY SUPPLIES REACHES THE SCREEN AS MARKUP', () =>
         wants: [
           { attribute: GIVEN_NAME, required: false, reason: MARKUP },
           { attribute: `unknown-${MARKUP_TOO}`, required: false },
-          /* **THE FIXTURE CARRIES THE ADDRESS BECAUSE A JOIN WITHOUT ONE IS NOW
-           * REFUSED AT THE PARSER**, and a fixture that never reaches the screen
-           * would make this file's markup assertions vacuously true. */
+          /* An invitation without it is refused before this screen, and nothing here would be checked. */
           { attribute: RECEIVING_ADDRESS, required: true }
         ]
       })
@@ -259,14 +216,8 @@ describe('NOTHING THE ASKING PARTY SUPPLIES REACHES THE SCREEN AS MARKUP', () =>
     await settle();
     expect(document.querySelector('[data-injected]')).toBeNull();
     expect(document.querySelector('[data-injected-too]')).toBeNull();
-    /* An attribute this vocabulary does not know is SHOWN as unknown, raw name
-     * and all -- dropping it would be a screen lying about what was asked.
-     *
-     * Read off the `[data-unknown]` row rather than by building a selector
-     * from the attribute: the name is the ASKER'S string, and a selector built
-     * from it is a selector the asker writes. jsdom threw
-     * `SyntaxError: Invalid selector` on the first draft of this line, which is
-     * the same class of fault one level down and is worth leaving noted. */
+    /* RED WHEN: an attribute the wallet does not know is dropped and not shown. Read off the row: a selector made of the asker's own
+     * string is one the asker writes. */
     const unknown = document.querySelector('[data-unknown]');
     expect(unknown).not.toBeNull();
     expect(unknown?.getAttribute('data-row')).toBe(`unknown-${MARKUP_TOO}`);
@@ -275,14 +226,6 @@ describe('NOTHING THE ASKING PARTY SUPPLIES REACHES THE SCREEN AS MARKUP', () =>
 });
 
 describe('THE COMPANY MUST ASK FOR THE ADDRESS; THE PERSON MAY STILL DECLINE IT', () => {
-  /*
-   * **THE TWO HALVES OF ONE DECISION, TESTED TOGETHER BECAUSE THEY WERE CHOSEN
-   * TOGETHER.** `profile/request.ts` refuses an invitation that never asks
-   * where to pay; this surface still lets the person say no to the row it did
-   * ask for. Neither is inherited: a wallet that enforced both would have its
-   * first coerced answer, and a wallet that enforced neither would approve an
-   * acceptance that means nothing.
-   */
   it('AN INVITATION THAT NEVER ASKED FOR THE ADDRESS NEVER REACHES THIS SCREEN', async () => {
     open(invitation({ wants: [{ attribute: GIVEN_NAME, required: true }] }));
     await settle();
@@ -308,9 +251,7 @@ describe('THE COMPANY MUST ASK FOR THE ADDRESS; THE PERSON MAY STILL DECLINE IT'
     fireEvent.click(no);
     await settle();
 
-    /* **THE CONSEQUENCE, IN ITS OWN WORDS, NOT THE ORDINARY MUTED LINE.** The
-     * generic sentence — *you can send anyway, and they are told what you
-     * declined* — is true of a first name and badly wrong here. */
+    /* The ordinary line, that a person can send anyway, is badly wrong of an address. */
     const warned = document.querySelector('[data-join-no-address]');
     expect(warned).not.toBeNull();
     expect(warned?.textContent).toContain('cannot pay you');
@@ -322,14 +263,10 @@ describe('THE COMPANY MUST ASK FOR THE ADDRESS; THE PERSON MAY STILL DECLINE IT'
     await someone();
     const channel = open();
     await settle();
-    fireEvent.click(
-      document.querySelector(`[data-row="${RECEIVING_ADDRESS}"] [data-option="none"] input`) as HTMLElement
-    );
+    fireEvent.click(document.querySelector(`[data-row="${RECEIVING_ADDRESS}"] [data-option="none"] input`)!);
     const answer = await press(channel);
-    const inside = JSON.parse(unsealAsTheOtherSideDoes(answer.message)) as DisclosureResponse;
-    /* Honest and useless to the receiver, which is exactly what the screen
-     * warned. The row is DECLINED rather than absent — a person who says no
-     * is told to have said no. */
+    const inside: DisclosureResponse = JSON.parse(unsealAsTheOtherSideDoes(answer.message));
+    /* Declined and not absent: the receiver is told that the person said no. */
     expect(inside.payload.disclosed.find((s) => s.about === RECEIVING_ADDRESS)).toBeUndefined();
     expect(inside.payload.declined).toContain(RECEIVING_ADDRESS);
   });
@@ -340,30 +277,22 @@ describe('THE ACCEPTANCE IS SEALED, AND THE ADDRESS NEVER CROSSES IN THE CLEAR',
     await someone();
     const channel = open();
     const answer = await press(channel);
-    const message = answer.message as Record<string, unknown>;
+    const { message } = answer;
 
-    expect(message['schema']).toBe('midnight-identity/join-acceptance/v1');
-    /* **THE MONEY ASSERTION.** The address is not in the message, in any
-     * field, at any depth. Serialising the whole thing and searching it is
-     * deliberately cruder than reading a field: a future round that added a
-     * convenience copy of the address beside the envelope would pass a
-     * field-by-field check and fail this one. */
+    expect(message).toMatchObject({ schema: 'midnight-identity/join-acceptance/v1', tag: '' });
+    /* RED WHEN: the address is anywhere in the message in the clear, in any field at any depth. */
     expect(JSON.stringify(message)).not.toContain(shieldedOf(FIRST_OFFERED));
-    expect(message['payload']).toBeUndefined();
-    expect(message['signature']).toBeUndefined();
-    expect(message['tag']).toBe('');
+    expect(message).not.toHaveProperty('payload');
+    expect(message).not.toHaveProperty('signature');
   });
 
   it('AND THE READER GETS BACK THE SIGNED DISCLOSURE IT ALREADY KNOWS HOW TO VERIFY', async () => {
     await someone();
     const channel = open();
     const answer = await press(channel);
-    const inside = JSON.parse(unsealAsTheOtherSideDoes(answer.message)) as DisclosureResponse;
+    const inside: DisclosureResponse = JSON.parse(unsealAsTheOtherSideDoes(answer.message));
 
-    /* **THE SENTENCE, ONE LAYER OUT.** The plaintext is the same
-     * `DisclosureResponse` a disclosure answers with, so the far side runs
-     * the verifier it already has. This change adds an envelope and nothing
-     * new to verify. */
+    /* The far side runs the check it already has for a disclosure. */
     expect(
       verify(inside, {
         atOrigin: ORIGIN,
@@ -385,7 +314,8 @@ describe('THE ACCEPTANCE IS SEALED, AND THE ADDRESS NEVER CROSSES IN THE CLEAR',
     const channel = open();
     const answer = await press(channel);
     const other = x25519.keygen();
-    const e = answer.message as { ephemeral: string; iv: string; body: string };
+    const e = answer.message;
+    if (!isSealed(e)) throw new Error('the answer is not sealed');
     expect(() => {
       const shared = x25519.getSharedSecret(other.secretKey, hexToBytes(e.ephemeral));
       gcm(sha256(shared), hexToBytes(e.iv)).decrypt(hexToBytes(e.body));

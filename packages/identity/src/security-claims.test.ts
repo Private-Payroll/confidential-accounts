@@ -51,9 +51,7 @@ describe('no extended public key above the leaf leaves this library', () => {
   it('no source file derives or names an HD node, except the tests that walk one independently', () => {
     /* These walk one on purpose, to check the SDK's derivation, and export nothing. */
     const DELIBERATE = [
-      'apps/wallet/src/accounts/subwallets.test.ts',
       'packages/identity/src/keys/derivation.portability.test.ts',
-      'packages/identity/src/profile/committee-key.test.ts',
       'apps/wallet/src/accounts/unlock.test.ts',
       SELF
     ].sort();

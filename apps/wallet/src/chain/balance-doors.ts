@@ -1,7 +1,8 @@
+/** The live chain's side of reading a balance and paying. */
 import type { WalletFacade } from '@midnightntwrk/wallet-sdk';
 import type { Identity } from 'midnight-identity/keys/derivation';
 
-import { loadWalletCheckpoint } from '../accounts/storage.js';
+import { loadWalletCheckpoint } from '../accounts/saved-balances.js';
 import { openWalletId } from '../accounts/wallets-held.js';
 import { coinPublicKeyOf, shieldedKeysFor } from './balance.js';
 import type { BalanceDoors } from './deposit-paid-here.js';
@@ -24,7 +25,12 @@ export const liveBalanceDoors = (identity: Identity, account: number): LiveBalan
   let running: Promise<WalletFacade> | null = null;
   const facade = () => {
     running ??= (async () => {
-      const checkpoint = await loadWalletCheckpoint(coinPublicKeyOf(identity, account), account, walletId);
+      const checkpoint = await loadWalletCheckpoint({
+        identity,
+        walletId,
+        account,
+        coinPublicKey: coinPublicKeyOf(identity, account)
+      });
       const started = await facadeFor(
         identity,
         account,

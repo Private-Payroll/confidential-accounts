@@ -4,7 +4,9 @@ import { identityFromWords, newWords, Purposes } from 'midnight-identity';
 import { parseAsk } from 'midnight-identity/profile/request';
 import { unlockKeyFor } from 'midnight-identity/profile/unlock';
 import { fromHex, toHex } from 'vaults-core/core/crypto.js';
-import { payslipKeypairForWallet, payslipKeypairFrom } from 'vaults-core/core/payslip-key.js';
+import { payslipKeypairForWallet } from 'vaults-core/core/payslip-key.js';
+import { payslipKeypairFrom } from 'vaults-core/core/payslip-key-derive.js';
+import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
 import { UNLOCK_PURPOSE, UNLOCK_WINDOW_MS, unlockAsk } from 'vaults-core/core/wallet-unlock.js';
 import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { describe, expect, it } from 'vitest';
@@ -15,7 +17,7 @@ const A1 = companyLabelFrom(`co_${'a1'.repeat(32)}`);
 const B2 = companyLabelFrom(`co_${'b2'.repeat(32)}`);
 const ELSEWHERE = 'https://payroll.self-hosted.example';
 
-describe('§1 — THE DERIVATION IS A PURE FUNCTION OF A WALLET AND A COMPANY', () => {
+describe('THE DERIVATION IS A PURE FUNCTION OF A WALLET AND A COMPANY', () => {
   it('THE DERIVATION IS PINNED TO FIXED BYTES — the salt is not a thing anyone may tidy', () => {
     // Recorded by OpenSSL, not this code: pins the salt, empty info, sha256, length and curve, the one thing that catches a
     // changed fixed salt (which would leave every issued payslip unopenable).
@@ -84,11 +86,10 @@ const VECTOR_COMPANY = A1;
 const vectorAsk = () => {
   const ask = parseAsk(
     unlockAsk({
-      name: 'Confidential Accounts',
-      rdns: 'social.lemonade.confidential-accounts',
+      ...US_TO_A_WALLET,
       purpose: UNLOCK_PURPOSE,
       nonce: 'derivation-has-no-conversation',
-      expiresAt: 0 + UNLOCK_WINDOW_MS,
+      expiresAt: UNLOCK_WINDOW_MS,
       company: VECTOR_COMPANY,
       account: null
     }),
@@ -123,22 +124,22 @@ describe('§1b — A FIXED MNEMONIC AND A FIXED COMPANY GIVE A FIXED KEY, RECORD
     // The literal below is copied from the identity package's independently derived vector table, not read off this code.
     expect(Purposes.Unlock).toBe('unlock');
     expect(toHex(identity.authority(Purposes.Unlock, 0))).toBe(
-      '5781ec70bd641bfd8bb8db7fb0661258cec3153e149ae82ec74252ee29ff1b86'
+      '5a719b65a308a86f473253e0448a0eff6c71b34a2fee8ec81d51522f17c83b2a'
     );
   });
 
   it('§1b.2 — THE RELEASED KEY: this company opens with the same key it opened with', () => {
     // Level two: the released key, which moves with the unlock salt, parent index, company or HKDF, and nothing else here does.
     expect(toHex(unlockKeyFor(identityFromWords(TEST_MNEMONIC), vectorAsk()))).toBe(
-      '8121bc057e62184b9b17c30762852238adde50b82e1b8d80575b0e8138150d9a'
+      'b2e1858f692ed5c79a443028de9a94cc7ff2414c22b94bc3316c76fb11df5b05'
     );
   });
 
   it("§1b.3 — THE PAYSLIP KEYPAIR: the key an employee's payslip actually opens with", () => {
     // Level three: the whole path, red alone when payroll's own expansion moved, with §1b.1 or §1b.2 when the identity package did.
     expect(payslipKeypairForWallet(TEST_MNEMONIC, VECTOR_COMPANY, ORIGIN)).toEqual({
-      secret: '8b70829cae12141365172f3c5f63ed1d856dce4dddad310b85c5b1fc85f90ad9',
-      publicKey: 'faeba932d18a75a2d41bfad90795378e5e9c0112607768d1586680f479d4980e'
+      secret: '7dfcd1ab31857dfda6434255ef38c4af7237a34d157726b79fcf0c12b39c4527',
+      publicKey: 'ab1419b283641c5136f6652de36b4c6cb182224e65b48bfaf7f8aa3082f4a451'
     });
 
     // RED WHEN a reader of labels folds case: a label has one spelling, so the other opens nothing.
@@ -149,15 +150,15 @@ describe('§1b — A FIXED MNEMONIC AND A FIXED COMPANY GIVE A FIXED KEY, RECORD
 
     // The array spelling production callers pass; a shape covered, not a guard (a broken join throws rather than deriving).
     expect(payslipKeypairForWallet(TEST_MNEMONIC.split(' '), VECTOR_COMPANY, ORIGIN).secret).toBe(
-      '8b70829cae12141365172f3c5f63ed1d856dce4dddad310b85c5b1fc85f90ad9'
+      '7dfcd1ab31857dfda6434255ef38c4af7237a34d157726b79fcf0c12b39c4527'
     );
   });
 
   it('§1b.4 — THE TWO RECORDED VALUES MEET: literal in, literal out, no live recompute', () => {
     // RED WHEN payroll's own payslip salt moves, or §1b.3 is re-pinned without re-deriving: neither side here is recomputed.
-    expect(payslipKeypairFrom(fromHex('8121bc057e62184b9b17c30762852238adde50b82e1b8d80575b0e8138150d9a'))).toEqual({
-      secret: '8b70829cae12141365172f3c5f63ed1d856dce4dddad310b85c5b1fc85f90ad9',
-      publicKey: 'faeba932d18a75a2d41bfad90795378e5e9c0112607768d1586680f479d4980e'
+    expect(payslipKeypairFrom(fromHex('b2e1858f692ed5c79a443028de9a94cc7ff2414c22b94bc3316c76fb11df5b05'))).toEqual({
+      secret: '7dfcd1ab31857dfda6434255ef38c4af7237a34d157726b79fcf0c12b39c4527',
+      publicKey: 'ab1419b283641c5136f6652de36b4c6cb182224e65b48bfaf7f8aa3082f4a451'
     });
 
     // The relation the product path holds, kept as executing documentation: it detects nothing, so nothing above may be dropped for it.

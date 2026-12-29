@@ -1,13 +1,12 @@
+/** Creating a vault, in the wallet, as one action. */
 import { readAccountAddress, readCompanyLabel, readVaultAddress } from 'midnight-identity/profile/company-label';
 import type { Hex } from 'vaults-core/core/crypto.js';
 import type { Committee } from 'vaults-core/midnight/vault-committee.js';
 import type { VaultDeployExpectations } from 'vaults-core/wiring/deploy-and-handover-submission.js';
-import { browserVaultsMade } from 'vaults-web-shared/in-flight-in-this-browser.js';
-import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
 import { createCompanyVault } from 'vaults-web-shared/vault-created-and-started.js';
-import type { CreateVaultDoors, SecretKeptHere, VaultStage } from 'vaults-web-shared/vault-doors.js';
+import type { CreateVaultDoors, VaultStage } from 'vaults-web-shared/vault-doors.js';
 import { VaultInfoRefused } from 'vaults-web-shared/vault-info-here.js';
-import type { VaultsMadeHere } from 'vaults-web-shared/vault-made-here.js';
+import { vaultsMadeHere } from 'vaults-web-shared/vault-made-here.js';
 import { retiredBy, RetireRefused } from 'vaults-web-shared/vault-retire-round.js';
 import {
   NOT_BUILT,
@@ -42,13 +41,10 @@ export { recordsKeepingTheSecret, rosterChecksOut, vaultDoorsFor };
  * signed and sent here, its secret sealed only to seats the wallet believes from the chain.
  */
 
-/** Where the action keeps a new vault's secret, and how it pauses between reads of the chain. */
+/** What creating a vault reaches beyond this seat's vault keys: its pauses between reads of the chain, and the indexer. */
 export interface CreateVaultReach extends VaultKeysReach {
-  readonly secrets: (person: string) => SecretKeptHere;
   readonly pause: (ms: number, signal: AbortSignal) => Promise<void>;
   readonly indexerHttp: string;
-  /** Where this device keeps the vault it made until the chain shows it adopted; the browser's own store when left out. */
-  readonly vaultsMade?: (me: InFlightOpener) => VaultsMadeHere;
   /** What a new vault's deploy is held to before anybody is asked for its fee; this build's own vault when left out. */
   readonly deployExpected?: (of: {
     readonly account: string;
@@ -142,11 +138,11 @@ const adoptedAgainFrom = async (
 const makingDoors = (
   doors: CreateVaultDoors,
   reach: CreateVaultReach,
-  r: Pick<CompanyReach, 'paymentRecord'>
+  r: Pick<CompanyReach, 'paymentRecord' | 'onDevice'>
 ): CreateVaultDoors => ({
   ...doors,
   making: {
-    records: (reach.vaultsMade ?? browserVaultsMade)(doors.me),
+    records: vaultsMadeHere(r.onDevice, doors.me),
     openRounds: async () => (await r.paymentRecord())([]).openRounds,
     expected: (holders) => (reach.deployExpected ?? vaultDeployExpected)({ account: doors.account, holders })
   }

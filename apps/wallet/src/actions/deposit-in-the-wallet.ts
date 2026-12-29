@@ -7,14 +7,13 @@ import { bare, type Hex, HEX64 } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { causesOf } from 'vaults-core/midnight/wallet-sdk-failure.js';
 import { DEPOSIT_STATE, DEPOSIT_STOP, type DepositStop } from 'vaults-web-shared/deposit-ends.js';
+import { openerFrom } from 'vaults-web-shared/in-flight-on-this-device.js';
 import {
-  browserDepositsInFlight,
-  browserInFlightRecords,
-  browserPublicDepositsInFlight
-} from 'vaults-web-shared/in-flight-in-this-browser.js';
-import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
-import type { DepositRefusedOnChain, DepositsInFlight } from 'vaults-web-shared/private-deposit-in-flight.js';
-import type { PublicDepositsInFlight } from 'vaults-web-shared/public-deposits-in-flight.js';
+  type DepositRefusedOnChain,
+  type DepositsInFlight,
+  depositsInFlight
+} from 'vaults-web-shared/private-deposit-in-flight.js';
+import { type PublicDepositsInFlight, publicDepositsInFlight } from 'vaults-web-shared/public-deposits-in-flight.js';
 import { type CoinsKeptHere, coinsKeptOnThisDevice } from 'vaults-web-shared/vault-coins-kept-here.js';
 import type { DepositDoors } from 'vaults-web-shared/vault-private-deposit.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
@@ -33,25 +32,26 @@ export interface DepositReach {
   readonly pause: (ms: number, signal: AbortSignal) => Promise<void>;
   /** The wallet's own balancing for the person's account `account`: the coins it pays the deposit from. */
   readonly balance: (identity: Identity, account: number) => BalanceDoors;
-  /** Where the wallet keeps the deposits on their way and the coins it made, for the seat `opener`: its own storage. */
-  readonly kept?: (opener: InFlightOpener) => DepositsKept;
   /** The company and this seat as the wallet reads them; `companyReachFor` unless a test stands it in. */
   readonly reachFor?: (ctx: StepContext) => Promise<CompanyReach>;
 }
 
-/** This seat's deposits on their way into a vault from this wallet, private and public, and the coins it made. */
+/** This person's deposits on their way into a vault from this wallet, private and public, and the coins it made. */
 export interface DepositsKept {
   readonly inFlight: DepositsInFlight;
   readonly publicInFlight: PublicDepositsInFlight;
-  readonly coins?: CoinsKeptHere;
+  readonly coins: CoinsKeptHere;
 }
 
-/** The wallet's own storage for them: this origin's, which no page can reach. */
-export const keptInTheWallet = (opener: InFlightOpener): DepositsKept => ({
-  inFlight: browserDepositsInFlight(opener),
-  publicInFlight: browserPublicDepositsInFlight(opener),
-  coins: coinsKeptOnThisDevice(browserInFlightRecords(), opener)
-});
+/** Where an act keeps them for the person, under their own key for the company. */
+export const depositsKeptFor = (r: Pick<CompanyReach, 'companyKey' | 'onDevice'>): DepositsKept => {
+  const me = openerFrom(r.companyKey);
+  return {
+    inFlight: depositsInFlight(r.onDevice, me),
+    publicInFlight: publicDepositsInFlight(r.onDevice, me),
+    coins: coinsKeptOnThisDevice(r.onDevice, me)
+  };
+};
 
 /** The token and the amount a deposit's ask names, or null when they are none. */
 export const moneyOf = (intent: ActIntent): { readonly token: Hex; readonly value: bigint } | null => {

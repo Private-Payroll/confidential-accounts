@@ -22,7 +22,6 @@
     "@midnightntwrk/midnight-js-types": "6.0.0",
     "@midnightntwrk/midnight-js-utils": "6.0.0",
     "@midnightntwrk/wallet-sdk-address-format": "4.0.1",
-    "@noble/ciphers": "2.3.0",
     "@noble/curves": "2.3.0",
     "@noble/hashes": "2.3.0",
     "midnight-identity": "0.1.0",

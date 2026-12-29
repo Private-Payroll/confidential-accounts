@@ -1,61 +1,43 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
-import { Buffer as PolyfillBuffer } from 'buffer/';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
-import { identityFromWords } from 'midnight-identity/keys/derivation';
+import { Buffer as PolyfillBuffer } from 'buffer/';
+import { secretFromWords } from 'midnight-identity/keys/derivation';
 import { EMAIL, GIVEN_NAME, REGISTRY, registryOf } from 'midnight-identity/profile/attributes';
 import { define } from 'midnight-identity/profile/definition';
 import { editValue, emptyProfile, recordDisclosure, recordIssued, selfAssert } from 'midnight-identity/profile/model';
-import { recordNameFor, save } from 'midnight-identity/profile/store';
-import type { Port } from 'midnight-identity/profile/store';
+import { walletIdOf, WalletKinds } from 'midnight-identity/store';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { aBrowserWith, keepDetails } from '../testing/open-wallet.js';
+import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
+import { rowKept, rowPut } from '../testing/wallets-here.js';
 import { ProfileScreen } from './profile.js';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
 const NOW = 1_755_000_000_000;
-const identity = identityFromWords(TEST_MNEMONIC);
+const SECRET = secretFromWords(TEST_MNEMONIC);
 
-const memory = (): Port => {
-  const map = new Map<string, string>();
-  return {
-    getItem: (k) => map.get(k) ?? null,
-    setItem: (k, v) => {
-      map.set(k, v);
-    },
-    removeItem: (k) => {
-      map.delete(k);
-    }
-  };
-};
-
-let port: Port;
-beforeEach(() => {
-  port = memory();
+beforeEach(async () => {
+  await aBrowserWith(SECRET);
 });
 afterEach(() => {
   cleanup();
 });
 
 const show = async (): Promise<void> => {
-  render(<ProfileScreen identity={identity} port={port} />);
+  render(<ProfileScreen secret={SECRET} />);
   await screen.findByText('First name');
 };
 
-describe('§6 — NO REVOCATION LANGUAGE, ANYWHERE', () => {
+describe('NO REVOCATION LANGUAGE, ANYWHERE', () => {
   it('says what is sent, is sent — and offers no control that implies a leash', async () => {
     await show();
     expect(screen.getByText(/What is sent, is sent/u)).toBeTruthy();
     expect(document.body.textContent).toContain('cannot reach into their records');
 
-    /*
-     * PINNED ON THE CONTROLS, NOT ON THE PROSE, and that distinction is the
-     * whole of it. *"Nothing can take back what has gone"* is the sentence
-     * this screen must SAY; a button called *Revoke access* is the thing it
-     * must never OFFER. A crude search for the words would forbid the honest
-     * half along with the dishonest one, so what is pinned is the interactive
-     * surface: nothing you can press here claims to reach a recipient.
-     */
+    /* Held to the controls and not to the words: the screen has to say that nothing can be taken back, and no
+     * button may offer to. */
     const controls = [...document.querySelectorAll('button, a, [role="button"]')];
     expect(controls.length).toBeGreaterThan(0);
     for (const control of controls) {
@@ -92,7 +74,7 @@ describe('§6 — NO REVOCATION LANGUAGE, ANYWHERE', () => {
           }
         ],
         declined: [],
-        /* §5.5's field. This test is about the CHANGED-VALUE notice, not about
+        /* This test is about the CHANGED-VALUE notice, not about
          * the bytes; a real one is checked in `disclosure.test.ts`. */
         signed: {
           bytes: 'AAAA',
@@ -104,7 +86,7 @@ describe('§6 — NO REVOCATION LANGUAGE, ANYWHERE', () => {
       NOW
     );
     profile = editValue(profile, REGISTRY, id, 'Sara', NOW + 1);
-    await save(port, identity, profile);
+    await keepDetails(SECRET, profile);
     await show();
 
     const notice = await waitFor(() => {
@@ -119,7 +101,7 @@ describe('§6 — NO REVOCATION LANGUAGE, ANYWHERE', () => {
   });
 });
 
-describe('§3.1 — self-asserted and issued never look alike', () => {
+describe('self-asserted and issued never look alike', () => {
   const registry = registryOf([
     ...REGISTRY.all,
     define({
@@ -154,8 +136,8 @@ describe('§3.1 — self-asserted and issued never look alike', () => {
       },
       NOW
     );
-    await save(port, identity, profile);
-    render(<ProfileScreen identity={identity} registry={registry} port={port} />);
+    await keepDetails(SECRET, profile);
+    render(<ProfileScreen secret={SECRET} registry={registry} />);
     await screen.findByText('Sarah Jones');
 
     const issuedMark = document.querySelector('[data-about="a-checked-name"] [data-provenance="issuer"]');
@@ -166,11 +148,9 @@ describe('§3.1 — self-asserted and issued never look alike', () => {
   });
 
   it('and changing a SELF-ASSERTED one warns about NOTHING — there is no check to lose', async () => {
-    /* The survivor this closes. A warning that a check will be lost, shown
-     * over a value nobody ever checked, is the same lie as the mark itself
-     * — it implies a provenance that was never there. */
+    /* A warning that a check will be lost, over a value nobody checked, would say that there was one. */
     const profile = selfAssert(emptyProfile(NOW), REGISTRY, GIVEN_NAME, 'Sarah', '', NOW);
-    await save(port, identity, profile);
+    await keepDetails(SECRET, profile);
     await show();
     fireEvent.click(screen.getByText('Change this first name'));
     expect(document.querySelector('[data-warn="drops-to-self"]')).toBeNull();
@@ -193,8 +173,8 @@ describe('§3.1 — self-asserted and issued never look alike', () => {
       },
       NOW
     );
-    await save(port, identity, profile);
-    render(<ProfileScreen identity={identity} registry={registry} port={port} />);
+    await keepDetails(SECRET, profile);
+    render(<ProfileScreen secret={SECRET} registry={registry} />);
     await screen.findByText('Sarah Jones');
     fireEvent.click(screen.getByText('Change this a checked name'));
     expect(document.querySelector('[data-warn="drops-to-self"]')?.textContent).toContain(
@@ -224,16 +204,14 @@ describe("the form reads the registry and refuses in the definition's own words"
 describe('a record that will not open is SHOWN, never started again over', () => {
   it('the screen says so, offers no fresh start, and nothing is written', async () => {
     /* A record only this wallet reads - under its own name - that no longer opens. */
-    await save(port, identity, selfAssert(emptyProfile(NOW), REGISTRY, GIVEN_NAME, 'Somebody', '', NOW));
-    const own = await recordNameFor(identity);
-    port.setItem(own, JSON.stringify({ ...JSON.parse(port.getItem(own)!), v: 2 }));
-    const before = port.getItem(own);
-    render(<ProfileScreen identity={identity} port={port} />);
-    await screen.findByText('There are details here that this account cannot open');
+    await keepDetails(SECRET, selfAssert(emptyProfile(NOW), REGISTRY, GIVEN_NAME, 'Somebody', '', NOW));
+    await rowPut(walletIdOf(SECRET), WalletKinds.profile, { v: 2 });
+    render(<ProfileScreen secret={SECRET} />);
+    await screen.findByText('Some saved details cannot be opened');
     expect(document.body.textContent).toContain('Nothing has been changed or deleted');
     /* No form at all — a form here would be the door to overwriting it. */
     expect(document.querySelector('[data-add]')).toBeNull();
-    expect(port.getItem(own)).toBe(before);
+    expect(await rowKept(walletIdOf(SECRET), WalletKinds.profile)).toEqual({ v: 2 });
   });
 });
 
@@ -252,13 +230,8 @@ describe('the record groups for reading, and grouping NEVER DROPS AN EVENT', () 
   const DAY = 86_400_000;
 
   it('EIGHTEEN CONSECUTIVE SIGN-INS ARE ONE LINE AND ALL EIGHTEEN ARE STILL IN IT', async () => {
-    /*
-     * Eighteen identical lines running down the page is a wall, and nobody
-     * reads the eighteenth — so nobody notices the nineteenth is a send.
-     * **A RECORD MAY BE SUMMARISED AND MAY NEVER BE SHORTENED.** Both halves
-     * are asserted below: the run is one line that says how many and over
-     * what span, AND every one of the eighteen is still in the document.
-     */
+    /* A record may be summed up and never shortened: one line says how many and over which days, and every one is
+     * still in the document. */
     let profile = selfAssert(emptyProfile(NOW), REGISTRY, GIVEN_NAME, 'Sarah', '', NOW);
     const id = profile.held[0]!.id;
     for (let i = 0; i < 18; i += 1) {
@@ -300,7 +273,7 @@ describe('the record groups for reading, and grouping NEVER DROPS AN EVENT', () 
       },
       NOW + 18 * DAY
     );
-    await save(port, identity, profile);
+    await keepDetails(SECRET, profile);
     await show();
 
     const run = await waitFor(() => {
@@ -326,13 +299,8 @@ describe('the record groups for reading, and grouping NEVER DROPS AN EVENT', () 
 
 describe('the history names WHICH KIND of ask each entry was', () => {
   it('A SIGN-IN IS NOT SHOWN AS A DISCLOSURE THAT SENT NOTHING', async () => {
-    /*
-     * Both are real and both are normal: *you signed in* and *you were asked
-     * for things and sent none of them*. They are different events and this
-     * screen is the one place a person reads them back, so telling them the
-     * second when it was the first is a false statement about the one subject
-     * the record exists to be true about (§3.2b).
-     */
+    /* Signing in, and being asked and sending nothing, are two events, and this is the one place where a person
+     * reads them back. */
     const recipient = {
       origin: 'https://payroll-a.example',
       name: 'Payroll A',
@@ -373,7 +341,7 @@ describe('the history names WHICH KIND of ask each entry was', () => {
       },
       NOW + 1
     );
-    await save(port, identity, profile);
+    await keepDetails(SECRET, profile);
     await show();
 
     const entry = await waitFor(() => {

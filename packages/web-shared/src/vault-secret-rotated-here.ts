@@ -108,12 +108,10 @@ function treeOpened(doors: CreateVaultDoors, vault: Hex, kept: RunKept | null): 
     : { secret, readers: kept.copies.map((c) => lower(c.reader)), previous: lower(kept.previous) };
 }
 
-/** Every run of `commitment` this wallet kept, oldest first. */
+/** Every run of `commitment` this wallet kept, oldest first; none when one of them cannot be read. */
 async function runsOf(doors: CreateVaultDoors, vault: Hex, commitment: Hex): Promise<readonly RunKept[]> {
-  const kept = doors.secretKeptHere;
-  if (kept?.runsHeld !== undefined) return kept.runsHeld(vault, commitment);
-  const one = (await kept?.runHeld?.(vault, commitment)) ?? null;
-  return one === null ? [] : [one];
+  // With one unread, who holds the secret is not known, so it is treated as one no run of which was kept here.
+  return (await doors.secretKeptHere?.runsHeld?.(vault, commitment)) ?? [];
 }
 
 /** The newest kept run of `commitment`, opened, with everyone every kept run of it sealed the secret to. */
@@ -220,16 +218,6 @@ async function copiesWrittenHere(doors: CreateVaultDoors, vault: Hex, read: Rota
   await everyCopyWritten(doors, vault, at, at.run, run);
 }
 
-const newestOf = (doors: CreateVaultDoors, vault: Hex, rec: SealedPool): Hex | null => {
-  const opener = nonceSecretOpenerOf(doors.me);
-  try {
-    const o = openNonceSecrets(rec, vault, opener);
-    return lower(o.secrets[o.secrets.length - 1]!);
-  } catch {
-    return null; // a kept record that does not open here holds no secret to raise or drop
-  }
-};
-
 /** Files the secret the chain holds as the next epoch, wrapped to every reader of a kept run, or only to the seats that stay without one. */
 async function chainsSecretFiledHere(doors: CreateVaultDoors, vault: Hex, read: RotationRead): Promise<string | null> {
   const own = read.tree?.secret ?? (await ownChainSecret(doors, vault, read.state, 'commitment')).secret;
@@ -243,8 +231,7 @@ async function chainsSecretFiledHere(doors: CreateVaultDoors, vault: Hex, read: 
   await doors
     .records('nonce-secret')
     .put(vault, await nextRecordOf(doors, vault, base, read.tree?.everReaders ?? read.readers, own, removals));
-  const kept = (await doors.secretKeptHere?.held(vault)) ?? null;
-  if (kept !== null && newestOf(doors, vault, kept) === lower(own)) await doors.secretKeptHere?.drop(vault);
+  await doors.secretKeptHere?.drop(vault, own, read.commitment);
   return null;
 }
 
@@ -252,8 +239,21 @@ async function chainsSecretFiledHere(doors: CreateVaultDoors, vault: Hex, read: 
 async function keptNextSecret(doors: CreateVaultDoors, vault: Hex, read: RotationRead): Promise<Hex | null> {
   const base = read.newest;
   if (base === null) return null;
-  const kept = (await doors.secretKeptHere?.held(vault)) ?? null;
-  if (kept === null) return null;
+  for (const kept of (await doors.secretKeptHere?.held(vault))?.records ?? []) {
+    const secret = await nextSecretIn(doors, vault, read, base, kept);
+    if (secret !== null) return secret;
+  }
+  return null;
+}
+
+/** The next epoch's secret in one kept record, when it is one that may still be raised. */
+async function nextSecretIn(
+  doors: CreateVaultDoors,
+  vault: Hex,
+  read: RotationRead,
+  base: Newest,
+  kept: SealedPool
+): Promise<Hex | null> {
   const opener = nonceSecretOpenerOf(doors.me);
   let k: OpenedNonceSecrets;
   try {
@@ -294,7 +294,11 @@ async function nextRecordKept(
 ): Promise<void> {
   if (doors.secretKeptHere === undefined)
     throw new Error('this wallet cannot keep a new secret, so none was made or raised.');
-  await doors.secretKeptHere.keep(vault, await nextRecordOf(doors, vault, base, readers, secret, base.opened.removals));
+  await doors.secretKeptHere.keep(
+    vault,
+    secret,
+    await nextRecordOf(doors, vault, base, readers, secret, base.opened.removals)
+  );
 }
 
 /**

@@ -1,20 +1,17 @@
-/*
- * The press that answers a disclosure, a sign-in or a join.
- * It runs the answering function with what the screen holds; nothing is sent without a press.
- */
+// The press that answers a disclosure, a sign-in or a join: nothing is sent without it.
 import { useCallback } from 'react';
+
+import { answerDisclosure } from './approve-answer-disclosure.js';
 import type { ApproveInputs } from './approve-inputs.js';
 import type { ApproveState, WhatIsAsked } from './approve-state.js';
-import { answerDisclosure } from './approve-answer-disclosure.js';
 
 export function useAnswers(a: ApproveInputs & ApproveState & WhatIsAsked) {
   const {
     identity,
-    port,
     now,
     channel,
     profile,
-    setProfile,
+    keepProfile,
     subwallet,
     picked,
     refused,
@@ -34,14 +31,27 @@ export function useAnswers(a: ApproveInputs & ApproveState & WhatIsAsked) {
       refused,
       subwallet,
       identity,
-      port,
       now,
       thisWallet,
       setProblem,
-      setProfile,
+      keepProfile,
       setSentAt
     });
-  }, [request, profile, channel, rows, picked, refused, subwallet, identity, port, now, thisWallet]);
+  }, [
+    request,
+    profile,
+    channel,
+    rows,
+    picked,
+    refused,
+    subwallet,
+    identity,
+    now,
+    thisWallet,
+    setProblem,
+    keepProfile,
+    setSentAt
+  ]);
   return { approve };
 }
 export type Answers = ReturnType<typeof useAnswers>;

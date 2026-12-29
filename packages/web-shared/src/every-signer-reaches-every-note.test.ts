@@ -10,6 +10,7 @@ import {
   StateMap,
   StateValue
 } from '@midnight-ntwrk/compact-runtime';
+import { testBrowser } from 'midnight-identity/store/browser-store.test-support';
 import { Contract, pureCircuits } from 'vaults-contracts/vault';
 import { sealedShape } from 'vaults-core/core/company-records-served.js';
 import { type Hex, newWrappingKeypair, toHex, unseal } from 'vaults-core/core/crypto.js';
@@ -37,11 +38,11 @@ import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { inFlightInMemory, openInFlight } from './in-flight-on-this-device.js';
 import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { recordsHere } from './testing/records-here.js';
 import { treeKeptInMemory } from './tree-kept-here.js';
 import { coinsHandedOverHere, coinsToHandOverHere } from './vault-coins-handed-over-here.js';
-import { coinsFileText, coinsKeptOnThisDevice } from './vault-coins-kept-here.js';
+import { coinsFileRead, coinsFileText, coinsKeptOnThisDevice } from './vault-coins-kept-here.js';
 import { type NotesHere, type RebuildDoors, unnamedKeptIn, vaultNotesHere } from './vault-notes-here.js';
 import { NOT_SEALED, type NotSealed } from './vault-records-filed-again-here.js';
 import { type VaultBuilderClient, vaultBuilderOver, type VaultOnChainOnTheWire } from './vault-worker-client.js';
@@ -551,7 +552,7 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
     const c = await aCompany();
     await c.poolOf(ADA).create(VAULT, { notes: [] });
     const coin = await c.deposited(400n, { journalled: false, recorded: false });
-    const kept = coinsKeptOnThisDevice(inFlightInMemory(), { signerId: ADA_SEAT.seat, wrappingSecret: ada.secret });
+    const kept = coinsKeptOnThisDevice(recordsHere(), { wrappingSecret: ada.secret });
     await kept.keep(VAULT, [coin]);
     const without = await vaultNotesHere(c.doors(ADA), VAULT);
     expect(without.of !== 'not-read' && without.unexplained).toBe(1);
@@ -565,10 +566,11 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
     const c = await aCompany();
     await c.poolOf(ADA).create(VAULT, { notes: [] });
     const coin = await c.deposited(250n, { journalled: false });
-    const bosKept = coinsKeptOnThisDevice(inFlightInMemory(), { signerId: BO_SEAT.seat, wrappingSecret: bo.secret });
+    const bosKept = coinsKeptOnThisDevice(recordsHere(), { wrappingSecret: bo.secret });
     await bosKept.keep(VAULT, [coin, { nonce: '66'.repeat(32), token: TOKEN, value: 9_999n }]);
     const ACME = { id: 'acc_acme', keys: '5e'.repeat(32) };
-    const file = await coinsToHandOverHere({ kept: bosKept }, VAULT, ACME);
+    const { text: file, leftOut } = await coinsToHandOverHere({ kept: bosKept }, VAULT, ACME);
+    expect(leftOut).toBe(0);
     /* RED WHEN: the file names a coin's nonce or amount, or the vault, in clear. */
     /* RED WHEN: the file carries anything outside its seal but its format and epoch: a coin, the vault, or their fields in clear. */
     const outer = z.record(z.string(), z.unknown()).parse(JSON.parse(file));
@@ -581,9 +583,12 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
     const opened = z
       .object({ vault: z.string(), coins: z.array(z.object({ nonce: z.string() })) })
       .parse(JSON.parse(unseal(sealed, purposeKey(ACME.keys as Hex, ACME.id, 'vaults'))));
-    expect([opened.vault, opened.coins.map((x) => x.nonce)]).toEqual([VAULT, [coin.nonce, '66'.repeat(32)]]);
+    expect([opened.vault, opened.coins.map((x) => x.nonce).sort()]).toEqual([
+      VAULT,
+      [coin.nonce, '66'.repeat(32)].sort()
+    ]);
     expect(() => unseal(sealed, purposeKey(ACME.keys as Hex, 'acc_other', 'vaults'))).toThrow();
-    const adasKept = coinsKeptOnThisDevice(inFlightInMemory(), { signerId: ADA_SEAT.seat, wrappingSecret: ada.secret });
+    const adasKept = coinsKeptOnThisDevice(recordsHere(), { wrappingSecret: ada.secret });
     /* RED WHEN: a file sealed for another company, or under another company's key, opens. */
     await expect(
       coinsHandedOverHere(c.doors(ADA, { kept: adasKept }), VAULT, file, { id: 'acc_other', keys: '5e'.repeat(32) })
@@ -594,7 +599,7 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
     const taken = await coinsHandedOverHere(c.doors(ADA, { kept: adasKept }), VAULT, file, ACME);
     /* RED WHEN: a coin the chain never made is kept from a file. */
     expect(taken).toEqual({ kept: 1, refused: 1 });
-    expect((await adasKept.coins(VAULT)).map((x) => x.nonce)).toEqual([coin.nonce]);
+    expect((await adasKept.coins(VAULT)).coins.map((x) => x.nonce)).toEqual([coin.nonce]);
     expect((await vaultNotesHere(c.doors(ADA, { kept: adasKept }), VAULT)).of).toBe('filed');
     /* A file for another vault is refused whole. */
     await expect(
@@ -607,6 +612,16 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
     ).rejects.toThrow(/for another vault/);
   });
 
+  it('a file of coins is written with those that open, and says how many it leaves out', async () => {
+    const coin = { nonce: '66'.repeat(32), token: TOKEN, value: '9' };
+    const kept = { coins: async () => ({ coins: [coin], unread: 2 }), keep: async () => undefined };
+    const ACME = { id: 'acc_acme', keys: '5e'.repeat(32) };
+    /* RED WHEN: one coin nobody can read stops the others from being handed over, for good. */
+    const { text, leftOut } = await coinsToHandOverHere({ kept }, VAULT, ACME);
+    expect(leftOut).toBe(2);
+    expect(coinsFileRead(text, VAULT, ACME)).toEqual([coin]);
+  });
+
   it("KEPT COINS ARE SEALED UNDER THIS DEVICE'S OWN KEY AND NEVER SENT TO THE SERVICE", async () => {
     const c = await aCompany();
     await c.poolOf(ADA).create(VAULT, { notes: [] });
@@ -616,8 +631,8 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
     const j = c.stores('deposit-journal');
     const lines = openPool((await j.get(VAULT))!, ADA_SEAT.seat, ada.secret, { record: 'deposit-journal' }).notes;
     await j.put(VAULT, sealPool(VAULT, { notes: [...lines, never] }, BOTH, 2, 'deposit-journal'));
-    const store = inFlightInMemory();
-    const kept = coinsKeptOnThisDevice(store, { signerId: ADA_SEAT.seat, wrappingSecret: ada.secret });
+    const browser = testBrowser();
+    const kept = coinsKeptOnThisDevice(recordsHere(browser), { wrappingSecret: ada.secret });
     await kept.keep(VAULT, [coin]);
     const filed = async () =>
       (await Promise.all([...c.service.values()].map(async (x) => (await x.versions(VAULT)).length))).reduce(
@@ -627,11 +642,15 @@ describe("EVERY SIGNER'S DEVICE REACHES EVERY NOTE ITS VAULT HOLDS", () => {
     const before = await filed();
     await vaultNotesHere(c.doors(ADA, { kept }), VAULT);
     /* RED WHEN: a rebuild keeps a deposit journal line on this device; only the coin this device kept is there. */
-    expect((await kept.coins(VAULT)).map((x) => x.nonce)).toEqual([coin.nonce]);
-    const sealed = [...store.kept.values()][0]!;
-    /* RED WHEN: what is kept can be read without this signer's own key, or names the coin outside its seal. */
-    expect(JSON.stringify(sealed)).not.toContain(coin.nonce);
-    expect(openInFlight({ signerId: ADA_SEAT.seat, wrappingSecret: bo.secret }, 'coins', VAULT, sealed)).toBeNull();
+    expect((await kept.coins(VAULT)).coins.map((x) => x.nonce)).toEqual([coin.nonce]);
+    const rows = await browser.raw<unknown[]>('midnight-wallet', 'records', 'readonly', (r) => r.getAll());
+    const names = await browser.raw('midnight-wallet', 'records', 'readonly', (r) => r.getAllKeys());
+    /* RED WHEN: what is kept can be read without this signer's own key, or names the coin or its vault outside its seal. */
+    expect(rows).toHaveLength(1);
+    expect(JSON.stringify([rows, names])).not.toContain(coin.nonce);
+    expect(JSON.stringify([rows, names])).not.toContain(VAULT);
+    const bos = coinsKeptOnThisDevice(recordsHere(browser), { wrappingSecret: bo.secret });
+    expect(await bos.coins(VAULT)).toEqual({ coins: [], unread: 0 });
     /* RED WHEN: anything kept is filed with the service: only the pool gains its one version. */
     expect(await filed()).toBe(before + 1);
   });

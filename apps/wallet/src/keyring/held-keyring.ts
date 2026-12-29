@@ -1,6 +1,6 @@
 /* A person's saved keys, opened in this wallet from the sealed copy a page handed it, changed here and sealed again for
  * the page to keep; a copy older than one this device has opened or kept is refused, since it can be missing a seat. */
-import type { Identity, Secret } from 'midnight-identity/keys/derivation';
+import type { Identity } from 'midnight-identity/keys/derivation';
 import type { KeyringRequest } from 'midnight-identity/profile/request';
 import type { KeyringHandedIn, SealedKeyring, UnreadName } from 'midnight-identity/profile/unlock';
 import { canonical, type Hex, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
@@ -15,12 +15,14 @@ import {
   openKeyring,
   sealedDigestOf,
   sealKeyring,
-  unreadNamesOf
+  unreadNamesOf,
+  withoutPendingSeats
 } from 'vaults-web-shared/keyring-blob.js';
 
-import { type KeyringMarkKept, keyringMarkOf, raiseKeyringMark } from '../accounts/storage.js';
+import type { KeyringMarks } from './keyring-marks.js';
 import { watchFor, watchTheSavedKeys } from './nothing-secret-crosses.js';
 import { keyringKeyBeforeTheSeal, keyringParentFor, keyringSealKeyFor } from './seal-key.js';
+import { neverTaken, type SeatsLookedFor } from './seat-never-taken.js';
 
 /** Why saved keys were refused: they did not open with this wallet's key for the person, or they are an older copy. */
 export type SavedKeysRefusal = 'keys-did-not-open' | 'older-keys';
@@ -33,22 +35,6 @@ export class SavedKeysRefused extends Error {
     this.why = why;
   }
 }
-
-/** The highest count seen for a person and the hash of the sealed copy seen at it. */
-export type KeyringMark = KeyringMarkKept;
-
-/** Where the mark for each person is kept: this wallet's own storage, or a stand-in a test hands in. `raise` keeps a
- * mark only when its count is higher than the one kept. */
-export interface KeyringMarks {
-  markOf(person: string): KeyringMark | null;
-  raise(person: string, mark: KeyringMark): void;
-}
-
-/** The marks kept in this wallet's own storage for the wallet this secret opens. */
-export const keyringMarksFor = (secret: Secret): KeyringMarks => ({
-  markOf: (person) => keyringMarkOf(secret, person),
-  raise: (person, mark) => raiseKeyringMark(secret, person, mark)
-});
 
 /** A change to saved keys that would drop or alter a seat already held. Nothing was sealed. */
 export class SeatChangeRefused extends Error {
@@ -79,6 +65,11 @@ export interface HeldKeyring {
   seal(change: (current: Keyring) => Keyring): SealedAgain;
   /** Drops the key and the saved keys from this object; nothing more can be read or sealed with it. */
   letGo(): void;
+  /**
+   * Settled once this device has noted the copy it opened, and refused when it could not: wait for it before anything is
+   * handed to the page or sent. Nothing where the copy was opened to read only, or none was handed in.
+   */
+  readonly noted?: Promise<void> | null;
   /** Whether the copy handed in was sealed under the old key, so the next seal moves it to the new one. */
   readonly underTheOldKey?: boolean;
   /** Whether the copy handed in is older than one this wallet opened: then every seal is refused. */
@@ -88,6 +79,11 @@ export interface HeldKeyring {
 /** Saved keys opened here, with every entry that did not read named: kept as it was, and its seat made again later. */
 export interface HeldHere extends HeldKeyring {
   unread(): readonly UnreadName[];
+  /** Seals the saved keys without the seats `reads` shows were never taken and can no longer be, by the key each is kept
+   * under: the one way a seat leaves them. @throws SeatChangeRefused when it shows that of none */
+  letSeatsGo(reads: SeatsLookedFor): SealedAgain;
+  /** Settled once the copy last kept is noted, or could not be; null where none was kept. */
+  keptNoted(): Promise<void> | null;
 }
 
 export interface OpenedFrom {
@@ -102,7 +98,7 @@ const WAY_OUT =
   ' Nothing was opened or changed. Reloading the page reads your saved keys again, which is enough if the page read ' +
   'them before a newer copy was written. A copy handed over again after a reload is still not opened here, since an ' +
   'older copy can be missing a seat you hold.';
-const OLDER =
+export const OLDER =
   'the saved keys the page handed this wallet are an older copy than ones it has already opened for you.' + WAY_OUT;
 const OTHER_COPY =
   'the saved keys the page handed this wallet are not the copy it opened for you at the same point: another copy was ' +
@@ -203,6 +199,8 @@ export function openHeldKeyring(from: OpenedFrom): HeldHere {
   let unread = NOTHING_UNREAD;
   let underTheOldKey = false;
   let readOnly = false;
+  let noted: Promise<void> | null = null;
+  let keptNoted: Promise<void> | null = null;
   if (from.handedIn.sealed === null) {
     if (mark !== null) throw new SavedKeysRefused('older-keys', MISSING);
     held = { accounts: {} };
@@ -243,7 +241,14 @@ export function openHeldKeyring(from: OpenedFrom): HeldHere {
     if (underTheOldKey && mark !== null && counter !== mark.counter)
       throw new SavedKeysRefused('older-keys', LATER_UNDER_THE_OLD_KEY);
     readOnly = older || other;
-    if (!readOnly) from.marks.raise(person, { counter, digest, ...(underTheOldKey ? {} : { under: 2 as const }) });
+    if (!readOnly) {
+      noted = Promise.resolve(
+        from.marks.raise(person, { counter, digest, ...(underTheOldKey ? {} : { under: 2 as const }) })
+      );
+      noted.catch(() => {
+        // Told where it is waited for.
+      });
+    }
   }
   let version = from.handedIn.version;
   let sealing = false;
@@ -252,6 +257,46 @@ export function openHeldKeyring(from: OpenedFrom): HeldHere {
     if (key === null)
       throw new Error('these saved keys have been let go, so nothing more is read or sealed with them.');
     return key;
+  };
+
+  const sealAgain = (change: (current: Keyring) => Keyring, allowed: (next: Keyring) => boolean): SealedAgain => {
+    const k = open();
+    if (readOnly) throw new SavedKeysRefused('older-keys', READ_ONLY);
+    if (sealing)
+      throw new Error(
+        'saved keys already sealed again are waiting to be kept, so no second copy is sealed beside them.'
+      );
+    const next = change(structuredClone(held));
+    watchTheSavedKeys(next);
+    if (!allowed(next)) throw new SeatChangeRefused(SEAT_DROPPED);
+    const { sealed, written, unread: left } = sealKeyring({ ...next, counter: counterOf(held) }, k, unread);
+    const counter = counterOf(written);
+    const digest = sealedDigestOf(sealed);
+    sealing = true;
+    let settled = false;
+    return Object.freeze({
+      sealed: Object.freeze({ iv: sealed.iv, tag: sealed.tag, body: sealed.body }),
+      ifVersion: version,
+      counter,
+      kept: (now: number): void => {
+        if (settled) return;
+        settled = true;
+        sealing = false;
+        // The service keeps this copy already: a mark that fails here fails nothing.
+        keptNoted = Promise.resolve(from.marks.raise(person, { counter, digest, under: 2 })).catch((cause: unknown) => {
+          console.warn('The newest copy of your saved keys was not noted on this device.', cause);
+        });
+        held = written;
+        unread = left;
+        underTheOldKey = false;
+        version = now;
+      },
+      notKept: (): void => {
+        if (settled) return;
+        settled = true;
+        sealing = false;
+      }
+    });
   };
 
   return Object.freeze({
@@ -267,42 +312,16 @@ export function openHeldKeyring(from: OpenedFrom): HeldHere {
       open();
       return unreadNamesOf(unread);
     },
-    seal: (change: (current: Keyring) => Keyring): SealedAgain => {
-      const k = open();
-      if (readOnly) throw new SavedKeysRefused('older-keys', READ_ONLY);
-      if (sealing)
-        throw new Error(
-          'saved keys already sealed again are waiting to be kept, so no second copy is sealed beside them.'
-        );
-      const next = change(structuredClone(held));
-      watchTheSavedKeys(next);
-      if (!seatsKept(held, next)) throw new SeatChangeRefused(SEAT_DROPPED);
-      const { sealed, written, unread: left } = sealKeyring({ ...next, counter: counterOf(held) }, k, unread);
-      const counter = counterOf(written);
-      const digest = sealedDigestOf(sealed);
-      sealing = true;
-      let settled = false;
-      return Object.freeze({
-        sealed: Object.freeze({ iv: sealed.iv, tag: sealed.tag, body: sealed.body }),
-        ifVersion: version,
-        counter,
-        kept: (now: number): void => {
-          if (settled) return;
-          settled = true;
-          sealing = false;
-          from.marks.raise(person, { counter, digest, under: 2 });
-          held = written;
-          unread = left;
-          underTheOldKey = false;
-          version = now;
-        },
-        notKept: (): void => {
-          if (settled) return;
-          settled = true;
-          sealing = false;
-        }
-      });
+    seal: (change: (current: Keyring) => Keyring): SealedAgain => sealAgain(change, (next) => seatsKept(held, next)),
+    letSeatsGo: (reads: SeatsLookedFor): SealedAgain => {
+      const over = [...reads].flatMap(([keptUnder, read]) => (neverTaken(held, keptUnder, read) ? [keptUnder] : []));
+      return sealAgain(
+        (k) => withoutPendingSeats(k, over),
+        () => over.length > 0
+      );
     },
+    noted,
+    keptNoted: () => keptNoted,
     letGo: (): void => {
       key = null;
       held = { accounts: {} };

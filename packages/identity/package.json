@@ -219,6 +219,12 @@
     "./browser/assert-shim": {
       "midnight-accounts-source": "./src/browser/assert-shim.ts"
     },
+    "./store": {
+      "midnight-accounts-source": "./src/store/index.ts"
+    },
+    "./store/browser-store.test-support": {
+      "midnight-accounts-source": "./src/store/browser-store.test-support.ts"
+    },
     "./wallet/address": {
       "midnight-accounts-source": "./src/wallet/address.ts"
     }
@@ -230,6 +236,7 @@
     "!src/**/*.test.tsx",
     "!src/test-setup.ts",
     "!src/**/*.fixtures.ts",
+    "!src/**/*.test-support.ts",
     "README.md",
     "LICENSE"
   ],
@@ -258,6 +265,7 @@
     "@testing-library/dom": "10.4.1",
     "@testing-library/react": "16.3.2",
     "@types/node": "26.2.0",
+    "fake-indexeddb": "6.2.5",
     "jsdom": "30.0.1",
     "typescript": "7.0.2",
     "vite": "8.2.6",

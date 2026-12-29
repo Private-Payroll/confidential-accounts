@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import type { Asset, AssetRegistry } from 'vaults-core/core/assets.js';
 import type * as CheckWhatThisBrowserSent from 'vaults-web-shared/check-what-this-browser-sent.js';
-import type * as InFlightInThisBrowser from 'vaults-web-shared/in-flight-in-this-browser.js';
 import type * as Keyring from 'vaults-web-shared/keyring.js';
 import type * as ServiceTransport from 'vaults-web-shared/service-transport.js';
 import type * as WalletAsks from 'vaults-web-shared/wallet-asks.js';
@@ -101,11 +100,6 @@ vi.mock('./company-vaults-read.js', async (real) => ({
 }));
 vi.mock('./keyring-person.js', () => ({ keyringFor: async () => st.signedIn }));
 vi.mock('./vault-builder.js', () => ({ theVaultBuilder: async () => ({ isTheBuilder: true }) }));
-vi.mock('vaults-web-shared/in-flight-in-this-browser.js', async (real) => ({
-  ...(await real<typeof InFlightInThisBrowser>()),
-  browserInFlightRecords: () => ({ isThisBrowser: true }),
-  browserDepositsInFlight: (opener: unknown) => ({ isDepositsInFlight: true, opener })
-}));
 vi.mock('vaults-web-shared/vault-coins-kept-here.js', () => ({
   coinsKeptOnThisDevice: (_r: unknown, opener: unknown) => ({ isCoinsKept: true, opener })
 }));

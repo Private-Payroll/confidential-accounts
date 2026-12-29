@@ -15,6 +15,7 @@ import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import { payeeFor } from 'vaults-core/testing/payees.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { Kept } from './in-flight-on-this-device.js';
 import type * as OneOffHere from './one-off-here.js';
 import type { ChargeInFlight } from './run-charged-here.js';
 import { recordsHereServing } from './testing/a-device-reads-only-what-a-test-serves.js';
@@ -94,7 +95,8 @@ vi.mock('./vault-read-here.js', async (real) => ({
 }));
 const { chargeTheRunHere, runsInThePeriod, RunNotChargedHere, ChargeNotYetSeen } =
   await import('./run-charged-here.js');
-const { sealedOnThisDevice, inFlightInMemory } = await import('./in-flight-on-this-device.js');
+const { inFlightInMemory } = await import('./vault-operation.test-support.js');
+const { RecordNotReadHere } = await import('./in-flight-on-this-device.js');
 
 const leaf = (n: number) => n.toString(16).padStart(2, '0').repeat(32);
 const at = (day: bigint) => day * DAY;
@@ -201,9 +203,8 @@ let readsOfTheCharge: string[] = [];
 let relayFails: Error | null = null;
 /* A read of where the charge stands that fails, as an indexer that stops answering does, after this many reads. */
 let readsFailAfter: number | null = null;
-const me = { signerId: 'ada', wrappingSecret: '11'.repeat(32) };
-let store = inFlightInMemory();
-let kept = sealedOnThisDevice<ChargeInFlight>(store, me, 'charge');
+const store = { kept: new Map<string, Kept<ChargeInFlight>>() };
+let kept = inFlightInMemory(store.kept);
 /** The filing key each record here is signed by. */
 const ANOTHER_SEAT = 'f1'.repeat(32);
 const doors = (withKept = true): Parameters<typeof chargeTheRunHere>[0] => ({
@@ -252,8 +253,8 @@ beforeEach(() => {
   readsOfTheCharge = [];
   relayFails = null;
   readsFailAfter = null;
-  store = inFlightInMemory();
-  kept = sealedOnThisDevice<ChargeInFlight>(store, me, 'charge');
+  store.kept.clear();
+  kept = inFlightInMemory(store.kept);
 });
 
 describe("THE RUNS A PERIOD'S TOTAL IS WORKED OUT FROM", () => {
@@ -568,6 +569,18 @@ describe('A CHARGE IS SEEN TO LAND BEFORE THE RUN IS PAID, AND PAYING AGAIN ON A
     expect(await chargeTheRunHere(doors(), run)).toEqual({ state: 'already-charged' });
     expect(sent).toHaveLength(2);
     expect(store.kept.size).toBe(0);
+  });
+
+  it('a record of an earlier charge that cannot be read holds no run back: the chain takes one charge of a run only', async () => {
+    kept = {
+      ...kept,
+      get: async () => {
+        throw new RecordNotReadHere('charge', null);
+      }
+    };
+    /* RED WHEN: with no day to end on, it stops every run of this vault from this browser for ever. */
+    expect(await chargeTheRunHere(doors(), run)).toMatchObject({ state: 'charged' });
+    expect(sent).toHaveLength(1);
   });
 
   it('AN EARLIER CHARGE OF ANOTHER RUN THAT THE CHAIN DOES NOT SHOW HOLDS NO RUN BACK', async () => {

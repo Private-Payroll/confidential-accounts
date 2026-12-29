@@ -1,50 +1,45 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
+import type * as Identity from 'midnight-identity';
 import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * RECOVERY, END TO END — a machine that never had the account gets it back
- * from REAL pieces of a REAL split, through the real screen. The only mocks
- * are the passkey ceremony (no authenticator in a runner); the split, the
- * recovery in progress, the rebuild, the seal and the derivation are all the library's.
- */
+import { found } from '../testing/found.js';
+import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
+
+/* Recovery, end to end: real pieces of a real split, through the real screen. Only the passkey ceremony is stood in
+ * for. */
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): void => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
 }));
 
 vi.mock('midnight-identity', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('midnight-identity')>();
+  const actual = await importOriginal<typeof Identity>();
   return { ...actual, verifyRegistration: vi.fn(), verifyAssertion: vi.fn() };
 });
 
-import { createPasskey } from 'midnight-identity/browser';
 import { verifyRegistration } from 'midnight-identity';
-import type { Passkey } from 'midnight-identity/passkey/verify';
+import { createPasskey } from 'midnight-identity/browser';
 import { newSecret } from 'midnight-identity/keys/derivation';
-import { fingerprintOf, splitSecret } from 'midnight-identity/recovery/pieces';
-import type { PieceSet } from 'midnight-identity/recovery/pieces';
 import { toBase64Url } from 'midnight-identity/passkey/bytes';
-import { SessionProvider, useSession } from '../session.js';
-import { Recover } from './recover.js';
+import type { Passkey } from 'midnight-identity/passkey/verify';
+import type { PieceSet } from 'midnight-identity/recovery/pieces';
+import { fingerprintOf, splitSecret } from 'midnight-identity/recovery/pieces';
+import { walletIdOf } from 'midnight-identity/store';
+import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
+import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
+
+import { piecesOf, placePieces } from '../accounts/pieces.js';
+import { beganAs, heldWallets, openWalletId } from '../accounts/wallets-held.js';
 import type { RegistryFinder } from '../chain/private-registry-on-chain.js';
-import {
-  allPasskeys,
-  arrivalOf,
-  creationOf,
-  loadSecret,
-  loadSecuredSetup,
-  savePasskey,
-  saveSecret,
-  saveSecuredSetup,
-  securedSetupOnRecord
-} from '../accounts/storage.js';
-import { ORIGINAL_SLOT, forgetOpenWallet, heldWallets } from '../accounts/wallets-held.js';
+import { SessionProvider, useSession } from '../session.js';
+import { aFreshBrowser, aWalletHere, loadedAgain, rowEdited, secretOf } from '../testing/wallets-here.js';
+import { Recover } from './recover.js';
+
+let browser: TestBrowser;
 
 const mockCreatePasskey = vi.mocked(createPasskey);
 const mockVerifyRegistration = vi.mocked(verifyRegistration);
@@ -122,13 +117,10 @@ const PLACEMENTS = [
   { label: 'Person', holder: 'my sister' }
 ];
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
   vi.clearAllMocks();
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
-  /* The open compartment is module state and outlives a test. */
-  forgetOpenWallet();
+  browser = await aFreshBrowser();
 });
 
 describe('recovery on a machine that never had the account', () => {
@@ -146,13 +138,24 @@ describe('recovery on a machine that never had the account', () => {
     addPiece(set, 2);
     expect(screen.getByText(/Enough pieces — 2 of the 2 needed are in\./)).toBeTruthy();
 
+    /* RED WHEN: a tab closed right after the landing leaves a recovered wallet that home calls not secured. */
+    let atFirst: number | undefined;
+    const stop = walletStore().subscribe(() => {
+      if (walletStore().wallets().length > 0) atFirst ??= piecesOf(walletIdOf(secret))?.pieces.length ?? 0;
+    });
     fireEvent.click(screen.getByText('Put the account back on this machine'));
     await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('unlocked'));
+    stop();
+    expect(atFirst).toBe(2);
     /* THE account, not an account: the unlocked identity derives from the
      * secret the pieces were cut from. */
     expect(screen.getByTestId('secret-fp').textContent).toBe(toBase64Url(fingerprintOf(secret)));
     /* The gate was re-established with a fresh credential for this machine. */
-    expect(allPasskeys(ORIGINAL_SLOT).map((p) => p.credentialId)).toEqual(['cred-recovered']);
+    expect(
+      walletStore()
+        .passkeysOf(openWalletId())
+        .map((p) => p.credentialId)
+    ).toEqual(['cred-recovered']);
     /* And the completed screen claims what happened, pieces dropped — by design —
      * including the ceremony's own outcome as its own fact. */
     expect(screen.getByText(/The account is back\./)).toBeTruthy();
@@ -161,10 +164,8 @@ describe('recovery on a machine that never had the account', () => {
     expect(await screen.findByText(/lists no registry to find your companies in/)).toBeTruthy();
     expect(findsAsked).toHaveLength(1);
 
-    /* §7.15: the landing WROTE the secured record — fingerprint from the
-     * rebuilt secret, threshold off the pieces, holders as the person named
-     * them, marked partial. The standing notice would be untrue here. */
-    const record = loadSecuredSetup(secret);
+    /* The landing wrote where the pieces are: the holders as the person named them, marked as perhaps not all. */
+    const record = piecesOf(walletIdOf(secret));
     expect(record).not.toBeNull();
     expect(record?.partial).toBe(true);
     expect(record?.threshold).toBe(2);
@@ -176,20 +177,7 @@ describe('recovery on a machine that never had the account', () => {
     }
   });
 
-  /*
-   * A RECOVERY IS NOT A BEGINNING, AND THE STAMP KNOWS IT.
-   *
-   * THE RULE: *"if a 'created' stamp is written by whatever code path
-   * writes a keyring, then a recovery stamps itself as a creation, and the
-   * card lies about the age of an account on the machine somebody just
-   * recovered onto."* The account rebuilt below is older than this browser by
-   * however long the pieces have existed. So this landing writes NEITHER
-   * record, and Home's device card says nothing at all rather than something
-   * false about when the account began.
-   *
-   * IT IS THE REAL LANDING, not a call to the writer: the whole risk is that
-   * some other path reaches the stamp, so the test has to go through the path.
-   */
+  /* A wallet put back from its pieces is older than this browser, so no date is given as when it was made. */
   it('a recovery stamps NOTHING — the account is older than this browser', async () => {
     const secret = newSecret();
     const set = await splitSecret(secret, PLACEMENTS, 2);
@@ -202,17 +190,11 @@ describe('recovery on a machine that never had the account', () => {
     fireEvent.click(screen.getByText('Put the account back on this machine'));
     await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('unlocked'));
 
-    /* Not created here — it was created wherever it was created, and this
-     * browser has no idea when that was. */
-    expect(creationOf(secret)).toBeNull();
-    /* And not linked here either: nothing arrived from another device. */
-    expect(arrivalOf(secret)).toBeNull();
+    expect([beganAs(walletIdOf(secret), 'made'), beganAs(walletIdOf(secret), 'paired')]).toEqual([null, null]);
   });
 
-  it('tells the person whose last piece is elsewhere to carry the CARDS — §7.15(a)', () => {
-    /* A recovery in progress is never serialised, so the only way to finish on
-     * another machine is to gather there. Before this sentence, the only
-     * thing saying so was a reload that ate the work. */
+  it('tells the person whose last piece is elsewhere to carry the CARDS', () => {
+    /* A recovery is held in memory alone, so it can only be finished where its pieces were gathered. */
     mount();
     expect(screen.getByText(/take your cards/)).toBeTruthy();
     expect(screen.getByText(/this half-finished recovery cannot travel/)).toBeTruthy();
@@ -241,14 +223,12 @@ describe('recovery on a machine that never had the account', () => {
       target: { value: 'the safe' }
     });
     fireEvent.click(screen.getByText('Add this piece'));
-    /* Refused when OFFERED — never counted toward "enough", never a finish
-     * button that fails at the last press. The screen repeats the library's
-     * sentence, which names the case. */
+    /* Refused when it is offered, in the library's own words, and never counted towards enough. */
     expect(document.querySelector('.error')?.textContent ?? '').toMatch(/from a DIFFERENT ACCOUNT/);
     expect(screen.getByText('1 of 2 pieces.')).toBeTruthy();
     expect(screen.queryByText('Put the account back on this machine')).toBeNull();
     expect(screen.getByTestId('phase').textContent).not.toBe('unlocked');
-    expect(await loadSecret(ORIGINAL_SLOT)).toBeNull();
+    expect(heldWallets()).toEqual([]);
   });
 
   it('a piece from a DIFFERENT CUT of the same account is named as exactly that', async () => {
@@ -288,10 +268,7 @@ describe('recovery on a machine that never had the account', () => {
     fireEvent.click(screen.getByText(/Stop this recovery/));
     expect(screen.getByText('This recovery was stopped.')).toBeTruthy();
     expect(screen.getByText(/pieces it had gathered were\s+dropped/)).toBeTruthy();
-    /* Second half: the sentence is checked against the PROVIDER, not
-     * against itself — the recovery the provider holds carries no pieces.
-     * Replacing the `cancelRecovery` call with an inline state flip that
-     * keeps the bytes turns this red. */
+    /* Read off what the provider holds, not off the sentence: a recovery that kept its bytes would be red. */
     expect(screen.getByTestId('gathered-count').textContent).toBe('0');
     fireEvent.click(screen.getByText('Start a new recovery'));
     expect(screen.getByText('Recover an account.')).toBeTruthy();
@@ -308,12 +285,9 @@ describe('recovery on a machine that never had the account', () => {
     await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('account-no-passkey'));
     /* The recovered secret is sealed on this machine despite the cancelled
      * gate — the doorway screen's adopt button finishes the job. */
-    const held = await loadSecret(ORIGINAL_SLOT);
-    expect(held && toBase64Url(fingerprintOf(held))).toBe(toBase64Url(fingerprintOf(secret)));
+    expect(await secretOf(walletIdOf(secret))).toEqual(secret);
 
-    /* The SCREEN states the ceremony's outcome as its own fact. The
-     * rebuild's tick does not print the gate's: no claim a passkey opens it
-     * here, the failure in its own words, and the doorway named. */
+    /* The screen says that one step is left, why it failed, and where to go on. */
     expect(screen.getByText(/one step left/)).toBeTruthy();
     expect(screen.queryByText(/A new passkey opens it here/)).toBeNull();
     /* RED WHEN: the companies are looked for before this machine can open the wallet. */
@@ -323,15 +297,9 @@ describe('recovery on a machine that never had the account', () => {
   });
 
   it('the landing itself retires the OLD passkey record, not the ceremony', async () => {
-    /*
-     * A browser that already held passkeys used to fall back to `locked`
-     * behind the OLD credential when the ceremony was cancelled — the doorway
-     * only ever appeared in an empty browser. The reset belongs to the
-     * landing: the moment the recovered secret is sealed, every credential on
-     * record gates an account that is no longer here.
-     */
-    savePasskey(passkeyFixture('cred-old'), ORIGINAL_SLOT);
+    /* RED WHEN: a cancelled prompt leaves the wallet behind the passkey it had before, which may be gone for good. */
     const secret = newSecret();
+    await aWalletHere({ secret, passkeys: [passkeyFixture('cred-old')] });
     const set = await splitSecret(secret, PLACEMENTS, 2);
     mockCreatePasskey.mockRejectedValue(new Error('cancelled at the sheet.'));
     mount();
@@ -340,33 +308,26 @@ describe('recovery on a machine that never had the account', () => {
     fireEvent.click(screen.getByText('Put the account back on this machine'));
     /* The doorway, in EVERY browser — not `locked` behind a stale credential. */
     await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('account-no-passkey'));
-    expect(allPasskeys(ORIGINAL_SLOT)).toEqual([]);
+    expect(walletStore().passkeysOf(openWalletId())).toEqual([]);
   });
 
   it('a landing that cannot store says so, and the recovery is NOT spent', async () => {
-    /* Recovery shared the pairing hole: `completeRecovery` was announced
-     * before `saveSecret`, so a browser that could not store showed
-     * "rebuilt and sealed" over nothing, and a retry met "this recovery is
-     * already completed". */
+    /* A browser that could not keep the wallet must not say that it is back, nor refuse the next try. */
     const secret = newSecret();
     const set = await splitSecret(secret, PLACEMENTS, 2);
     mount();
     addPiece(set, 0);
     addPiece(set, 1);
-    (globalThis as { indexedDB?: unknown }).indexedDB = {
-      open: () => {
-        throw new Error('refused by this profile');
-      }
-    };
+    browser.fill('for-good');
     fireEvent.click(screen.getByText('Put the account back on this machine'));
     /* The storage sentence, on THIS screen's error line — and the screen is
      * still the gathering screen, because nothing completed. */
-    expect(await screen.findByText(/this browser is refusing/)).toBeTruthy();
+    expect(await screen.findByText(/browser has no space left/)).toBeTruthy();
     expect(screen.queryByText(/The account is back/)).toBeNull();
     expect(screen.getByText(/Enough pieces/)).toBeTruthy();
 
     /* Storage returns; the SAME press finishes the SAME session. */
-    (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+    browser.fill('freed');
     mockCreatePasskey.mockResolvedValue(registrationFixture);
     mockVerifyRegistration.mockResolvedValue(passkeyFixture('cred-recovered'));
     fireEvent.click(screen.getByText('Put the account back on this machine'));
@@ -380,7 +341,7 @@ describe('recovery on a machine that never had the account', () => {
     mount();
     addPiece(set, 0);
     addPiece(set, 1);
-    fireEvent.click(screen.getAllByText('Take it back out')[0] as Element);
+    fireEvent.click(found(screen.getAllByText('Take it back out')[0]));
     expect(screen.getByText('1 of 2 pieces.')).toBeTruthy();
   });
 });
@@ -402,22 +363,11 @@ describe('the landing over what is already here', () => {
     expect(screen.queryByText(/already holds a wallet/)).toBeNull();
   });
 
-  /*
-   * THIS REPLACES BOTH OF THE TESTS THAT USED TO STAND HERE, AND WHAT THEY
-   * PINNED IS NOW PINNED THE OTHER WAY UP.
-   *
-   * They asserted the two destructive landings: a stored wallet with a piece
-   * map, and the worse one with none — each named, each behind an explicit
-   * confirm, because finishing a recovery took the stored wallet's place.
-   * **A recovery now lands in a compartment of its own**, so there is no
-   * destruction to warn about and no confirm to stand in front of it. The
-   * assertion that matters becomes the one the old tests could never make:
-   * after the landing, the wallet that was here still opens.
-   */
+  /* A recovery adds a wallet beside the one that is here, so nothing has to be confirmed. */
   it('a browser already holding a wallet: one button, and it says what is here is kept', async () => {
     const existing = newSecret();
-    await saveSecret(existing);
-    await saveSecuredSetup(existing, await splitSecret(existing, PLACEMENTS, 2), {
+    await aWalletHere({ secret: existing, passkeys: [] });
+    await placePieces(existing, await splitSecret(existing, PLACEMENTS, 2), {
       'my cloud': 'never',
       'the safe': null,
       'my sister': 'never'
@@ -438,15 +388,41 @@ describe('the landing over what is already here', () => {
     expect(screen.getByText(/Nothing stored here is replaced/)).toBeTruthy();
   });
 
+  it('A WALLET HERE THAT WILL NOT OPEN IS PUT RIGHT BY ITS OWN PIECES, with a new passkey', async () => {
+    const secret = newSecret();
+    const id = await aWalletHere({ secret, passkeys: [passkeyFixture('cred-old')] });
+    /* Damaged so that its key opens nothing. */
+    await rowEdited(browser, id, { root: new Uint8Array(48) });
+    await expect(secretOf(id)).rejects.toThrow();
+    mockCreatePasskey.mockResolvedValue(registrationFixture);
+    mockVerifyRegistration.mockResolvedValue(passkeyFixture('cred-recovered'));
+    mount();
+    const set = await splitSecret(secret, PLACEMENTS, 2);
+    addPiece(set, 0);
+    addPiece(set, 1);
+    await screen.findByText(/Enough pieces/);
+    fireEvent.click(screen.getByText('Put the account back on this machine'));
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('unlocked'));
+    await loadedAgain(browser);
+    /* RED WHEN: the row that would not open is kept, so the person's own pieces cannot let them in. */
+    expect(await secretOf(id)).toEqual(secret);
+    expect(heldWallets()).toHaveLength(1);
+    expect(
+      walletStore()
+        .passkeysOf(id)
+        .map((p) => p.credentialId)
+    ).toEqual(['cred-recovered']);
+  });
+
   it('THE LANDING ADDS A WALLET: the one that was here still opens afterwards', async () => {
     const existing = newSecret();
-    const existingSlot = await saveSecret(existing);
-    await saveSecuredSetup(existing, await splitSecret(existing, PLACEMENTS, 2), {
+    const existingSlot = await aWalletHere({ secret: existing, passkeys: [] });
+    await placePieces(existing, await splitSecret(existing, PLACEMENTS, 2), {
       'my cloud': 'never',
       'the safe': null,
       'my sister': 'never'
     });
-    const existingMap = securedSetupOnRecord(existingSlot);
+    const existingMap = piecesOf(existingSlot);
 
     mockCreatePasskey.mockResolvedValue(registrationFixture);
     mockVerifyRegistration.mockResolvedValue(passkeyFixture('cred-recovered'));
@@ -462,15 +438,13 @@ describe('the landing over what is already here', () => {
 
     /* TWO WALLETS, and the recovered one is the one that is open. */
     expect(heldWallets()).toHaveLength(2);
-    const recoveredSlot = heldWallets().find((w) => w.id !== existingSlot)?.id as string;
-    expect([...(await loadSecret(recoveredSlot))!]).toEqual([...other]);
+    const recoveredSlot = found(heldWallets().find((w) => w.id !== existingSlot)).id;
+    expect(await secretOf(recoveredSlot)).toEqual(other);
 
-    /* THE ASSERTION THE OLD TESTS COULD NOT MAKE: the wallet that was here is
-     * still sealed here, still opens to its own secret, and its map is
-     * untouched — no `superseded`, because nothing was superseded. */
-    expect([...(await loadSecret(existingSlot))!]).toEqual([...existing]);
-    expect(securedSetupOnRecord(existingSlot)).toEqual(existingMap);
-    expect(loadSecuredSetup(other)?.superseded ?? []).toHaveLength(0);
+    /* The wallet that was here still opens to its own secret, and where its pieces are is untouched. */
+    expect(await secretOf(existingSlot)).toEqual(existing);
+    expect(piecesOf(existingSlot)).toEqual(existingMap);
+    expect(piecesOf(walletIdOf(other))?.superseded ?? []).toHaveLength(0);
   });
 });
 
@@ -500,10 +474,7 @@ describe('what the door refuses to count, at the screen', () => {
     addPiece(set, 0);
     expect(screen.getByText('1 of 2 pieces.')).toBeTruthy();
 
-    /* A real piece of this same cut with only its threshold byte altered —
-     * so the account and cut checks pass and the threshold check itself is
-     * what fires. (The original forged blob now trips the
-     * different-account sentence first, which the tests above pin.) */
+    /* A real piece with only its threshold changed, so that check is the one that refuses. */
     const altered = Uint8Array.from(set.pieces[1]?.bytes ?? new Uint8Array());
     altered[1] = 9;
     typePiece(altered, 'the safe');

@@ -1,59 +1,51 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, waitFor, within } from '../testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
+import type * as Identity from 'midnight-identity';
 import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * ADDING A DEVICE, END TO END — two component trees standing in for two
- * machines, exchanging exactly the five payloads the protocol sends, with
- * the REAL pairing library doing every step: keygen, commitment, nonce,
- * reveal, digits, seal, open. The only mocks are the passkey ceremony.
- *
- * What these tests hold (§2):
- *   - the two digits are computed independently on each side and are EQUAL;
- *   - they are never one of the transmitted payloads;
- *   - nothing is sealed until the person says the numbers match;
- *   - a wrong number typed on the new machine is refused in the library's
- *     words and nothing lands;
- *   - "they do NOT match" stops either side cold;
- *   - the landing over an existing wallet stands behind the landing gate;
- *   - a cancelled ceremony leaves the account landed behind the doorway.
- */
+import { cleanup, fireEvent, render, waitFor, within } from '../testing/render.js';
+
+/* Adding a device, end to end: two screens stand for two machines and exchange what the protocol sends, through the
+ * real pairing library. Only the passkey ceremony is stood in for. */
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): void => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
 }));
 
 vi.mock('midnight-identity', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('midnight-identity')>();
+  const actual = await importOriginal<typeof Identity>();
   return {
     ...actual,
     verifyRegistration: vi.fn(),
     verifyAssertion: vi.fn(),
-    /* REAL sealKeys, watched: "nothing is sealed until the person confirms"
-     * is a claim about when the CALL happens, not about what is displayed —
-     * a version that sealed early and showed late would look identical on
-     * screen. The spy runs the library's own function. */
+    /* Watched, since what matters is when the call happens: one that sealed early and showed it late would look the
+     * same. */
     sealKeys: vi.fn(actual.sealKeys)
   };
 });
 
-import { createPasskey } from 'midnight-identity/browser';
 import { sealKeys, verifyRegistration } from 'midnight-identity';
-import type { Passkey } from 'midnight-identity/passkey/verify';
-import { newSecret } from 'midnight-identity/keys/derivation';
-import { fingerprintOf } from 'midnight-identity/recovery/pieces';
+import { createPasskey } from 'midnight-identity/browser';
 import { askToPair } from 'midnight-identity/devices/pairing';
+import { newSecret } from 'midnight-identity/keys/derivation';
 import { toBase64Url } from 'midnight-identity/passkey/bytes';
+import type { Passkey } from 'midnight-identity/passkey/verify';
+import { fingerprintOf } from 'midnight-identity/recovery/pieces';
+import { walletIdOf } from 'midnight-identity/store';
+import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
+import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
+
+import { heldWallets, openWalletId } from '../accounts/wallets-held.js';
 import { App } from '../app.js';
 import { SessionProvider, useSession } from '../session.js';
-import { OfferDevice, ReceiveDevice } from './add-device.js';
-import { allPasskeys, loadSecret, savePasskey, saveSecret } from '../accounts/storage.js';
-import { ORIGINAL_SLOT, forgetOpenWallet, heldWallets } from '../accounts/wallets-held.js';
+import { aFreshBrowser, aWalletHere, secretOf } from '../testing/wallets-here.js';
+import { OfferDevice } from './add-device.js';
+import { ReceiveDevice } from './receive-device.js';
+
+let browser: TestBrowser;
 
 const mockCreatePasskey = vi.mocked(createPasskey);
 const mockVerifyRegistration = vi.mocked(verifyRegistration);
@@ -119,9 +111,7 @@ function carry(from: Scope, testId: string, to: Scope, label: string, action: st
   return payload;
 }
 
-/** Drive both sides through the exchange to both digit screens. `mangle`
- * turns the number the person carries by eye into what they actually type —
- * identity for an attentive person, a typo for the refusal tests. */
+/** Drives both sides to their digits. `mangle` turns the number a person carries by eye into what they type. */
 function runToDigits(
   O: Scope,
   R: Scope,
@@ -138,9 +128,7 @@ function runToDigits(
   crossed.push(carry(R, 'receive-nonce', O, "The new machine's answer", 'Use this answer'));
   crossed.push(carry(O, 'offer-reveal', R, 'What the other machine reveals', 'Check it'));
   const offerDigits = O.getByTestId('offer-digits').textContent ?? '';
-  /* Pinned on every path: the receiving machine does NOT show its own
-   * number until the other machine's has been typed — a confirmation whose
-   * answer is printed above the box confirms nothing. */
+  /* The receiving machine does not show its own number until the other's has been typed. */
   expect(R.queryByTestId('receive-digits')).toBeNull();
   fireEvent.change(R.getByLabelText('The number the other machine shows'), {
     target: { value: (mangle ?? ((d: string) => d))(offerDigits) }
@@ -153,13 +141,10 @@ function runToDigits(
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
   vi.clearAllMocks();
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
-  /* The open compartment is module state and outlives a test. */
-  forgetOpenWallet();
+  browser = await aFreshBrowser();
 });
 
 describe('pairing, end to end across two machines', () => {
@@ -169,10 +154,7 @@ describe('pairing, end to end across two machines', () => {
 
     expect(offerDigits).toMatch(/^\d{2}$/);
     expect(receiveDigits).toBe(offerDigits);
-    /* The assertion is over what is actually RENDERED, not over a list
-     * this harness built — a sixth QR panel carrying the digits would appear
-     * right here. Every payload surface on either screen is a long base64url
-     * string, and none of them is either machine's number. */
+    /* Read off what is drawn: a panel that carried the digits would show up here. */
     const shownPayloads = Array.from(document.querySelectorAll('.qr-text'), (el) => (el.textContent ?? '').trim());
     expect(shownPayloads.length).toBeGreaterThan(0);
     for (const payload of shownPayloads) {
@@ -184,9 +166,7 @@ describe('pairing, end to end across two machines', () => {
       expect(payload).not.toBe(offerDigits);
       expect(payload.length).toBeGreaterThan(20);
     }
-    /* And NOTHING has been sealed: the person has not said they match. The
-     * assertion is on the library CALL, not the screen — sealing early and
-     * showing late would render identically. */
+    /* Nothing has been sealed: the person has not said that the digits match. */
     expect(spySealKeys).not.toHaveBeenCalled();
     expect(O.queryByTestId('offer-sealed')).toBeNull();
   });
@@ -217,27 +197,20 @@ describe('pairing, end to end across two machines', () => {
     /* THE account: the identity on the new machine derives from the same
      * secret the old machine holds. */
     expect(R.getByTestId('secret-fp').textContent).toBe(toBase64Url(fingerprintOf(secretA)));
-    expect(allPasskeys(ORIGINAL_SLOT).map((p) => p.credentialId)).toEqual(['cred-paired']);
+    expect(
+      walletStore()
+        .passkeysOf(openWalletId())
+        .map((p) => p.credentialId)
+    ).toEqual(['cred-paired']);
     /* Two facts on the landing screen, both true. */
     expect(R.getByText(/The wallet is on this machine\./)).toBeTruthy();
     expect(R.getByText(/A new passkey opens it here\./)).toBeTruthy();
 
-    /* A completed pairing leaves the browser holding EXACTLY the
-     * keyring, the passkey record, the arrival fact — and now the
-     * list of wallets this browser holds. No pairing state, no ephemeral key,
-     * nothing else, anywhere a page can write.
-     *
-     * **`midnight-identity:wallets` IS THE ONLY ADDITION AND IT IS PUBLIC BY
-     * CONSTRUCTION**: compartment ids, the fingerprint each already carries in
-     * five of its own records, and which one is open. Nothing about money and
-     * nothing that was not already readable beside it. This assertion is the
-     * thing that would catch a future round writing anything else. */
-    const keys = Array.from({ length: localStorage.length }, (...args) => localStorage.key(args[1]) ?? '').sort();
-    expect(keys).toEqual([
-      'midnight-identity:arrived',
-      'midnight-identity:keyring',
-      'midnight-identity:passkeys',
-      'midnight-identity:wallets'
+    /* RED WHEN: a pairing leaves anything of itself where a page can read it. */
+    expect(localStorage.length).toBe(0);
+    expect((await browser.factory.databases()).map(({ name }) => name).sort()).toEqual([
+      'midnight-wallet',
+      'midnight-wallet-cache'
     ]);
     expect(sessionStorage.length).toBe(0);
     expect(document.cookie).toBe('');
@@ -261,7 +234,7 @@ describe('pairing, end to end across two machines', () => {
       /this device is showing \d\d/
     );
     expect(R.getByTestId('phase').textContent).not.toBe('unlocked');
-    expect(await loadSecret(ORIGINAL_SLOT)).toBeNull();
+    expect(heldWallets()).toEqual([]);
   });
 
   it('"they do NOT match" stops the OLD machine cold: nothing sealed, ever', () => {
@@ -312,10 +285,7 @@ describe('pairing, end to end across two machines', () => {
 
 describe('the route through the REAL App: the completion screen survives the unlock', () => {
   it('landing flips the phase to unlocked, and the route still shows the outcome, not the offer role', async () => {
-    /* Found by the screenshot harness: the successful landing unlocks the
-     * browser, and the add-device route used to switch to the OFFER role in
-     * the same render — replacing the screen that states the ceremony's
-     * outcome (by rule) before anybody read it. */
+    /* The landing opens the wallet, and the screen that says how it ended must stay. */
     const secretA = newSecret();
     mockCreatePasskey.mockResolvedValue(registrationFixture);
     mockVerifyRegistration.mockResolvedValue(passkeyFixture('cred-paired'));
@@ -344,21 +314,11 @@ describe('the route through the REAL App: the completion screen survives the unl
   });
 });
 
-/*
- * THE PAIRING LANDING ADDS A WALLET. IT NO LONGER REPLACES ONE.
- *
- * This test used to pin the destructive branch: a stored wallet with no piece
- * map, named, warned about in `StartOver`'s own words, behind a two-step
- * confirm, because one browser held one wallet and the incoming one took its
- * place. **`storage.ts`'s `slotForLanding` gives the incoming wallet a
- * compartment of its own**, so the branch is gone and what replaces it is the
- * assertion the old test could not make: the wallet that was here still opens
- * afterwards.
- */
+/* The wallet that arrives has a place of its own, so what was here is kept. */
 describe('the landing beside what is already here, on the pairing side', () => {
   it('adds the incoming wallet, and the one that was here still opens', async () => {
     const wasHere = newSecret();
-    const wasHereSlot = await saveSecret(wasHere);
+    const wasHereSlot = await aWalletHere({ secret: wasHere, passkeys: [] });
     mockCreatePasskey.mockResolvedValue(registrationFixture);
     mockVerifyRegistration.mockResolvedValue(passkeyFixture('cred-paired'));
     const secretA = newSecret();
@@ -384,15 +344,15 @@ describe('the landing beside what is already here, on the pairing side', () => {
 
     /* TWO WALLETS, and the one that was here is untouched. */
     expect(heldWallets()).toHaveLength(2);
-    expect([...(await loadSecret(wasHereSlot))!]).toEqual([...wasHere]);
+    expect(await secretOf(wasHereSlot)).toEqual(wasHere);
   });
 });
 
 describe('the gate can tell your own wallet from a stranger’s', () => {
-  it('re-pairing the SAME wallet is named as itself: re-sealed, nothing destroyed', async () => {
+  it('re-pairing the SAME wallet is named as itself, and says that the old passkeys go', async () => {
     const secretA = newSecret();
     /* The receiving browser already holds the very same wallet. */
-    await saveSecret(secretA);
+    await aWalletHere({ secret: secretA, passkeys: [] });
     mockCreatePasskey.mockResolvedValue(registrationFixture);
     mockVerifyRegistration.mockResolvedValue(passkeyFixture('cred-paired'));
     const { O, R } = mountBoth(secretA);
@@ -405,7 +365,7 @@ describe('the gate can tell your own wallet from a stranger’s', () => {
     fireEvent.click(R.getByText('Use it'));
 
     /* Both secrets are in hand; the gate compares fingerprints and says so. */
-    expect(await R.findByText(/This is the wallet already stored here\./)).toBeTruthy();
+    expect(await R.findByText(/This wallet is already here\./)).toBeTruthy();
     expect(R.getByText('Re-seal the wallet on this machine')).toBeTruthy();
     /* The gone-for-good copy is kept for when the fingerprints DIFFER. */
     expect(R.queryByText(/destroyed for\s+good/)).toBeNull();
@@ -431,25 +391,21 @@ describe('a landing that cannot store says so, and spends nothing at all', () =>
 
     /* The browser refuses storage AT the landing — a private window, a
      * managed profile, an evicted store. */
-    (globalThis as { indexedDB?: unknown }).indexedDB = {
-      open: () => {
-        throw new Error('refused by this profile');
-      }
-    };
+    browser.fill('for-good');
     fireEvent.click(R.getByText('Open the wallet on this machine'));
     /* The failure is stated HERE, in storage's own words — never silence,
      * never a phase flip this route would not render. */
-    expect(await R.findByText(/this browser is refusing/)).toBeTruthy();
+    expect(await R.findByText(/browser has no space left/)).toBeTruthy();
     expect(R.getByTestId('phase').textContent).not.toBe('unlocked');
 
     /* The one-use request was NOT spent: the second press repeats the truth
      * instead of "this pairing has already handed over the keys once". */
     fireEvent.click(R.getByText('Open the wallet on this machine'));
-    expect(await R.findByText(/this browser is refusing/)).toBeTruthy();
+    expect(await R.findByText(/browser has no space left/)).toBeTruthy();
     expect(R.queryByText(/already handed over the keys once/)).toBeNull();
 
     /* And with storage back, the SAME pairing finishes. */
-    (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+    browser.fill('freed');
     mockCreatePasskey.mockResolvedValue(registrationFixture);
     mockVerifyRegistration.mockResolvedValue(passkeyFixture('cred-paired'));
     fireEvent.click(R.getByText('Open the wallet on this machine'));
@@ -460,9 +416,9 @@ describe('a landing that cannot store says so, and spends nothing at all', () =>
 
 describe('the ceremony after the landing — the rule, on the pairing side', () => {
   it('a cancelled ceremony leaves the wallet LANDED behind the doorway, old record retired', async () => {
-    savePasskey(passkeyFixture('cred-old'), ORIGINAL_SLOT);
     mockCreatePasskey.mockRejectedValue(new Error('the passkey was not created — it was cancelled, or it timed out.'));
     const secretA = newSecret();
+    await aWalletHere({ secret: secretA, passkeys: [passkeyFixture('cred-old')] });
     const { O, R } = mountBoth(secretA);
     runToDigits(O, R);
     fireEvent.click(O.getByText('They match — send the wallet'));
@@ -471,13 +427,12 @@ describe('the ceremony after the landing — the rule, on the pairing side', () 
       target: { value: sealed }
     });
     fireEvent.click(R.getByText('Use it'));
-    fireEvent.click(R.getByText('Open the wallet on this machine'));
+    fireEvent.click(R.getByText('Re-seal the wallet on this machine'));
 
     await waitFor(() => expect(R.getByTestId('phase').textContent).toBe('account-no-passkey'));
     /* Landed, doorway named, failure verbatim, old credential gone. */
-    const held = await loadSecret(ORIGINAL_SLOT);
-    expect(held && toBase64Url(fingerprintOf(held))).toBe(toBase64Url(fingerprintOf(secretA)));
-    expect(allPasskeys(ORIGINAL_SLOT)).toEqual([]);
+    expect(await secretOf(walletIdOf(secretA))).toEqual(secretA);
+    expect(walletStore().passkeysOf(openWalletId())).toEqual([]);
     expect(R.getByText(/one step left/)).toBeTruthy();
     expect(R.getByText(/it was cancelled, or it timed out\./)).toBeTruthy();
     expect(R.getByText(/Make a new passkey for this wallet/)).toBeTruthy();

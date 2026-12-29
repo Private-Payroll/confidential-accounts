@@ -1,11 +1,13 @@
+/** The form for who to pay and how much. */
 import type { ReactNode } from 'react';
 import { Button, Card, CardContent, Input, Label, Section } from 'vaults-ui';
 import { Textarea } from 'vaults-ui/components/textarea';
-import { NETWORK } from '../config.js';
+
 import { exactStars } from '../chain/amount.js';
 import type { Recipient } from '../chain/send.js';
+import { NETWORK } from '../config.js';
 import type { Parsed } from './send-hooks.js';
-import { Refusal, kindWords } from './send-parts.js';
+import { kindWords, Refusal } from './send-parts.js';
 
 /** Who to pay and how much, with each field answered as it is typed. */
 export function SendForm({
@@ -37,7 +39,6 @@ export function SendForm({
           <Textarea
             className="font-mono text-sm tracking-tight"
             id="send-recipient"
-
             aria-label="The recipient's address"
             value={recipientText}
             rows={3}
@@ -67,8 +68,7 @@ export function SendForm({
           />
           {amountInfo?.ok === true && (
             <p className="m-0 mt-2 text-sm text-muted-foreground" role="status">
-              {/* §7.17: the number that will actually move, beside the typed
-               * one, BEFORE anything is agreed to. */}
+              {/* The exact figure that will move, shown before anything is agreed to. */}
               Exactly {exactStars(amountInfo.value)} — the chain counts STARs, and this is the figure the transaction
               will carry.
             </p>

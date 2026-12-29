@@ -1,11 +1,17 @@
 /** A payment out of a vault while it is on its way: what this device keeps of it, its doors, its failures and when it can
  * still land. */
+import type { RecordsOfOne } from 'midnight-identity/store';
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { mayLandUntil } from 'vaults-core/midnight/intent-lifetime.js';
 import type { Note } from 'vaults-core/midnight/vault-notes.js';
 
 import type { HandOver } from './hand-over.js';
-import type { Kept, KeptOnThisDevice } from './in-flight-on-this-device.js';
+import {
+  type InFlightOpener,
+  type Kept,
+  type KeptOnThisDevice,
+  sealedOnThisDevice
+} from './in-flight-on-this-device.js';
 import { DEPOSIT_TIME_TO_LIVE_MS } from './private-deposit-in-flight.js';
 import type { NoteOnTheWire } from './vault-builder.js';
 import { type ChainHereDoors, type PoolDoors } from './vault-doors.js';
@@ -217,3 +223,7 @@ export const paymentLandsBy = (p: Pick<PaymentInFlight, 'recordedAt' | 'timeToLi
   typeof p.timeToLive === 'number' && Number.isFinite(p.timeToLive)
     ? mayLandUntil(p.timeToLive)
     : p.recordedAt + DEPOSIT_TIME_TO_LIVE_MS;
+
+/** Where this person's payments on their way from this device are kept. */
+export const paymentsInFlight = (records: RecordsOfOne, me: InFlightOpener): PaymentsInFlight =>
+  sealedOnThisDevice<PaymentInFlight>(records, me, 'payment', paymentLandsBy);

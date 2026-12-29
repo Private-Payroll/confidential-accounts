@@ -62,7 +62,7 @@ export type Keyring = z.infer<typeof keyring>;
 
 const PARTS: ReadonlyMap<string, z.ZodType> = new Map(Object.entries(keyring.shape));
 
-// What devices once believed of a roster is no longer kept, so it is neither read nor written again.
+// Read by nothing: a part under this name is dropped at the next write.
 const RETIRED = new Set(['rostersBelieved']);
 
 const fields = z.record(z.string(), z.unknown());
@@ -275,6 +275,12 @@ export function withPendingSeat(k: Keyring, seat: PendingSeat): Keyring {
     );
   }
   return { ...k, pendingSeats: { ...(k.pendingSeats ?? {}), [key]: seat } };
+}
+
+/** The keyring without the seats kept under `keys`; only for ones that were never taken and can no longer be. */
+export function withoutPendingSeats(k: Keyring, keys: readonly string[]): Keyring {
+  const left = Object.entries(k.pendingSeats ?? {}).filter(([key]) => !keys.includes(key));
+  return { ...k, pendingSeats: Object.fromEntries(left) };
 }
 
 /** The keyring keeping a payee join under its invitation's id; another under the same id is refused, since the

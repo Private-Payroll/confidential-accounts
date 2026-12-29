@@ -8,16 +8,13 @@ import { aSealedAccount } from 'vaults-core/testing/a-sealed-account-of-members.
 import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
-import type { OneOffRaisedHere } from 'vaults-web-shared/one-off-under-way.js';
-import type { ChargeInFlight } from 'vaults-web-shared/run-charged-here.js';
 import type { AnsweredCall } from 'vaults-web-shared/service-asks.js';
 import { type SuperAdminWorker, superAdminWorkerOver } from 'vaults-web-shared/super-admin-asks.js';
 import { aOneSeatDirectory, ONE_SEATS_COMMITTEE } from 'vaults-web-shared/testing/a-companys-records-read-here.js';
 import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import type { SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
-import { inFlightInMemory } from 'vaults-web-shared/vault-operation.test-support.js';
+import { recordsOfAWallet } from 'vaults-web-shared/testing/records-here.js';
+import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
-import type { PaymentInFlight } from 'vaults-web-shared/vault-payment-in-flight.js';
 import { expect } from 'vitest';
 
 import EN from '../locales/en.json' with { type: 'json' };
@@ -150,6 +147,8 @@ export const aCompanyReachServing = <
     chain: aChainServing({}),
     /* No wallet stood in: a step that sends is refused, so a test of one hands its own. */
     handOver: { path: 'chain' as const },
+    onDevice: recordsOfAWallet(),
+    treeKept: treeKeptInMemory(),
     opener: {
       signerId: served.seat.signerId,
       keyOf: neverAsked('a version key opened'),
@@ -235,19 +234,11 @@ export const anApprovalReach = (over: Partial<ApproveProposalReach> = {}): Appro
   builder: () => aWorkerAnswering({}),
   pause: nothingElse('a pause'),
   now: () => 0,
-  secrets: nothingElse("keeping a vault's secret"),
   commitments: nothingElse("the chain's commitments"),
   afterCarried: nothingElse('a removal carried out'),
   beforeCarried: nothingElse('a removal carried out'),
   ...over
 });
-
-/** Where a test keeps no vault's secret: it keeps none, and holds none. */
-export const SECRETS_KEPT_NOWHERE: SecretKeptHere = {
-  keep: async () => undefined,
-  held: async () => null,
-  drop: async () => undefined
-};
 
 /** A one-off payment's reach whose every door refuses by name, but for what `over` hands it. */
 export const aOneOffPaymentReach = (over: Partial<OneOffPaymentReach> = {}): OneOffPaymentReach => ({
@@ -255,7 +246,6 @@ export const aOneOffPaymentReach = (over: Partial<OneOffPaymentReach> = {}): One
   builder: () => aWorkerAnswering({}),
   now: () => 0,
   pause: nothingElse('a pause'),
-  secrets: () => SECRETS_KEPT_NOWHERE,
   ...over
 });
 
@@ -366,11 +356,4 @@ export const anInviteReach = (over: Partial<InviteReach> = {}): InviteReach => (
   pause: nothingElse('a pause'),
   commitments: nothingElse("the account's commitments"),
   ...over
-});
-
-/** Where a payment and a charge on their way are kept, in memory, for a test that makes one. */
-export const keptInMemory: NonNullable<OneOffPaymentReach['kept']> = () => ({
-  payments: inFlightInMemory<PaymentInFlight>(),
-  charges: inFlightInMemory<ChargeInFlight>(),
-  oneOffs: inFlightInMemory<OneOffRaisedHere>()
 });

@@ -1,7 +1,6 @@
+/** What a window opened for a request shows while no wallet is open. */
 import type { Channel, ChannelState, ChannelWindow, NotAskedWhy } from 'midnight-identity/profile/channel';
 import { framingOf, listen } from 'midnight-identity/profile/channel';
-import type { Port } from 'midnight-identity/profile/store';
-import { browserPort } from 'midnight-identity/profile/store';
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from 'vaults-ui';
@@ -51,8 +50,6 @@ export interface ApproveEntryProps {
   readonly embedder?: string | null;
   /** How a holders ask reads the account. Injected so a test can answer it. */
   readonly readHolders?: HoldersReader;
-  /** Where this browser keeps which wallet answered a page's sign-in. */
-  readonly port?: Port;
   readonly readLabel?: LabelReader;
 }
 
@@ -63,7 +60,6 @@ export function ApproveEntry({
   now = Date.now,
   embedder = EMBEDDER,
   readHolders,
-  port,
   readLabel
 }: ApproveEntryProps): ReactNode {
   const { createAccount, busy, error } = useSession();
@@ -129,7 +125,6 @@ export function ApproveEntry({
         request={channelState.request}
         channel={channel}
         framing={framing}
-        port={port ?? browserPort()}
         {...(readLabel === undefined ? {} : { readLabel })}
       />
     );

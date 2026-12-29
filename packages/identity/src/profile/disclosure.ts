@@ -1,155 +1,46 @@
-/* `:101` mints a signing key and `:192` encodes an unshielded
- * address, and both used the BARE GLOBAL `Buffer`. Node has one; a browser
- * does not, so both entry points that reach this file — `midnight-identity`
- * and `midnight-identity/profile/disclosure` — threw `ReferenceError` in a
- * browser unless the consumer had already loaded `midnight-identity/browser`,
- * which nothing in this file's import graph does.
- *
- * THE SPECIFIER IS BARE `'buffer'` ON PURPOSE, and it is the same one
- * `browser/buffer.ts:1` uses. In Node it resolves to the builtin; under a
- * bundler it resolves to the `buffer` package, which is already a declared
- * runtime DEPENDENCY (`package.json`). So the right object arrives in each
- * runtime without this file knowing which one it is in.
- *
- * THIS DOES NOT REPLACE `ensureBuffer()` AND MUST NOT BE READ AS DOING SO.
- * That function exists because the SDK's address-format package
- * reaches for the GLOBAL, which no import here can supply; `app/main.tsx` and
- * `app/probe.ts` still CALL it, and a called function cannot be tree-shaken.
- * This import fixes only the two sites below. */
-import { Buffer } from 'buffer';
-import { addressFromKey, signData, signatureVerifyingKey, verifySignature } from '@midnightntwrk/ledger-v9';
+/** A signed statement of what a person chose to tell a requester, made by the subwallet they are paid at, and its checks. */
+/* Imported and not the global, which a browser has not: under a bundler the name resolves to the `buffer` package. */
 import type { Signature, SignatureVerifyingKey, SigningKey } from '@midnightntwrk/ledger-v9';
+import { addressFromKey, signatureVerifyingKey, signData, verifySignature } from '@midnightntwrk/ledger-v9';
 import { UnshieldedAddress } from '@midnightntwrk/wallet-sdk-address-format';
-import { fromBase64Url, toBase64Url } from '../passkey/bytes.js';
+import { Buffer } from 'buffer';
+
 import type { Identity } from '../keys/derivation.js';
-import { RESPONSE_SCHEMA, preimage, readPreimage } from './payload.js';
-import type { DisclosurePayload } from './payload.js';
+import { fromBase64Url, toBase64Url } from '../passkey/bytes.js';
 import type { AttributeName } from './definition.js';
 import type { Disclosure, Sent } from './model.js';
+import type { DisclosurePayload } from './payload.js';
+import { preimage, readPreimage, RESPONSE_SCHEMA } from './payload.js';
 
-/**
- * THE SIGNATURE, AND WHICH KEY MAKES IT.
- *
- * §9 leaves this open, with the reasoning owed. Here it is.
- *
- * ── THE DECISION ──────────────────────────────────────────────────────────
- * **A disclosure is signed by the SUBWALLET'S OWN UNSHIELDED (NIGHT) KEY**,
- * through the SDK's own `createKeystore({ kind: 'schnorr' })` path — the same
- * key, the same kind and the same code that already produce the address that
- * subwallet is paid at (`apps/wallet/src/chain/unshielded.ts:51-59`).
- *
- * ── WHY NOT `Purposes.Seat`, WHICH IS THE OTHER CANDIDATE ─────────────────
- * 1. **A Seat key cannot make the statement the recipient needs.** What payroll
- *    needs to believe is *the person who owns the address I am about to pay
- *    told me these facts* (§7 step 6). A Seat key signing a payload that NAMES
- *    an address proves only that whoever holds that Seat key claims the
- *    address. Anybody can claim an address. Only a key that controls the
- *    address can tie the details to the payee, and that is the entire point of
- *    the flow.
- * 2. **Seat's unlinkability is already bought, and by the subwallet.** §7
- *    step 2 has the person choose a slot per employer, and each slot has its
- *    own address. The recipient already holds that address. A separate
- *    unlinkable signing key adds no unlinkability the address has not already
- *    spent.
- * 3. **The verifier does not have to trust the payload's address.** It
- *    recomputes it from the verifying key — `addressOfVerifyingKey` below — so
- *    `payload.address` is a convenience and never an authority.
- *
- * ── WHAT IT COSTS, SAID RATHER THAN LEFT TO BE FOUND ──────────────────────
- * - **Eleven slots is the ceiling on distinct signing keys.** `subwallets.ts`
- *   offers accounts 0 and 2–11. `Purposes.Seat` has no ceiling. Two recipients
- *   paid by the SAME subwallet see the same key — which they would anyway,
- *   having the same address, but it is a real limit and it is the reason to
- *   revisit this if a person ever needs more relationships than slots.
- * - **`Purposes.Seat` is therefore still unused by any shipped code**, and this
- *   change did not remove it. It is the right key for a credential that proves
- *   membership without naming a payee, which is a different job.
- * - **This signs with a SPENDING key, and the SDK warns against exactly that.**
- *   `ledger-v9.d.ts:447`: *"WARNING: Do not expose access to this function for
- *   valuable keys for data that is not strictly controlled!"* Strict control
- *   here is structural, not a comment:
- *     · `mint` takes a payload STRUCT. **There is no exported function anywhere
- *       in this module that signs caller-supplied bytes**, so there is no path
- *       from a requester's message to `signData`.
- *     · the preimage begins with a domain tag no ledger signing envelope begins
- *       with — MEASURED against the SDK at run time in `disclosure.test.ts`,
- *       not asserted (`payload.ts`'s header has the measurements).
- *     · every disclosure is approved by a person, every time, per value (§6).
- *   **What it does NOT do is prove that no ledger-signable byte string could
- *   ever begin with our tag.** It proves that none of the three the shipped SDK
- *   produces does. That gap is named in the entry rather than papered over.
- */
-
-/** The scheme the SDK's own NIGHT path uses. `unshielded.ts:53-54`. */
-const KIND = 'schnorr' as const;
-
+/** The scheme a disclosure is signed under. The key is the subwallet's own unshielded one, the key its address is made from: only
+ * that ties what was said to the address about to be paid. It is also a spending key, so nothing here signs bytes a caller gives. */
 export const DISCLOSURE_SCHEMES = ['schnorr'] as const;
+const KIND = DISCLOSURE_SCHEMES[0];
 
-/**
- * WHAT CROSSES BACK. §5.2.
- *
- * **`scheme` IS REQUIRED HERE AND THE CONNECTOR'S IS NOT**, which is worth a
- * line because it is the same field. `dapp-connector-api/dist/api.d.ts:305`
- * declares `scheme?: 'ecdsa_secp256k1_sha256' | 'schnorr_bip340'` and says in
- * its own comment that an omitted value *"must be interpreted as being produced
- * with the `schnorr_bip340` scheme, which is the default"*. **Reading a default
- * as a mechanism is a trap.** An absent field and a stated one are different
- * facts, and a verifier that assumes one when it sees the other is a verifier
- * that can be told what to assume. Ours is always stated.
- */
+/** What goes back to the requester. `scheme` is always stated: a recipient that assumed one could be told what to assume. */
 export interface DisclosureResponse {
   readonly payload: DisclosurePayload;
   readonly scheme: (typeof DISCLOSURE_SCHEMES)[number];
   /** Hex, as the ledger spells it. */
   readonly signature: string;
   readonly verifyingKey: string;
-  /**
-   * The requester's own words about itself, returned unchanged and **outside
-   * the signature on purpose** — `payload.ts` says why: the wallet verified
-   * neither and must not appear to attest to them.
-   */
+  /** The requester's own words about itself, returned unchanged and outside the signature: the wallet checked neither. */
   readonly requesterSaidItWas: { readonly name: string; readonly rdns: string };
 }
-
-/* -------------------------------- minting -------------------------------- */
 
 const signingKeyFor = (identity: Identity, subwallet: number): SigningKey => ({
   tag: KIND,
   value: Buffer.from(identity.moneyAt(subwallet).night).toString('hex')
 });
 
-/**
- * WHAT `mint` HANDS BACK — two things, and they go to two different places.
- *
- * **`response` CROSSES TO THE REQUESTER. `signedBytes` NEVER DOES.**
- * THE DESIGN asks the history entry to keep the exact bytes
- * that were signed, and the obvious shortcut — putting them on the wire beside
- * the payload — is the one thing that must not happen: **a recipient handed
- * both would be free to verify the signature against the BYTES rather than
- * against the payload, and a payload that agrees with itself is exactly what a
- * forged one looks like.** `verify` below always recomputes the preimage from
- * `payload`; the bytes are for the wallet's own record and for nothing else.
- *
- * They are base64url rather than a `Uint8Array` because the only thing that
- * ever holds them is a `Disclosure`, and a `Disclosure` is JSON inside the
- * sealed blob. A hash of them is `sha256(fromBase64Url(bytes))`.
- */
+/** What `mint` hands back. `response` goes to the requester. `signedBytes` never does and is for the wallet's own record: a
+ * recipient handed both could check the signature against the bytes and not against the payload. */
 export interface Minted {
   readonly response: DisclosureResponse;
   readonly signedBytes: string;
 }
 
-/**
- * MINT A DISCLOSURE. The only thing in this repository that signs one.
- *
- * `at` is passed in rather than read off the clock so the caller — the approval
- * screen — owns the moment, and so a test can hold it still. The wallet's own
- * clock is what fills it; nothing from the request reaches this field.
- *
- * It returns the bytes it signed as well as the message it built. **The
- * bytes are the ones that went into `signData`, not a second call to
- * `preimage`** — the whole value of §5.5's field is that nothing rebuilds it.
- */
+/** Signs one disclosure as `subwallet`, and gives back the bytes it signed. `at` is the caller's clock, never the request's. */
 export function mint(
   identity: Identity,
   subwallet: number,
@@ -173,11 +64,9 @@ export function mint(
     declined: Object.freeze([...parts.declined])
   });
   const key = signingKeyFor(identity, subwallet);
-  /* ONE CALL, ONE BUFFER. What is signed and what is kept are the same bytes,
-   * by being the same variable — §5.5's field is worth nothing if the record
-   * holds a second serialisation that merely ought to match. */
-  const bytes = preimage(payload);
-  const signature: Signature = signData(key, bytes as Uint8Array<ArrayBuffer>);
+  /* What is signed and what is kept are the same bytes, never two serialisations that ought to match. */
+  const bytes = new Uint8Array(preimage(payload));
+  const signature: Signature = signData(key, bytes);
   const verifying: SignatureVerifyingKey = signatureVerifyingKey(key);
   return Object.freeze({
     response: Object.freeze({
@@ -191,17 +80,7 @@ export function mint(
   });
 }
 
-/* ------------------------------- verifying ------------------------------- */
-
-/**
- * THE ADDRESS A VERIFYING KEY BELONGS TO — recomputed, never read.
- *
- * The path is the SDK's own, taken apart from `createKeystore`
- * (`wallet-sdk-unshielded-wallet/dist/KeyStore.js:31-37`): the address is
- * `addressFromKey(getPublicKey())`, and the bech32 is that address's bytes
- * through `UnshieldedAddress.codec.encode(networkId, …)`. This function walks
- * the same two steps from a bare verifying key, which is all a recipient has.
- */
+/** The address a verifying key belongs to, worked out as the SDK's own keystore does, and never read from what was sent. */
 export function addressOfVerifyingKey(
   verifyingKey: string,
   networkId: Parameters<typeof UnshieldedAddress.codec.encode>[0]
@@ -210,25 +89,27 @@ export function addressOfVerifyingKey(
   return UnshieldedAddress.codec.encode(networkId, new UnshieldedAddress(Buffer.from(hex, 'hex'))).asString();
 }
 
+/** Whether the signature is that key's over those bytes. */
+const signedBy = (verifyingKey: string, bytes: Uint8Array, signature: string, scheme: string): boolean => {
+  if (scheme !== KIND) return false;
+  try {
+    return verifySignature({ tag: KIND, value: verifyingKey }, new Uint8Array(bytes), { tag: KIND, value: signature });
+  } catch {
+    /* The ledger throws for a malformed key or signature, which is also a no. */
+    return false;
+  }
+};
+
+/** Why `verify` refused a disclosure. */
 export type VerdictFailure =
   'wrong-schema' | 'origin-mismatch' | 'nonce-mismatch' | 'address-mismatch' | 'signature-invalid' | 'expired-claim';
 
+/** What `verify` answers. */
 export type Verdict =
   { readonly ok: true } | { readonly ok: false; readonly code: VerdictFailure; readonly says: string };
 
-/**
- * **THE CHECK THAT MAKES A REPLAY IMPOSSIBLE, AND IT BELONGS TO THE RECIPIENT.**
- *
- * It ships here so that the thing the payroll product will run is the thing this
- * change tested, rather than a description of it — and so that
- * `disclosure.test.ts` can show a disclosure minted for origin A being REFUSED
- * at origin B, which is what this change ends with.
- *
- * `atOrigin` is the recipient's OWN origin, and `expectingNonce` the nonce the
- * recipient itself issued. Neither is read out of the payload. **A verifier that
- * took either from the payload would verify that the payload agrees with
- * itself**, which is what a replay looks like.
- */
+/** The recipient's check of a disclosure. The origin and the nonce are the recipient's own: taken from the payload, they would only
+ * show that it agrees with itself, which a replay does. */
 export function verify(
   response: DisclosureResponse,
   expecting: {
@@ -280,16 +161,7 @@ export function verify(
         `to be paid is ${expecting.payingAddress}. They are not the same person.`
     };
   }
-  let good = false;
-  try {
-    good = verifySignature({ tag: KIND, value: response.verifyingKey }, preimage(payload) as Uint8Array<ArrayBuffer>, {
-      tag: KIND,
-      value: response.signature
-    });
-  } catch {
-    good = false;
-  }
-  if (!good) {
+  if (!signedBy(response.verifyingKey, preimage(payload), response.signature, response.scheme)) {
     return {
       ok: false,
       code: 'signature-invalid',
@@ -311,36 +183,16 @@ export function verify(
   return { ok: true };
 }
 
-/* ---------------------- reading a recorded one back ---------------------- */
-
+/** Why a recorded disclosure does not hold. */
 export type RecheckFailure = 'no-bytes-recorded' | 'bytes-unreadable' | 'signature-invalid' | 'fields-disagree';
 
+/** What `recheck` answers. */
 export type Recheck =
   | { readonly ok: true; readonly payload: DisclosurePayload }
   | { readonly ok: false; readonly code: RecheckFailure; readonly says: string };
 
-/**
- * **THE CHECK THAT MAKES §5.5's STORED BYTES WORTH STORING.**
- *
- * The condition: *a stored blob nobody checks is decoration*, and *if the
- * stored bytes and the stored fields can disagree, the entry is worse than not
- * having them.* This is what stops them disagreeing, and it is three steps
- * rather than one:
- *
- *   1. the bytes DECODE — they are a payload, whole, with nothing trailing;
- *   2. the SIGNATURE verifies over them, under the key recorded beside them;
- *   3. what comes OUT of them equals the fields stored next to them.
- *
- * Step 2 is what a flipped byte dies on. **Step 3 is what a re-serialisation
- * dies on** — bytes that are a valid, correctly-signed payload of something
- * else entirely would pass 1 and 2 and fail here.
- *
- * WHAT IT DELIBERATELY DOES NOT CHECK: the origin and the address. Those are in
- * the decoded payload and a caller can read them, but this function is about
- * whether the ENTRY is internally honest, not about whether some other party
- * should accept it. `verify` is the other question and takes the recipient's
- * own expectations.
- */
+/** Whether a recorded disclosure is true to itself: its bytes are one whole payload, the signature is over them, and they say what
+ * the fields beside them say. Whether another party should accept it is `verify`'s question. */
 export function recheck(entry: Disclosure): Recheck {
   const signed = entry.signed;
   if (signed === null) {
@@ -367,16 +219,7 @@ export function recheck(entry: Disclosure): Recheck {
       says: 'the recorded bytes are not a disclosure this wallet could have signed.'
     };
   }
-  let good = false;
-  try {
-    good = verifySignature({ tag: signed.scheme, value: signed.verifyingKey }, bytes as Uint8Array<ArrayBuffer>, {
-      tag: signed.scheme,
-      value: signed.signature
-    });
-  } catch {
-    good = false;
-  }
-  if (!good) {
+  if (!signedBy(signed.verifyingKey, bytes, signed.signature, signed.scheme)) {
     return {
       ok: false,
       code: 'signature-invalid',

@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import type * as SealKey from './seal-key.js';
+
 /* Every key the wallet derives to open saved keys is kept here too, so the test can see what became of its bytes. */
 const derived: Uint8Array[] = [];
 vi.mock('./seal-key.js', async (original) => {
-  const real = await original<typeof import('./seal-key.js')>();
+  const real = await original<typeof SealKey>();
   return {
     ...real,
     keyringSealKeyFor: (...args: Parameters<typeof real.keyringSealKeyFor>) => {
@@ -21,16 +23,14 @@ vi.mock('./seal-key.js', async (original) => {
 
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { keyringKeyFor } from 'midnight-identity/profile/unlock';
-import { keyringSealKeyFor } from './seal-key.js';
 import { toHex } from 'vaults-core/core/crypto.js';
 import { sealKeyring } from 'vaults-web-shared/keyring-blob.js';
-import { openHeldKeyring, type KeyringMarks } from './held-keyring.js';
 
-/*
- * **THE WALLET LETS GO OF THE KEY AND THE SAVED KEYS AS SOON AS IT CAN.** The keyring key's bytes are zeroed once the
- * key is in the form the seal takes, a step is handed copies rather than the keys the wallet holds, and letting go
- * leaves nothing more to read.
- */
+import { openHeldKeyring } from './held-keyring.js';
+import type { KeyringMarks } from './keyring-marks.js';
+import { keyringSealKeyFor } from './seal-key.js';
+
+/* The key's bytes are zeroed once it is in the form the seal takes, a step is handed copies, and nothing is left after. */
 
 const identity = identityFromSecret(newSecret());
 const ASK = {
@@ -46,7 +46,7 @@ const SEAT = {
   blinding: '33'.repeat(32),
   scope: '44'.repeat(32)
 };
-const marks = (): KeyringMarks => ({ markOf: () => null, raise: () => {} });
+const marks = (): KeyringMarks => ({ markOf: () => null, raise: () => undefined });
 const opened = () =>
   openHeldKeyring({
     identity,
@@ -80,7 +80,7 @@ describe('the wallet lets go of the key and the saved keys', () => {
   it('hands a step a copy, so what the step keeps is not the saved keys the wallet holds', () => {
     const held = opened();
     const view = held.read();
-    (view.accounts['acc_A'] as { blinding: string }).blinding = '99'.repeat(32);
+    Object.assign(view.accounts['acc_A'] ?? {}, { blinding: '99'.repeat(32) });
     /* RED WHEN: a step that writes into what it read changes the saved keys the wallet holds and will seal. */
     expect(held.read().accounts['acc_A']?.blinding).toBe(SEAT.blinding);
   });

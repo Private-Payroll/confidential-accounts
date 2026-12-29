@@ -7,7 +7,7 @@ import { sealKeyring } from 'vaults-web-shared/keyring-blob.js';
 import { aKeptSeatInvitation } from 'vaults-web-shared/saved-entries.test-support.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { KeyringMark, KeyringMarks } from '../keyring/held-keyring.js';
+import type { KeyringMark, KeyringMarks } from '../keyring/keyring-marks.js';
 import { checkedChannel, forgetWatched, SecretWouldCross } from '../keyring/nothing-secret-crosses.js';
 import type * as readForThePageModule from '../keyring/read-for-the-page.js';
 import { keysReadForThePage } from '../keyring/read-for-the-page.js';

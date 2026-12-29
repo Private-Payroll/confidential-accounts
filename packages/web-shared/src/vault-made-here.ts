@@ -1,5 +1,6 @@
 /** A new vault made on this device: kept here before anybody is asked to pay for it, sent, and found again by a later
  * press, so an answer lost on the way never makes a second one the person was not told of. */
+import type { RecordsOfOne } from 'midnight-identity/store';
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { canNoLongerLand } from 'vaults-core/midnight/intent-lifetime.js';
@@ -7,7 +8,13 @@ import { type Committee, sameCommittee } from 'vaults-core/midnight/vault-commit
 import type { VaultDeployExpectations } from 'vaults-core/wiring/deploy-and-handover-submission.js';
 
 import { handedOver, RECORDED_ALREADY, refusedBeforeSending, saysNothingWasSent } from './hand-over.js';
-import type { Kept, KeptOnThisDevice } from './in-flight-on-this-device.js';
+import {
+  type InFlightOpener,
+  type Kept,
+  type KeptOnThisDevice,
+  RecordNotReadHere,
+  sealedOnThisDevice
+} from './in-flight-on-this-device.js';
 import { type PayerAskedBefore, payerKeptOn, whyNoPayerIsAsked } from './payer-asked-before.js';
 import { theCommitteeAVaultIsBornHeldBy } from './vault-born-held-here.js';
 import type { CreateVaultDoors } from './vault-doors.js';
@@ -42,6 +49,10 @@ export interface VaultMadeHere extends PayerAskedBefore {
 }
 
 export type VaultsMadeHere = KeptOnThisDevice<VaultMadeHere>;
+
+/** Where this device keeps the vault this person last made for each company. */
+export const vaultsMadeHere = (records: RecordsOfOne, me: InFlightOpener): VaultsMadeHere =>
+  sealedOnThisDevice<VaultMadeHere>(records, me, 'vault-made');
 
 /** What a new vault is made with. */
 export interface VaultMaking {
@@ -86,11 +97,14 @@ const MADE_ELSEWHERE = (): Error =>
     'another window of this browser started making a vault for this company a moment ago. Finish there first.'
   );
 
-const keptHere = async (doors: Making): Promise<Kept<VaultMadeHere> | null> => {
+/** The vault kept here. One that cannot be read is told as a look that failed, unless the press goes on without it. */
+const keptHere = async (doors: Making, goesOn: boolean): Promise<Kept<VaultMadeHere> | null> => {
   try {
     return await doors.making.records.get(slotOf(doors));
   } catch (e) {
-    throw NOT_KEPT(e);
+    if (!(e instanceof RecordNotReadHere)) throw NOT_KEPT(e);
+    if (goesOn) return null;
+    throw new VaultsNotLookedAt(slotOf(doors), messageOf(e));
   }
 };
 
@@ -327,7 +341,9 @@ export async function vaultToStart(
     throw notBuilt(NOT_BUILT.pageOutOfDate, 'this page cannot make one. Reload it to get the current version.');
   }
   const here: Making = { ...doors, making };
-  const kept = await keptHere(here);
+  const beside = asked.beside?.toLowerCase();
+  /* A press that names the vault to finish needs nothing of the record, and a person told of a failed look may go on. */
+  const kept = await keptHere(here, finishing !== undefined || beside === slotOf(here));
   if (finishing !== undefined && kept?.vault !== finishing.toLowerCase())
     return { vault: finishing, info, madeBefore: true };
   const at =
@@ -339,7 +355,6 @@ export async function vaultToStart(
     );
   /* What was kept here and is still to be finished: under the name asked for now, it is the one this press is about. */
   const waits = kept === null || at === null || at.of === 'never-landed' ? null : kept;
-  const beside = asked.beside?.toLowerCase();
   if (
     finishing === undefined &&
     (waits === null || beside !== undefined || (waits.name ?? '') !== (info?.name ?? ''))

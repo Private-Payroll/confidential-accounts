@@ -18,7 +18,7 @@ import type { HoldersOnPage, JudgeView } from './company-view-judges.js';
 import { anchorsOnChainAt } from './records-anchored-here.js';
 import { type RecordSource, serviceSource } from './records-source.js';
 import { serviceCall } from './service-transport.js';
-import { treeKeptHere } from './tree-kept-in-the-browser.js';
+import type { TreeKept } from './tree-kept-here.js';
 import type { DirectoryBelieved } from './vault-page-doors.js';
 import type { VaultBuilderClient, VaultOnChainOnTheWire } from './vault-worker-client.js';
 import { vaultsReadInTheView } from './vaults-read-in-the-view.js';
@@ -34,6 +34,8 @@ export interface OnTheChain {
 export interface PageDoors {
   readonly walletOrigin: string;
   readonly builder: () => Promise<VaultBuilderClient>;
+  /** Where the page keeps what it checked of the company's records. */
+  readonly kept: () => TreeKept;
   readonly held: (view: JudgeView, where: OnTheChain) => HeldReader;
   /** The company's directory with its records, as this page's seat believes it over `view`. */
   readonly directory: (view: JudgeView) => Promise<DirectoryBelieved>;
@@ -131,7 +133,7 @@ export const openOnPage = (companyId: string, doors: PageDoors, where?: OnTheCha
       roles: async (asked) => ({
         roles: (await holdersFromTheWallet(doors.walletOrigin, { ...(await there()), roles: asked })).roles
       }),
-      kept: () => treeKeptHere(),
+      kept: doors.kept,
       directory: (view) => doors.directory(view)
     },
     async (inner, asked) => doors.held(viewMade(), await there())(inner, asked)

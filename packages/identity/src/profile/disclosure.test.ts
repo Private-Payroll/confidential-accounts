@@ -1,31 +1,24 @@
-import { describe, expect, it } from 'vitest';
-import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import {
   ClaimRewardsTransaction,
   Intent,
   MaintenanceUpdate,
   sampleContractAddress,
-  signData,
-  signatureVerifyingKey
+  signatureVerifyingKey,
+  signData
 } from '@midnightntwrk/ledger-v9';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
+import { describe, expect, it } from 'vitest';
+
 import { identityFromWords } from '../keys/derivation.js';
 import { fromBase64Url, toBase64Url } from '../passkey/bytes.js';
-import { DISCLOSURE_DOMAIN, RESPONSE_SCHEMA, preimage, readPreimage } from './payload.js';
-import { addressOfVerifyingKey, mint, recheck, verify } from './disclosure.js';
-import type { DisclosureResponse } from './disclosure.js';
-import type { Disclosure, Sent } from './model.js';
 import { NETWORK } from '../wallet/network.js';
+import type { DisclosureResponse } from './disclosure.js';
+import { addressOfVerifyingKey, mint, recheck, verify } from './disclosure.js';
+import type { Disclosure, Sent } from './model.js';
+import { DISCLOSURE_DOMAIN, preimage, readPreimage, RESPONSE_SCHEMA } from './payload.js';
 
-/**
- * **THE CHANGE'S CENTRAL PROPERTY: A DISCLOSURE MINTED FOR ONE ORIGIN IS REFUSED
- * AT ANOTHER.**
- *
- * *Without the origin and the nonce in the signed payload, the disclosure
- * company A received can be replayed to company B — same data, different
- * recipient, signature still valid.* This file is that sentence made
- * executable, in both halves: the honest replay (forward the bytes untouched)
- * and the tampering one (edit the origin so the payload agrees with itself).
- */
+/** An answer signed for one page is refused at another: passed on as it was, and with its origin rewritten so that
+ * the payload agrees with itself. */
 
 const identity = identityFromWords(TEST_MNEMONIC);
 const SUBWALLET = 3;
@@ -67,15 +60,13 @@ const atA = {
   now: AT + 1000
 };
 
-describe('the replay binding — §5.4', () => {
+describe('the replay binding', () => {
   it('a disclosure minted for A verifies at A', () => {
     expect(verify(forA(), atA)).toEqual({ ok: true });
   });
 
   it('THE SAME BYTES, FORWARDED TO B UNCHANGED, ARE REFUSED', () => {
-    /* Company A forwards exactly what it received to company B. Nothing is
-     * altered, so the signature is still perfectly good — and B refuses,
-     * because the payload names A and B is not A. */
+    /* Passed on untouched, the signature is still good. B refuses, since the payload names A. */
     const verdict = verify(forA(), {
       ...atA,
       atOrigin: 'https://payroll-b.example',
@@ -88,10 +79,8 @@ describe('the replay binding — §5.4', () => {
   });
 
   it('AND EDITING THE ORIGIN SO THE PAYLOAD AGREES WITH ITSELF BREAKS THE SIGNATURE', () => {
-    /* The other half, and the one that matters: B is not stopped by a string
-     * comparison it could simply satisfy. Rewriting `origin` to B's own value
-     * makes the first check pass and the SIGNATURE fail, because the origin is
-     * inside the bytes that were signed. */
+    /* Rewriting the origin passes the first check and breaks the signature, since the origin is among the bytes
+     * that were signed. */
     const original = forA();
     const tampered: DisclosureResponse = {
       ...original,
@@ -136,12 +125,8 @@ describe('the replay binding — §5.4', () => {
   });
 
   it('AND SO IS THE ADDRESS — which the survivor found nothing was pinning', () => {
-    /*
-     * `verify` recomputes the address from the verifying key, so dropping the
-     * address from the PREIMAGE broke nothing the suite was watching. It is
-     * still one of §5.4's four bindings and the signature must cover it:
-     * defence in depth is only defence while something checks it.
-     */
+    /* `verify` works the address out of the key again, so nothing else here would notice an address left out of
+     * what is signed. */
     const original = forA();
     const swapped: DisclosureResponse = {
       ...original,
@@ -166,12 +151,10 @@ describe('the replay binding — §5.4', () => {
   });
 });
 
-describe('the address binding — §7 step 6', () => {
+describe('the address binding', () => {
   it('the verifier RECOMPUTES the address and never reads it off the payload', () => {
-    /* The recipient is about to pay subwallet 4 and receives a disclosure
-     * signed by subwallet 3, whose payload obligingly names subwallet 4's
-     * address. The claim in the payload is worth nothing: the address the
-     * verifier compares comes out of the verifying key. */
+    /* The payload names subwallet 4's address and subwallet 3 signed it: the address compared comes out of the key,
+     * never from the claim. */
     const original = mint(identity, SUBWALLET, {
       origin: 'https://payroll-a.example',
       nonce: 'nonce-from-a',
@@ -311,23 +294,9 @@ describe('the preimage', () => {
   });
 
   it('BEGINS WITH BYTES NO LEDGER SIGNING ENVELOPE BEGINS WITH — measured against the SDK', () => {
-    /*
-     * This wallet signs with a SPENDING key, and `ledger-v9.d.ts:447` warns
-     * against signing data that is not strictly controlled with a valuable
-     * key. The structural half of that control is that our preimage cannot
-     * be mistaken for something the ledger would accept as an authorisation.
-     *
-     * **MEASURED, NOT ASSERTED, AND MEASURED AGAINST THE SHIPPED SDK RATHER
-     * THAN A FIXTURE** — so the day the ledger changes its envelope, this
-     * line goes red instead of the argument going quietly stale.
-     */
-    /*
-     * ALL THREE PRODUCERS OF SIGNABLE BYTES IN `ledger-v9`, asked at run
-     * time: `Intent.signatureData` (`ledger-v9.d.ts:2126`),
-     * `MaintenanceUpdate.dataToSign` (`:2325`) and
-     * `ClaimRewardsTransaction.dataToSign` (`:3260`). Every one of them
-     * begins with the ASCII `midnight:` and an envelope name.
-     */
+    /* The key that signs can spend, so what it signs must never read as something the ledger would take. Asked of
+     * the ledger itself, so a new envelope of its own turns this red. */
+    /* Everything the ledger can be asked to sign, each beginning with `midnight:` and the name of an envelope. */
     const envelopes: readonly Uint8Array[] = [
       Intent.new(new Date(AT + 3_600_000)).signatureData(1),
       new MaintenanceUpdate(sampleContractAddress(), [], 0n).dataToSign,
@@ -377,23 +346,9 @@ describe('the preimage', () => {
   });
 });
 
-describe('§5.5 — the history entry keeps the EXACT bytes that were signed', () => {
-  /*
-   * §5.4's signed payload is already a trustless
-   * attestation; the only thing a chain would add is a date nobody can
-   * backdate. **What that needs from today is one field** — the literal bytes,
-   * so a hash of them is reproducible for ever. If only the parsed fields were
-   * kept, the payload would have to be REBUILT to be hashed, and then it would
-   * have to be canonically serialisable for ever or a preimage could never be
-   * shown to match an anchor.
-   *
-   * A condition makes the field worth having:
-   * **a stored blob nobody checks is decoration**, and if the bytes and the
-   * fields can disagree the entry is worse than not having them.
-   *
-   * NOTHING HERE IS ABOUT A CHAIN. No contract, no root, no transaction, no
-   * hash. One field and the check that keeps it honest.
-   */
+describe('the history entry keeps the EXACT bytes that were signed', () => {
+  /* The bytes that were signed are kept as they were, so a digest of them can always be made again; and they are
+   * checked, or keeping them would prove nothing. */
 
   const claimed: Sent[] = [
     value('v1', 'given-name', 'Sarah'),
@@ -457,6 +412,15 @@ describe('§5.5 — the history entry keeps the EXACT bytes that were signed', (
     expect(outcome.payload.disclosed).toEqual(claimed);
   });
 
+  it('a signature said to be of another scheme is refused, read back or received', () => {
+    /* RED WHEN: a good signature is believed whatever scheme is written beside it. */
+    const elsewhere = JSON.parse('"ecdsa"');
+    const entry = recorded();
+    const recordedAs = { ...entry, signed: { ...entry.signed!, scheme: elsewhere } };
+    expect(recheck(recordedAs)).toMatchObject({ ok: false, code: 'signature-invalid' });
+    expect(verify({ ...forA(), scheme: elsewhere }, atA)).toMatchObject({ ok: false, code: 'signature-invalid' });
+  });
+
   it('ONE FLIPPED BYTE AND THE SIGNATURE NO LONGER MATCHES', () => {
     const entry = recorded();
     const bytes = fromBase64Url(entry.signed!.bytes);
@@ -475,12 +439,8 @@ describe('§5.5 — the history entry keeps the EXACT bytes that were signed', (
   });
 
   it('BYTES THAT ARE A VALID, CORRECTLY-SIGNED PAYLOAD OF SOMETHING ELSE ARE REFUSED', () => {
-    /*
-     * The re-serialisation case, and the reason `recheck` has a third step. A
-     * record could hold bytes that decode perfectly and verify perfectly and
-     * are simply not what the fields beside them claim. Signature checking
-     * alone would pass this.
-     */
+    /* Bytes can decode and verify and still not be what the fields beside them claim, which a look at the signature
+     * alone would pass. */
     const entry = recorded();
     const other = mint(identity, SUBWALLET, {
       origin: 'https://payroll-a.example',
@@ -531,12 +491,8 @@ describe('§5.5 — the history entry keeps the EXACT bytes that were signed', (
   });
 
   it('THE BYTES NEVER CROSS TO THE REQUESTER, so nothing can verify against them', () => {
-    /*
-     * The hazard this shape exists to remove: a recipient handed both the
-     * payload and the bytes could verify the signature over the BYTES, and a
-     * payload that agrees with itself is what a forged one looks like. So the
-     * response carries no bytes at all — pinned as the exact key list.
-     */
+    /* The answer carries no bytes beside its payload: a reader who checked the signature over those would believe a
+     * payload that was forged. */
     const minted = mint(identity, SUBWALLET, {
       origin: 'https://payroll-a.example',
       nonce: 'n',
@@ -596,13 +552,8 @@ describe('the preimage reads back', () => {
         asserted: { by: 'self', formerly: { issuer: 'was-them', issuedAt: 7 } }
       },
       {
-        /*
-         * **THE THIRD ARM, WHICH CARRIES NO FIELDS AT ALL.** A tag with
-         * nothing after it is the case a length-prefixed encoding has to get
-         * right and an unprefixed one cannot: it must not be readable as the
-         * beginning of the arm next door, and the value after it must start
-         * where it says it does.
-         */
+        /* An arm with no fields must not read as the beginning of the next one, and what follows it must start
+         * where it says. */
         id: 'receiving-address',
         about: 'receiving-address',
         says: { of: 'value', value: 'mn_shield-addr_undeployed1qqqq' },

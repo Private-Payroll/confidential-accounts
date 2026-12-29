@@ -18,8 +18,6 @@ import { firstFiledThrough } from 'vaults-web-shared/roster-through-the-view.js'
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { readsJoinedIn } from 'vaults-web-shared/sealed-store-reach.js';
 import { signedClaimRefusal } from 'vaults-web-shared/signed-claim-refusal.js';
-import { type TreeKept } from 'vaults-web-shared/tree-kept-here.js';
-import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
 import { readVendorsWithKeys } from 'vaults-web-shared/vendors-on-device.js';
 
 import { enteredFor, proposalsInTheView, runsInTheView } from './company-doors-of-the-step.js';
@@ -51,11 +49,10 @@ export const pureCircuits = (): Promise<PureCircuits> => {
   return pureLoaded;
 };
 
-/** What the records door is read with beyond the company: the currencies, the network payees' addresses are read on, and where this wallet keeps the heads it checked. */
+/** What the records door is read with beyond the company: the currencies and the network payees' addresses are read on. */
 export interface RecordsReach {
   readonly assets?: AssetRegistry;
   readonly network?: NetworkName;
-  readonly treeKept?: () => TreeKept;
 }
 
 /** The company's records every payment action reads, with the one-off payments' records beside them. */
@@ -105,7 +102,7 @@ export function companyRecordsFor(r: CompanyReach, reach: RecordsReach, pure: Pu
     proposals: proposalsInTheView(r),
     roundsOnChain: (chainIds) =>
       r.builder.roundsOnChain({ account: r.account, indexer: r.chain.indexer, chainIds, seat: r.seat.signingSecret }),
-    checked: () => (reach.treeKept ?? treeKeptHere)().checked.read(r.accountId),
+    checked: () => r.treeKept.checked.read(r.accountId),
     payments: {
       paidOnceOf: (nonce) => pure.account.paidOnceOf(nonce),
       paidMovementOf: (leaf) => pure.account.paidMovementOf(leaf),

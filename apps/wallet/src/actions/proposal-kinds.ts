@@ -27,7 +27,7 @@ import { policyBarKind, spendingPolicyKind } from './policy-kinds.js';
 import { payrollKind } from './raise-run.js';
 import { recoveryKind, type RecoveryReach } from './recovery.js';
 import { removalKind, type RemoveSignerReach } from './remove-signer.js';
-import { retireVaultKind, type RetireVaultReach } from './retire-vault.js';
+import { retireVaultKind } from './retire-vault.js';
 import { ActionStopped } from './run.js';
 import { adoptVaultKind, type StartKindsReach, vaultSecretKind } from './start-kinds.js';
 import type { upkeepSteps } from './upkeep.js';
@@ -349,8 +349,7 @@ export type ProposalKindsReach = AddSignerReach &
     readonly builder: () => VaultBuilderClient;
     /** The chain, the heads this device kept and the person's own wallet, for a recovery; absent, a recovery is refused. */
     readonly recovery?: RecoveryReach;
-  } & Pick<StartKindsReach, 'indexerHttp'> &
-  Pick<RetireVaultReach, 'inFlight'>;
+  } & Pick<StartKindsReach, 'indexerHttp'>;
 
 /** A kind approved on the chain and the person's own wallet alone: its own lines and steps, asking nothing of the
  * company's service and keeping none of its records. */

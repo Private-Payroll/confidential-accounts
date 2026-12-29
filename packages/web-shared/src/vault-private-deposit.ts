@@ -35,6 +35,7 @@ import {
 } from './private-deposit-settled.js';
 import { removalsOnTheChainHere } from './removals-on-the-chain.js';
 import type { TransactionRead } from './vault-builder.js';
+import type { CoinsKeptHere } from './vault-coins-kept-here.js';
 import { chainForADeposit, theCoinChosenHere } from './vault-deposit-chain.js';
 import { until as untilSeen } from './vault-doors.js';
 import { refusedByTheChain, stateOfAVaultThatTakesMoney } from './vault-fundable-here.js';
@@ -58,6 +59,9 @@ export interface DepositDoors extends DepositSettlingDoors {
   readonly handOver: HandOver;
   /** The time now, in milliseconds. */
   readonly clock?: () => number;
+  readonly kept: CoinsKeptHere;
+  /** The coins kept here of the vault as they were when the person was asked, by nonce. */
+  readonly coinsBefore: ReadonlySet<string>;
   /** Told as the finished deposit is about to be handed over, with the time until which it may then arrive. */
   readonly leaving?: (until: number) => void;
 }
@@ -75,6 +79,13 @@ interface DepositBuilt {
   readonly removals: Awaited<ReturnType<typeof removalsOnTheChainHere>>;
   /** Whether its line was filed in the vault's deposit journal. */
   readonly journalled: boolean;
+}
+
+/** Where a built deposit goes, and the coin of an earlier one this press recorded. */
+interface PaidInto {
+  readonly account: Hex;
+  readonly address: VaultAddress;
+  readonly recordedNow: string | undefined;
 }
 
 /** A transaction read back in the vault worker, or null for one it cannot read. */
@@ -143,6 +154,16 @@ async function whyNotSent(
 }
 
 /**
+ * Stops at a deposit into this vault that landed here since the person was asked: its record is let go once it lands, and
+ * its coin, kept before that, says it was there. `recordedNow` is the coin of one this press recorded itself.
+ */
+async function refuseIfAnotherLanded(doors: DepositDoors, vault: Hex, recordedNow: string | undefined): Promise<void> {
+  const { coinsBefore, kept } = doors;
+  const { coins } = await kept.coins(vault);
+  if (coins.some((c) => !coinsBefore.has(c.nonce) && c.nonce !== recordedNow)) throw new DepositStartedElsewhere(vault);
+}
+
+/**
  * The deposit kept here, paid with the wallet's coins, checked and handed over, its finished bytes on its record before
  * anybody is asked for its fee. Answers its record, let go only if it never left this wallet, and why a send failed.
  */
@@ -150,8 +171,7 @@ async function paidAndHandedOver(
   doors: DepositDoors,
   vault: Hex,
   b: DepositBuilt,
-  account: Hex,
-  address: VaultAddress
+  { account, address, recordedNow }: PaidInto
 ): Promise<{ readonly kept: DepositInFlight & { readonly claim: string }; readonly sendFailed: Error | undefined }> {
   const { nonce } = b.coin;
   const first: DepositInFlight = {
@@ -163,6 +183,7 @@ async function paidAndHandedOver(
   const claim = await endedIfItThrows(doors, vault, nonce, () => doors.inFlight.claim(vault, first));
   if (claim === null) throw await neverHandedOver(doors, vault, nonce, new DepositStartedElsewhere(vault));
   const before = <T>(step: () => Promise<T>): Promise<T> => endedIfItThrows(doors, vault, nonce, step, claim);
+  await before(() => refuseIfAnotherLanded(doors, vault, recordedNow));
   doors.progress?.('asking your wallet');
   const finished = await before(() =>
     doors.pay({ company: doors.company, account: doors.account, vault: address, transaction: b.tx })
@@ -253,7 +274,11 @@ export async function depositIntoCompanyVault(
   /* Read before a coin is chosen, so a chain that cannot be read leaves no coin chosen or recorded. */
   const chain = await chainForADeposit(doors, vault);
   const built = await builtHere(doors, vault, money, state, chain);
-  const { kept, sendFailed } = await paidAndHandedOver(doors, vault, built, chain.account, address);
+  const { kept, sendFailed } = await paidAndHandedOver(doors, vault, built, {
+    account: chain.account,
+    address,
+    recordedNow: earlier.state === 'recorded' ? earlier.note.nonce.toLowerCase() : undefined
+  });
   if (sendFailed === undefined) doors.progress?.('waiting for the chain');
   await landedOrThrow(doors, vault, built, kept, sendFailed);
   doors.progress?.('recording the deposit');

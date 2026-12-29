@@ -1,7 +1,8 @@
+/** The limits of an action's run, and how it is cut short. */
 import type { ActEnded, ActingChannel, ActStop } from 'midnight-identity/profile/channel';
 import type { ActRequest } from 'midnight-identity/profile/request';
 
-import type { KeyringMarks } from '../keyring/held-keyring.js';
+import type { KeyringMarks } from '../keyring/keyring-marks.js';
 import type { ActionDefinition, Held, StepEnd, StepStage, Words } from './definition.js';
 import type { StepShown } from './step-words.js';
 
@@ -23,6 +24,8 @@ export const HEARTBEAT_MS = 30_000;
 export const PAGE_PATIENCE_MS = 3 * 60_000;
 /** The longest the registry write owed after an action's steps may take before the action's end is answered. */
 export const REGISTRY_WRITE_MS = 3 * 60_000;
+/** The longest letting go of seats never taken, the last thing an action does, may hold the action's end back. */
+export const LETTING_GO_MS = 20_000;
 
 /** Where the action's lines go when its caller names nowhere: the console, in a development build with the console
  * report on (the test `error-sink.ts` arms itself on); nowhere otherwise. */

@@ -7,7 +7,8 @@ import { openVaultInfo } from 'vaults-core/midnight/vault-info-record.js';
 import { describe, expect, it } from 'vitest';
 
 import type { CallKept } from './hand-over.js';
-import type { SealedInFlight } from './in-flight-on-this-device.js';
+import { RecordNotReadHere } from './in-flight-on-this-device.js';
+import { recordsHere } from './testing/records-here.js';
 import { makingInMemory, vaultsMadeInMemory } from './testing/vaults-made-in-memory.js';
 import { createCompanyVault } from './vault-created-and-started.js';
 import type { VaultMadeHere } from './vault-made-here.js';
@@ -54,7 +55,7 @@ const adoptedAndNoMore = () => ({
 
 /** One device and the chain it reads: each vault built gets an address of its own, and each press is a new window. */
 const aDevice = () => {
-  const kept = new Map<string, SealedInFlight>();
+  const kept = recordsHere();
   const log: string[] = [];
   const at = {
     time: THE_CHAINS_TIME,
@@ -73,6 +74,7 @@ const aDevice = () => {
     superAdmin: walletKey(0x11),
     serviceRefuses: false,
     storeRefuses: false,
+    keptUnread: false,
     /* The vaults the account shows adopted, those of them started, and the proposals it holds open. */
     adopted: [] as string[],
     started: new Set<string>(),
@@ -86,6 +88,10 @@ const aDevice = () => {
     const inMemory = vaultsMadeInMemory(kept);
     return {
       ...inMemory,
+      get: async (slot: Hex) => {
+        if (at.keptUnread) throw new RecordNotReadHere('vault-made', null);
+        return inMemory.get(slot);
+      },
       claim: async (slot: Hex, r: VaultMadeHere) => {
         if (at.storeRefuses) throw new Error('this browser keeps nothing here');
         return inMemory.claim(slot, r);
@@ -474,6 +480,31 @@ describe('BEFORE A VAULT IS BUILT, THE CHAIN IS ASKED WHETHER ANOTHER IS NOT FIN
     /* RED WHEN: a vault waiting for the other signers' approvals is not told, and a second one is built beside it. */
     expect(await d.press({ info: SAVINGS })).toMatchObject({ vault: addressOf(0), called: 'Payroll' });
     expect(d.built).toHaveLength(1);
+  });
+
+  it('a record of one that cannot be read is told as a look that failed, and is no stop once the person goes on', async () => {
+    const d = aDevice();
+    d.at.keptUnread = true;
+    /* RED WHEN: it is read as no vault made, and a second one is built that nobody was told of. */
+    expect(await d.press({ info: PAYROLL })).toMatchObject({
+      name: 'VaultsNotLookedAt',
+      account: SLOT,
+      ...NOTHING_SENT
+    });
+    expect(d.built).toHaveLength(0);
+    /* RED WHEN: a record nobody can read stops every vault made from this browser, for ever. */
+    await d.press({ info: PAYROLL, beside: SLOT });
+    expect(d.built).toHaveLength(1);
+  });
+
+  it('a record of one that cannot be read does not stop the finishing of a vault the press names', async () => {
+    const d = aDevice();
+    d.at.keptUnread = true;
+    d.at.shown.add(OTHER);
+    /* RED WHEN: the press is refused for a record it needs nothing from, and the only way left makes one vault more. */
+    expect(await d.press({ resume: OTHER as Hex })).not.toMatchObject({ name: 'VaultsNotLookedAt' });
+    expect(d.standingsAsked).toEqual([OTHER]);
+    expect(d.built).toHaveLength(0);
   });
 
   it('several are all told, and a yes to one of them is a yes to making another beside them', async () => {

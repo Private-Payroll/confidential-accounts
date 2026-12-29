@@ -111,6 +111,9 @@ const SHARED_TEST = {
 /** The contract tests' own gate: a run without this build's keys is refused, unless it declares it has none. */
 const KEYED = { globalSetup: ['./contracts/test/keys-on-disk.globalSetup.ts'] };
 
+/** The company's page opens its store as it starts, so each test of it has one, over a browser of its own. */
+const PAGE_STORE = './apps/web/src/adapters/page-store.test-support.ts';
+
 export default defineConfig({
   plugins: PLUGINS,
   resolve: RESOLVE,
@@ -134,7 +137,13 @@ export default defineConfig({
       plugins: PLUGINS,
       resolve: RESOLVE,
       ssr: SSR,
-      test: { ...SHARED_TEST, name, include: FILES[name], ...(name === 'contracts-logic' ? KEYED : {}) }
+      test: {
+        ...SHARED_TEST,
+        name,
+        include: FILES[name],
+        ...(name === 'contracts-logic' ? KEYED : {}),
+        ...(name.startsWith('web-') ? { setupFiles: [...SHARED_TEST.setupFiles, PAGE_STORE] } : {})
+      }
     }))
   }
 });

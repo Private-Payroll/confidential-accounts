@@ -5,13 +5,14 @@ import { type CoinKept, type CoinsFileCompany, coinsFileRead, coinsFileText } fr
 import type { RebuildDoors } from './vault-notes-here.js';
 import { NO_VAULT_YET, readHere } from './vault-read-here.js';
 
-/** The coins this device keeps for a vault, as a file sealed for the company's signers that the signer hands over. */
+/** The coins this device keeps for a vault, as a file sealed for the company's signers, and how many it holds that do not open. */
 export async function coinsToHandOverHere(
   doors: Pick<RebuildDoors, 'kept'>,
   vault: Hex,
   company: CoinsFileCompany
-): Promise<string> {
-  return coinsFileText(vault, (await doors.kept?.coins(vault)) ?? [], company);
+): Promise<{ readonly text: string; readonly leftOut: number }> {
+  const { coins, unread } = (await doors.kept?.coins(vault)) ?? { coins: [], unread: 0 };
+  return { text: coinsFileText(vault, coins, company), leftOut: unread };
 }
 
 /** Coins another signer handed over as a file, kept here only where the chain made each one for this vault. */

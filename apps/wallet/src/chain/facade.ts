@@ -1,46 +1,22 @@
-import { DefaultForkSchedule, NoOpTransactionHistoryStorage, WalletFacade } from '@midnightntwrk/wallet-sdk';
+/** The SDK's `WalletFacade` over one account: it balances, pays fees, proves and submits, and nothing here does any of it. */
 import type { WalletSeeds } from '@midnightntwrk/wallet-sdk';
+import { DefaultForkSchedule, NoOpTransactionHistoryStorage, WalletFacade } from '@midnightntwrk/wallet-sdk';
 import type { DefaultConfiguration, InitParams } from '@midnightntwrk/wallet-sdk-facade';
 import type { Identity } from 'midnight-identity';
-import { INDEXER_HTTP_URL, INDEXER_WS_URL, NETWORK, NETWORK_ENDPOINTS } from '../config.js';
 import { websocketNodeOf } from 'vaults-core/core/networks.js';
-import { coinPublicKeyOf, shieldedKeysFor, walletFor, walletRestoredFrom } from './balance.js';
+
+import { assertWalletAccount } from '../accounts/subwallets.js';
+import { INDEXER_HTTP_URL, INDEXER_WS_URL, NETWORK, NETWORK_ENDPOINTS } from '../config.js';
+import { coinPublicKeyOf, type shieldedKeysFor, walletFor, walletRestoredFrom } from './balance.js';
+import { dustWalletFor } from './dust.js';
 import { restorableAs } from './snapshot.js';
 import { unshieldedWalletFor } from './unshielded.js';
-import { dustWalletFor } from './dust.js';
-import { isWalletAccount } from '../accounts/subwallets.js';
 
-/**
- * THE FACADE — the SDK's own vehicle for everything that MOVES money, and
- * the sending rules made concrete: `WalletFacade` composes the
- * three wallets this app already constructs through pinned doors, and it —
- * not this repository — owns balancing, fees, dust registration, proving
- * coordination, finalising and submission. This file only assembles it from
- * the same `walletFor` / `unshieldedWalletFor` / `dustWalletFor` the balance
- * screens run, so the wallet that pays is provably the wallet that is
- * displayed, a property inherited rather than re-proved.
- *
- * WHAT IS DELIBERATELY NOT HERE: no wrapper around the facade's methods, no
- * abstraction over the proving seam. The proving service is ONE injected
- * object with ONE method and the SDK ships four implementations; callers
- * hand one in (the probe injects the in-browser WASM prover; tests that
- * never prove pass none and must never reach it — see `failingProving`).
- *
- * THE NODE, named here because submission needs it: the network record's
- * node over its websocket, dialled by the SDK's Polkadot client, carrying the
- * network's project token where the record asks for one.
- */
+/** The node a transaction is submitted to: the network record's, over its websocket. */
 export const NODE_RPC_URL = websocketNodeOf(NETWORK_ENDPOINTS);
 
-/**
- * The one configuration object the facade and all three wallets share — the
- * shape the Foundation's developer guide shows, with this app's endpoints.
- * `feeBlocksMargin: 5` is the guide's own value: the safety margin, in
- * blocks of fee drift, added when fees are computed. `forks` says where the
- * chain hands over from one ledger version to the next: the SDK's own
- * schedule for a chain on ledger-v9 from its start, the ledger this wallet
- * builds for.
- */
+/** The one configuration the facade and its three wallets share. `feeBlocksMargin` is how many blocks of fee drift a fee allows for,
+ * at the value Midnight's own guide sets. */
 export const FACADE_CONFIG = {
   networkId: NETWORK,
   costParameters: { feeBlocksMargin: 5 },
@@ -55,26 +31,18 @@ export const FACADE_CONFIG = {
 /** The proving service the facade is handed: one proof per transaction, at the protocol version it was built for. */
 export type FacadeProving = Awaited<ReturnType<NonNullable<InitParams<DefaultConfiguration>['provingService']>>>;
 
-/** A proving service for callers that must never prove: reading balances,
- * estimating, testing construction. If anything reaches it, that is a
- * defect speaking, and it says so instead of proving silently nothing. */
+/** For a caller that must never prove, such as one that reads balances: reaching it is a defect, and it says so. */
 export const failingProving: FacadeProving = {
   prove: () =>
     Promise.reject(
       new Error(
-        'this facade was assembled without a prover on purpose — nothing on this ' +
+        'this facade was assembled without a prover on purpose: nothing on this ' +
           "path should prove. Inject one of the SDK's proving services to move money."
       )
     )
 };
 
-/**
- * The SDK's own injection seams for the facade's services, passed straight
- * through — never wrapped. `WalletFacade.init`'s DEFAULT submission and
- * transaction-lifecycle services dial the node and the indexer during init,
- * so an offline test (and only a test) injects inert ones here; the app and
- * the probe pass nothing and get the SDK's defaults.
- */
+/** The services a test replaces: the SDK's own dial the node and the indexer while the facade is made. The app passes none. */
 export type FacadeServiceOverrides = Partial<
   Pick<
     InitParams<DefaultConfiguration>,
@@ -82,19 +50,9 @@ export type FacadeServiceOverrides = Partial<
   >
 >;
 
-/**
- * The facade over ONE account's three wallets. The caller chooses the
- * prover — that is the whole seam — and `start` is the caller's to invoke:
- * nothing syncs, proves or submits because this function ran.
- *
- * `restoreShieldedFrom` is a sealed checkpoint's snapshot of this account's
- * private part: the part is rebuilt from it and reads only what is new. **It is
- * restored only when it is this account's own, read from this network, and
- * holds nothing in flight** (`restorableAs`); any other snapshot, and one the
- * SDK refuses, is a cache miss, never a dead end, and the part starts from
- * nothing as before. A snapshot of another account would otherwise pay from
- * that account's coins under this one's name.
- */
+/** The facade over one account's three wallets, made by the same functions the balance screens use; it starts nothing.
+ * @param from a saved snapshot of the private part, used only when it is this account's own on this network with nothing in flight:
+ *   another account's would pay from that account's coins */
 export async function facadeFor(
   identity: Identity,
   account: number,
@@ -116,8 +74,7 @@ export async function facadeFor(
     return walletFor(identity, account);
   };
   return WalletFacade.init({
-    /* History is later, audited work — the same no-op every wallet uses, so
-     * no fact about payments enters any store through the facade either. */
+    /* Nothing about payments is kept in any store. */
     configuration: {
       ...FACADE_CONFIG,
       txHistoryStorage: new NoOpTransactionHistoryStorage()
@@ -130,17 +87,8 @@ export async function facadeFor(
   });
 }
 
-/**
- * **STARTS WHAT A PAGE'S PAYMENT USES, AND NOT THE DUST WALLET.** `start`
- * starts all three wallets and the transaction-lifecycle service, always. A
- * page's deposit balances private or public coins and never DUST - the
- * company's fee payer pays the fee - so reading DUST from the beginning of the
- * chain beside the private read only slows the read the payment waits for
- * (the private read alone takes about half as long as beside the DUST read). Balancing, signing,
- * finishing and letting go all still work on the parts started here, and the
- * transaction-lifecycle service still runs, so a transaction that fails or
- * expires is still let go by it.
- */
+/** Starts what a page's payment uses. The DUST wallet stays stopped: the company's fee payer pays the fee, and reading DUST beside
+ * the private coins only slows the read the payment waits for. */
 export async function startForAPage(
   facade: Pick<WalletFacade, 'shielded' | 'unshielded' | 'transactionLifecycleService'>,
   keys: { readonly shielded: ReturnType<typeof shieldedKeysFor> }
@@ -152,19 +100,10 @@ export async function startForAPage(
   ]);
 }
 
-/**
- * What `facade.start` is started from: the account's own three seeds, the same
- * ones every key this wallet shows is derived from, so the facade derives each
- * ledger version's keys from them itself. Refuses an account that is not a
- * wallet this interface offers.
- */
+/** The account's own three seeds, which `facade.start` derives each ledger version's keys from.
+ * @throws for an account the pickers do not offer */
 export const seedsFor = (identity: Identity, account: number): WalletSeeds => {
-  if (!isWalletAccount(account)) {
-    throw new Error(
-      `account ${account} is not a wallet this interface offers` +
-        (account === 1 ? ' — account 1 is the authority compartment, never a wallet.' : '.')
-    );
-  }
+  assertWalletAccount(account);
   const money = identity.moneyAt(account);
   return { shielded: money.zswap, unshielded: money.night, dust: money.dust };
 };

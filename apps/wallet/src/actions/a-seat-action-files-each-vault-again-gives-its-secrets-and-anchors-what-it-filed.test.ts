@@ -3,6 +3,8 @@ import { HEX64, signingPublicKeyOf, toHex } from 'vaults-core/core/crypto.js';
 import { openNonceSecrets, startNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
 import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
 import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
+import { openerFrom } from 'vaults-web-shared/in-flight-on-this-device.js';
+import { coinsKeptOnThisDevice } from 'vaults-web-shared/vault-coins-kept-here.js';
 import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -12,7 +14,6 @@ import {
   anchorDoorsIn,
   ANCHORS_AT_THE_WALLETS_INDEXER,
   CHAIN_STATE,
-  COINS_KEPT_NOWHERE,
   company,
   ctxWith,
   givingReach,
@@ -36,21 +37,18 @@ beforeEach(resetTheSteps);
 
 describe('the tail files each vault again with this seat, then anchors what the action filed', () => {
   it('files again every vault the chain names, with this seat and the coins this wallet kept', async () => {
-    const opened: unknown[] = [];
     const { ctx, told } = ctxWith('private-deposit');
-    await upkeepSteps(company().doors, {
-      coins: (o) => {
-        opened.push(o);
-        return COINS_KEPT_NOWHERE;
-      }
-    }).last.run(ctx);
+    const r = reachWith();
+    const coin = { nonce: '0c'.repeat(32), token: '0d'.repeat(32), value: '7' };
+    await coinsKeptOnThisDevice(r.onDevice, openerFrom(r.companyKey)).keep(VAULTS[0]!, [coin]);
+    await upkeepSteps(company([r]).doors, {}).last.run(ctx);
     /* RED WHEN: a signer seated after a vault's last write reaches none of its notes, because only the vault the action is on is filed again. */
     expect(t.rebuilt.map((x) => x.vault)).toEqual(VAULTS);
     for (const { doors } of t.rebuilt) {
       /* RED WHEN: the vault is read without this seat, so what it owes (a new signer's copy, a leaver's pool, a deposit not yet named) is never filed. */
       expect(typeof doors.seatHere).toBe('function');
       /* RED WHEN: a deposit whose records the service withheld is known only in this wallet and never named in the vault's record. */
-      expect(doors.kept).toBe(COINS_KEPT_NOWHERE);
+      expect((await doors.kept!.coins(VAULTS[0]!)).coins).toEqual([coin]);
       expect(doors.builder).toBe(THE_WALLETS_BUILDER);
     }
     expect(t.order.at(-1)).toBe('anchor');
@@ -280,10 +278,9 @@ describe('the tail files each vault again with this seat, then anchors what the 
 
   it("reads a vault's records again with this seat's own signer and the coins of this wallet", () => {
     const { ctx } = ctxWith('private-deposit');
-    const doors = rebuildDoorsIn(ctx, reachWith(), { coins: () => undefined });
+    const doors = rebuildDoorsIn(ctx, reachWith());
     /* RED WHEN: a vault is filed again without this seat, so it files nothing. */
     expect(typeof doors.seatHere).toBe('function');
-    expect('kept' in doors).toBe(false);
     expect(doors.me.wrappingSecret).toMatch(HEX64);
   });
 });

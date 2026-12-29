@@ -27,7 +27,7 @@ const ours: Identity = identityFromWords(TEST_MNEMONIC);
 
 describe('the right unshielded door — the address-agreement test', () => {
   it('the wallet that would sync IS the address the card shows, per account', async () => {
-    for (const account of [0, 2, 11]) {
+    for (const account of [0, 1, 10]) {
       const wallet = await unshieldedWalletFor(ours, account);
       const fromWallet = MidnightBech32m.encode(NETWORK, await wallet.getAddress()).asString();
       await wallet.stop().catch(() => undefined);
@@ -71,9 +71,8 @@ describe('the right unshielded door — the address-agreement test', () => {
     expect(unshieldedAddressFor(ours, 0)).not.toBe(addressFor(ours.moneyAt(0).zswap, NETWORK).bech32);
   });
 
-  it('refuses the reserved account and slots the picker does not offer', () => {
-    expect(() => unshieldedKeystoreFor(ours, 1)).toThrow(/authority/);
-    expect(() => unshieldedKeystoreFor(ours, 12)).toThrow(/not a wallet/);
+  it('refuses a slot the picker does not offer', () => {
+    expect(() => unshieldedKeystoreFor(ours, 11)).toThrow(/not a wallet/);
   });
 });
 
@@ -81,7 +80,7 @@ describe('the unshielded address travels with its owner — the OwnedAddress rul
   it('ownedAddressFor carries the SAME string the unshielded wallet syncs', () => {
     /* The one door from a slot to a renderable address now carries both kinds — so a screen cannot show an
      * unshielded address that is not the synced wallet's own. */
-    for (const account of [0, 2, 11]) {
+    for (const account of [0, 1, 10]) {
       expect(ownedAddressFor(ours, account, {}, NETWORK).unshieldedBech32).toBe(unshieldedAddressFor(ours, account));
     }
   });

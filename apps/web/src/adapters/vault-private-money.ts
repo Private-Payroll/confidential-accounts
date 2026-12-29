@@ -1,3 +1,4 @@
+/** What a vault holds privately, read on this device. */
 import { type AccountAddress, type CompanyLabel, readAccountAddress } from 'midnight-identity/profile/company-label';
 import { type CopyHandedIn, MOST_COPIES } from 'midnight-identity/profile/request';
 import { type AssetRegistry, assets } from 'vaults-core/core/assets.js';
@@ -8,7 +9,6 @@ import { type PrivateAmount, privateAmount } from 'vaults-ui';
 import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import type { DeviceRecords, DeviceSigner } from 'vaults-web-shared/deposit-on-device.js';
 import { deviceVaultHoldings } from 'vaults-web-shared/device-vault-holdings.js';
-import { browserInFlightRecords } from 'vaults-web-shared/in-flight-in-this-browser.js';
 import {
   companyKeyReleasedFor,
   type OpenedAccount,
@@ -44,6 +44,7 @@ import {
   vaultOnChainIn,
   walletIndexerIn
 } from './filing-judge.js';
+import { keptOnThisPage } from './kept-on-this-page.js';
 import { keyringFor } from './keyring-person.js';
 import { ACT_REFUSAL, type ActRefusal, refusalOf } from './refusals.js';
 import { theVaultBuilder } from './vault-builder.js';
@@ -374,15 +375,8 @@ export async function readVaultPrivateMoney(
             onChain: async () => ({ holders: await view.holders() }),
             /* A note nobody's records name is looked for once in the same records: the device's own store of the company keeps it. */
             ...unnamedKeptIn(view),
-            /* The coins this device keeps, in this browser's own storage; a browser with none keeps nothing and the rest still reads. */
-            ...((globalThis as { indexedDB?: IDBFactory }).indexedDB === undefined
-              ? {}
-              : {
-                  kept: coinsKeptOnThisDevice(browserInFlightRecords(), {
-                    signerId: mine.signerId,
-                    wrappingSecret: mine.wrappingSecret
-                  })
-                })
+            /* The coins this device keeps: where they cannot be read the rebuild says so, and the rest still reads. */
+            kept: coinsKeptOnThisDevice(keptOnThisPage(), mine)
           },
           v
         );

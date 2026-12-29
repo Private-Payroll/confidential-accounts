@@ -1,4 +1,5 @@
-import type { ActEnded, ActStop, CalledOver, StepAt } from 'midnight-identity/profile/channel';
+/** Runs one action whole, and says how each step ended. */
+import type { ActEnded, ActStop, StepAt } from 'midnight-identity/profile/channel';
 import {
   ACT_ENDED_SCHEMA,
   ACT_REFUSED_CODE,
@@ -39,6 +40,7 @@ export {
   REGISTRY_WRITE_MS,
   type RunState
 } from './action-run-shapes.js';
+import { withinItsTime } from 'vaults-core/midnight/payer-time.js';
 import { CompanyChangedMeanwhile } from 'vaults-web-shared/company-view-probe.js';
 import { ServiceNotReached, serviceNotReached } from 'vaults-web-shared/hand-over.js';
 import {
@@ -49,6 +51,7 @@ import {
   superAdminChangeSource
 } from 'vaults-web-shared/service-asks.js';
 
+import { MARK_UNREAD } from '../keyring/keyring-marks.js';
 import { checkedChannel, SecretWouldCross } from '../keyring/nothing-secret-crosses.js';
 import {
   type ActionDefinition,
@@ -192,12 +195,37 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     watch();
     return latched;
   };
+  const show = (words: Words): void => {
+    shownAtTheEnd.push(words);
+  };
+  /* The person's saved keys, opened once on a step's first use, and let go when the action ends. */
+  const saved = actionSavedKeys({
+    run,
+    keys,
+    now,
+    deadline,
+    latched: () => latched,
+    closed: () => closed,
+    latch: (why) => {
+      latched = why;
+      closed = true;
+      watch();
+    },
+    show,
+    sending,
+    latchWith: (words) => latchedAtTheGate(words),
+    inTurn,
+    keep: (at, sealed, ifVersion) => channel.keep(at, sealed, ifVersion)
+  });
+
   const gate = async (
     into: readonly { readonly vault: string }[] = [],
     calls: readonly MovingSend[] = []
   ): Promise<void> => {
     if (latched !== null) throw new ActionStopped(latched);
     if (closed || run.stop.aborted) throw new ActionStopped('stopped');
+    const noting = saved.noted();
+    if (noting !== null) await noting;
     try {
       if (views?.changed() === true) throw new CompanyChangedMeanwhile([]);
       await views?.check(into, calls);
@@ -263,14 +291,17 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       throw new ActionStopped(latched);
     }
     const carries = writesIn(route);
+    const noting = carries ? saved.noted() : null;
+    if (noting !== null) {
+      await noting;
+      if (latched !== null) throw new ActionStopped(latched);
+      if (closed || run.stop.aborted) throw new ActionStopped('stopped');
+    }
     if (carries) handedOver += 1;
     if (entersOnly(route)) entered += 1;
     const answered = sending(() => channel.call(at, method, path, body));
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const patience = new Promise<'late'>((resolve) => {
-      timer = setTimeout(() => resolve('late'), Math.max(0, Math.min(PAGE_PATIENCE_MS, deadline - now())));
-    });
-    const outcome: CalledOver | 'late' = await Promise.race([answered, patience]).finally(() => clearTimeout(timer));
+    const patience = Math.max(0, Math.min(PAGE_PATIENCE_MS, deadline - now()));
+    const outcome = await withinItsTime(answered, patience, () => 'late' as const);
     if (typeof outcome === 'object') {
       return { status: outcome.status, body: outcome.body };
     }
@@ -305,9 +336,6 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     sentStraight += 1;
     views?.sent();
   };
-  const show = (words: Words): void => {
-    shownAtTheEnd.push(words);
-  };
   const { confirm, confirmFee, confirmItsOwnFee } = actionConfirms({
     run,
     cut: cut.signal,
@@ -320,27 +348,10 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     log
   });
 
-  /* The person's saved keys, opened once on a step's first use, and let go when the action ends. */
-  const saved = actionSavedKeys({
-    run,
-    keys,
-    now,
-    deadline,
-    latched: () => latched,
-    closed: () => closed,
-    latch: (why) => {
-      latched = why;
-      closed = true;
-      watch();
-    },
-    sending,
-    inTurn,
-    keep: (at, sealed, ifVersion) => channel.keep(at, sealed, ifVersion)
-  });
-
-  const finish = (why: ActStop | null, step: number): RunEnded => {
-    if (ended !== null) return ended;
+  const finish = async (why: ActStop | null, step: number): Promise<RunEnded> => {
     closed = true;
+    await saved.keptNoted();
+    if (ended !== null) return ended;
     released = true;
     cut.abort();
     /* A stop counts a transaction this wallet sent itself as not confirmed, since it may be on the chain; an action that
@@ -361,13 +372,13 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
         const outcome = Object.keys(told).length === 0 ? undefined : readOutcome({ ...told }, request.intent.name);
         return outcome === undefined || outcome === null ? {} : { outcome };
       })(),
-      ...keysAtTheEnd(saved.opened(), request, run.held.identity, saved.ownCompanyOf),
+      ...keysAtTheEnd(saved.toldAtTheEnd(), request, run.held.identity, saved.ownCompanyOf),
       ...readKeysAtTheEnd(request.intent.name, why, readKeys)
     });
     const asItEnded = (end: ActEnded): RunEnded => ({
       ended: end,
       says: end.ended === 'done' ? (shownAtTheEnd[0] ?? null) : says,
-      more: end.ended === 'done' ? shownAtTheEnd.slice(1) : [],
+      more: end.ended === 'done' ? shownAtTheEnd.slice(1) : shownAtTheEnd.filter(({ key }) => key === MARK_UNREAD),
       abandoned: !stepSettled,
       listed: listedOnceOver(definition, request, where(), end)
     });
@@ -415,13 +426,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     if (raced.why !== 'stopped') return finish(raced.why, current);
     /* After Stop, a step that is only finishing what it already handed over may still finish, and counts as done. */
     const bound = Math.max(0, Math.min(PAGE_PATIENCE_MS, deadline - now()));
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const after = await Promise.race([
-      ran,
-      new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), bound);
-      })
-    ]).finally(() => clearTimeout(timer));
+    const after = await withinItsTime(ran, bound, () => null);
     if (latched !== null) return finish(latched, current);
     if (after?.of !== 'ran') return finish(raced.why, current);
     return current === total ? finish(null, total) : finish(raced.why, current + 1);
@@ -524,19 +529,17 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     watch();
     const at: StepAt = { step: total, steps: total };
     const stepViews = (views = new StepViews(callsAt(at)));
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const limit = new Promise<string>((resolve) => {
-      timer = setTimeout(() => resolve('its time ran out'), Math.max(0, Math.min(REGISTRY_WRITE_MS, deadline - now())));
-    });
-    const said = await Promise.race([
-      write(contextAt(at, stepViews, true)).then(
-        () => null,
-        (e: unknown) => `it threw: ${thrown(e)}`
-      ),
-      limit,
-      outside.then((why) => `the action was cut short (${why})`)
-    ]).finally(() => {
-      clearTimeout(timer);
+    const said = await withinItsTime(
+      Promise.race([
+        write(contextAt(at, stepViews, true)).then(
+          () => null,
+          (e: unknown) => `it threw: ${thrown(e)}`
+        ),
+        outside.then((why) => `the action was cut short (${why})`)
+      ]),
+      Math.max(0, Math.min(REGISTRY_WRITE_MS, deadline - now())),
+      () => 'its time ran out'
+    ).finally(() => {
       stepViews.end();
     });
     if (said !== null) log(`the registry entry owed was not written, and stays owed: ${said}`);
@@ -564,15 +567,14 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       cut.signal.addEventListener('abort', () => clearTimeout(late), { once: true });
     });
 
-    for (let i = 0; i < steps.length; i += 1) {
+    for (const [i, step] of steps.entries()) {
       startsStep(i + 1);
-      if (latched !== null) return finish(latched, i);
-      if (run.stop.aborted) return finish('stopped', current);
-      if (now() >= deadline) return finish('out-of-time', current);
+      if (latched !== null) return await finish(latched, i);
+      if (run.stop.aborted) return await finish('stopped', current);
+      if (now() >= deadline) return await finish('out-of-time', current);
       const at: StepAt = { step: current, steps: total };
       channel.step(at);
       watch();
-      const step = steps[i]!;
       log(`step ${current} of ${total} started: ${step.title.key}`);
       stepSettled = false;
       const stepViews = (views = new StepViews(callsAt(at)));
@@ -594,11 +596,12 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       const over = await afterTheStep(raced);
       if (over !== null) return over;
     }
-    await owedAfterTheSteps(outside);
-    return finish(null, total);
+    /* Seats are let go last of all: nothing is sealed or sent after a copy of the saved keys the page may not have kept. */
+    await owedAfterTheSteps(outside).then(() => saved.seatsLetGo({ step: total, steps: total }, outside));
+    return await finish(null, total);
   } catch (e) {
     log(`threw at step ${current} of ${total}: ${thrown(e)}`);
-    return finish('step-failed', current);
+    return await finish('step-failed', current);
   } finally {
     if (beat !== undefined) clearInterval(beat);
     released = true;

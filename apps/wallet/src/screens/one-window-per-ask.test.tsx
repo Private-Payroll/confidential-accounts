@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://identity.payroll.example/"}
-import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanup, fireEvent, render, waitFor } from '../testing/render.js';
@@ -33,24 +32,25 @@ import type * as midnightIdentityModule from 'midnight-identity';
 import { verifyAssertion } from 'midnight-identity';
 import { usePasskey } from 'midnight-identity/browser';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import { toBase64Url } from 'midnight-identity/passkey/bytes';
 import type { Passkey } from 'midnight-identity/passkey/verify';
 import type { ChannelWindow } from 'midnight-identity/profile/channel';
 import { READY_PING } from 'midnight-identity/profile/channel';
 import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
 import { emptyProfile, grantTo, recordRelease } from 'midnight-identity/profile/model';
 import { parseAsk } from 'midnight-identity/profile/request';
-import { save } from 'midnight-identity/profile/store';
-import { fingerprintOf } from 'midnight-identity/recovery/pieces';
+import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
 
 import { chooseSlot } from '../accounts/slot-choice.js';
-import { savePasskey, saveSecret, saveWalletName } from '../accounts/storage.js';
-import { forgetOpenWallet, heldWallets, openWallet } from '../accounts/wallets-held.js';
+import { openWallet } from '../accounts/wallets-held.js';
 import { App } from '../app.js';
 import { anAskIsApproved, approveBeforeThePasskey, forgetApprovalBeforeThePasskey } from '../framing.js';
 import { rememberSignIn, signedInWalletHere } from '../lib/signed-in-here.js';
 import { SessionProvider, useSession } from '../session.js';
+import { aBrowserWith, keepDetails } from '../testing/open-wallet.js';
+import { aFreshBrowser, aWalletHere, loadedAgain } from '../testing/wallets-here.js';
 import { Approve } from './approve.js';
+
+let browser: TestBrowser;
 
 const ASKER = 'https://app.payroll.example';
 const mockUsePasskey = vi.mocked(usePasskey);
@@ -69,14 +69,18 @@ const passkeyFixture = (credentialId: string): Passkey => ({
   transports: []
 });
 
-/** A passkey prompt that the person completes with `credentialId`. */
-const passkeyAnswers = (credentialId: string): void => {
-  mockUsePasskey.mockResolvedValueOnce({
+/** A passkey prompt that the person completes with `credentialId`, and what another tab does while it is up. */
+const passkeyAnswers = (credentialId: string, meanwhile: () => Promise<void> = async () => undefined): void => {
+  const answer = {
     credentialId,
     clientDataJSON: new Uint8Array(),
     authenticatorData: new Uint8Array(),
     signature: new Uint8Array(),
     userHandle: 'cGVyc29uLTE'
+  };
+  mockUsePasskey.mockImplementationOnce(async () => {
+    await meanwhile();
+    return answer;
   });
   const passkey = passkeyFixture(credentialId);
   mockVerifyAssertion.mockResolvedValueOnce({
@@ -90,10 +94,8 @@ const passkeyAnswers = (credentialId: string): void => {
 
 const putWallet = async (name: string, credentialId: string | null) => {
   const secret = newSecret();
-  const id = await saveSecret(secret);
-  saveWalletName(secret, name);
-  if (credentialId !== null) savePasskey(passkeyFixture(credentialId), id);
-  return { id, secret, fingerprint: toBase64Url(fingerprintOf(secret)) };
+  const id = await aWalletHere({ secret, passkeys: credentialId === null ? [] : [passkeyFixture(credentialId)], name });
+  return { id, secret };
 };
 
 /* Every ask has its own nonce: this window remembers the asks it has answered, and refuses to answer one twice. */
@@ -162,14 +164,12 @@ const press = (selector: string): void => {
   fireEvent.click(document.querySelector<HTMLElement>(selector)!);
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
   vi.clearAllMocks();
   mockUsePasskey.mockReset();
   mockVerifyAssertion.mockReset();
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
-  forgetOpenWallet();
+  browser = await aFreshBrowser();
   forgetApprovalBeforeThePasskey();
   posted = [];
   asking = null;
@@ -194,7 +194,7 @@ describe('an ask that reaches a locked wallet is one window', () => {
     expect(mockUsePasskey).toHaveBeenCalledTimes(1);
     /* RED WHEN: the passkey prompt offers every passkey for this site rather than only the opening wallet's. */
     expect(mockUsePasskey.mock.calls[0]![0]).toMatchObject({ allow: ['cred-a'] });
-    expect(signedInWalletHere(localStorage, ASKER, heldWallets())).toEqual({ of: 'here', walletId: only.id });
+    expect(signedInWalletHere(ASKER)).toEqual({ of: 'here', walletId: only.id });
   });
 
   it('Decline answers declined and asks for no passkey', async () => {
@@ -259,9 +259,9 @@ describe('an ask that reaches a locked wallet is one window', () => {
   it('a passkey of another wallet opens nothing, and the window says whose passkey to use', async () => {
     const first = await putWallet('Everyday', 'cred-a');
     const second = await putWallet('Work', 'cred-b');
-    rememberSignIn(localStorage, ASKER, second.fingerprint, second.id);
+    await rememberSignIn(ASKER, second.id);
     openWallet(first.id);
-    forgetOpenWallet();
+    await loadedAgain(browser);
     mount(ask('keyring'));
     const approve = await theWindow('keyring');
     passkeyAnswers('cred-a');
@@ -282,7 +282,7 @@ describe('an ask that reaches a locked wallet is one window', () => {
 
   it('a wallet with no passkey on record is not asked for one: any passkey could answer', async () => {
     const secret = newSecret();
-    await saveSecret(secret);
+    await aWalletHere({ secret: secret, passkeys: [] });
     function Opener() {
       const { unlock, error } = useSession();
       return (
@@ -319,7 +319,7 @@ describe('the list of wallets appears only at the first sign-in', () => {
     const first = await putWallet('Everyday', 'cred-a');
     const second = await putWallet('Work', 'cred-b');
     openWallet(first.id);
-    forgetOpenWallet();
+    await loadedAgain(browser);
     mount(ask('sign-in'));
     const approve = await theWindow('sign-in');
     expect(document.querySelectorAll('[data-wallet-choice]')).toHaveLength(2);
@@ -332,7 +332,7 @@ describe('the list of wallets appears only at the first sign-in', () => {
     /* The next window is a fresh load, with the first wallet the one this browser has open. */
     cleanup();
     openWallet(first.id);
-    forgetOpenWallet();
+    await loadedAgain(browser);
     posted = [];
     mount(ask('keyring'));
     const next = await theWindow('keyring');
@@ -349,32 +349,12 @@ describe('the list of wallets appears only at the first sign-in', () => {
 
   it('a page whose remembered wallet is no longer held here says so, and offers the list', async () => {
     await putWallet('Everyday', 'cred-a');
-    rememberSignIn(localStorage, ASKER, 'a-wallet-removed-since', 'f00dfeedf00dfeed');
+    await rememberSignIn(ASKER, 'a-wallet-removed-since');
     mount(ask('keyring'));
     await theWindow('keyring');
     /* RED WHEN: a remembered wallet that is gone is not said plainly, or the list is not offered. */
     expect(document.querySelector('[data-remembered-wallet-gone]')?.textContent).toContain('no longer held here');
     expect(document.querySelectorAll('[data-wallet-choice]')).toHaveLength(1);
-  });
-
-  it('a page signed in to before places were kept shows the list once, then remembers the wallet that answers', async () => {
-    const first = await putWallet('Everyday', 'cred-a');
-    const second = await putWallet('Work', 'cred-b');
-    rememberSignIn(localStorage, ASKER, second.fingerprint);
-    openWallet(first.id);
-    forgetOpenWallet();
-    mount(ask('keyring'));
-    const approve = await theWindow('keyring');
-    /* RED WHEN: a record with no wallet place opens a wallet without letting the person choose. */
-    expect(document.querySelectorAll('[data-wallet-choice]')).toHaveLength(2);
-    /* RED WHEN: the list's first choice is not the wallet the old record names, which this browser can read before any passkey. */
-    expect(document.querySelector<HTMLInputElement>(`[data-wallet-choice="${second.id}"]`)!.checked).toBe(true);
-    press(`[data-wallet-choice="${second.id}"]`);
-    passkeyAnswers('cred-b');
-    fireEvent.click(approve);
-    await waitFor(() => expect(answers(KEYRING)).toHaveLength(1), { timeout: 5000 });
-    /* RED WHEN: the wallet that answers is not remembered for the page, so the list comes back next time. */
-    expect(signedInWalletHere(localStorage, ASKER, heldWallets())).toEqual({ of: 'here', walletId: second.id });
   });
 });
 
@@ -398,11 +378,10 @@ describe('what the window shows, and what the opened wallet still refuses', () =
   it('a wallet chosen from the list that did not sign in to the page gives nothing after the passkey, and says why there', async () => {
     const first = await putWallet('Everyday', 'cred-a');
     const second = await putWallet('Work', 'cred-b');
-    rememberSignIn(localStorage, ASKER, first.fingerprint);
     mount(ask('keyring'));
     const approve = await theWindow('keyring');
     press(`[data-wallet-choice="${second.id}"]`);
-    passkeyAnswers('cred-b');
+    passkeyAnswers('cred-b', () => rememberSignIn(ASKER, first.id));
     fireEvent.click(approve);
     await waitFor(() => expect(document.querySelector('[data-not-this-wallet]')).not.toBeNull(), { timeout: 5000 });
     await new Promise((r) => {
@@ -418,7 +397,7 @@ describe('a wallet picked from the list is kept for the page', () => {
     const first = await putWallet('Everyday', 'cred-a');
     const second = await putWallet('Work', 'cred-b');
     openWallet(first.id);
-    forgetOpenWallet();
+    await loadedAgain(browser);
     mount(ask('keyring'));
     const approve = await theWindow('keyring');
     press(`[data-wallet-choice="${second.id}"]`);
@@ -427,7 +406,7 @@ describe('a wallet picked from the list is kept for the page', () => {
     await waitFor(() => expect(answers(KEYRING)).toHaveLength(1), { timeout: 5000 });
     cleanup();
     openWallet(first.id);
-    forgetOpenWallet();
+    await loadedAgain(browser);
     posted = [];
     mount(ask('keyring'));
     await theWindow('keyring');
@@ -440,7 +419,7 @@ describe('a wallet picked from the list is kept for the page', () => {
     const first = await putWallet('Everyday', 'cred-a');
     const second = await putWallet('Work', null);
     openWallet(first.id);
-    forgetOpenWallet();
+    await loadedAgain(browser);
     mount(ask('keyring'));
     const approve = await theWindow('keyring');
     press(`[data-wallet-choice="${second.id}"]`);
@@ -487,6 +466,9 @@ describe('a key approved in the window is given at once only when nothing warns'
     ...(kind === 'keyring' ? { person: 'person-7' } : {})
   });
   /* The opened wallet's screen, for an ask the window approved, in a window opened by the page. */
+  beforeEach(async () => {
+    await aBrowserWith(secret);
+  });
   const opened = (data: ReturnType<typeof wire>) => {
     const handlers: ((event: MessageEvent) => void)[] = [];
     const received: unknown[] = [];
@@ -506,24 +488,15 @@ describe('a key approved in the window is given at once only when nothing warns'
     };
     approveBeforeThePasskey(parseAsk(data, ASKER, NOW));
     render(
-      <Approve
-        identity={identity}
-        secret={secret}
-        port={localStorage}
-        view={view}
-        now={() => NOW}
-        readLabel={carries}
-        embedder={ASKER}
-      />
+      <Approve identity={identity} secret={secret} view={view} now={() => NOW} readLabel={carries} embedder={ASKER} />
     );
     for (const h of handlers) h(fromThePage(asker, data));
     const given = () => received.filter((m) => fieldOf(m, 'schema') !== READY_PING);
     return { given };
   };
   const keyWentTo = async (origin: string) => {
-    await save(
-      localStorage,
-      identity,
+    await keepDetails(
+      secret,
       recordRelease(
         emptyProfile(NOW),
         {
@@ -545,7 +518,7 @@ describe('a key approved in the window is given at once only when nothing warns'
   });
 
   it("an unlock is held, with the reason above its button, when another wallet here answered the page's sign-in", async () => {
-    rememberSignIn(localStorage, ASKER, 'another-wallet-held-here');
+    await rememberSignIn(ASKER, await aWalletHere());
     const shown: Element[] = [];
     (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = function scrolled(this: Element) {
       shown.push(this);
@@ -606,7 +579,8 @@ describe('a sign-in approved in the window waits when the address it would give 
       [],
       NOW - 1000
     );
-    await save(localStorage, identity, profile);
+    await aBrowserWith(secret);
+    await keepDetails(secret, profile);
     const data = {
       schema: 'midnight-identity/disclosure-request/v1',
       kind: 'sign-in',
@@ -632,9 +606,7 @@ describe('a sign-in approved in the window waits when the address it would give 
       }
     };
     approveBeforeThePasskey(parseAsk(data, ASKER, NOW));
-    render(
-      <Approve identity={identity} secret={secret} port={localStorage} view={view} now={() => NOW} embedder={ASKER} />
-    );
+    render(<Approve identity={identity} secret={secret} view={view} now={() => NOW} embedder={ASKER} />);
     for (const h of handlers) h(fromThePage(asker, data));
     await waitFor(() => expect(document.querySelector('[data-wallet-shared]')).not.toBeNull());
     await new Promise((r) => {

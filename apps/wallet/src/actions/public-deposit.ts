@@ -5,7 +5,6 @@ import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { DEPOSIT_STATE } from 'vaults-web-shared/deposit-ends.js';
 import { DepositNotYetSeen, DepositRefusedOnChain } from 'vaults-web-shared/private-deposit-in-flight.js';
 import { earlierDepositHere } from 'vaults-web-shared/private-deposit-settled.js';
-import { deviceSignerFrom } from 'vaults-web-shared/vault-page-doors.js';
 import { depositPubliclyIntoCompanyVault, type PublicDepositDoors } from 'vaults-web-shared/vault-public-deposit.js';
 import { timeShown } from 'vaults-web-shared/vault-step-reads.js';
 
@@ -25,9 +24,9 @@ import {
   type DepositAsked,
   type DepositReach,
   type DepositsKept,
+  depositsKeptFor,
   type DepositWallet,
   depositWalletFor,
-  keptInTheWallet,
   mayArriveUntil,
   moneyOf,
   ownFeeUnpaidIn,
@@ -53,7 +52,8 @@ const doorsFor = (
   reach: DepositReach,
   kept: DepositsKept,
   asked: DepositAsked,
-  wallet: DepositWallet
+  wallet: DepositWallet,
+  shown: ReadonlySet<string>
 ): PublicDepositDoors => ({
   sleep: (ms) => reach.pause(ms, ctx.signal),
   company: r.label,
@@ -62,6 +62,7 @@ const doorsFor = (
   onChain: async () => ({ holders: await r.holders() }),
   indexer: async () => r.chain.indexer,
   publicInFlight: kept.publicInFlight,
+  shown,
   pay: paidFromThisWallet(ctx, r, wallet, { ...asked, kind: 'public' }, why),
   handOver: r.handOver,
   leaving: mayArriveUntil(ctx.tell),
@@ -137,21 +138,19 @@ export function publicDepositAction(reach: DepositReach): ActionDefinition {
       const read = keptReach(
         reach.reachFor ?? ((c: StepContext) => companyReachFor(c, reach.chain(), reach.builder(), (k) => why(k)))
       );
-      const keptFor = (r: CompanyReach): DepositsKept => {
-        const { signerId, wrappingSecret } = deviceSignerFrom(r.leaf, r.companyKey, r.ownCopy);
-        return (reach.kept ?? keptInTheWallet)({ signerId, wrappingSecret });
-      };
+      /* What the person was asked about in the first step; the second stops at any other deposit on its way. */
+      let shown: ReadonlySet<string> = new Set();
       const seat: ActionStep = {
         title: { key: 'act.public-deposit.step.seat' },
         run: async (ctx) => {
           ctx.tell({ state: DEPOSIT_STATE.notSent });
           const r = await read.at(ctx);
           const asked = askedOf(intent, why);
-          const kept = keptFor(r);
+          const kept = depositsKeptFor(r);
           const wallet = depositWalletFor(reach.balance, ctx.held.identity, ctx.held.account);
           /* This action files nothing in the company's records, so a private one that arrived is told, not recorded. */
-          await askedBeforeADeposit(ctx, r, kept, asked, {
-            look: async () => earlierDepositHere(depositDoorsFor(ctx, r, reach, asked, wallet), asked.vault)
+          shown = await askedBeforeADeposit(ctx, r, kept, asked, {
+            look: async () => earlierDepositHere(depositDoorsFor(ctx, r, reach, asked, wallet, new Set()), asked.vault)
           });
         }
       };
@@ -163,7 +162,7 @@ export function publicDepositAction(reach: DepositReach): ActionDefinition {
           ctx.tell({ vault: asked.vault });
           const wallet = depositWalletFor(reach.balance, ctx.held.identity, ctx.held.account);
           try {
-            const doors = doorsFor(ctx, r, reach, keptFor(r), asked, wallet);
+            const doors = doorsFor(ctx, r, reach, depositsKeptFor(r), asked, wallet, shown);
             const { transactionHash } = await depositPubliclyIntoCompanyVault(doors, asked.vault, asked.money);
             ctx.tell({ state: DEPOSIT_STATE.landed, landed: transactionHash.toLowerCase() });
           } catch (thrown) {

@@ -10,15 +10,12 @@ import { type KeyRotated } from 'vaults-web-shared/company-key-here.js';
 import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js';
 import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
 import { grantsWrappedAgainHere } from 'vaults-web-shared/grants-filed-here.js';
-import { browserInFlightRecords } from 'vaults-web-shared/in-flight-in-this-browser.js';
-import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
 import { withoutOwedEntry } from 'vaults-web-shared/keyring-blob.js';
 import { sealPoliciesToNewSignersHere } from 'vaults-web-shared/policies-resealed-here.js';
 import { keepRecoveryWindowHere, recoveryWindowHere } from 'vaults-web-shared/recovery-window-here.js';
 import { readsJoinedIn } from 'vaults-web-shared/sealed-store-reach.js';
 import { publishedKeysOnce } from 'vaults-web-shared/sealing-keys-here.js';
-import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
-import { type CoinsKeptHere, coinsKeptOnThisDevice } from 'vaults-web-shared/vault-coins-kept-here.js';
+import { coinsKeptOnThisDevice } from 'vaults-web-shared/vault-coins-kept-here.js';
 import { ownEntryFiled, rosterFollowed } from 'vaults-web-shared/vault-keys-given.js';
 import { type RebuildDoors, seatHereIn, unnamedKeptIn, vaultNotesHere } from 'vaults-web-shared/vault-notes-here.js';
 import {
@@ -50,17 +47,16 @@ import { policiesInTheWallet } from './policy-doors-in-the-wallet.js';
 import { removalsFinishedInTheUpkeep } from './removal-finished-here.js';
 import { retiredVaultsKeptHere } from './retired-vaults-here.js';
 import { ActionStopped } from './run.js';
+import { seatsNeverTakenLetGo } from './seats-never-taken.js';
 import { anchorDoorsIn, anchoredAtTheEnd } from './upkeep-anchor-doors.js';
 import { payKeySealingIn, rotationDoorsIn } from './upkeep-rotation-doors.js';
 import { watchedSteps } from './upkeep-watched.js';
 import type { VaultDoorsReach } from './vault-doors-here.js';
-import { vaultSecretsKeptFor } from './vault-secret-kept.js';
 import { stillOwed, vaultSecretsChangedHere } from './vault-secrets-changed-here.js';
 
-/** Where this wallet keeps the coins it put into a vault; absent where the browser keeps no database. */
+/** What an act may hand its upkeep. */
 export interface UpkeepReach {
-  readonly coins?: (opener: InFlightOpener) => CoinsKeptHere | undefined;
-  /** Where this wallet keeps a vault's new secret and its run, to finish a change of it; absent, the wallet's own store. */
+  /** How finishing a change of a vault's secret waits and reads; absent, as the upkeep itself does. */
   readonly vaultSecrets?: VaultDoorsReach;
 }
 
@@ -77,11 +73,6 @@ const why = (key: string, values?: Readonly<Record<string, string | number>>): W
   key: `act.upkeep.why.${key}`,
   ...(values === undefined ? {} : { values })
 });
-
-const keptInTheWallet = (opener: InFlightOpener): CoinsKeptHere | undefined =>
-  (globalThis as { indexedDB?: IDBFactory }).indexedDB === undefined
-    ? undefined
-    : coinsKeptOnThisDevice(browserInFlightRecords(), opener);
 
 /** A pause that ends early, as stopped, when the action is stopped. */
 const pauseUntil = (ms: number, signal: AbortSignal): Promise<void> =>
@@ -105,11 +96,8 @@ const pauseUntil = (ms: number, signal: AbortSignal): Promise<void> =>
     );
   });
 
-/** The wallet's own store of a vault's new secret, where there is one; the change reads no indexer of its own. */
-const vaultSecretsInTheWallet = (): VaultDoorsReach | undefined =>
-  (globalThis as { localStorage?: Storage }).localStorage === undefined
-    ? undefined
-    : { secrets: (person) => vaultSecretsKeptFor(person), pause: pauseUntil, indexerHttp: '' };
+/** How the upkeep finishes a change of a vault's secret; the change reads no indexer of its own. */
+const VAULT_SECRETS: VaultDoorsReach = { pause: pauseUntil, indexerHttp: '' };
 
 /**
  * What one vault's records are filed again from: this seat, the directory's signers and the coins kept. `read` spares a
@@ -118,7 +106,6 @@ const vaultSecretsInTheWallet = (): VaultDoorsReach | undefined =>
 export function rebuildDoorsIn(
   ctx: StepContext,
   r: CompanyReach,
-  reach: UpkeepReach,
   read?: DirectoryRead,
   held?: VaultRecordsHeld
 ): RebuildDoors {
@@ -126,7 +113,6 @@ export function rebuildDoorsIn(
   const me = deviceSignerFrom(r.leaf, r.companyKey, r.ownCopy);
   const directory = read ?? r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   const judge = r.judges.filingJudgeFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
-  const kept = (reach.coins ?? keptInTheWallet)({ signerId: me.signerId, wrappingSecret: me.wrappingSecret });
   return {
     account: r.account,
     builder: r.builder,
@@ -141,7 +127,7 @@ export function rebuildDoorsIn(
     signers: readersIn(directory).signers,
     seatHere: () => seatHereIn(directory, r.seat.signingSecret),
     ...unnamedKeptIn(r.stepView.current()),
-    ...(kept === undefined ? {} : { kept })
+    kept: coinsKeptOnThisDevice(r.onDevice, me)
   };
 }
 
@@ -165,7 +151,6 @@ async function vaultSecretsGiven(
   ctx: StepContext,
   r: CompanyReach,
   w: ReturnType<typeof watchedSteps>,
-  reach: UpkeepReach,
   vaults: readonly string[],
   seats: readonly string[],
   left: () => void,
@@ -179,7 +164,7 @@ async function vaultSecretsGiven(
   let doors: RebuildDoors;
   let mine: { readonly role: Parameters<typeof mayFile>[0]['role'] } | null;
   try {
-    doors = rebuildDoorsIn(ctx, r, reach, directory, held);
+    doors = rebuildDoorsIn(ctx, r, directory, held);
     mine = (await doors.seatHere?.()) ?? null;
   } catch (e) {
     if (e instanceof ActionStopped) throw e;
@@ -231,14 +216,10 @@ async function vaultSecretsFinished(
   left: () => void
 ): Promise<void> {
   if (vaults.adopted.length === 0 && vaults.retired.length === 0) return;
-  const kept = reach.vaultSecrets ?? vaultSecretsInTheWallet();
-  if (kept === undefined) {
-    left();
-    return;
-  }
+  const how = reach.vaultSecrets ?? VAULT_SECRETS;
   try {
     const retired = vaults.retired.map((v) => v.toLowerCase() as Hex);
-    if (stillOwed(await vaultSecretsChangedHere(ctx, r, kept, await rotationDoorsIn(r), 'finish', { retired }))) left();
+    if (stillOwed(await vaultSecretsChangedHere(ctx, r, how, await rotationDoorsIn(r), 'finish', { retired }))) left();
   } catch (e) {
     if (e instanceof ActionStopped) throw e;
     left();
@@ -490,13 +471,13 @@ export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { rea
       /* Every vault's records and secret copies are filed together after they are all read: one check, then each in order. */
       const held = new VaultRecordsHeld((writes) => r.stepView.current().write(writes));
       for (const vault of vaults) {
-        const notes = await vaultNotesHere(rebuildDoorsIn(ctx, r, reach, undefined, held), vault.toLowerCase() as Hex);
+        const notes = await vaultNotesHere(rebuildDoorsIn(ctx, r, undefined, held), vault.toLowerCase() as Hex);
         w.rethrow();
         if ((notes.of !== 'as-filed' && notes.of !== 'filed') || (notes.unsealed ?? []).length > 0) left();
       }
       /* A retired vault whose secret is still kept, or half changed, is finished and given as an adopted one is. */
       await vaultSecretsFinished(ctx, r, w, reach, { adopted: vaults, retired }, left);
-      await vaultSecretsGiven(ctx, r, w, reach, [...vaults, ...retired], seats, left, held);
+      await vaultSecretsGiven(ctx, r, w, [...vaults, ...retired], seats, left, held);
       ctx.doing?.('checking-records');
       await heldFilingsSent(held, left);
       w.rethrow();
@@ -516,7 +497,7 @@ export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { rea
       const window = await keepRecoveryWindowHere(
         r.accountId,
         () => recoveryWindowHere(r, { anchoredOnly: true }),
-        treeKeptHere()
+        r.treeKept
       ).catch((e: unknown) => {
         if (e instanceof ActionStopped) throw e;
         return null;
@@ -524,6 +505,7 @@ export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { rea
       if (window?.unread !== undefined) left();
       w.rethrow();
       ctx.tell({ upkeep: partial ? UPKEEP.partial : UPKEEP.done, anchored });
+      await seatsNeverTakenLetGo(ctx, r);
     }
   };
 

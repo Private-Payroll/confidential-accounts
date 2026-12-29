@@ -44,6 +44,17 @@ const NO_ENVIRONMENT_READ = [
   message: "A read of the process's environment; take the setting from src/settings.ts, and add it there."
 }));
 
+// A store of the browser reached as a property, through any cast, or taken apart.
+const NO_STORE_OF_THE_BROWSER = [
+  'MemberExpression:matches([property.name=/^(indexedDB|localStorage|sessionStorage|BroadcastChannel)$/], [property.value=/^(indexedDB|localStorage|sessionStorage|BroadcastChannel)$/])',
+  'ObjectPattern > Property[key.name=/^(indexedDB|localStorage|sessionStorage|BroadcastChannel)$/]',
+  'MemberExpression[property.name="storage"]:matches([object.name="navigator"], [object.property.name="navigator"], [object.expression.name="navigator"], [object.expression.property.name="navigator"])',
+  'VariableDeclarator:matches([init.name="navigator"], [init.property.name="navigator"]) > ObjectPattern > Property[key.name="storage"]'
+].map((selector) => ({
+  selector,
+  message: 'The browser keeps things through the store of midnight-identity alone; declare a kind of record there.'
+}));
+
 export default defineConfig(
   {
     // A stale disable comment hides nothing but says it does.
@@ -175,6 +186,26 @@ export default defineConfig(
     files: ['{src,packages/*/src,apps/*/src}/**/*.{ts,tsx,mts,mjs}'],
     ignores: [...TESTS, 'src/settings.ts'],
     rules: { 'no-restricted-syntax': ['error', ...NO_ENVIRONMENT_READ] }
+  },
+  {
+    // What the browser keeps is kept by the wallet's store, so that a forget and a full browser reach all of it.
+    files: ['{apps/*,packages/identity,packages/web-shared}/src/**/*.{ts,tsx}'],
+    ignores: [
+      ...TESTS,
+      'packages/identity/src/store/**',
+      // Plain choices of how a page looks, read while it is drawn.
+      'apps/wallet/src/shell/prefs.ts',
+      'apps/web/src/preferences.ts',
+      'apps/web/src/adapters/kept-{folds,skips}.ts',
+      // The proving keys fetched for the chain and for a vault, and the payslips read, each in a place of its own.
+      'apps/wallet/src/chain/key-material.ts',
+      'packages/web-shared/src/vault-worker-deps.ts',
+      'packages/web-shared/src/my-payslips.ts'
+    ],
+    rules: {
+      'no-restricted-globals': ['error', 'indexedDB', 'localStorage', 'sessionStorage', 'BroadcastChannel'],
+      'no-restricted-syntax': ['error', ...NO_ENVIRONMENT_READ, ...NO_STORE_OF_THE_BROWSER]
+    }
   },
   {
     // The toolchain's versions are pinned in this one file, and read from it everywhere else.

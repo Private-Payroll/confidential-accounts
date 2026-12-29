@@ -1,42 +1,35 @@
-/*
- * The presses that hand a page a key: an unlock key and a keyring.
- * Each runs its answering function with what the screen holds, the keyring press allows one release per ask,
- * and nothing is given without a press.
- */
+/* The presses that hand a page a key: an unlock key or a keyring, the latter once for each ask. */
 import { useCallback, useMemo, useRef } from 'react';
-import { unshieldedAddressFor } from '../chain/unshielded.js';
+import { useText } from 'vaults-ui';
+
 import { WALLET_ACCOUNTS } from '../accounts/subwallets.js';
+import { unshieldedAddressFor } from '../chain/unshielded.js';
+import { giveKeyring, giveUnlockKey } from './approve-answer-keys.js';
 import type { ApproveInputs } from './approve-inputs.js';
 import type { ApproveState, WhatIsAsked } from './approve-state.js';
-import { giveKeyring, giveUnlockKey } from './approve-answer-keys.js';
 
 export function useUnlockAnswer(a: ApproveInputs & ApproveState & WhatIsAsked) {
-  const { identity, port, now, channel, profile, setProfile, setProblem, setSentAt, request, companyOnChain } = a;
+  const { identity, now, channel, profile, keepProfile, setProblem, setSentAt, request, companyOnChain } = a;
   const release = useCallback((): void => {
     giveUnlockKey({
       request,
       profile,
       channel,
       identity,
-      port,
       now,
       companyOnChain,
       setProblem,
-      setProfile,
+      keepProfile,
       setSentAt
     });
-  }, [request, profile, channel, identity, port, now, companyOnChain]);
+  }, [request, profile, channel, identity, now, companyOnChain, setProblem, keepProfile, setSentAt]);
   return { release };
 }
 export type UnlockAnswer = ReturnType<typeof useUnlockAnswer>;
 
 export function useHeldAddresses(a: ApproveInputs & ApproveState & WhatIsAsked) {
   const { identity, request } = a;
-  /**
-   * **WHICH OF THIS WALLET'S OWN ACCOUNTS HAS THE ADDRESS A KEYRING ASK SAYS THE
-   * PAGE SIGNED IN AS**, or null when none does or none is named. Worked out from
-   * this wallet's own keys, for every account it offers, and compared whole.
-   */
+  /** Which account of this wallet has the address the page says it signed in as, compared whole, or null. */
   const addressesHeld = useMemo((): ReadonlyMap<string, number> => {
     const held = new Map<string, number>();
     if (request === null || request.kind !== 'keyring' || request.signedInAs === null) return held;
@@ -57,11 +50,10 @@ export function useKeyringAnswer(a: ApproveInputs & ApproveState & WhatIsAsked &
   const {
     identity,
     secret,
-    port,
     now,
     channel,
     profile,
-    setProfile,
+    keepProfile,
     setProblem,
     setSentAt,
     setGivenCompany,
@@ -71,6 +63,7 @@ export function useKeyringAnswer(a: ApproveInputs & ApproveState & WhatIsAsked &
     openedCompanyRead,
     addressesHeld
   } = a;
+  const say = useText();
   /* One release per ask: founding a company takes a moment, and a second press in it must not found a second one. */
   const releasing = useRef<unknown>(null);
   const releaseKeyring = useCallback((): void => {
@@ -80,7 +73,6 @@ export function useKeyringAnswer(a: ApproveInputs & ApproveState & WhatIsAsked &
       channel,
       identity,
       secret,
-      port,
       now,
       addressesHeld,
       thisWallet,
@@ -88,9 +80,10 @@ export function useKeyringAnswer(a: ApproveInputs & ApproveState & WhatIsAsked &
       openedCompanyRead,
       releasing,
       setProblem,
-      setProfile,
+      keepProfile,
       setSentAt,
-      setGivenCompany
+      setGivenCompany,
+      say
     });
   }, [
     request,
@@ -98,12 +91,16 @@ export function useKeyringAnswer(a: ApproveInputs & ApproveState & WhatIsAsked &
     channel,
     identity,
     secret,
-    port,
     now,
     addressesHeld,
     thisWallet,
     companyOnChain,
-    openedCompanyRead
+    openedCompanyRead,
+    setProblem,
+    keepProfile,
+    setSentAt,
+    setGivenCompany,
+    say
   ]);
   return { releaseKeyring };
 }

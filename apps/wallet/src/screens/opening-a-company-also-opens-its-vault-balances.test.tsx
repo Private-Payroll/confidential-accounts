@@ -1,23 +1,27 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://identity.payroll.example/"}
+import type * as Identity from 'midnight-identity';
+import { walletIdOf } from 'midnight-identity/store';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, waitFor } from '../testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
 
-/*
- * **OPENING A COMPANY OPENS ITS VAULT BALANCES IN THE SAME WINDOW.** The page's own open press
- * (`openKeysWithWallet`, naming the company on screen) talks to the whole wallet, mounted locked over real storage in
- * a window the page opened: every message the page sends reaches the wallet, and every message the wallet sends reaches
- * the page, which takes the answer in as it does in use. The chain's answer to which label an account carries is stood
- * in for, as the company's account stands; the passkey call and its verification are stood in for.
- */
+import { isFields } from '../accounts/record-checks.js';
+import type * as CompanyLabelOnChain from '../chain/company-label-on-chain.js';
+import { messageFrom } from '../testing/a-message.js';
+import { theElement } from '../testing/found.js';
+import { cleanup, fireEvent, render, waitFor } from '../testing/render.js';
+import { verifiedAs } from '../testing/session-probe.js';
+import { assertionFixture } from '../testing/session-probe.js';
+
+/* Opening a company opens its vault balances in the same window: the page's own press talks to the whole locked
+ * wallet, every message crossing both ways. The chain's answers are stood in for. */
 
 vi.hoisted(() => {
   process.env['VITE_APP_ORIGIN'] = 'https://app.payroll.example';
 });
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): void => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
@@ -32,12 +36,12 @@ const chain = vi.hoisted(() => ({
   reads: 0
 }));
 vi.mock('../chain/company-label-on-chain.js', async (real) => ({
-  ...(await real<typeof import('../chain/company-label-on-chain.js')>()),
+  ...(await real<typeof CompanyLabelOnChain>()),
   labelOnAccount: async (account: string) => {
     chain.reads += 1;
     if (chain.reads > chain.answered) {
       if (chain.then === 'fails') throw new Error('the indexer did not answer');
-      return new Promise(() => {});
+      return new Promise(() => undefined);
     }
     const label = chain.carries.get(account);
     return label === undefined ? { of: 'no-account' } : { of: 'carries', label };
@@ -45,7 +49,7 @@ vi.mock('../chain/company-label-on-chain.js', async (real) => ({
 }));
 
 vi.mock('midnight-identity', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('midnight-identity')>();
+  const actual = await importOriginal<typeof Identity>();
   return { ...actual, verifyRegistration: vi.fn(), verifyAssertion: vi.fn() };
 });
 
@@ -53,22 +57,23 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
-import { usePasskey } from 'midnight-identity/browser';
 import { verifyAssertion } from 'midnight-identity';
-import type { Passkey } from 'midnight-identity/passkey/verify';
+import { usePasskey } from 'midnight-identity/browser';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import type { Passkey } from 'midnight-identity/passkey/verify';
 import { READY_PING } from 'midnight-identity/profile/channel';
-import en from '../locales/en.json';
-import { App } from '../app.js';
-import { SessionProvider } from '../session.js';
-import { forgetApprovalBeforeThePasskey } from '../framing.js';
-import { forgetOpenWallet } from '../accounts/wallets-held.js';
-import { savePasskey, saveSecret, saveWalletName } from '../accounts/storage.js';
+import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import * as keyring from 'vaults-web-shared/keyring.js';
 import { sealKeyring } from 'vaults-web-shared/keyring-blob.js';
 import type { Openable } from 'vaults-web-shared/wallet-sign-in.js';
+
+import { nameWallet } from '../accounts/wallet-names.js';
+import { App } from '../app.js';
+import { forgetApprovalBeforeThePasskey } from '../framing.js';
+import en from '../locales/en.json';
+import { SessionProvider } from '../session.js';
 import { savedKeysSealKey } from '../testing/a-wallet-founds-a-company.js';
+import { aFreshBrowser, aWalletHere } from '../testing/wallets-here.js';
 
 const PAGE = 'https://app.payroll.example';
 const WALLET = 'https://identity.payroll.example';
@@ -93,29 +98,23 @@ const passkeyFixture = (credentialId: string): Passkey => ({
   transports: []
 });
 const passkeyAnswers = (credentialId: string): void => {
-  mockUsePasskey.mockResolvedValueOnce({
-    credentialId,
-    clientDataJSON: new Uint8Array(),
-    authenticatorData: new Uint8Array(),
-    signature: new Uint8Array(),
-    userHandle: 'cGVyc29uLTE'
-  } as never);
-  mockVerifyAssertion.mockResolvedValueOnce({ passkey: passkeyFixture(credentialId) } as never);
+  mockUsePasskey.mockResolvedValueOnce(assertionFixture(credentialId));
+  mockVerifyAssertion.mockResolvedValueOnce(verifiedAs(passkeyFixture(credentialId)));
 };
 
 /** The service as the page reads it: the person, their saved keys sealed under their wallet's key, and the company. */
 function theService(secret: Uint8Array, account: string | null): void {
-  const key = savedKeysSealKey(
-    identityFromSecret(secret as never) as never,
-    { requester: { origin: PAGE, name: 'x', rdns: 'x' }, person: PERSON } as never
-  );
-  let saved = {
-    bundle: sealKeyring({ accounts: {}, counter: 1 } as never, key as never).sealed as unknown,
+  const key = savedKeysSealKey(identityFromSecret(secret), {
+    requester: { origin: PAGE, name: 'x', rdns: 'x' },
+    person: PERSON
+  });
+  let saved: { bundle: unknown; version: number } = {
+    bundle: sealKeyring({ accounts: {}, counter: 1 }, key).sealed,
     version: 1
   };
-  globalThis.fetch = (async (url: string, init?: RequestInit) => {
-    const route = `${String(init?.method ?? 'GET')} ${url}`;
-    const json = (status: number, b: unknown) => ({ ok: status < 400, status, json: async () => b }) as Response;
+  globalThis.fetch = async (url, init) => {
+    const route = `${String(init?.method ?? 'GET')} ${String(url)}`;
+    const json = (status: number, b: unknown) => new Response(JSON.stringify(b), { status });
     switch (route) {
       case 'GET /api/me':
         return json(200, { user: { id: PERSON, email: null, name: 'Priya' } });
@@ -133,59 +132,56 @@ function theService(secret: Uint8Array, account: string | null): void {
       default:
         return json(404, { error: `no route for ${route}` });
     }
-  }) as typeof fetch;
+  };
 }
 
 /* The page and the wallet's window, joined: each message one posts reaches the other, as from its own origin. */
 const pageHandlers = new Set<(e: MessageEvent) => void>();
-let asks: Array<Record<string, unknown>> = [];
+let asks: Readonly<Record<string, unknown>>[] = [];
 const tab = {
   postMessage: (m: unknown) => {
-    asks.push(m as Record<string, unknown>);
+    if (isFields(m)) asks.push(m);
     setTimeout(() => {
-      const event = new Event('message');
-      Object.defineProperties(event, { data: { value: m }, origin: { value: PAGE }, source: { value: opener } });
-      window.dispatchEvent(event);
+      window.dispatchEvent(messageFrom(window.opener, PAGE, m));
     }, 0);
   },
   closed: false,
-  close: () => {}
+  close: () => undefined
 };
 /* Every message the wallet sent the page. */
-let said: Array<Record<string, unknown>> = [];
+let said: Readonly<Record<string, unknown>>[] = [];
 const opener = {
   postMessage: (m: unknown) => {
-    said.push(m as Record<string, unknown>);
+    if (isFields(m)) said.push(m);
     setTimeout(() => {
-      for (const h of [...pageHandlers]) h({ origin: WALLET, source: tab, data: m } as unknown as MessageEvent);
+      for (const h of [...pageHandlers]) h(messageFrom(tab, WALLET, m));
     }, 0);
   }
 };
-const view = {
+const view = standIn<Openable>({
   open: () => tab,
   addEventListener: (_t: 'message', h: (e: MessageEvent) => void) => {
     pageHandlers.add(h);
     /* The wallet's window is already listening: it says so to each listener the page adds. */
-    setTimeout(() => h({ origin: WALLET, source: tab, data: { schema: READY_PING } } as unknown as MessageEvent), 0);
+    setTimeout(() => h(messageFrom(tab, WALLET, { schema: READY_PING })), 0);
   },
   removeEventListener: (_t: 'message', h: (e: MessageEvent) => void) => {
     pageHandlers.delete(h);
   },
   setTimeout: () => 0,
-  clearTimeout: () => {}
-} as unknown as Openable;
+  clearTimeout: () => undefined
+});
 
 /** The keyring asks the page sent, each once however often it was sent again to a wallet saying it listens. */
-const keyringAsks = (): Array<Record<string, unknown>> => [
+const keyringAsks = (): Record<string, unknown>[] => [
   ...new Map(asks.filter((m) => m['kind'] === 'keyring').map((m) => [m['nonce'], m])).values()
 ];
 
 async function aWallet(): Promise<Uint8Array> {
   const secret = newSecret();
-  const id = await saveSecret(secret);
-  saveWalletName(secret, 'Everyday');
-  savePasskey(passkeyFixture('cred-a'), id);
-  return secret as unknown as Uint8Array;
+  await aWalletHere({ secret, passkeys: [passkeyFixture('cred-a')] });
+  await nameWallet(walletIdOf(secret), 'Everyday');
+  return secret;
 }
 
 /** The page's open press on the company's pages, answered through the locked wallet's one window. */
@@ -213,10 +209,10 @@ async function pressOpen(): Promise<{ opening: Promise<void>; settled: () => boo
   const opening = keyring.openKeysWithWallet(WALLET, view, PAGE, undefined, COMPANY).finally(() => {
     settled = true;
   });
-  opening.catch(() => {});
+  opening.catch(() => undefined);
   await waitFor(() => expect(document.querySelector('[data-ask-window="keyring"]')).not.toBeNull());
   await waitFor(() => expect(document.querySelector('[data-company-check="checking"]')).toBeNull());
-  const approve = document.querySelector('[data-approve-window]') as HTMLButtonElement;
+  const approve = theElement('[data-approve-window]', HTMLButtonElement);
   await waitFor(() => expect(approve.disabled).toBe(false));
   const alsoSaid = document.querySelector('[data-also-company]')?.textContent ?? null;
   passkeyAnswers('cred-a');
@@ -225,20 +221,18 @@ async function pressOpen(): Promise<{ opening: Promise<void>; settled: () => boo
 }
 
 /** The keyring answers the wallet sent the page. */
-const releases = (): Array<Record<string, unknown>> =>
+const releases = (): Record<string, unknown>[] =>
   said.filter((m) => m['schema'] === 'midnight-identity/keyring-release/v1');
 
 const realFetch = globalThis.fetch;
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
   vi.clearAllMocks();
   mockUsePasskey.mockReset();
   mockVerifyAssertion.mockReset();
   globalThis.fetch = realFetch;
   keyring.forgetLocally();
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
-  forgetOpenWallet();
+  await aFreshBrowser();
   forgetApprovalBeforeThePasskey();
   chain.carries.clear();
   chain.answered = Infinity;
@@ -306,9 +300,9 @@ describe('opening a company on its pages', () => {
       .finally(() => {
         settled = true;
       })
-      .catch(() => {});
+      .catch(() => undefined);
     await waitFor(() => expect(document.querySelector('[data-company-check="checking"]')).not.toBeNull());
-    const approve = document.querySelector('[data-approve-window]') as HTMLButtonElement;
+    const approve = theElement('[data-approve-window]', HTMLButtonElement);
     passkeyAnswers('cred-a');
     fireEvent.click(approve);
     await new Promise((r) => {

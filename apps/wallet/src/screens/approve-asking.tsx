@@ -1,41 +1,28 @@
-/*
- * Who is asking, and which of the person's wallets the answer is about.
- * The first names the page by what the browser saw and by what the page calls itself; the second offers the wallets and says why one is offered.
- */
-import type { ReactNode } from 'react';
+/* Who is asking, by what the browser saw and by what the page calls itself, and which of the person's wallets
+ * answers. */
 import type { Ask } from 'midnight-identity/profile/request';
-import { unshieldedAddressFor } from '../chain/unshielded.js';
+import { walletIdOf } from 'midnight-identity/store';
+import type { ReactNode } from 'react';
+import { Card, CardContent, CardHeader, CardTitle, Label, Section } from 'vaults-ui';
+
 /* Which wallet a company is OFFERED, which is a rule and a default
  * rather than a refusal: `../accounts/slot-choice.ts`. */
 import { alsoUsedBy, chooseSlot } from '../accounts/slot-choice.js';
-import { WALLET_ACCOUNTS, displayNameOf } from '../accounts/subwallets.js';
-import { loadSubwallets } from '../accounts/storage.js';
-import { Card, CardContent, CardHeader, CardTitle, Label, Section } from 'vaults-ui';
+import { displayNameOf, WALLET_ACCOUNTS } from '../accounts/subwallets.js';
+import { accountNamesOf } from '../accounts/wallet-names.js';
+import { unshieldedAddressFor } from '../chain/unshielded.js';
 import { StatusAlert } from '../components/status.js';
-import { CLAIM_TEXT } from './approve-text.js';
 import type { ScreenAsking } from './approve-shape.js';
+import { CLAIM_TEXT } from './approve-text.js';
 
-/**
- * The page that asked never draws this screen: it is wallet chrome on the wallet's own origin, in a tab the page opened
- * but cannot reach into. The origin the browser observed is shown beside the name the page calls itself.
- * Everything the asking party supplies (its name, its `rdns`, its purpose, and each want's attribute and reason)
- * reaches the screen as a React text node and never as markup, so a company cannot style, order or word what
- * the person sees on the screen that approves it.
- */
+/** What the page supplies (its name, `rdns`, purpose and reasons) is drawn as text and never as markup, beside the
+ * origin the browser saw, so no company can style or hide who it is. */
 export function askingParts(v: ScreenAsking<Ask>) {
   const { identity, secret, profile, subwallet, setSubwallet, choseWallet, setChoseWallet, request } = v;
-  const names = loadSubwallets(secret).names;
+  const names = accountNamesOf(walletIdOf(secret));
 
-  /*
-   * WHO IS ASKING, AND WHERE THEY ACTUALLY CAME FROM. §5.3.
-   * The name is what they call themselves. The origin is what the browser
-   * saw, and the two are labelled differently on purpose — a name that
-   * stood in for an identity is the owner-line rule.
-   *
-   * **ONE ELEMENT, RENDERED BY BOTH KINDS.** Two copies of this card
-   * would be two places for the observed origin to stop being shown, and only
-   * one of them would be the one a test happened to open.
-   */
+  /* The name is the page's own word and the origin is what the browser saw, so each is labelled as what it is. One
+   * element for every kind of ask: a second copy could stop showing the origin. */
   const whoIsAsking = (
     <Card>
       <CardHeader>
@@ -66,23 +53,8 @@ export function askingParts(v: ScreenAsking<Ask>) {
     </Card>
   );
 
-  /*
-   * **BOTH KINDS ARE SIGNED BY A WALLET AND THE PERSON CHOOSES WHICH.** The
-   * picker is one element rendered by both branches rather than two that have
-   * to be kept saying the same thing; the sentence under it differs because
-   * what the wallet is FOR differs, and that sentence is the only difference.
-   */
-  /*
-   * **WHICH WALLET IS OFFERED, AND WHO ELSE ALREADY HAS IT.**
-   *
-   * Two sentences, and they are two different facts. The first says WHY this
-   * one is proposed. The second appears only when the wallet in the box is one
-   * another site already has, and it is the whole of what the rule asked for:
-   * **an inconsistent warning teaches people that silence means it is fine**,
-   * so this one says exactly what sharing costs and does not editorialise. It
-   * never refuses — reusing an address costs linkability, and linkability is
-   * the person's to spend.
-   */
+  /* One picker for every kind of ask; only the sentence under it differs, since what the wallet is for differs. */
+  /* Two facts: why this wallet is offered, and, only where another site already has it, what sharing it costs. */
   const choice = profile === null ? null : chooseSlot(profile, request.requester.origin);
   const shared = profile === null ? [] : alsoUsedBy(profile, subwallet, request.requester.origin);
 
@@ -132,9 +104,8 @@ export function askingParts(v: ScreenAsking<Ask>) {
       {shared.length > 0 && (
         <StatusAlert tone="warning" title="Another site already has this wallet's address">
           <div data-wallet-shared>
-            {/* EACH ONE ON ITS OWN LINE — the same rule as the unlock screen's
-             * warning, and for the same reason: a value a person is being
-             * asked to recognise, wrapped mid-string, is unreadable. */}
+            {/* Each on its own line: a value that a person has to recognise cannot be read when it is wrapped in the
+             * middle. */}
             {shared.map((origin) => (
               <p className="m-0 font-mono text-foreground" key={origin}>
                 {origin}

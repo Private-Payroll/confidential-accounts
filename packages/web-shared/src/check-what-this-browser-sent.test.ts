@@ -34,6 +34,7 @@ import {
   indexerOf,
   inFlightInMemory,
   LABEL,
+  NO_COINS_COMPARED,
   nothingToCheck,
   pacing,
   serviceFrom,
@@ -148,6 +149,7 @@ describe('WHAT THIS BROWSER LAST SENT, CHECKED ON ITS OWN, AND TWO TABS OR TWO B
         account: ACCOUNT,
         builder: b,
         inFlight: inFlightInMemory<DepositInFlight>(kept),
+        ...NO_COINS_COMPARED,
         payments: inFlightInMemory<PaymentInFlight>(),
         pay: async (ask: { transaction: string }) => {
           w.asked += 1;

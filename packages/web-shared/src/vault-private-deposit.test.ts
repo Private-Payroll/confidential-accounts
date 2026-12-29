@@ -1,13 +1,13 @@
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
 import { type WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
-import type { SealedPool } from 'vaults-core/midnight/vault-pool.js';
 import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
 import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { describe, expect, it } from 'vitest';
 
 import { VaultSecretBeingChanged } from './deposit-on-device.js';
 import { DepositNotYetSeen } from './private-deposit-in-flight.js';
+import { secretsKeptInMemory } from './secrets-kept-in-memory.test-support.js';
 import {
   ACCOUNT,
   aServiceThatLies,
@@ -17,6 +17,7 @@ import {
   indexerOf,
   inFlightInMemory,
   LABEL,
+  NO_COINS_COMPARED,
   nothingToCheck,
   oneKey,
   pacing,
@@ -120,16 +121,7 @@ describe('THE POOL AND A DEPOSIT', () => {
 
   it("A NEW VAULT'S SECRET KEPT ON THIS DEVICE IS FILED AGAIN WHEN THE RECORDS HOLD NONE, AND IS KNOWN AS MADE HERE WHEN READ BACK", async () => {
     const ready = view({ heldByCommittee: true, state: 'AAAA', notes: [], everCreated: [] });
-    const keptMap = new Map<string, SealedPool>();
-    const kept = {
-      keep: async (v: string, p: SealedPool) => {
-        keptMap.set(v, p);
-      },
-      held: async (v: string) => keptMap.get(v) ?? null,
-      drop: async (v: string) => {
-        keptMap.delete(v);
-      }
-    };
+    const kept = secretsKeptInMemory();
     const first = stores();
     const made = await openPool(
       { ...poolDoors(serviceFrom([ready], []), first), secretKeptHere: kept },
@@ -138,7 +130,7 @@ describe('THE POOL AND A DEPOSIT', () => {
     );
     expect(made.madeHere).toBe(true);
     const filed = await first('nonce-secret').get(VAULT);
-    await kept.keep(VAULT, filed!);
+    await kept.keep(VAULT, made.secret, filed!);
     /* RED WHEN: a secret this device kept, which the service did not file, is replaced by a new one, so a vault whose commitment names it can never be finished. */
     const lost = stores();
     const again = await openPool(
@@ -169,23 +161,14 @@ describe('THE POOL AND A DEPOSIT', () => {
       everCreated: [],
       nonceCommitment: '5c'.repeat(32)
     });
-    const keptMap = new Map<string, SealedPool>();
-    const kept = {
-      keep: async (v: string, p: SealedPool) => {
-        keptMap.set(v, p);
-      },
-      held: async (v: string) => keptMap.get(v) ?? null,
-      drop: async (v: string) => {
-        keptMap.delete(v);
-      }
-    };
+    const kept = secretsKeptInMemory();
     const onA = stores();
     const made = await openPool(
       { ...poolDoors(serviceFrom([ready], []), onA), secretKeptHere: kept },
       VAULT,
       nothingToCheck
     );
-    await kept.keep(VAULT, (await onA('nonce-secret').get(VAULT))!);
+    await kept.keep(VAULT, made.secret, (await onA('nonce-secret').get(VAULT))!);
     const theChains = async (secret: string) => secret.toLowerCase() === made.secret.toLowerCase();
     /* Device B, same seat, an honest service that holds nothing, no secret kept on B. */
     const service = stores();
@@ -249,6 +232,7 @@ describe('THE POOL AND A DEPOSIT', () => {
         company: LABEL,
         account: ACCOUNT,
         inFlight: inFlightInMemory(),
+        ...NO_COINS_COMPARED,
         builder: builder(log),
         pay: async () => {
           log.push('paid');
@@ -302,6 +286,7 @@ describe('THE POOL AND A DEPOSIT', () => {
         company: LABEL,
         account: ACCOUNT,
         inFlight,
+        ...NO_COINS_COMPARED,
         builder: stopsAfterTheBuild,
         pay: async () => {
           log.push('paid');
@@ -328,6 +313,7 @@ describe('THE POOL AND A DEPOSIT', () => {
         company: LABEL,
         account: ACCOUNT,
         inFlight: inFlightInMemory(),
+        ...NO_COINS_COMPARED,
         builder: builder(log),
         onChain: async (v: string) => ({
           ...(await walletReadsTheVault.onChain(v)),
@@ -361,6 +347,7 @@ describe('THE POOL AND A DEPOSIT', () => {
           company: LABEL,
           account: ACCOUNT,
           inFlight: inFlightInMemory(),
+          ...NO_COINS_COMPARED,
           builder: builder(log),
           pay: async () => {
             log.push('paid');
@@ -398,6 +385,7 @@ describe('THE POOL AND A DEPOSIT', () => {
           company: LABEL,
           account: ACCOUNT,
           inFlight: inFlightInMemory(),
+          ...NO_COINS_COMPARED,
           builder: builder(goes),
           pay: async () => {
             goes.push('paid');
@@ -426,6 +414,7 @@ describe('THE POOL AND A DEPOSIT', () => {
         company: LABEL,
         account: ACCOUNT,
         inFlight: inFlightInMemory(),
+        ...NO_COINS_COMPARED,
         builder: builder(log),
         pay: async () => {
           log.push('paid');
@@ -452,6 +441,7 @@ describe('THE POOL AND A DEPOSIT', () => {
         company: LABEL,
         account: ACCOUNT,
         inFlight: inFlightInMemory(),
+        ...NO_COINS_COMPARED,
         builder: builder(log),
         pay: async () => {
           log.push('paid');
@@ -495,6 +485,7 @@ describe('THE POOL AND A DEPOSIT', () => {
         company: LABEL,
         account: ACCOUNT,
         inFlight: inFlightInMemory(),
+        ...NO_COINS_COMPARED,
         builder: counting,
         pay: async () => {
           log.push('paid');
@@ -524,6 +515,7 @@ describe('THE POOL AND A DEPOSIT', () => {
         company: LABEL,
         account: ACCOUNT,
         inFlight: inFlightInMemory(),
+        ...NO_COINS_COMPARED,
         builder: {
           ...base,
           depositCoin: async (i) => {
@@ -624,6 +616,7 @@ describe('THE POOL AND A DEPOSIT', () => {
           company: LABEL,
           account: ACCOUNT,
           inFlight: inFlightInMemory(),
+          ...NO_COINS_COMPARED,
           builder: builder(log),
           pay: async () => {
             log.push('paid');
@@ -673,6 +666,7 @@ describe('THE POOL AND A DEPOSIT', () => {
           company: LABEL,
           account: ACCOUNT,
           inFlight: inFlightInMemory(),
+          ...NO_COINS_COMPARED,
           builder: builder(log),
           pay: async () => {
             log.push('paid');
@@ -719,6 +713,7 @@ describe('THE POOL AND A DEPOSIT', () => {
           company: LABEL,
           account: ACCOUNT,
           inFlight: inFlightInMemory(),
+          ...NO_COINS_COMPARED,
           builder: builder(log),
           pay: async () => {
             log.push('paid');

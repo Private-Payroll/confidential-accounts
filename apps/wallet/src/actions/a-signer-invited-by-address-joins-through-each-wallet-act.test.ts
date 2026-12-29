@@ -2,7 +2,6 @@
 import { ZswapSecretKeys } from '@midnightntwrk/ledger-v9';
 import { x25519 } from '@noble/curves/ed25519.js';
 import express from 'express';
-import { IDBFactory } from 'fake-indexeddb';
 import { addressFor } from 'midnight-identity';
 import { type Identity, identityFromSecret, type newSecret } from 'midnight-identity/keys/derivation';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
@@ -88,6 +87,10 @@ import { madeByTheWords, pinnedIn } from './seats-the-words-make.test-support.js
 import { stepOverItsCall } from './step-views.test-support.js';
 import { rebuildDoorsIn, upkeepSteps } from './upkeep.js';
 
+vi.mock(
+  'vaults-web-shared/the-wallets-store.js',
+  () => import('vaults-web-shared/testing/a-browser-for-each-wallet.js')
+);
 /* Each seated wallet's words make the company's seat it holds. */
 vi.mock('midnight-identity/profile/seat-keys', async (real) => {
   const { seatKeysAsSeated } = await import('./seats-the-words-make.test-support.js');
@@ -300,12 +303,6 @@ const callAs =
     return sendAs(person)(path, { method, ...(body === undefined ? {} : { body }) });
   };
 
-/* Each wallet keeps its own database, as its browser does; the acts run one after another, so the one in place is the acting wallet's. */
-const databases = new Map<string, IDBFactory>();
-const inItsOwnBrowser = (w: Wallet): void => {
-  if (!databases.has(w.person)) databases.set(w.person, new IDBFactory());
-  (globalThis as { indexedDB?: IDBFactory }).indexedDB = databases.get(w.person);
-};
 /* The links the inviting wallets showed in their own windows, as the person inviting copies them to send. */
 const linksShown: string[] = [];
 /** The token of the last link a wallet showed: what the invitee's wallet is handed when they open the link sent to them. */
@@ -320,8 +317,7 @@ const ctxOf = (
   step: number,
   steps: number,
   told: Record<string, string | number>
-): StepContext => (
-  inItsOwnBrowser(w),
+): StepContext =>
   stepOverItsCall({
     intent,
     asker: { origin: ORIGIN, name: 'Payroll', rdns: 'example.payroll' },
@@ -366,8 +362,7 @@ const ctxOf = (
         w.kept = change(w.kept);
       }
     }
-  })
-);
+  });
 
 /** The signer offer the inviting wallet kept under `id`. */
 const signerOfferKept = (id: string): SignerOffer => {
@@ -421,9 +416,6 @@ const ACTS = {
     builder: () => builderOf(BO),
     pause: NO_PAUSE,
     now: () => Date.now(),
-    secrets: () => {
-      throw new Error('approving a signer reads no vault secret');
-    },
     commitments: COMMITMENTS,
     waitMs: 40,
     everyMs: 1,
@@ -447,9 +439,6 @@ const ACTS = {
     builder: () => builderOf(ADA),
     pause: NO_PAUSE,
     now: () => Date.now(),
-    secrets: () => {
-      throw new Error('approving a signer reads no vault secret');
-    },
     commitments: COMMITMENTS,
     waitMs: 40,
     everyMs: 1,
@@ -510,7 +499,7 @@ beforeAll(async () => {
   const intent: ActIntent = { name: 'invite', fields: companyFields };
   const ctx = ctxOf(ada, intent, 1, 1, {});
   const r = await keptReach((c) => companyReachFor(c, chain, builderOf(ADA), why)).at(ctx);
-  const doors = rebuildDoorsIn(ctx, r, {});
+  const doors = rebuildDoorsIn(ctx, r);
   for (const v of VAULTS)
     await doors
       .records('nonce-secret')
@@ -519,7 +508,6 @@ beforeAll(async () => {
 afterAll(
   () =>
     new Promise<void>((resolve) => {
-      delete (globalThis as { indexedDB?: IDBFactory }).indexedDB;
       vaultServer.close(() => resolve());
     })
 );

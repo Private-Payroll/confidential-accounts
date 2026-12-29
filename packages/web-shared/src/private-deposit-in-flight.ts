@@ -1,9 +1,10 @@
 /** A private deposit on its way: what this device keeps of it, when it can no longer land, and its failures. */
+import type { RecordsOfOne } from 'midnight-identity/store';
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { mayLandUntil } from 'vaults-core/midnight/intent-lifetime.js';
 
 import type { AfterRefusal } from './deposit-ends.js';
-import type { KeptOnThisDevice } from './in-flight-on-this-device.js';
+import { type InFlightOpener, type KeptOnThisDevice, sealedOnThisDevice } from './in-flight-on-this-device.js';
 import { timeShown } from './vault-step-reads.js';
 
 /** A deposit this device may have handed over and has not yet seen land: it names the coin, so it is kept only here, sealed. */
@@ -11,7 +12,7 @@ export interface DepositInFlight {
   readonly coin: { readonly nonce: Hex; readonly token: Hex; readonly value: string };
   /** When this was written, in milliseconds. */
   readonly recordedAt: number;
-  /** When the deposit can no longer land, epoch ms, read from its own call; absent only on a record from before it was kept. */
+  /** When the deposit can no longer land, epoch ms, read from its own call; a record without one is given the longest life. */
   readonly timeToLive?: number;
   /** The finished transaction (base64), kept before anybody is asked to pay its fee; absent while it has not left the wallet. */
   readonly transaction?: string;
@@ -34,6 +35,10 @@ export const DEPOSIT_TIME_TO_LIVE_MS = 75 * 60_000;
  */
 export const depositLandsBy = (d: Pick<DepositInFlight, 'recordedAt' | 'timeToLive'>): number =>
   mayLandUntil(d.timeToLive ?? d.recordedAt + DEPOSIT_TIME_TO_LIVE_MS);
+
+/** Where this person's deposits on their way from this device are kept. */
+export const depositsInFlight = (records: RecordsOfOne, me: InFlightOpener): DepositsInFlight =>
+  sealedOnThisDevice<DepositInFlight>(records, me, 'deposit', depositLandsBy);
 
 /** When a deposit the journal names can no longer land, from its line's time; a line with no readable time is past it. */
 export const journalledDepositLandsBy = (attemptedAt: unknown): number => {

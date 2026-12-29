@@ -256,7 +256,6 @@ const reach = (
   builder: () => aWorkerAnswering({}),
   pause: async () => undefined,
   now: () => 0,
-  secrets: neverInThisTest("keep a vault's secret"),
   commitments: async () => MidnightCommitments,
   reachFor: async () => reachOf(signers, notBelieved),
   ...AFTER_A_REMOVAL

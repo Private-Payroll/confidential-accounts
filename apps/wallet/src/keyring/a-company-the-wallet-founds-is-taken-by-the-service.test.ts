@@ -18,7 +18,7 @@ import { freshDatabase } from '../../../../src/testing/fresh-store.js';
 import { aSignInIssued, theMembersScope } from '../../../../src/testing/scopes-through-their-checks.js';
 import { savedKeysSealKey } from '../testing/a-wallet-founds-a-company.js';
 import { foundTheCompanyInTheWallet } from './found-company.js';
-import type { KeyringMark, KeyringMarks } from './held-keyring.js';
+import type { KeyringMark, KeyringMarks } from './keyring-marks.js';
 import { refuseIfItCarriesASecret } from './nothing-secret-crosses.js';
 import { keysReadForThePage } from './read-for-the-page.js';
 

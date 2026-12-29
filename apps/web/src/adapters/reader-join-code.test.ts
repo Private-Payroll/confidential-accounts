@@ -1,20 +1,23 @@
 // @vitest-environment jsdom
+import type * as JoinCode from 'midnight-identity/profile/join-code';
+import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
+import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import type * as WalletFrame from 'vaults-web-shared/wallet-frame.js';
+import type * as WalletJoinCode from 'vaults-web-shared/wallet-join-code.js';
+import type * as WalletSignIn from 'vaults-web-shared/wallet-sign-in.js';
 import { describe, expect, it, vi } from 'vitest';
+
 import { ACT_REFUSAL } from './refusals.js';
 
-/*
- * THE READER'S CODE: the wallet is asked for a code of the reader kind for the company the link names and the person signed in,
- * the dialog it opened is always given up, and what the page is handed is the code's text.
- */
+/* What is asked of the wallet for a reader's code, that the window it opened is always given up, and what the page is handed. */
 const st = vi.hoisted(() => ({ user: true, asked: [] as unknown[], gave: 0, throws: null as unknown }));
 vi.mock('./keyring-person.js', () => ({ keyringFor: async () => st.user }));
 vi.mock('vaults-web-shared/wallet-frame.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/wallet-frame.js')>()),
+  ...(await real<typeof WalletFrame>()),
   walletInThisPage: () => ({})
 }));
 vi.mock('vaults-web-shared/wallet-sign-in.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/wallet-sign-in.js')>()),
-  US_TO_A_WALLET: { rdns: 'test.app' },
+  ...(await real<typeof WalletSignIn>()),
   openWalletDialog: () => ({
     giveUp: () => {
       st.gave += 1;
@@ -22,7 +25,7 @@ vi.mock('vaults-web-shared/wallet-sign-in.js', async (real) => ({
   })
 }));
 vi.mock('vaults-web-shared/wallet-join-code.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/wallet-join-code.js')>()),
+  ...(await real<typeof WalletJoinCode>()),
   askWalletForAJoinCode: async (_v: unknown, _o: unknown, ask: unknown) => {
     st.asked.push(ask);
     if (st.throws !== null) throw st.throws;
@@ -30,7 +33,7 @@ vi.mock('vaults-web-shared/wallet-join-code.js', async (real) => ({
   }
 }));
 vi.mock('midnight-identity/profile/join-code', async (real) => ({
-  ...(await real<typeof import('midnight-identity/profile/join-code')>()),
+  ...(await real<typeof JoinCode>()),
   writeJoinCode: (c: { code: string }) => `text:${c.code}`
 }));
 
@@ -39,7 +42,7 @@ async function load(origin = 'http://wallet.localhost:5180') {
   vi.stubEnv('VITE_WALLET_ORIGIN', origin);
   return import('./reader-join-code.js');
 }
-const COMPANY = { label: `co_${'c1'.repeat(32)}`, account: 'c0'.repeat(32) } as never;
+const COMPANY = { label: companyLabelFrom(`co_${'c1'.repeat(32)}`), account: accountAddressFrom('c0'.repeat(32)) };
 
 describe("the reader's code", () => {
   /* RED WHEN: the wallet is asked for another kind of code, another company, or another person than the one signed in. */
@@ -55,7 +58,7 @@ describe("the reader's code", () => {
         person: 'u1',
         parts: { kind: 'reader' },
         name: 'Vaults',
-        rdns: 'test.app'
+        rdns: US_TO_A_WALLET.rdns
       }
     ]);
     expect(st.gave).toBe(1);

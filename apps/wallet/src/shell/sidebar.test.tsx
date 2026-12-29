@@ -1,60 +1,24 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
 
-/*
- * THE SIDEBAR. Five claims, and each one is a thing that would be a
- * DEFECT rather than an ugly screen if it stopped being true.
- *
- *   1. THE FOLD CONTROL IS NOT INSIDE THE THING IT FOLDS. This is the change.
- *      The old rail was wired, persisted, tooltipped and correct, and a person
- *      could not find the control — the first human usability result this project
- *      has had. It was the first of three buttons in a group at the BOTTOM of
- *      the column it collapses. A test cannot assert that a person will find a
- *      control, so it asserts the STRUCTURAL fact that the failure had: the
- *      trigger is in the place header, outside the sidebar, and it is still
- *      there when the sidebar is folded. **The acceptance test for this change
- *      is a person opening it and finding the control without being told
- *      where it is; this is the part a machine can hold.**
- *
- *   2. A FLOW GETS NO SIDEBAR, NO TRIGGER, AND NO SHORTCUT.
- *      The chrome half was already pinned by `shell.test.tsx` and
- *      `rail.test.tsx`. The SHORTCUT is new and would arrive silently:
- *      `sidebar-07` registers a `window` keydown listener for Cmd/Ctrl+B, and
- *      a global key that summons navigation inside a securing ceremony is a
- *      way out of a ceremony, which is exactly what those two rows are about.
- *
- *   3. THE SWITCHER IS IN THE SIDEBAR'S FOOTER, AND THE TWO SURFACES AGREE.
- *      The design moved it there. There are now two chips on a place —
- *      the footer's for a desktop, the header's for a phone — and two surfaces
- *      naming different wallets is a disagreement moved into the
- *      chrome.
- *
- *   4. ACCOUNT 1 NEVER APPEARS IN THE FOOTER SWITCHER. The header
- *      chip's list is pinned by `shell.test.tsx`; this is the other door to
- *      the same list, and a door nobody checked is how trouble happened.
- *
- *   5. THE NAVIGATION NEVER REACHES THE PRINTED PAGE. The blanket in
- *      `app.css` hides everything but the armed piece card, and the navigation
- *      carries `print:hidden` as well. Both the sidebar and the bottom bar.
- */
+import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): undefined => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
 }));
 
 vi.mock('midnight-identity', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('midnight-identity')>();
+  const actual = await importOriginal<typeof Identity>();
   return { ...actual, verifyAssertion: vi.fn() };
 });
 
 import { Buffer as PolyfillBuffer } from 'buffer/';
-import { usePasskey } from 'midnight-identity/browser';
+import type * as Identity from 'midnight-identity';
 import { verifyAssertion } from 'midnight-identity';
+import { usePasskey } from 'midnight-identity/browser';
 import { newSecret } from 'midnight-identity/keys/derivation';
 
 /* jsdom is its own realm: Node's `Buffer` fails the crypto libraries'
@@ -62,10 +26,10 @@ import { newSecret } from 'midnight-identity/keys/derivation';
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
 import type { Passkey } from 'midnight-identity/passkey/verify';
+
 import { App } from '../app.js';
 import { SessionProvider } from '../session.js';
-import { savePasskey, saveSecret } from '../accounts/storage.js';
-import { ORIGINAL_SLOT } from '../accounts/wallets-held.js';
+import { aFreshBrowser, aWalletHere } from '../testing/wallets-here.js';
 
 const passkeyFixture = (credentialId: string): Passkey => ({
   credentialId,
@@ -82,10 +46,21 @@ const passkeyFixture = (credentialId: string): Passkey => ({
 
 /** An unlocked wallet, through the real unlock — no phase is faked. */
 async function unlocked(): Promise<void> {
-  savePasskey(passkeyFixture('cred-1'), ORIGINAL_SLOT);
-  await saveSecret(newSecret());
-  vi.mocked(usePasskey).mockResolvedValue({ credentialId: 'cred-1' } as never);
-  vi.mocked(verifyAssertion).mockResolvedValue({ passkey: passkeyFixture('cred-1') } as never);
+  await aWalletHere({ secret: newSecret(), passkeys: [passkeyFixture('cred-1')] });
+  vi.mocked(usePasskey).mockResolvedValue({
+    credentialId: 'cred-1',
+    clientDataJSON: new Uint8Array(),
+    authenticatorData: new Uint8Array(),
+    signature: new Uint8Array(),
+    userHandle: 'person-1'
+  });
+  vi.mocked(verifyAssertion).mockResolvedValue({
+    personHandle: 'person-1',
+    signCount: 1,
+    userVerified: true,
+    backedUpNow: false,
+    passkey: passkeyFixture('cred-1')
+  });
   render(
     <SessionProvider>
       <App />
@@ -105,12 +80,11 @@ const commandB = (): void => {
   fireEvent.keyDown(window, { key: 'b', metaKey: true });
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
   vi.clearAllMocks();
-  localStorage.clear();
   window.location.hash = '#/';
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+  await aFreshBrowser();
 });
 
 describe('the fold control is outside the thing it folds — the whole point', () => {
@@ -120,27 +94,27 @@ describe('the fold control is outside the thing it folds — the whole point', (
     expect(control).not.toBeNull();
     /* IN a header... */
     expect(control?.closest('header')).not.toBeNull();
-    /* ...and NOT inside the sidebar, which is where it used to be. */
-    expect(sidebar()?.contains(control as Node)).toBe(false);
+    /* ...and NOT inside the sidebar. */
+    expect(sidebar()?.contains(control!)).toBe(false);
   });
 
   it('is still in the header once the sidebar is folded — it does not fold away with it', async () => {
     await unlocked();
-    fireEvent.click(trigger() as HTMLElement);
+    fireEvent.click(trigger()!);
     await waitFor(() => {
       expect(sidebar()?.getAttribute('data-state')).toBe('collapsed');
     });
     const control = trigger();
     expect(control).not.toBeNull();
     expect(control?.closest('header')).not.toBeNull();
-    expect(sidebar()?.contains(control as Node)).toBe(false);
+    expect(sidebar()?.contains(control!)).toBe(false);
   });
 
   it('says what it will do and what it controls, in both states', async () => {
     await unlocked();
     expect(trigger()?.getAttribute('aria-label')).toBe('Hide the sidebar');
     expect(trigger()?.getAttribute('aria-expanded')).toBe('true');
-    fireEvent.click(trigger() as HTMLElement);
+    fireEvent.click(trigger()!);
     await waitFor(() => expect(trigger()?.getAttribute('aria-expanded')).toBe('false'));
     /* Not "Sidebar hidden" — a control names the ACTION, not the state it is
      * looking at, or pressing it reads as confirming what is already true. */
@@ -166,18 +140,11 @@ describe('a ceremony has no way out of itself', () => {
     expect(trigger()).toBeNull();
   });
 
-  /* FOUND BY MUTATION, AND THE FIRST VERSION OF THIS TEST MISSED IT. It
-   * asserted that no sidebar APPEARS after Cmd/Ctrl+B in a ceremony — and
-   * mounting `SidebarProvider` around flows as well passed it, because a
-   * provider with no `<Rail>` under it renders no sidebar either way. The
-   * listener would still have been live and would still have written the
-   * person's preference from inside a ceremony. So the claim is now the
-   * MECHANISM: the provider is not mounted at all, and the key changes
-   * nothing. */
+  /* RED WHEN: the sidebar's provider is mounted around a ceremony, and with it the shortcut's listener. */
   it('and Cmd/Ctrl+B does nothing inside one — the shortcut is not a door', async () => {
     await unlocked();
     /* Fold it first, so there is a stored value to be disturbed. */
-    fireEvent.click(trigger() as HTMLElement);
+    fireEvent.click(trigger()!);
     await waitFor(() => expect(localStorage.getItem('identity-ui:rail')).toBe('collapsed'));
 
     window.location.hash = '#/secure';
@@ -210,46 +177,37 @@ describe('the wallet switcher moved into the footer', () => {
     expect(footerChip()?.getAttribute('data-account')).toBe('0');
     expect(headerChip()?.getAttribute('data-account')).toBe('0');
 
-    /* Switched from the home screen's own door into the switcher — the design makes it
-     * the SAME switcher the footer chip opens (`shell/switcher.tsx`), so the row
-     * is inside the dialog rather than inside a second picker on the screen.
-     * The claim is unchanged. */
+    /* Switched from the home screen's own control, which opens the same switcher. */
     fireEvent.click(screen.getByText('Switch wallet'));
     const row = document.querySelector('[role="dialog"] [data-wallet-row][data-account="4"]');
-    fireEvent.click(row as HTMLElement);
+    fireEvent.click(row!);
 
     await waitFor(() => {
       expect(footerChip()?.getAttribute('data-account')).toBe('4');
     });
     expect(headerChip()?.getAttribute('data-account')).toBe('4');
-    expect(footerChip()?.textContent).toContain('Subwallet 3');
-    expect(headerChip()?.textContent).toContain('Subwallet 3');
+    expect(footerChip()?.textContent).toContain('Subwallet 4');
+    expect(headerChip()?.textContent).toContain('Subwallet 4');
   });
 
-  it('opens the same switcher, and account 1 is not in it', async () => {
+  it('opens the same switcher, with the main wallet and accounts 1 to 10 in it', async () => {
     await unlocked();
-    fireEvent.click(footerChip() as HTMLElement);
+    fireEvent.click(footerChip()!);
     await screen.findByText('Which wallet');
     fireEvent.click(screen.getByText('Show every slot'));
 
     const offered = [...document.querySelectorAll('[role="dialog"] button[data-account]')]
       .map((row) => Number(row.getAttribute('data-account')))
       .sort((a, b) => a - b);
-    /* Every slot this interface has, named or not — the §2.3 convention that
-     * keeps a subwallet holding money visible to the person who owns it — and
-     * never the authority compartment. */
-    expect(offered).toEqual([0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-    expect(offered).not.toContain(1);
+    /* RED WHEN: a slot that may hold money is not offered. */
+    expect(offered).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   });
 });
 
 describe('the navigation never reaches the printed page', () => {
   it('both navigations and the place header are print:hidden', async () => {
     await unlocked();
-    /* The defence is a blanket in `app.css` that hides everything but the
-     * armed piece card. This is the belt beside it: the chrome says so itself,
-     * so a later change to the blanket's scope cannot silently put a sidebar
-     * on somebody's recovery sheet. */
+    /* The page's own print style hides everything but the piece. The sidebar says so itself too, whatever that style covers. */
     /* The kit's sidebar is two boxes, the column and the space it keeps beside
      * the page, so the frame hides both by the sidebar's own mark. */
     expect(document.querySelector('[data-slot="sidebar-wrapper"]')?.className).toContain(

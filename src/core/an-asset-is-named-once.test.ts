@@ -449,8 +449,8 @@ const NOT_AN_ASSET_BECOMING_A_TOKEN: Record<string, { count: number; why: string
     why: 'the token the leg was approved in, carried from its own payments into the plan of what is still owed'
   },
   'packages/web-shared/src/private-deposit-settled.ts token': {
-    count: 1,
-    why: 'the token of the coin a deposit kept on this device made, carried into what is said of it'
+    count: 2,
+    why: 'the token of the coin a deposit kept on this device made, carried into the coin looked for and into what is said of it'
   },
   'packages/web-shared/src/vault-deposit-chain.ts made.coin.token as Hex': {
     count: 1,

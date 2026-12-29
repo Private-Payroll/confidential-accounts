@@ -129,7 +129,7 @@ describe("ONE RECORDS DOOR SERVES EVERY PAYMENT ACTION, FROM THIS WALLET'S OWN R
       heads: [HEAD]
     };
     await tree.checked.write('acc_1', heads);
-    const records = companyRecordsFor(r, { treeKept: () => tree }, PURE);
+    const records = companyRecordsFor({ ...r, treeKept: tree }, {}, PURE);
     /* RED WHEN: a run is drawn or raised over people this wallet did not read and judge itself, with the company's own keys. */
     await records.people();
     const reader = t.readers[0]!;

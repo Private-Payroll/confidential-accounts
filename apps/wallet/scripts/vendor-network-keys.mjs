@@ -73,7 +73,9 @@ export const ledgerFoldersOf = ({ keysDir, artefacts, circuits }) => {
   }
   for (const top of tops) {
     const dir = path.join(keysDir, top);
-    if (existsSync(dir)) for (const gen of readdirSync(dir)) folders.add(`${top}/${gen}`);
+    if (!existsSync(dir)) continue;
+    for (const gen of readdirSync(dir, { withFileTypes: true }))
+      if (gen.isDirectory()) folders.add(`${top}/${gen.name}`);
   }
   return [...folders].sort();
 };

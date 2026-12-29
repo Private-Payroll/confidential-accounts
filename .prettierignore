@@ -44,7 +44,6 @@ packages/core/src/core/invitation-filing.ts
 src/core/ledger-token.test.ts
 packages/core/src/core/payable-days.ts
 packages/core/src/core/payee-keys.ts
-packages/core/src/core/payslip-key.ts
 src/core/principal.test.ts
 packages/core/src/core/redact-secrets.test.ts
 packages/core/src/core/redact-secrets.ts

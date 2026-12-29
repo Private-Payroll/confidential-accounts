@@ -296,6 +296,7 @@ const gates: readonly (readonly [
           },
           addressOf: async () => () => 'aa'.repeat(32),
           publicInFlight: inFlightInMemory(),
+          shown: new Set(),
           pay: async () => 'T'
         },
         VAULT,

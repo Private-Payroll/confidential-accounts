@@ -2,7 +2,6 @@
 import { ZswapSecretKeys } from '@midnightntwrk/ledger-v9';
 import { x25519 } from '@noble/curves/ed25519.js';
 import express from 'express';
-import { IDBFactory } from 'fake-indexeddb';
 import { addressFor } from 'midnight-identity';
 import { type Identity, identityFromSecret } from 'midnight-identity/keys/derivation';
 import { committeeKeyFor } from 'midnight-identity/profile/committee-key';
@@ -109,7 +108,6 @@ import { madeByTheWords, pinnedIn } from './seats-the-words-make.test-support.js
 import { stepOverItsCall } from './step-views.test-support.js';
 import { keysOfSeats } from './unlock-keys-of-seats.test-support.js';
 import { rebuildDoorsIn, upkeepSteps } from './upkeep.js';
-import type * as VaultSecretKept from './vault-secret-kept.js';
 
 /** Vaults whose state the indexer cannot give: an ask of the builder that names one fails, as one undecodable vault fails its ask. */
 export const VAULTS_UNREADABLE = new Set<string>();
@@ -127,6 +125,10 @@ const madeDouble = <T>(double: T | null): T => {
   if (double === null) throw new Error('the company is not made yet');
   return double;
 };
+vi.mock(
+  'vaults-web-shared/the-wallets-store.js',
+  () => import('vaults-web-shared/testing/a-browser-for-each-wallet.js')
+);
 vi.mock('../chain/company-chain.js', () => ({ liveCompanyChain: () => doubles.chain }));
 vi.mock('../chain/vault-builder-client.js', () => ({ walletVaultBuilder: () => doubles.builder }));
 /* A new vault's deploy is held to this chain's circuits, whose keys no file the wallet ships holds. */
@@ -157,21 +159,6 @@ vi.mock('midnight-identity/profile/unlock', async (real) => {
   const { committeeKeyFor: keyFor } = await import('midnight-identity/profile/committee-key');
   return unlockAsSeated(await real<typeof Unlock>(), keyFor);
 });
-vi.mock('./vault-secret-kept.js', async (real) => {
-  const actual = await real<typeof VaultSecretKept>();
-  const kept = new Map<string, string>();
-  const storage = {
-    getItem: (k: string) => kept.get(k) ?? null,
-    setItem: (k: string, v: string) => {
-      kept.set(k, v);
-    },
-    removeItem: (k: string) => {
-      kept.delete(k);
-    }
-  };
-  return { ...actual, vaultSecretsKeptFor: (person: string) => actual.vaultSecretsKeptFor(person, storage) };
-});
-
 /* The wallet keeps what it holds in the browser's own storage; where the tests run without one, it is kept in memory. */
 const stored = new Map<string, string>();
 (globalThis as { localStorage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> }).localStorage ??= {
@@ -691,13 +678,6 @@ const serviceFor =
     return sendAs(person)(path, { method, ...(body === undefined ? {} : { body }) });
   };
 
-const databases = new Map<string, IDBFactory>();
-/* Each wallet keeps what its device has checked in its own browser storage, kept between its actions. */
-const inItsOwnBrowser = (w: Wallet): void => {
-  if (!databases.has(w.person)) databases.set(w.person, new IDBFactory());
-  (globalThis as { indexedDB?: IDBFactory }).indexedDB = databases.get(w.person);
-};
-
 /* The invitation links the wallets showed, newest last. */
 const linksShown: string[] = [];
 
@@ -714,7 +694,6 @@ const contextFor = (
   call: AnsweredCall,
   told: Record<string, string | number>
 ): StepContext => {
-  inItsOwnBrowser(w);
   /* One question for the whole run, whose steps share what they told. */
   const asks = asksOf.get(told) ?? askedAsTheRunnerAsks(intent);
   asksOf.set(told, asks);
@@ -1133,7 +1112,7 @@ const vaultStartedBy =
     const ctx = contextFor(ada, { name: 'invite', fields }, { step: 1, steps: 1 }, call, {});
     const r = await keptReach((c) => companyReachFor(c, chain, builder, why)).at(ctx);
     const { publicKey } = sealingKeyPairOf(seatKeysFor(ada.identity, LABEL, r.seat.seat ?? FOUNDING_SEAT).sealingSeed);
-    const doors = rebuildDoorsIn(ctx, r, {});
+    const doors = rebuildDoorsIn(ctx, r);
     await doors.records('nonce-secret').put(vault, startNonceSecret(vault, [{ seat: r.leaf, sealingKey: publicKey }]));
     await new SealedNotePool(
       doors.records('pool'),
@@ -1435,7 +1414,6 @@ export function aCompanyOf(records: CompanySize, served: { readonly vaultRows?: 
   afterAll(
     () =>
       new Promise<void>((resolve) => {
-        delete (globalThis as { indexedDB?: IDBFactory }).indexedDB;
         if (vaultServer === null) resolve();
         else vaultServer.close(() => resolve());
       })

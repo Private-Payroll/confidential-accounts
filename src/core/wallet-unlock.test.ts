@@ -14,6 +14,7 @@ import { releaseFor, unlockKeyFor } from 'midnight-identity/profile/unlock';
 import { openAccount, sealAccount } from 'vaults-core/core/account.js';
 import { HEX64, seal, toHex, unseal } from 'vaults-core/core/crypto.js';
 import { SimulatedCommitments, SimulatedLedger } from 'vaults-core/core/ledger.js';
+import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
 import {
   KEYRING_AND_COMPANY_PURPOSE,
   KEYRING_AND_NEW_COMPANY_PURPOSE,
@@ -74,10 +75,8 @@ const answering =
     return new Response(JSON.stringify(answer), { status: 200 });
   };
 
-const NAME = 'Confidential Accounts';
 /** The address a sign-in answer names, in the shape the wallet's parser accepts. */
 const SIGNED_IN = 'mn_addr_test1qqqqqqqqqqqqqqqqqqqq';
-const RDNS = 'social.lemonade.confidential-accounts';
 const AT = 1_756_000_000_000;
 
 // A wallet at the other end of a real channel, answering with `releaseFor` over the page's `postMessage` conversation;
@@ -147,8 +146,7 @@ const unlock = (view: Openable, opts: { company?: CompanyLabel; atOrigin?: strin
     company: opts.company ?? ACME,
     account: ACME_ACCOUNT,
     atOrigin: opts.atOrigin ?? US,
-    name: NAME,
-    rdns: RDNS,
+    ...US_TO_A_WALLET,
     now: () => AT,
     nonce: 'nonce-one'
   });
@@ -184,8 +182,7 @@ describe('THE WALLET SAYS WHERE IT READS THE CHAIN, BESIDE THE KEY', () => {
       company: ACME,
       account: ACME_ACCOUNT,
       atOrigin: US,
-      name: NAME,
-      rdns: RDNS,
+      ...US_TO_A_WALLET,
       now: () => AT,
       nonce: 'nonce-one'
     };
@@ -199,7 +196,7 @@ describe('THE WALLET SAYS WHERE IT READS THE CHAIN, BESIDE THE KEY', () => {
   });
 });
 
-describe('§1 — THE BUNDLE OPENS WITH A KEY THE WALLET RELEASED', () => {
+describe('THE BUNDLE OPENS WITH A KEY THE WALLET RELEASED', () => {
   it('THE KEY OPENS THE BUNDLE, AND NO PASSWORD IS ANYWHERE IN IT', async () => {
     const key = await unlock(new WalletAtTheOtherEnd(honestly()));
 
@@ -234,8 +231,7 @@ describe('§1 — THE BUNDLE OPENS WITH A KEY THE WALLET RELEASED', () => {
       company: ACME,
       account: ACME_ACCOUNT,
       atOrigin: ELSEWHERE,
-      name: NAME,
-      rdns: RDNS,
+      ...US_TO_A_WALLET,
       now: () => AT + 86_400_000,
       nonce: 'a-different-nonce'
     });
@@ -256,8 +252,7 @@ describe('§1 — THE BUNDLE OPENS WITH A KEY THE WALLET RELEASED', () => {
     const key = await unlock(new WalletAtTheOtherEnd(honestly()));
     const ask = parseAsk(
       unlockAsk({
-        name: NAME,
-        rdns: RDNS,
+        ...US_TO_A_WALLET,
         purpose: UNLOCK_PURPOSE,
         nonce: 'nonce-one',
         expiresAt: AT + 60_000,
@@ -271,7 +266,7 @@ describe('§1 — THE BUNDLE OPENS WITH A KEY THE WALLET RELEASED', () => {
   });
 });
 
-describe('§2 — A RELEASE IS CHECKED HERE, BECAUSE NO SERVER EVER SEES IT', () => {
+describe('A RELEASE IS CHECKED HERE, BECAUSE NO SERVER EVER SEES IT', () => {
   it('A RELEASE FOR A DIFFERENT COMPANY IS REFUSED RATHER THAN USED', async () => {
     // Only this side can catch it: the key is for another company, and using it would seal records under a key nobody looks for.
     const wrong = new WalletAtTheOtherEnd((ask) => ({
@@ -475,7 +470,7 @@ describe('the company comes from the signed-in person, never from the request', 
   });
 });
 
-describe('§3 — THE KEY IS IN NO LOG, NO URL AND NO STORED FIELD', () => {
+describe('THE KEY IS IN NO LOG, NO URL AND NO STORED FIELD', () => {
   /** The source that handles the key, read: with the recorded journey below, it shows the server never holds the released key. */
   const sourceOf = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
   /** Comments are allowed to say the words. Code is what is being asserted about. */
@@ -522,14 +517,13 @@ describe('§3 — THE KEY IS IN NO LOG, NO URL AND NO STORED FIELD', () => {
   });
 });
 
-describe('§3 — AND THE SAME THING PROVED BY WATCHING, NOT BY READING', () => {
+describe('AND THE SAME THING PROVED BY WATCHING, NOT BY READING', () => {
   /** Every byte this tab handed the server on the whole journey, recorded and searched: the released key is in none, raw or hex. */
   it('THE SERVER IS NEVER HANDED THE KEY THE SAVED KEYS ARE SEALED UNDER, in any spelling', async () => {
     const ask = asKeyring(
       parseAsk(
         keyringAsk({
-          name: NAME,
-          rdns: RDNS,
+          ...US_TO_A_WALLET,
           purpose: KEYRING_PURPOSE,
           nonce: 'n',
           expiresAt: AT + 60_000,
@@ -603,7 +597,7 @@ describe('§3 — AND THE SAME THING PROVED BY WATCHING, NOT BY READING', () => 
   });
 });
 
-describe('§4 - THE KEYS SAVED FOR A PERSON OPEN WITH THE KEY THEIR WALLET GIVES FOR THEM', () => {
+describe('THE KEYS SAVED FOR A PERSON OPEN WITH THE KEY THEIR WALLET GIVES FOR THEM', () => {
   const keysFor =
     (who = identity, holds: (a: string) => boolean = (a) => a === SIGNED_IN) =>
     (ask: Ask) =>
@@ -618,8 +612,7 @@ describe('§4 - THE KEYS SAVED FOR A PERSON OPEN WITH THE KEY THEIR WALLET GIVES
       company: opts.company ?? null,
       account: opts.company ? ACME_ACCOUNT : null,
       atOrigin: opts.atOrigin ?? US,
-      name: NAME,
-      rdns: RDNS,
+      ...US_TO_A_WALLET,
       now: () => AT,
       nonce: 'nonce-keys'
     });
@@ -659,8 +652,7 @@ describe('§4 - THE KEYS SAVED FOR A PERSON OPEN WITH THE KEY THEIR WALLET GIVES
         company: null,
         account: null,
         atOrigin: ELSEWHERE,
-        name: NAME,
-        rdns: RDNS,
+        ...US_TO_A_WALLET,
         now: () => AT + 86_400_000,
         nonce: 'another'
       }
@@ -674,8 +666,7 @@ describe('§4 - THE KEYS SAVED FOR A PERSON OPEN WITH THE KEY THEIR WALLET GIVES
     const ask = asKeyring(
       parseAsk(
         keyringAsk({
-          name: NAME,
-          rdns: RDNS,
+          ...US_TO_A_WALLET,
           purpose: KEYRING_PURPOSE,
           nonce: 'n',
           expiresAt: AT + 60_000,
@@ -714,7 +705,7 @@ describe('§4 - THE KEYS SAVED FOR A PERSON OPEN WITH THE KEY THEIR WALLET GIVES
   });
 });
 
-describe("§5 - A COMPANY'S KEY IS TAKEN ONLY FROM THE WALLET WHOSE KEYS ARE OPEN", () => {
+describe("A COMPANY'S KEY IS TAKEN ONLY FROM THE WALLET WHOSE KEYS ARE OPEN", () => {
   const realFetch = globalThis.fetch;
   const realWindow = (globalThis as { window?: unknown }).window;
   const other = identityFromWords(
@@ -727,8 +718,7 @@ describe("§5 - A COMPANY'S KEY IS TAKEN ONLY FROM THE WALLET WHOSE KEYS ARE OPE
       asKeyring(
         parseAsk(
           keyringAsk({
-            name: NAME,
-            rdns: RDNS,
+            ...US_TO_A_WALLET,
             purpose: KEYRING_PURPOSE,
             nonce: 'n',
             expiresAt: AT + 60_000,
@@ -791,8 +781,7 @@ describe("§5 - A COMPANY'S KEY IS TAKEN ONLY FROM THE WALLET WHOSE KEYS ARE OPE
         asUnlock(
           parseAsk(
             unlockAsk({
-              name: NAME,
-              rdns: RDNS,
+              ...US_TO_A_WALLET,
               purpose: UNLOCK_PURPOSE,
               nonce: 'n',
               expiresAt: AT + 60_000,
@@ -836,8 +825,7 @@ describe('every sentence this page asks a wallet with is one the wallet takes', 
       KEYRING_AND_NEW_COMPANY_PURPOSE
     ]) {
       const ask = keyringAsk({
-        name: 'Confidential Accounts',
-        rdns: 'social.lemonade.confidential-accounts',
+        ...US_TO_A_WALLET,
         purpose,
         nonce: 'n'.repeat(16),
         expiresAt: at + 60_000,
@@ -849,5 +837,23 @@ describe('every sentence this page asks a wallet with is one the wallet takes', 
       });
       expect(() => parseAsk(ask, 'https://payroll.example', at), purpose).not.toThrow();
     }
+  });
+});
+
+describe('what payroll calls itself to a wallet', () => {
+  it('is its own name, which the wallet accepts, and no key is made from it', () => {
+    /* RED WHEN: payroll names a company or a web address it does not have, or a key moves with what the page is called. */
+    expect(US_TO_A_WALLET).toEqual({ name: 'Confidential Accounts', rdns: 'confidential-accounts' });
+    const keyFor = (requester: { readonly name: string; readonly rdns: string }): string => {
+      const ask = parseAsk(
+        unlockAsk({ ...requester, purpose: UNLOCK_PURPOSE, nonce: 'n', expiresAt: AT, company: ACME, account: null }),
+        US,
+        AT - 1
+      );
+      if (ask.kind !== 'unlock') throw new Error(`a ${ask.kind} ask, not an unlock`);
+      expect(ask.requester).toMatchObject(requester);
+      return Buffer.from(unlockKeyFor(identityFromWords(TEST_MNEMONIC), ask)).toString('hex');
+    };
+    expect(keyFor(US_TO_A_WALLET)).toBe(keyFor({ name: 'Another page', rdns: 'another.page' }));
   });
 });

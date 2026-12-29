@@ -1,31 +1,22 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
 import { newSecret } from 'midnight-identity/keys/derivation';
-import { fingerprintOf } from 'midnight-identity/recovery/pieces';
-import { toBase64Url } from 'midnight-identity/passkey/bytes';
-import { loadSecuredSetup, saveSecret, saveSubwalletName } from '../accounts/storage.js';
-import { forgetOpenWallet } from '../accounts/wallets-held.js';
-import { DEFAULT_CANDIDATES, Secure, holderOf, planFromCandidates } from './secure.js';
+import { walletIdOf } from 'midnight-identity/store';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * THE SECURING FLOW, DRIVEN — real `suggestDefault`, real `checkPlan`
- * sentences, real `warningsFor`, a real Shamir split, the evidence-carrying
- * writer, and (§7.14) a finish step that CONSUMES one piece's bytes
- * read back from its card rather than a checkbox.
- */
+import { piecesOf } from '../accounts/pieces.js';
+import { nameAccount } from '../accounts/wallet-names.js';
+import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
+import { aFreshBrowser, aWalletHere } from '../testing/wallets-here.js';
+import { Secure } from './secure.js';
+import { DEFAULT_CANDIDATES, holderOf, planFromCandidates } from './secure-plan.js';
 
 const mount = (secret: Uint8Array): void => {
   render(<Secure secret={secret} />);
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
-  /* The open compartment is module state and outlives a test. */
-  forgetOpenWallet();
+  await aFreshBrowser();
 });
 
 /** Walk: plan → cut → tick all cards → continue → read the chosen piece's
@@ -47,7 +38,7 @@ async function driveToDone(): Promise<void> {
   await waitFor(() => expect(screen.getByText(/Account secured\./)).toBeTruthy());
 }
 
-describe('the suggested plan — §7.3, reorder-proof', () => {
+describe('the suggested plan, reorder-proof', () => {
   it('is 2-of-3 from suggestDefault, and never this device, said on screen', () => {
     mount(newSecret());
     expect(screen.getByTestId('threshold').textContent).toContain('2');
@@ -85,13 +76,11 @@ describe('the rules, live, in the library’s own words', () => {
     mount(newSecret());
     const kinds = screen.getAllByLabelText('Kind of place');
     const details = screen.getAllByLabelText('Who controls it');
-    /* Row 0: a cloud account "my Google Drive"; row 1: a FILE kept in
-     * "My  google DRIVE" — different kind, different case and spacing, the
-     * same login in the world. */
-    fireEvent.change(kinds[0] as Element, { target: { value: 'cloud' } });
-    fireEvent.change(details[0] as Element, { target: { value: 'my Google Drive' } });
-    fireEvent.change(kinds[1] as Element, { target: { value: 'file' } });
-    fireEvent.change(details[1] as Element, { target: { value: 'My  google DRIVE' } });
+    /* Another kind, another case and other spacing, and the same login in the world. */
+    fireEvent.change(kinds[0]!, { target: { value: 'cloud' } });
+    fireEvent.change(details[0]!, { target: { value: 'my Google Drive' } });
+    fireEvent.change(kinds[1]!, { target: { value: 'file' } });
+    fireEvent.change(details[1]!, { target: { value: 'My  google DRIVE' } });
     expect(screen.getByText(/Two pieces in one place are one piece/)).toBeTruthy();
     expect((screen.getByText('Cut the account into pieces') as HTMLButtonElement).disabled).toBe(true);
   });
@@ -105,7 +94,7 @@ describe('the rules, live, in the library’s own words', () => {
   it('an empty detail is refused with checkPlan’s who-controls-it sentence', () => {
     mount(newSecret());
     const details = screen.getAllByLabelText('Who controls it');
-    fireEvent.change(details[0] as Element, { target: { value: '   ' } });
+    fireEvent.change(details[0]!, { target: { value: '   ' } });
     expect(screen.getByText(/does not say who controls it/)).toBeTruthy();
   });
 });
@@ -119,16 +108,12 @@ describe('cards and printing', () => {
     expect(screen.queryByText('Print the cards')).toBeNull();
     /* Each card says on its face that it must be kept apart. */
     expect(screen.getAllByText(/keep apart from the others/)).toHaveLength(3);
-    /* And no card predicts — §7.12. */
+    /* And no card predicts. */
     expect(screen.queryByText(/still put it back/)).toBeNull();
   });
 
   it('printing one card marks exactly that card for the print stylesheet', async () => {
-    /* The assertion happens INSIDE the print job — `window.print` is
-     * synchronous and the page prints as it stands at that moment, so what
-     * carries `print-target` right then is what lands on paper. Marking
-     * every card, or the wrong card, turns this red; the test's name and its
-     * assertion finally claim the same thing (a later finding). */
+    /* Read inside the print job: what is marked at that moment is what lands on paper. */
     const targetsAtPrintTime: string[][] = [];
     const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {
       targetsAtPrintTime.push(
@@ -141,7 +126,7 @@ describe('cards and printing', () => {
     mount(newSecret());
     fireEvent.click(screen.getByText('Cut the account into pieces'));
     await waitFor(() => expect(screen.getByTestId('piece-bytes-0')).toBeTruthy());
-    fireEvent.click(screen.getAllByText('Print this card')[1] as Element);
+    fireEvent.click(screen.getAllByText('Print this card')[1]!);
     await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
     /* One job ran, and at that moment exactly ONE card was the target — the
      * card whose own button was pressed. */
@@ -152,13 +137,14 @@ describe('cards and printing', () => {
   });
 });
 
-describe('the finish consumes evidence — §7.14', () => {
+describe('the finish consumes evidence', () => {
   it('cuts without writing, refuses wrong bytes, accepts the card’s bytes, then records', async () => {
     const secret = newSecret();
+    await aWalletHere({ secret });
     mount(secret);
     fireEvent.click(screen.getByText('Cut the account into pieces'));
     await waitFor(() => expect(screen.getByTestId('piece-bytes-0')).toBeTruthy());
-    expect(loadSecuredSetup(secret)).toBeNull();
+    expect(piecesOf(walletIdOf(secret))).toBeNull();
 
     const bytesByIndex = [0, 1, 2].map((i) =>
       (screen.getByTestId(`piece-bytes-${i}`).textContent ?? '').replace(/\s+/g, '')
@@ -170,13 +156,13 @@ describe('the finish consumes evidence — §7.14', () => {
     /* No piece bytes are on screen at the proof step. */
     expect(screen.queryByTestId('piece-bytes-0')).toBeNull();
     /* Still nothing recorded. */
-    expect(loadSecuredSetup(secret)).toBeNull();
+    expect(piecesOf(walletIdOf(secret))).toBeNull();
 
     /* Wrong bytes: refused, still nothing recorded. */
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'AAAA BBBB CCCC' } });
     fireEvent.click(screen.getByText(/— finish$/));
     expect(await screen.findByText(/does not match piece/)).toBeTruthy();
-    expect(loadSecuredSetup(secret)).toBeNull();
+    expect(piecesOf(walletIdOf(secret))).toBeNull();
 
     /* The right bytes, read back from the card we captured. */
     const which = Number((screen.getByText(/^piece \d+ — /).textContent?.match(/piece (\d+)/) ?? [])[1]) - 1;
@@ -184,9 +170,8 @@ describe('the finish consumes evidence — §7.14', () => {
     fireEvent.click(screen.getByText(/— finish$/));
     await waitFor(() => expect(screen.getByText(/Account secured\./)).toBeTruthy());
 
-    const record = loadSecuredSetup(secret);
+    const record = piecesOf(walletIdOf(secret));
     expect(record).not.toBeNull();
-    expect(record?.fingerprint).toBe(toBase64Url(fingerprintOf(secret)));
     /* Paper is null; every other home is 'never'. */
     const paper = record?.pieces.find((p) => p.label.startsWith('Printed on paper'));
     const cloud = record?.pieces.find((p) => p.label.startsWith('A cloud account'));
@@ -195,9 +180,26 @@ describe('the finish consumes evidence — §7.14', () => {
   });
 });
 
-describe('re-cutting', () => {
+it('asks the browser to keep the wallet once its pieces are placed, and is done though it refuses', async () => {
+  const persist = vi.fn(() => Promise.reject(new Error('not here')));
+  Object.defineProperty(navigator, 'storage', {
+    configurable: true,
+    value: { persist, persisted: () => Promise.resolve(false) }
+  });
+  const said = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const secret = newSecret();
+  await aWalletHere({ secret });
+  mount(secret);
+  await driveToDone();
+  // RED WHEN: a wallet somebody took the trouble to secure may still be cleared by a browser that was never asked.
+  await waitFor(() => expect(persist).toHaveBeenCalledTimes(1));
+  said.mockRestore();
+});
+
+describe('re-cutting', async () => {
   it('states the fact, names the old pieces, and keeps them on the record', async () => {
     const secret = newSecret();
+    await aWalletHere({ secret });
     mount(secret);
     await driveToDone();
 
@@ -211,16 +213,16 @@ describe('re-cutting', () => {
 
     fireEvent.click(screen.getByText('Choose a new plan…'));
     await driveToDone();
-    const record = loadSecuredSetup(secret);
+    const record = piecesOf(walletIdOf(secret));
     expect(record?.superseded).toHaveLength(1);
     expect(record?.superseded[0]?.pieces.map((p) => p.label).join(' ')).toContain('cloud account');
   });
 });
 
-describe('the sheet — names ride with the map, and printing it prints it alone', () => {
+describe('the sheet — names ride with the map, and printing it prints it alone', async () => {
   it('the secured screen offers the sheet; the sheet carries the checked names and the caveat', async () => {
     const secret = newSecret();
-    saveSubwalletName(secret, 2, 'Client money');
+    await nameAccount(await aWalletHere({ secret }), 1, 'Client money');
     mount(secret);
     await driveToDone();
 
@@ -236,7 +238,7 @@ describe('the sheet — names ride with the map, and printing it prints it alone
     /* The honest half, printed ON the sheet: it is a snapshot. */
     expect(screen.getAllByText(/names given or changed after it was made are not on\s+it/i).length).toBeGreaterThan(0);
     /* And a print button whose job is this page. */
-    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
+    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => undefined);
     fireEvent.click(screen.getByText('Print this sheet'));
     expect(printSpy).toHaveBeenCalledTimes(1);
     printSpy.mockRestore();
@@ -245,13 +247,10 @@ describe('the sheet — names ride with the map, and printing it prints it alone
   });
 
   it('a STRANGER’s names never reach the sheet, on paper', async () => {
-    /* The stranger's names, left in the compartment this wallet then lands
-     * in — the `startFresh` shape. The names are STILL refused, and now for
-     * two reasons rather than one: the fingerprint check on the record,
-     * which is what this test is about, standing behind the compartment. */
-    saveSubwalletName(newSecret(), 2, 'Savings');
+    /* RED WHEN: another wallet's names, left in the place this wallet then uses, are printed on its sheet. */
+    await nameAccount(await aWalletHere(), 2, 'Savings');
     const secret = newSecret();
-    await saveSecret(secret);
+    await aWalletHere({ secret: secret, passkeys: [] });
     mount(secret);
     await driveToDone();
 

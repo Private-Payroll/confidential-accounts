@@ -1,5 +1,6 @@
 /** A one-off payment this seat already wrote down or raised, found again so that a second try carries on with it. */
 import { sha256 } from '@noble/hashes/sha2.js';
+import type { RecordsOfOne } from 'midnight-identity/store';
 import { keyOf, type KeysHeld } from 'vaults-core/core/company-key.js';
 import {
   canonical,
@@ -26,7 +27,7 @@ import type { OneOffOpened } from 'vaults-core/midnight/one-off-record.js';
 
 import type { RoundOnChain } from './governed-call-builder.js';
 import { refusedBeforeSending } from './hand-over.js';
-import type { KeptOnThisDevice } from './in-flight-on-this-device.js';
+import { type InFlightOpener, type KeptOnThisDevice, sealedOnThisDevice } from './in-flight-on-this-device.js';
 import { LegNotRaisedHere } from './leg-raise-doors.js';
 import { type OneOffBelieved, oneOffRaisedByHere, type OneOffsHere } from './one-off-here.js';
 import { closedAsPaid } from './proposal-standing-here.js';
@@ -65,6 +66,10 @@ export interface OneOffRaisedHere {
 /** One proposal per payment on this device, by what it pays (`slotOfAPayment`). */
 export type OneOffsRaised = KeptOnThisDevice<OneOffRaisedHere>;
 
+/** Where this device keeps which proposal this person raised each payment as, until its window has ended. */
+export const oneOffsRaised = (records: RecordsOfOne, me: InFlightOpener): OneOffsRaised =>
+  sealedOnThisDevice<OneOffRaisedHere>(records, me, 'one-off', (raised) => Number(raised.closesAt) * 1000);
+
 /** Where the proposal a payment was raised as is kept: one place for the same money, address and reason. */
 export const slotOfAPayment = (o: OneOffOpened): Hex =>
   toHex(
@@ -88,6 +93,17 @@ export class OneOffPaidAlready extends LegNotRaisedHere {
         `before ${timeShown(Number(until) * 1000)}, give it another reason`
     );
     this.name = 'OneOffPaidAlready';
+  }
+}
+
+/** This browser raised the payment while the person held another seat, so this one has not approved it and never carries it on. */
+export class OneOffRaisedAtAnotherSeat extends LegNotRaisedHere {
+  constructor(readonly proposal: string) {
+    super(
+      `You raised this payment before your role changed, as ${proposal}. Open ${proposal} to approve or pay it. For a ` +
+        'second payment, give another reason'
+    );
+    this.name = 'OneOffRaisedAtAnotherSeat';
   }
 }
 
@@ -124,13 +140,19 @@ const closedUnsaid = (id: string, closesAt: bigint): LegNotRaisedHere =>
 
 type Doors = OneOffUnderWayDoors & {
   readonly records: Required<Pick<CompanyRecordsHere, 'proposals' | 'roundsOnChain'>>;
+  /** The public key this seat files under. */
+  readonly filesAs: string;
 };
 
 const readable = (doors: OneOffUnderWayDoors): Doors => {
   const { proposals, roundsOnChain } = doors.records;
   if (proposals === undefined || roundsOnChain === undefined)
     throw cannotTell("this page cannot read the company's proposals. Reload it to get the current version");
-  return { ...doors, records: { ...doors.records, proposals, roundsOnChain } };
+  return {
+    ...doors,
+    records: { ...doors.records, proposals, roundsOnChain },
+    filesAs: signingPublicKeyOf(doors.material.signingSecret as Hex).toLowerCase()
+  };
 };
 
 /** Where the chain holds each of these proposals, every one of them answered for. */
@@ -147,19 +169,17 @@ async function heldNow(
   });
 }
 
-/** This seat's own proposals that stand or were paid, from a list the company's records are checked against, so one the service leaves
- * out is refused; one too old to be paid any more is passed over unopened. */
+/** This seat's own proposals that stand or were paid; one too old to be paid any more is passed over unopened. */
 async function ownNotOver(
   doors: Doors,
+  every: readonly SealedProposal[],
   at: number
 ): Promise<readonly { readonly proposal: SealedProposal; readonly on: Stands }[]> {
-  const { records, accountId } = doors;
-  const own = signingPublicKeyOf(doors.material.signingSecret as Hex).toLowerCase();
-  const listed = await proposalsListedHere(records);
-  const mine = [...listed, ...listed.setAside].filter(
+  const { accountId } = doors;
+  const mine = every.filter(
     (p) =>
       p.accountId === accountId &&
-      p.filedBy?.publicKey.toLowerCase() === own &&
+      p.filedBy?.publicKey.toLowerCase() === doors.filesAs &&
       proposalFilingRefusal(accountId, p) === null &&
       Date.parse(p.createdAt) + ONE_OFF_IS_OVER_AFTER_S * 1000 > at
   );
@@ -242,10 +262,25 @@ async function raisedFromHere(
   return { stands: kept };
 }
 
+/** @throws OneOffRaisedAtAnotherSeat when the proposal this browser raised was filed by a seat other than this one */
+async function refuseOneOfAnotherSeat(
+  doors: Doors,
+  key: KeysHeld,
+  every: readonly SealedProposal[],
+  id: string,
+  asked: OneOffOpened
+): Promise<void> {
+  const proposal = every.find((p) => p.id === id);
+  if (proposal === undefined || proposal.filedBy?.publicKey.toLowerCase() === doors.filesAs) return;
+  const found = await oneOffOf(doors, key, proposal, 'held', asked);
+  if (found !== null && paysTheSame(found.oneOff, asked)) throw new OneOffRaisedAtAnotherSeat(id);
+}
+
 /**
  * The one-off paying the same as `asked` that this seat wrote down and that is not over by the chain's own time: held by
  * the chain with its window not ended, or never held while its raise may still land.
  * @throws OneOffPaidAlready when one was paid and its window has not ended
+ * @throws OneOffRaisedAtAnotherSeat when this browser raised it before the person's role changed
  * @throws LegNotRaisedHere when that cannot be told, or this browser raised one the records served do not show
  */
 export async function oneOffUnderWay(
@@ -262,7 +297,11 @@ export async function oneOffUnderWay(
   let here: Awaited<ReturnType<typeof raisedFromHere>>;
   try {
     here = await raisedFromHere(doors, slotOfAPayment(asked), at);
-    for (const { proposal, on } of await ownNotOver(doors, at)) {
+    /* The company's records are checked against this list, so one the service leaves out of it is refused. */
+    const listed = await proposalsListedHere(doors.records);
+    const every = [...listed, ...listed.setAside];
+    if (here !== null && 'stands' in here) await refuseOneOfAnotherSeat(doors, key, every, here.stands.id, asked);
+    for (const { proposal, on } of await ownNotOver(doors, every, at)) {
       const found = await oneOffOf(doors, key, proposal, on, asked);
       if (found === null || !paysTheSame(found.oneOff, asked)) continue;
       const { closesAt } = found.oneOff.run;

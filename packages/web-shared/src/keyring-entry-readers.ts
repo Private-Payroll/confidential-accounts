@@ -139,6 +139,8 @@ export const pendingSeat = z.object({
       label: z.string(),
       account: z.string(),
       offer: signerOffer,
+      /* When the offer stops being answered, in milliseconds; absent, the seat is kept for good. */
+      expiresAt: z.number().optional(),
       confirmed: z.literal(true).optional()
     })
     .optional()

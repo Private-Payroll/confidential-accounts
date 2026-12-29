@@ -2,13 +2,12 @@
 import { nativeToken } from '@midnightntwrk/ledger-v9';
 import type * as WalletSdk from '@midnightntwrk/wallet-sdk';
 import { Buffer as PolyfillBuffer } from 'buffer/';
-import { IDBFactory } from 'fake-indexeddb';
 import { identityFromSecret, newSecret } from 'midnight-identity';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { forgetOpenWallet } from '../accounts/wallets-held.js';
 import { Home } from '../screens/home.js';
 import { act, cleanup, fireEvent, render, screen } from '../testing/render.js';
+import { aFreshBrowser } from '../testing/wallets-here.js';
 import type { BalanceEngine, BalanceState } from './balance.js';
 import { BalanceEnginesContext } from './balance-context.js';
 import { shortColour, smallestUnits } from './shielded-tokens.js';
@@ -50,11 +49,9 @@ const { startUnshieldedBalance, syncedFromUnshielded } = await import('./unshiel
 
 const inert: BalanceEngine = () => () => undefined;
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
-  forgetOpenWallet();
+  await aFreshBrowser();
 });
 
 describe('every public token an account holds, from the SDK to the card', () => {

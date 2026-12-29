@@ -1,32 +1,24 @@
-import { privateAmount, publicAmount, type PrivateAmount, type PublicAmount } from 'vaults-ui';
-import { assets, type AssetId, type AssetRegistry } from 'vaults-core/core/assets.js';
-import { openWalletDialog, US_TO_A_WALLET } from 'vaults-web-shared/wallet-sign-in.js';
-import { walletInThisPage } from 'vaults-web-shared/wallet-frame.js';
-import {
-  askWalletForAddressesAndBalances,
-  WalletDidNotShowAddressesAndBalances
-} from 'vaults-web-shared/wallet-records-key.js';
+/** The signed-in person's account balances, asked of their own wallet. */
 import type {
   AddressesAndBalancesShown,
   HeldAmount,
   Visibility
 } from 'midnight-identity/profile/addresses-and-balances';
-import { ACCOUNT_ORIGIN } from './session.js';
-import { ACT_REFUSAL, refusalOf, type ActRefusal } from './refusals.js';
+import { type AssetId, type AssetRegistry, assets } from 'vaults-core/core/assets.js';
+import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
+import { type PrivateAmount, privateAmount, type PublicAmount, publicAmount } from 'vaults-ui';
+import { walletInThisPage } from 'vaults-web-shared/wallet-frame.js';
+import {
+  askWalletForAddressesAndBalances,
+  WalletDidNotShowAddressesAndBalances
+} from 'vaults-web-shared/wallet-records-key.js';
+import { openWalletDialog } from 'vaults-web-shared/wallet-sign-in.js';
 
-/*
- * THE SIGNED-IN PERSON'S ACCOUNT: WHERE IT RECEIVES PRIVATELY, AND WHAT IT
- * HOLDS ON EACH SIDE, AS THEIR OWN WALLET SAYS IT ON THEIR PRESS.
- *
- * Every fact here comes from the person's wallet, asked once per call, in a
- * window the person presses Show in; nothing is kept between calls and
- * nothing is watched, so a screen asks again only when the person asks it
- * to. The account's public address is never asked for and never handed on. A
- * token is named only from the asset registry's entry for the side it is held
- * on; anything else is counted as a token this app cannot put in. A side the
- * wallet could not read is not known, never zero. Nothing it hands a screen
- * is wording: codes, and amounts made here.
- */
+import { ACT_REFUSAL, type ActRefusal, refusalOf } from './refusals.js';
+import { ACCOUNT_ORIGIN } from './session.js';
+
+/* What the signed-in person's own wallet says of their account: its private address, and what it holds on each side. It is asked
+ * once a call, on their press; nothing is kept or watched, and the public address is never asked for or handed on. */
 
 /** What an ask for the account's balances came to, compared by a screen. */
 export const ACCOUNT_BALANCES = { read: 'read', refused: 'refused' } as const;
@@ -39,12 +31,7 @@ export const VISIBILITY = { private: 'private', public: 'public' } as const sati
   Record<Visibility, Visibility>
 >;
 
-/**
- * One token the account holds on one side that this app can put in, under the
- * registry's entry for that side. A row is its side and its token together:
- * one token held on both sides is two rows, one in each side's list, where
- * `code` is unique.
- */
+/** One token held on one side, under the registry's entry for that side. A token held on both is two of these. */
 export interface TokenHeld {
   readonly visibility: Visibility;
   /** The registry's entry, which a deposit is picked by. */
@@ -127,16 +114,8 @@ export function accountBalancesFrom(
   };
 }
 
-/**
- * ASKS THE PERSON'S WALLET, ONCE, FOR THE ACCOUNT'S PRIVATE ADDRESS AND
- * BALANCES, the page named to the wallet as `US_TO_A_WALLET` names it, as the
- * window to pay into a vault names it. The wallet opens in
- * this page and hands them over only on the person's press. Refused, with the
- * code a screen words: no wallet set up for this app, the person declined or
- * the window went, or an answer this page does not believe (another page's,
- * another ask's, one not whole, or one carrying the public address), which is
- * `unreadable`.
- */
+/** Asks the person's wallet once, in a window over this page.
+ * @throws with the code a screen words: no wallet set up, the person said no, or an answer this page does not believe */
 export async function askForAccountBalances(registry: AssetRegistry = assets): Promise<AccountBalances> {
   if (ACCOUNT_ORIGIN === '') return { of: ACCOUNT_BALANCES.refused, why: ACT_REFUSAL.notSetUp };
   const view = walletInThisPage(window);

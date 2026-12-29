@@ -1,3 +1,4 @@
+/** What one action is for the wallet that runs it. */
 import type { Identity, Secret } from 'midnight-identity/keys/derivation';
 import type { StepAt } from 'midnight-identity/profile/channel';
 import type { ReadKeysReleased } from 'midnight-identity/profile/read-keys-release';
@@ -11,6 +12,7 @@ import type {
 } from 'vaults-web-shared/service-asks.js';
 
 import type { HeldKeyring } from '../keyring/held-keyring.js';
+import type { SeatsLookedFor } from '../keyring/seat-never-taken.js';
 import type { CompanyReadAgain, StepViews, StraightDoor, ViewFor } from './step-views.js';
 
 /* What one action is for the wallet that runs it: what the window shows before the passkey, what is checked after it, and its steps.
@@ -80,6 +82,10 @@ export const codeOfError = (e: unknown): string => {
 export interface ActKeyring {
   open(): HeldKeyring;
   keep(change: (current: Keyring) => Keyring): Promise<void>;
+  /** Waits until this device has noted the copy it opened: for a step that sends by a door of its own. @throws ActionStopped */
+  noted?(): Promise<void>;
+  /** Names the seats that were never taken and can no longer be, as `reads` shows them, for the run to let go of last of all. Absent, every seat stays. */
+  letSeatsGo?(reads: SeatsLookedFor): void;
 }
 
 /**

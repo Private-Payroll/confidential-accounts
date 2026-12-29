@@ -1,38 +1,33 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest';
-import { act, cleanup, render, waitFor } from '../testing/render.js';
-import { useEffect } from 'react';
 import { Buffer as PolyfillBuffer } from 'buffer/';
-import { IDBFactory } from 'fake-indexeddb';
-import { identityFromSecret, newSecret } from 'midnight-identity';
 import type { Identity } from 'midnight-identity';
-import { coinPublicKeyOf } from '../chain/balance.js';
-import type { BalanceEngine } from '../chain/balance.js';
-import { BalanceEnginesContext } from '../chain/balance-context.js';
-import { saveWalletCheckpoint } from '../accounts/storage.js';
-import { ORIGINAL_SLOT, forgetOpenWallet } from '../accounts/wallets-held.js';
+import { identityFromSecret, newSecret } from 'midnight-identity';
+import { useEffect } from 'react';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { saveWalletCheckpoint } from '../accounts/saved-balances.js';
 import { WALLET_ACCOUNTS } from '../accounts/subwallets.js';
+import type { BalanceEngine } from '../chain/balance.js';
+import { coinPublicKeyOf } from '../chain/balance.js';
+import { BalanceEnginesContext } from '../chain/balance-context.js';
 import { Home } from '../screens/home.js';
-import { SWEEP_SLOT_GIVE_UP_MS, earnsAPreviewPlace, holdsMoney, useWalletBalances } from './wallet-balances.js';
+import { act, cleanup, render, waitFor } from '../testing/render.js';
+import { snapshotForTest } from '../testing/snapshot.js';
+import { aFreshBrowser, aWalletHere } from '../testing/wallets-here.js';
 import type { WalletBalanceRows } from './wallet-balances.js';
-import { KEPT_SNAPSHOT } from '../testing/snapshot.js';
+import { earnsAPreviewPlace, holdsMoney, SWEEP_SLOT_GIVE_UP_MS, useWalletBalances } from './wallet-balances.js';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
-const inert: BalanceEngine = () => () => {};
+const inert: BalanceEngine = () => () => undefined;
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
-  forgetOpenWallet();
+  await aFreshBrowser();
 });
 
-/**
- * An engine shaped like the real one: it replays the figure it saved last time,
- * with that figure's old moment, the instant it starts, and reads the chain a
- * moment later. It records every stop it is given, per slot.
- */
+/** An engine shaped like the real one: it replays its saved figure at once, reads the chain a moment later, and
+ * records every stop, for each account. */
 function replayingEngine(): {
   engine: BalanceEngine;
   stopped: Record<number, number>;
@@ -77,7 +72,7 @@ describe('the check-all sweep, against an engine that replays before it reads', 
     const { engine, stopped, stoppedBeforeLive } = replayingEngine();
     let rows: WalletBalanceRows = {};
     let sweeping = false;
-    let sweep: () => void = () => {};
+    let sweep: () => void = () => undefined;
     const started = Date.now();
     render(
       <BalanceEnginesContext.Provider value={{ shielded: engine, unshielded: inert, dust: inert }}>
@@ -103,9 +98,7 @@ describe('the check-all sweep, against an engine that replays before it reads', 
       if (row?.kind !== 'known') continue;
       expect(row.night, String(account)).toBe(BigInt(account) * 1_000_000n);
       expect(row.asOf, String(account)).toBeGreaterThanOrEqual(started);
-      /* RED WHEN a slot's finish stops whatever engine is current by then:
-       * the next slot's is stopped before it answers, and its own is never
-       * stopped. */
+      /* RED WHEN: an account's end stops the engine of the next one, or never its own. */
       expect(stopped[account], String(account)).toBe(1);
     }
     expect(stoppedBeforeLive).toEqual([]);
@@ -115,14 +108,14 @@ describe('the check-all sweep, against an engine that replays before it reads', 
     /* Only the replay, then silence. The sweep must still finish. */
     const silent: BalanceEngine = (_identity, _account, tell) => {
       tell({ name: 'synced', night: 7n, asOf: 1_000 });
-      return () => {};
+      return () => undefined;
     };
     const { vi } = await import('vitest');
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       let rows: WalletBalanceRows = {};
       let sweeping = false;
-      let sweep: () => void = () => {};
+      let sweep: () => void = () => undefined;
       render(
         <BalanceEnginesContext.Provider value={{ shielded: silent, unshielded: inert, dust: inert }}>
           <SweepProbe
@@ -138,7 +131,7 @@ describe('the check-all sweep, against an engine that replays before it reads', 
       act(() => {
         sweep();
       });
-      for (let i = 0; i < WALLET_ACCOUNTS.length; i++) {
+      for (const _ of WALLET_ACCOUNTS) {
         await act(async () => {
           await vi.advanceTimersByTimeAsync(SWEEP_SLOT_GIVE_UP_MS);
         });
@@ -159,7 +152,7 @@ describe('the sweep, at its two other edges', () => {
   const sweepWith = async (engine: BalanceEngine): Promise<WalletBalanceRows> => {
     let rows: WalletBalanceRows = {};
     let sweeping = false;
-    let sweep: () => void = () => {};
+    let sweep: () => void = () => undefined;
     render(
       <BalanceEnginesContext.Provider value={{ shielded: engine, unshielded: inert, dust: inert }}>
         <SweepProbe
@@ -183,7 +176,7 @@ describe('the sweep, at its two other edges', () => {
     const engine: BalanceEngine = (_identity, _account, tell) => {
       tell({ name: 'synced', night: 3n, asOf: 1_000 });
       setTimeout(() => tell({ name: 'failed', message: 'gone' }), 1);
-      return () => {};
+      return () => undefined;
     };
     const rows = await sweepWith(engine);
     /* RED WHEN a failure discards the figure the slot already had. */
@@ -218,28 +211,25 @@ describe('a figure that did not record other tokens is not ranked empty', () => 
   it('on Home: an old figure with zero NIGHT takes a preview place ahead of a checked-empty slot', async () => {
     const secret = newSecret();
     const identity = identityFromSecret(secret);
+    const walletId = await aWalletHere({ secret });
     /* Account 9 was saved by an older wallet that recorded NIGHT only. Account
      * 11 was checked by this one and holds nothing. */
     await saveWalletCheckpoint(
-      coinPublicKeyOf(identity, 9),
-      9,
+      { identity, walletId, account: 9, coinPublicKey: coinPublicKeyOf(identity, 9) },
       {
-        serialized: KEPT_SNAPSHOT,
+        serialized: snapshotForTest({ coinPublicKey: coinPublicKeyOf(identity, 9) }),
         night: 0n,
         asOf: Date.now()
-      },
-      ORIGINAL_SLOT
+      }
     );
     await saveWalletCheckpoint(
-      coinPublicKeyOf(identity, 11),
-      11,
+      { identity, walletId, account: 11, coinPublicKey: coinPublicKeyOf(identity, 11) },
       {
-        serialized: KEPT_SNAPSHOT,
+        serialized: snapshotForTest({ coinPublicKey: coinPublicKeyOf(identity, 11) }),
         night: 0n,
         others: {},
         asOf: Date.now()
-      },
-      ORIGINAL_SLOT
+      }
     );
     render(
       <BalanceEnginesContext.Provider value={{ shielded: inert, unshielded: inert, dust: inert }}>

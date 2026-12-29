@@ -75,12 +75,8 @@ const en: Record<string, string> = EN;
 /** One run of the deposit's own steps, as the runner would run them. */
 const pressed = async (kept = keptHere(), builder?: ReturnType<typeof reachOf>['builder']) => {
   const { ctx, told, confirmed } = ctxWith(NAME);
-  const reach = reachOf(builder === undefined ? {} : { builder });
-  const refused = await refusalOfRun(
-    privateDepositAction(reachWith({ kept: () => kept, reachFor: async () => reach })),
-    NAME,
-    ctx
-  );
+  const reach = reachOf({ onDevice: kept.onDevice, ...(builder === undefined ? {} : { builder }) });
+  const refused = await refusalOfRun(privateDepositAction(reachWith({ reachFor: async () => reach })), NAME, ctx);
   return { refused, told, confirmed, kept };
 };
 
@@ -180,7 +176,7 @@ describe('the deposit is paid only as the wallet built it, from its own account'
     const { ctx } = ctxWith(NAME);
     const paid: string[] = [];
     const doorsOver = (tx: ReturnType<typeof builtTx>, log: string[] = []) =>
-      depositDoorsFor(ctx, reachOf(), reachWith({ kept: keptHere }), ASKED, walletOf(balance(tx, log)));
+      depositDoorsFor(ctx, reachOf(), reachWith(), ASKED, walletOf(balance(tx, log)), new Set());
     const doors = doorsOver(builtTx(1_500_000n), paid);
     expect(await doors.pay(ask)).toBe('AQID');
     expect(paid).toEqual(['balanced']);
@@ -201,11 +197,17 @@ describe('the deposit is paid only as the wallet built it, from its own account'
   it("keeps the deposit on its way and its coins in the wallet's own storage, and reads the chain through the wallet's own indexer", async () => {
     const { ctx } = ctxWith(NAME);
     const k = keptHere();
-    const reach = reachOf();
-    const doors = depositDoorsFor(ctx, reach, reachWith({ kept: () => k }), ASKED, walletOf(balance(builtTx(1n), [])));
+    const reach = reachOf({ onDevice: k.onDevice });
+    const before = new Set(['0c'.repeat(32)]);
+    const doors = depositDoorsFor(ctx, reach, reachWith(), ASKED, walletOf(balance(builtTx(1n), [])), before);
     /* RED WHEN: the deposit's claim on its way is kept where the page keeps it, so a page that forgets it lets a second deposit be built. */
-    expect(doors.inFlight).toBe(k.inFlight);
-    expect(doors.kept).toBe(k.coins);
+    const coin = { nonce: '0d'.repeat(32), token: TOKEN, value: '7' };
+    const claim = await doors.inFlight.claim(VAULT, { coin, recordedAt: 0 });
+    expect(await k.inFlight.get(VAULT)).toMatchObject({ claim, coin });
+    await doors.kept.keep(VAULT, [coin]);
+    expect((await k.coins.coins(VAULT)).coins).toEqual([coin]);
+    /* RED WHEN: the deposit is made without the coins that were kept as the person was asked, so one landed since is not seen. */
+    expect(doors.coinsBefore).toBe(before);
     expect(await doors.indexer()).toEqual({
       indexerUri: 'https://indexer.wallet.example',
       indexerWsUri: 'wss://indexer.wallet.example'
@@ -238,12 +240,17 @@ describe('what the person is asked before anything is built', () => {
 
   it('whether to go on beside a public deposit into this vault that may still arrive', async () => {
     const kept = keptHere();
-    await publicDepositKept(kept.publicInFlight, VAULT, {
-      token: TOKEN,
-      value: '5',
-      transaction: 'T',
-      timeToLive: THE_CHAINS_TIME
-    });
+    await publicDepositKept(
+      kept.publicInFlight,
+      VAULT,
+      {
+        token: TOKEN,
+        value: '5',
+        transaction: 'T',
+        timeToLive: THE_CHAINS_TIME
+      },
+      new Set()
+    );
     let built = 0;
     t.run = async () => {
       built += 1;

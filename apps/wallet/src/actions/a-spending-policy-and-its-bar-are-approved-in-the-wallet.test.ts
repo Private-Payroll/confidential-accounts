@@ -22,7 +22,6 @@ import {
   HELD,
   intent as asked,
   refusedAs,
-  SECRETS_KEPT_NOWHERE,
   WORDS
 } from './a-company-reach.test-support.js';
 import type { StepContext, Words } from './definition.js';
@@ -204,7 +203,6 @@ const ctxOf = (i: ActIntent) => {
 const reach = () =>
   anApprovalReach({
     pause: async () => undefined,
-    secrets: () => SECRETS_KEPT_NOWHERE,
     commitments: async () => MidnightCommitments,
     reachFor: async (ctx) => reachOf(ctx),
     assets: registryWithTestPrivateForms()

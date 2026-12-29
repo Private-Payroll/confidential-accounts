@@ -1,73 +1,57 @@
-import { useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
-import { Section, useText } from 'vaults-ui';
+/** Which wallet and account the window before the passkey opens. */
 import type { Ask } from 'midnight-identity/profile/request';
-import type { Port } from 'midnight-identity/profile/store';
-import { useSession } from '../session.js';
-import { heldWallets } from '../accounts/wallets-held.js';
-import { walletNameOnRecord } from '../accounts/storage.js';
-import { subwalletsOnRecord } from '../accounts/subwallet-record.js';
-import { MAIN_ACCOUNT } from '../accounts/subwallets.js';
-import { pickedHere, signedInWalletHere } from '../lib/signed-in-here.js';
-import { StatusAlert } from '../components/status.js';
-import { isPayingAsk, paysCoins } from './approve-slot.js';
-import { OFFERED } from './paying-pick.js';
-import type { PayingPick, PickedAccount } from './paying-pick.js';
-import { AccountChoices, paidWords } from './approve-pays-from.js';
+import { OF_THE_BROWSER } from 'midnight-identity/store';
+import type { ReactNode } from 'react';
+import { useState } from 'react';
+import { Section, useText } from 'vaults-ui';
 
-/**
- * The account an ask that pays pays from until the person picks another: for coins, the main account of the wallet
- * that opens; for only a call's network fee, the account that wallet offers this site, read once it is open.
- */
+import { useDrawn } from '../accounts/drawn.js';
+import { MAIN_ACCOUNT } from '../accounts/subwallets.js';
+import { accountNamesOf, walletNameOf } from '../accounts/wallet-names.js';
+import { StatusAlert } from '../components/status.js';
+import { pickedHere, signedInWalletHere } from '../lib/signed-in-here.js';
+import { useSession } from '../session.js';
+import { AccountChoices, paidWords } from './approve-pays-from.js';
+import { isPayingAsk, paysCoins } from './approve-slot.js';
+import type { PayingPick, PickedAccount } from './paying-pick.js';
+import { OFFERED } from './paying-pick.js';
+
+/** The account that pays until the person picks another: the main one for coins, and for a network fee alone the
+ * one offered to the site. */
 export const firstPickOf = (request: Ask): PickedAccount => (paysCoins(request) ? MAIN_ACCOUNT : OFFERED);
 
-/**
- * Which wallet the window's Approve opens, and the list it is picked from when the page has none kept. For a paying
- * action the list is of accounts, each under its wallet: the wallets that may open, and the account that pays, are
- * picked together, once, here.
- */
-export function useWalletThatOpens(request: Ask, port: Port, cannotOpen: string | null) {
+/** Which wallet the window's Approve opens, and the list to pick from when none is kept for the page. Where the ask
+ * pays, the wallet and its account are picked together. */
+export function useWalletThatOpens(request: Ask, cannotOpen: string | null) {
   const t = useText();
   const { wallets, walletId, passkeyRefused } = useSession();
   const origin = request.requester.origin;
   /* Which wallet opens: decided from this browser's list and the page's last sign-in, before anything is unlocked. */
-  const held = useMemo(() => heldWallets(), [wallets]);
-  const remembered = useMemo(() => signedInWalletHere(port, origin, held), [port, origin, held]);
-  const pick = useMemo(() => pickedHere(port, origin, held), [port, origin, held]);
+  useDrawn(OF_THE_BROWSER, 'signedInTo');
+  useDrawn(OF_THE_BROWSER, 'pickedFor');
+  const remembered = signedInWalletHere(origin);
+  const pick = pickedHere(origin);
   const kept = remembered.of === 'here' ? remembered.walletId : pick;
   /* A passkey refused because it cannot open the named wallet is not pressed again: the list is the way on. */
   const refused = passkeyRefused !== null || cannotOpen !== null;
   const fixed = request.kind !== 'sign-in' && !refused ? kept : null;
   const offerList = fixed === null && (wallets.length > 1 || remembered.of === 'gone' || refused);
   const [picked, setPicked] = useState<string>(() =>
-    request.kind === 'sign-in' && remembered.of === 'here'
-      ? remembered.walletId
-      : remembered.of === 'no-place' && remembered.matches !== null
-        ? remembered.matches
-        : (kept ?? walletId)
+    request.kind === 'sign-in' && remembered.of === 'here' ? remembered.walletId : (kept ?? walletId)
   );
   const opens = fixed ?? (offerList ? picked : walletId);
   const nameOf = (id: string): string => {
     const index = wallets.findIndex((wallet) => wallet.id === id);
-    return walletNameOnRecord(id) ?? t('ask.wallet.unnamed', { n: index + 1 });
+    return walletNameOf(id) ?? t('ask.wallet.unnamed', { n: index + 1 });
   };
   const [account, setAccount] = useState<PickedAccount>(() => firstPickOf(request));
   const payingWallets = fixed !== null ? [fixed] : offerList ? wallets.map((wallet) => wallet.id) : [walletId];
-  const fingerprintOf = (id: string): string | null =>
-    held.find((wallet) => wallet.id === id)?.fingerprint ?? subwalletsOnRecord(id)?.fingerprint ?? null;
-  /* A record whose fingerprint is not the wallet's own names nothing: another wallet's names never dress these accounts. */
-  const accountNamesOf = (id: string): Readonly<Record<string, string>> => {
-    const record = subwalletsOnRecord(id);
-    const known = held.find((wallet) => wallet.id === id)?.fingerprint ?? null;
-    return record !== null && (known === null || known === record.fingerprint) ? record.names : {};
-  };
-  const payingPick = (): PayingPick => ({ walletId: opens, fingerprint: fingerprintOf(opens), account });
+  const payingPick = (): PayingPick => ({ walletId: opens, account });
   const pickToPay = (id: string, picking: number): void => {
     setPicked(id);
     setAccount(picking);
   };
   return {
-    held,
     remembered,
     refused,
     fixed,
@@ -78,7 +62,6 @@ export function useWalletThatOpens(request: Ask, port: Port, cannotOpen: string 
     nameOf,
     account,
     payingWallets,
-    accountNamesOf,
     payingPick,
     pickToPay
   };
@@ -152,11 +135,8 @@ function RememberedWalletGone({ origin }: { readonly origin: string }): ReactNod
   );
 }
 
-/**
- * The accounts an ask that pays may pay from, each under the wallet it is in, by name. Only the wallets this window may
- * open are listed: the one the page's sign-in kept, or every wallet here when the page has none. Balances are not
- * shown: they need the wallet open.
- */
+/** The accounts that may pay, each under its wallet, of the wallets this window may open. No balance is shown: that
+ * needs the wallet open. */
 function PayingAccounts({
   request,
   which,
@@ -168,7 +148,7 @@ function PayingAccounts({
 }): ReactNode {
   const t = useText();
   const origin = request.requester.origin;
-  const { remembered, opens, account, payingWallets, accountNamesOf, pickToPay, nameOf } = which;
+  const { remembered, opens, account, payingWallets, pickToPay, nameOf } = which;
   return (
     <Section
       list={false}

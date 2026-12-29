@@ -42,7 +42,6 @@ import {
   HELD,
   intent as anIntent,
   judgesServing,
-  keptInMemory,
   nothingElse,
   refusedAs,
   setFirst,
@@ -455,11 +454,6 @@ const reach: RaiseRunReach = {
   builder: () => aWorkerAnswering({}),
   now: () => NOW_MS,
   pause: async () => undefined,
-  secrets: () => ({
-    keep: nothingElse('keeping a vault secret'),
-    held: nothingElse('reading a vault secret'),
-    drop: nothingElse('dropping a vault secret')
-  }),
   reachFor: async () => {
     reached = reachOf();
     return reached;
@@ -467,8 +461,7 @@ const reach: RaiseRunReach = {
   assets: registryWithTestPrivateForms(),
   network: NET,
   waitMs: 3,
-  everyMs: 1,
-  kept: keptInMemory
+  everyMs: 1
 };
 const action = () => raiseRunAction(reach);
 const run = async (i: ActIntent) => {

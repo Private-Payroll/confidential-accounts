@@ -10,7 +10,8 @@ export function staleKeysOf({ keysDir, artefacts, folders, expected }) {
   for (const folder of folders) {
     for (const served of Object.keys(artefacts)) if (served.startsWith(`${folder}/`)) held.add(served);
     const dir = path.join(keysDir, folder);
-    if (existsSync(dir)) for (const name of readdirSync(dir)) held.add(`${folder}/${name}`);
+    // A hidden file, such as the one the macOS Finder leaves, is no key.
+    if (existsSync(dir)) for (const name of readdirSync(dir)) if (!name.startsWith('.')) held.add(`${folder}/${name}`);
   }
   return [...held].filter((served) => !wanted.has(served)).sort();
 }

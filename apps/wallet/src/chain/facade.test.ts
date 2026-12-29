@@ -75,8 +75,8 @@ describe('the facade composes the SAME wallets the screens show', () => {
     }
   }, 60_000);
 
-  it('refuses the reserved account — the guard holds through the facade too', async () => {
-    await expect(facadeFor(ours, 1, failingProving, offlineServices)).rejects.toThrow(/authority/);
+  it('refuses a slot the picker does not offer', async () => {
+    await expect(facadeFor(ours, 11, failingProving, offlineServices)).rejects.toThrow(/not a wallet/);
   });
 
   it('the no-prover prover refuses instead of proving nothing', async () => {
@@ -133,7 +133,7 @@ describe('the facade composes the SAME wallets the screens show', () => {
     expect(seeds.dust).toEqual(ours.moneyAt(2).dust);
     expect(seeds.unshielded).toEqual(ours.moneyAt(2).night);
     expect(dustAddressFor(ours, 2)).toContain(`mn_dust_${NETWORK}1`);
-    expect(() => seedsFor(ours, 1)).toThrow(/authority/);
+    expect(() => seedsFor(ours, 11)).toThrow(/not a wallet/);
   });
 });
 

@@ -34,14 +34,15 @@ import { sealingKeyPairOf } from 'vaults-core/midnight/on-chain-seal.js';
 import { retirementDigestOf } from 'vaults-core/midnight/retirement-digest.js';
 import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
 import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
-import type { Keyring } from 'vaults-web-shared/keyring-blob.js';
+import { type Keyring, withoutPendingSeats } from 'vaults-web-shared/keyring-blob.js';
 import type { AnsweredCall } from 'vaults-web-shared/service-asks.js';
 import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import type { InvitedSeatOnTheWire } from 'vaults-web-shared/vault-worker-client.js';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { carriesASecret, forgetWatched } from '../keyring/nothing-secret-crosses.js';
+import { neverTaken } from '../keyring/seat-never-taken.js';
 import { aChainServing, intent, nothingElse, WORDS } from './a-company-reach.test-support.js';
 import { type ActionDefinition, type StepContext, StepRefused } from './definition.js';
 import { ownWalletOver } from './own-wallet-double.test-support.js';
@@ -164,6 +165,8 @@ interface ChainNow {
   recorded?: Readonly<Record<string, string>>;
   /* The person's own wallet hands the seat over and then loses its answer. */
   goneAround?: boolean;
+  /* The time of the newest block; this device's own time unless a case gives another. */
+  time?: number;
 }
 
 interface Seen {
@@ -268,11 +271,19 @@ const reachNow = (): SeatInvitedReach => ({
     }),
   builder: () =>
     aWorkerAnswering({
-      invitedSeats: async () => {
+      accountPresence: async () => ({
+        held: true,
+        blockHeight: 9,
+        blockTime: now().chain.time ?? Date.now(),
+        transactions: [],
+        ttl: null
+      }),
+      invitedSeats: async (asked) => {
         const c = now().chain;
         c.reads = (c.reads ?? 0) + 1;
         /* `tookFromSecondRead` is a seat the history shows only after the first read: another took the invitation while this wallet kept its own seat. */
         return {
+          ...Object.fromEntries(asked.proposals.map((p) => [p, null])),
           [now().o.proposal]:
             c.tookFromSecondRead !== undefined && c.reads >= 2 ? c.tookFromSecondRead : (c.took ?? null)
         };
@@ -411,6 +422,15 @@ const run = async (o: ReturnType<typeof anOffer>, chain: ChainNow = {}, opts: Op
             keep: async (f: (k: Keyring) => Keyring) => {
               order.push('keep');
               seen.kept = f(seen.kept);
+            },
+            letSeatsGo: (reads) => {
+              order.push('let go');
+              const over = [...reads].filter(([key, read]) => neverTaken(seen.kept, key, read));
+              if (over.length < reads.size) throw new Error('one of those seats may have been taken');
+              seen.kept = withoutPendingSeats(
+                seen.kept,
+                over.map(([key]) => key)
+              );
             }
           }
   };
@@ -455,6 +475,10 @@ const namedAskOf = (body: unknown): { acceptance: string; leaves: string[]; keys
 };
 
 describe('a seat invited by address is taken in the wallet, by the wallet that holds the address', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("names the seat's registry entry owed once it is saved, only while the company is pinned to the page's account and the chain seats it", async () => {
     const leaf = String((await run(anOffer())).asked[0]!.leaf);
     const owedWith = async (pinned: string | undefined, seats: readonly string[]): Promise<number> => {
@@ -999,6 +1023,26 @@ describe('a seat invited by address is taken in the wallet, by the wallet that h
     expect(taken.built[0]!.material.signingSecret).toBe(deesSeat(1, two.invite.scope).signingSecret);
     expect(taken.kept.accounts[COMPANY]).toMatchObject({ seat: 1 });
     expect(Object.keys(taken.kept.pendingSeats ?? {})).toHaveLength(2);
+  });
+
+  it('RED WHEN: a seat kept for an earlier invitation nobody took outlives the next seat taken on the company, or goes while its offer may still be used', async () => {
+    const ends = Date.now() + 3_600_000;
+    const one = anOffer(DEES_ADDRESS, scopeOfRole('approver'), '71'.repeat(32) as Hex, { expiresAt: ends });
+    const into = newSeen();
+    await run(one, {}, { into, acceptAnswers: [{ status: 410, body: { refused: 'expired' } }] }).catch(() => undefined);
+    const earlier = deesSeat(0, one.invite.scope).signingSecret;
+    const secretsKept = (k: Keyring) => Object.values(k.pendingSeats ?? {}).map((p) => p.signingSecret);
+    expect(secretsKept(into.kept)).toEqual([earlier]);
+    const next = () => anOffer(DEES_ADDRESS, one.invite.scope, '72'.repeat(32) as Hex);
+    const soon = await run(next(), { seats: ['a1'.repeat(32)] }, { held: into.kept });
+    expect(secretsKept(soon.kept)).toContain(earlier);
+    expect(soon.order).not.toContain('let go');
+    const inNineDays = ends + 9 * 86_400_000;
+    vi.useFakeTimers({ toFake: ['Date'], now: inNineDays });
+    const later = await run(next(), { seats: ['a1'.repeat(32)], time: inNineDays }, { held: into.kept });
+    expect(secretsKept(later.kept)).toEqual([deesSeat(1, one.invite.scope).signingSecret]);
+    expect(later.kept.accounts[COMPANY]).toMatchObject({ seat: 1 });
+    expect(later.order.at(-1)).toBe('let go');
   });
 
   it('RED WHEN: one wallet lifetime takes a second invitation with what it opened and chose for the first', async () => {

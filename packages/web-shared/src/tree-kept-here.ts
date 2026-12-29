@@ -71,9 +71,9 @@ export interface KeptHeader {
 
 /** Where a device keeps headers, one company at a time. */
 export interface HeadersKeptStore {
-  /** Keeps a header this device signed, with what checking it needs, before it is filed or sent. */
+  /** Keeps a header this device signed, with what checking it needs, before it is filed or sent. @throws `nothingWasSent` when it cannot be kept */
   signed(company: string, kept: KeptHeader): Promise<void>;
-  /** Keeps the last header this device checked, in place of the one before it. */
+  /** Keeps the last header this device checked, in place of the one before it; one that cannot be kept refuses nothing. */
   checked(company: string, kept: KeptHeader): Promise<void>;
   /** Every header this device kept for the company at `seq`: those it signed, and the last it checked. */
   at(company: string, seq: number): Promise<readonly KeptHeader[]>;

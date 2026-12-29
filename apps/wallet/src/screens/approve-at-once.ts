@@ -1,29 +1,23 @@
-/*
- * What lets an ask be answered the moment it appears: an approval the person already pressed in the locked wallet's window, the refusal of an ask that differs from it, and the checks each kind of ask must pass before it is answered without another press.
- */
-import { useEffect, useRef, useState } from 'react';
+/* When an ask is answered as it appears: only one that the person approved in the locked wallet's window. */
 import { originsFor } from 'midnight-identity/profile/model';
-import { actionFor } from '../actions/registry.js';
+import { useEffect, useLayoutEffect, useReducer, useRef } from 'react';
 import { useText } from 'vaults-ui';
-import { noteWalletId, whyNotThisWallet } from '../lib/signed-in-here.js';
-import { openWalletId } from '../accounts/wallets-held.js';
-import { takeApprovalBeforeThePasskey, useAnswerAtOnce } from '../framing.js';
-import { slotIsQuiet } from './approve-slot.js';
-import type { ApproveInputs } from './approve-inputs.js';
-import type { ApproveState, WhatIsAsked } from './approve-state.js';
-import type { Answers } from './approve-answers.js';
-import type { KeyAnswers } from './approve-key-answers.js';
 
-/**
- * No silent disclosure. A remembered grant pre-ticks the boxes and never skips the press. A disclosure or a join is
- * always answered by a press on this screen, because what is sent is chosen here, and so is a committee change,
- * because the keys it adds and removes are read and shown here. A sign-in, an unlock or a keyring ask may instead be
- * answered by the Approve the person pressed in the locked wallet's window for exactly the same ask
- * (`takeApprovalBeforeThePasskey`).
- */
+import { actionFor } from '../actions/registry.js';
+import { takeApprovalBeforeThePasskey, useAnswerAtOnce } from '../framing.js';
+import { whyNotThisWallet } from '../lib/signed-in-here.js';
+import type { Answers } from './approve-answers.js';
+import type { ApproveInputs } from './approve-inputs.js';
+import type { KeyAnswers } from './approve-key-answers.js';
+import { slotIsQuiet } from './approve-slot.js';
+import type { ApproveState, WhatIsAsked } from './approve-state.js';
+
+type Taken = ReturnType<typeof takeApprovalBeforeThePasskey>;
+
+/** A sign-in, an unlock or a keyring ask may be answered by the Approve pressed in the locked window, for exactly
+ * that ask. A disclosure, a join and a committee change need a press here. */
 export function useAtOnce(a: ApproveInputs & ApproveState & WhatIsAsked & Answers & KeyAnswers) {
   const {
-    port,
     channel,
     profile,
     opened,
@@ -38,38 +32,22 @@ export function useAtOnce(a: ApproveInputs & ApproveState & WhatIsAsked & Answer
     addressesHeld,
     releaseKeyring
   } = a;
-  /*
-   * **AN ASK APPROVED BEFORE THE PASSKEY IS ANSWERED HERE WITHOUT ANOTHER PRESS** - only the identical ask
-   * (`takeApprovalBeforeThePasskey`), and only once every check its own button waits for agrees and nothing warns
-   * that the window before the passkey could not show: a company's key given to another page before, or an address
-   * another site already has. Those need this wallet open to know, so when one appears the screen stays, with the
-   * warning above its button. **An ask that differs from the one approved** - the page swapped it in after the
-   * passkey - is refused at once and said to be so: it is never shown with its own button as if it were what the
-   * person approved.
-   */
+  /* Only the identical ask, and only once every check that its button waits for agrees and nothing warns that the
+   * locked window could not show. Otherwise it waits here for a press. */
   const say = useText();
-  const [atOnce, setAtOnce] = useState(false);
-  const [swapped, setSwapped] = useState(false);
+  // The first approval taken stands, whatever the page sends after it.
+  const [taken, take] = useReducer((was: Taken, now: Taken): Taken => (was === 'none' ? now : was), 'none');
+  const [atOnce, swapped] = [taken === 'approved', taken === 'other'];
   const channelNow = useRef(channel);
-  channelNow.current = channel;
+  useLayoutEffect(() => {
+    channelNow.current = channel;
+  }, [channel]);
   useEffect(() => {
     if (request === null) return;
     const approval = takeApprovalBeforeThePasskey(request);
-    if (approval === 'approved') setAtOnce(true);
-    if (approval === 'other') {
-      channelNow.current?.refuse('declined');
-      setSwapped(true);
-    }
-    /* A page's last sign-in recorded before wallets' places were kept gains this wallet's place, when this is the
-     * wallet it names, so the next ask from that page opens it without the list. */
-    if (request.kind !== 'sign-in') {
-      try {
-        noteWalletId(port, request.requester.origin, thisWallet, openWalletId());
-      } catch {
-        /* the next ask shows the list again */
-      }
-    }
-  }, [request, port, thisWallet]);
+    take(approval);
+    if (approval === 'other') channelNow.current?.refuse('declined');
+  }, [request]);
   /* An action this wallet has no definition for is refused at once, as the window before the passkey refuses it. */
   const actNotRun = request !== null && request.kind === 'act' && actionFor(request.intent.name) === null;
   useEffect(() => {
@@ -88,7 +66,7 @@ export function useAtOnce(a: ApproveInputs & ApproveState & WhatIsAsked & Answer
   const otherWalletSignedIn =
     request !== null &&
     (request.kind === 'unlock' || (request.kind === 'keyring' && request.signedInAs === null)) &&
-    whyNotThisWallet(port, request.requester.origin, thisWallet) !== null;
+    whyNotThisWallet(request.requester.origin, thisWallet) !== null;
   useAnswerAtOnce(atOnce && request?.kind === 'sign-in', consent.ok && slotQuiet, approve);
   useAnswerAtOnce(
     atOnce && request?.kind === 'unlock',

@@ -1,5 +1,6 @@
 import type * as DeviceVaultHoldingsModule from 'vaults-web-shared/device-vault-holdings.js';
-import type { CoinsKeptHere } from 'vaults-web-shared/vault-coins-kept-here.js';
+import { openerFrom } from 'vaults-web-shared/in-flight-on-this-device.js';
+import { coinsKeptOnThisDevice } from 'vaults-web-shared/vault-coins-kept-here.js';
 import type * as VaultNotesHereModule from 'vaults-web-shared/vault-notes-here.js';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -9,8 +10,7 @@ import {
   aOneOffPaymentReach,
   aStepContext,
   intent,
-  judgesServing,
-  keptInMemory
+  judgesServing
 } from './a-company-reach.test-support.js';
 
 /*
@@ -52,7 +52,7 @@ const { raiseDoorsFor } = await import('./one-off-payment-doors.js');
 
 const VAULT = 'd1'.repeat(32);
 const directory = await aDirectoryWith('acc_1', []);
-const COINS: CoinsKeptHere = { coins: async () => [], keep: async () => undefined };
+const COIN = { nonce: '0c'.repeat(32), token: '0d'.repeat(32), value: '7' };
 
 describe("a one-off payment's holdings are read with a door that files the vault again", () => {
   it('files the pool again on this seat and the kept coins, and hands back the notes and what a seat that left filed', async () => {
@@ -63,7 +63,7 @@ describe("a one-off payment's holdings are read with a door that files the vault
         leavesFor: () => async () => []
       })
     });
-    const reach = aOneOffPaymentReach({ kept: (opener) => ({ ...keptInMemory(opener), coins: COINS }) });
+    const reach = aOneOffPaymentReach();
     const pure = await pureCircuits();
     const ctx = aStepContext({
       intent: intent('one-off-payment', {}),
@@ -79,7 +79,8 @@ describe("a one-off payment's holdings are read with a door that files the vault
     expect(t.rebuilt.map((x) => x.vault)).toEqual([VAULT]);
     /* RED WHEN: the pool is filed again without this seat or without the coins this wallet kept, so a deposit only it knows is lost. */
     expect(typeof t.rebuilt[0]!.doors.seatHere).toBe('function');
-    expect(t.rebuilt[0]!.doors.kept).toBe(COINS);
+    await coinsKeptOnThisDevice(r.onDevice, openerFrom(r.companyKey)).keep(VAULT, [COIN]);
+    expect((await t.rebuilt[0]!.doors.kept!.coins(VAULT)).coins).toEqual([COIN]);
     /* RED WHEN: what a seat that left filed is held against a payment the same call's rebuild has already filed again. */
     expect(filed).toEqual({
       answer: 'the-newest',
