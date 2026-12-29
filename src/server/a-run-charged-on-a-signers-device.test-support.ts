@@ -1,14 +1,13 @@
 /** A seat's device as a test charges a run on it: its vault worker stood in, and the charge taken by the test's chain. */
-import { inFlightInMemory, sealedOnThisDevice } from 'vaults-web-shared/in-flight-on-this-device.js';
 import { type ChargeDoors, type ChargeInFlight, type chargeTheRunHere } from 'vaults-web-shared/run-charged-here.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
+import { inFlightInMemory } from 'vaults-web-shared/vault-operation.test-support.js';
 
 import {
   ADDRESS,
   chargedOnChain,
   CO,
   KEY,
-  recordsSecretOf,
   type Seat,
   takenByTheChain
 } from './a-company-whose-signers-change-on-the-chain.test-support.js';
@@ -57,11 +56,7 @@ export const chargingOn = (
       chargedOnChain.has(String(input.proposal).toLowerCase()) ? 'charged' : 'open'
   },
   handOver: takenByTheChain,
-  chargesInFlight: sealedOnThisDevice<ChargeInFlight>(
-    inFlightInMemory(),
-    { signerId: s.seat, wrappingSecret: recordsSecretOf(s) },
-    'charge'
-  ),
+  chargesInFlight: inFlightInMemory<ChargeInFlight>(),
   sleep: async () => undefined,
   waitMs: 40,
   everyMs: 1

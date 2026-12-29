@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://identity.payroll.example/"}
-import { IDBFactory } from 'fake-indexeddb';
 import type * as MidnightIdentity from 'midnight-identity';
 import type * as ActIntents from 'midnight-identity/profile/act-intents';
 import { useEffect } from 'react';
@@ -208,9 +207,9 @@ import {
   PROGRESS_SCHEMA,
   READY_PING
 } from 'midnight-identity/profile/channel';
+import { walletIdOf } from 'midnight-identity/store';
 
-import { savePasskey, saveSecret, saveWalletName } from '../accounts/storage.js';
-import { forgetOpenWallet } from '../accounts/wallets-held.js';
+import { nameWallet } from '../accounts/wallet-names.js';
 import { App } from '../app.js';
 import { DWELL_MS } from '../framing.js';
 import { forgetApprovalBeforeThePasskey } from '../framing.js';
@@ -218,9 +217,10 @@ import en from '../locales/en.json';
 import { Approve } from '../screens/approve.js';
 import { ActOver } from '../screens/ask-over.js';
 import { SessionProvider, useSession } from '../session.js';
+import { aBrowserWith } from '../testing/open-wallet.js';
 import { act } from '../testing/render.js';
 import { settled } from '../testing/settled-channel.js';
-import { watchedStore } from '../testing/settled-store.js';
+import { aFreshBrowser, aWalletHere } from '../testing/wallets-here.js';
 import { type EndedHere, forgetTheEnd } from './ended-here.js';
 
 const ASKER = 'https://app.payroll.example';
@@ -258,9 +258,8 @@ const passkeyAnswers = (credentialId: string): void => {
 };
 const putWallet = async (): Promise<void> => {
   const secret = newSecret();
-  const id = await saveSecret(secret);
-  saveWalletName(secret, 'Everyday');
-  savePasskey(passkeyFixture('cred-a'), id);
+  await aWalletHere({ secret, passkeys: [passkeyFixture('cred-a')] });
+  await nameWallet(walletIdOf(secret), 'Everyday');
 };
 
 let asked = 0;
@@ -356,9 +355,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   mockUsePasskey.mockReset();
   mockVerifyAssertion.mockReset();
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
-  forgetOpenWallet();
+  await aFreshBrowser();
   forgetApprovalBeforeThePasskey();
   forgetTheEnd();
   posted = [];
@@ -891,19 +888,13 @@ describe("a framed wallet's Confirm is held like its Approve, from the moment it
         })
     );
   const toTheConfirm = async (): Promise<HTMLButtonElement> => {
+    await aBrowserWith(SECRET);
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 460 });
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: 720 });
     const { view, ask } = framedPage();
     render(
       <SessionProvider>
-        <Approve
-          identity={identity}
-          secret={SECRET}
-          port={watchedStore()}
-          view={view}
-          now={() => Date.now()}
-          embedder={ASKER}
-        />
+        <Approve identity={identity} secret={SECRET} view={view} now={() => Date.now()} embedder={ASKER} />
       </SessionProvider>
     );
     ask({ ...actAsk(), intent: { name: 'read-then-sign', vault: VAULT } });

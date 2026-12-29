@@ -1,56 +1,18 @@
-import { useState } from 'react';
-import type { ReactNode } from 'react';
+/** Putting a wallet back from its pieces. */
 import { progress } from 'midnight-identity';
-import { hrefOf } from '../routes.js';
-import { useSession } from '../session.js';
-import type { Session } from '../session.js';
-import type { RegistryFinder } from '../chain/private-registry-on-chain.js';
-import { CompaniesFoundAgain, liveFind } from './companies-found-again.js';
-import { ErrorNote, Moon, StatusNote, WalletNameField } from '../components/ui.js';
+import type { ReactNode } from 'react';
+import { useState } from 'react';
 
-/**
- * RECOVERY — a resumable process with states, never a function call (§7.11).
- * The recovery in progress lives in the provider, so leaving this screen and coming back
- * loses nothing; a RELOAD loses the gathered pieces on purpose, because a
- * recovery in progress holds threshold-many pieces — the whole secret — and
- * writing that anywhere unsealed is forbidden (`SECURITY.md`). The
- * screen says so rather than letting a person find out — and says the other
- * half too (§7.15): a recovery in progress cannot travel, so if the last piece is on
- * another machine, the CARDS go there.
- *
- * The threshold comes off the pieces themselves and they are held to agreeing
- * a piece the library cannot read is refused at the door in
- * its own words; a piece from a different set is refused at the rebuild;
- * cancelling drops the gathered pieces. Every error is shown verbatim.
- *
- * AND FINISHING IS A LANDING, ANSWERED RATHER THAN WARNED ABOUT.
- *
- * **THE MOST DANGEROUS SENTENCE ON THIS SCREEN IS RETIRED.** Until this change
- * finishing a recovery could destroy something that was working: one browser
- * held one wallet, so the recovered account took the stored one's place, and
- * this screen carried two warning paragraphs and an explicit confirm — three
- * variants of it, because a wallet with no piece map was a different loss from
- * a wallet with one.
- *
- * **A recovery now lands in a compartment of its own** (`storage.ts`,
- * `slotForLanding`), so there is nothing here to replace and nothing for a
- * confirm to stand in front of. The design asks that
- * the screen *"make that plain before the passkey ceremony, not after"*, and
- * that is what the paragraph below now does: it names what this browser
- * already holds and says, in the same breath, that none of it is going
- * anywhere.
- *
- * THE ONE CASE THAT IS STILL WORTH A SENTENCE is the pieces belonging to a
- * wallet this browser ALREADY holds. That re-seals it in place rather than
- * adding a second copy of it, and it replaces that wallet's passkey —
- * both true, neither destructive, and a person who is not told will read the
- * unchanged wallet count as a failure.
- *
- * ONCE THE RECOVERED WALLET IS OPEN HERE, it lists the companies its own registry
- * entries name and the chain bears out (`CompaniesFoundAgain`), read from the
- * chain alone. It keeps nothing: this screen holds no saved keys, so the first
- * action for a company found keeps its account then.
- */
+import type { RegistryFinder } from '../chain/private-registry-on-chain.js';
+import { AlreadyHere, KeptHere, NothingHere } from '../components/already-here.js';
+import { ErrorNote, StatusNote, WalletNameField } from '../components/ui.js';
+import { hrefOf } from '../routes.js';
+import type { Session } from '../session.js';
+import { useSession } from '../session.js';
+import { CompaniesFoundAgain, liveFind } from './companies-found-again.js';
+
+/** Putting a wallet back from its pieces. The pieces live in memory alone, so another screen keeps them and a
+ * reload drops them: together they are the whole secret. */
 export function Recover({ find = liveFind }: { readonly find?: RegistryFinder } = {}): ReactNode {
   const {
     recovery,
@@ -145,54 +107,20 @@ function RecoveryFinished({
   error,
   find
 }: Pick<Session, 'recovery' | 'phase' | 'error'> & { readonly find: RegistryFinder }): ReactNode {
-  /* The rebuild and the gate are two different facts, and this
-   * screen says each as its own. The rebuild is done — that is what
-   * `completed` means. Whether THIS MACHINE can open the account is the
-   * ceremony's outcome, read off the phase, never assumed from the
-   * rebuild. */
-  const opened = phase.name === 'unlocked';
+  /* Whether this device can open the wallet is read off the phase, never taken from the rebuild. */
   return (
-    <div className="hero">
-      <Moon large />
-      <h1>
-        {opened && (
-          <>
-            <span className="ok" aria-hidden="true">
-              ✓
-            </span>{' '}
-          </>
-        )}
-        The account is back{opened ? '.' : ' — one step left.'}
-      </h1>
-      <p className="lede">
-        Rebuilt from {recovery?.usedCount} pieces and sealed on this machine. The pieces themselves stay wherever they
-        are — this changed nothing about them.
-      </p>
-      {phase.name === 'unlocked' ? (
-        <>
-          <p className="muted">A new passkey opens it here.</p>
-          <CompaniesFoundAgain identity={phase.identity} find={find} />
-        </>
-      ) : (
-        <>
-          <p className="warn-text small">
-            The passkey for this machine was <strong>not</strong> made — that step did not finish:
-          </p>
-          <ErrorNote message={error} />
-          <p className="muted small">
-            The account itself is safely sealed here. The wallet screen offers &ldquo;Make a new passkey for this
-            wallet&rdquo; — that finishes the job.
-          </p>
-        </>
-      )}
-      <p>
-        <a href={hrefOf('home')}>
-          <button type="button" className="primary">
-            Go to your wallet
-          </button>
-        </a>
-      </p>
-    </div>
+    <KeptHere
+      title="The account is back"
+      how={
+        `Rebuilt from ${recovery?.usedCount} pieces and sealed on this machine. The pieces themselves stay ` +
+        'wherever they are — this changed nothing about them.'
+      }
+      what="account"
+      opened={phase.name === 'unlocked'}
+      error={error}
+    >
+      {phase.name === 'unlocked' && <CompaniesFoundAgain identity={phase.identity} find={find} />}
+    </KeptHere>
   );
 }
 
@@ -283,20 +211,8 @@ function FinishHere({
   finishRecovery,
   wallets
 }: Pick<Session, 'busy' | 'finishRecovery' | 'wallets'>): ReactNode {
-  /* A WALLET COMING BACK, WHICH IS NOT THE SAME QUESTION AS A NEW ONE.
-   * The person may or may not remember what they called it, and this browser
-   * usually has never heard of it; so the field is offered empty, and leaving
-   * it empty KEEPS whatever this browser already holds for this very secret
-   * (fingerprint-checked in `session.tsx`) rather than erasing it. */
+  /* Left empty, the name keeps whatever this browser already holds for the same wallet. */
   const [walletName, setWalletName] = useState('');
-
-  /* WHAT THIS BROWSER ALREADY HOLDS, to be named rather than warned
-   * about. The list comes from the provider, which reads the records; the name
-   * of each is `walletNameOnRecord` scoped to its compartment, which is the
-   * unchecked reader `storage.ts` documents for exactly this — talking ABOUT
-   * a wallet whose secret is sealed. A wallet with no name falls back to a
-   * phrase, never to silence. */
-  const already = wallets.map((wallet, i) => wallet.name ?? `an unnamed wallet (${i + 1})`);
 
   return (
     <div style={{ marginTop: '0.75rem' }}>
@@ -324,25 +240,11 @@ function FinishHere({
       >
         Put the account back on this machine
       </button>
-      {already.length === 0 ? (
-        <p className="faint small" style={{ marginTop: '0.5rem' }}>
-          Nothing is stored in this browser, so nothing is replaced. A new passkey is made for this machine as part of
-          finishing.
-        </p>
+      {wallets.length === 0 ? (
+        <NothingHere />
       ) : (
         <>
-          {/* SAID BEFORE THE CEREMONY, AND IT IS NOW GOOD NEWS.
-           * The two warning paragraphs and the confirm that stood
-           * here refused a destruction that can no longer happen. */}
-          <p className="small" style={{ marginTop: '0.5rem' }}>
-            <strong>
-              This browser already holds {already.length === 1 ? 'one wallet' : `${already.length} wallets`}:{' '}
-              {already.join(', ')}.
-            </strong>{' '}
-            The recovered account is added <em>beside</em> {already.length === 1 ? 'it' : 'them'}. Nothing stored here
-            is replaced and nothing here is lost — this browser holds several wallets and opens one at a time, and after
-            finishing the recovered one is the one that is open.
-          </p>
+          <AlreadyHere wallets={wallets} coming="The recovered account" />
           <p className="faint small">
             If these pieces belong to a wallet this browser already holds, finishing re-seals that same wallet rather
             than adding a second copy of it — and the passkey made here replaces the one it had. A new passkey is made

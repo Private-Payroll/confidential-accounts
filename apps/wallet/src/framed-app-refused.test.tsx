@@ -1,20 +1,16 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from './testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * FRAMED, BEFORE ANYTHING LOADS, AND BUILT FOR NO EMBEDDER. `window.parent` is
- * another window, which is what a frame is; this wallet names nobody who may
- * hold it.
- */
+import { render, screen } from './testing/render.js';
+
+/* Framed before anything loads: `window.parent` is another window, and this wallet names nobody who may hold it. */
 vi.hoisted(() => {
   process.env['VITE_APP_ORIGIN'] = '';
-  Object.defineProperty(window, 'parent', { configurable: true, value: { postMessage: () => {} } });
+  Object.defineProperty(window, 'parent', { configurable: true, value: { postMessage: () => undefined } });
 });
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): void => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
@@ -22,16 +18,17 @@ vi.mock('midnight-identity/browser', () => ({
 
 import { Buffer as PolyfillBuffer } from 'buffer/';
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
-(globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
 
 import { App } from './app.js';
 import { SessionProvider } from './session.js';
+import { aFreshBrowser } from './testing/wallets-here.js';
 
-/**
- * **A WALLET FRAMED BY A PAGE IT WAS NOT BUILT FOR SHOWS NOTHING AND OFFERS ONE LINK.**
- * Every route, the reset and recovery screens among them, would otherwise be a
- * control that page could put under somebody's pointer.
- */
+beforeEach(async () => {
+  await aFreshBrowser();
+});
+
+/** A wallet framed by a page it was not built for offers one link alone: any other control could be put under a
+ * person's press. */
 describe('a wallet inside a page it was not built for', () => {
   for (const hash of ['#/approve', '#/settings', '#/recover', '#/kit']) {
     it(`${hash} renders the refusal and no control but the way out`, () => {

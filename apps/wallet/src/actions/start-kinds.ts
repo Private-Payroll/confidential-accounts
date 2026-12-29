@@ -22,7 +22,7 @@ import { SAID, START_STOP, VaultStartOwed } from 'vaults-web-shared/vault-start-
 import { approversHere, runsOutrunHere } from './approvers-here.js';
 import { governanceDoorsFor } from './company-doors-of-the-step.js';
 import { type CompanyChain, type CompanyReach } from './company-reach.js';
-import { type CreateVaultReach, seatsShownFor, vaultDoorsFor } from './create-vault.js';
+import { seatsShownFor, vaultDoorsFor } from './create-vault.js';
 import { codeOfError, type ShownLine, type StepContext, StepRefused, type Words } from './definition.js';
 import { type Handed, handOverMarked } from './hand-over-in-the-wallet.js';
 import { adopted } from './holders-moved-here.js';
@@ -31,11 +31,10 @@ import { type ApprovalStop, type CarryOut, carryStep, type ProposalKind } from '
 import { ActionStopped } from './run.js';
 import { vaultCalled } from './vault-named.js';
 
-/** What approving a round of a vault's start needs beyond the company: the vault secrets this wallet keeps, its indexer, and how to wait. */
+/** What approving a round of a vault's start needs beyond the company: its indexer, and how to wait. */
 export interface StartKindsReach {
   readonly chain: () => CompanyChain;
   readonly pause: (ms: number, signal: AbortSignal) => Promise<void>;
-  readonly secrets: CreateVaultReach['secrets'];
   /** The indexer the wallet reads a vault at, for who holds it; absent, a round of a vault's start is refused. */
   readonly indexerHttp?: string;
 }
@@ -83,7 +82,7 @@ function startKind(reach: StartKindsReach, round: StartRoundKind): ProposalKind 
           says: 'This wallet does not know the indexer it reads a vault at, so nothing was approved. Nothing was sent.'
         })
       );
-    const d = vaultDoorsFor(ctx, r, { secrets: reach.secrets, pause: reach.pause, indexerHttp: reach.indexerHttp });
+    const d = vaultDoorsFor(ctx, r, { pause: reach.pause, indexerHttp: reach.indexerHttp });
     return {
       ...d,
       handOver: handOverMarked(d.handOver, handed),

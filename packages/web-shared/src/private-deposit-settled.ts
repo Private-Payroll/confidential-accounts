@@ -2,7 +2,7 @@
 import { type Hex } from 'vaults-core/core/crypto.js';
 import { canNoLongerLand } from 'vaults-core/midnight/intent-lifetime.js';
 import { afterDeposit } from 'vaults-core/midnight/vault-note-deposit.js';
-import { isALostPoolRace } from 'vaults-core/midnight/vault-pool.js';
+import { isALostPoolRace, VaultPoolUnreadable } from 'vaults-core/midnight/vault-pool.js';
 
 import { letGo, overOnItsLine } from './deposit-line-ended.js';
 import type { Kept } from './in-flight-on-this-device.js';
@@ -129,8 +129,9 @@ export type EarlierDeposit =
       readonly unread: boolean;
     }
   | {
-      /** `owed-its-record`: it arrived, and the vault's record does not hold it yet. */
-      readonly now: 'arrived' | 'owed-its-record' | 'never-arrived';
+      /** `owed-its-record`: it arrived, and the vault's record does not hold it. `record-closed`: it arrived, and that
+       * record does not open for this seat yet, so whether it holds it is not known. */
+      readonly now: 'arrived' | 'owed-its-record' | 'record-closed' | 'never-arrived';
       readonly token: Hex;
       readonly value: string;
       /** The claim of the very record looked at, so the one told of is the one marked. */
@@ -153,6 +154,8 @@ export async function earlierDepositHere(doors: DepositSettlingDoors, vault: Hex
     };
   } catch (e) {
     if (e instanceof DepositStillInFlight) return { now: 'may-arrive', until: e.until, unread: e.unread };
+    /* The judge opens the vault's record only for a coin the chain shows was made in this vault. */
+    if (e instanceof VaultPoolUnreadable) return { now: 'record-closed', token, value, claim: d.claim };
     throw e;
   }
 }

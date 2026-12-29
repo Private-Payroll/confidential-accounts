@@ -2,9 +2,8 @@ import { intentShapeOf, routeOf } from 'midnight-identity/profile/request';
 import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import { SEALED_KEY_BYTES } from 'vaults-core/midnight/on-chain-seal.js';
 import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
-import type { DepositInFlight } from 'vaults-web-shared/private-deposit-in-flight.js';
 import type { AnsweredCall } from 'vaults-web-shared/service-asks.js';
-import { inFlightInMemory } from 'vaults-web-shared/vault-operation.test-support.js';
+import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import { NOT_SEALED } from 'vaults-web-shared/vault-records-filed-again-here.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -327,7 +326,6 @@ describe('a private deposit made after the head filed something', () => {
     const action = privateDepositAction({
       ...theActionsReach,
       balance: nothingElse('balancing a deposit'),
-      kept: () => ({ inFlight: inFlightInMemory<DepositInFlight>(), publicInFlight: inFlightInMemory() }),
       reachFor: async () => {
         reads += 1;
         return reachWith();
@@ -876,7 +874,14 @@ describe("THE STEP'S VIEW KNOWS THIS SEAT'S FILING KEY ONCE THE REACH HAS FOUND 
     const later: { filer?: string } = {};
     viewOfTheStep(
       ctx,
-      { accountId: 'acc_1', label: LABEL, account: ACCOUNT, chain: aChainServing({}), builder: THE_WALLETS_BUILDER },
+      {
+        accountId: 'acc_1',
+        label: LABEL,
+        account: ACCOUNT,
+        chain: aChainServing({}),
+        builder: THE_WALLETS_BUILDER,
+        treeKept: treeKeptInMemory()
+      },
       later
     );
     /* RED WHEN: a view takes a header's carried entries as its own before it knows whose they are. */

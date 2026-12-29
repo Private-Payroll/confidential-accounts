@@ -1,29 +1,16 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
-import { Buffer as PolyfillBuffer } from 'buffer/';
-import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
+/** The DUST address shown is the one the running wallet syncs. Nothing here touches the network. */
 import { DustSecretKey } from '@midnightntwrk/ledger-v9';
+import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { DustAddress, MidnightBech32m } from '@midnightntwrk/wallet-sdk-address-format';
-import { identityFromWords } from 'midnight-identity';
+import { Buffer as PolyfillBuffer } from 'buffer/';
 import type { Identity } from 'midnight-identity';
+import { identityFromWords } from 'midnight-identity';
+import { describe, expect, it } from 'vitest';
+
+import { WALLET_ACCOUNTS } from '../accounts/subwallets.js';
 import { NETWORK } from '../config.js';
 import { dustAddressFor, dustSecretKeyFor, dustWalletFor } from './dust.js';
-import { WALLET_ACCOUNTS } from '../accounts/subwallets.js';
-
-/*
- * THE DUST DOOR, HELD TO THE SAME BAR AS THE OTHER TWO.
- *
- * Same shape as `balance.test.tsx` §1.1 and `unshielded.test.ts`: the wallet
- * that SYNCS and the address the app derives must be the same wallet, proved
- * by asking the SDK wallet for its own address and comparing byte for byte.
- * The trap for DUST is the BYTES — `moneyAt(account).dust`, never the zswap
- * or night key: a wrong role derives a DUST address no chain event will ever
- * credit, and the fee tank reads zero for ever while generation accrues to
- * an address nobody displays.
- *
- * Nothing here touches the network: constructing the dust wallet and asking
- * its address is local, exactly as it is for the other two.
- */
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
@@ -31,10 +18,10 @@ const ours: Identity = identityFromWords(TEST_MNEMONIC);
 
 describe('the right DUST door — the address-agreement test', () => {
   it('the wallet that would sync IS the address the app derives, per account', async () => {
-    for (const account of [0, 2, 11]) {
+    for (const account of [0, 1, 10]) {
       const wallet = await dustWalletFor(ours, account);
       const fromWallet = MidnightBech32m.encode(NETWORK, await wallet.getAddress()).asString();
-      await wallet.stop().catch(() => {});
+      await wallet.stop().catch(() => undefined);
       expect(fromWallet).toBe(dustAddressFor(ours, account));
     }
   }, 60_000);
@@ -59,9 +46,8 @@ describe('the right DUST door — the address-agreement test', () => {
     }
   });
 
-  it('refuses the reserved account and slots the picker does not offer', async () => {
-    expect(() => dustSecretKeyFor(ours, 1)).toThrow(/authority/);
-    expect(() => dustSecretKeyFor(ours, 12)).toThrow(/not a wallet/);
-    await expect(dustWalletFor(ours, 1)).rejects.toThrow(/authority/);
+  it('refuses a slot the picker does not offer', async () => {
+    expect(() => dustSecretKeyFor(ours, 11)).toThrow(/not a wallet/);
+    await expect(dustWalletFor(ours, 11)).rejects.toThrow(/not a wallet/);
   });
 });

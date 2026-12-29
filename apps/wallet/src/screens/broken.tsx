@@ -1,44 +1,35 @@
-import { useState } from 'react';
+/** The screen for a wallet that nobody can open. */
+import type { StorageFailure } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
-import { hrefOf } from '../routes.js';
-import { useSession } from '../session.js';
-import { securedSetupOnRecord } from '../accounts/storage.js';
-import type { SecuredSetup } from '../accounts/storage.js';
+import { useState } from 'react';
+import { useText } from 'vaults-ui';
+
+import { piecesOf, type SecuredSetup } from '../accounts/pieces.js';
 import { PieceMap } from '../components/piece-map.js';
 import { ErrorNote, Moon } from '../components/ui.js';
+import { hrefOf } from '../routes.js';
+import { useSession } from '../session.js';
+import { WalletsHere } from './wallets-here.js';
 
-/**
- * Stored state nobody can open — the sealing key is gone, a record is
- * damaged, or the browser is refusing storage. Not retryable, so it is a
- * screen, not a red line: what happened, the map of where the pieces are if
- * one exists, and a door that works.
- *
- * AS AMENDED: what makes start-over dangerous is
- * not that recovery is unbuilt — it is that THIS BROWSER MAY HOLD THE ONLY
- * NOTE OF WHERE THE PIECES ARE. So the gate is the record, not a milestone:
- * no record on file → nothing to destroy → start over is offered; a record
- * on file → withheld until recovery is a working flow, and then only
- * behind the take-a-copy gate `StartOver` already implements. Gating on a
- * global flag instead of the record reproduced the fault — a refusal with no way
- * back — for exactly the person who had nothing to lose.
- */
-export function Broken({ message }: { readonly message: string }): ReactNode {
-  /* The compartment this window has open. Read during render, so it
-   * is synchronous and there is nothing to capture. */
-  const { walletId } = useSession();
-  const setup = securedSetupOnRecord(walletId);
+/** A wallet here that nobody can open, which no retry changes: what was found, where its pieces are, and the ways
+ * out. */
+export function Broken({ walletId, code }: { readonly walletId: string; readonly code: StorageFailure }): ReactNode {
+  const setup = piecesOf(walletId);
+  const say = useText();
   return (
     <>
       <div className="hero">
         <Moon large />
         <h1>This wallet can&rsquo;t be opened here any&nbsp;more.</h1>
       </div>
-      <ErrorNote message={message} />
+      <ErrorNote message={say(`store.${code}.says`)} />
       <p className="muted" style={{ marginTop: '1rem' }}>
-        The message above says exactly what was found — it is the storage&rsquo;s own words, and different causes say
-        different things. What they share: whatever is stored here can no longer open a wallet, and no retry changes
-        that. It does not touch the account itself — pieces placed elsewhere still work.
+        Nothing here can open this copy, and trying again will not help. Your money is still on the network. To reach
+        it, use your recovery pieces or another device that has this wallet.
       </p>
+
+      {/* One damaged wallet never hides the others that are here. */}
+      <WalletsHere />
 
       {setup && <PieceMap setup={setup} />}
 
@@ -48,8 +39,8 @@ export function Broken({ message }: { readonly message: string }): ReactNode {
         </h2>
         <p className="muted small" style={{ marginBottom: 0 }}>
           {setup
-            ? 'Enough of the pieces above put this account back — on this machine or any other.'
-            : 'If you placed recovery pieces from another machine, they put this account ' + 'back — here or there.'}
+            ? 'Enough of the pieces above put this wallet back, on this machine or any other.'
+            : 'If you placed recovery pieces from another machine, they put this wallet back, here or there.'}
         </p>
       </section>
 
@@ -58,8 +49,8 @@ export function Broken({ message }: { readonly message: string }): ReactNode {
           <a href={hrefOf('add-device')}>Bring it over from another device</a>
         </h2>
         <p className="muted small" style={{ marginBottom: 0 }}>
-          If another machine still opens this wallet, a scan and a two-digit check put it back on this one — the
-          unopenable copy here is replaced, behind its own warning.
+          If another device still opens this wallet, you can copy it back here. You compare a two digit number on both
+          screens.
         </p>
       </section>
 
@@ -68,13 +59,8 @@ export function Broken({ message }: { readonly message: string }): ReactNode {
   );
 }
 
-/**
- * The destructive door, both halves now live: with no piece map there
- * is nothing to destroy but unopenable ciphertext, so the door is open; with
- * a map on file — recovery being a real flow beside it — the door
- * exists BEHIND the take-a-copy gate, because this button deletes the only
- * note of where the pieces are.
- */
+/** This may erase the only note of where the pieces are, so where there is one the button comes after a copy of it
+ * was taken. */
 function StartOver({ setup }: { readonly setup: SecuredSetup | null }): ReactNode {
   const { startOver } = useSession();
   const [tookTheMap, setTookTheMap] = useState(setup === null);
@@ -83,16 +69,14 @@ function StartOver({ setup }: { readonly setup: SecuredSetup | null }): ReactNod
     <section className="card">
       <h2>Start over</h2>
       <p className="muted small">
-        {setup === null
-          ? 'Forgets the unopenable account and its passkey record, so this browser ' + 'can hold a wallet again.'
-          : 'Forgets the stored account, its passkey record, and the list of where ' +
-            'its pieces are, in this browser.'}
+        Removes this copy of the wallet, with its passkeys and its record of where your pieces are. Other wallets in
+        this browser stay.
       </p>
       {setup !== null && !tookTheMap && (
         <>
           <p className="warn-text small">
-            Copy or download the piece list above first — this browser is the only place it is written, and starting
-            over erases it.
+            Copy or download the piece list above first. This browser is the only place it is written, and starting over
+            erases it.
           </p>
           <button type="button" onClick={() => setTookTheMap(true)}>
             I have taken a copy of the list
@@ -107,17 +91,11 @@ function StartOver({ setup }: { readonly setup: SecuredSetup | null }): ReactNod
       {tookTheMap && confirming && (
         <>
           <p className="warn-text small">
-            {setup === null
-              ? 'This account was never secured from this browser, so there are no ' +
-                'pieces here to rebuild it from. Forgetting it is final: anything ' +
-                'ever paid to its address is gone for good, unless pieces were ' +
-                'placed somewhere else.'
-              : 'If your pieces are not placed somewhere safe, the account — and ' +
-                'anything ever paid to its address — is gone for good. There is ' +
-                'nothing to find later.'}
+            Do this only if you have recovery pieces or another device that opens this wallet. Without one of them the
+            money is lost for good.
           </p>
           <button type="button" className="danger" onClick={startOver}>
-            I understand — forget this account
+            Forget this wallet
           </button>{' '}
           <button type="button" className="quiet" onClick={() => setConfirming(false)}>
             Keep it

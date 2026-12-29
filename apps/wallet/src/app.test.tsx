@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from './testing/render.js';
@@ -24,14 +23,15 @@ import { verifyAssertion } from 'midnight-identity';
 import { usePasskey } from 'midnight-identity/browser';
 import { newSecret } from 'midnight-identity/keys/derivation';
 import type { Passkey } from 'midnight-identity/passkey/verify';
-import type { Placement } from 'midnight-identity/recovery/pieces';
-import { splitSecret } from 'midnight-identity/recovery/pieces';
+import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
 
-import { savePasskey, saveSecret, saveSecuredSetup } from './accounts/storage.js';
-import { ORIGINAL_SLOT } from './accounts/wallets-held.js';
+import { heldWallets } from './accounts/wallets-held.js';
 import { App } from './app.js';
 import { INDEXER_HOST } from './config.js';
 import { SessionProvider } from './session.js';
+import { aFreshBrowser, anotherTab, aWalletHere, rowEdited } from './testing/wallets-here.js';
+
+let browser: TestBrowser;
 
 /* jsdom is its own realm, where Node's `Buffer` fails the crypto libraries' `instanceof Uint8Array`. */
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
@@ -57,11 +57,6 @@ const anAssertionOf = (credentialId: string): Identity.AssertionInput => ({
   userHandle: 'person-1'
 });
 
-const PLACEMENTS: readonly Placement[] = [
-  { label: 'My Google account', holder: 'google:me' },
-  { label: 'Printed card', holder: 'paper' }
-];
-
 const mount = (): void => {
   render(
     <SessionProvider>
@@ -70,11 +65,10 @@ const mount = (): void => {
   );
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
-  localStorage.clear();
   window.location.hash = '#/';
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+  browser = await aFreshBrowser();
 });
 
 describe('each stored state renders its own screen', () => {
@@ -84,8 +78,7 @@ describe('each stored state renders its own screen', () => {
   });
 
   it('account + passkeys → locked, with the replacement door as a secondary act', async () => {
-    savePasskey(passkeyFixture('cred-1'), ORIGINAL_SLOT);
-    await saveSecret(newSecret());
+    await aWalletHere({ secret: newSecret(), passkeys: [passkeyFixture('cred-1')] });
     mount();
     expect(screen.getByText('Welcome back.')).toBeTruthy();
     /* Where someone lands when the credential is deleted from a
@@ -94,37 +87,44 @@ describe('each stored state renders its own screen', () => {
   });
 
   it('account, no passkey record → the missing-passkey screen', async () => {
-    await saveSecret(newSecret());
+    await aWalletHere({ secret: newSecret(), passkeys: [] });
     mount();
-    expect(screen.getByText(/Its passkey went missing/)).toBeTruthy();
+    expect(screen.getByText(/It has no passkey yet/)).toBeTruthy();
     expect(screen.getByText('Make a new passkey for this wallet')).toBeTruthy();
   });
 
   it('account, DAMAGED passkey record → the same screen, damaged variant', async () => {
-    await saveSecret(newSecret());
-    localStorage.setItem('midnight-identity:passkeys', 'not json');
+    await rowEdited(browser, await aWalletHere(), { passkeys: ['nonsense'] });
     mount();
     expect(screen.getByText(/Its passkey record is damaged/)).toBeTruthy();
-    expect(screen.getByText('Discard the damaged record and make a new passkey')).toBeTruthy();
+    expect(screen.getByText('Make a new passkey for this wallet')).toBeTruthy();
     /* NOT the gravestone: the account behind this screen is alive. */
     expect(screen.queryByText(/can’t be opened here any/)).toBeNull();
   });
 
-  it('passkeys, no account → the reverse screen', () => {
-    savePasskey(passkeyFixture('cred-stale'), ORIGINAL_SLOT);
-    mount();
-    expect(screen.getByText('A passkey, but no wallet behind it.')).toBeTruthy();
-  });
-
-  it('unparseable keyring → broken, with the storage message', () => {
-    localStorage.setItem('midnight-identity:keyring', 'not a record {{{');
+  it('unparseable keyring → broken, with the storage message', async () => {
+    await rowEdited(browser, await aWalletHere(), { root: 'nonsense' });
     mount();
     expect(screen.getByText(/can’t be opened here any/)).toBeTruthy();
     expect(screen.getByText(/damaged/)).toBeTruthy();
   });
 
-  it('broken does NOT own the two doors out of it: recover and add-device render', () => {
-    localStorage.setItem('midnight-identity:keyring', 'not a record {{{');
+  it('a yes to forgetting one damaged wallet is not left standing for the next one', async () => {
+    await rowEdited(browser, await aWalletHere(), { root: 'nonsense' });
+    const shownFirst = await aWalletHere();
+    await rowEdited(browser, shownFirst, { root: 'nonsense' });
+    mount();
+    fireEvent.click(screen.getByText('Start over…'));
+    expect(screen.getByText('Forget this wallet')).toBeTruthy();
+    await anotherTab(browser).forgetWallet(shownFirst);
+    await waitFor(() => expect(heldWallets()).toHaveLength(1));
+    // RED WHEN: the screen for the second wallet opens on the last button before it is forgotten.
+    await waitFor(() => expect(screen.queryByText('Forget this wallet')).toBeNull());
+    expect(screen.getByText('Start over…')).toBeTruthy();
+  });
+
+  it('broken does NOT own the two doors out of it: recover and add-device render', async () => {
+    await rowEdited(browser, await aWalletHere(), { root: 'nonsense' });
     window.location.hash = '#/add-device';
     mount();
     /* The receive flow, not the gravestone — its landing gate names what is
@@ -134,41 +134,11 @@ describe('each stored state renders its own screen', () => {
   });
 });
 
-describe('the take-a-copy gate on passkey-no-account, pinned at the screen', () => {
-  it('with a map on file: no Start fresh until the copy is attested', async () => {
-    savePasskey(passkeyFixture('cred-stale'), ORIGINAL_SLOT);
-    const gone = newSecret();
-    await saveSecuredSetup(gone, await splitSecret(gone, PLACEMENTS, 2), { 'google:me': 'never', paper: null });
-    mount();
-    /* The map is there, with its copy and download. */
-    expect(await screen.findByText('Where your pieces are')).toBeTruthy();
-    expect(screen.getByText('Copy this list')).toBeTruthy();
-    expect(screen.getByText('Download it')).toBeTruthy();
-    /* The destructive step is not offered until the copy is attested. */
-    expect(screen.queryByText('Start fresh…')).toBeNull();
-    fireEvent.click(screen.getByText('I have taken a copy of the list'));
-    expect(screen.getByText('Start fresh…')).toBeTruthy();
-    /* And it is still a second, explicit confirmation after that. */
-    fireEvent.click(screen.getByText('Start fresh…'));
-    expect(screen.getByText('Create a new wallet')).toBeTruthy();
-    fireEvent.click(screen.getByText('Keep things as they are'));
-    expect(screen.queryByText('Create a new wallet')).toBeNull();
-  });
-
-  it('with no map: no gate to attest, straight to the two-step confirm', () => {
-    savePasskey(passkeyFixture('cred-stale'), ORIGINAL_SLOT);
-    mount();
-    expect(screen.queryByText(/taken a copy of the list/)).toBeNull();
-    expect(screen.getByText('Start fresh…')).toBeTruthy();
-  });
-});
-
 describe('the recover route refuses to open over a live wallet', () => {
   it('unlocked with no session in flight: #/recover shows the wallet, not a gathering screen', async () => {
     /* A stale link or the Back button must not stand a person in front of a
      * primary button whose landing replaces the wallet that is open. */
-    savePasskey(passkeyFixture('cred-1'), ORIGINAL_SLOT);
-    await saveSecret(newSecret());
+    await aWalletHere({ secret: newSecret(), passkeys: [passkeyFixture('cred-1')] });
     vi.mocked(usePasskey).mockResolvedValue(anAssertionOf('cred-1'));
     vi.mocked(verifyAssertion).mockResolvedValue({
       personHandle: 'person-1',
@@ -201,7 +171,7 @@ describe('navigation moves focus to the new screen — keyboard and screen reade
   });
 });
 
-describe('recovery is resumable across navigation — §7.11', () => {
+describe('recovery is resumable across navigation', () => {
   it('gathered pieces survive leaving the screen and coming back (and not a reload)', async () => {
     const { splitSecret: split } = await import('midnight-identity/recovery/pieces');
     const { toBase64Url: b64 } = await import('midnight-identity/passkey/bytes');

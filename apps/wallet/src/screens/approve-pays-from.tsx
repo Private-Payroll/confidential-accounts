@@ -1,33 +1,27 @@
-/*
- * What the opened window says about the account an ask that pays pays from: the account picked before the passkey,
- * named; this open wallet's accounts to pick from when none was picked; or a refusal when another wallet opened.
- */
-import { useState } from 'react';
-import type { ReactNode } from 'react';
-import { Button, Section, useText } from 'vaults-ui';
-import type { Ask } from 'midnight-identity/profile/request';
+/* Which account an ask that pays pays from: the one picked before the passkey, one picked here, or a refusal when
+ * another wallet opened than the one picked. */
 import type { Secret } from 'midnight-identity/keys/derivation';
-import { useSession } from '../session.js';
-import { walletNameOf } from '../accounts/storage.js';
-import { loadSubwallets } from '../accounts/subwallet-record.js';
-import { MAIN_ACCOUNT, WALLET_ACCOUNTS, displayNameOf } from '../accounts/subwallets.js';
-import { openWalletId } from '../accounts/wallets-held.js';
-import { StatusAlert } from '../components/status.js';
-import { OFFERED, keepPayingPick, paysFrom } from './paying-pick.js';
-import type { PaysFrom } from './paying-pick.js';
-import { paysCoins } from './approve-slot.js';
+import type { Ask } from 'midnight-identity/profile/request';
+import { walletIdOf } from 'midnight-identity/store';
+import type { ReactNode } from 'react';
+import { useState } from 'react';
+import { Button, Section, useText } from 'vaults-ui';
 
-/**
- * The words for what an ask that pays takes from the account picked: the key as it is for coins, and its `-fee` form
- * for an ask whose only cost from that account is a network fee not covered for the person.
- */
+import { displayNameOf, MAIN_ACCOUNT, WALLET_ACCOUNTS } from '../accounts/subwallets.js';
+import { accountNamesOf, walletNameOf } from '../accounts/wallet-names.js';
+import { StatusAlert } from '../components/status.js';
+import { useSession } from '../session.js';
+import { paysCoins } from './approve-slot.js';
+import type { PaysFrom } from './paying-pick.js';
+import { keepPayingPick, OFFERED, paysFrom } from './paying-pick.js';
+
+/** The words for what an ask takes from its account: `key` for coins, its `-fee` form where only a network fee may
+ * be paid. */
 export const paidWords = (request: Ask, key: 'ask.pays.choose-why' | 'ask.pays.choose-open'): string =>
   paysCoins(request) ? key : `${key}-fee`;
 
-/**
- * How the account an ask pays from came to be its account: picked in the window before the passkey, picked here in a
- * wallet already open, or left on the account this wallet offers the site, which only an ask paying a fee is.
- */
+/** How the account came to be picked: before the passkey, here in an open wallet, or left as offered, for a fee
+ * alone. */
 export type PickedHow = 'before' | 'here' | 'offered';
 
 /** The line naming the account an ask pays from, for what it pays and how that account came to be picked. */
@@ -36,10 +30,7 @@ const paysFromWords = (request: Ask, how: PickedHow): string => {
   return how === 'before' ? what : `${what}-${how}`;
 };
 
-/**
- * The account the ask pays from, and the wallet it is in, by name; and, when other sites already hold that account's
- * address, which ones, so the press is made knowing it.
- */
+/** The account that pays and its wallet, by name, and which other sites already hold its address. */
 export function PaysFromAccount({
   request,
   how,
@@ -57,11 +48,14 @@ export function PaysFromAccount({
   readonly recordUnread?: boolean;
 }): ReactNode {
   const t = useText();
-  const wallet = walletNameOf(secret) ?? t('ask.pays.this-wallet');
+  const wallet = walletNameOf(walletIdOf(secret)) ?? t('ask.pays.this-wallet');
   return (
     <>
       <p className="m-0 text-sm" data-pays-from-account>
-        {t(paysFromWords(request, how), { account: displayNameOf(account, loadSubwallets(secret).names), wallet })}
+        {t(paysFromWords(request, how), {
+          account: displayNameOf(account, accountNamesOf(walletIdOf(secret))),
+          wallet
+        })}
       </p>
       {recordUnread && (
         <p className="m-0 text-sm" data-pays-from-record-unread>
@@ -84,11 +78,8 @@ export function PaysFromAccount({
   );
 }
 
-/**
- * An ask that pays with no account to pay from: none was picked for this ask before the passkey, or the wallet the
- * passkey opened is not the one picked. Nothing runs. Pick again locks this wallet, so the window before the passkey
- * shows the list again for the same ask; Decline answers declined.
- */
+/** Nothing runs: no account was picked, or another wallet opened. Picking again locks this wallet, so the window
+ * before the passkey shows its list for the same ask. */
 export function PaysFromRefused({
   why,
   onDecline
@@ -117,16 +108,8 @@ export function PaysFromRefused({
   );
 }
 
-/** The account an ask that pays pays from in the wallet open now, taken once for this ask (`paysFrom`). */
-const paidFromOpen = (request: Ask, thisWallet: string): PaysFrom =>
-  paysFrom(request, { walletId: openWalletId(), fingerprint: thisWallet });
-
-/**
- * An ask that pays runs only from an account picked for it. Picked before the passkey, it runs at once; reaching a
- * wallet already open, with none picked, this wallet's accounts are listed and nothing runs until the person picks
- * one and presses; another wallet opened than the one picked is refused. A pick left on the account offered to the
- * site runs from that account once this wallet's record is read, and nothing runs before.
- */
+/** An ask that pays runs only from an account picked for it, before the passkey or here. The account offered to the
+ * site is used only once this wallet's record is read. */
 export function PaysWhenPicked(props: PaysWhenPickedProps): ReactNode {
   /* Each ask, in each wallet, is judged afresh: a pick kept for one ask never carries into the next. */
   return <PaysWhenPickedFor key={`${props.request.nonce}:${props.thisWallet}`} {...props} />;
@@ -151,7 +134,7 @@ function PaysWhenPickedFor({
   offered
 }: PaysWhenPickedProps): ReactNode {
   const t = useText();
-  const [pays, setPays] = useState<PaysFrom>(() => paidFromOpen(request, thisWallet));
+  const [pays, setPays] = useState<PaysFrom>(() => paysFrom(request, thisWallet));
   const [pickedHere, setPickedHere] = useState(false);
   if (pays.of === 'another-wallet') return <PaysFromRefused why="another-wallet" onDecline={onDecline} />;
   /* The account offered to the site is read from this wallet's record, so nothing runs or is offered before it is. */
@@ -168,9 +151,9 @@ function PaysWhenPickedFor({
       : render(pays.account, pickedHere ? 'here' : 'before');
   }
   const pick = (account: number): void => {
-    keepPayingPick(request, { walletId: openWalletId(), fingerprint: thisWallet, account });
+    keepPayingPick(request, { walletId: thisWallet, account });
     setPickedHere(true);
-    setPays(paidFromOpen(request, thisWallet));
+    setPays(paysFrom(request, thisWallet));
   };
   /* An ask that pays only a fee starts on the account offered to the site; one that pays coins on the main account. */
   const first = paysCoins(request) || offered === null ? MAIN_ACCOUNT : offered;
@@ -192,7 +175,7 @@ function PickInOpenWallet({
 }): ReactNode {
   const t = useText();
   const [account, setAccount] = useState<number>(first);
-  const { names } = loadSubwallets(secret);
+  const names = accountNamesOf(walletIdOf(secret));
   return (
     <Section
       list={false}
@@ -223,10 +206,7 @@ function PickInOpenWallet({
   );
 }
 
-/**
- * A wallet's accounts as one choice each, by name: the list the window before the passkey shows for every wallet,
- * and the one an open wallet shows when no account was picked for the ask.
- */
+/** A wallet's accounts as one choice each, by name, for the window before the passkey and for an open wallet. */
 export function AccountChoices({
   names,
   group,

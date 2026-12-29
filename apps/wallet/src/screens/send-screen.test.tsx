@@ -3,17 +3,21 @@ import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { Buffer as PolyfillBuffer } from 'buffer/';
 import type { Identity, Secret } from 'midnight-identity';
 import { addressFor, identityFromWords, newSecret, secretFromWords } from 'midnight-identity';
+import { walletIdOf } from 'midnight-identity/store';
 import { NETWORK_IDS, networkRecord } from 'vaults-core/core/networks.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { saveLastUsedWallet } from '../accounts/storage.js';
+import { openAccount } from '../accounts/wallet-names.js';
 import { dustAddressFor } from '../chain/dust.js';
+import { type SendRefusal, throwawaySendRecords } from '../chain/pending.js';
 import type { SendDoors, SendFacts, SendPlan, SendState } from '../chain/send.js';
 import type { SendWiring } from '../chain/send-context.js';
 import { SendContext } from '../chain/send-context.js';
+import { loadTermsSeen, recordTermsSeen } from '../chain/terms.js';
 import { unshieldedKeystoreFor } from '../chain/unshielded.js';
 import { NETWORK } from '../config.js';
 import { act, cleanup, fireEvent, render, screen } from '../testing/render.js';
+import { aFreshBrowser } from '../testing/wallets-here.js';
 import { Send } from './send.js';
 
 /*
@@ -67,6 +71,7 @@ function fakeWiring(
       throw new Error('the fake engine never signs');
     },
     ownUnshieldedHex: 'unused',
+    pending: throwawaySendRecords(),
     stop: async () => {
       stops.push(stops.length + 1);
     }
@@ -138,12 +143,13 @@ const facts: SendFacts = {
   dustAfter: 398_907_451_369_877_858n
 };
 
-beforeEach(() => {
+beforeEach(async () => {
+  await aFreshBrowser();
   cleanup();
   localStorage.clear();
 });
 
-describe('the form says the KIND back in words, and refuses by name — §4', () => {
+describe('the form says the KIND back in words, and refuses by name', () => {
   it('an unshielded address is named unshielded; a shielded one, shielded', () => {
     const fake = fakeWiring();
     renderSend(fake.wiring);
@@ -176,6 +182,21 @@ describe('the form says the KIND back in words, and refuses by name — §4', ()
     renderSend(fake.wiring);
     typeAmount('1.0000001');
     expect(screen.getByRole('alert').textContent).toMatch(/Nothing was rounded/u);
+  });
+
+  it('1,5 is refused on the form in words that say what to type, and nothing can start', () => {
+    renderSend(fakeWiring().wiring);
+    typeRecipient(unshieldedRecipient);
+    typeAmount('1,5');
+    // RED WHEN: the comma is dropped, so fifteen are sent for one and a half, or the words would have a person type 15.
+    expect(screen.getByRole('alert').textContent).toMatch(/two ways.*Type 1\.5 for one and a half/u);
+    expect(checkButton().disabled).toBe(true);
+  });
+
+  it('12.500 is refused with what to type for each meaning', () => {
+    renderSend(fakeWiring().wiring);
+    typeAmount('12.500');
+    expect(screen.getByRole('alert').textContent).toMatch(/two ways.*Type 12\.5 or 12500\./u);
   });
 
   it('nothing starts until both the recipient and the amount stand', () => {
@@ -219,7 +240,7 @@ describe('the screen is never still while working', () => {
   });
 });
 
-describe('the confirmation shows what WILL happen, read back — §4', () => {
+describe('the confirmation shows what WILL happen, read back', () => {
   const toConfirm = (): FakeWiring => {
     const fake = fakeWiring();
     renderSend(fake.wiring);
@@ -242,11 +263,11 @@ describe('the confirmation shows what WILL happen, read back — §4', () => {
     expect(screen.getByText(/^250/u)).toBeTruthy();
     expect(screen.getByText(/Exactly 250,000,000 STARs/u)).toBeTruthy();
     expect(screen.getByText(/Read back out of the built transaction/u)).toBeTruthy();
-    /* The fee, in DUST's own unit with the exact SPECKs beside it (§7.17). */
+    /* The fee, in DUST's own unit with the exact SPECKs beside it. */
     expect(screen.getByText((text) => text.includes('1.092548630122142 tDUST'))).toBeTruthy();
     expect(screen.getByText(/exactly 1,092,548,630,122,142 SPECKs/u)).toBeTruthy();
     /* What the balance becomes — before → after, both tokens. */
-    expect(screen.getAllByText(/4,750/u).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/4750/u).length).toBeGreaterThan(0);
     /* The full address is one reveal away. */
     expect(screen.getByText(unshieldedRecipient)).toBeTruthy();
   });
@@ -304,9 +325,18 @@ describe('the endings say exactly what is known — and no more', () => {
     expect(screen.getByText(/Sent\./u)).toBeTruthy();
     expect(screen.getByText('00ab'.repeat(17))).toBeTruthy();
     expect(screen.getByText(/Copy the transaction identifier/u)).toBeTruthy();
-    /* §4: the warning belongs BEFORE a send, and afterwards it is only
+    /* the warning belongs BEFORE a send, and afterwards it is only
      * cruelty — pinned by absence. */
     expect(screen.queryByText(/cannot be undone/u)).toBeNull();
+  });
+
+  it('never confirmed: says where to look, and never that it was sent or failed', () => {
+    const fake = start();
+    fake.emit({ name: 'unconfirmed', identifiers: ['00ab'], facts });
+    const told = screen.getByRole('alert').textContent ?? '';
+    expect(told).toMatch(/could not confirm that this payment went through.*Ask the person you paid.*private payment/u);
+    expect(screen.getByText('00ab')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Sent\.|did not go through|No money moved/u);
   });
 
   it('cancelled: nothing moved, coins released', () => {
@@ -314,6 +344,27 @@ describe('the endings say exactly what is known — and no more', () => {
     fake.emit({ name: 'cancelled' });
     expect(screen.getByText(/Nothing was sent\./u)).toBeTruthy();
     expect(screen.getByText(/coins it had set aside are released/u)).toBeTruthy();
+  });
+
+  it('a payment stopped by a record of ours is told in the screen’s own words, for every reason there is', () => {
+    const fake = start();
+    const codes: readonly (readonly [SendRefusal, RegExp])[] = [
+      ['on-its-way', /already sent this payment.*result is not known yet/u],
+      ['already-sent', /already sent this payment.*after you started this one/u],
+      ['unread', /Check with the people you paid.*press Understood on the home screen/u],
+      ['newer', /Reload this page/u],
+      ['not-confirmed', /could not confirm that it went through.*Ask the person you paid.*press Understood/u],
+      ['went-wrong', /no money moved.*send us the details below/u],
+      ['not-read', /could not look up the payments/u],
+      ['not-saved', /could not save a record.*without clearing this site's data/u],
+      ['started-long-ago', /^You started this a while ago/u]
+    ];
+    for (const [code, words] of codes) {
+      fake.emit({ name: 'refused', code, message: 'for the console' });
+      const told = screen.getByRole('alert').textContent ?? '';
+      expect(told).toMatch(words);
+      expect(told).toMatch(/not sent|Nothing was sent/u);
+    }
   });
 
   it("refused: the engine's words verbatim, and a way to start again", () => {
@@ -339,9 +390,8 @@ describe('the endings say exactly what is known — and no more', () => {
     expect(screen.getByText('id-one')).toBeTruthy();
     expect(screen.getByText('id-two')).toBeTruthy();
     /* The screen says the wallet is watching and the question is carried on the home screen; the copy button is a courtesy. */
-    expect(screen.getByText(/Still confirming/u)).toBeTruthy();
-    expect(screen.getByText(/watching the chain/u)).toBeTruthy();
-    expect(screen.getByText(/carried on the home\s*screen/u)).toBeTruthy();
+    // RED WHEN: the wallet is said to go on checking once it is closed.
+    expect(screen.getByText(/Still checking\. .*while the wallet is open/u)).toBeTruthy();
     expect(screen.queryByText(/Sent\./u)).toBeNull();
     expect(screen.queryByText(/refused/iu)).toBeNull();
   });
@@ -391,7 +441,7 @@ describe('the rehearsal is said out loud, and the paying wallet is named', () =>
   it('pays from the LAST-USED wallet, the one home has open — never account 0 by habit', () => {
     const fake = fakeWiring();
     const secret = secretFromWords(TEST_MNEMONIC);
-    saveLastUsedWallet(secret, 3);
+    openAccount(walletIdOf(secret), 2);
     renderSend(fake.wiring, secret);
     expect(screen.getAllByText(/Subwallet 2/u).length).toBeGreaterThan(0);
     expect(screen.queryByText(/Main wallet/u)).toBeNull();
@@ -468,18 +518,11 @@ describe("the network's terms — shown once, recorded, blocking nothing", () =>
     expect(await screen.findByText('ab12'.repeat(16))).toBeTruthy();
     expect(screen.getByText('https://terms.example/t')).toBeTruthy();
     expect(screen.getByText(/not a gate of this wallet/u)).toBeTruthy();
-    /* Recorded: the card is a network fact, keyed by the network. */
-    const raw = localStorage.getItem(`midnight-identity:terms:${NETWORK}`);
-    expect(raw).toBeTruthy();
-    const record: unknown = JSON.parse(raw ?? '');
-    expect(record).toMatchObject({ hash: 'ab12'.repeat(16) });
+    await vi.waitFor(() => expect(loadTermsSeen()).toMatchObject({ hash: 'ab12'.repeat(16) }));
   });
 
   it('a second visit shows no terms card at all', async () => {
-    localStorage.setItem(
-      `midnight-identity:terms:${NETWORK}`,
-      JSON.stringify({ hash: 'seen', url: 'https://terms.example/t', seenAt: 1 })
-    );
+    await recordTermsSeen({ hash: 'seen', url: 'https://terms.example/t' });
     const fake = fakeWiring({ live: true });
     renderSend(fake.wiring);
     expect(screen.queryByText(/network’s terms/u)).toBeNull();
@@ -569,7 +612,7 @@ const settle = async (): Promise<void> => {
   });
 };
 
-describe('§1 — the waiting behaviour: stay on this screen, awake', () => {
+describe('the waiting behaviour: stay on this screen, awake', () => {
   const started = (): FakeWiring => {
     const fake = fakeWiring();
     renderSend(fake.wiring);

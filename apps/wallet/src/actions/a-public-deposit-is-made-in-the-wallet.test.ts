@@ -61,8 +61,8 @@ beforeEach(() => {
 
 const pressed = async (kept = keptHere(), blockTime?: number, pays = balance(builtTx(1n), [])) => {
   const { ctx, told, confirmed } = ctxWith(NAME);
-  const reach = reachOf({ builder: builderAt(blockTime) });
-  const action = publicDepositAction(reachWith({ kept: () => kept, reachFor: async () => reach, balance: pays }));
+  const reach = reachOf({ builder: builderAt(blockTime), onDevice: kept.onDevice });
+  const action = publicDepositAction(reachWith({ reachFor: async () => reach, balance: pays }));
   return { refused: await refusalOfRun(action, NAME, ctx), told, confirmed, kept, reach };
 };
 const stoppedBy = async (e: Error) => {
@@ -118,12 +118,17 @@ describe('A DEPOSIT INTO A VAULT WITH ANOTHER STILL OPEN', () => {
   const kept = async (publicly: boolean) => {
     const k = keptHere();
     if (publicly)
-      await publicDepositKept(k.publicInFlight, VAULT, {
-        token: TOKEN,
-        value: '5',
-        transaction: 'T',
-        timeToLive: THE_CHAINS_TIME
-      });
+      await publicDepositKept(
+        k.publicInFlight,
+        VAULT,
+        {
+          token: TOKEN,
+          value: '5',
+          transaction: 'T',
+          timeToLive: THE_CHAINS_TIME
+        },
+        new Set()
+      );
     return k;
   };
 
@@ -136,7 +141,7 @@ describe('A DEPOSIT INTO A VAULT WITH ANOTHER STILL OPEN', () => {
     expect((await pressed(open, THE_CHAINS_TIME + 60 * 60_000)).confirmed).toEqual([
       ['act.deposit.confirm.never-arrived', 'act.deposit.confirm.again']
     ]);
-    expect((await open.publicInFlight.get(VAULT))?.deposits).toEqual([]);
+    expect((await open.publicInFlight.get(VAULT))?.deposits.map((d) => d.over)).toEqual([true]);
     expect((await pressed(open, THE_CHAINS_TIME + 60 * 60_000)).confirmed).toEqual([]);
   });
 
@@ -165,7 +170,7 @@ describe('A DEPOSIT INTO A VAULT WITH ANOTHER STILL OPEN', () => {
       }
     });
     const k = await kept(true);
-    const action = publicDepositAction(reachWith({ kept: () => k, reachFor: async () => reachOf() }));
+    const action = publicDepositAction(reachWith({ reachFor: async () => reachOf({ onDevice: k.onDevice }) }));
     /* RED WHEN: the person's no is passed over and the deposit is made. */
     expect(await refusalOfRun(action, NAME, ctx)).toBe(no);
     expect(built).toBe(0);
@@ -183,7 +188,9 @@ describe('WHAT THE PUBLIC DEPOSIT STEP HANDS OVER, AND WHAT IT TELLS THE PAGE', 
       return doors.pay({ company: LABEL, account: ACCOUNT, vault: VAULT, transaction: 'AAAA' });
     };
     const { refused, kept, reach, told } = await pressed(keptHere(), undefined, balance(builtTx(1_500_000n), paid));
-    expect(seen[0]?.publicInFlight).toBe(kept.publicInFlight);
+    const mine = { token: TOKEN, value: '5', transaction: 'T', timeToLive: THE_CHAINS_TIME };
+    await publicDepositKept(seen[0]!.publicInFlight, VAULT, mine, new Set());
+    expect((await kept.publicInFlight.get(VAULT))?.deposits).toEqual([mine]);
     expect(seen[0]?.handOver).toBe(reach.handOver);
     /* RED WHEN: coins are put into a deposit of another kind than the window showed. */
     expect(refused).toMatchObject({ words: { key: 'act.public-deposit.why.not-as-built' } });

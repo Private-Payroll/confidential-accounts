@@ -34,9 +34,9 @@ import {
   couldNotMake,
   type DepositAsked,
   type DepositReach,
+  depositsKeptFor,
   type DepositWallet,
   depositWalletFor,
-  keptInTheWallet,
   mayArriveUntil,
   ownFeeUnpaidIn,
   paidFromThisWallet,
@@ -61,11 +61,12 @@ export function depositDoorsFor(
   r: CompanyReach,
   reach: DepositReach,
   asked: DepositAsked,
-  wallet: DepositWallet
+  wallet: DepositWallet,
+  coinsBefore: ReadonlySet<string>
 ): DepositDoors {
   if (ctx.person === null) throw new StepRefused(why('no-person'));
   const me = deviceSignerFrom(r.leaf, r.companyKey, r.ownCopy);
-  const kept = (reach.kept ?? keptInTheWallet)({ signerId: me.signerId, wrappingSecret: me.wrappingSecret });
+  const kept = depositsKeptFor(r);
   const directory = r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   const judge = r.judges.filingJudgeFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   return {
@@ -82,7 +83,8 @@ export function depositDoorsFor(
     signers: readersIn(directory).signers,
     records: deviceRecordsFor(r.seat.signingSecret, judge, readsJoinedIn(r.stepView, stopsFor(r))),
     inFlight: kept.inFlight,
-    ...(kept.coins === undefined ? {} : { kept: kept.coins }),
+    kept: kept.coins,
+    coinsBefore,
     pay: paidFromThisWallet(ctx, r, wallet, { ...asked, kind: 'private' }, why),
     handOver: r.handOver,
     leaving: mayArriveUntil(ctx.tell)
@@ -176,10 +178,8 @@ export function privateDepositAction(reach: DepositReach): ActionDefinition {
       const read = keptReach(
         reach.reachFor ?? ((c: StepContext) => companyReachFor(c, reach.chain(), reach.builder(), (k) => why(k)))
       );
-      const keptFor = (r: CompanyReach) => {
-        const { signerId, wrappingSecret } = deviceSignerFrom(r.leaf, r.companyKey, r.ownCopy);
-        return (reach.kept ?? keptInTheWallet)({ signerId, wrappingSecret });
-      };
+      /* The vault's coins kept here as the first step asks: one more at the deposit is another window's, landed since. */
+      let coinsBefore: ReadonlySet<string> = new Set();
       const seat: ActionStep = {
         title: { key: 'act.private-deposit.step.seat' },
         run: async (ctx) => {
@@ -187,8 +187,10 @@ export function privateDepositAction(reach: DepositReach): ActionDefinition {
           const r = await read.at(ctx);
           const asked = askedOf(intent, why);
           const wallet = depositWalletFor(reach.balance, ctx.held.identity, ctx.held.account);
-          const doors = depositDoorsFor(ctx, r, reach, asked, wallet);
-          await askedBeforeADeposit(ctx, r, keptFor(r), asked, {
+          const kept = depositsKeptFor(r);
+          coinsBefore = new Set((await kept.coins.coins(asked.vault)).coins.map((c) => c.nonce));
+          const doors = depositDoorsFor(ctx, r, reach, asked, wallet, coinsBefore);
+          await askedBeforeADeposit(ctx, r, kept, asked, {
             look: async () => {
               const earlier = await earlierDepositHere(doors, asked.vault);
               if (earlier?.now !== 'may-arrive') return earlier;
@@ -201,11 +203,7 @@ export function privateDepositAction(reach: DepositReach): ActionDefinition {
           });
         }
       };
-      const upkeep = upkeepSteps(
-        { reach: read.at, renew: read.renew },
-        { coins: (opener) => (reach.kept ?? keptInTheWallet)(opener).coins },
-        { ownEntry: true }
-      );
+      const upkeep = upkeepSteps({ reach: read.at, renew: read.renew }, {}, { ownEntry: true });
       const deposit: ActionStep = {
         title: { key: 'act.private-deposit.step.deposit' },
         run: async (ctx) => {
@@ -214,7 +212,7 @@ export function privateDepositAction(reach: DepositReach): ActionDefinition {
           ctx.tell({ vault: asked.vault });
           const wallet = depositWalletFor(reach.balance, ctx.held.identity, ctx.held.account);
           try {
-            const doors = depositDoorsFor(ctx, r, reach, asked, wallet);
+            const doors = depositDoorsFor(ctx, r, reach, asked, wallet, coinsBefore);
             const done = await depositIntoCompanyVault(doors, asked.vault, asked.money);
             const created = bare(done.note.createdIn ?? '');
             if (done.notYetSpendable !== undefined) ctx.show({ key: 'act.private-deposit.end.not-yet-spendable' });

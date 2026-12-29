@@ -18,6 +18,7 @@ import type { CreateVaultDoors, SecretKeptHere } from 'vaults-web-shared/vault-d
 import { vaultInfoRecordsFor } from 'vaults-web-shared/vault-info-records-filed.js';
 import { unnamedKeptIn } from 'vaults-web-shared/vault-notes-here.js';
 import { deviceSignerFrom, readersIn } from 'vaults-web-shared/vault-page-doors.js';
+import { newestSecretIn } from 'vaults-web-shared/vault-pool-opened.js';
 import { deviceRecordsFor } from 'vaults-web-shared/vault-records-filed-here.js';
 import { vaultServiceThrough } from 'vaults-web-shared/vault-service-through-the-view.js';
 
@@ -29,10 +30,10 @@ import { type CompanyReach, writesOfTheStep } from './company-reach.js';
 import { type StepContext, StepRefused, type Words } from './definition.js';
 import { adopted } from './holders-moved-here.js';
 import { stopsFor } from './leaving-read-in-the-wallet.js';
+import { vaultSecretsKeptFor } from './vault-secret-kept.js';
 
-/** Where a vault's secret is kept in this wallet, how the doors pause between reads, and the indexer they read vaults at. */
+/** How a vault's doors pause between reads, and the indexer they read vaults at. */
 export interface VaultDoorsReach {
-  readonly secrets: (person: string) => SecretKeptHere;
   readonly pause: (ms: number, signal: AbortSignal) => Promise<void>;
   readonly indexerHttp: string;
 }
@@ -61,7 +62,7 @@ export const rosterChecksOut = async (r: CompanyReach): Promise<void> => {
 
 /** The records this seat files for the vault, the secret kept here before its filing leaves. */
 export const recordsKeepingTheSecret =
-  (records: DeviceRecords, kept: SecretKeptHere): DeviceRecords =>
+  (records: DeviceRecords, kept: SecretKeptHere, me: CreateVaultDoors['me']): DeviceRecords =>
   (record) => {
     const inner = records(record);
     if (record !== 'nonce-secret') return inner;
@@ -69,7 +70,10 @@ export const recordsKeepingTheSecret =
       get(target, p) {
         if (p === 'put')
           return async (vault: string, rec: SealedPool) => {
-            await kept.keep(vault as Hex, rec);
+            const secret = newestSecretIn({ me }, vault as Hex, rec);
+            if (secret === null)
+              throw new Error("this wallet cannot open the vault's secret it is filing, so it was not kept or filed.");
+            await kept.keep(vault as Hex, secret, rec);
             return target.put(vault, rec);
           };
         const v = Reflect.get(target, p);
@@ -104,7 +108,8 @@ export function vaultDoorsFor(ctx: StepContext, r: CompanyReach, reach: VaultDoo
     (() => {
       throw new StepRefused(why('no-person'));
     })();
-  const kept = reach.secrets(person);
+  const kept = vaultSecretsKeptFor(r.onDevice, person);
+  const me = deviceSignerFrom(r.leaf, r.companyKey, r.ownCopy);
   const directory = r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   const judge = r.judges.filingJudgeFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   const entered = enteredFor(r);
@@ -116,12 +121,13 @@ export function vaultDoorsFor(ctx: StepContext, r: CompanyReach, reach: VaultDoo
     builder: r.builder,
     handOver: adoptionDeclared(ctx, r.handOver),
     material: signerMaterialOf(r.seat),
-    me: deviceSignerFrom(r.leaf, r.companyKey, r.ownCopy),
+    me,
     myRecordsKey: recordsKeypairFrom(fromHex(r.companyKey)).publicKey as Hex,
     signers: readersIn(directory).signers,
     records: recordsKeepingTheSecret(
       deviceRecordsFor(r.seat.signingSecret, judge, readsJoinedIn(r.stepView, stopsFor(r))),
-      kept
+      kept,
+      me
     ),
     vaultInfo: vaultInfoRecordsFor(r.accountId, r.seat.signingSecret, judge, readsJoinedIn(r.stepView, stopsFor(r))),
     secretKeptHere: kept,

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { keyringKeyFor } from 'midnight-identity/profile/unlock';
 import { type Hex, seal, signingPublicKeyOf, toHex, unseal } from 'vaults-core/core/crypto.js';
+import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import {
   counterOf,
   type Keyring,
@@ -15,24 +16,22 @@ import {
   withRegistryMark,
   withSeatSetAside
 } from 'vaults-web-shared/keyring-blob.js';
-import { aCreation } from 'vaults-web-shared/saved-entries.test-support.js';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { aCreation, LABEL as ANOTHER_LABEL } from 'vaults-web-shared/saved-entries.test-support.js';
+import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { keyringMarkOf, raiseKeyringMark } from '../accounts/storage.js';
-import { forgetOpenWallet } from '../accounts/wallets-held.js';
 import {
   type HeldKeyring,
-  type KeyringMark,
-  type KeyringMarks,
-  keyringMarksFor,
   openHeldKeyring,
   SavedKeysRefused,
   type SealedAgain,
   SeatChangeRefused
 } from './held-keyring.js';
+import type { KeyringMark, KeyringMarks } from './keyring-marks.js';
 import { carriesASecret, forgetWatched } from './nothing-secret-crosses.js';
 import { keyringSealKeyFor } from './seal-key.js';
+import { seatAt } from './seat-at.js';
+import type { SeatLookedFor } from './seat-never-taken.js';
 
 /* The wallet opens a person's saved keys, changes them and seals them again, remembering the highest count of writes
  * it has opened or seen kept; an older copy opens to read only, or not at all under the old key. */
@@ -141,12 +140,12 @@ describe('the wallet opens saved keys, changes them and seals them again', () =>
 describe('an older copy is opened to read only', () => {
   it('opens a copy whose count is below the highest this wallet has seen to read only, and one at or above it whole', () => {
     const marks = marksInMemory();
-    marks.raise('usr_a', { counter: 4, digest: 'ab'.repeat(32) });
+    void marks.raise('usr_a', { counter: 4, digest: 'ab'.repeat(32) });
     /* RED WHEN: an older copy handed back by the page or the service is opened as the newest, or refused outright. */
     expect(refusedWith(() => opening(writtenByThePage({ accounts: {} }, 3), marks))).toBe('read-only');
     const atFour = writtenByThePage({ accounts: {} }, 4);
     const sameMarks = marksInMemory();
-    sameMarks.raise('usr_a', markFor(atFour, 4));
+    void sameMarks.raise('usr_a', markFor(atFour, 4));
     expect(refusedWith(() => opening(atFour, sameMarks))).toBe('opened');
     expect(refusedWith(() => opening(writtenByThePage({ accounts: {} }, 9), marks))).toBe('opened');
     expect(marks.count('usr_a')).toBe(9);
@@ -156,7 +155,7 @@ describe('an older copy is opened to read only', () => {
     const marks = marksInMemory();
     /* RED WHEN: a person with nothing saved cannot have their first keys opened. */
     expect(counterOf(opening(null, marks).read())).toBe(0);
-    marks.raise('usr_a', { counter: 2, digest: 'ab'.repeat(32) });
+    void marks.raise('usr_a', { counter: 2, digest: 'ab'.repeat(32) });
     /* RED WHEN: a page that withholds the saved keys gets new, empty ones sealed over them. */
     expect(refusedWith(() => opening(null, marks))).toBe('older-keys');
   });
@@ -167,7 +166,7 @@ describe('an older copy is opened to read only', () => {
     /* RED WHEN: saved keys written before the count was kept can no longer be opened by a wallet that has seen none. */
     expect(counterOf(opening(older, fresh).read())).toBe(0);
     expect(refusedWith(() => opening(older, fresh))).toBe('opened');
-    fresh.raise('usr_a', { counter: 1, digest: 'ab'.repeat(32) });
+    void fresh.raise('usr_a', { counter: 1, digest: 'ab'.repeat(32) });
     /* RED WHEN: uncounted saved keys pass for a copy newer than one this wallet has opened. */
     expect(refusedWith(() => opening(older, fresh))).toBe('read-only');
   });
@@ -202,7 +201,7 @@ describe('a refused copy says what resolves it', () => {
   };
   it('names a reload for a page that is behind, and sends nobody to whoever runs the service', () => {
     const marks = marksInMemory();
-    marks.raise('usr_a', { counter: 5, digest: 'ab'.repeat(32) });
+    void marks.raise('usr_a', { counter: 5, digest: 'ab'.repeat(32) });
     for (const message of [
       says(() => opening(writtenByThePage({ accounts: {} }, 4), marks).seal((k) => k)),
       says(() => opening(writtenByThePage({ accounts: {} }, 5), marks).seal((k) => k)),
@@ -227,7 +226,7 @@ describe('a refused copy says what resolves it', () => {
 describe('an older copy, read only', () => {
   it('reads every company in it, and refuses every seal by name', () => {
     const marks = marksInMemory();
-    marks.raise('usr_a', { counter: 4, digest: 'ab'.repeat(32) });
+    void marks.raise('usr_a', { counter: 4, digest: 'ab'.repeat(32) });
     const held = opening(writtenByThePage({ accounts: { acc_A: SEAT } }, 3), marks);
     /* RED WHEN: an older copy no longer opens, or opens without its companies. */
     expect(Object.keys(held.read().accounts)).toEqual(['acc_A']);
@@ -323,6 +322,59 @@ describe('a change seals only what it adds, never a seat it drops or alters', ()
     expect(why(() => held.seal(() => ({ accounts: { acc_A: SEAT } })))).toBe('refused');
     /* RED WHEN: a refused change leaves the keyring unable to seal what is allowed. */
     expect(why(() => held.seal((k) => withNewSeat(k, 'acc_C', SEAT)))).toBe('sealed');
+  });
+
+  it('RED WHEN: a seat never taken leaves by any door but its own, or by its own on a read that does not show it', () => {
+    const made = seatAt(identity, ANOTHER_LABEL, 1, MidnightCommitments.allVaults(), MidnightCommitments);
+    const { signingPublicKey, signingSecret, wrappingSecret, blinding, scope } = made;
+    const signedInvitation = {
+      terms: { company: 'acc_B', invitation: '61', person: 'dee', name: 'dee', role: 'admin' as const },
+      signedBy: '62',
+      signature: '63'
+    };
+    const offer = {
+      kind: 'signer' as const,
+      name: 'dee',
+      role: 'admin' as const,
+      seat: { nonce: '64', secret: '65' },
+      invited: signedInvitation
+    };
+    const joining = {
+      invitation: '61',
+      acceptance: '66',
+      inbox: '67',
+      label: ANOTHER_LABEL,
+      account: 'c0',
+      offer,
+      expiresAt: 0
+    };
+    const kept = { accountId: 'acc_B', signingPublicKey, signingSecret, wrappingSecret, blinding, scope, seat: 1 };
+    const both: Keyring = {
+      ...withSeats(),
+      pendingSeats: { ...withSeats().pendingSeats, [signingPublicKey]: { ...kept, joining } }
+    };
+    const held = opening(writtenByThePage(both, 1), marksInMemory());
+    const read = { made, blockTime: 9 * 86_400_000, seats: ['aa'.repeat(32)], took: null };
+    const goes = (key: string, its: SeatLookedFor) => held.letSeatsGo(new Map([[key, its]]));
+    expect(why(() => held.seal((k) => ({ ...k, pendingSeats: withSeats().pendingSeats })))).toBe('refused');
+    expect(why(() => goes(signingPublicKey, { ...read, blockTime: 1 }))).toBe('refused');
+    expect(why(() => goes(signingPublicKey, { ...read, seats: [made.leaf] }))).toBe('refused');
+    expect(why(() => goes(signingPublicKey, { ...read, took: made.leaf }))).toBe('refused');
+    expect(why(() => goes('71'.repeat(32), read))).toBe('refused');
+    const another = seatAt(identity, ANOTHER_LABEL, 2, scope, MidnightCommitments);
+    expect(why(() => goes(signingPublicKey, { ...read, made: another }))).toBe('refused');
+    expect(why(() => goes('99'.repeat(32), read))).toBe('refused');
+    /* RED WHEN: one that stays holds back the ones that go, or goes with them. */
+    held
+      .letSeatsGo(
+        new Map([
+          ['71'.repeat(32), read],
+          [signingPublicKey, read]
+        ])
+      )
+      .kept(2);
+    expect(held.read()).toMatchObject(withSeats());
+    expect(Object.keys(held.read().pendingSeats ?? {})).toEqual(['71'.repeat(32)]);
   });
 
   it('sets a seat aside under its signing key, and never drops or alters one set aside', () => {
@@ -481,57 +533,6 @@ describe('a pin that does not read', () => {
   });
 });
 
-describe("the highest count is kept in the wallet's own storage", () => {
-  const backing = new Map<string, string>();
-  beforeEach(() => {
-    backing.clear();
-    (globalThis as { localStorage?: unknown }).localStorage = {
-      getItem: (key: string) => backing.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        backing.set(key, String(value));
-      },
-      removeItem: (key: string) => {
-        backing.delete(key);
-      },
-      get length() {
-        return backing.size;
-      },
-      key: (index: number) => [...backing.keys()][index] ?? null
-    };
-    forgetOpenWallet();
-  });
-
-  it('rises and never falls, per person, and is not read for another wallet', () => {
-    expect(keyringMarkOf(secret, 'usr_a')).toBeNull();
-    raiseKeyringMark(secret, 'usr_a', { counter: 3, digest: '33'.repeat(32) });
-    raiseKeyringMark(secret, 'usr_a', { counter: 2, digest: '22'.repeat(32) });
-    raiseKeyringMark(secret, 'usr_a', { counter: 3, digest: '99'.repeat(32) });
-    raiseKeyringMark(secret, 'usr_b', { counter: 1, digest: '11'.repeat(32) });
-    /* RED WHEN: a lower count replaces a higher one, or another copy at the same count replaces the one first seen. */
-    expect(keyringMarkOf(secret, 'usr_a')).toEqual({ counter: 3, digest: '33'.repeat(32) });
-    expect(keyringMarkOf(secret, 'usr_b')).toEqual({ counter: 1, digest: '11'.repeat(32) });
-    /* RED WHEN: one wallet's counts are read for another wallet on the same device. */
-    expect(keyringMarkOf(newSecret(), 'usr_a')).toBeNull();
-    const marks = keyringMarksFor(secret);
-    expect(refusedWith(() => opening(writtenByThePage({ accounts: {} }, 2), marks))).toBe('read-only');
-    expect(refusedWith(() => opening(writtenByThePage({ accounts: {} }, 3), marks))).toBe('read-only');
-  });
-
-  it('keeps the mark of the new key once it is set, and sets it only on the copy it already holds', () => {
-    const A = '33'.repeat(32);
-    raiseKeyringMark(secret, 'usr_a', { counter: 3, digest: A });
-    raiseKeyringMark(secret, 'usr_a', { counter: 3, digest: '99'.repeat(32), under: 2 });
-    /* RED WHEN: another copy at the same count is marked as sealed under the new key. */
-    expect(keyringMarkOf(secret, 'usr_a')).toEqual({ counter: 3, digest: A });
-    raiseKeyringMark(secret, 'usr_a', { counter: 3, digest: A, under: 2 });
-    /* RED WHEN: the copy already held, sealed again under the new key at the same count, does not set the mark. */
-    expect(keyringMarkOf(secret, 'usr_a')).toEqual({ counter: 3, digest: A, under: 2 });
-    raiseKeyringMark(secret, 'usr_a', { counter: 4, digest: '44'.repeat(32) });
-    /* RED WHEN: a later count without the mark takes it away, which would let the old key open a copy again. */
-    expect(keyringMarkOf(secret, 'usr_a')).toEqual({ counter: 4, digest: '44'.repeat(32), under: 2 });
-  });
-});
-
 describe('the saved keys move to a key no page had, once, and the old key opens no copy after', () => {
   const OLD = toHex(keyringKeyFor(identity, ASK));
   const underTheOld = (count: number) => sealKeyring({ accounts: { acc_A: SEAT }, counter: count - 1 }, OLD).sealed;
@@ -599,7 +600,7 @@ describe('the saved keys move to a key no page had, once, and the old key opens 
     /* RED WHEN: whoever kept the old key seals a copy pinning a label to a look-alike, or a confirmed seat for one, and a device with no mark opens it. */
     expect(refusedWith(() => opening(pinned, marksInMemory()))).toBe('keys-did-not-open');
     expect(refusedWith(() => opening(confirmed, marksInMemory()))).toBe('keys-did-not-open');
-    /* RED WHEN: a plain copy under the old key, as the move found them, no longer opens. */
+    /* RED WHEN: a plain copy under the old key no longer opens. */
     expect(opening(underTheOld(3), marksInMemory()).underTheOldKey).toBe(true);
     expect(opening(unconfirmed, marksInMemory()).underTheOldKey).toBe(true);
   });

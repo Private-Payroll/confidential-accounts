@@ -1,6 +1,8 @@
 /** The asks this page makes of the person's own wallet that need no more of it than a press, and how the page
  * shows it is waiting for one: the window opens in the press and is put away when the ask fails. */
 
+import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
+
 import { sessionIsLive } from './service-transport.js';
 import { askWalletToSignCommittee, type CommitteeAsked } from './wallet-committee.js';
 import { walletInThisPage, walletQuietlyInThisPage } from './wallet-frame.js';
@@ -12,7 +14,7 @@ import {
   type RecordsKeyAsked,
   type RecordsKeySigned
 } from './wallet-records-key.js';
-import { type Openable, openWalletDialog, US_TO_A_WALLET, type WalletDialog } from './wallet-sign-in.js';
+import { type Openable, openWalletDialog, type WalletDialog } from './wallet-sign-in.js';
 
 /* A person who sees nothing change after a press presses again, and a second press is a second ask: every ask opens its
  * dialog through `openTheWallet`, so the screen, subscribed once, draws the wait and its way out. */

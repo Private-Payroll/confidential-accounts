@@ -1,8 +1,13 @@
+/** Every action the wallet runs, and what each is handed. */
 import type { Identity } from 'midnight-identity/keys/derivation';
 import type { ActIntentName } from 'midnight-identity/profile/request';
+import { walletIdOf } from 'midnight-identity/store';
 import { committeeChangeWith } from 'vaults-core/midnight/committee-change-proven.js';
+import { openerFrom } from 'vaults-web-shared/in-flight-on-this-device.js';
+import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
 
+import { openWalletId } from '../accounts/wallets-held.js';
 import { liveConstruction } from '../chain/account-as-constructed.js';
 import { type AccountBuilding, accountBuilding } from '../chain/account-builder-client.js';
 import { liveBalanceDoors } from '../chain/balance-doors.js';
@@ -51,7 +56,6 @@ import { setRecoveryWindowAction } from './set-recovery-window.js';
 import { takeReissueAction } from './take-reissue.js';
 import { rotationDoorsIn } from './upkeep-rotation-doors.js';
 import type { VaultDoorsReach } from './vault-doors-here.js';
-import { vaultSecretsKeptFor } from './vault-secret-kept.js';
 import { toldOf, vaultSecretsChangedHere } from './vault-secrets-changed-here.js';
 import { refuseAStrandedSecretHere } from './vaults-a-removal-reaches.js';
 import { withdrawProposalAction } from './withdraw-proposal.js';
@@ -117,7 +121,7 @@ const companyChain = (): CompanyChain =>
     registryEntry: { network: NETWORK, build: entryBuilding }
   });
 
-/** What the vault actions read the chain with, build in, and keep a new vault's secret in: this wallet's own. */
+/** What the vault actions read the chain with and build in: this wallet's own. */
 const VAULTS = Object.freeze({
   chain: companyChain,
   builder: (() => {
@@ -125,7 +129,6 @@ const VAULTS = Object.freeze({
     return () => (b ??= walletVaultBuilder());
   })(),
   now: () => Date.now(),
-  secrets: (person: string) => vaultSecretsKeptFor(person),
   pause,
   indexerHttp: INDEXER_HTTP_URL
 });
@@ -139,7 +142,10 @@ const RECOVERY: RecoveryReach = Object.freeze<RecoveryReach>({
   builder: VAULTS.builder,
   now: VAULTS.now,
   pause,
-  kept: () => treeKeptHere(),
+  kept: (act) =>
+    treeKeptHere(walletStore().of(act === undefined ? openWalletId() : walletIdOf(act.secret)), () =>
+      act === undefined ? null : openerFrom(act.companyKey)
+    ),
   ownWallet
 });
 

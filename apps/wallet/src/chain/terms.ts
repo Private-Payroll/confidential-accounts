@@ -1,66 +1,44 @@
+/** The network's terms, shown once in a browser and never in the way of a payment. */
 import { WalletFacade } from '@midnightntwrk/wallet-sdk';
-import { FACADE_CONFIG } from './facade.js';
-import { NETWORK } from '../config.js';
+import { OF_THE_BROWSER, WalletKinds } from 'midnight-identity/store';
+import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
-/**
- * THE NETWORK'S TERMS — decided once, built later, exactly as decided:
- * shown ONCE, on the first LIVE send screen; the hash recorded locally;
- * BLOCKING NOTHING. The facade's own documentation says wallet builders
- * should display the current T&C and obtain the hash
- * (`WalletFacade.fetchTermsAndConditions` — wallet-sdk-facade/dist/
- * index.d.ts:243–258), and it was checked that no submit, balance or
- * transfer path takes the hash — so this is the network's expectation met,
- * never a gate of ours in front of somebody's own money.
- *
- * FETCHING IS AN INDEXER CALL, which is why the rehearsal never does it
- * (its promise is that nothing dials), and why the live send screen — a
- * deliberate act, behind a button named Send — is where it happens.
- *
- * The record is a NETWORK fact, not an account fact, so unlike every
- * account-scoped record in `storage.ts` it is not sealed to a secret or
- * fingerprint-checked: the same terms stand for whoever uses this browser,
- * and the key carries the network name so a testnet record can never stand
- * in for stagenet's.
- */
+import { isFields } from '../accounts/record-checks.js';
+import { NETWORK } from '../config.js';
+import { FACADE_CONFIG } from './facade.js';
 
 export interface TermsSeen {
   /** The hex SHA-256 of the terms document, as the indexer reported it. */
   readonly hash: string;
-  /** Where the document itself lives — shown as a link, never fetched. */
+  /** Where the document is: shown as a link, never fetched. */
   readonly url: string;
-  /** When this browser first showed them, epoch ms. */
+  /** When this browser showed them, epoch ms. */
   readonly seenAt: number;
 }
 
-const KEY = `midnight-identity:terms:${NETWORK}`;
+/** One row a network, so the terms of a test network never stand in for another's. */
+const ROW = { kind: WalletKinds.terms, sub: [NETWORK] };
 
-/** The terms this browser has already shown, or null. A damaged record is
- * a cache miss, never a dead end: the terms simply show again. */
+/** The terms this browser has already shown, or null: one that cannot be read only shows them again. */
 export function loadTermsSeen(): TermsSeen | null {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== 'object' || parsed === null) return null;
-    const record = parsed as Partial<TermsSeen>;
-    if (typeof record.hash !== 'string' || typeof record.url !== 'string' || typeof record.seenAt !== 'number')
-      return null;
-    return { hash: record.hash, url: record.url, seenAt: record.seenAt };
-  } catch {
-    return null;
-  }
+  const rows = walletStore().of(OF_THE_BROWSER).drawn(ROW.kind) ?? [];
+  const row = rows.find(({ sub }) => sub[0] === NETWORK);
+  if (row?.whole !== true || !isFields(row.value)) return null;
+  const { hash, url, seenAt } = row.value;
+  return typeof hash === 'string' && typeof url === 'string' && typeof seenAt === 'number'
+    ? { hash, url, seenAt }
+    : null;
 }
 
-export function recordTermsSeen(terms: { hash: string; url: string }): void {
-  try {
-    const record: TermsSeen = { hash: terms.hash, url: terms.url, seenAt: Date.now() };
-    localStorage.setItem(KEY, JSON.stringify(record));
-  } catch {
-    /* a failure to record means they show again — never worse */
-  }
+/** Keeps that these terms were shown. @throws StorageError; they are then shown again. */
+export async function recordTermsSeen({ hash, url }: Pick<TermsSeen, 'hash' | 'url'>): Promise<void> {
+  const value: TermsSeen = { hash, url, seenAt: Date.now() };
+  await walletStore()
+    .of(OF_THE_BROWSER)
+    .change([ROW], () => ({ put: [{ ...ROW, value }], answer: undefined }));
 }
 
-/** The SDK's own static fetch, over this wallet's own configuration. */
+/** The network's current terms, asked of the indexer. */
 export function fetchNetworkTerms(): Promise<{ hash: string; url: string }> {
   return WalletFacade.fetchTermsAndConditions(FACADE_CONFIG);
 }

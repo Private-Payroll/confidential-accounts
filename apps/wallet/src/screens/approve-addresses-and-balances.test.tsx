@@ -1,36 +1,34 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render } from '../testing/render.js';
-import { Buffer as PolyfillBuffer } from 'buffer/';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
+import { Buffer as PolyfillBuffer } from 'buffer/';
 import { identityFromWords, secretFromWords } from 'midnight-identity/keys/derivation';
-import { parseAsk, type AddressesAndBalancesRequest } from 'midnight-identity/profile/request';
-import type { ChannelWindow } from 'midnight-identity/profile/channel';
 import { NETWORK } from 'midnight-identity/network';
 import { readAddressesAndBalancesAnswer } from 'midnight-identity/profile/addresses-and-balances';
-import { BalanceEnginesContext, type BalanceEngines } from '../chain/balance-context.js';
+import type { ChannelWindow } from 'midnight-identity/profile/channel';
+import { parseAsk } from 'midnight-identity/profile/request';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ownedAddressFor } from '../accounts/owned-address.js';
 import type { BalanceEngine, BalanceState } from '../chain/balance.js';
 import { GIVE_UP_AFTER_MS, NIGHT_RAW } from '../chain/balance.js';
+import { type BalanceEngines, BalanceEnginesContext } from '../chain/balance-context.js';
 import { NIGHT_UNSHIELDED_RAW } from '../chain/unshielded.js';
-import { ownedAddressFor } from '../accounts/owned-address.js';
-import { recordingChannel } from '../testing/recording-channel.js';
-import { watchedStore } from '../testing/settled-store.js';
-import { watchedOpener } from '../testing/settled-channel.js';
-import { ApproveAddressesAndBalances } from './approve-addresses-and-balances.js';
-import { Approve } from './approve.js';
 import WORDS from '../locales/en.json';
+import { messageFrom } from '../testing/a-message.js';
+import { aBrowserWith } from '../testing/open-wallet.js';
+import { recordingChannel } from '../testing/recording-channel.js';
+import { act, cleanup, fireEvent, render } from '../testing/render.js';
+import { watchedOpener } from '../testing/settled-channel.js';
+import { Approve } from './approve.js';
+import { ApproveAddressesAndBalances } from './approve-addresses-and-balances.js';
 
-/*
- * The screen a person sees when a page asks where one of their wallets
- * receives privately and what it holds: the private address and never the
- * public one, every amount marked private or public, read by the wallet's own
- * balance engines after the screen opened, and one press that hands over
- * exactly what was listed.
- */
+/* Where a wallet receives privately and what it holds, each amount marked private or public, handed over with one
+ * press and never with the public address. */
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
 const NOW = 1_755_000_000_000;
 const identity = identityFromWords(TEST_MNEMONIC);
+const SECRET = secretFromWords(TEST_MNEMONIC);
 const ORIGIN = 'https://payroll-a.example';
 const OTHER = 'ab'.repeat(32);
 const wire = {
@@ -41,7 +39,8 @@ const wire = {
   nonce: 'ab1',
   expiresAt: NOW + 600_000
 };
-const ask = parseAsk(wire, ORIGIN, NOW) as AddressesAndBalancesRequest;
+const ask = parseAsk(wire, ORIGIN, NOW);
+if (ask.kind !== 'addresses-and-balances') throw new Error('that asks for no addresses and balances');
 const owned = ownedAddressFor(identity, 0, {}, NETWORK);
 
 /** An engine a test speaks for: it records each start, each stop, and hands the test the way to report a state. */
@@ -68,7 +67,7 @@ const settle = async () => {
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
   });
 };
-const pressButton = (c: HTMLElement) => c.querySelector('[data-show-addresses]') as HTMLButtonElement;
+const pressButton = (c: HTMLElement) => c.querySelector<HTMLButtonElement>('[data-show-addresses]')!;
 
 const draw = (consent: { ok: true } | { ok: false; says: string } = { ok: true }) => {
   const shielded = engineWeSpeakFor();
@@ -98,6 +97,9 @@ const draw = (consent: { ok: true } | { ok: false; says: string } = { ok: true }
   return { ...view, shielded, unshielded, answers, declined };
 };
 
+beforeEach(async () => {
+  await aBrowserWith(SECRET);
+});
 afterEach(() => {
   cleanup();
 });
@@ -257,7 +259,7 @@ describe('A PAGE ASKING WHERE A WALLET RECEIVES AND WHAT IT HOLDS', () => {
           consent={{ ok: true }}
           whoIsAsking={<p>asker</p>}
           whichWallet={<p>picker</p>}
-          onDecline={() => {}}
+          onDecline={() => undefined}
           now={() => NOW + 5}
         />
       </BalanceEnginesContext.Provider>
@@ -304,7 +306,7 @@ describe('A PAGE ASKING WHERE A WALLET RECEIVES AND WHAT IT HOLDS', () => {
       addEventListener: (_t, h) => {
         handlers.push(h);
       },
-      removeEventListener: () => {}
+      removeEventListener: () => undefined
     };
     const shielded = engineWeSpeakFor();
     const unshielded = engineWeSpeakFor();
@@ -312,25 +314,18 @@ describe('A PAGE ASKING WHERE A WALLET RECEIVES AND WHAT IT HOLDS', () => {
       <BalanceEnginesContext.Provider
         value={{ shielded: shielded.engine, unshielded: unshielded.engine, dust: engineWeSpeakFor().engine }}
       >
-        <Approve
-          identity={identity}
-          secret={secretFromWords(TEST_MNEMONIC)}
-          port={watchedStore()}
-          view={view}
-          now={() => NOW}
-          embedder={ORIGIN}
-        />
+        <Approve identity={identity} secret={SECRET} view={view} now={() => NOW} embedder={ORIGIN} />
       </BalanceEnginesContext.Provider>
     );
     await act(async () => {
-      for (const h of handlers) h({ source: opener, origin: ORIGIN, data: wire } as unknown as MessageEvent);
+      for (const h of handlers) h(messageFrom(opener, ORIGIN, wire));
     });
     await settle();
     /* RED WHEN: the approval screen does not route this kind here, or shows another wallet's address than the one in its picker. */
     expect(container.querySelector('[data-headline]')?.textContent).toBe(
       `Show ${ORIGIN} your wallet’s private address and balances`
     );
-    const picked = Number((container.querySelector('#approve-subwallet') as HTMLSelectElement).value);
+    const picked = Number(container.querySelector<HTMLSelectElement>('#approve-subwallet')!.value);
     expect(container.querySelector('[data-side="private"] [data-side-address]')?.textContent).toBe(
       ownedAddressFor(identity, picked, {}, NETWORK).address.bech32
     );
@@ -339,8 +334,8 @@ describe('A PAGE ASKING WHERE A WALLET RECEIVES AND WHAT IT HOLDS', () => {
     const before = opener.sent.length;
     /* RED WHEN: anything reaches the page before the press. */
     expect(
-      opener.sent.filter(
-        (p) => (p.message as { schema?: string }).schema === 'midnight-identity/addresses-and-balances/v1'
+      opener.sent.filter(({ message }) =>
+        JSON.stringify(message).includes('midnight-identity/addresses-and-balances/v1')
       )
     ).toEqual([]);
     fireEvent.click(container.querySelector('[data-decline]')!);
@@ -369,7 +364,7 @@ describe('addresses and balances approved before the passkey', () => {
           consent={{ ok: true }}
           whoIsAsking={<p>asker</p>}
           whichWallet={<p>picker</p>}
-          onDecline={() => {}}
+          onDecline={() => undefined}
           now={() => NOW}
           answerAtOnce
         />

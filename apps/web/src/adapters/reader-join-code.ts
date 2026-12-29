@@ -1,18 +1,15 @@
-/**
- * **THE CODE A READER GIVES A SIGNER, MADE IN THE READER'S OWN WALLET.** The page asks the wallet for a join code for one
- * company, naming the company by the label and contract address its reader's link carries and the person signed in. The
- * wallet derives the reader's key for that company itself, signs the code, and shows the person its fingerprint to read
- * out to the signer; the page is handed the code's text and never a key. A code the wallet did not sign, or one that
- * names anything but what was asked, is refused by `askWalletForAJoinCode` before it reaches here.
- */
-import { writeJoinCode } from 'midnight-identity/profile/join-code';
+/** The code a reader gives a signer, made in the reader's own wallet, which shows its fingerprint to read out. This page is handed
+ * the code and never a key. */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
-import { askWalletForAJoinCode } from 'vaults-web-shared/wallet-join-code.js';
-import { openWalletDialog, US_TO_A_WALLET } from 'vaults-web-shared/wallet-sign-in.js';
+import { writeJoinCode } from 'midnight-identity/profile/join-code';
+import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
 import { walletInThisPage } from 'vaults-web-shared/wallet-frame.js';
+import { askWalletForAJoinCode } from 'vaults-web-shared/wallet-join-code.js';
+import { openWalletDialog } from 'vaults-web-shared/wallet-sign-in.js';
+
 import { keyringFor } from './keyring-person.js';
+import { ACT_REFUSAL, ACTED, type ActRefusal, refusalOf } from './refusals.js';
 import { ACCOUNT_ORIGIN } from './session.js';
-import { ACT_REFUSAL, ACTED, refusalOf, type ActRefusal } from './refusals.js';
 
 /** What a reader's join code is for, in the wallet's words, sent and never shown. */
 const READER_PARTS = { kind: 'reader' } as const;

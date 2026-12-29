@@ -13,7 +13,6 @@ import { companyFingerprint } from 'midnight-identity/profile/fingerprint';
 import { emptyProfile, grantTo, originsFor, releasesOf, selfAssert } from 'midnight-identity/profile/model';
 import type { KeyringRequest, UnlockRequest } from 'midnight-identity/profile/request';
 import { parseAsk } from 'midnight-identity/profile/request';
-import { load, save } from 'midnight-identity/profile/store';
 import type { KeyringRelease, UnlockRelease } from 'midnight-identity/profile/unlock';
 import {
   HELD_ADDRESS_SLOTS,
@@ -23,7 +22,10 @@ import {
   releaseFor,
   unlockKeyFor
 } from 'midnight-identity/profile/unlock';
+import { walletIdOf, WalletKinds } from 'midnight-identity/store';
+import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
 import { sealKeyring } from 'vaults-web-shared/keyring-blob.js';
+import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ownedAddressFor } from '../accounts/owned-address.js';
@@ -32,11 +34,11 @@ import { INDEXER_HTTP_URL, INDEXER_WS_URL } from '../config.js';
 import type * as ReadForThePage from '../keyring/read-for-the-page.js';
 import { keyringSealKeyFor } from '../keyring/seal-key.js';
 import { rememberSignIn, walletSignedInTo } from '../lib/signed-in-here.js';
+import { aBrowserWith, afterTheSave, detailsOf, keepDetails } from '../testing/open-wallet.js';
 import { act, cleanup, fireEvent, render, screen } from '../testing/render.js';
 import type { Posted, WatchedOpener } from '../testing/settled-channel.js';
 import { afterTheAnswer, settled, watchedOpener } from '../testing/settled-channel.js';
-import type { WatchedPort } from '../testing/settled-store.js';
-import { afterWrites, watchedStore } from '../testing/settled-store.js';
+import { allKept, aWalletHere } from '../testing/wallets-here.js';
 import { Approve } from './approve.js';
 import type { LabelReader } from './company-on-chain.js';
 
@@ -78,9 +80,9 @@ const chain: LabelReader = async (account) =>
       ? { of: 'carries', label: CO_B }
       : { of: 'no-account' };
 
-let port: WatchedPort;
-beforeEach(() => {
-  port = watchedStore();
+let browser: TestBrowser;
+beforeEach(async () => {
+  browser = await aBrowserWith(SECRET);
 });
 afterEach(() => {
   cleanup();
@@ -122,15 +124,7 @@ const open = (data: unknown = unlock(), origin = ORIGIN): Opened => {
     }
   };
   render(
-    <Approve
-      identity={identity}
-      secret={SECRET}
-      port={port}
-      view={view}
-      now={() => NOW}
-      readLabel={chain}
-      embedder={origin}
-    />
+    <Approve identity={identity} secret={SECRET} view={view} now={() => NOW} readLabel={chain} embedder={origin} />
   );
   for (const h of handlers) {
     h(Object.defineProperty(new MessageEvent('message', { origin, data }), 'source', { value: opener }));
@@ -141,7 +135,7 @@ const open = (data: unknown = unlock(), origin = ORIGIN): Opened => {
 const someone = async (): Promise<string[]> => {
   let profile = selfAssert(emptyProfile(NOW), REGISTRY, GIVEN_NAME, 'Sarah', 'legal', NOW);
   profile = selfAssert(profile, REGISTRY, EMAIL, 'sarah@work.example', 'work', NOW);
-  await save(port, identity, profile);
+  await keepDetails(SECRET, profile);
   return profile.held.map((h) => h.id);
 };
 
@@ -203,11 +197,8 @@ const saying = async (text: string): Promise<HTMLElement> => {
  * release is what was written. */
 const remembered = async (pressed: { written: () => Promise<void> }): Promise<void> => {
   await pressed.written();
-  const opened = await load(port, identity);
-  if (opened.of !== 'profile') {
-    throw new Error('the sealed profile did not open after the key was given.');
-  }
-  if (releasesOf(opened.profile).length === 0) {
+  const opened = await detailsOf(SECRET);
+  if (releasesOf(opened).length === 0) {
     throw new Error(
       'the write landed and it carried no release. That is the defect, not a wait that ' + 'needed longer.'
     );
@@ -220,7 +211,7 @@ const press = async (channel: Opened, origin = ORIGIN) => {
   await saying('Who is asking');
   await settle();
   /* Counted before the click: the write is not waited for by the answer, since a key that has gone cannot be un-given. */
-  const written = afterWrites(port);
+  const written = afterTheSave(SECRET);
   /* The keyring's button says what the page is let do with what it reads; an unlock's says it gives the key. */
   const keyringButton = document.querySelector('[data-approve][data-keyring]');
   fireEvent.click(keyringButton ?? screen.getByText(giveTo(origin)));
@@ -583,12 +574,10 @@ describe('NO SILENT UNLOCK, EVER', () => {
     /* A site that could obtain a key without a person present is a site that
      * can read a company whenever it likes. */
     const ids = await someone();
-    const opened = await load(port, identity);
-    if (opened.of !== 'profile') throw new Error('unreachable');
-    await save(
-      port,
-      identity,
-      grantTo(opened.profile, { origin: ORIGIN, name: 'Payroll A', rdns: 'example.payroll-a' }, 0, ids, NOW)
+    const opened = await detailsOf(SECRET);
+    await keepDetails(
+      SECRET,
+      grantTo(opened, { origin: ORIGIN, name: 'Payroll A', rdns: 'example.payroll-a' }, 0, ids, NOW)
     );
 
     const { sent } = open();
@@ -636,7 +625,7 @@ describe('WHAT CROSSES BACK, AND WHICH KEY IT IS', () => {
     expect(held).toHaveLength(HELD_ADDRESS_SLOTS);
     const scope = { nonce: 'n1', origin: ORIGIN, company: CO_A };
     expect(listHolds(held!, scope, ownedAddressFor(identity, 0, {}, NETWORK).address.bech32)).toBe(true);
-    expect(listHolds(held!, scope, ownedAddressFor(identity, 11, {}, NETWORK).address.bech32)).toBe(true);
+    expect(listHolds(held!, scope, ownedAddressFor(identity, 10, {}, NETWORK).address.bech32)).toBe(true);
     /* RED WHEN an address, rather than its digest, crosses back. */
     expect(JSON.stringify(answer.message)).not.toContain('shield-addr');
   });
@@ -671,38 +660,34 @@ describe('WHAT IS RECORDED, AND WHAT MUST NOT BE', () => {
     await saying('They have the key');
     /* The write is awaited, then the record is read once, so a wrong record says which field is wrong. */
     await pressed.written();
-    const opened = await load(port, identity);
-    if (opened.of !== 'profile') throw new Error('the sealed profile did not open');
-    const releases = releasesOf(opened.profile);
+    const opened = await detailsOf(SECRET);
+    const releases = releasesOf(opened);
     expect(releases).toHaveLength(1);
     expect(releases[0]!.recipient.origin).toBe(ORIGIN);
     expect(releases[0]!.company).toBe(CO_A);
     expect(releases[0]!.at).toBe(NOW);
     expect(releases[0]!.nonce).toBe('n1');
-    expect(originsFor(opened.profile, CO_A, ACCOUNT_A)).toEqual([ORIGIN]);
+    expect(originsFor(opened, CO_A, ACCOUNT_A)).toEqual([ORIGIN]);
   });
 
   it('AND IT IS NOT WRITTEN AS A DISCLOSURE THAT SENT NOTHING', async () => {
     /* The finding, one kind further along: a release is a different event and
      * must not wear a disclosure's words. It also touches no grant. */
     const ids = await someone();
-    const opened = await load(port, identity);
-    if (opened.of !== 'profile') throw new Error('unreachable');
-    await save(
-      port,
-      identity,
-      grantTo(opened.profile, { origin: ORIGIN, name: 'Payroll A', rdns: 'example.payroll-a' }, 0, ids, NOW)
+    const opened = await detailsOf(SECRET);
+    await keepDetails(
+      SECRET,
+      grantTo(opened, { origin: ORIGIN, name: 'Payroll A', rdns: 'example.payroll-a' }, 0, ids, NOW)
     );
 
     const pressed = await press(open());
     await saying('They have the key');
     await pressed.written();
-    const after = await load(port, identity);
-    if (after.of !== 'profile') throw new Error('the sealed profile did not open');
+    const after = await detailsOf(SECRET);
     /* The release landed — the positive control for everything below, which is
      * all absences and would pass against a store nothing ever reached. */
-    expect(releasesOf(after.profile)).toHaveLength(1);
-    const grant = after.profile.grants.find((g) => g.subwallet === 0);
+    expect(releasesOf(after)).toHaveLength(1);
+    const grant = after.grants.find((g) => g.subwallet === 0);
     expect(grant?.disclosures ?? []).toEqual([]);
     /* And the grant it already had is exactly as it was. */
     expect([...(grant?.values ?? [])].sort()).toEqual([...ids].sort());
@@ -723,7 +708,7 @@ describe('WHAT IS RECORDED, AND WHAT MUST NOT BE', () => {
       ['the screen before the press', before],
       ['the screen after the press', document.body.outerHTML],
       ['the window location', window.location.href],
-      ['the raw store', port.all()]
+      ['the raw store', await allKept(browser)]
     ] as const) {
       expect(text.includes(key), `the key is in ${where}`).toBe(false);
       expect(text.includes(key.slice(0, 8)), `part of the key is in ${where}`).toBe(false);
@@ -732,9 +717,8 @@ describe('WHAT IS RECORDED, AND WHAT MUST NOT BE', () => {
 
     /* The write is not waited for by the answer, and what the store is read for below is an absence. */
     await pressed.written();
-    const opened = await load(port, identity);
-    if (opened.of !== 'profile') throw new Error('unreachable');
-    const stored = JSON.stringify(opened.profile);
+    const opened = await detailsOf(SECRET);
+    const stored = JSON.stringify(opened);
     expect(stored.includes(key)).toBe(false);
     expect(stored.includes(key.slice(0, 8))).toBe(false);
     expect(stored.includes(raw)).toBe(false);
@@ -769,8 +753,8 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
   const PERSON = 'usr_AbCdEf123456';
   /* Well shaped, and not the address of any account this wallet has. */
   const NOT_HELD = 'mn_addr_test1qqqqqqqqqqqqqqqqqqqq';
-  /* Subwallet 1 lives at account 2. */
-  const SLOT_ACCOUNT = 2;
+  /* Subwallet 1. */
+  const SLOT_ACCOUNT = 1;
   const mine = (): string => unshieldedAddressFor(identity, SLOT_ACCOUNT);
 
   /** A keyring ask on the wire: a person, and optionally the signed-in address and a company. */
@@ -875,7 +859,7 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
     const raw = hex(fromBase64Url(key));
     for (const [where, text] of [
       ['localStorage', everythingInLocalStorage()],
-      ['the wallet store', port.all()],
+      ['the wallet store', await allKept(browser)],
       ['the screen', document.body.outerHTML],
       ['the answer', JSON.stringify(release)]
     ] as const) {
@@ -928,7 +912,7 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
 
   it("NO ADDRESS NAMED, AND ANOTHER WALLET HERE ANSWERED THAT PAGE'S SIGN-IN: the reason is shown and Give is disabled", async () => {
     await someone();
-    rememberSignIn(port, ORIGIN, 'another-wallet-held-here');
+    await rememberSignIn(ORIGIN, await aWalletHere());
     const channel = open(keyring());
     await saying('Who is asking');
     await settle();
@@ -961,14 +945,13 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
     expect('key' in release).toBe(false);
 
     await remembered(pressed);
-    const opened = await load(port, identity);
-    if (opened.of !== 'profile') throw new Error('the sealed profile did not open');
-    const releases = releasesOf(opened.profile);
+    const opened = await detailsOf(SECRET);
+    const releases = releasesOf(opened);
     expect(releases).toHaveLength(1);
     expect(releases[0]!.company).toBe(CO_A);
     expect(releases[0]!.recipient.origin).toBe(ORIGIN);
     expect(releases[0]!.nonce).toBe('k1');
-    expect(originsFor(opened.profile, CO_A, ACCOUNT_A)).toEqual([ORIGIN]);
+    expect(originsFor(opened, CO_A, ACCOUNT_A)).toEqual([ORIGIN]);
   });
 
   /* What a page starts a company with: its name and founding signer, and no saved keys yet. */
@@ -1028,20 +1011,18 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
     const channel = open(keyring({ signedInAs: mine(), drawLabel: true, ...FOUNDING }));
     await saying('Who is asking');
     await settle();
-    const answeredAtEachWrite: number[] = [];
-    const write = port.setItem;
-    port.setItem = (k, v) => {
-      answeredAtEachWrite.push(channel.sent.length);
-      write(k, v);
-    };
-    const pressed = await press(channel);
-    await pressed.written();
+    /* Another tab holds the store, so nothing can be written down until it lets go. */
+    const letGo = await browser.stopATab('midnight-wallet', ['records']);
+    const written = afterTheSave(SECRET);
+    fireEvent.click(giveButton());
+    await settled(40);
+    expect(channel.sent).toHaveLength(1);
+    letGo();
+    await channel.answered();
+    await written();
     const release = keyringReleaseFrom(channel.sent);
-    expect(answeredAtEachWrite.length).toBeGreaterThan(0);
-    expect(answeredAtEachWrite[0]).toBe(1);
-    const opened = await load(port, identity);
-    if (opened.of !== 'profile') throw new Error('the sealed profile did not open');
-    expect(releasesOf(opened.profile).map((r) => r.company)).toContain(release.company);
+    const opened = await detailsOf(SECRET);
+    expect(releasesOf(opened).map((r) => r.company)).toContain(release.company);
   });
 
   it('STARTING A COMPANY: a founding this wallet cannot write down is not answered, and the screen says what to do', async () => {
@@ -1051,9 +1032,7 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
     await saying('Who is asking');
     await settle();
     const before = channel.sent.length;
-    port.setItem = () => {
-      throw new Error('the storage is full');
-    };
+    browser.fill('for-good');
     fireEvent.click(giveButton());
     let said: HTMLElement | null = null;
     for (let i = 0; i < 200 && said === null; i += 1) {
@@ -1062,6 +1041,20 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
     }
     expect(said?.textContent).toMatch(/nothing was created and nothing was given.*press again/u);
     expect(channel.sent.length).toBe(before);
+  });
+
+  it('says that these may not be the newest saved keys, where its own mark of them cannot be read', async () => {
+    await someone();
+    const ask = keyring({ signedInAs: mine() });
+    const sealed = sealKeyring({ accounts: {} }, hex(keyringSealKeyFor(identity, keyringAsk(ask)))).sealed;
+    const mark = { kind: WalletKinds.marks, sub: [keyringAsk(ask).person] };
+    await walletStore()
+      .of(walletIdOf(SECRET))
+      .change([mark], () => ({ put: [{ ...mark, value: 'damaged' }], answer: undefined }));
+    const channel = open({ ...ask, keyring: { sealed, version: 3 } });
+    await press(channel);
+    /* RED WHEN: an older copy, which can be missing a seat, is taken for the newest and nobody is told. */
+    expect(await screen.findByText(/could not check that these are your newest saved keys/u)).toBeTruthy();
   });
 
   it('A KEYRING ANSWER BUILT WITH A SEAT IN IT IS NOT GIVEN, and the screen says nothing was handed over', async () => {
@@ -1132,26 +1125,24 @@ describe('THE KEYS SAVED FOR YOU AT A SITE - given only by the wallet that signe
     /* With a company, where something IS written - the positive control. */
     const pressed = await press(open(keyring({ signedInAs: mine(), company: CO_A, account: ACCOUNT_A })));
     await remembered(pressed);
-    const opened = await load(port, identity);
-    if (opened.of !== 'profile') throw new Error('the sealed profile did not open');
-    expect(releasesOf(opened.profile)).toHaveLength(1);
-    expect(opened.profile.grants).toEqual([]);
-    expect(opened.profile.grants.flatMap((g) => g.disclosures)).toEqual([]);
-    expect(walletSignedInTo(port, ORIGIN)).toBeNull();
+    const opened = await detailsOf(SECRET);
+    expect(releasesOf(opened)).toHaveLength(1);
+    expect(opened.grants).toEqual([]);
+    expect(opened.grants.flatMap((g) => g.disclosures)).toEqual([]);
+    expect(walletSignedInTo(ORIGIN)).toBeNull();
     cleanup();
 
     /* With no company, nothing at all is written. */
     const channel = open(keyring({ nonce: 'k2' }));
     await saying('Who is asking');
     await settle();
-    const writesBefore = port.writes();
+    const before = await allKept(browser);
     await press(channel);
     await settle();
-    expect(port.writes()).toBe(writesBefore);
-    const after = await load(port, identity);
-    if (after.of !== 'profile') throw new Error('the sealed profile did not open');
-    expect(after.profile.grants).toEqual([]);
-    expect(releasesOf(after.profile)).toHaveLength(1);
-    expect(walletSignedInTo(port, ORIGIN)).toBeNull();
+    expect(await allKept(browser)).toBe(before);
+    const after = await detailsOf(SECRET);
+    expect(after.grants).toEqual([]);
+    expect(releasesOf(after)).toHaveLength(1);
+    expect(walletSignedInTo(ORIGIN)).toBeNull();
   });
 });

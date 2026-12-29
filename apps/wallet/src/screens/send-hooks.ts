@@ -1,22 +1,22 @@
+/** The send screen's wake lock, paying wallet and doors. */
 import type { Identity, Secret } from 'midnight-identity';
+import { walletIdOf } from 'midnight-identity/store';
 import { useEffect, useMemo, useState } from 'react';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import { useText } from 'vaults-ui';
 
 import { ownedAddressFor } from '../accounts/owned-address.js';
-import { loadSubwallets } from '../accounts/storage.js';
-import { isWalletAccount, MAIN_ACCOUNT } from '../accounts/subwallets.js';
-import { pendingGuardFor } from '../chain/pending.js';
+import { accountNamesOf, openAccountOf } from '../accounts/wallet-names.js';
+import { sendRecordsFor } from '../chain/pending.js';
 import type { RehearsalScenario } from '../chain/rehearsal.js';
 import type { Recipient } from '../chain/send.js';
-import { parseRecipient, starsFromNight } from '../chain/send.js';
+import { AmountError, parseRecipient, starsFromNight } from '../chain/send.js';
 import type { SendWiring } from '../chain/send-context.js';
 import { liveChain } from '../chain/the-live-chain.js';
 import { NETWORK } from '../config.js';
 
-/**
- * The two members of the browser's wake lock this file uses, which the project's types do not carry. A browser that
- * refuses it still proves: the person is then told to keep the screen awake themselves.
- */
+/** The part of the browser's wake lock used here, which the project's types lack. Where it is refused, the person
+ * is told to keep the screen on. */
 interface WakeSentinel {
   readonly release: () => Promise<void>;
 }
@@ -79,11 +79,8 @@ export function usePayingWallet(
 } {
   /* The paying wallet is the one open on the home screen: this screen pays only from the wallet it names. */
   const [{ names, account }] = useState(() => {
-    const stored = loadSubwallets(secret);
-    return {
-      names: stored.names,
-      account: isWalletAccount(stored.lastUsed) ? stored.lastUsed : MAIN_ACCOUNT
-    };
+    const walletId = walletIdOf(secret);
+    return { names: accountNamesOf(walletId), account: openAccountOf(walletId) };
   });
   const owned = useMemo(() => ownedAddressFor(identity, account, names, NETWORK), [identity, account, names]);
   return { account, owned };
@@ -104,7 +101,7 @@ export function useSendDoors(
         ? /* The live doors take their pending record here, where the secret is, and the chain the send is watched on. */
           {
             ...wiring.live.doorsFor(identity, account),
-            pending: pendingGuardFor(secret, account),
+            pending: sendRecordsFor(secret, account),
             chain: liveChain
           }
         : wiring.rehearsalDoorsFor(identity, account, scenario),
@@ -114,16 +111,17 @@ export function useSendDoors(
 }
 
 export type Parsed<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string };
-const tryParse = <T>(parse: () => T): Parsed<T> => {
+const tryParse = <T>(parse: () => T, why: (e: unknown) => string = messageOf): Parsed<T> => {
   try {
     return { ok: true, value: parse() };
   } catch (e) {
-    return { ok: false, error: messageOf(e) };
+    return { ok: false, error: why(e) };
   }
 };
 
 /** The recipient and amount the person has typed, each parsed as they type. */
 export function useSendForm() {
+  const say = useText();
   const [recipientText, setRecipientText] = useState('');
   const [amountText, setAmountText] = useState('');
 
@@ -133,8 +131,19 @@ export function useSendForm() {
     [recipientText]
   );
   const amountInfo: Parsed<bigint> | null = useMemo(
-    () => (amountText.trim() ? tryParse(() => starsFromNight(amountText)) : null),
-    [amountText]
+    () =>
+      amountText.trim()
+        ? tryParse(
+            () => starsFromNight(amountText),
+            (e) => {
+              if (!(e instanceof AmountError)) return messageOf(e);
+              return e.readings === undefined
+                ? say(`send.amount.${e.code}`)
+                : say('send.amount.two-ways-by-a-dot', { ...e.readings });
+            }
+          )
+        : null,
+    [amountText, say]
   );
 
   const ready = recipientInfo?.ok === true && amountInfo?.ok === true;

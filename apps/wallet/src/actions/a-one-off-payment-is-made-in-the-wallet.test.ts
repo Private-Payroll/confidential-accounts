@@ -8,6 +8,7 @@ import { type Hex } from 'vaults-core/core/crypto.js';
 import { PUBLIC_PAYMENT_SAYS } from 'vaults-core/core/movement.js';
 import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import type { SealedPool } from 'vaults-core/midnight/vault-pool.js';
 import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
 import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
 import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
@@ -21,6 +22,7 @@ import type * as RunChargedHereModule from 'vaults-web-shared/run-charged-here.j
 import type * as SpendingPolicyReadHereModule from 'vaults-web-shared/spending-policy-read-here.js';
 import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import type * as VaultPayPrivatelyAndMergeModule from 'vaults-web-shared/vault-pay-privately-and-merge.js';
 import type * as VaultPaymentSettledModule from 'vaults-web-shared/vault-payment-settled.js';
 import type * as VaultPublicPayoutModule from 'vaults-web-shared/vault-public-payout.js';
@@ -38,9 +40,7 @@ import {
   HELD,
   intent as intentNamed,
   judgesServing,
-  keptInMemory,
   refusedAs,
-  SECRETS_KEPT_NOWHERE,
   WORDS
 } from './a-company-reach.test-support.js';
 import type { CompanyReach } from './company-reach.js';
@@ -48,6 +48,7 @@ import { type ActionDefinition, StepRefused } from './definition.js';
 import { pinnedIn } from './seats-the-words-make.test-support.js';
 import { viewOverItsApi } from './step-views.test-support.js';
 import type * as UpkeepModule from './upkeep.js';
+import { vaultSecretsKeptFor } from './vault-secret-kept.js';
 
 /**
  * A one-off payment is made in one window from the wallet's own reads, with the shared code stood in: its steps, the
@@ -173,7 +174,7 @@ const { OneOffRefused } = await import('vaults-core/midnight/one-off-kind.js');
 const op = await import('vaults-web-shared/vault-payment-in-flight.js');
 const { StepOvertaken } = await import('vaults-web-shared/vault-step-out-refused.js');
 const { LegNotRaisedHere } = await import('vaults-web-shared/leg-raise-doors.js');
-const { OneOffPaidAlready } = await import('vaults-web-shared/one-off-under-way.js');
+const { OneOffPaidAlready, OneOffRaisedAtAnotherSeat } = await import('vaults-web-shared/one-off-under-way.js');
 const { ApprovalNotOwed } = await import('vaults-web-shared/proposal-approved-on-device.js');
 const { approveProposalAction } = await import('./approve-proposal.js');
 /* No removal is carried out in these tests: the hook that changes the vault secrets after one is never reached. */
@@ -321,8 +322,7 @@ const action = (over: Partial<CompanyReach> = {}) =>
       assets: registryWithTestPrivateForms(),
       network: NET,
       waitMs: 3,
-      everyMs: 1,
-      kept: keptInMemory
+      everyMs: 1
     })
   );
 const ORDER = (form: 'shielded' | 'unshielded', paid = false) => ({
@@ -538,6 +538,20 @@ describe('at one approval it is raised, charged and paid in the same window', ()
     }
     t.settles = null;
   });
+
+  it('one raised before the person’s role changed names the proposal to open, and is not carried on', async () => {
+    t.raise = async () => {
+      throw new OneOffRaisedAtAnotherSeat('prp_abcdefghijkl');
+    };
+    const steps = action().steps(intent());
+    const { ctx } = ctxWith();
+    await steps[0]!.run(ctx);
+    /* RED WHEN: the person is told to press Pay again in a minute, which changes nothing. */
+    expect((await refusedAs(steps[2]!.run(ctx))).words).toEqual({
+      key: 'act.one-off-payment.why.raised-at-another-seat',
+      values: { proposal: 'prp_abcdefghijkl' }
+    });
+  });
 });
 
 describe('above one approval it stops after the proposal', () => {
@@ -653,8 +667,6 @@ describe('a one-off is approved and paid through the one approval for every kind
         network: NET,
         waitMs: 3,
         everyMs: 1,
-        secrets: () => SECRETS_KEPT_NOWHERE,
-        kept: keptInMemory,
         commitments: async () => MidnightCommitments,
         ...AFTER_A_REMOVAL
       })
@@ -769,9 +781,7 @@ describe("the doors are the wallet's own reads and the action's listed calls", (
         now: () => NOW_MS,
         pause: async () => {
           /* waits for nothing */
-        },
-        secrets: () => SECRETS_KEPT_NOWHERE,
-        kept: keptInMemory
+        }
       })
     );
     const records = companyRecordsFor(r, { assets: registryWithTestPrivateForms() }, await pureCircuits());
@@ -782,7 +792,8 @@ describe("the doors are the wallet's own reads and the action's listed calls", (
     for (const c of asked) expect(routeOf(shape, c.split(' ')[0]!, c.split(' ')[1]!), c).not.toBeNull();
     expect(asked).toEqual(['GET /api/accounts/acc_1/runs', 'GET /api/accounts/acc_1/proposals']);
     /* RED WHEN: the vault's secret is not the one this wallet keeps, or the chain is read through anything but this wallet's indexer. */
-    expect(doors.secretKeptHere).toBe(SECRETS_KEPT_NOWHERE);
+    await vaultSecretsKeptFor(r.onDevice, 'usr_a').keep(VAULT, '0e'.repeat(32), standIn<SealedPool>({ version: 1 }));
+    expect((await doors.secretKeptHere!.held(VAULT)).records).toHaveLength(1);
     expect(await doors.indexer()).toEqual(r.chain.indexer);
     /* RED WHEN: the account's record of payments is read from anything but this wallet's chain read. */
     expect((await records.payments.read(['e1'])).entries).toBe(1);
@@ -1073,8 +1084,7 @@ describe('every step of the action runs in its order, and the company is read ag
         assets: registryWithTestPrivateForms(),
         network: NET,
         waitMs: 3,
-        everyMs: 1,
-        kept: keptInMemory
+        everyMs: 1
       })
     );
     const { ctx } = ctxWith();

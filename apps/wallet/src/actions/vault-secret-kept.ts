@@ -1,126 +1,76 @@
-import type { Hex } from 'vaults-core/core/crypto.js';
+/**
+ * A vault's new secret, kept in this wallet's own records from before the company's records are asked to file it until they
+ * have, so one the service did not file is filed again from here and never made anew.
+ */
+import { sha256 } from '@noble/hashes/sha2.js';
+import type { RecordsOfOne, RowToKeep } from 'midnight-identity/store';
+import { type Hex, toHex, utf8 } from 'vaults-core/core/crypto.js';
 import type { SealedPool } from 'vaults-core/midnight/vault-pool.js';
+import { PayrollKinds } from 'vaults-web-shared/kinds-in-the-wallets-store.js';
 import type { RunKept, SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
-import { openHere, sealHere, type SealedHere } from '../accounts/storage.js';
 
-/** How a kept record is sealed and opened: under this wallet's own sealing key unless a test answers. */
-export interface KeptSeal {
-  seal(plain: string): Promise<SealedHere>;
-  open(kept: SealedHere): Promise<string | null>;
+const { vaultSecret, vaultSecretRun } = PayrollKinds;
+const lower = (x: string): string => x.toLowerCase();
+
+/** A run's copies as they are kept: when, since the newest is the one asked for. */
+interface RunRow {
+  readonly at: number;
+  readonly run: RunKept;
 }
 
-const WALLET_SEAL: KeptSeal = Object.freeze({
-  seal: (plain: string) => sealHere(plain),
-  open: (kept: SealedHere) => openHere(kept)
-});
-
 /**
- * A NEW VAULT'S SECRET, KEPT IN THIS WALLET'S OWN STORE from before the
- * company's records are asked to file it until the vault has started. What is
- * kept is the record as it is filed (the secret sealed to each of its readers,
- * the person's own records key among them), sealed again under the key that
- * seals this wallet's secret, so the store holds nothing that opens without
- * this wallet. A secret the service did not file is then filed again from here
- * rather than made anew, and a vault whose chain commitment names it can
- * always be finished. A store or a seal that will not keep it refuses the filing.
- *
- * Beside it, each secret run's public copies tree this signer raised or approved (`keepRun`), sealed the same way and
- * kept by vault and the commitment the run sets, so the vault's sealed copies can be written from this wallet whatever
- * the company's service holds. A later run of the same secret is kept beside an earlier one, never over it, so who
- * every run sealed the secret to stays known (`runsHeld`); `runHeld` gives the newest. It holds no secret: every copy
- * in it is sealed to its own reader.
+ * The secrets and runs kept for one person's vaults. Each secret, and each run of it, is a row of its own, so two tabs that
+ * change one vault's secret both keep theirs.
  */
-export function vaultSecretsKeptFor(
-  person: string,
-  store: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = localStorage,
-  seal: KeptSeal = WALLET_SEAL
-): SecretKeptHere {
-  const at = (vault: Hex): string => `vault-secret:${person}:${String(vault).toLowerCase()}`;
-  const notKept = (): Error => new Error("this wallet could not keep the vault's secret, so it was not filed.");
-  const runKeyOf = (vault: Hex, commitment: Hex): string =>
-    `vault-secret-run:${person}:${String(vault).toLowerCase()}:${String(commitment).toLowerCase()}`;
-  /* Every run kept under one commitment, oldest first: a store written before runs were listed holds one. */
-  const sealedRunsAt = (key: string): SealedHere[] => {
-    let raw: string | null;
-    try {
-      raw = store.getItem(key);
-    } catch {
-      raw = null;
-    } // a store that cannot be read holds no run here
-    if (raw === null) return [];
-    try {
-      const kept = JSON.parse(raw) as unknown;
-      const list = Array.isArray(kept) ? kept : [kept];
-      return list.filter(
-        (k): k is SealedHere =>
-          typeof (k as Partial<SealedHere>)?.iv === 'string' && typeof (k as Partial<SealedHere>).sealed === 'string'
-      );
-    } catch {
-      return []; // what does not parse is no run this wallet kept
-    }
+export function vaultSecretsKeptFor(records: RecordsOfOne, person: string): SecretKeptHere {
+  const kept = async (kind: RowToKeep['kind'], under: readonly string[]) => {
+    const [rows = []] = await records.read([{ kind, under: [person, ...under.map(lower)] }]);
+    return rows;
   };
-  const runsAt = async (key: string): Promise<RunKept[]> => {
-    const out: RunKept[] = [];
-    for (const k of sealedRunsAt(key)) {
-      try {
-        const plain = await seal.open(k);
-        if (plain !== null) out.push(JSON.parse(plain) as RunKept);
-      } catch {
-        continue; // a run that does not open under this wallet's key is not one it kept
-      }
+  const keep = async (row: RowToKeep, why: string): Promise<void> => {
+    try {
+      await records.change([row], () => ({ put: [row], answer: undefined }));
+    } catch (cause) {
+      throw new Error(why, { cause });
     }
-    return out;
   };
   return Object.freeze({
-    keep: async (vault: Hex, filed: SealedPool) => {
-      let sealed: SealedHere;
-      try {
-        sealed = await seal.seal(JSON.stringify(filed));
-      } catch {
-        throw notKept();
-      }
-      store.setItem(at(vault), JSON.stringify(sealed));
-      if (store.getItem(at(vault)) === null) throw notKept();
-    },
+    keep: (vault: Hex, secret: Hex, filed: SealedPool) =>
+      keep(
+        { kind: vaultSecret, sub: [person, lower(vault), lower(secret)], value: filed },
+        "this wallet could not keep the vault's secret, so it was not filed."
+      ),
     held: async (vault: Hex) => {
-      let raw: string | null;
-      try {
-        raw = store.getItem(at(vault));
-      } catch {
-        raw = null;
-      }
-      if (raw === null) return null;
-      try {
-        const kept = JSON.parse(raw) as Partial<SealedHere>;
-        if (typeof kept?.iv !== 'string' || typeof kept.sealed !== 'string') return null;
-        const plain = await seal.open({ iv: kept.iv, sealed: kept.sealed });
-        return plain === null ? null : (JSON.parse(plain) as SealedPool);
-      } catch {
-        return null;
-      }
+      const rows = await kept(vaultSecret, [vault]);
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the row is sealed under this wallet's own key, so only what `keep` wrote opens
+      const opened = rows.flatMap((row) => (row.whole ? [row.value as SealedPool] : []));
+      return { records: opened, unread: rows.length - opened.length };
     },
-    keepRun: async (vault: Hex, run: RunKept) => {
-      const key = runKeyOf(vault, run.commitment);
-      const notKeptRun = (): Error => new Error("this wallet could not keep the run's sealed copies.");
-      const kept = await runsAt(key);
-      if (kept.some((k) => JSON.stringify(k) === JSON.stringify(run))) return;
-      let sealed: SealedHere;
-      try {
-        sealed = await seal.seal(JSON.stringify(run));
-      } catch {
-        throw notKeptRun();
-      }
-      const before = sealedRunsAt(key);
-      store.setItem(key, JSON.stringify([...before, sealed]));
-      if (sealedRunsAt(key).length !== before.length + 1) throw notKeptRun();
+    keepRun: (vault: Hex, run: RunKept) =>
+      keep(
+        {
+          kind: vaultSecretRun,
+          sub: [person, lower(vault), lower(run.commitment), toHex(sha256(utf8(JSON.stringify(run))))],
+          value: { at: Date.now(), run } satisfies RunRow
+        },
+        "this wallet could not keep the run's sealed copies."
+      ),
+    runsHeld: async (vault: Hex, commitment: Hex) => {
+      const rows = await kept(vaultSecretRun, [vault, commitment]);
+      // One passed over could be the run that gave the secret to a signer who has left.
+      if (rows.some((row) => !row.whole)) return null;
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- as above, written by `keepRun` alone
+      const runs = rows.flatMap((row) => (row.whole ? [row.value as RunRow] : []));
+      return runs.sort((a, b) => a.at - b.at).map(({ run }) => run);
     },
-    runHeld: async (vault: Hex, commitment: Hex) => (await runsAt(runKeyOf(vault, commitment))).at(-1) ?? null,
-    runsHeld: async (vault: Hex, commitment: Hex) => runsAt(runKeyOf(vault, commitment)),
-    drop: async (vault: Hex) => {
+    drop: async (vault: Hex, secret: Hex, commitment: Hex) => {
+      const its = { kind: vaultSecret, sub: [person, lower(vault), lower(secret)] };
+      const runs = { kind: vaultSecretRun, under: [person, lower(vault), lower(commitment)] };
       try {
-        store.removeItem(at(vault));
-      } catch {
-        /* a secret left kept is dropped on the next start that reaches the end */
+        await records.change([its, runs], () => ({ drop: [its, runs], answer: undefined }));
+      } catch (cause) {
+        // It is filed: one left here is dropped at the next filing that reaches its end.
+        console.warn("A vault's secret that is filed was left in this wallet.", cause);
       }
     }
   });

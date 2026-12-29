@@ -1,21 +1,18 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '../testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
 import { newSecret } from 'midnight-identity/keys/derivation';
-import { splitSecret } from 'midnight-identity/recovery/pieces';
 import type { Placement } from 'midnight-identity/recovery/pieces';
-import { saveSecuredSetup } from '../accounts/storage.js';
+import { splitSecret } from 'midnight-identity/recovery/pieces';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { placePieces } from '../accounts/pieces.js';
+import { openWalletId } from '../accounts/wallets-held.js';
 import { SessionProvider } from '../session.js';
+import { cleanup, fireEvent, render, screen } from '../testing/render.js';
+import { aFreshBrowser, aWalletHere } from '../testing/wallets-here.js';
 import { Broken } from './broken.js';
 
-/*
- * THE ONLY SCREEN WITH A DESTRUCTIVE BUTTON, RENDERED. The take-a-copy gate
- * is one line, and both wrong directions were measured surviving the
- * suite: flipped to `setup !== null` the destructive door reappears beside
- * the piece map it erases (in full); flipped to `false` the dead end
- * returns. These renders are what kill both.
- */
+/* The screen whose button forgets a wallet: where its pieces are must be copied first, and a wallet with none is
+ * not left at a dead end. */
 
 const PLACEMENTS: readonly Placement[] = [
   { label: 'My Google account', holder: 'google:me' },
@@ -23,26 +20,26 @@ const PLACEMENTS: readonly Placement[] = [
   { label: 'Old laptop', holder: 'device:old' }
 ];
 
-const MESSAGE = 'there is an account stored in this browser and the key that opens it is gone.';
+const WHY = /the key that unlocks it is missing or does not fit/u;
 
 const mount = (): void => {
   render(
     <SessionProvider>
-      <Broken message={MESSAGE} />
+      <Broken walletId={openWalletId()} code="unopenable" />
     </SessionProvider>
   );
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+  await aFreshBrowser();
 });
 
 describe('the broken screen with a piece map on record', () => {
   beforeEach(async () => {
     const secret = newSecret();
-    await saveSecuredSetup(secret, await splitSecret(secret, PLACEMENTS, 2), {
+    await aWalletHere({ secret });
+    await placePieces(secret, await splitSecret(secret, PLACEMENTS, 2), {
       'google:me': 'never',
       paper: null,
       'device:old': 'never'
@@ -58,25 +55,33 @@ describe('the broken screen with a piece map on record', () => {
   });
 
   it('finally live: the destructive door sits BEHIND the take-a-copy gate', () => {
-    /* With recovery a real flow beside it, the door exists — and the
-     * gate is exercised at last: no Start over until the
-     * copy of the map is attested, then still a second confirmation. */
+    /* Nothing is forgotten until a copy of the list is said to be taken, and then only after a second yes. */
     mount();
     expect(screen.queryByText('Start over…')).toBeNull();
-    expect(screen.queryByText(/forget this account/)).toBeNull();
+    expect(screen.queryByText('Forget this wallet')).toBeNull();
     fireEvent.click(screen.getByText('I have taken a copy of the list'));
     expect(screen.getByText('Start over…')).toBeTruthy();
     fireEvent.click(screen.getByText('Start over…'));
-    expect(screen.getByText('I understand — forget this account')).toBeTruthy();
-    /* The stakes for THIS person: pieces exist; the map is what dies. */
-    expect(screen.getByText(/If your pieces are not placed somewhere safe/)).toBeTruthy();
+    expect(screen.getByText('Forget this wallet')).toBeTruthy();
+    expect(screen.getByText(/Without one of them the\s+money is lost for good/)).toBeTruthy();
     fireEvent.click(screen.getByText('Keep it'));
-    expect(screen.queryByText('I understand — forget this account')).toBeNull();
+    expect(screen.queryByText('Forget this wallet')).toBeNull();
   });
 
-  it('shows the stored message verbatim', () => {
+  it('says why it cannot be opened', () => {
     mount();
-    expect(screen.getByText(MESSAGE)).toBeTruthy();
+    expect(screen.getByText(WHY)).toBeTruthy();
+  });
+});
+
+describe('the broken screen beside other wallets', () => {
+  it('lists them, so one damaged wallet hides no healthy one', async () => {
+    const [healthy] = [await aWalletHere({ name: 'Rent money' }), await aWalletHere({ name: 'Company' })];
+    mount();
+    /* RED WHEN: the only doors beside a damaged wallet are to recover it or to forget it. */
+    expect(screen.getByText('Rent money')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Rent money|Open/ }));
+    expect(openWalletId()).toBe(healthy);
   });
 });
 
@@ -97,10 +102,9 @@ describe('the broken screen with nothing on record', () => {
     /* No take-a-copy gate: there is no list to copy. */
     expect(screen.queryByText(/taken a copy of the list/)).toBeNull();
     fireEvent.click(screen.getByText('Start over…'));
-    expect(screen.getByText('I understand — forget this account')).toBeTruthy();
-    /* The stakes are this person's stakes: never secured, nothing to find later. */
-    expect(screen.getByText(/never secured from this browser/)).toBeTruthy();
+    expect(screen.getByText('Forget this wallet')).toBeTruthy();
+    expect(screen.getByText(/Without one of them the\s+money is lost for good/)).toBeTruthy();
     fireEvent.click(screen.getByText('Keep it'));
-    expect(screen.queryByText('I understand — forget this account')).toBeNull();
+    expect(screen.queryByText('Forget this wallet')).toBeNull();
   });
 });

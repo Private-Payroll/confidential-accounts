@@ -30,6 +30,7 @@ import type { LedgerStatus } from 'vaults-core/core/ledger.js';
 import type { SeatOpening } from 'vaults-core/core/seat-opening.js';
 import { approverRosterFrom, EVERY_RIGHT } from 'vaults-core/core/vault-approvers.js';
 import { rosterVaultKeys, signVaultKeys } from 'vaults-core/core/vault-keys.js';
+import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
 import { UNLOCK_PURPOSE, UNLOCK_WINDOW_MS, unlockAsk } from 'vaults-core/core/wallet-unlock.js';
 import type { SubmittedTransaction } from 'vaults-core/midnight/account-deploy.js';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
@@ -58,11 +59,6 @@ import { contractStatesOver } from 'vaults-web-shared/contract-states-decoded.js
 import { type DeviceSigner } from 'vaults-web-shared/deposit-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import { HttpSealedPoolStore } from 'vaults-web-shared/http-sealed-pool-store.js';
-import {
-  inFlightInMemory as inFlightRecordsInMemory,
-  type KeptOnThisDevice,
-  sealedOnThisDevice
-} from 'vaults-web-shared/in-flight-on-this-device.js';
 import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-refusals.js';
 import { type DepositInFlight, type DepositsInFlight } from 'vaults-web-shared/private-deposit-in-flight.js';
 import { recordsEnteredFor } from 'vaults-web-shared/record-entered-here.js';
@@ -71,6 +67,10 @@ import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sen
 import { makingInMemory } from 'vaults-web-shared/testing/vaults-made-in-memory.js';
 import { storeReachOver, viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { createCompanyVault } from 'vaults-web-shared/vault-created-and-started.js';
+import {
+  inFlightInMemory as inFlightInMemoryOf,
+  NO_COINS_COMPARED
+} from 'vaults-web-shared/vault-operation.test-support.js';
 import { type PaymentInFlight, type PaymentsInFlight } from 'vaults-web-shared/vault-payment-in-flight.js';
 import { openCompanyVaultPool } from 'vaults-web-shared/vault-pool-opened.js';
 import { depositIntoCompanyVault } from 'vaults-web-shared/vault-private-deposit.js';
@@ -135,15 +135,8 @@ import { sealingKeysPublished, theWalletsSeat } from './the-seats-sealing-keys-o
 
 /** The paying signer's seat as their device believes it: an admin's, which may file the vault's records. */
 export const anAdminsSeat = async () => ({ role: 'admin' as const, retired: null });
-/** Deposits or payments on their way, kept for the length of one test, sealed as the page keeps them. */
-const keptOnThisDevice = <T>(kind: 'deposit' | 'payment'): KeptOnThisDevice<T> =>
-  sealedOnThisDevice<T>(
-    inFlightRecordsInMemory(),
-    { signerId: 'ada', wrappingSecret: newWrappingKeypair().secret },
-    kind
-  );
-export const inFlightInMemory = (): DepositsInFlight => keptOnThisDevice<DepositInFlight>('deposit');
-export const paymentsInFlight = (): PaymentsInFlight => keptOnThisDevice<PaymentInFlight>('payment');
+export const inFlightInMemory = (): DepositsInFlight => inFlightInMemoryOf<DepositInFlight>();
+export const paymentsInFlight = (): PaymentsInFlight => inFlightInMemoryOf<PaymentInFlight>();
 
 export const NET = 'undeployed';
 export const ACCOUNT_ID = 'acc_paying';
@@ -161,8 +154,7 @@ export const LABEL = companyLabelOf(COMPANY_LABEL);
 const releasedCompanyKey = (words: string, account: string): Uint8Array => {
   const ask = parseAsk(
     unlockAsk({
-      name: 'Confidential Accounts',
-      rdns: 'social.lemonade.confidential-accounts',
+      ...US_TO_A_WALLET,
       purpose: UNLOCK_PURPOSE,
       nonce: 'derivation-has-no-conversation',
       expiresAt: UNLOCK_WINDOW_MS,
@@ -960,6 +952,7 @@ export const aVaultPayingThroughThePage = () => {
     );
     const deposited = await depositIntoCompanyVault(
       {
+        ...NO_COINS_COMPARED,
         ...poolDoors,
         company: LABEL,
         account: readAccountAddress(company)!,

@@ -10,6 +10,7 @@ import {
   DEPLOY_LANDED
 } from 'vaults-core/core/company-founding.js';
 import type { SignerRole } from 'vaults-core/core/types.js';
+import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
 import { canNoLongerLand, mayLandUntil } from 'vaults-core/midnight/intent-lifetime.js';
 import { z } from 'zod';
 
@@ -39,7 +40,7 @@ import type { AccountPresenceOnTheWire } from './vault-worker-client.js';
 import { actInTheWallet, type ActOutcome } from './wallet-act.js';
 import { doneWaiting, openTheWallet, putAway, walletsIndexerNamed } from './wallet-asks.js';
 import { walletInThisPage } from './wallet-frame.js';
-import { type Openable, US_TO_A_WALLET, WalletClosed } from './wallet-sign-in.js';
+import { type Openable, WalletClosed } from './wallet-sign-in.js';
 
 /** Whether `person` is the one signed in here now, read afresh each time because a sign-in can change under a step. */
 const signedInAs = (person: string): boolean => {

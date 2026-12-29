@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { render, waitFor } from '../testing/render.js';
+import { aFreshBrowser } from '../testing/wallets-here.js';
 
 /* A holders answer is public chain facts this wallet reads itself, so a locked wallet, a browser with no wallet in it
  * and a wallet in a frame nobody sees all answer it the same, without a press. */
@@ -105,6 +106,10 @@ const shown = (phase: Phase, framed: boolean) => {
 };
 
 describe('A HOLDERS ASK NEEDS NO WALLET OPEN', () => {
+  beforeEach(async () => {
+    await aFreshBrowser();
+  });
+
   it('A LOCKED WALLET ANSWERS IT WITHOUT ASKING TO BE UNLOCKED, AND OFFERS NOTHING TO PRESS', async () => {
     const { received, r } = shown({ name: 'locked' }, false);
     /* RED WHEN: a locked wallet shows its unlock screen for a holders ask instead of answering it. */
@@ -120,4 +125,14 @@ describe('A HOLDERS ASK NEEDS NO WALLET OPEN', () => {
     expect(r.container.querySelector('button')).toBeNull();
     expect(r.container.textContent).not.toMatch(/You have no wallet yet/);
   });
+
+  it.each<Phase>([{ name: 'opening' }, { name: 'closed', code: 'held-up' }])(
+    'A BROWSER WHOSE WALLETS ARE NOT READ ANSWERS IT WITHOUT WAITING: $name',
+    async (phase) => {
+      const { received, r } = shown(phase, false);
+      /* RED WHEN: an ask that needs no wallet waits for the wallets to be read, or for ones that cannot be. */
+      await waitFor(() => expect(received.some(isHoldersAnswer)).toBe(true));
+      expect(r.container.querySelector('[data-entry-screen]')).toBeNull();
+    }
+  );
 });

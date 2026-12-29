@@ -1,3 +1,4 @@
+/** Opens a vault's pool and settles which nonce secret is in force. */
 import type { Hex } from 'vaults-core/core/crypto.js';
 import {
   keepsEveryEpochOf,
@@ -66,6 +67,19 @@ export const openedHere = (
   };
 };
 
+/** The newest secret a sealed record of this vault's secret opens to here, or none when it does not open. */
+export const newestSecretIn = (doors: Pick<PoolDoors, 'me'>, vault: Hex, rec: SealedPool | null): Hex | null => {
+  if (rec === null) return null;
+  const opener = nonceSecretOpenerOf(doors.me);
+  try {
+    const opened = openNonceSecrets(rec, vault, opener);
+    return opened.secrets[opened.secrets.length - 1]! as Hex;
+  } catch {
+    /* A record that does not open here names no secret: it is then neither filed again nor compared. */
+    return null;
+  }
+};
+
 /** Reads the nonce secret back from the records and opens it with this signer's key; use it only once the chain vouches for it. */
 export async function readTheSecretBack(
   doors: Pick<PoolDoors, 'me' | 'records' | 'secretKeptHere'>,
@@ -79,8 +93,8 @@ export async function readTheSecretBack(
     );
   }
   const read = openedHere(doors, vault, back, false);
-  const kept = (await doors.secretKeptHere?.held(vault)) ?? null;
-  return kept !== null && openedHere(doors, vault, kept, true).secret.toLowerCase() === read.secret.toLowerCase()
+  const { records: kept = [] } = (await doors.secretKeptHere?.held(vault)) ?? {};
+  return kept.some((rec) => newestSecretIn(doors, vault, rec)?.toLowerCase() === read.secret.toLowerCase())
     ? { ...read, madeHere: true }
     : read;
 }
@@ -92,7 +106,11 @@ const theChainHoldsASecret = (view: VaultChainView): boolean =>
 const CHAIN_HOLDS_ANOTHER_SECRET =
   "the chain already holds a secret for this vault, and neither the company's records " +
   "nor this wallet hold one the chain shows, so no fresh secret was made: it could never be the vault's. Nothing was " +
-  'filed. Finish setting it up on the device whose wallet made it, where that secret is kept.';
+  'filed.';
+const FINISH_WHERE_IT_WAS_MADE = 'Finish setting it up on the device whose wallet made it, where that secret is kept.';
+const ONE_CANNOT_BE_READ =
+  'This wallet keeps a secret for this vault that it cannot read, and it may be that one. Another device whose ' +
+  'wallet keeps it, or holds a copy of it on the chain, can finish setting the vault up.';
 
 /** Whether the chain shows this secret; a secret that does not open, or a read that fails, is not the chain's. */
 const theChainsOrNot = async (
@@ -105,17 +123,16 @@ const theChainsOrNot = async (
     /* a read that fails is not the chain's: no secret is taken from it */ return false;
   }));
 
-/** The newest secret a sealed record of this vault's secret opens to here, or none when it does not open. */
-const newestSecretIn = (doors: Pick<PoolDoors, 'me'>, vault: Hex, rec: SealedPool | null): Hex | null => {
-  if (rec === null) return null;
-  const opener = nonceSecretOpenerOf(doors.me);
-  try {
-    const opened = openNonceSecrets(rec, vault, opener);
-    return opened.secrets[opened.secrets.length - 1]! as Hex;
-  } catch {
-    /* A record that does not open here names no secret: it is then neither filed again nor compared. */
-    return null;
-  }
+/** The kept record whose newest secret the chain shows, or none. */
+const keptThatTheChainShows = async (
+  doors: Pick<PoolDoors, 'me'>,
+  vault: Hex,
+  kept: readonly SealedPool[],
+  shows: (secret: Hex, state: string) => Promise<boolean>,
+  state: string
+): Promise<SealedPool | null> => {
+  for (const rec of kept) if (await theChainsOrNot(shows, newestSecretIn(doors, vault, rec), state)) return rec;
+  return null;
 };
 
 /** Whether filing the kept record would drop a secret change the records hold: only the newest secret may differ. */
@@ -185,18 +202,20 @@ export async function openCompanyVaultPool(
   const store = doors.records('nonce-secret');
   const filedNow = await store.get(vault);
   const secretOwed = filedNow === null;
-  const kept = (await doors.secretKeptHere?.held(vault)) ?? null;
+  const { records: kept = [], unread = 0 } = (await doors.secretKeptHere?.held(vault)) ?? {};
   const chainHolds = theChainHoldsASecret(view);
-  const keptIsTheChains =
-    kept !== null &&
-    chainHolds &&
-    chainsSecret !== undefined &&
-    view.state !== undefined &&
-    (await theChainsOrNot(chainsSecret, newestSecretIn(doors, vault, kept), view.state));
+  const theChains =
+    chainHolds && chainsSecret !== undefined && view.state !== undefined
+      ? await keptThatTheChainShows(doors, vault, kept, chainsSecret, view.state)
+      : null;
+  const keptIsTheChains = theChains !== null;
   if (chainHolds && !keptIsTheChains && secretOwed) {
-    throw new VaultStartOwed(vault, CHAIN_HOLDS_ANOTHER_SECRET);
+    throw new VaultStartOwed(
+      vault,
+      `${CHAIN_HOLDS_ANOTHER_SECRET} ${unread > 0 ? ONE_CANNOT_BE_READ : FINISH_WHERE_IT_WAS_MADE}`
+    );
   }
-  const keptHere = keptIsTheChains || (secretOwed && !chainHolds) ? kept : null;
+  const keptHere = theChains ?? (secretOwed && !chainHolds ? (kept[0] ?? null) : null);
   const counted = secretOwed && keptHere === null && removals !== undefined ? await removals() : 0;
   const readers = secretOwed && keptHere === null ? await readersNow() : [];
   if (secretOwed && keptHere === null) await beforeFiling(readers.map((r) => r.seat));

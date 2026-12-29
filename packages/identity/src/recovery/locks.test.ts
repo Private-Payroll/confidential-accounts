@@ -1,8 +1,12 @@
-import { describe, expect, it } from 'vitest';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
+import { describe, expect, it } from 'vitest';
+
+import { identityFromSecret, identityFromWords, newSecret, secretFromWords } from '../keys/derivation.js';
+import { toBase64Url } from '../passkey/bytes.js';
+import { addressFor } from '../wallet/address.js';
 import {
-  LockError,
   checkLockPlan,
+  LockError,
   lockPiece,
   proveStoredPieceOpens,
   recoveryKeyOf,
@@ -10,9 +14,6 @@ import {
   unlockPiece
 } from './locks.js';
 import { combinePieces, splitSecret } from './pieces.js';
-import { identityFromSecret, identityFromWords, newSecret, secretFromWords } from '../keys/derivation.js';
-import { addressFor } from '../wallet/address.js';
-import { toBase64Url } from '../passkey/bytes.js';
 
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
@@ -30,7 +31,7 @@ const refuses = (what: () => unknown, code: string): void => {
     thrown = e;
   }
   expect(thrown, 'expected this to be refused, and it was not').toBeInstanceOf(LockError);
-  expect((thrown as LockError).code).toBe(code);
+  expect(thrown).toMatchObject({ code });
 };
 
 describe('a piece locked to another wallet', () => {
@@ -44,11 +45,7 @@ describe('a piece locked to another wallet', () => {
   });
 
   it('opens for the SAME wallet rebuilt from its words, which is the whole point', () => {
-    /*
-     * The wallet that opens a piece is not a stored keypair — it is derived from
-     * the identity every time. So somebody who has recovered, or who is on a new
-     * device, opens it with nothing kept.
-     */
+    /* The key is made from the identity each time, so a rebuilt wallet opens the piece with nothing kept. */
     const locked = lockPiece(new Uint8Array([1, 2, 3, 4]), MINE, THEIRS);
     const rebuilt = recoveryKeypair(identityFromWords(TEST_MNEMONIC));
     expect(hex(unlockPiece(locked, rebuilt))).toBe(hex(new Uint8Array([1, 2, 3, 4])));
@@ -58,12 +55,7 @@ describe('a piece locked to another wallet', () => {
     const piece = new Uint8Array(43).fill(7);
     const locked = Array.from({ length: 8 }, () => lockPiece(piece, THEIRS, MINE));
     expect(new Set(locked.map(hex)).size).toBe(8);
-    /*
-     * And specifically the EPHEMERAL KEY differs, which is the part that
-     * matters — it is what makes the encryption key fresh per lock. The nonce
-     * is not load-bearing here and a fixed one would leave this file green; see
-     * the note in `locks.ts`.
-     */
+    /* The ephemeral key is what makes each lock's encryption key fresh. A fixed nonce would leave this green. */
     expect(new Set(locked.map((l) => hex(l.slice(1, 33)))).size).toBe(8);
   });
 
@@ -77,11 +69,7 @@ describe('a piece locked to another wallet', () => {
   });
 
   it('cannot be re-pointed at another recipient by editing storage', () => {
-    /*
-     * Both public keys go into the key derivation, so a sealed value carries
-     * the pair it was made for. Swapping in somebody else's ephemeral key does
-     * not turn it into a piece for them.
-     */
+    /* RED WHEN: another's ephemeral key turns a sealed value into a piece for them. */
     const theirs = recoveryKeypair(someoneElse);
     const mine = recoveryKeypair(me);
     const locked = lockPiece(new Uint8Array(43).fill(9), THEIRS, MINE);
@@ -110,11 +98,7 @@ describe('the recovery key that gets published', () => {
   });
 
   it('IS NOT AN ADDRESS, and an address is not one', () => {
-    /*
-     * It lives in the authority compartment, never the money one, so nothing
-     * can be paid to it — and pasting an address where a recovery key belongs
-     * is refused by name rather than producing a piece nobody can open.
-     */
+    /* A recovery key is an authority key, never a money one: an address in its place is refused by name, not locked to for ever. */
     const address = addressFor(me.money.zswap, 'preprod');
     expect(recoveryKeyOf(me)).not.toContain('mn_shield');
     refuses(() => lockPiece(new Uint8Array(43), address.bech32, MINE), 'not-a-recovery-key');
@@ -130,10 +114,7 @@ describe('the recovery key that gets published', () => {
 
 describe('a locked piece is still a piece', () => {
   it('recovers the account after being locked, stored and opened again', async () => {
-    /*
-     * The end-to-end shape of §7.10: cut, lock each piece to whoever is holding
-     * it, and the set still rebuilds the account when they open theirs.
-     */
+    /* Cut, lock each piece to its holder, and the set still rebuilds the account when they open theirs. */
     const secret = secretFromWords(TEST_MNEMONIC);
     const guardians = [identityFromSecret(newSecret()), identityFromSecret(newSecret())];
     const set = await splitSecret(
@@ -161,20 +142,11 @@ describe('locking, proved rather than assumed', () => {
       thrown = e;
     }
     expect(thrown, 'expected this to be refused, and it was not').toBeInstanceOf(LockError);
-    expect((thrown as LockError).code).toBe(code);
+    expect(thrown).toMatchObject({ code });
   };
 
   it('REFUSES A PIECE LOCKED TO THE ACCOUNT IT IS MEANT TO RECOVER, at the only door', () => {
-    /*
-     * §7.10 names this — "a wallet derived from the same secret is not a second
-     * holder, it is the same piece wearing a hat" — and said the §7.2 check
-     * applied unchanged. It did not: `checkPlan` compares placement strings and
-     * a lock is not a placement.
-     *
-     * The first fix was a function nothing called, which is a known shape for the
-     * fourth time. **The owner's key is now an argument to `lockPiece`**, so
-     * there is no way to lock without passing through the check.
-     */
+    /* A wallet of the same secret is no second holder. The owner's key is an argument of `lockPiece`, so no lock skips the check. */
     refuses(() => lockPiece(new Uint8Array(43), MINE, MINE), 'locked-to-itself');
     refuses(() => checkLockPlan([THEIRS, MINE], MINE), 'locked-to-itself');
     expect(() => checkLockPlan([THEIRS, null, undefined], MINE)).not.toThrow();
@@ -190,12 +162,7 @@ describe('locking, proved rather than assumed', () => {
   });
 
   it('REFUSES a piece sealed to a key its holder does not have', async () => {
-    /*
-     * The substituted-key case: a stale published key, or one somebody edited.
-     * Everything up to this point succeeds — the cut, the proof of the cut, the
-     * locking — and the failure would otherwise appear on the day there is
-     * nothing else.
-     */
+    /* A stale or edited key: all before this succeeds, and without it the failure would come on the day nothing else is left. */
     const holder = recoveryKeypair(someoneElse);
     const piece = new Uint8Array(43).fill(5);
     const sealedToTheWrongPerson = lockPiece(piece, MINE, THEIRS);

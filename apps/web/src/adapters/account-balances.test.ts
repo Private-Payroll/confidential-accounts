@@ -1,25 +1,25 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { formatTokenAmount, visibilityOf } from 'vaults-ui/format/token-amount';
 import type { AddressesAndBalancesShown } from 'midnight-identity/profile/addresses-and-balances';
-import { NIGHT, StaticAssetRegistry, type Asset } from 'vaults-core/core/assets.js';
+import { type Asset, NIGHT, StaticAssetRegistry } from 'vaults-core/core/assets.js';
+import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
+import { formatTokenAmount, visibilityOf } from 'vaults-ui/format/token-amount';
+import type * as WalletRecordsKey from 'vaults-web-shared/wallet-records-key.js';
 import { WalletDidNotShowAddressesAndBalances } from 'vaults-web-shared/wallet-records-key.js';
-import { US_TO_A_WALLET, WalletClosed } from 'vaults-web-shared/wallet-sign-in.js';
+import type * as WalletSignIn from 'vaults-web-shared/wallet-sign-in.js';
+import { WalletClosed } from 'vaults-web-shared/wallet-sign-in.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import {
   ACCOUNT_BALANCES,
-  SIDE,
+  type AccountBalances,
   accountBalancesFrom,
   askForAccountBalances,
-  type AccountBalances,
+  SIDE,
   type SideHeld,
   type TokenHeld
 } from './account-balances.js';
 
-/*
- * THE ACCOUNT'S BALANCES, AS THE PERSON'S WALLET SAYS THEM ON THEIR PRESS. The
- * wallet's window and its answer are stood in for; what is asked, how often,
- * and what a screen is handed are the adapter's own.
- */
+/* What is asked of the person's wallet for their balances, how often, and what a screen is handed. The wallet is stood in for. */
 const PRIVATE_ADDRESS = `mn_shield-addr_test1${'q'.repeat(60)}`;
 /** A token with a private form only. */
 const PRIVATE_TOKEN = 'ab'.repeat(32);
@@ -88,7 +88,7 @@ vi.mock('./session.js', () => ({
 }));
 vi.mock('vaults-web-shared/wallet-frame.js', () => ({ walletInThisPage: () => ({}) }));
 vi.mock('vaults-web-shared/wallet-sign-in.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/wallet-sign-in.js')>()),
+  ...(await real<typeof WalletSignIn>()),
   openWalletDialog: () => ({
     giveUp: () => {
       st.gaveUp += 1;
@@ -96,7 +96,7 @@ vi.mock('vaults-web-shared/wallet-sign-in.js', async (real) => ({
   })
 }));
 vi.mock('vaults-web-shared/wallet-records-key.js', async (real) => ({
-  ...(await real<typeof import('vaults-web-shared/wallet-records-key.js')>()),
+  ...(await real<typeof WalletRecordsKey>()),
   askWalletForAddressesAndBalances: async (_view: unknown, walletOrigin: string, ask: unknown) => {
     st.asked.push({ walletOrigin, ask });
     return st.answer!();
@@ -125,12 +125,9 @@ describe("THE ACCOUNT'S BALANCES, ASKED OF THE PERSON'S WALLET", () => {
     /* RED WHEN: one call asks the wallet more than once, or not at all, or leaves its window open. */
     expect(st.asked).toHaveLength(1);
     expect(st.gaveUp).toBe(1);
-    expect((st.asked[0] as { walletOrigin: string }).walletOrigin).toBe('https://wallet.example');
+    expect(st.asked[0]).toMatchObject({ walletOrigin: 'https://wallet.example' });
     /* RED WHEN: the wallet's window for the account's balances names this page otherwise than its window to pay does. */
-    expect((st.asked[0] as { ask: unknown }).ask).toMatchObject({
-      name: US_TO_A_WALLET.name,
-      rdns: US_TO_A_WALLET.rdns
-    });
+    expect(st.asked[0]).toMatchObject({ ask: US_TO_A_WALLET });
     st.answer = async () => ({ shown: { ...SHOWN, balances: [], read: { private: 1_100, public: 1_100 } }, at: 2_000 });
     const second = read(await askForAccountBalances(registry));
     /* RED WHEN: a second call answers from what the first was told instead of asking again. */

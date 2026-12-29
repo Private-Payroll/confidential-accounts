@@ -93,6 +93,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       onChain: walletReads,
       builder: { ...builder(), ...readsUnproven, vaultCallOnChain: async () => theLastCall() },
       publicInFlight: publicInFlightInMemory(),
+      shown: new Set(),
       addressOf: async () => L.addressFromKey,
       pay
     });

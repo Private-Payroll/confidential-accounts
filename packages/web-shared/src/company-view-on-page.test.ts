@@ -57,12 +57,14 @@ vi.mock('./wallet-asks.js', async (real) => ({
 }));
 
 const page = await import('./company-view-on-page.js');
+const { treeKeptInMemory } = await import('./tree-kept-here.js');
 const { ViewEnded } = await import('./company-view-probe.js');
 const doors: Parameters<typeof page.openOnPage>[1] = {
   walletOrigin: 'https://wallet.example',
   builder: async () => {
     throw new Error('no read here asks the builder');
   },
+  kept: () => treeKeptInMemory(),
   held: () => async () => {
     throw new Error('no read here asks what the anchor holds');
   },

@@ -1,4 +1,6 @@
+/** The page's sign-in and the companies it has read. */
 import type { ChangeCost, changeHoldersOf } from 'vaults-core/core/change-costs.js';
+import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
 import { WHO_IS_SIGNED_IN } from 'vaults-web-shared/person-asks.js';
 import { personAnsweredOnPage } from 'vaults-web-shared/person-on-page.js';
 import { readsAnswered, serviceRead, SIGN_OUT_WAITS_MS } from 'vaults-web-shared/read-bound.js';
@@ -13,7 +15,6 @@ import {
 import {
   askWalletToSignIn,
   openWalletDialog,
-  US_TO_A_WALLET,
   WalletClosed,
   type WalletDialog
 } from 'vaults-web-shared/wallet-sign-in.js';

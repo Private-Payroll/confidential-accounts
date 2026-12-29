@@ -238,11 +238,13 @@ describe('EVERY BROWSER BUILD IN THIS REPOSITORY', () => {
      * page is added to a build's root without being listed - its graph would otherwise never be walked. */
     const configs = [
       ...readdirSync(REPO).filter((n) => /^vite(\..+)?\.config\.ts$/.test(n)),
-      ...readdirSync(join(REPO, 'apps')).flatMap((d) =>
-        readdirSync(join(REPO, 'apps', d))
-          .filter((n) => /^vite(\..+)?\.config\.ts$/.test(n))
-          .map((n) => `apps/${d}/${n}`)
-      )
+      ...readdirSync(join(REPO, 'apps'), { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .flatMap((d) =>
+          readdirSync(join(REPO, 'apps', d.name))
+            .filter((n) => /^vite(\..+)?\.config\.ts$/.test(n))
+            .map((n) => `apps/${d.name}/${n}`)
+        )
     ].sort();
     expect(BROWSER_BUILDS.map((b) => b.config).sort()).toEqual(configs);
     for (const b of BROWSER_BUILDS) expect(b.pages).toEqual(pagesIn(b.root, REPO));

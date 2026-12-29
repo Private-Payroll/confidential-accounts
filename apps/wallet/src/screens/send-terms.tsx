@@ -1,3 +1,4 @@
+/** The card that shows the network's terms. */
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { Card, CardContent, Section } from 'vaults-ui';
@@ -26,7 +27,9 @@ export function TermsCard({
     fetchTerms()
       .then((terms) => {
         if (stale) return;
-        recordTermsSeen(terms);
+        recordTermsSeen(terms).catch((cause: unknown) => {
+          console.warn('The terms could not be noted as shown, so they are shown again next time.', cause);
+        });
         setState({ name: 'show', hash: terms.hash, url: terms.url });
       })
       .catch((e: unknown) => {

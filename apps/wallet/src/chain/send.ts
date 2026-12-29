@@ -5,11 +5,11 @@ import type { SignSegment } from '@midnightntwrk/wallet-sdk-facade';
 import type { PayeeAddress } from 'midnight-identity';
 import { payeeAddress } from 'midnight-identity';
 import type { NetworkName } from 'midnight-identity/network';
+import { assets, NIGHT, parseAmount } from 'vaults-core/core/assets.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 
 import { describeFailure } from '../lib/failure-text.js';
-import { STARS_PER_NIGHT } from './amount.js';
-import type { PendingOutcome } from './pending.js';
+import type { SendRecords, SendRefusal } from './pending.js';
 import type { ChainReader } from './seen-on-the-chain.js';
 import { feeFromRecipe, unshieldedStarsTo, unsignedUnshieldedInputs } from './send-recipe.js';
 import {
@@ -104,43 +104,59 @@ export function parseRecipient(raw: string, network: NetworkName): Recipient {
   }
 }
 
-export type AmountFailure = 'empty' | 'not-a-number' | 'too-small' | 'zero' | 'negative';
+export type AmountFailure = 'empty' | 'not-a-number' | 'two-ways' | 'too-small' | 'zero' | 'negative';
 
+interface AmountReadings {
+  readonly small: string;
+  readonly large: string;
+}
+
+/** An amount that is refused; the screen has the words for each code. */
 export class AmountError extends Error {
   readonly code: AmountFailure;
-  constructor(code: AmountFailure, message: string) {
-    super(message);
+  /** What to type for each meaning, where there are two plain ones. */
+  readonly readings: AmountReadings | undefined;
+  constructor(code: AmountFailure, options: ErrorOptions & { readonly readings?: AmountReadings } = {}) {
+    super(`The amount is refused: ${code}.`, options);
     this.name = 'AmountError';
     this.code = code;
+    this.readings = options.readings;
   }
 }
 
+/** Digits with a mark that some write for a decimal and others between thousands, or with more than one dot. */
+const TWO_WAYS = /^\d[\d\s.,'’_·٫٬]*$/u;
+
+/** One thousand to many, and one to others. The wallet never shows a last 0, so nothing it shows is refused by it. */
+const THOUSANDS_BY_A_DOT = /^(?<whole>[1-9]\d{0,2})\.(?<rest>\d{2}0)$/u;
+
+function whyNotAnAmount(text: string): AmountFailure {
+  if (text === '') return 'empty';
+  if (/^-[\d.]+$/u.test(text)) return 'negative';
+  if (/^\d+\.\d+$/u.test(text)) return 'too-small';
+  return TWO_WAYS.test(text) && !/^\d+\.$/u.test(text) ? 'two-ways' : 'not-a-number';
+}
+
 /**
- * NIGHT as typed, in STARs exactly: no floating point, and a seventh decimal refused rather than rounded.
+ * NIGHT as typed, in STARs exactly, by the one reader of amounts: every comma is refused and nothing is rounded.
  *
  * @throws {AmountError} Naming why the text is not an amount.
  */
 export function starsFromNight(text: string): bigint {
-  const trimmed = (text ?? '').trim().replace(/,/gu, '');
-  if (!trimmed) throw new AmountError('empty', 'an amount is needed.');
-  const match = /^(?<sign>-?)(?<whole>\d+)?(?:\.(?<fraction>\d+))?$/u.exec(trimmed);
-  if (!match?.groups || (!match.groups.whole && !match.groups.fraction)) {
-    throw new AmountError('not-a-number', `"${text}" is not an amount. Digits and one dot, like 12 or 0.5.`);
+  const trimmed = text.trim();
+  const { whole, rest } = THOUSANDS_BY_A_DOT.exec(trimmed)?.groups ?? {};
+  if (whole !== undefined && rest !== undefined)
+    throw new AmountError('two-ways', {
+      readings: { small: String(Number(trimmed)), large: `${whole}${rest}` }
+    });
+  const plain = trimmed.replace(/^\.(?=\d)/u, '0.').replace(/(\.\d{6})0+$/u, '$1');
+  let stars: bigint;
+  try {
+    stars = parseAmount(plain, assets.require(NIGHT));
+  } catch (cause) {
+    throw new AmountError(whyNotAnAmount(trimmed), { cause });
   }
-  if (match.groups.sign === '-') {
-    throw new AmountError('negative', 'an amount below zero cannot be sent.');
-  }
-  const fraction = match.groups.fraction ?? '';
-  if (fraction.length > 6 && /[1-9]/u.test(fraction.slice(6))) {
-    throw new AmountError(
-      'too-small',
-      'NIGHT has six decimal places — 1 NIGHT is 1,000,000 STARs — so digits ' +
-        'past the sixth would name money that cannot exist. Nothing was rounded; ' +
-        'shorten the amount instead.'
-    );
-  }
-  const stars = BigInt(match.groups.whole ?? '0') * STARS_PER_NIGHT + BigInt(fraction.slice(0, 6).padEnd(6, '0'));
-  if (stars === 0n) throw new AmountError('zero', 'zero cannot be sent.');
+  if (stars === 0n) throw new AmountError('zero');
   return stars;
 }
 
@@ -192,11 +208,11 @@ export type SendState =
   | { readonly name: 'confirm'; readonly facts: SendFacts }
   /** Stopped by the person before anything moved; the booked coins were released. */
   | { readonly name: 'cancelled' }
-  /** Stopped before anything moved; `details` is the failure as it came, for the record. */
-  | { readonly name: 'refused'; readonly message: string; readonly details?: string }
+  /** Stopped before anything moved; the screen has the words for a `code`, and `details` is the failure as it came. */
+  | { readonly name: 'refused'; readonly message: string; readonly code?: SendRefusal; readonly details?: string }
   /** The network accepted it. The one state allowed a cheerful sentence. */
   | { readonly name: 'sent'; readonly txId: string; readonly facts: SendFacts }
-  /** Submitted and answered: it failed on the chain, no block holds it, or its deadline passed without it. */
+  /** Submitted and answered: it failed on the chain, no block holds it, or it was refused at the door. */
   | {
       readonly name: 'failed';
       readonly message: string;
@@ -209,10 +225,14 @@ export type SendState =
       readonly name: 'unknown';
       readonly identifiers: readonly string[];
       readonly message: string;
+      /** The network took it and the chain has not shown it yet; the screen has the words. */
+      readonly code?: 'final';
       readonly details?: string;
       readonly facts: SendFacts;
       readonly stillWaiting: true;
-    };
+    }
+  /** Past its deadline the chain had not shown it: neither sent nor failed. */
+  | { readonly name: 'unconfirmed'; readonly identifiers: readonly string[]; readonly facts: SendFacts };
 
 /* -------------------------------------------------------------- the doors */
 
@@ -226,19 +246,8 @@ export interface SendDoors {
   readonly ownUnshieldedHex: string;
   /** How long a silent submission is given before the person is told no answer came; `SUBMIT_QUIET_MS` when absent. */
   readonly submitQuietMs?: number;
-  /** The payment's record: written before it is submitted, settled with its outcome, and asked about duplicates. */
-  readonly pending?: {
-    readonly duplicateUnresolved: (recipientBech32: string, stars: bigint) => boolean;
-    readonly write: (draft: {
-      readonly identifiers: readonly string[];
-      readonly kind: 'shielded' | 'unshielded';
-      readonly recipientBech32: string;
-      readonly stars: bigint;
-      readonly feeSpecks: bigint;
-      readonly ttlAt: number;
-    }) => void;
-    readonly settle: (key: string, outcome: PendingOutcome) => void;
-  };
+  /** The payment's record: looked at when Send is pressed, written before it is submitted, settled with its outcome. */
+  readonly pending: SendRecords;
   /** The chain, asked beside the submission; absent, only the home screen watches the written record. */
   readonly chain?: ChainReader;
   /** The transaction's time to live; one hour when absent. */
@@ -268,7 +277,7 @@ export function startSend(doors: SendDoors, plan: SendPlan, onState: (state: Sen
       if (confirmed === null) return;
       const proven = await authorisedAndProven(run, doors, confirmed);
       if (proven === null) return;
-      await submittedAndWatched(run, doors, plan, confirmed, proven);
+      await submittedAndWatched(run, doors, confirmed, proven);
     } catch (e) {
       /* Any failure before the middle: nothing signed, proved or sent. */
       leaveStages();

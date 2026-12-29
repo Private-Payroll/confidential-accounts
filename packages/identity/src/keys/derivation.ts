@@ -1,8 +1,9 @@
-/** Every key a person holds, derived from one secret by the wallet SDK's own path, so another Midnight wallet given the same
- * words finds the same money. A seed of the wrong length opens a different wallet in silence, so nothing takes one here. */
+/** Every key a person holds, from one secret: money keys by the wallet SDK's own path, so another Midnight wallet given the same
+ * words finds the same money, and every other key from a SLIP-0021 tree of its own over the same seed. */
 import { generateMnemonicWords, HDWallet, Roles, validateMnemonic } from '@midnightntwrk/wallet-sdk-hd';
-import { hkdf } from '@noble/hashes/hkdf.js';
-import { sha256 } from '@noble/hashes/sha2.js';
+import { hmac } from '@noble/hashes/hmac.js';
+import { sha512 } from '@noble/hashes/sha2.js';
+import { concatBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import { entropyToMnemonic, mnemonicToEntropy, mnemonicToSeedSync } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 
@@ -25,7 +26,7 @@ export type MoneyKey = Uint8Array & { readonly [moneyBrand]: true };
 /** 32 bytes that prove who somebody is. NEVER an address, never on a chain. */
 export type AuthorityKey = Uint8Array & { readonly [authorityBrand]: true };
 
-/** The person's money keys. Account 0, index 0 — one address per person. */
+/** One account's money keys. */
 export interface MoneyKeys {
   /** Shielded. The address a salary is paid to. Role 3. */
   readonly zswap: MoneyKey;
@@ -65,8 +66,10 @@ export const Purposes = {
   Reader: 'reader'
 } as const;
 
+/** What an authority key is for. */
 export type Purpose = (typeof Purposes)[keyof typeof Purposes];
 
+/** Why a key could not be derived. */
 export type DerivationFailure =
   /** The entropy handed in was not 32 bytes. */
   | 'secret-wrong-length'
@@ -75,10 +78,9 @@ export type DerivationFailure =
   /** `HDWallet.fromSeed` refused the seed. */
   | 'seed-rejected'
   /** The SDK returned `keyOutOfBounds`, or an index we will not derive at. */
-  | 'key-out-of-bounds'
-  /** `moneyAt(1)` — the authority compartment is not a wallet. */
-  | 'account-reserved';
+  | 'key-out-of-bounds';
 
+/** A refused derivation; read `code`. */
 export class DerivationError extends Error {
   readonly code: DerivationFailure;
   constructor(code: DerivationFailure, message: string) {
@@ -88,31 +90,28 @@ export class DerivationError extends Error {
   }
 }
 
-/** The money account. Standard, and readable by any Midnight wallet. */
+/** The main wallet's account, the one another Midnight wallet opens first. */
 const MONEY_ACCOUNT = 0;
-/** One address per person: a shielded wallet is started with one key and never sees coins sent to another index. */
+/** One address per account: a shielded wallet is started with one key and never sees coins sent to another index. */
 const MONEY_INDEX = 0;
 
-/** The one SDK path the authority keys stand on. Any wallet would offer account 1's own keys as a second wallet, so every
- * authority key is an HKDF expansion of this root, and none of them is a spending key at any path. */
-const AUTHORITY_ACCOUNT = 1;
-const AUTHORITY_ROOT_ROLE = Roles.NightExternal;
-const AUTHORITY_ROOT_INDEX = 0;
+/** The HMAC key SLIP-0021 starts its tree with, where BIP-32 has "Bitcoin seed": the two trees share the seed and nothing else. */
+const SLIP21_ROOT = utf8ToBytes('Symmetric key seed');
 
-/** The HKDF salt. Changing it changes every credential in existence, which is a migration and not a patch. */
-const AUTHORITY_SALT = new TextEncoder().encode('midnight-identity/authority/v1');
+/** The first label of every authority key. Changing it changes every credential in existence. */
+const AUTHORITY_LABEL = 'midnight-identity';
 
-/** The bound of a BIP-32 path component, kept for authority keys so that they could stand on such a path again. */
+/** The bound of a hardened BIP-32 path component, which an account is; an authority key's number has the same one. */
 const MAX_INDEX = 2 ** 31;
 
 /** A person's keys, all of them produced on demand from one secret. */
 export interface Identity {
   /** The twenty-four words. Shown only if somebody asks to export. */
   readonly words: readonly string[];
-  /** Account 0. What another wallet would find from the same words. */
+  /** Account 0: the main wallet, here and in any other Midnight wallet given the same words. */
   readonly money: MoneyKeys;
-  /** The money keys of a numbered account, each a separate wallet: 0 is `money`, and 1 is always refused, because its key is
-   * the authority root and would be handed out as a spending key. */
+  /** The money keys of a numbered account, each a separate wallet: 0 is `money`, and every other is the account of the same
+   * number in any Midnight wallet given the same words. */
   moneyAt(account: number): MoneyKeys;
   /** Cut fresh each time and never stored. `index` tells one company or device from another; the caller chooses it. */
   authority(purpose: Purpose, index: number): AuthorityKey;
@@ -194,6 +193,20 @@ export function identityFromSecret(secret: Secret): Identity {
   return build(wordsFromSecret(secret).join(' '));
 }
 
+/**
+ * The 32-byte key at a path of labels in the SLIP-0021 tree over `seed`. It is given the seed and never the wallet's tree, so no
+ * path of it reaches an account.
+ *
+ * @param labels from the general to the particular; a number is written as a plain decimal
+ */
+export function slip21KeyAt(seed: Uint8Array, labels: readonly string[]): Uint8Array {
+  const node = labels.reduce(
+    (parent, label) => hmac(sha512, parent.subarray(0, 32), concatBytes(Uint8Array.of(0), utf8ToBytes(label))),
+    hmac(sha512, SLIP21_ROOT, seed)
+  );
+  return node.slice(32);
+}
+
 function build(phrase: string): Identity {
   /* The caller has checked the phrase. The authority keys' tests hold this seed to the one `seedFromWords` gives. */
   const seed = mnemonicToSeedSync(phrase);
@@ -239,27 +252,9 @@ function build(phrase: string): Identity {
         `a wallet account must be a whole number from 0 to ${MAX_INDEX - 1}; got ${account}`
       );
     }
-    if (account === AUTHORITY_ACCOUNT) {
-      throw new DerivationError(
-        'account-reserved',
-        `account ${AUTHORITY_ACCOUNT} is the authority compartment, not a wallet. Its NIGHT ` +
-          'key is the root every login and device credential expands from, so offering it ' +
-          'as a wallet would put a spending key on screens and servers that only ever ' +
-          'expect credentials. Subwallets start at account 2.'
-      );
-    }
     if (account === MONEY_ACCOUNT) return keys;
     return deriveMoneyKeys(account);
   };
-
-  const rootResult = hd
-    .selectAccount(AUTHORITY_ACCOUNT)
-    .selectRole(AUTHORITY_ROOT_ROLE)
-    .deriveKeyAt(AUTHORITY_ROOT_INDEX);
-  if (rootResult.type !== 'keyDerived') {
-    throw new DerivationError('key-out-of-bounds', 'the wallet SDK could not derive the authority root');
-  }
-  const authorityRoot = rootResult.key;
 
   const authority = (purpose: Purpose, index: number): AuthorityKey => {
     if (!Number.isSafeInteger(index) || index < 0 || index >= MAX_INDEX) {
@@ -268,9 +263,8 @@ function build(phrase: string): Identity {
         `an authority index must be a whole number from 0 to ${MAX_INDEX - 1}; got ${index}`
       );
     }
-    const info = new TextEncoder().encode(`${purpose}/${index}`);
     // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- this brand is given here and nowhere else
-    return hkdf(sha256, authorityRoot, AUTHORITY_SALT, info, 32) as AuthorityKey;
+    return slip21KeyAt(seed, [AUTHORITY_LABEL, purpose, String(index)]) as AuthorityKey;
   };
 
   /* `hd.clear()` must not be called here: it wipes the root key in place, and with it every handle already issued. */

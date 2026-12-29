@@ -1,59 +1,50 @@
-import { useEffect, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+/** Home's cards beside the balance: recent activity, every wallet's last known money, and payments still being confirmed. */
 import type { Identity, Secret } from 'midnight-identity';
-import { nightFromStars } from '../chain/amount.js';
-import { hrefOf } from '../routes.js';
-import { WALLET_ACCOUNTS, displayNameOf, hueOf } from '../accounts/subwallets.js';
-import { WalletSwitcher } from '../shell/switcher.js';
-import {
-  WalletBalanceCell,
-  anyNeverChecked,
-  earnsAPreviewPlace,
-  rowFor,
-  useWalletBalances
-} from '../shell/wallet-balances.js';
-import { dismissPendingSend, liveResolutionDoors, loadPendingSends, resolvePendingSends } from '../chain/pending.js';
-import type { PendingSend, ResolutionDoors } from '../chain/pending.js';
+import { walletIdOf } from 'midnight-identity/store';
+import type { CSSProperties, ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Button,
-  CardAction,
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
-  EmptyState
+  EmptyState,
+  useText
 } from 'vaults-ui';
+
+import { useDrawn } from '../accounts/drawn.js';
+import { displayNameOf, hueOf, WALLET_ACCOUNTS } from '../accounts/subwallets.js';
+import { nightFromStars } from '../chain/amount.js';
+import {
+  letGoOfUnread,
+  type PendingOutcome,
+  type PendingSend,
+  type ResolutionDoors,
+  resolvePendingSends,
+  sendsIn,
+  understoodSend,
+  type UnreadSend
+} from '../chain/pending.js';
 import { RowItem, RowItems } from '../components/rows.js';
+import { ErrorNote } from '../components/ui.js';
 import { GLYPH, Glyph } from '../glyphs.js';
+import { hrefOf } from '../routes.js';
+import { WalletSwitcher } from '../shell/switcher.js';
+import {
+  anyNeverChecked,
+  earnsAPreviewPlace,
+  rowFor,
+  useWalletBalances,
+  WalletBalanceCell
+} from '../shell/wallet-balances.js';
 
 /* --------------------------------------------------------- recent activity */
 
-/**
- * RECENT ACTIVITY — the link is what makes this change additive.
- *
- * **THE LIST IS EMPTY BECAUSE NOTHING READS HISTORY YET, AND THE SCREEN SAYS
- * THAT RATHER THAN SHOWING AN EMPTY LIST OF PAYMENTS.** The same discipline
- * applied to a list instead of a balance: *"nothing here yet"* and *"we have
- * not asked"* are different sentences, and only one of them is true here.
- * `facade.getAllFromTxHistory()` exists and Activity's own round wires it; a
- * home screen that printed "no payments" today would be making a claim about
- * money out of a feature that is not built.
- *
- * "View all" IS A LINK TO A PLACE, never a drawer — the rule that
- * makes a right panel a later addition instead of a rewrite.
- *
- * THE AFFORDANCE MOVED AND THE RULE DID NOT. It was a `View all`
- * link in the footer; it is the card header's action slot now, holding a
- * chevron. **It is still an anchor and it still goes to `#/activity`** — the
- * rule at the top of this comment is the one thing about it that may never
- * change, and the test asserts the `href` rather than the words.
- *
- * THE WORDS DID NOT DISAPPEAR, THEY MOVED INTO THE ACCESSIBLE NAME. An
- * icon-only control with no name is an unnamed link in a screen reader's list,
- * which is worse than the footer it replaced.
- */
+/** What this wallet paid and was paid. Nothing reads the history yet, so it says that and never that there were no payments. */
 export function RecentActivity(): ReactNode {
   return (
     <Card>
@@ -81,54 +72,15 @@ export function RecentActivity(): ReactNode {
 
 /* --------------------------------------------------------- every wallet */
 
-/**
- * HOW MANY SLOTS THE PREVIEW SHOWS WHEN NONE OF THEM IS KNOWN TO HOLD MONEY.
- * Three, by decision. It is a FLOOR: see the note on `AllWalletsCard`.
- */
+/** How many wallets the preview lists at least. */
 const PREVIEWED = 3;
 
-/**
- * EVERY WALLET, HONESTLY — and it is a PREVIEW of the switcher.
- *
- * WHAT IT IS FOR HAS NOT MOVED. Live sync follows the OPEN wallet only, and
- * this card is what keeps that decision from hiding money: each slot shows the
- * last number anyone established WITH ITS AGE, and a slot nobody has ever
- * checked says so in warning words — because a subwallet that never syncs is
- * one money can arrive in with nobody told, which is §2.3's invisible-money
- * trap arriving through a performance decision. **It is that trap on the screen**,
- * and six assertions stand on it.
- *
- * WHAT CHANGES. Eleven rows is a wall. So the card shows a
- * FEW, with a chevron in its header to the switcher, and **the sweep moves
- * into the switcher** where a person has asked to see all of them. One list,
- * three doors: the sidebar's chip, the money card's *Switch wallet*, and this
- * chevron all open the same surface.
- *
- * =====================================================================
- * THE FIRST THREE ARE NOT ALWAYS THREE, AND THAT IS THE RULE HOLDING.
- * =====================================================================
- *
- * THE RULE: *"a slot holding money is always listed, named or not …
- * three rows plus a chevron must not become a way for a funded slot to be
- * invisible. If 'the first three' can hide a slot that holds money, then it is
- * not the first three — a funded slot outranks an empty one for a place in
- * that list."*
- *
- * A rank alone does not finish the job: with FOUR funded slots, three rows
- * ranked perfectly still hide one of them. So the three is a FLOOR and not a
- * ceiling — every slot known to hold money is listed, and the preview is
- * topped up to three from the rest in slot order. In practice that is three
- * rows, because most slots are empty; the day it is five, it is five, and no
- * money is behind a press.
- *
- * AN UNCHECKED SLOT IS NOT AN EMPTY ONE and does not rank — it cannot, nothing
- * has asked. **That is what the warning sentence is for**, and it is computed
- * over all eleven rather than over the three shown, so shortening the list did
- * not shorten what the card admits.
- *
- * THE DERIVATION IS UNAFFECTED: the list is built from `WALLET_ACCOUNTS`, which never
- * contains account 1.
- */
+const hueStyleOf = (account: number): CSSProperties & Record<'--wallet-hue', string> => ({
+  '--wallet-hue': String(hueOf(account))
+});
+
+/** A preview of every wallet's last known balance and its age. Each one known to hold money is listed however many there are, so
+ * that no money is behind a press, and the list is filled up to `PREVIEWED` from the rest. */
 export function AllWalletsCard({
   identity,
   secret,
@@ -142,11 +94,6 @@ export function AllWalletsCard({
 }): ReactNode {
   const { rows } = useWalletBalances(identity, changed);
 
-  /* THE RANK, IN ONE LINE, AND THE ONLY QUESTION IT ASKS THE NUMBER IS
-   * WHETHER IT IS MORE THAN NOTHING (`holdsMoney`, `shell/wallet-balances.tsx`
-   * — the one question whose answer is the same in every unit, which is why
-   * this is not a second reader of the atomic figure). A figure that did not
-   * record the other tokens ranks with them (`earnsAPreviewPlace`). */
   const funded = WALLET_ACCOUNTS.filter((account) => earnsAPreviewPlace(rowFor(rows, account)));
   const rest = WALLET_ACCOUNTS.filter((account) => !earnsAPreviewPlace(rowFor(rows, account)));
   const shown = [...funded, ...rest.slice(0, Math.max(0, PREVIEWED - funded.length))].sort((a, b) => a - b);
@@ -173,17 +120,7 @@ export function AllWalletsCard({
       <CardContent>
         <RowItems>
           {shown.map((account) => (
-            <div
-              key={account}
-              /* `data-wallet-preview-row`, a NEW name for a NEW claim.
-               * `data-wallet-balance-row` names *a row of the full eleven*
-               * and moved to the switcher with them; this attribute names *a
-               * row of the preview*, and keeping them apart is what lets a
-               * test say which list it is looking at. */
-              data-wallet-preview-row=""
-              data-account={account}
-              style={{ '--wallet-hue': String(hueOf(account)) } as CSSProperties}
-            >
+            <div key={account} data-wallet-preview-row="" data-account={account} style={hueStyleOf(account)}>
               <RowItem
                 leading={<span className="wallet-swatch small" aria-hidden="true" />}
                 title={displayNameOf(account, names)}
@@ -211,22 +148,139 @@ export function AllWalletsCard({
 
 /* --------------------------------------------------- the carried question */
 
-/**
- * THE CARRIED QUESTION. A payment whose outcome was not
- * known when its screen closed does not become nobody's problem: the record
- * written before submission (`pending.ts`) surfaces HERE, on the screen a person
- * actually returns to, and resolves itself against the chain — on mount (every
- * start), then on a timer — with nobody pressing anything. When the answer
- * arrives it stays on this card until a person dismisses it, because an answer
- * nobody saw is not yet an answer.
- *
- * Renders NOTHING when there is nothing pending — most days, for most people,
- * this card does not exist.
- *
- * **IT WAS PLACED AND WAS NOT REBUILT.** Its words are unchanged and are not
- * this change's; the amber banner stays amber, and the two answer cards stay the
- * cards a person dismisses. Only the wrapper markup below is the kit's.
- */
+const paidIn = ({ stars, recipientBech32 }: PendingSend): string =>
+  `${nightFromStars(BigInt(stars))} tNIGHT to ${recipientBech32.slice(0, 20)}…${recipientBech32.slice(-8)}`;
+
+/** One payment not settled yet, with what identifies it elsewhere. */
+function StillConfirming({ sent }: { readonly sent: PendingSend }): ReactNode {
+  return (
+    <section className="warn-banner" role="status" aria-label="A payment is still confirming">
+      <h2>A payment is still confirming.</h2>
+      <p className="small">
+        {paidIn(sent)}, handed to the network {new Date(sent.submittedAt).toLocaleString()}. Whether it went through is
+        not known yet. This wallet is watching the chain while it is open, and shows the result here.{' '}
+        <strong>Do not send this payment again</strong>; the send screen refuses it while this one is unresolved.
+      </p>
+      <details className="reveal">
+        <summary>The identifier{sent.identifiers.length === 1 ? '' : 's'}, for checking elsewhere</summary>
+        {sent.identifiers.map((id) => (
+          <div className="address-full" key={id}>
+            {id}
+          </div>
+        ))}
+      </details>
+    </section>
+  );
+}
+
+/** One settled payment, shown until the person has seen how it ended. */
+function Settled({
+  sent,
+  outcome,
+  understood
+}: {
+  readonly sent: PendingSend;
+  readonly outcome: Exclude<PendingOutcome, { name: 'unconfirmed' }>;
+  readonly understood: ReactNode;
+}): ReactNode {
+  const when = new Date(sent.submittedAt).toLocaleString();
+  return outcome.name === 'sent' ? (
+    <Card role="status" aria-label="A payment went through">
+      <CardHeader>
+        <CardTitle role="heading" aria-level={3} className="flex items-center gap-2">
+          <span className="ok" aria-hidden="true">
+            ✓
+          </span>{' '}
+          That payment went through.
+        </CardTitle>
+        <CardDescription>
+          {paidIn(sent)} — submitted {when}, confirmed on the chain by its identifier.
+        </CardDescription>
+      </CardHeader>
+      {understood}
+    </Card>
+  ) : (
+    <Card role="alert" aria-label="A payment did not go through">
+      <CardHeader>
+        <CardTitle role="heading" aria-level={3}>
+          A payment did not go through.
+        </CardTitle>
+        <CardDescription>
+          {paidIn(sent)} — submitted {when}.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <div className="error">{outcome.reason}</div>
+      </CardContent>
+      {understood}
+    </Card>
+  );
+}
+
+/** A payment the chain never showed: the person asks whether it arrived before it leaves the screen. */
+function Unconfirmed({ sent, understood }: { readonly sent: PendingSend; readonly understood: ReactNode }): ReactNode {
+  const say = useText();
+  return (
+    <Card role="alert" aria-label={say('send.unconfirmed.title')}>
+      <CardHeader>
+        <CardTitle role="heading" aria-level={3}>
+          {say('send.unconfirmed.title')}
+        </CardTitle>
+        <CardDescription>
+          {paidIn(sent)}. {say('send.unconfirmed.says')}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {sent.identifiers.map((id) => (
+          <div className="address-full" key={id}>
+            {id}
+          </div>
+        ))}
+      </CardContent>
+      {understood}
+    </Card>
+  );
+}
+
+/** The press that lets a record leave the screen, and what is said when that could not be kept. */
+function Understood({ press }: { readonly press: () => Promise<void> }): ReactNode {
+  const say = useText();
+  const [failed, setFailed] = useState(false);
+  const pressed = (): void => {
+    setFailed(false);
+    press().catch((cause: unknown) => {
+      console.warn('A payment record could not be changed.', cause);
+      setFailed(true);
+    });
+  };
+  return (
+    <CardFooter className="flex-col items-start gap-2">
+      <Button type="button" variant="outline" onClick={pressed}>
+        {say('home.sends.understood')}
+      </Button>
+      <ErrorNote message={failed ? say('home.sends.let-go-failed') : null} />
+    </CardFooter>
+  );
+}
+
+/** A record that cannot be opened: it may be of a payment that landed, so the person looks before it is let go. */
+function UnreadCard({ secret, unread }: { readonly secret: Secret; readonly unread: UnreadSend }): ReactNode {
+  const say = useText();
+  return (
+    <Card role="alert" aria-label={say('home.sends.unread-title')}>
+      <CardHeader>
+        <CardTitle role="heading" aria-level={3}>
+          {say('home.sends.unread-title')}
+        </CardTitle>
+        <CardDescription>{say(unread.newer ? 'home.sends.newer' : 'home.sends.unread')}</CardDescription>
+      </CardHeader>
+      {!unread.newer && <Understood press={() => letGoOfUnread(secret, unread.stored)} />}
+    </Card>
+  );
+}
+
+/** Payments on their way, whichever tab sent them. Each is asked of the chain when this mounts and then on a timer, and its
+ * answer stays until the person has seen it. */
 export function PendingSendsCard({
   secret,
   resolution
@@ -235,102 +289,41 @@ export function PendingSendsCard({
   /** Injectable for tests; the app asks the real indexer by identifier. */
   readonly resolution?: ResolutionDoors;
 }): ReactNode {
-  const [records, setRecords] = useState<PendingSend[]>(() => loadPendingSends(secret));
-  const doors = resolution;
+  const say = useText();
+  const rows = useDrawn(walletIdOf(secret), 'sends');
+  const kept = rows === null ? null : sendsIn(rows);
+  const waiting = kept?.records.some((r) => r.outcome === null) ?? false;
   useEffect(() => {
-    let stale = false;
-    const refresh = (): void => {
-      if (!stale) setRecords(loadPendingSends(secret));
-    };
+    if (!waiting) return undefined;
     const resolve = (): void => {
-      if (loadPendingSends(secret).every((r) => r.outcome !== null)) return;
-      void resolvePendingSends(secret, doors ?? liveResolutionDoors())
-        .then((settled) => {
-          if (settled.length > 0) refresh();
-        })
-        .catch(() => {
-          /* silence is not an answer; the next round asks again */
-        });
+      resolvePendingSends(secret, resolution).catch((cause: unknown) => {
+        console.warn('Payments on their way could not be looked at. The next look tries again.', cause);
+      });
     };
     resolve();
     const timer = setInterval(resolve, 15_000);
     return () => {
-      stale = true;
       clearInterval(timer);
     };
-  }, [secret, doors]);
-  if (records.length === 0) return null;
-  const dismiss = (key: string): void => {
-    dismissPendingSend(secret, key);
-    setRecords(loadPendingSends(secret));
-  };
+  }, [secret, resolution, waiting]);
+  if (kept === null) return <ErrorNote message={say('home.sends.not-read')} />;
   return (
     <>
-      {records.map((r) => {
-        const amount = `${nightFromStars(BigInt(r.stars))} tNIGHT`;
-        const to = `${r.recipientBech32.slice(0, 20)}…${r.recipientBech32.slice(-8)}`;
-        if (r.outcome === null) {
-          return (
-            <section className="warn-banner" role="status" key={r.key} aria-label="A payment is still confirming">
-              <h2>A payment is still confirming.</h2>
-              <p className="small">
-                {amount} to {to}, handed to the network {new Date(r.submittedAt).toLocaleString()}. Whether it went
-                through is not known yet — this wallet is watching the chain and will say sent or failed here, on its
-                own. <strong>Do not send this payment again</strong>; the send screen refuses it while this one is
-                unresolved.
-              </p>
-              <details className="reveal">
-                <summary>The identifier{r.identifiers.length === 1 ? '' : 's'}, for checking elsewhere</summary>
-                {r.identifiers.map((id) => (
-                  <div className="address-full" key={id}>
-                    {id}
-                  </div>
-                ))}
-              </details>
-            </section>
+      {kept.unread.map((unread) => (
+        <UnreadCard key={unread.stored.join()} secret={secret} unread={unread} />
+      ))}
+      {kept.records
+        .filter((sent) => !sent.understood)
+        .map((sent) => {
+          const { key, outcome } = sent;
+          if (outcome === null) return <StillConfirming key={key} sent={sent} />;
+          const understood = <Understood press={() => understoodSend(secret, key)} />;
+          return outcome.name === 'unconfirmed' ? (
+            <Unconfirmed key={key} sent={sent} understood={understood} />
+          ) : (
+            <Settled key={key} sent={sent} outcome={outcome} understood={understood} />
           );
-        }
-        return r.outcome.name === 'sent' ? (
-          <Card role="status" key={r.key} aria-label="A payment went through">
-            <CardHeader>
-              <CardTitle role="heading" aria-level={3} className="flex items-center gap-2">
-                <span className="ok" aria-hidden="true">
-                  ✓
-                </span>{' '}
-                That payment went through.
-              </CardTitle>
-              <CardDescription>
-                {amount} to {to} — submitted {new Date(r.submittedAt).toLocaleString()}, confirmed on the chain by its
-                identifier.
-              </CardDescription>
-            </CardHeader>
-            <CardFooter>
-              <Button type="button" variant="outline" onClick={() => dismiss(r.key)}>
-                Understood
-              </Button>
-            </CardFooter>
-          </Card>
-        ) : (
-          <Card role="alert" key={r.key} aria-label="A payment did not go through">
-            <CardHeader>
-              <CardTitle role="heading" aria-level={3}>
-                A payment did not go through.
-              </CardTitle>
-              <CardDescription>
-                {amount} to {to} — submitted {new Date(r.submittedAt).toLocaleString()}.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="error">{r.outcome.reason}</div>
-            </CardContent>
-            <CardFooter>
-              <Button type="button" variant="outline" onClick={() => dismiss(r.key)}>
-                Understood
-              </Button>
-            </CardFooter>
-          </Card>
-        );
-      })}
+        })}
     </>
   );
 }

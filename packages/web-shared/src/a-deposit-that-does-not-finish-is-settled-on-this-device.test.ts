@@ -6,7 +6,7 @@ import { MemorySealedPoolStore, SealedNotePool } from 'vaults-core/midnight/vaul
 import { readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { describe, expect, it } from 'vitest';
 
-import { inFlightInMemory as inFlightInMemoryRecords, type Kept } from './in-flight-on-this-device.js';
+import { type Kept } from './in-flight-on-this-device.js';
 import {
   DEPOSIT_TIME_TO_LIVE_MS,
   type DepositInFlight,
@@ -15,6 +15,7 @@ import {
   DepositNotSent,
   DepositNotYetSeen,
   DepositRefusedOnChain,
+  DepositStartedElsewhere,
   DepositStillInFlight,
   EarlierDepositEnded,
   EarlierDepositNotRecorded,
@@ -22,6 +23,7 @@ import {
 } from './private-deposit-in-flight.js';
 import { earlierDepositHere, earlierDepositTold, settleDepositInFlight } from './private-deposit-settled.js';
 import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
+import { recordsHere } from './testing/records-here.js';
 import { coinsKeptOnThisDevice } from './vault-coins-kept-here.js';
 import {
   ACCOUNT,
@@ -32,6 +34,7 @@ import {
   indexerOf,
   inFlightInMemory,
   LABEL,
+  NO_COINS_COMPARED,
   nothingToCheck,
   pacing,
   serviceFrom,
@@ -179,6 +182,7 @@ describe('A DEPOSIT THAT DOES NOT FINISH', () => {
       account: ACCOUNT,
       builder: t.b,
       inFlight: inFlightInMemory(kept),
+      ...NO_COINS_COMPARED,
       clock: () => now,
       pay: async (ask: { transaction: string }) => `${ask.transaction}+coins`,
       handOver: theWalletOver(t.service)
@@ -322,8 +326,7 @@ describe('A DEPOSIT THAT DOES NOT FINISH', () => {
 
   it('A DEPOSIT THAT LANDS IS KEPT ON THIS DEVICE AS A COIN BEFORE ITS RECORD ON ITS WAY IS LET GO, SO A REBUILD HERE FINDS IT WHATEVER THE SERVICE WITHHOLDS', async () => {
     const t = await setUp();
-    const kept = coinsKeptOnThisDevice(inFlightInMemoryRecords(), {
-      signerId: ADA.seat,
+    const kept = coinsKeptOnThisDevice(recordsHere(), {
       wrappingSecret: wrapping.secret
     });
     const doors = { ...t.doors, kept };
@@ -332,10 +335,33 @@ describe('A DEPOSIT THAT DOES NOT FINISH', () => {
     const settled = await settleDepositInFlight(doors, VAULT);
     expect(settled).toMatchObject({ state: 'recorded' });
     /* RED WHEN: the coin of a deposit this device made is not kept here once it lands. */
-    const keptNonces = (await kept.coins(VAULT)).map((c) => c.nonce);
+    const keptNonces = (await kept.coins(VAULT)).coins.map((c) => c.nonce);
     expect(keptNonces).toHaveLength(1);
     expect(settled).toHaveProperty('note.nonce', keptNonces[0]);
     expect(t.kept.size).toBe(0);
+  });
+
+  it('one that landed since the person was asked stops another at its claim; one this press recorded itself does not', async () => {
+    const t = await setUp();
+    const kept = coinsKeptOnThisDevice(recordsHere(), { wrappingSecret: wrapping.secret });
+    const doors = { ...t.doors, kept, coinsBefore: new Set<string>() };
+    const pressed = () => depositIntoCompanyVault(doors, VAULT, MONEY).catch((e: unknown) => e);
+    await pressed();
+    t.lands(t.w.built[0]!);
+    await earlierDepositTold(doors, VAULT, (await doors.inFlight.get(VAULT))!.claim);
+    /* The first is recorded by this very press, so the one it asks for goes on and may land. */
+    expect(await pressed()).toBeInstanceOf(DepositNotYetSeen);
+    t.lands(t.w.built[1]!, 'ee'.repeat(32));
+    await settleDepositInFlight(doors, VAULT);
+    const sent = t.w.sent.length;
+    /* RED WHEN: another tab's deposit that landed and was let go meanwhile leaves no trace, and the money goes in twice. */
+    expect(await pressed()).toBeInstanceOf(DepositStartedElsewhere);
+    expect(t.w.sent).toHaveLength(sent);
+    expect(t.kept.size).toBe(0);
+    /* RED WHEN: a coin the person was shown as there already stops every later deposit into the vault. */
+    const coinsBefore = new Set((await kept.coins(VAULT)).coins.map((c) => c.nonce));
+    const shownAll = depositIntoCompanyVault({ ...doors, coinsBefore }, VAULT, MONEY);
+    await expect(shownAll).rejects.toBeInstanceOf(DepositNotYetSeen);
   });
 
   it('A DEPOSIT REFUSED AT THE DOOR WITH NO FEE PAYER ASKED SAYS NO MONEY MOVED, AND LEAVES NOTHING IN FLIGHT', async () => {
@@ -760,6 +786,20 @@ describe('A DEPOSIT THAT DOES NOT FINISH', () => {
       expect(t.w.built).toHaveLength(2);
     }
     expect((await landed.pool.load(VAULT)).notes.map((n) => n.nonce)).toEqual([landed.w.built[0]!.nonce]);
+  });
+
+  it("a deposit that landed is said to have arrived before the vault's record opens for the person's new seat, and is settled only once it does", async () => {
+    const t = await setUp();
+    await depositIntoCompanyVault(t.doors, VAULT, MONEY).catch(() => undefined);
+    const atTheNextSeat = { ...t.doors, me: { ...me, signerId: 'b2'.repeat(32) } };
+    expect(await earlierDepositHere(atTheNextSeat, VAULT)).toMatchObject({ now: 'may-arrive' });
+    t.lands(t.w.built[0]!);
+    /* RED WHEN: the look fails with the record, so nothing more can be put into the vault, by a public deposit either. */
+    expect(await earlierDepositHere(atTheNextSeat, VAULT)).toMatchObject({ now: 'record-closed', value: '7' });
+    /* RED WHEN: a deposit is settled against a record nobody read, and is let go with nothing written. */
+    await expect(settleDepositInFlight(atTheNextSeat, VAULT)).rejects.toThrow();
+    expect(t.kept.size).toBe(1);
+    expect(await settleDepositInFlight(t.doors, VAULT)).toMatchObject({ state: 'recorded' });
   });
 
   it('A DEPOSIT IS RECORDED UNDER ITS CREATING TRANSACTION ONCE IT LANDS, FOUND BY ITS OWN OUTPUT', async () => {

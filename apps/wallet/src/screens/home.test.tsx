@@ -1,19 +1,21 @@
 // @vitest-environment jsdom
 import { Buffer as PolyfillBuffer } from 'buffer/';
-import { IDBFactory } from 'fake-indexeddb';
 import type { Placement } from 'midnight-identity';
 import { identityFromSecret, newSecret, splitSecret } from 'midnight-identity';
+import { walletIdOf, WalletKinds } from 'midnight-identity/store';
+import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
 import { networkRecord } from 'vaults-core/core/networks.js';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { saveArrival, saveCreation, saveSecuredSetup } from '../accounts/storage.js';
-import { forgetOpenWallet } from '../accounts/wallets-held.js';
+import { placePieces } from '../accounts/pieces.js';
 import type { BalanceEngine } from '../chain/balance.js';
 import { BalanceEnginesContext } from '../chain/balance-context.js';
-import type { PendingDraft } from '../chain/pending.js';
-import { loadPendingSends, writePendingSend } from '../chain/pending.js';
+import { readSends, type ResolutionDoors, sendRecordsFor } from '../chain/pending.js';
 import { NETWORK } from '../config.js';
-import { cleanup, fireEvent, render, screen } from '../testing/render.js';
+import { aBrowserWith } from '../testing/open-wallet.js';
+import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
+import { aFreshBrowser, aSecondTab, aWalletHere } from '../testing/wallets-here.js';
 import { Home } from './home.js';
 import { PendingSendsCard } from './home-wallet-cards.js';
 
@@ -33,15 +35,13 @@ const PLACEMENTS: readonly Placement[] = [
 
 const VERIFICATION = { 'google:me': 'never', paper: null, 'device:old': 'never' } as const;
 
-beforeEach(() => {
+let browser: TestBrowser;
+beforeEach(async () => {
   cleanup();
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
-  /* The open compartment is module state and outlives a test. */
-  forgetOpenWallet();
+  browser = await aFreshBrowser();
 });
 
-describe('the home screen and the standing notice — §7.7', () => {
+describe('the home screen and the standing notice', () => {
   it('shows the notice when nothing is on record', () => {
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
@@ -54,7 +54,8 @@ describe('the home screen and the standing notice — §7.7', () => {
      * unlocked now. B's proof of backup must not become A's. */
     const mine = newSecret();
     const other = newSecret();
-    await saveSecuredSetup(other, await splitSecret(other, PLACEMENTS, 2), VERIFICATION);
+    await aWalletHere({ secret: other });
+    await placePieces(other, await splitSecret(other, PLACEMENTS, 2), VERIFICATION);
     render(<Home identity={identityFromSecret(mine)} secret={mine} />);
     expect(screen.getByText(NOTICE)).toBeTruthy();
     expect(screen.queryByText(TICK)).toBeNull();
@@ -62,7 +63,8 @@ describe('the home screen and the standing notice — §7.7', () => {
 
   it('shows the tick for a record proved against the unlocked secret', async () => {
     const secret = newSecret();
-    await saveSecuredSetup(secret, await splitSecret(secret, PLACEMENTS, 2), {
+    await aWalletHere({ secret });
+    await placePieces(secret, await splitSecret(secret, PLACEMENTS, 2), {
       'google:me': Date.now(),
       paper: null,
       'device:old': 'never'
@@ -104,7 +106,7 @@ describe('the home screen and the standing notice — §7.7', () => {
   });
 });
 
-describe('the third state, and the partial map — §7.15', () => {
+describe('the third state, and the partial map', () => {
   it('just recovered with no record: says it does not know, never that the money is gone', () => {
     /* RED WHEN: a person who has just proved their pieces is told that their account exists only in this browser. */
     const secret = newSecret();
@@ -115,10 +117,10 @@ describe('the third state, and the partial map — §7.15', () => {
     expect(screen.getByText(/cannot tell you whether the account is secured/)).toBeTruthy();
   });
 
-  it('an ARRIVED account: says the answer lives on the other machine, durably — §7.15', () => {
+  it('an ARRIVED account: says the answer lives on the other machine, durably', async () => {
     /* RED WHEN: a paired browser says the account exists only here, or ticks pieces it knows nothing of, after a reload as well. */
     const secret = newSecret();
-    saveArrival(secret);
+    await aWalletHere({ secret: secret, arrived: 'paired' });
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     expect(screen.queryByText(NOTICE)).toBeNull();
     expect(screen.queryByText(TICK)).toBeNull();
@@ -126,10 +128,10 @@ describe('the third state, and the partial map — §7.15', () => {
     expect(screen.getByText(/This browser cannot tell, and does not\s+guess/)).toBeTruthy();
   });
 
-  it("a FOREIGN arrival record borrows nobody's history — the notice stands", () => {
+  it("a FOREIGN arrival record borrows nobody's history — the notice stands", async () => {
     /* The same discipline on the arrival fact: it names its account by
      * fingerprint and is null for any other. */
-    saveArrival(newSecret());
+    await aWalletHere({ secret: newSecret(), arrived: 'paired' });
     const mine = newSecret();
     render(<Home identity={identityFromSecret(mine)} secret={mine} />);
     expect(screen.getByText(NOTICE)).toBeTruthy();
@@ -138,7 +140,8 @@ describe('the third state, and the partial map — §7.15', () => {
 
   it('a PARTIAL record says these are the pieces you used, and that others may exist', async () => {
     const secret = newSecret();
-    await saveSecuredSetup(
+    await aWalletHere({ secret });
+    await placePieces(
       secret,
       await splitSecret(secret, PLACEMENTS, 2),
       {
@@ -158,178 +161,164 @@ describe('the third state, and the partial map — §7.15', () => {
   });
 });
 
-describe('a foreign superseded set is a different account’s map', () => {
-  it('splits history from a kept stranger’s map, and says whose is whose', async () => {
-    /* Another account's record folded under this one's, as browsers that recovered over an account still hold it. */
-    const strangers = newSecret();
-    await saveSecuredSetup(strangers, await splitSecret(strangers, PLACEMENTS, 2), VERIFICATION);
-    const strangersRecord: {
-      fingerprint: string;
-      threshold: number;
-      pieces: unknown[];
-      rebuiltAt: number;
-    } = JSON.parse(localStorage.getItem('midnight-identity:secured') ?? '');
-    localStorage.clear();
-
-    const mine = newSecret();
-    const MY_PLACES: readonly Placement[] = [
-      { label: 'My iCloud', holder: 'icloud:me' },
-      { label: 'Printed', holder: 'paper' }
-    ];
-    await saveSecuredSetup(mine, await splitSecret(mine, MY_PLACES, 2), {
-      'icloud:me': 'never',
-      paper: null
-    });
-    const mineRecord: Record<string, unknown> = JSON.parse(localStorage.getItem('midnight-identity:secured') ?? '');
-    mineRecord['superseded'] = [
-      {
-        fingerprint: strangersRecord.fingerprint,
-        threshold: strangersRecord.threshold,
-        pieces: strangersRecord.pieces,
-        rebuiltAt: strangersRecord.rebuiltAt,
-        supersededAt: Date.now()
-      }
-    ];
-    localStorage.setItem('midnight-identity:secured', JSON.stringify(mineRecord));
-
-    render(<Home identity={identityFromSecret(mine)} secret={mine} />);
-    expect(screen.getByText(TICK)).toBeTruthy();
-    /* Not "an earlier set of this account's" — a different account's. */
-    expect(screen.queryByText(/earlier set was replaced/)).toBeNull();
-    expect(screen.getByText(/A different account’s piece list is also on file/)).toBeTruthy();
-    expect(screen.getByText(/belong to an\s+account that was on this browser before/)).toBeTruthy();
-    /* Kept, named by label — destroying a map is never ours to do. */
-    expect(screen.getByText(/My Google account/)).toBeTruthy();
-  });
-
+describe('an older set of pieces', () => {
   it('a replaced set of the SAME account still reads as its own history', async () => {
     const secret = newSecret();
-    await saveSecuredSetup(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION);
+    await aWalletHere({ secret });
+    await placePieces(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION);
     const AGAIN: readonly Placement[] = [
       { label: 'My iCloud', holder: 'icloud:me' },
       { label: 'Printed again', holder: 'paper' }
     ];
-    await saveSecuredSetup(secret, await splitSecret(secret, AGAIN, 2), {
+    await placePieces(secret, await splitSecret(secret, AGAIN, 2), {
       'icloud:me': 'never',
       paper: null
     });
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     expect(screen.getByText(/One earlier set was replaced — its pieces still work/)).toBeTruthy();
-    expect(screen.queryByText(/A different account’s piece list is also on file/)).toBeNull();
   });
 });
 
 describe('THE CARRIED QUESTION — a pending send lives on the home screen', () => {
-  const pendingDraft = (over: Partial<PendingDraft> = {}): PendingDraft => ({
-    identifiers: ['idA'],
-    account: 0,
-    kind: 'unshielded' as const,
-    recipientBech32: 'mn_addr_stagenet1someoneelsewhoiswaiting',
-    stars: 25_000_000n,
-    feeSpecks: 681_461_485_385_268n,
-    ttlAt: Date.now() + 60 * 60 * 1000,
-    ...over
+  const secret = newSecret();
+  const records = sendRecordsFor(secret, 0);
+  const paid = (key = 'idA') =>
+    records.write(
+      {
+        identifiers: [key],
+        kind: 'unshielded',
+        recipientBech32: `mn_addr_stagenet1someoneelsewhoiswaiting${key}`,
+        stars: 1_500_000_000n,
+        feeSpecks: 681_461_485_385_268n,
+        ttlAt: Date.now() + 60 * 60 * 1000
+      },
+      new Set()
+    );
+  const chainSays = (status: ResolutionDoors['status']): ResolutionDoors => ({
+    status,
+    newestBlockTime: async () => Date.now(),
+    now: Date.now
+  });
+  const silent = chainSays(async () => ({ found: false }));
+  const asked = vi.fn(async () => ({ found: false }) as const);
+
+  beforeEach(async () => {
+    asked.mockClear();
+    browser = await aBrowserWith(secret);
   });
 
-  it('renders nothing when nothing is pending — most days this card does not exist', () => {
-    const secret = newSecret();
-    const { container } = render(
-      <PendingSendsCard
-        secret={secret}
-        resolution={{
-          status: async () => {
-            throw new Error('must not be asked');
-          },
-          newestBlockTime: async () => Date.now(),
-          now: Date.now
-        }}
-      />
-    );
+  it('renders nothing and asks nothing when nothing is pending', () => {
+    const { container } = render(<PendingSendsCard secret={secret} resolution={chainSays(asked)} />);
     expect(container.textContent).toBe('');
+    expect(asked).not.toHaveBeenCalled();
   });
 
-  it('an unresolved payment is carried, watched, and warns against sending again', () => {
-    const secret = newSecret();
-    writePendingSend(secret, pendingDraft());
-    render(
-      <PendingSendsCard
-        secret={secret}
-        resolution={{
-          status: async () => ({ found: false }),
-          newestBlockTime: async () => Date.now(),
-          now: Date.now
-        }}
-      />
-    );
+  it('an unresolved payment is carried, watched, and warns against sending again', async () => {
+    await paid();
+    render(<PendingSendsCard secret={secret} resolution={silent} />);
     expect(screen.getByText(/A payment is still confirming\./u)).toBeTruthy();
-    expect(screen.getByText(/25 tNIGHT/u)).toBeTruthy();
+    // RED WHEN: NIGHT is shown in a spelling the amount box refuses.
+    expect(screen.getByText(/1500 tNIGHT/u)).toBeTruthy();
     expect(screen.getByText(/Do not send this payment\s*again/u)).toBeTruthy();
     expect(screen.getByText(/watching the chain/u)).toBeTruthy();
   });
 
-  it('resolves itself on mount — nobody pressing anything — and the answer stays until dismissed', async () => {
-    const secret = newSecret();
-    writePendingSend(secret, pendingDraft());
-    render(
-      <PendingSendsCard
-        secret={secret}
-        resolution={{
-          status: async () => ({ found: true, status: 'SUCCESS' }),
-          newestBlockTime: async () => Date.now(),
-          now: Date.now
-        }}
-      />
-    );
-    /* The resolution runs in the mount effect; the answer replaces the warning. */
+  it('resolves itself on mount, and the answer stays until understood, which hides it and keeps the record', async () => {
+    await paid();
+    const landed = chainSays(async () => ({ found: true, status: 'SUCCESS' }));
+    render(<PendingSendsCard secret={secret} resolution={landed} />);
     expect(await screen.findByText(/That payment went through\./u)).toBeTruthy();
     expect(screen.queryByText(/still confirming/iu)).toBeNull();
-    /* Seen and dismissed — the record's work is done. */
     fireEvent.click(screen.getByText('Understood'));
-    expect(screen.queryByText(/went through/u)).toBeNull();
-    expect(loadPendingSends(secret)).toEqual([]);
+    await waitFor(() => expect(screen.queryByText(/went through/u)).toBeNull());
+    expect((await readSends(secret)).records).toMatchObject([{ key: 'idA', understood: true }]);
   });
 
-  it("a chain answer of FAILURE is said as failed, in the stored reason's words", async () => {
-    const secret = newSecret();
-    writePendingSend(secret, pendingDraft());
-    render(
-      <PendingSendsCard
-        secret={secret}
-        resolution={{
-          status: async () => ({ found: true, status: 'FAILURE' }),
-          newestBlockTime: async () => Date.now(),
-          now: Date.now
-        }}
-      />
-    );
+  it('a chain answer of FAILURE is said as failed, in words that are true of the money', async () => {
+    await paid();
+    const failed = chainSays(async () => ({ found: true, status: 'FAILURE' }));
+    render(<PendingSendsCard secret={secret} resolution={failed} />);
     expect(await screen.findByText(/A payment did not go through\./u)).toBeTruthy();
-    expect(screen.getByRole('alert').textContent).toMatch(/FAILURE/u);
+    expect(screen.getByRole('alert').textContent).toMatch(/network refused this payment, so the money was not sent/u);
   });
 
-  it("another account's pending payment is not carried here", () => {
+  it('one nobody could confirm says to ask whether it arrived, never that the chain confirmed it', async () => {
+    await paid();
+    await records.settle('idA', { name: 'unconfirmed', at: 1 });
+    render(<PendingSendsCard secret={secret} resolution={silent} />);
+    const told = screen.getByRole('alert').textContent ?? '';
+    expect(told).toMatch(/could not confirm that this payment went through.*Ask the person you paid.*private payment/u);
+    expect(told).toContain('idA');
+    expect(told).not.toMatch(/confirmed on the chain|That payment went through|did not go through/u);
+    fireEvent.click(screen.getByText('Understood'));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('shows what another tab sends, settles and hides, with nothing pressed here', async () => {
+    render(<PendingSendsCard secret={secret} resolution={silent} />);
+    const tab = await aSecondTab(browser, secret);
+    const theirs = tab.sendRecordsFor(secret, 0);
+    const draft = {
+      identifiers: ['idB'],
+      kind: 'unshielded' as const,
+      recipientBech32: 'mn_addr_stagenet1someoneelse',
+      stars: 25_000_000n,
+      feeSpecks: 1n,
+      ttlAt: Date.now() + 60 * 60 * 1000
+    };
+    await theirs.write(draft, await theirs.atThePress(draft));
+    expect(await screen.findByText(/A payment is still confirming\./u)).toBeTruthy();
+    await theirs.settle('idB', { name: 'sent', at: 1 });
+    expect(await screen.findByText(/That payment went through\./u)).toBeTruthy();
+    await tab.understoodSend(secret, 'idB');
+    await waitFor(() => expect(screen.queryByText(/went through/u)).toBeNull());
+    tab.store.close();
+  });
+
+  it('a record that cannot be opened says where to look, and Understood lets it go', async () => {
+    const row = { kind: WalletKinds.sends, sub: ['idA'], until: Date.now() + 86_400_000, value: 'not a payment' };
+    await walletStore()
+      .of(walletIdOf(secret))
+      .change([row], () => ({ put: [row], answer: undefined }));
+    render(<PendingSendsCard secret={secret} resolution={silent} />);
+    // RED WHEN: it is drawn as nothing, while the send screen sends the person here for it.
+    expect(screen.getByRole('alert').textContent).toMatch(/Ask the people you paid recently.*Press Understood/u);
+    fireEvent.click(screen.getByText('Understood'));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(await readSends(secret)).toEqual({ records: [], unread: [] });
+  });
+
+  it('an Understood that could not be kept says so, and may be pressed again', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await paid();
+    await records.settle('idA', { name: 'sent', at: 1 });
+    render(<PendingSendsCard secret={secret} resolution={silent} />);
+    browser.fill('for-good');
+    fireEvent.click(screen.getByText('Understood'));
+    expect(await screen.findByText(/could not be saved just now/u)).toBeTruthy();
+    browser.fill('freed');
+    fireEvent.click(screen.getByText('Understood'));
+    await waitFor(() => expect(screen.queryByText(/went through/u)).toBeNull());
+    warned.mockRestore();
+  });
+
+  it("another wallet's pending payment is not carried here", async () => {
+    await paid();
     const mine = newSecret();
-    const theirs = newSecret();
-    writePendingSend(theirs, pendingDraft());
-    const { container } = render(
-      <PendingSendsCard
-        secret={mine}
-        resolution={{
-          status: async () => {
-            throw new Error('must not be asked');
-          },
-          newestBlockTime: async () => Date.now(),
-          now: Date.now
-        }}
-      />
-    );
+    await walletStore().openRoot(await aWalletHere({ secret: mine }));
+    const { container } = render(<PendingSendsCard secret={mine} resolution={chainSays(asked)} />);
     expect(container.textContent).toBe('');
+    expect(asked).not.toHaveBeenCalled();
   });
 
-  it('the Home screen itself carries the card', () => {
-    const secret = newSecret();
-    writePendingSend(secret, pendingDraft());
-    /* No resolution prop on Home — but with the indexer unreachable from a
-     * test, resolution silently resolves nothing; the card still shows. */
+  it('payments that were not read are never shown as none', () => {
+    render(<PendingSendsCard secret={newSecret()} resolution={silent} />);
+    expect(screen.getByRole('alert').textContent).toMatch(/could not be read/u);
+  });
+
+  it('the Home screen itself carries the card', async () => {
+    await paid();
+    /* No indexer answers a test, so nothing is settled and the card still shows. */
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     expect(screen.getByText(/A payment is still confirming\./u)).toBeTruthy();
   });
@@ -348,7 +337,8 @@ describe('the order Home reads in, and the two rules inside it', () => {
     expect(alert.compareDocumentPosition(hero) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     cleanup();
-    await saveSecuredSetup(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION);
+    await aWalletHere({ secret });
+    await placePieces(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION);
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     expect(screen.queryByText(NOTICE)).toBeNull();
     /* Not merely hidden — gone, so nothing is pushing the balance down. */
@@ -414,9 +404,9 @@ describe('the order Home reads in, and the two rules inside it', () => {
 describe('the device card says the one true thing, and never a roster', () => {
   const COUNT = /\b(devices?|other machines?|and possibly others|\d+\s+devices?)\b/i;
 
-  it('an account CREATED here says so, dated, in one sentence', () => {
+  it('an account CREATED here says so, dated, in one sentence', async () => {
     const secret = newSecret();
-    saveCreation(secret);
+    await aWalletHere({ secret: secret });
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     const card = screen.getByLabelText('When this browser got this account');
     expect(card.textContent).toMatch(/^Created in this browser on \S/);
@@ -424,9 +414,9 @@ describe('the device card says the one true thing, and never a roster', () => {
     expect(card.textContent).not.toMatch(COUNT);
   });
 
-  it('an account PAIRED here says LINKED — never created, because it was not', () => {
+  it('an account PAIRED here says LINKED — never created, because it was not', async () => {
     const secret = newSecret();
-    saveArrival(secret);
+    await aWalletHere({ secret: secret, arrived: 'paired' });
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     const card = screen.getByLabelText('When this browser got this account');
     expect(card.textContent).toMatch(/^Linked on \S/);
@@ -441,28 +431,17 @@ describe('the device card says the one true thing, and never a roster', () => {
     expect(screen.queryByLabelText('When this browser got this account')).toBeNull();
   });
 
-  it("a FOREIGN creation record borrows nobody's history — the same rule as arrival", () => {
-    saveCreation(newSecret());
+  it("a FOREIGN creation record borrows nobody's history — the same rule as arrival", async () => {
+    await aWalletHere({ secret: newSecret() });
     const mine = newSecret();
     render(<Home identity={identityFromSecret(mine)} secret={mine} />);
     expect(screen.queryByLabelText('When this browser got this account')).toBeNull();
   });
 
-  it('a damaged record shows nothing, never a guess — a read does not repair in place', () => {
-    localStorage.setItem('midnight-identity:created', '{not json');
-    const mine = newSecret();
-    render(<Home identity={identityFromSecret(mine)} secret={mine} />);
-    expect(screen.queryByLabelText('When this browser got this account')).toBeNull();
-    /* And the damage is left where it is: this read repairs nothing. */
-    expect(localStorage.getItem('midnight-identity:created')).toBe('{not json');
-  });
-
-  it('created AND linked is still ONE sentence — created wins, as the older fact', () => {
-    /* Reachable by pairing an account back onto the browser it began on. Two
-     * true sentences is still an enumeration, which is what the rule forbids. */
+  it('created here and landed again from another device is still one sentence: created, the older fact', async () => {
     const secret = newSecret();
-    saveCreation(secret);
-    saveArrival(secret);
+    await aWalletHere({ secret });
+    await aWalletHere({ secret, arrived: 'paired' });
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     const card = screen.getByLabelText('When this browser got this account');
     expect(card.textContent).toMatch(/^Created in this browser on \S/);
@@ -471,9 +450,10 @@ describe('the device card says the one true thing, and never a roster', () => {
 });
 
 describe('naming is what creates an account', () => {
-  it('the pencil offers to NAME an unnamed slot and to RENAME a named one', () => {
+  it('the pencil offers to NAME an unnamed slot and to RENAME a named one', async () => {
     /* RED WHEN: the control does not say whether it makes a new account or names one. */
     const secret = newSecret();
+    await aWalletHere({ secret });
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     expect(screen.getByLabelText('Name this wallet')).toBeTruthy();
     expect(screen.queryByLabelText('Rename this wallet')).toBeNull();
@@ -484,8 +464,25 @@ describe('naming is what creates an account', () => {
     });
     fireEvent.click(screen.getByText('Save the name'));
 
-    expect(screen.getByLabelText('Rename this wallet')).toBeTruthy();
+    expect(await screen.findByLabelText('Rename this wallet')).toBeTruthy();
     expect(screen.queryByLabelText('Name this wallet')).toBeNull();
+  });
+
+  it('a name that a full browser does not save is said to be unsaved, in the form, and stays typed', async () => {
+    const secret = newSecret();
+    await aWalletHere({ secret, name: 'Before' });
+    render(<Home identity={identityFromSecret(secret)} secret={secret} />);
+    fireEvent.click(screen.getByLabelText('Name this wallet'));
+    const typed = screen.getByLabelText<HTMLInputElement>('A name for the main wallet');
+    fireEvent.change(typed, { target: { value: 'Everything' } });
+    browser.fill('for-good');
+    fireEvent.click(screen.getByText('Save the name'));
+    /* RED WHEN: the form closes over a name that was not saved, and the old name comes back at the next start. */
+    expect(await screen.findByText('The name was not saved')).toBeTruthy();
+    expect(typed.value).toBe('Everything');
+    browser.fill('freed');
+    fireEvent.click(screen.getByText('Save the name'));
+    expect(await screen.findByLabelText('Rename this wallet')).toBeTruthy();
   });
 });
 

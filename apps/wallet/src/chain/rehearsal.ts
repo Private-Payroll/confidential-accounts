@@ -1,3 +1,4 @@
+/** A pretend chain that runs the real wallet. */
 import type { ProofErasedTransaction } from '@midnightntwrk/ledger-v9';
 import { nativeToken, shieldedToken, Transaction } from '@midnightntwrk/ledger-v9';
 import type { FinalizedTx, WalletSeeds } from '@midnightntwrk/wallet-sdk';
@@ -35,7 +36,8 @@ import { secretKeysFor } from './balance.js';
 import { carriedBy } from './carried.js';
 import { dustSecretKeyFor } from './dust.js';
 import { type FacadeProving, seedsFor } from './facade.js';
-import { throwawayPendingGuard } from './pending.js';
+import { throwawaySendRecords } from './pending.js';
+import type { ChainReader } from './seen-on-the-chain.js';
 import type { SendDoors } from './send.js';
 import { unshieldedKeystoreFor } from './unshielded.js';
 
@@ -164,6 +166,8 @@ export interface RehearsalOptions {
    * own seam, to rehearse a proof that succeeds and a submission that does not.
    */
   readonly submissionService?: SubmissionService<FinalizedTx>;
+  /** A pretend chain that runs already, for a second tab of the same wallet; whoever started it stops it. */
+  readonly simulator?: V9.Simulator;
   /** Skip the DUST registration step — for tests that exercise exactly the
    * cannot-pay-a-fee refusal. */
   readonly withoutDust?: boolean;
@@ -182,6 +186,8 @@ export interface Rehearsal {
   readonly facade: WalletFacade;
   /** The simulated ledger itself, for tests that check where money landed. */
   readonly simulator: V9.Simulator;
+  /** The same ledger, asked as a send asks the indexer. */
+  readonly chain: ChainReader;
   /** What the facade was started from: the account's own seeds. */
   readonly seeds: WalletSeeds;
   /** Advance the pretend clock — DUST generation accrues with it. */
@@ -189,6 +195,18 @@ export interface Rehearsal {
   readonly now: () => Date;
   readonly stop: () => Promise<void>;
 }
+
+/** What the pretend chain says of a transaction, in the indexer's own words. */
+const chainOver = (simulator: V9.Simulator): ChainReader => ({
+  status: async (identifier) => {
+    const { blocks } = await Effect.runPromise(simulator.getLatestState());
+    const held = blocks.flatMap((block) => block.transactions).find(({ tx }) => tx.identifiers().includes(identifier));
+    if (held === undefined) return { found: false };
+    const status = { success: 'SUCCESS', partialSuccess: 'PARTIAL_SUCCESS', failure: 'FAILURE' }[held.result.type];
+    return { found: true, status };
+  },
+  newestBlockTime: () => Promise.resolve(Date.now())
+});
 
 /** The three wallets over the simulated chain, started from this account's own keys. */
 function simulatedWallets(
@@ -321,32 +339,34 @@ export async function startRehearsal(
   /* The simulator lives in an Effect scope; the scope is held open for the
    * rehearsal's life and closed by `stop`. */
   const scope = Effect.runSync(Scope.make());
-  const simulator = await Effect.runPromise(
-    Scope.extend(
-      V9.Simulator.init({
-        networkId: NETWORK,
-        protocolVersion: options.chainVersion,
-        genesisMints: [
-          {
-            type: 'unshielded',
-            tokenType: nativeToken().raw,
-            amount: unshieldedStars,
-            recipient: keystore.getAddress(),
-            /* NIGHT cannot be minted from nothing (supply invariant) — the
-             * simulator claims it as a reward, which needs the verifying key. */
-            verifyingKey: keystore.getPublicKey()
-          },
-          {
-            type: 'shielded',
-            tokenType: shieldedToken().raw,
-            amount: shieldedStars,
-            recipient: shieldedKeys
-          }
-        ]
-      }),
-      scope
-    )
-  );
+  const simulator =
+    options.simulator ??
+    (await Effect.runPromise(
+      Scope.extend(
+        V9.Simulator.init({
+          networkId: NETWORK,
+          protocolVersion: options.chainVersion,
+          genesisMints: [
+            {
+              type: 'unshielded',
+              tokenType: nativeToken().raw,
+              amount: unshieldedStars,
+              recipient: keystore.getAddress(),
+              /* NIGHT cannot be minted from nothing (supply invariant) — the
+               * simulator claims it as a reward, which needs the verifying key. */
+              verifyingKey: keystore.getPublicKey()
+            },
+            {
+              type: 'shielded',
+              tokenType: shieldedToken().raw,
+              amount: shieldedStars,
+              recipient: shieldedKeys
+            }
+          ]
+        }),
+        scope
+      )
+    ));
 
   const stopScope = (): Promise<void> => Effect.runPromise(Scope.close(scope, Exit.void)).then(() => undefined);
 
@@ -381,6 +401,7 @@ export async function startRehearsal(
     return {
       facade,
       simulator,
+      chain: chainOver(simulator),
       seeds,
       fastForward,
       now: () => simulatorClock(simulator).now(),
@@ -461,11 +482,14 @@ export function rehearsalDoors(
     signSegment: () => unshieldedKeystoreFor(identity, account).signDataAsync,
     ownUnshieldedHex: unshieldedKeystoreFor(identity, account).getAddress(),
     /*
-     * The pending record on a throwaway store, so a pretend payment never reaches the home screen, and a chain that finds
-     * nothing: the watched middle, ended only by the transaction's own deadline.
+     * The pending record on a throwaway store, so a pretend payment never reaches the home screen, and a chain that
+     * answers for what its blocks hold: a payment the network never took in ends only by its own deadline.
      */
-    pending: throwawayPendingGuard(),
-    chain: { status: async () => ({ found: false }) as const, newestBlockTime: async () => Date.now() },
+    pending: throwawaySendRecords(),
+    chain: {
+      status: async (id) => (running === null ? { found: false } : (await running).chain.status(id)),
+      newestBlockTime: async () => Date.now()
+    },
     stop: async () => {
       if (!running) return;
       const r = await running.catch(() => null);

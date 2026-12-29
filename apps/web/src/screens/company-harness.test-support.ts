@@ -1,6 +1,5 @@
 /* A screen of the page opened against the company the wallet's harness makes, with every call and read of one opening counted by route, ask and door; an opening is whole or it fails. The page's device is kept between openings. */
 import { act, cleanup, render } from '@testing-library/react';
-import { IDBFactory } from 'fake-indexeddb';
 import type { Identity } from 'midnight-identity';
 import { ACT_INTENTS } from 'midnight-identity/profile/act-intents';
 import { ACT_ENDED_SCHEMA, readOutcome } from 'midnight-identity/profile/channel';
@@ -13,6 +12,7 @@ import {
   routeOf
 } from 'midnight-identity/profile/request';
 import type * as Unlock from 'midnight-identity/profile/unlock';
+import { type TestBrowser, testBrowser } from 'midnight-identity/store/browser-store.test-support';
 import { createElement, type ReactElement } from 'react';
 import { bodyField } from 'vaults-core/testing/answer-body.js';
 import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
@@ -20,6 +20,7 @@ import { KitProvider, languagesFrom } from 'vaults-ui';
 import type * as KeyringModule from 'vaults-web-shared/keyring.js';
 import { signedInByAnotherScreen, takeTheRead } from 'vaults-web-shared/keyring.js';
 import { type Keyring, metadataOf, seatsOf } from 'vaults-web-shared/keyring-blob.js';
+import { openTheStore } from 'vaults-web-shared/the-wallets-store.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 import type * as WalletAsks from 'vaults-web-shared/wallet-asks.js';
 import type { HoldersRead } from 'vaults-web-shared/wallet-records-key.js';
@@ -637,10 +638,10 @@ export const beforeTheCall = (method: string, path: string, run: () => Promise<v
 };
 
 /* Each person's page keeps what it has checked in its own browser storage, kept between openings. */
-const pageStorage = new Map<string, IDBFactory>();
+const pageStorage = new Map<string, TestBrowser>();
 const onItsOwnDevice = (person: string): void => {
-  if (!pageStorage.has(person)) pageStorage.set(person, new IDBFactory());
-  (globalThis as { indexedDB?: IDBFactory }).indexedDB = pageStorage.get(person);
+  const { factory } = pageStorage.get(person) ?? pageStorage.set(person, testBrowser()).get(person)!;
+  openTheStore(() => factory);
 };
 
 /* The page signed in as `person`, holding what their wallet read from the keys it keeps for the company. */

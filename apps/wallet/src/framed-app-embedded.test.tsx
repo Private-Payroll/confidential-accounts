@@ -1,36 +1,48 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://identity.payroll.example/"}
-import { describe, expect, it, vi } from 'vitest';
-import { render } from './testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { act, fireEvent, render, screen, waitFor } from './testing/render.js';
+import { assertionFixture } from './testing/session-probe.js';
 
 /* FRAMED BY THE PAGE IT WAS BUILT FOR. */
 vi.hoisted(() => {
   process.env['VITE_APP_ORIGIN'] = 'https://app.payroll.example';
-  Object.defineProperty(window, 'parent', { configurable: true, value: { postMessage: () => {} } });
+  Object.defineProperty(window, 'parent', { configurable: true, value: { postMessage: () => undefined } });
 });
 
+vi.mock('midnight-identity', async (importOriginal) => {
+  const actual = await importOriginal<typeof Identity>();
+  return { ...actual, verifyAssertion: vi.fn() };
+});
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): void => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
 }));
 
 import { Buffer as PolyfillBuffer } from 'buffer/';
+import type * as Identity from 'midnight-identity';
+import { verifyAssertion } from 'midnight-identity';
+import { usePasskey } from 'midnight-identity/browser';
+import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
-(globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+
+import { WalletKinds } from 'midnight-identity/store';
+import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
 import { App } from './app.js';
-import { SessionProvider } from './session.js';
-import { savePasskey } from './accounts/storage.js';
-import { ORIGINAL_SLOT } from './accounts/wallets-held.js';
+import { SessionProvider, useSession } from './session.js';
+import { aFreshBrowser, aWalletHere } from './testing/wallets-here.js';
 
-/**
- * **INSIDE THE APPLICATION, THE WALLET IS AN APPROVAL AND NOTHING ELSE**, and it
- * draws no bar and no footer of its own - one line naming its own address, which
- * is the only place a framed page can show where it came from.
- */
+/** Inside the application the wallet is an approval and nothing else, with no bar and no footer: one line names its
+ * own address, so a person can see whose page is in the frame. */
+let browser: TestBrowser;
+beforeEach(async () => {
+  browser = await aFreshBrowser();
+});
+
 describe('a wallet inside the page it was built for', () => {
   it("the approval route renders, bare, with the wallet's own address on it", () => {
     window.location.hash = '#/approve';
@@ -63,23 +75,8 @@ describe('a wallet inside the page it was built for', () => {
 });
 
 describe('and only in the phases an approval passes through', () => {
-  it('a browser holding a passkey and no wallet - whose screen starts again - is refused inside the frame', async () => {
-    localStorage.clear();
-    savePasskey(
-      {
-        credentialId: 'cred-1',
-        personHandle: 'person-1',
-        publicKeySpki: new Uint8Array([1, 2, 3]),
-        algorithm: -7,
-        signCount: 0,
-        provenBySignIn: false,
-        rpId: 'payroll.example',
-        syncsToACloud: false,
-        backedUpNow: false,
-        transports: []
-      },
-      ORIGINAL_SLOT
-    );
+  it('a wallet with no passkey - whose screen makes one - is refused inside the frame', async () => {
+    await aWalletHere({ passkeys: [] });
     window.location.hash = '#/approve';
     const { unmount, findByText } = render(
       <SessionProvider>
@@ -90,6 +87,46 @@ describe('and only in the phases an approval passes through', () => {
     expect(document.querySelector('[data-framed-refusal]')).not.toBeNull();
     expect(document.querySelectorAll('button')).toHaveLength(0);
     unmount();
-    localStorage.clear();
+  });
+});
+
+/** Stands in for the ask whose approval opens the wallet in the frame. */
+function Opens() {
+  const { unlock } = useSession();
+  return (
+    <button type="button" onClick={() => void unlock()}>
+      opens
+    </button>
+  );
+}
+
+describe('the cover over a wallet that is gone, inside the frame', () => {
+  it('offers to keep it here, draws no link the frame refuses, and stays whatever the address says', async () => {
+    const id = await aWalletHere();
+    window.location.hash = '#/approve';
+    vi.mocked(usePasskey).mockResolvedValue(assertionFixture('cred-1'));
+    vi.mocked(verifyAssertion).mockImplementation((_a, passkey) =>
+      Promise.resolve({ personHandle: 'p', signCount: 1, userVerified: true, backedUpNow: false, passkey })
+    );
+    render(
+      <SessionProvider>
+        <App />
+        <Opens />
+      </SessionProvider>
+    );
+    fireEvent.click(screen.getByText('opens'));
+    await waitFor(() => expect(walletStore().of(id).drawn(WalletKinds.marks)).not.toBeNull());
+    await browser.clearSiteData();
+    fireEvent.click(await screen.findByText('Use your passkey'));
+    await screen.findByText('Keep my wallet in this browser');
+    /* RED WHEN: the frame offers a way that takes the cover, and with it the last copy of the wallet, away. */
+    expect(screen.queryByText('Make recovery pieces now')).toBeNull();
+    for (const hash of ['#/secure', '#/settings', '#/kit']) {
+      act(() => {
+        window.location.hash = hash;
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      });
+      expect(screen.getByText('Keep my wallet in this browser'), hash).toBeTruthy();
+    }
   });
 });

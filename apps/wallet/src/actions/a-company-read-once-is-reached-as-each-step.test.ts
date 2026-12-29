@@ -17,6 +17,10 @@ import { pinnedIn } from './seats-the-words-make.test-support.js';
 // A company is read once for each step, through that step's own view, and never kept into the next; every call
 // reaches the page with the step's own number. The judges are stood in to make one read through the view.
 
+vi.mock(
+  'vaults-web-shared/the-wallets-store.js',
+  () => import('vaults-web-shared/testing/a-browser-for-each-wallet.js')
+);
 vi.mock('vaults-web-shared/company-judges.js', async (real) => ({
   ...(await real<typeof companyJudgesModule>()),
   companyJudges: (d: { view: (id: string) => { list: (kind: 'proposals') => Promise<unknown> } }) => ({

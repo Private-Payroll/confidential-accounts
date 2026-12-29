@@ -23,6 +23,7 @@ import {
   indexerOf,
   inFlightInMemory,
   LABEL,
+  NO_COINS_COMPARED,
   nothingToCheck,
   pacing,
   serviceFrom,
@@ -106,6 +107,7 @@ const aCompany = async () => {
     builder: b,
     clock: () => w.now,
     inFlight,
+    ...NO_COINS_COMPARED,
     payments: inFlightInMemory<PaymentInFlight>(),
     pay: async (ask: { transaction: string }) => {
       w.asked += 1;

@@ -160,10 +160,10 @@ describe('AND IT IS NEVER AN INPUT TO THE KEY', () => {
     /* The keys for these two labels, recorded from an independent walk of
      * the derivation: if the fingerprint ever reached the derivation these move. */
     expect(hex(unlockKeyFor(identity, askFor(CO_A)))).toBe(
-      '347b798eae3ae0772f06e919328963fbd56fac95fb3062eb8d6c3880e6d408c9'
+      '516dff518667e41cfbf42472af67e611177b100c113e588c819ba5d42c5e572d'
     );
     expect(hex(unlockKeyFor(identity, askFor(CO_B)))).toBe(
-      'c681c227b3601a75ac543579ee6eb50708e6ae777009c4ff028ce9475e629a6e'
+      'e5ed542af56b1b8d1ef5ffaa966b9879b546cb27cbc80e03630cdb58e8ef546c'
     );
   });
 });

@@ -9,9 +9,7 @@ import { mint } from 'midnight-identity/profile/disclosure';
 import { sealToInbox } from 'midnight-identity/profile/inbox';
 import type { Profile, Recipient, Sent } from 'midnight-identity/profile/model';
 import { grantTo, recordDisclosure } from 'midnight-identity/profile/model';
-import { save } from 'midnight-identity/profile/store';
 
-import { openWalletId } from '../accounts/wallets-held.js';
 import { unshieldedAddressFor } from '../chain/unshielded.js';
 import { rememberSignIn } from '../lib/signed-in-here.js';
 import type { ApproveInputs } from './approve-inputs.js';
@@ -27,11 +25,10 @@ export type DisclosureAnswer = Pick<
   | 'refused'
   | 'subwallet'
   | 'identity'
-  | 'port'
   | 'now'
   | 'thisWallet'
   | 'setProblem'
-  | 'setProfile'
+  | 'keepProfile'
   | 'setSentAt'
 >;
 
@@ -130,22 +127,7 @@ function writtenDown(a: {
 }
 
 export function answerDisclosure(a: DisclosureAnswer): void {
-  const {
-    identity,
-    port,
-    now,
-    channel,
-    profile,
-    setProfile,
-    subwallet,
-    picked,
-    refused,
-    setProblem,
-    setSentAt,
-    thisWallet,
-    request,
-    rows
-  } = a;
+  const { identity, now, channel, profile, subwallet, picked, refused, setProblem, request, rows } = a;
   if (request === null || profile === null || channel === null) return;
   /* An unlock never comes here, as the type says: it signs nothing, so it has no payload to mint and no entry to write. */
   if (request.kind === 'unlock') return;
@@ -181,6 +163,9 @@ export function answerDisclosure(a: DisclosureAnswer): void {
     requesterSaidItWas: { name: request.requester.name, rdns: request.requester.rdns }
   });
 
+  const change = (held: Profile): Profile =>
+    writtenDown({ request, profile: held, subwallet, disclosed, declined, signedBytes, response, at });
+
   /* An acceptance is sealed before it is sent and before anything is written down (`profile/inbox.ts`). */
   let outgoing;
   try {
@@ -191,30 +176,40 @@ export function answerDisclosure(a: DisclosureAnswer): void {
     );
     return;
   }
-  channel.answer(outgoing);
-  /* THIS WALLET ANSWERED THAT PAGE'S SIGN-IN, so a company's key it asks for next is given by this wallet and by no
-   * other held here, and every later ask from that page opens this wallet, by its place in this browser. */
+  void sentAndWrittenDown({ ...a, request, channel, outgoing, at, change });
+}
+
+const NOT_NOTED =
+  'It was sent, and this wallet could not note that it answered this sign-in. Until a ' +
+  "later sign-in to that page is noted, this browser's note of which wallet answered it may be " +
+  "out of date: another wallet here may be let give that page a company's key, and this one " +
+  'may be refused.';
+
+/** Sends the answer, a sign-in only after this browser has tried to note it, then writes down that it went. */
+async function sentAndWrittenDown(
+  a: Pick<DisclosureAnswer, 'keepProfile' | 'setProblem' | 'setSentAt' | 'thisWallet'> & {
+    readonly request: { readonly kind: string; readonly requester: { readonly origin: string } };
+    readonly channel: NonNullable<DisclosureAnswer['channel']>;
+    readonly outgoing: Parameters<NonNullable<DisclosureAnswer['channel']>['answer']>[0];
+    readonly at: number;
+    readonly change: (now: Profile) => Profile;
+  }
+): Promise<void> {
+  const { keepProfile, setProblem, setSentAt, thisWallet, request, channel, outgoing, at, change } = a;
+  /* Noted before the answer goes, since the page may close this window as it arrives. A company's key that the page asks
+   * for next is then given by this wallet and by no other held here. */
   let noted = true;
   if (request.kind === 'sign-in') {
     try {
-      rememberSignIn(port, request.requester.origin, thisWallet, openWalletId());
-    } catch {
+      await rememberSignIn(request.requester.origin, thisWallet);
+    } catch (cause) {
+      console.warn('Which wallet answered this sign-in was not noted.', cause);
       noted = false;
     }
   }
-
-  const next = writtenDown({ request, profile, subwallet, disclosed, declined, signedBytes, response, at });
-  setProfile(next);
+  channel.answer(outgoing);
   setSentAt(at);
-  if (!noted) {
-    setProblem(
-      'It was sent, and this wallet could not note that it answered this sign-in. Until a ' +
-        "later sign-in to that page is noted, this browser's note of which wallet answered it may be " +
-        "out of date: another wallet here may be let give that page a company's key, and this one " +
-        'may be refused.'
-    );
-  }
-  void save(port, identity, next).catch(() =>
-    setProblem('It was sent, and this wallet could not write down that it was.')
-  );
+  if (!noted) setProblem(NOT_NOTED);
+  const { failed } = await keepProfile(change);
+  if (failed !== null && noted) setProblem('It was sent, and this wallet could not write down that it was.');
 }

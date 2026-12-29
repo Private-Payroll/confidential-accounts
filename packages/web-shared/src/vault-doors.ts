@@ -1,3 +1,4 @@
+/** What the vault steps ask of the chain, the wallet and the service. */
 import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountHolders } from 'midnight-identity/profile/records-key';
 import type { FirstSecretShown } from 'midnight-identity/profile/request';
@@ -205,15 +206,26 @@ export interface PoolDoors extends Pacing {
   readonly secretKeptHere?: SecretKeptHere;
 }
 
-/** Where a device keeps a new vault's secret until the vault has started, and a wallet each run's public copies tree. */
+/** Where a wallet keeps a vault's secrets until the company's records have them, and each run's public copies tree. */
 export interface SecretKeptHere {
-  keep(vault: Hex, filed: SealedPool): Promise<void>;
-  held(vault: Hex): Promise<SealedPool | null>;
-  drop(vault: Hex): Promise<void>;
+  /** Keeps the record that files `secret`, beside any other secret kept for the vault. */
+  keep(vault: Hex, secret: Hex, filed: SealedPool): Promise<void>;
+  /** What is kept for the vault, a record for each secret: another tab may have made one too. */
+  held(vault: Hex): Promise<SecretsHeld>;
+  /** Forgets one secret that is filed, and the runs that set its commitment; what is kept of any other stays. */
+  drop(vault: Hex, secret: Hex, commitment: Hex): Promise<void>;
   keepRun?(vault: Hex, run: RunKept): Promise<void>;
-  runHeld?(vault: Hex, commitment: Hex): Promise<RunKept | null>;
-  /** Every run of that commitment this wallet kept, oldest first: who each sealed the secret to. */
-  runsHeld?(vault: Hex, commitment: Hex): Promise<readonly RunKept[]>;
+  /**
+   * Every run of that commitment this wallet kept, oldest first: who each sealed the secret to. Null when one cannot be
+   * read: who holds that secret is then not known, so it is never raised or filed as one a signer who left cannot open.
+   */
+  runsHeld?(vault: Hex, commitment: Hex): Promise<readonly RunKept[] | null>;
+}
+
+/** The secrets a wallet keeps for one vault, and how many more it keeps that it cannot read. */
+interface SecretsHeld {
+  readonly records: readonly SealedPool[];
+  readonly unread: number;
 }
 
 /** A secret run's copies tree as a wallet keeps it: the vault, the commitment it sets, the commitment it replaces, and every sealed copy with its path. */

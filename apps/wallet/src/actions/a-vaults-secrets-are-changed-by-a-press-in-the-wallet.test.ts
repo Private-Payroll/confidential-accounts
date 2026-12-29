@@ -35,7 +35,6 @@ import {
   aSuperAdminWorkerListing,
   HELD,
   judgesServing,
-  nothingElse,
   WORDS
 } from './a-company-reach.test-support.js';
 import { StepRefused } from './definition.js';
@@ -136,7 +135,6 @@ const ctxOf = (i: ActIntent = intent(BASE)) => {
   return { ctx, told };
 };
 const vaultReach = {
-  secrets: nothingElse("keeping a vault's secret"),
   pause: async () => {
     /* waits for nothing */
   },

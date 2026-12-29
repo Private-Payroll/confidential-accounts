@@ -19,12 +19,13 @@ import { directoryEntry } from 'vaults-core/midnight/record-manifest.js';
 import type { DirectoryVersionHeld } from 'vaults-core/midnight/records-held.js';
 import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import type { DirectoryFiling, RotateChange } from 'vaults-core/midnight/seat-directory.js';
-import { MemorySealedPoolStore, type SealedPool } from 'vaults-core/midnight/vault-pool.js';
+import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
 import { type ASeat, aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { accountAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import type { AccountRead, CommitteeReads } from 'vaults-web-shared/committee-reads.js';
 import type { OpenedAccount } from 'vaults-web-shared/company-judges.js';
-import type { RunKept, SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
+import { secretsKeptInMemory } from 'vaults-web-shared/secrets-kept-in-memory.test-support.js';
+import type { RunKept } from 'vaults-web-shared/vault-doors.js';
 import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
@@ -191,31 +192,10 @@ const storesFor = () => {
   const s = new Map<WireRecord, MemorySealedPoolStore>();
   return (r: WireRecord) => s.get(r) ?? s.set(r, new MemorySealedPoolStore()).get(r)!;
 };
-/** A wallet's kept secrets and runs, in memory. */
-const aWallet = () => {
-  const kept = new Map<string, SealedPool>();
-  const runs = new Map<string, RunKept[]>();
-  return {
-    kept,
-    runs,
-    keep: async (v: Hex, r: SealedPool) => {
-      kept.set(v, r);
-    },
-    held: async (v: Hex) => kept.get(v) ?? null,
-    drop: async (v: Hex) => {
-      kept.delete(v);
-    },
-    keepRun: async (v: Hex, r: RunKept) => {
-      runs.set(`${v}:${r.commitment}`, [...(runs.get(`${v}:${r.commitment}`) ?? []), r]);
-    },
-    runHeld: async (v: Hex, c: Hex) => runs.get(`${v}:${c}`)?.at(-1) ?? null,
-    runsHeld: async (v: Hex, c: Hex) => runs.get(`${v}:${c}`) ?? []
-  };
-};
 /** This wallet's device: the vault's doors as the wallet builds them, for the seat `as`, opening its own copies. */
 const aDevice = (as: ASeat) => {
   const records = storesFor();
-  const wallet = aWallet();
+  const wallet = secretsKeptInMemory();
   chain.doors = {
     me: {
       signerId: as.seat,
@@ -354,7 +334,6 @@ const NOTHING_KEPT = standIn<VaultDoorsReach>({});
 /** Who is leaving and the directory's filings, as a change after a removal reads them: no one, and none filed. */
 const NO_REMOVAL = { leaving: async () => new Set<string>(), filings: async () => [] };
 const hook = afterARemoval({
-  secrets: () => standIn<SecretKeptHere>({}),
   pause: async () => undefined,
   indexerHttp: 'https://indexer.example'
 }).afterCarried;

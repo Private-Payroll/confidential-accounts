@@ -14,7 +14,8 @@ import {
   type PublicDepositInFlight,
   publicDepositKept,
   publicDepositLandsBy,
-  publicDepositsLetGo,
+  publicDepositNeverLeft,
+  publicDepositsOver,
   type PublicDepositsSettlingDoors
 } from './public-deposits-in-flight.js';
 import { chainParametersForADeposit } from './vault-deposit-chain.js';
@@ -37,6 +38,8 @@ export interface PublicDepositDoors extends Pacing, PublicDepositsSettlingDoors 
   readonly pay: DepositDoors['pay'];
   readonly handOver: DepositDoors['handOver'];
   readonly leaving?: DepositDoors['leaving'];
+  /** The transactions in this vault's list as it was when the person was asked: any other in it stops this one. */
+  readonly shown: ReadonlySet<string>;
   /** The address a public coin's change is paid to, by its owner's key: the ledger's own function. */
   readonly addressOf: () => Promise<PublicDepositExpectations['addressOf']>;
 }
@@ -110,7 +113,7 @@ async function landedOrThrow(
       sendFailed === undefined ? unread : messageOf(sendFailed),
       sendFailed === undefined ? undefined : { cause: sendFailed }
     );
-  await publicDepositsLetGo(doors.publicInFlight, vault, new Set([deposit.transaction]));
+  await publicDepositsOver(doors.publicInFlight, vault, new Set([deposit.transaction]));
   if (seen.of === 'refused') throw await refusedByTheChain(doors, vault, seen.transactionHash);
   return seen.transactionHash;
 }
@@ -141,7 +144,7 @@ export async function depositPubliclyIntoCompanyVault(
   });
   const deposit = await asBuiltAndNamed(doors, vault, money, built, finished);
   const expect = { addressOf: await doors.addressOf() };
-  await publicDepositKept(doors.publicInFlight, vault, deposit);
+  await publicDepositKept(doors.publicInFlight, vault, deposit, doors.shown);
   doors.progress?.('sending the deposit');
   doors.leaving?.(publicDepositLandsBy(deposit));
   const sent = await depositHandedOver(doors.handOver, finished, {
@@ -152,7 +155,7 @@ export async function depositPubliclyIntoCompanyVault(
     expect
   });
   if (sent.of === 'never-left') {
-    await publicDepositsLetGo(doors.publicInFlight, vault, new Set([finished]));
+    await publicDepositNeverLeft(doors.publicInFlight, vault, finished);
     throw new DepositNotSent(vault, messageOf(sent.why), { cause: sent.why });
   }
   const failed = sent.of === 'may-land' ? sent.why : undefined;

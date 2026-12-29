@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://identity.payroll.example/"}
-import { IDBFactory } from 'fake-indexeddb';
 import type * as MidnightIdentityModule from 'midnight-identity';
 import type * as ActIntentsModule from 'midnight-identity/profile/act-intents';
 import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
@@ -66,7 +65,6 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 import { verifyAssertion } from 'midnight-identity';
 import { usePasskey } from 'midnight-identity/browser';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
-import { toBase64Url } from 'midnight-identity/passkey/bytes';
 import type { Passkey } from 'midnight-identity/passkey/verify';
 import {
   ACT_CALL_SCHEMA,
@@ -77,20 +75,22 @@ import {
 } from 'midnight-identity/profile/channel';
 import type { Ask } from 'midnight-identity/profile/request';
 import { parseAsk } from 'midnight-identity/profile/request';
-import { fingerprintOf } from 'midnight-identity/recovery/pieces';
+import { walletIdOf } from 'midnight-identity/store';
+import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
 
-import { savePasskey } from '../accounts/passkey-records.js';
-import { saveSecret, saveWalletName } from '../accounts/storage.js';
-import { saveLastUsedWallet, saveSubwalletName } from '../accounts/subwallet-record.js';
-import { forgetOpenWallet, openWallet } from '../accounts/wallets-held.js';
+import { nameAccount, nameWallet, openAccount } from '../accounts/wallet-names.js';
+import { openWallet } from '../accounts/wallets-held.js';
 import { forgetTheEnd } from '../actions/ended-here.js';
 import { App } from '../app.js';
 import { forgetApprovalBeforeThePasskey } from '../framing.js';
 import { SessionProvider } from '../session.js';
+import { aFreshBrowser, aWalletHere, loadedAgain } from '../testing/wallets-here.js';
 import { Approve } from './approve.js';
 import { PaysFromAccount, PaysWhenPicked } from './approve-pays-from.js';
 import { isPayingAsk } from './approve-slot.js';
 import { forgetPayingPick, keepPayingPick, paysFrom } from './paying-pick.js';
+
+let browser: TestBrowser;
 
 const ASKER = 'https://app.payroll.example';
 const VAULT = 'c'.repeat(64);
@@ -125,10 +125,9 @@ const passkeyAnswers = (credentialId: string): void => {
 };
 const putWallet = async (name: string, credentialId: string) => {
   const secret = newSecret();
-  const id = await saveSecret(secret);
-  saveWalletName(secret, name);
-  savePasskey(passkeyFixture(credentialId), id);
-  return { id, secret, fingerprint: toBase64Url(fingerprintOf(secret)) };
+  const id = await aWalletHere({ secret, passkeys: [passkeyFixture(credentialId)] });
+  await nameWallet(walletIdOf(secret), name);
+  return { id, secret };
 };
 
 let asked = 0;
@@ -182,14 +181,12 @@ const pressWhenReady = async (selector: string): Promise<void> => {
 };
 const approveInTheWindow = (): Promise<void> => pressWhenReady('[data-approve-window]');
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
   vi.clearAllMocks();
   mockUsePasskey.mockReset();
   mockVerifyAssertion.mockReset();
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
-  forgetOpenWallet();
+  browser = await aFreshBrowser();
   forgetApprovalBeforeThePasskey();
   forgetPayingPick();
   forgetTheEnd();
@@ -204,10 +201,10 @@ beforeEach(() => {
 const twoWallets = async () => {
   const everyday = await putWallet('Everyday', 'cred-a');
   const work = await putWallet('Work', 'cred-b');
-  saveSubwalletName(work.secret, 3, 'Rent');
-  saveLastUsedWallet(work.secret, 7);
+  await nameAccount(work.id, 3, 'Rent');
+  openAccount(work.id, 7);
   openWallet(everyday.id);
-  forgetOpenWallet();
+  await loadedAgain(browser);
   return { everyday, work };
 };
 
@@ -350,15 +347,6 @@ describe('an opened wallet that is not the one picked pays nothing', () => {
     expect(document.querySelector('[data-pays-from-account]')?.textContent).toContain('Rent');
     expect(document.querySelector('[data-accounts-in-open-wallet]')).toBeNull();
   });
-
-  it('the pick is checked against the opened wallet by its fingerprint, and a pick for another ask is no pick', () => {
-    const ask = depositAsk();
-    keepPayingPick(ask, { walletId: 'w1', fingerprint: 'fp-1', account: 4 });
-    /* RED WHEN: a pick is honoured for a wallet whose fingerprint differs, or for an ask it was not made for. */
-    expect(paysFrom(ask, { walletId: 'w1', fingerprint: 'fp-1' })).toEqual({ of: 'picked', account: 4 });
-    expect(paysFrom(ask, { walletId: 'w1', fingerprint: 'fp-2' })).toEqual({ of: 'another-wallet' });
-    expect(paysFrom(depositAsk(), { walletId: 'w1', fingerprint: 'fp-1' })).toEqual({ of: 'not-picked' });
-  });
 });
 
 describe('every ask that pays is picked once, before the passkey', () => {
@@ -391,7 +379,6 @@ describe('every ask that pays is picked once, before the passkey', () => {
     asking = depositAsk();
     keepPayingPick(parseAsk(asking, ASKER, Date.now()), {
       walletId: work.id,
-      fingerprint: work.fingerprint,
       account: 3
     });
     openWallet(work.id);
@@ -417,12 +404,12 @@ describe('every ask that pays is picked once, before the passkey', () => {
     const { work } = await twoWallets();
     openWallet(work.id);
     const first = parseAsk(depositAsk(), ASKER, Date.now());
-    keepPayingPick(first, { walletId: work.id, fingerprint: work.fingerprint, account: 3 });
+    keepPayingPick(first, { walletId: work.id, account: 3 });
     const shown = (a: Ask) => (
       <SessionProvider>
         <PaysWhenPicked
           request={a}
-          thisWallet={work.fingerprint}
+          thisWallet={work.id}
           secret={work.secret}
           onDecline={() => undefined}
           offered={null}
@@ -438,12 +425,21 @@ describe('every ask that pays is picked once, before the passkey', () => {
     expect(document.querySelector('[data-runs-from]')).toBeNull();
   });
 
+  it('a pick is for the wallet and the ask it was made for', () => {
+    const ask = depositAsk();
+    /* RED WHEN: a pick is honoured for another wallet, or for an ask it was not made for. */
+    keepPayingPick(ask, { walletId: 'w1', account: 4 });
+    expect(paysFrom(ask, 'w2')).toEqual({ of: 'another-wallet' });
+    keepPayingPick(ask, { walletId: 'w1', account: 4 });
+    expect(paysFrom(depositAsk(), 'w1')).toEqual({ of: 'not-picked' });
+  });
+
   it('reading a pick for one ask leaves none for an equal ask that arrives after it', () => {
     const ask = depositAsk();
-    keepPayingPick(ask, { walletId: 'w1', fingerprint: 'fp-1', account: 4 });
-    expect(paysFrom(ask, { walletId: 'w1', fingerprint: 'fp-1' })).toEqual({ of: 'picked', account: 4 });
+    keepPayingPick(ask, { walletId: 'w1', account: 4 });
+    expect(paysFrom(ask, 'w1')).toEqual({ of: 'picked', account: 4 });
     /* RED WHEN: the same ask, delivered again, is paid from the pick an earlier delivery already took. */
-    expect(paysFrom({ ...ask }, { walletId: 'w1', fingerprint: 'fp-1' })).toEqual({ of: 'not-picked' });
-    expect(paysFrom(ask, { walletId: 'w1', fingerprint: 'fp-1' })).toEqual({ of: 'not-picked' });
+    expect(paysFrom({ ...ask }, 'w1')).toEqual({ of: 'not-picked' });
+    expect(paysFrom(ask, 'w1')).toEqual({ of: 'not-picked' });
   });
 });

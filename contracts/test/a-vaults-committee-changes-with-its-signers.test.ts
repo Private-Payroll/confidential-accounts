@@ -30,6 +30,7 @@ import { fromHex, type Hex, newSigningKeypair, newWrappingKeypair, toHex } from 
 import type { SeatOpening } from 'vaults-core/core/seat-opening.js';
 import { approverRosterFrom, EVERY_RIGHT } from 'vaults-core/core/vault-approvers.js';
 import { rosterVaultKeys, signVaultKeys, vaultKeyIndexOf } from 'vaults-core/core/vault-keys.js';
+import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
 import { UNLOCK_PURPOSE, UNLOCK_WINDOW_MS, unlockAsk } from 'vaults-core/core/wallet-unlock.js';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import { committeeSignaturesCounted } from 'vaults-core/midnight/company-authority.js';
@@ -61,11 +62,6 @@ import { contractStatesOver } from 'vaults-web-shared/contract-states-decoded.js
 import { type DeviceSigner } from 'vaults-web-shared/deposit-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import { HttpSealedPoolStore } from 'vaults-web-shared/http-sealed-pool-store.js';
-import {
-  inFlightInMemory as inFlightRecordsInMemory,
-  type KeptOnThisDevice,
-  sealedOnThisDevice
-} from 'vaults-web-shared/in-flight-on-this-device.js';
 import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-refusals.js';
 import { type DepositInFlight, type DepositsInFlight } from 'vaults-web-shared/private-deposit-in-flight.js';
 import { recordsEnteredFor } from 'vaults-web-shared/record-entered-here.js';
@@ -74,6 +70,10 @@ import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sen
 import { makingInMemory } from 'vaults-web-shared/testing/vaults-made-in-memory.js';
 import { storeReachOver, viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { createCompanyVault } from 'vaults-web-shared/vault-created-and-started.js';
+import {
+  inFlightInMemory as inFlightInMemoryOf,
+  NO_COINS_COMPARED
+} from 'vaults-web-shared/vault-operation.test-support.js';
 import { payPrivatelyFromCompanyVault } from 'vaults-web-shared/vault-pay-privately-and-merge.js';
 import { type PaymentInFlight } from 'vaults-web-shared/vault-payment-in-flight.js';
 import { openCompanyVaultPool } from 'vaults-web-shared/vault-pool-opened.js';
@@ -138,14 +138,7 @@ const aStateOfThisChain = (s: unknown): L.ContractState => {
   return s;
 };
 
-/** Deposits or payments on their way, kept for the length of one test, sealed as the page keeps them. */
-const keptOnThisDevice = <T>(kind: 'deposit' | 'payment'): KeptOnThisDevice<T> =>
-  sealedOnThisDevice<T>(
-    inFlightRecordsInMemory(),
-    { signerId: 'ada', wrappingSecret: newWrappingKeypair().secret },
-    kind
-  );
-const inFlightInMemory = (): DepositsInFlight => keptOnThisDevice<DepositInFlight>('deposit');
+const inFlightInMemory = (): DepositsInFlight => inFlightInMemoryOf<DepositInFlight>();
 
 const NET = 'undeployed';
 const RECORDS: readonly WireRecord[] = ['pool', 'deposit-journal', 'payment-journal', 'nonce-secret'];
@@ -164,8 +157,7 @@ const LABEL = companyLabelOf(COMPANY_LABEL);
 const releasedCompanyKey = (words: string, account: string): Uint8Array => {
   const ask = parseAsk(
     unlockAsk({
-      name: 'Confidential Accounts',
-      rdns: 'social.lemonade.confidential-accounts',
+      ...US_TO_A_WALLET,
       purpose: UNLOCK_PURPOSE,
       nonce: 'derivation-has-no-conversation',
       expiresAt: UNLOCK_WINDOW_MS,
@@ -957,6 +949,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       );
       const deposited = await depositIntoCompanyVault(
         {
+          ...NO_COINS_COMPARED,
           ...poolDoors,
           company: LABEL,
           account: readAccountAddress(company)!,
@@ -1164,8 +1157,7 @@ describe.skipIf(!KEYS_ON_DISK)(
           const onTheWire = JSON.parse(
             JSON.stringify(
               committeeAsk({
-                name: 'Confidential Accounts',
-                rdns: 'social.lemonade.confidential-accounts',
+                ...US_TO_A_WALLET,
                 purpose: 'change the committee',
                 nonce,
                 expiresAt: Date.now() + 600_000,
@@ -1212,7 +1204,7 @@ describe.skipIf(!KEYS_ON_DISK)(
     };
 
     /* One browser's place for a payment on its way, kept across every payment the test makes from it. */
-    const paying = keptOnThisDevice<PaymentInFlight>('payment');
+    const paying = inFlightInMemoryOf<PaymentInFlight>();
     const payDoors = () => ({
       ...pacing,
       handOver,

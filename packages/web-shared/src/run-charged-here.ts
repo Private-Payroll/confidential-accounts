@@ -2,6 +2,7 @@
  * Charges an approved run to its vault's spending-policy period on a signer's device, and works out again what a period
  * has been charged; a run is paid only once the chain the person's own wallet reads holds it as charged.
  */
+import type { RecordsOfOne } from 'midnight-identity/store';
 import { type AssetId, assetIdHex } from 'vaults-core/core/assets.js';
 import type { KeysHeld } from 'vaults-core/core/company-key.js';
 import type { Hex } from 'vaults-core/core/crypto.js';
@@ -14,7 +15,12 @@ import { type Vouched, vouchedFreshOf, vouchedRefusal } from 'vaults-core/midnig
 import { periodOf, periodWindowOf } from 'vaults-core/midnight/spending-policy-record.js';
 
 import { handedOver, type HandOver, RECORDED_ALREADY, saysNothingWasSent } from './hand-over.js';
-import type { KeptOnThisDevice } from './in-flight-on-this-device.js';
+import {
+  type InFlightOpener,
+  type KeptOnThisDevice,
+  RecordNotReadHere,
+  sealedOnThisDevice
+} from './in-flight-on-this-device.js';
 import {
   type OneOffBelieved,
   oneOffOfTheProposalHere,
@@ -57,7 +63,11 @@ export interface ChargeInFlight {
 }
 
 /** One charge in flight per vault on this device, changed or forgotten only under the claim it was kept with. */
-export type ChargesInFlight = KeptOnThisDevice<ChargeInFlight>;
+type ChargesInFlight = KeptOnThisDevice<ChargeInFlight>;
+
+/** Where this person's charges on their way from this device are kept. */
+export const chargesInFlight = (records: RecordsOfOne, me: InFlightOpener): ChargesInFlight =>
+  sealedOnThisDevice<ChargeInFlight>(records, me, 'charge');
 
 /** What charging a run needs of this device beyond the records. */
 export interface ChargeDoors extends BuiltOnHereDoors, Pacing {
@@ -118,7 +128,12 @@ const butRead = (failed: string | null): string =>
  * run, so one it does not show is charged again at once. Held only while the chain cannot be read.
  */
 async function earlierChargeSettled(doors: ChargeDoors, kept: ChargesInFlight, vault: Hex): Promise<void> {
-  const earlier = await kept.get(vault);
+  const earlier = await kept.get(vault).catch((e: unknown) => {
+    if (!(e instanceof RecordNotReadHere)) throw e;
+    // One that cannot be read may be of any run: the chain takes one charge of a run only, so nothing is charged twice.
+    console.warn('A record of a charge on its way was not read here.', e);
+    return null;
+  });
   if (earlier === null) return;
   try {
     await standingHere(doors, vault, earlier.proposal);

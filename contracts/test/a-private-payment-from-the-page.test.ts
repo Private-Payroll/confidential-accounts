@@ -12,6 +12,7 @@ import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js
 import { PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
 import { SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
 import { refusalForPayout } from 'vaults-core/wiring/payout-submission.js';
+import { NO_COINS_COMPARED } from 'vaults-web-shared/vault-operation.test-support.js';
 import {
   mergeNotesInCompanyVault,
   payPrivatelyFromCompanyVault
@@ -265,6 +266,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       };
       const second = await depositIntoCompanyVault(
         {
+          ...NO_COINS_COMPARED,
           ...doors,
           builder: { ...doors.builder, ...readsUnproven },
           company: LABEL,
@@ -352,10 +354,14 @@ describe.skipIf(!KEYS_ON_DISK)(
         inFlight: paymentsInFlight(),
         seatHere: anAdminsSeat
       };
-      await depositIntoCompanyVault({ ...doors, company: LABEL, pay: wallet, inFlight: inFlightInMemory() }, vault, {
-        token: TOKEN,
-        value: 500n
-      });
+      await depositIntoCompanyVault(
+        { ...NO_COINS_COMPARED, ...doors, company: LABEL, pay: wallet, inFlight: inFlightInMemory() },
+        vault,
+        {
+          token: TOKEN,
+          value: 500n
+        }
+      );
       const poolOf = async () =>
         new SealedNotePool(records('pool'), { signerId: me.signerId, wrappingSecret: wrapping.secret }, signers).load(
           vault
@@ -413,10 +419,14 @@ describe.skipIf(!KEYS_ON_DISK)(
         inFlight: paymentsInFlight(),
         seatHere: anAdminsSeat
       };
-      await depositIntoCompanyVault({ ...doors, company: LABEL, pay: wallet, inFlight: inFlightInMemory() }, vault, {
-        token: TOKEN,
-        value: 500n
-      });
+      await depositIntoCompanyVault(
+        { ...NO_COINS_COMPARED, ...doors, company: LABEL, pay: wallet, inFlight: inFlightInMemory() },
+        vault,
+        {
+          token: TOKEN,
+          value: 500n
+        }
+      );
       const run = await anApprovedRun(vault, 1_200n);
       const order = run.order();
       const before = chain.applied.length;

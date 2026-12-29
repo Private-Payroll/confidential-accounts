@@ -300,7 +300,6 @@ const reach = (): RemoveSignerReach & ApproveProposalReach => ({
   builder: () => aWorkerAnswering({}),
   pause: async () => undefined,
   now: () => 0,
-  secrets: neverInThisTest("keeps a vault's secret"),
   commitments: async () => MidnightCommitments,
   reachFor: async (ctx) => reachOf(ctx),
   afterCarried: async (_c, _r, removed) => {

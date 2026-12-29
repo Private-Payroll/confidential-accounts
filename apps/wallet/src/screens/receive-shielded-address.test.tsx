@@ -1,40 +1,27 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
-import { Buffer as PolyfillBuffer } from 'buffer/';
 import { ZswapSecretKeys } from '@midnightntwrk/ledger-v9';
 import { MidnightBech32m, ShieldedAddress, UnshieldedAddress } from '@midnightntwrk/wallet-sdk-address-format';
+import { Buffer as PolyfillBuffer } from 'buffer/';
 import { identityFromSecret, newSecret } from 'midnight-identity';
-import { forgetOpenWallet } from '../accounts/wallets-held.js';
+import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
+import { beforeEach, describe, expect, it } from 'vitest';
+
 import { MAIN_ACCOUNT } from '../accounts/subwallets.js';
 import { NETWORK } from '../config.js';
+import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
+import { aFreshBrowser, loadedAgain } from '../testing/wallets-here.js';
 import { Home } from './home.js';
 
-/*
- * THE SHIELDED RECEIVING ADDRESS A PERSON COPIES IS THIS WALLET'S OWN, AND IT
- * IS NOT THE PUBLIC ONE.
- *
- * Somebody paid privately gives out the string the Receive popup copies. If
- * that string were the public address, a private payment could not be made to
- * it at all; if it were a valid shielded address for some other key, the
- * payment would settle into a coin this wallet never shows. So the string is
- * read off the copy control itself - what reaches the clipboard - and checked
- * against keys derived here, from the secret, by the ledger directly, rather
- * than against the function the screen used to build it. Comparing the screen
- * with its own helper would agree with itself whatever the helper did.
- */
+let browser: TestBrowser;
 
 /* jsdom is its own realm; see `home.test.tsx` for why the polyfill. */
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
 let clipboard: string[] = [];
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
-  forgetOpenWallet();
+  browser = await aFreshBrowser();
   clipboard = [];
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
@@ -68,11 +55,7 @@ describe('the shielded receiving address a wallet shows and copies', () => {
      * public string is `mn_addr_...` and does not decode as a shield-addr. */
     const decoded = MidnightBech32m.parse(shielded).decode(ShieldedAddress, NETWORK);
 
-    /* RED WHEN the address shown is built from any key but this wallet's own
-     * zswap key for the main slot, which is the slot a new wallet opens on:
-     * another slot, the authority compartment, the night or dust key. The
-     * subwallet case is the next test. Derived here from the secret, not
-     * through the helper the screen calls. */
+    /* RED WHEN: the address is built from any key but the main wallet's own zswap key, derived here and not by the screen's helper. */
     const keys = ZswapSecretKeys.fromSeed(identity.moneyAt(MAIN_ACCOUNT).zswap);
     expect(decoded.coinPublicKey.toHexString()).toBe(keys.coinPublicKey);
     expect(decoded.encryptionPublicKey.toHexString()).toBe(keys.encryptionPublicKey);
@@ -90,9 +73,7 @@ describe('the shielded receiving address a wallet shows and copies', () => {
   });
 
   it('says only what a private payment hides, and that a public mint shows its amount', () => {
-    /* RED WHEN the shielded line promises that amounts and parties are hidden
-     * without saying that a public mint to this address shows its amount, or when
-     * it drops what a private payment does hide. */
+    /* RED WHEN: it no longer says what a private payment hides, or that a public mint to the address shows its amount. */
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     fireEvent.click(screen.getByText('Receive'));
@@ -103,9 +84,7 @@ describe('the shielded receiving address a wallet shows and copies', () => {
   });
 
   it("in a subwallet, is that subwallet's own address, not the main wallet's", async () => {
-    /* RED WHEN Receive shows one slot's address whatever slot is open: coins
-     * would land in a wallet the person is not looking at. "Subwallet 1" is
-     * account 2 (`accounts/subwallets.ts`). */
+    /* RED WHEN: another wallet's address is shown than the one that is open, and coins land where nobody is looking. */
     const secret = newSecret();
     const identity = identityFromSecret(secret);
     render(<Home identity={identity} secret={secret} />);
@@ -118,22 +97,20 @@ describe('the shielded receiving address a wallet shows and copies', () => {
     fireEvent.click(screen.getByText('Receive'));
     const shielded = await copied('shielded');
     const decoded = MidnightBech32m.parse(shielded).decode(ShieldedAddress, NETWORK);
-    const slot = ZswapSecretKeys.fromSeed(identity.moneyAt(2).zswap);
+    const slot = ZswapSecretKeys.fromSeed(identity.moneyAt(1).zswap);
     const main = ZswapSecretKeys.fromSeed(identity.moneyAt(MAIN_ACCOUNT).zswap);
     expect(decoded.coinPublicKey.toHexString()).toBe(slot.coinPublicKey);
     expect(decoded.coinPublicKey.toHexString()).not.toBe(main.coinPublicKey);
   });
 
   it('is a different address for a different wallet', async () => {
-    /* RED WHEN the address shown is a constant, or is derived from something
-     * every wallet shares: two wallets made in the wallet app must be two
-     * places to send to. */
+    /* RED WHEN: two wallets show one address. */
     const first = newSecret();
     render(<Home identity={identityFromSecret(first)} secret={first} />);
     fireEvent.click(screen.getByText('Receive'));
     const a = await copied('shielded');
     cleanup();
-    forgetOpenWallet();
+    await loadedAgain(browser);
 
     const second = newSecret();
     render(<Home identity={identityFromSecret(second)} secret={second} />);

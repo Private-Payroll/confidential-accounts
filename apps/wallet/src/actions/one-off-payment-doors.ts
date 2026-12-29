@@ -1,3 +1,4 @@
+/** How a one-off payment's steps charge, pay and raise from this wallet's own reads. */
 import { fromHex, type Hex } from 'vaults-core/core/crypto.js';
 import { newProposalId } from 'vaults-core/core/proposal-filing.js';
 import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
@@ -5,22 +6,17 @@ import { deviceVaultHoldings } from 'vaults-web-shared/device-vault-holdings.js'
 import { type GovernedCallDoors } from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import { HttpCompanyRecordStore } from 'vaults-web-shared/http-company-record-store.js';
-import {
-  browserChargesInFlight,
-  browserInFlightRecords,
-  browserOneOffsRaised,
-  browserPaymentsInFlight
-} from 'vaults-web-shared/in-flight-in-this-browser.js';
-import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
+import { openerFrom } from 'vaults-web-shared/in-flight-on-this-device.js';
 import { type OneOffRaiseDoors } from 'vaults-web-shared/one-off-raised-here.js';
+import { oneOffsRaised } from 'vaults-web-shared/one-off-under-way.js';
 import { signerMaterialOf } from 'vaults-web-shared/private-state.js';
-import { type ChargeDoors } from 'vaults-web-shared/run-charged-here.js';
+import { type ChargeDoors, chargesInFlight } from 'vaults-web-shared/run-charged-here.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { readsJoinedIn } from 'vaults-web-shared/sealed-store-reach.js';
 import { coinsKeptOnThisDevice } from 'vaults-web-shared/vault-coins-kept-here.js';
 import { seatHereIn, vaultNotesHere } from 'vaults-web-shared/vault-notes-here.js';
 import { deviceSignerFrom, readersIn } from 'vaults-web-shared/vault-page-doors.js';
-import { type PayoutDoors, wireOf } from 'vaults-web-shared/vault-payment-in-flight.js';
+import { paymentsInFlight, type PayoutDoors, wireOf } from 'vaults-web-shared/vault-payment-in-flight.js';
 import { settlePaymentInFlight } from 'vaults-web-shared/vault-payment-settled.js';
 import { poolOf } from 'vaults-web-shared/vault-record-opened.js';
 import { deviceRecordsFor } from 'vaults-web-shared/vault-records-filed-here.js';
@@ -36,15 +32,20 @@ import { stopsFor } from './leaving-read-in-the-wallet.js';
 import type { OneOffPaymentReach } from './one-off-payment.js';
 import { rebuildDoorsIn } from './upkeep.js';
 import { anchorDoorsIn, anchoredAtTheEnd } from './upkeep-anchor-doors.js';
+import { vaultSecretsKeptFor } from './vault-secret-kept.js';
 
 /* The doors a one-off payment's steps charge, pay and raise through, built from this wallet's own reads. */
 
-export const keptInTheWallet = (opener: InFlightOpener) => ({
-  payments: browserPaymentsInFlight(opener),
-  charges: browserChargesInFlight(opener),
-  oneOffs: browserOneOffsRaised(opener),
-  coins: coinsKeptOnThisDevice(browserInFlightRecords(), opener)
-});
+/** Where an act keeps the person's payments and charges on their way, the one-offs they raised and the coins believed. */
+const keptFor = (r: CompanyReach) => {
+  const me = openerFrom(r.companyKey);
+  return {
+    payments: paymentsInFlight(r.onDevice, me),
+    charges: chargesInFlight(r.onDevice, me),
+    oneOffs: oneOffsRaised(r.onDevice, me),
+    coins: coinsKeptOnThisDevice(r.onDevice, me)
+  };
+};
 
 /**
  * Everything charging and paying out of the vault needs, from this wallet's own reads, with the calls that send the
@@ -62,8 +63,7 @@ export function payDoorsFor(
       throw new StepRefused({ key: 'act.one-off-payment.why.no-person' });
     })();
   const me = deviceSignerFrom(r.leaf, r.companyKey, r.ownCopy);
-  const opener = { signerId: me.signerId, wrappingSecret: me.wrappingSecret };
-  const kept = (reach.kept ?? keptInTheWallet)(opener);
+  const kept = keptFor(r);
   const directory = r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   const judge = r.judges.filingJudgeFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   return {
@@ -77,8 +77,8 @@ export function payDoorsFor(
     myRecordsKey: recordsKeypairFrom(fromHex(r.companyKey)).publicKey as Hex,
     signers: readersIn(directory).signers,
     records: deviceRecordsFor(r.seat.signingSecret, judge, readsJoinedIn(r.stepView, stopsFor(r))),
-    ...(kept.coins === undefined ? {} : { kept: kept.coins }),
-    secretKeptHere: reach.secrets(person),
+    kept: kept.coins,
+    secretKeptHere: vaultSecretsKeptFor(r.onDevice, person),
     inFlight: kept.payments,
     seatHere: () => seatHereIn(directory, r.seat.signingSecret),
     now: () => new Date(reach.now()),
@@ -139,7 +139,7 @@ export function raiseDoorsFor(
   handed: Handed = { over: false }
 ): OneOffRaiseDoors {
   const pay = payDoorsFor(ctx, r, reach);
-  const kept = (reach.kept ?? keptInTheWallet)({ signerId: pay.me.signerId, wrappingSecret: pay.me.wrappingSecret });
+  const kept = keptFor(r);
   const judge = r.judges.filingJudgeFor(r.accountId, r.label, r.account, r.companyKeys, r.roster);
   const filing = new HttpCompanyRecordStore(
     r.accountId,
@@ -161,7 +161,7 @@ export function raiseDoorsFor(
           payments: payments.map((p) => ({ token: p.token, amount: p.amount.toString() }))
         }),
       fileAgain: async (v) => {
-        const rebuilt = await vaultNotesHere(rebuildDoorsIn(ctx, r, { coins: () => pay.kept }), v);
+        const rebuilt = await vaultNotesHere(rebuildDoorsIn(ctx, r), v);
         const cured = rebuilt.of === 'as-filed' || rebuilt.of === 'filed';
         return {
           answer: 'the-newest',

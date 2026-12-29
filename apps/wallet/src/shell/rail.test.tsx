@@ -1,54 +1,31 @@
 // @vitest-environment jsdom
+import type * as Identity from 'midnight-identity';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
 
-/*
- * THE FOLDING RAIL AND THE THEME LIST.
- *
- * Five claims, and each one is a thing that would be a DEFECT rather than an
- * ugly screen if it stopped being true.
- *
- *   1. THE FOLD IS REMEMBERED ACROSS RELOADS. The design asks for it in
- *      those words. A preference that resets on every reload is not a
- *      preference; it is a control that appears not to work.
- *
- *   2. A FOLDED LINK STILL HAS ITS NAME. This is the one that matters. When the
- *      rail folds, the visible label goes and the glyph stays — and a glyph is
- *      not a name to a screen reader, so without `aria-label` the wallet's
- *      whole navigation becomes four unnamed links. That is not a cosmetic
- *      regression, it is the navigation disappearing for anybody not looking at
- *      pixels, and it would arrive silently.
- *
- *   3. THE BOTTOM BAR NEVER FOLDS. There is no rail on a phone and no hover
- *      either (by design: *"no hover-only affordances
- *      anywhere"*). A fold that reached the bar would replace four labelled
- *      touch targets with four unlabelled ones on the layout that cannot show
- *      a tooltip at all.
- *
- *   4. A FLOW STILL GETS NO NAVIGATION, FOLDED OR NOT. The rail
- *      gained a state this change; it did not gain a way into a ceremony.
- *
- *   5. THE THEME PICKER RENDERS THE LIST. `shell/themes.ts` is data; the menu
- *      is that array plus the machine. A picker that hardcoded two entries
- *      would be the toggle again wearing a menu's clothes.
- */
+import { found } from '../testing/found.js';
+import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
+import { verifiedAs } from '../testing/session-probe.js';
+import { assertionFixture } from '../testing/session-probe.js';
+
+/* The folding rail and the theme list: a fold is remembered, a folded place still says its name, and the theme that
+ * is on is always written. */
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): void => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
 }));
 
 vi.mock('midnight-identity', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('midnight-identity')>();
+  const actual = await importOriginal<typeof Identity>();
   return { ...actual, verifyAssertion: vi.fn() };
 });
 
 import { Buffer as PolyfillBuffer } from 'buffer/';
-import { usePasskey } from 'midnight-identity/browser';
 import { verifyAssertion } from 'midnight-identity';
+import { usePasskey } from 'midnight-identity/browser';
 import { newSecret } from 'midnight-identity/keys/derivation';
 
 /* jsdom is its own realm: Node's `Buffer` fails the crypto libraries'
@@ -56,11 +33,14 @@ import { newSecret } from 'midnight-identity/keys/derivation';
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
 import type { Passkey } from 'midnight-identity/passkey/verify';
+import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
+
 import { App } from '../app.js';
 import { SessionProvider } from '../session.js';
+import { aFreshBrowser, aWalletHere, loadedAgain } from '../testing/wallets-here.js';
 import { THEMES } from './themes.js';
-import { savePasskey, saveSecret } from '../accounts/storage.js';
-import { ORIGINAL_SLOT, forgetOpenWallet } from '../accounts/wallets-held.js';
+
+let browser: TestBrowser;
 
 const passkeyFixture = (credentialId: string): Passkey => ({
   credentialId,
@@ -75,33 +55,16 @@ const passkeyFixture = (credentialId: string): Passkey => ({
   transports: []
 });
 
-/**
- * PUTS ONE WALLET IN THIS BROWSER — a passkey and a sealed secret.
- *
- * **THIS WAS SPLIT OUT OF `unlocked()`, AND THE SPLIT IS THE FIX FOR A FIXTURE
- * THAT WAS QUIETLY DOING TWO DIFFERENT THINGS.** `saveSecret` used to overwrite
- * the keyring, so seeding twice was indistinguishable from seeding once and
- * `unlocked()` could stand for both "a browser with a wallet" and "a mount". A
- * wallet now lands BESIDE what is already here, so the second call minted a
- * SECOND wallet — and left its passkey in the FIRST one's compartment, because
- * `savePasskey` runs before the landing chooses where the new one goes. That
- * is `account-no-passkey`: a hero screen with one button and no "Unlock with
- * your passkey" on it, which is exactly what the reload test could not find.
- *
- * Measured rather than reasoned, PROBE 2,
- * which runs this same pair of calls twice and reports
- * `{held:2, keyring:"readable", passkeys:0}` either way.
- */
+/** One wallet in this browser, with a passkey. */
 async function seedOneWallet(): Promise<void> {
-  savePasskey(passkeyFixture('cred-1'), ORIGINAL_SLOT);
-  await saveSecret(newSecret());
+  await aWalletHere({ secret: newSecret(), passkeys: [passkeyFixture('cred-1')] });
 }
 
 /** Mounts the app and unlocks it through the real ceremony — no phase is
  * faked. Takes the browser as it finds it. */
 async function mountAndUnlock(): Promise<void> {
-  vi.mocked(usePasskey).mockResolvedValue({ credentialId: 'cred-1' } as never);
-  vi.mocked(verifyAssertion).mockResolvedValue({ passkey: passkeyFixture('cred-1') } as never);
+  vi.mocked(usePasskey).mockResolvedValue(assertionFixture('cred-1'));
+  vi.mocked(verifyAssertion).mockResolvedValue(verifiedAs(passkeyFixture('cred-1')));
   render(
     <SessionProvider>
       <App />
@@ -124,16 +87,11 @@ const bar = (): HTMLElement | null => document.querySelector('nav[aria-label="Pl
 const foldButton = (): HTMLElement => screen.getByLabelText(/the sidebar/i);
 const railLink = (route: string): HTMLElement | null => rail()?.querySelector(`a[data-place="${route}"]`) ?? null;
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
   vi.clearAllMocks();
-  localStorage.clear();
   window.location.hash = '#/';
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
-  /* Which wallet a window has open is module state, and module state
-   * outlives a test. Clearing storage without clearing this leaves a window
-   * pointing at a compartment from the previous test. */
-  forgetOpenWallet();
+  browser = await aFreshBrowser();
 });
 
 describe('the desktop rail folds, and remembers', () => {
@@ -152,23 +110,15 @@ describe('the desktop rail folds, and remembers', () => {
     expect(railLink('home')?.textContent).not.toContain('Home');
   });
 
-  it('is still folded after a reload — the whole point of §3', async () => {
+  it('is still folded after a reload', async () => {
     await unlocked();
     fireEvent.click(foldButton());
     await waitFor(() => {
       expect(rail()?.getAttribute('data-collapsed')).toBe('true');
     });
-    /* A reload is a fresh mount reading the same storage. `localStorage` is NOT
-     * cleared here, which is exactly the difference from `beforeEach`.
-     *
-     * TWO THINGS ARE MORE FAITHFUL THAN THEY WERE. The wallet is NOT seeded
-     * again — seeding again adds a second wallet, which is a different
-     * browser rather than a reload of this one. And `forgetOpenWallet()` is
-     * the other half of what a reload actually does: everything this window
-     * held in memory goes, the disk stays. Which wallet is open survives it,
-     * because it is read from the disk — `wallets-held.ts:341`. */
+    /* A reload: a new page over the same storage, with the wallet not kept a second time. */
     cleanup();
-    forgetOpenWallet();
+    await loadedAgain(browser);
     await mountAndUnlock();
     expect(rail()?.getAttribute('data-collapsed')).toBe('true');
   });
@@ -203,25 +153,17 @@ describe('a folded link is still a named link', () => {
     }
   });
 
-  /* The accessible name covers a screen reader. A SIGHTED person looking at a
-   * folded rail has only the glyph, and the tooltip is what turns that back
-   * into a word — which is the entire reason this change fetched a component
-   * rather than writing one. Radix marks its trigger, so "is there a tooltip on
-   * this link" is a fact about the DOM rather than a hover to simulate. */
-  /*
-   * The kit's sidebar puts a tooltip on every place, and shows it only while
-   * the sidebar is folded. RED WHEN: a folded place stops naming itself on
-   * focus, or an unfolded one - whose word is already beside its icon - starts.
-   */
+  /* RED WHEN: a folded place stops naming itself on focus, or an unfolded one, whose word is beside its icon,
+   * starts. */
   it('a folded place names itself on focus, and an unfolded one does not', async () => {
     /* jsdom measures nothing; the tooltip only asks to be told of a size change. */
     (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
+      observe = (): void => undefined;
+      unobserve = (): void => undefined;
+      disconnect = (): void => undefined;
     };
     await unlocked();
-    const unfolded = railLink('home') as HTMLElement;
+    const unfolded = found(railLink('home'));
     fireEvent.focus(unfolded);
     await new Promise((resolve) => {
       setTimeout(resolve, 50);
@@ -238,7 +180,7 @@ describe('a folded link is still a named link', () => {
       ['explore', 'Explore'],
       ['settings', 'Settings']
     ] as const) {
-      const link = railLink(route) as HTMLElement;
+      const link = found(railLink(route));
       fireEvent.focus(link);
       expect((await screen.findByRole('tooltip')).textContent, route).toBe(name);
       fireEvent.blur(link);
@@ -278,8 +220,8 @@ describe('the theme picker is the list, not a toggle', () => {
     await unlocked();
     const trigger = document.querySelector('[data-theme-choice]');
     expect(trigger).not.toBeNull();
-    fireEvent.pointerDown(trigger as HTMLElement, { button: 0, ctrlKey: false });
-    fireEvent.click(trigger as HTMLElement);
+    fireEvent.pointerDown(found(trigger), { button: 0, ctrlKey: false });
+    fireEvent.click(found(trigger));
     await screen.findByText('Follow this machine');
     const offered = [...document.querySelectorAll('[data-theme-option]')].map((item) =>
       item.getAttribute('data-theme-option')
@@ -290,8 +232,8 @@ describe('the theme picker is the list, not a toggle', () => {
   it('choosing one writes it to the root element and keeps it', async () => {
     await unlocked();
     const trigger = document.querySelector('[data-theme-choice]');
-    fireEvent.pointerDown(trigger as HTMLElement, { button: 0, ctrlKey: false });
-    fireEvent.click(trigger as HTMLElement);
+    fireEvent.pointerDown(found(trigger), { button: 0, ctrlKey: false });
+    fireEvent.click(found(trigger));
     await screen.findByText('Follow this machine');
     fireEvent.click(screen.getByText('Light'));
     await waitFor(() => {
@@ -300,16 +242,14 @@ describe('the theme picker is the list, not a toggle', () => {
     expect(localStorage.getItem('identity-ui:theme')).toBe('light');
   });
 
-  /* The root always carries the theme that is on, because the kit's theme is
-   * chosen by that attribute alone. RED WHEN: following the machine stores a
-   * choice, or leaves the root without the machine's theme. This test's
-   * machine has no colour-scheme query, so the machine's theme is dark. */
+  /* RED WHEN: following the machine stores a choice, or leaves the page without a theme. This machine has no say,
+   * so it is dark. */
   it("following the machine stores nothing and writes the machine's theme", async () => {
     await unlocked();
     const open = async (): Promise<void> => {
       const trigger = document.querySelector('[data-theme-choice]');
-      fireEvent.pointerDown(trigger as HTMLElement, { button: 0, ctrlKey: false });
-      fireEvent.click(trigger as HTMLElement);
+      fireEvent.pointerDown(found(trigger), { button: 0, ctrlKey: false });
+      fireEvent.click(found(trigger));
       await screen.findByText('Follow this machine');
     };
     await open();
@@ -320,39 +260,29 @@ describe('the theme picker is the list, not a toggle', () => {
     await waitFor(() => {
       expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     });
-    /* Removed, not stored as the string "system": the machine answers each
-     * time the wallet opens, and a stored word would outlive the machine's
-     * own setting. */
+    /* Removed, not stored: a stored word would outlive the machine's own setting. */
     expect(localStorage.getItem('identity-ui:theme')).toBeNull();
   });
 
-  /*
-   * THE MACHINE'S OWN SETTING, READ AND FOLLOWED. With nothing chosen the
-   * wallet asks the machine and writes what it says, and changes when the
-   * machine changes. RED WHEN: the machine's light setting is not read, or
-   * its change is not followed.
-   */
+  /* RED WHEN: the machine's light setting is not read, or its change is not followed. */
   it('following a light machine writes light, and follows the machine when it changes', async () => {
     let light = true;
-    const listeners = new Set<() => void>();
+    const machine = new EventTarget();
     const was = window.matchMedia;
-    window.matchMedia = ((query: string) => ({
-      get matches() {
-        return query.includes('light') ? light : !light;
-      },
-      media: query,
-      addEventListener: (_: string, f: () => void) => {
-        listeners.add(f);
-      },
-      removeEventListener: (_: string, f: () => void) => {
-        listeners.delete(f);
-      }
-    })) as unknown as typeof window.matchMedia;
+    window.matchMedia = (query: string) =>
+      standIn<MediaQueryList>({
+        get matches() {
+          return query.includes('light') ? light : !light;
+        },
+        media: query,
+        addEventListener: machine.addEventListener.bind(machine),
+        removeEventListener: machine.removeEventListener.bind(machine)
+      });
     try {
       await unlocked();
       await waitFor(() => expect(document.documentElement.getAttribute('data-theme')).toBe('light'));
       light = false;
-      for (const f of [...listeners]) f();
+      machine.dispatchEvent(new Event('change'));
       await waitFor(() => expect(document.documentElement.getAttribute('data-theme')).toBe('dark'));
       expect(localStorage.getItem('identity-ui:theme')).toBeNull();
     } finally {

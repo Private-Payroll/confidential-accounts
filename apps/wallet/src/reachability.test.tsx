@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { act, cleanup, fireEvent, render, screen } from './testing/render.js';
@@ -29,12 +28,11 @@ import { newSecret } from 'midnight-identity/keys/derivation';
 import type * as Identity from 'midnight-identity';
 import type { AssertionInput, AssertionResult, Passkey } from 'midnight-identity/passkey/verify';
 
-import { savePasskey, saveSecret } from './accounts/storage.js';
-import { ORIGINAL_SLOT } from './accounts/wallets-held.js';
 import { App } from './app.js';
 import type { RouteName } from './routes.js';
 import { hrefOf, KNOWN, parseRoute } from './routes.js';
 import { SessionProvider } from './session.js';
+import { aFreshBrowser, aWalletHere } from './testing/wallets-here.js';
 
 /* `kit`, the component gallery, is reached only by typing its address; its specimen links are not counted as doors,
  * so a specimen can never stand in for a real link. */
@@ -123,12 +121,11 @@ const enter = (room: RouteName): void => {
   });
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
   vi.clearAllMocks();
-  localStorage.clear();
   window.location.hash = '#/';
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+  await aFreshBrowser();
 });
 
 describe('every place and every action has a door', () => {
@@ -155,8 +152,7 @@ describe('every place and every action has a door', () => {
 
   /** An unlocked wallet standing on Home, through the real unlock rather than a faked phase. */
   async function openAnUnlockedWallet(): Promise<void> {
-    savePasskey(passkeyFixture('cred-1'), ORIGINAL_SLOT);
-    await saveSecret(newSecret());
+    await aWalletHere({ secret: newSecret(), passkeys: [passkeyFixture('cred-1')] });
     vi.mocked(usePasskey).mockResolvedValue(assertionFixture('cred-1'));
     vi.mocked(verifyAssertion).mockResolvedValue(signedInFixture('cred-1'));
     window.location.hash = '#/';

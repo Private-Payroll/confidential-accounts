@@ -16,7 +16,8 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { foundTheCompanyInTheWallet } from './found-company.js';
-import { type KeyringMark, type KeyringMarks, SavedKeysRefused } from './held-keyring.js';
+import { SavedKeysRefused } from './held-keyring.js';
+import type { KeyringMark, KeyringMarks } from './keyring-marks.js';
 import { keysReadForThePage } from './read-for-the-page.js';
 import { keyringSealKeyFor } from './seal-key.js';
 
@@ -192,7 +193,7 @@ describe('SAVED KEYS THE WALLET CANNOT READ WHOLE, OR READS ONLY', () => {
   const OLDER_SEEN = { counter: 9, digest: 'ab'.repeat(32), under: 2 as const };
   const seen = (mark: KeyringMark): KeyringMarks => {
     const m = marks();
-    m.raise('usr_a', mark);
+    void m.raise('usr_a', mark);
     return m;
   };
 

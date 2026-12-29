@@ -1,19 +1,20 @@
-/*
- * The screen that asks whether a page may read the companies behind the keys this wallet saved under an account name: who is asking and who they say the person is, any new company or company key asked in the same answer, what is being agreed to, and what stops the press.
- */
-import type { ReactNode } from 'react';
+/* Asks whether a page may read the companies behind the keys this wallet saved under an account name, and what
+ * stops the press. */
 import { emptyProfile, originsFor } from 'midnight-identity/profile/model';
-import { CompanyOnChain } from './company-on-chain.js';
-import { seenElsewhere } from './approve-seen-elsewhere.js';
-import { displayNameOf } from '../accounts/subwallets.js';
-import { loadSubwallets } from '../accounts/storage.js';
+import type { KeyringRequest } from 'midnight-identity/profile/request';
+import { walletIdOf } from 'midnight-identity/store';
+import type { ReactNode } from 'react';
 import { Button, Section } from 'vaults-ui';
+
+import { displayNameOf } from '../accounts/subwallets.js';
+import { accountNamesOf } from '../accounts/wallet-names.js';
 import { StatusAlert } from '../components/status.js';
 import { whyNotThisWallet } from '../lib/signed-in-here.js';
-import { FACT_TEXT, FINGERPRINT_TEXT } from './approve-text.js';
 import { ConsentRefused } from './approve-consent-refused.js';
+import { seenElsewhere } from './approve-seen-elsewhere.js';
 import type { AskedScreen } from './approve-shape.js';
-import type { KeyringRequest } from 'midnight-identity/profile/request';
+import { FACT_TEXT, FINGERPRINT_TEXT } from './approve-text.js';
+import { CompanyOnChain } from './company-on-chain.js';
 
 type Keyring = AskedScreen<KeyringRequest>;
 
@@ -41,7 +42,7 @@ function keyringWhoAsks(v: Keyring & { readonly holder: number | null }): ReactN
           </p>
           {holder !== null && (
             <p className="m-0 text-sm text-muted-foreground" data-signed-in-holder>
-              {`That is ${displayNameOf(holder, loadSubwallets(secret).names)}, in this wallet.`}
+              {`That is ${displayNameOf(holder, accountNamesOf(walletIdOf(secret)))}, in this wallet.`}
             </p>
           )}
         </>
@@ -209,30 +210,82 @@ function keyringWhichKeys(): ReactNode {
   );
 }
 
+/** Why nothing is given: this wallet has no such address, another wallet signed in, or a press that failed. */
+function keyringRefusals(v: Keyring & { readonly notHeld: boolean; readonly notThisWallet: string | null }): ReactNode {
+  const { request, problem, notHeld, notThisWallet } = v;
+  return (
+    <>
+      {notHeld && (
+        <StatusAlert tone="danger" title="None of this wallet's addresses is the one that page signed in with">
+          <p className="m-0" data-not-signed-in-here>
+            {`The page at ${request.requester.origin} says you signed in to it as an address no account in `}
+            this wallet has, so this is not the wallet you signed in with. This wallet would not open what the wallet
+            you signed in with saved there, and anything it saved there could only ever be opened by this one. Open the
+            wallet you signed in with.
+          </p>
+          <p className="m-0">Nothing has been given.</p>
+        </StatusAlert>
+      )}
+
+      {notThisWallet !== null && (
+        <StatusAlert tone="danger" title="Another wallet answered this page's last sign-in">
+          <p className="m-0" data-not-this-wallet>
+            {notThisWallet}
+          </p>
+          <p className="m-0">Nothing has been given.</p>
+        </StatusAlert>
+      )}
+
+      {problem !== null && (
+        <StatusAlert tone="danger" title="Nothing has been given">
+          <p className="m-0" data-keyring-problem>
+            {problem}
+          </p>
+        </StatusAlert>
+      )}
+    </>
+  );
+}
+
+function keyringButtons(v: Keyring, refused: boolean): ReactNode {
+  const { setChannelState, channel, request, companyOnChain, openedCompanyRead, consent, releaseKeyring } = v;
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Button
+        size="lg"
+        type="button"
+        variant="default"
+        onClick={releaseKeyring}
+        disabled={!consent.ok || refused || (request.company !== null && !companyOnChain && !openedCompanyRead)}
+        data-approve
+        data-keyring
+      >
+        {`Let ${request.requester.origin} read them`}
+      </Button>
+      <Button
+        size="lg"
+        type="button"
+        variant="ghost"
+        data-decline
+        onClick={() => {
+          channel?.refuse('declined');
+          setChannelState({ of: 'waiting' });
+        }}
+      >
+        Do not give a key
+      </Button>
+      <ConsentRefused consent={consent} />
+    </div>
+  );
+}
+
 export function keyringView(v: Keyring): ReactNode {
-  const {
-    port,
-    now,
-    setChannelState,
-    channel,
-    profile,
-    problem,
-    thisWallet,
-    request,
-    companyOnChain,
-    openedCompanyRead,
-    consent,
-    addressesHeld,
-    releaseKeyring,
-    say,
-    whoIsAsking
-  } = v;
+  const { now, profile, thisWallet, request, addressesHeld, say, whoIsAsking } = v;
   const holder = request.signedInAs === null ? null : (addressesHeld.get(request.signedInAs) ?? null);
   const notHeld = request.signedInAs !== null && holder === null;
   /* With no address named there is nothing to compare, and this browser's own
    * note of which wallet answered that page's last sign-in is what is left. */
-  const notThisWallet =
-    request.signedInAs === null ? whyNotThisWallet(port, request.requester.origin, thisWallet) : null;
+  const notThisWallet = request.signedInAs === null ? whyNotThisWallet(request.requester.origin, thisWallet) : null;
   const elsewhere =
     request.company === null
       ? []
@@ -262,43 +315,15 @@ export function keyringView(v: Keyring): ReactNode {
 
       {keyringSeenElsewhere({ ...v, elsewhere })}
 
-      {/* **NOT "THE ABILITY TO READ".** The keys saved for a person hold the
-       * secrets they approve payments with, for every company they belong to
-       * on that site, and the screen says so. */}
+      {/* More than the ability to read: these keys hold the secrets the person approves payments with, and the
+       * screen says so. */}
       {keyringAgreeing(v)}
 
       {keyringHowLong()}
 
       {keyringWhichKeys()}
 
-      {notHeld && (
-        <StatusAlert tone="danger" title="None of this wallet's addresses is the one that page signed in with">
-          <p className="m-0" data-not-signed-in-here>
-            {`The page at ${request.requester.origin} says you signed in to it as an address no account in `}
-            this wallet has, so this is not the wallet you signed in with. This wallet would not open what the wallet
-            you signed in with saved there, and anything it saved there could only ever be opened by this one. Open the
-            wallet you signed in with.
-          </p>
-          <p className="m-0">Nothing has been given.</p>
-        </StatusAlert>
-      )}
-
-      {notThisWallet !== null && (
-        <StatusAlert tone="danger" title="Another wallet answered this page's last sign-in">
-          <p className="m-0" data-not-this-wallet>
-            {notThisWallet}
-          </p>
-          <p className="m-0">Nothing has been given.</p>
-        </StatusAlert>
-      )}
-
-      {problem !== null && (
-        <StatusAlert tone="danger" title="Nothing has been given">
-          <p className="m-0" data-keyring-problem>
-            {problem}
-          </p>
-        </StatusAlert>
-      )}
+      {keyringRefusals({ ...v, notHeld, notThisWallet })}
 
       <StatusAlert tone="warning" role={null} title="What is given, is given">
         <p className="m-0">
@@ -308,37 +333,7 @@ export function keyringView(v: Keyring): ReactNode {
         </p>
       </StatusAlert>
 
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="lg"
-          type="button"
-          variant="default"
-          onClick={releaseKeyring}
-          disabled={
-            !consent.ok ||
-            notHeld ||
-            notThisWallet !== null ||
-            (request.company !== null && !companyOnChain && !openedCompanyRead)
-          }
-          data-approve
-          data-keyring
-        >
-          {`Let ${request.requester.origin} read them`}
-        </Button>
-        <Button
-          size="lg"
-          type="button"
-          variant="ghost"
-          data-decline
-          onClick={() => {
-            channel?.refuse('declined');
-            setChannelState({ of: 'waiting' });
-          }}
-        >
-          Do not give a key
-        </Button>
-        <ConsentRefused consent={consent} />
-      </div>
+      {keyringButtons(v, notHeld || notThisWallet !== null)}
     </>
   );
 }

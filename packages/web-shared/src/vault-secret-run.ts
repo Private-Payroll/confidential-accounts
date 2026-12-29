@@ -466,7 +466,7 @@ async function firstSecretSetHere(
 }
 
 /**
- * Runs a new vault's start from step 5 b to d: pool, secret, first run, every sealed copy; each step the chain shows is passed over.
+ * Finishes a new vault's secret: pool, secret, first run, every sealed copy; a step the chain already shows is passed over.
  * Answers null once the vault takes money, or the approvals its run waits for.
  */
 export async function secretStartedHere(
@@ -548,7 +548,7 @@ export async function secretStartedHere(
   }
   at = await everyCopyWritten(doors, vault, at, run, secret);
   sayIt(await secretWrittenDown(doors, vault, at, secret));
-  await doors.secretKeptHere?.drop(vault);
+  await doors.secretKeptHere?.drop(vault, secret.secret, run.commitment);
   return null;
 }
 

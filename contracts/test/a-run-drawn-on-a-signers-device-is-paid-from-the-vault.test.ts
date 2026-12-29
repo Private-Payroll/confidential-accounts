@@ -33,10 +33,6 @@ import { spendingPolicyKeysOf } from 'vaults-web-shared/governed-call-builder.js
 import { openTheRoundHere } from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import { raisesARun } from 'vaults-web-shared/governed-call-wire.js';
-import {
-  inFlightInMemory as inFlightRecordsInMemory,
-  sealedOnThisDevice
-} from 'vaults-web-shared/in-flight-on-this-device.js';
 import { payAnApprovedLeg } from 'vaults-web-shared/leg-paid-here.js';
 import type { LegRaiseDoors } from 'vaults-web-shared/leg-raise-doors.js';
 import { raiseRunOnDevice } from 'vaults-web-shared/payroll-run-on-device.js';
@@ -50,6 +46,10 @@ import { noOneOffsHere } from 'vaults-web-shared/testing/no-one-offs.js';
 import { anchoredOver, roundsOnATestChain } from 'vaults-web-shared/testing/record-tree-double.js';
 import { viewOver } from 'vaults-web-shared/testing/writes-over-a-send.js';
 import { checkedHeadsInMemory } from 'vaults-web-shared/tree-kept-here.js';
+import {
+  inFlightInMemory as inFlightInMemoryOf,
+  NO_COINS_COMPARED
+} from 'vaults-web-shared/vault-operation.test-support.js';
 import { attestedIn, directoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import { depositIntoCompanyVault } from 'vaults-web-shared/vault-private-deposit.js';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -357,7 +357,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         /* The vault holds 1,000, 500 and 400: no two of them cover 1,600. */
         for (const value of [500n, 400n])
           await depositIntoCompanyVault(
-            { ...doors, company: LABEL, pay: wallet, inFlight: inFlightInMemory() },
+            { ...NO_COINS_COMPARED, ...doors, company: LABEL, pay: wallet, inFlight: inFlightInMemory() },
             vault,
             { token: TOKEN, value }
           );
@@ -527,11 +527,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       inFlight: paymentsInFlight(),
       seatHere: anAdminsSeat,
       paidYet: async () => null,
-      chargesInFlight: sealedOnThisDevice<ChargeInFlight>(
-        inFlightRecordsInMemory(),
-        { signerId: 'ada', wrappingSecret: newWrappingKeypair().secret },
-        'charge'
-      )
+      chargesInFlight: inFlightInMemoryOf<ChargeInFlight>()
     });
     const paidAmongNow = async (leaves: readonly Hex[]) => {
       const l = accountLedgerOf(chain.held(company));
@@ -677,7 +673,7 @@ describe.skipIf(!KEYS_ON_DISK)(
 
         /* ---- a run that takes the period past its limit is refused before any fee ---- */
         await depositIntoCompanyVault(
-          { ...aSecondDevice(), company: LABEL, pay: wallet, inFlight: inFlightInMemory() },
+          { ...NO_COINS_COMPARED, ...aSecondDevice(), company: LABEL, pay: wallet, inFlight: inFlightInMemory() },
           vault,
           { token: TOKEN, value: 2_000n }
         );

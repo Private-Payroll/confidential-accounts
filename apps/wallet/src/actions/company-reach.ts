@@ -7,6 +7,7 @@ import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/com
 import type { AccountHoldersRead, AccountPaymentFacts, AccountRoleEntry } from 'midnight-identity/profile/records-key';
 import { REQUEST_SCHEMA, type UnlockRequest } from 'midnight-identity/profile/request';
 import { unlockKeyFor } from 'midnight-identity/profile/unlock';
+import { type RecordsOfOne, walletIdOf } from 'midnight-identity/store';
 import { SERVED, servedOr } from 'vaults-core/core/company-records-served.js';
 import { type Hex, HEX64, signingPublicKeyOf, toHex, unwrapKey } from 'vaults-core/core/crypto.js';
 import type { SealedAccount } from 'vaults-core/core/types.js';
@@ -24,10 +25,13 @@ import {
 import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import type { ViewHeld } from 'vaults-web-shared/company-view.js';
 import { type HandOver, serviceNotReached } from 'vaults-web-shared/hand-over.js';
+import { openerFrom } from 'vaults-web-shared/in-flight-on-this-device.js';
 import { type AccountKeys, type Keyring, type SavedAccountKeys, withNewSeat } from 'vaults-web-shared/keyring-blob.js';
 import { RecordsNotReadYet } from 'vaults-web-shared/records-as-anchored.js';
 import type { CompanyRecordAsked, CompanyWrites } from 'vaults-web-shared/records-source.js';
 import { AccountNotServed, RosterNotBelieved } from 'vaults-web-shared/roster-here.js';
+import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
+import type { TreeKept } from 'vaults-web-shared/tree-kept-here.js';
 import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
 import { deviceSignerFrom } from 'vaults-web-shared/vault-page-doors.js';
 import type { AccountCallChainOnTheWire, VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
@@ -98,6 +102,10 @@ export interface CompanyReach {
   readonly ownPayKey: OwnPayKeyOpener;
   /** The account's record of payments off the chain, read once for the whole reach. */
   readonly paymentRecord: () => ReturnType<typeof paymentRecordOf>;
+  /** What this wallet keeps in this browser: the store's records of the wallet the act runs for, and of no other. */
+  readonly onDevice: RecordsOfOne;
+  /** The company's record tree as this wallet keeps it there. */
+  readonly treeKept: TreeKept;
   /** The step's one view of the company: the judges, the anchor and the record stores read and write through it. */
   readonly stepView: ViewHeld<AccountHoldersRead>;
   /** The company's records read through the step's view: every version of a record asked with `every`. */
@@ -236,6 +244,7 @@ interface Opening {
   readonly paymentRecord: CompanyReach['paymentRecord'];
   readonly leaf: Hex;
   readonly view: CompanyReach['stepView'];
+  readonly treeKept: TreeKept;
   readonly refuse: (key: string) => never;
 }
 
@@ -270,7 +279,7 @@ function judgesThrough(
     payKeyOpened: async (id, copy) => (id === o.accountId ? o.ownPayKey(copy.sealed) : null),
     payKeyCircuits: payKeyCircuitsHere,
     chainPayKeys: async (id) => (id === o.accountId ? payKeysOnTheChainFor(o)() : []),
-    treeKept: () => treeKeptHere(),
+    treeKept: () => o.treeKept,
     openAccount: (...a) => openAccountWith(doors, ...a),
     seatsAdmittedFor: (...a) => seatsAdmittedWith(doors, ...a),
     noAccount: () => o.refuse('not-on-chain')
@@ -310,7 +319,7 @@ export const viewOfTheStep = (
         retiredSeatKeys: (seats) => o.builder.retiredSeatKeys(seats)
       },
       roles: rolesOn(o.chain, o.account, o.label),
-      kept: () => treeKeptHere(),
+      kept: () => o.treeKept,
       /* This seat's filing key, once the reach has found the seat: its own entries a header filed again carries. */
       filer: () => later.filer ?? null,
       chain: ownChainReadsOf(o.chain, o.account),
@@ -351,9 +360,11 @@ export async function companyReachFor(
   const held = keyring.open().read();
   const read = await firstRead(head.label, head.account);
   const later: { judges?: CompanyReach['judges']; roster?: () => Promise<OpenedAccount>; filer?: string } = {};
+  const onDevice = walletStore().of(walletIdOf(ctx.held.secret));
+  const treeKept = treeKeptHere(onDevice, () => openerFrom(companyKeyOf(ctx, head.label, head.account)));
   const view = viewOfTheStep(
     ctx,
-    { accountId, label: head.label, account: head.account, chain, builder },
+    { accountId, label: head.label, account: head.account, chain, builder, treeKept },
     later,
     first
   );
@@ -368,7 +379,21 @@ export async function companyReachFor(
   await seatOfThePin(ctx.held.identity, head, seat, refuse);
   const leaf = await leafOfSeat(seat);
   if (!read.seats.some((s) => s.toLowerCase() === leaf)) refuse('seat-not-held');
-  return await openedOver(ctx, { head, chain, builder, view, later, seat, leaf, admitted, seats: read.seats, refuse });
+  const { seats } = read;
+  return await openedOver(ctx, {
+    head,
+    chain,
+    builder,
+    view,
+    onDevice,
+    treeKept,
+    later,
+    seat,
+    leaf,
+    admitted,
+    seats,
+    refuse
+  });
 }
 
 /** What the reach has read and chosen once the seat is held, for the part of it that opens the company's records. */
@@ -377,6 +402,8 @@ interface Seated {
   readonly chain: CompanyChain;
   readonly builder: VaultBuilderClient;
   readonly view: CompanyReach['stepView'];
+  readonly onDevice: RecordsOfOne;
+  readonly treeKept: TreeKept;
   readonly later: { judges?: CompanyReach['judges']; roster?: () => Promise<OpenedAccount>; filer?: string };
   readonly seat: SavedAccountKeys & { readonly scope: Hex };
   readonly leaf: Hex;
@@ -398,7 +425,7 @@ export const writesOfTheStep =
 
 /** The company's records opened over the seat the reach holds: its key, judges, sealed record, roster and service. */
 async function openedOver(ctx: StepContext, o: Seated): Promise<CompanyReach> {
-  const { head, chain, builder, view, later, seat, leaf, admitted, refuse } = o;
+  const { head, chain, builder, view, later, seat, leaf, admitted, refuse, onDevice, treeKept } = o;
   const { accountId, label, account, keyring } = head;
   later.filer = signingPublicKeyOf(seat.signingSecret).toLowerCase();
   const companyKey = companyKeyOf(ctx, label, account);
@@ -420,6 +447,7 @@ async function openedOver(ctx: StepContext, o: Seated): Promise<CompanyReach> {
     paymentRecord,
     leaf,
     view,
+    treeKept,
     refuse
   });
   later.judges = judges;
@@ -489,7 +517,9 @@ async function openedOver(ctx: StepContext, o: Seated): Promise<CompanyReach> {
     stepView: view,
     records,
     vaultsHere: vaultsReadInTheView(() => view.current(), builder),
-    handOver: handOverOfAStep(ctx, { company: accountId, chain, service })
+    handOver: handOverOfAStep(ctx, { company: accountId, chain, service }),
+    onDevice,
+    treeKept
   });
 }
 

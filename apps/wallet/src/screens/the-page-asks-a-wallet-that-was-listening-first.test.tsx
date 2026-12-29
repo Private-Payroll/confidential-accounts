@@ -1,24 +1,21 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://identity.payroll.example/"}
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, waitFor } from '../testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
 
-/*
- * **OPENING A COMPANY ASKS THE WALLET EVEN WHEN THE WALLET WAS READY FIRST.** The page's own open press
- * (`openKeysWithWallet`, naming the company) talks to the wallet's own window screen (`ApproveEntry`, over the wallet's
- * channel), framed by the page. The wallet says it is listening once, as soon as it has loaded, and here it loads
- * before the page has finished reading what it hands the wallet: the page must still send its ask. When the page's
- * preparing stops, the window shows the page's reason and the page writes which step it stopped at. The service is
- * stood in for by its answers; the passkey calls are stood in for and never reached.
- */
+import { isFields } from '../accounts/record-checks.js';
+import { messageFrom } from '../testing/a-message.js';
+import { act, cleanup, render, waitFor } from '../testing/render.js';
+
+/* Opening a company asks the wallet even when the wallet was listening first: the page's own press, and the
+ * wallet's own window framed by it. */
 
 vi.hoisted(() => {
   process.env['VITE_APP_ORIGIN'] = 'https://app.payroll.example';
 });
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): void => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
@@ -28,13 +25,15 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
-import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { ChannelWindow } from 'midnight-identity/profile/channel';
-import { ApproveEntry } from './approve-entry.js';
-import { SessionProvider } from '../session.js';
+import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import * as keyring from 'vaults-web-shared/keyring.js';
 import * as walletAsks from 'vaults-web-shared/wallet-asks.js';
 import type { Openable, WalletDialog } from 'vaults-web-shared/wallet-sign-in.js';
+
+import { SessionProvider } from '../session.js';
+import { aFreshBrowser } from '../testing/wallets-here.js';
+import { ApproveEntry } from './approve-entry.js';
 
 const PAGE = 'https://app.payroll.example';
 const WALLET = 'https://identity.payroll.example';
@@ -44,18 +43,18 @@ const ACCOUNT = 'c0'.repeat(32);
 const LABEL = drawCompanyLabel();
 
 /** What the page posted into the wallet's window, in order. */
-let reachedTheWallet: Array<Record<string, unknown>> = [];
+let reachedTheWallet: Readonly<Record<string, unknown>>[] = [];
 /** Resolved once the wallet has said it is listening and the page has been handed that message. */
 let walletListening: Promise<void> = Promise.resolve();
-let heardTheWallet: () => void = () => {};
+let heardTheWallet: () => void = () => undefined;
 const dialogs: WalletDialog[] = [];
-let stopWatching: () => void = () => {};
+let stopWatching: () => void = () => undefined;
 
 /** The service's answers; the saved keys are answered only once the wallet has said it is listening. */
 function theService(keys: 'answer' | 'refuse'): void {
-  globalThis.fetch = (async (url: string, init?: RequestInit) => {
-    const route = `${String(init?.method ?? 'GET')} ${url}`;
-    const json = (status: number, b: unknown) => ({ ok: status < 400, status, json: async () => b }) as Response;
+  globalThis.fetch = async (url, init) => {
+    const route = `${String(init?.method ?? 'GET')} ${String(url)}`;
+    const json = (status: number, b: unknown) => new Response(JSON.stringify(b), { status });
     switch (route) {
       case 'GET /api/me':
         return json(200, { user: { id: PERSON, email: null, name: 'Priya' } });
@@ -71,13 +70,11 @@ function theService(keys: 'answer' | 'refuse'): void {
       default:
         return json(404, { error: `no route for ${route}` });
     }
-  }) as typeof fetch;
+  };
 }
 
-/**
- * The page's window, whose frame loads the wallet's own window screen as soon as the page points it at the wallet.
- * Messages cross in both directions on the next turn, as a browser delivers them.
- */
+/** The page's window, whose frame loads the wallet's screen once it is pointed there. Messages cross on the next
+ * turn, as a browser delivers them. */
 function aPageWithItsWalletFrame(): Openable {
   const pageHandlers = new Set<(e: MessageEvent) => void>();
   const walletHandlers = new Set<(e: MessageEvent) => void>();
@@ -86,8 +83,7 @@ function aPageWithItsWalletFrame(): Openable {
     postMessage: (m: unknown, target: string) => {
       if (target !== PAGE) return;
       setTimeout(() => {
-        for (const h of [...pageHandlers])
-          h({ origin: WALLET, source: frameWindow, data: m } as unknown as MessageEvent);
+        for (const h of [...pageHandlers]) h(messageFrom(frameWindow, WALLET, m));
         heardTheWallet();
       }, 0);
     }
@@ -114,7 +110,7 @@ function aPageWithItsWalletFrame(): Openable {
             <ApproveEntry
               phase={{ name: 'welcome' }}
               entry={null}
-              view={walletView as unknown as ChannelWindow}
+              view={standIn<ChannelWindow>(walletView)}
               embedder={PAGE}
             />
           </SessionProvider>
@@ -123,11 +119,10 @@ function aPageWithItsWalletFrame(): Openable {
       return {
         postMessage: (m: unknown, target: string) => {
           if (target !== WALLET) return;
-          reachedTheWallet.push(m as Record<string, unknown>);
+          if (isFields(m)) reachedTheWallet.push(m);
           setTimeout(() => {
             act(() => {
-              for (const h of [...walletHandlers])
-                h({ origin: PAGE, source: parent, data: m } as unknown as MessageEvent);
+              for (const h of [...walletHandlers]) h(messageFrom(parent, PAGE, m));
             });
           }, 0);
         },
@@ -146,7 +141,7 @@ function aPageWithItsWalletFrame(): Openable {
     removeEventListener: (_t: 'message', h: (e: MessageEvent) => void) => {
       pageHandlers.delete(h);
     },
-    setTimeout: (h: () => void, ms: number) => setTimeout(h, ms) as unknown as number,
+    setTimeout: (h: () => void, ms: number) => window.setTimeout(h, ms),
     clearTimeout: (id: number) => {
       clearTimeout(id);
     }
@@ -156,12 +151,11 @@ function aPageWithItsWalletFrame(): Openable {
 const realFetch = globalThis.fetch;
 const consoleWas = console.warn;
 let written: string[] = [];
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
   globalThis.fetch = realFetch;
   keyring.forgetLocally();
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+  await aFreshBrowser();
   reachedTheWallet = [];
   walletListening = new Promise<void>((heard) => {
     heardTheWallet = heard;
@@ -189,7 +183,7 @@ describe('opening a company from its pages, with the wallet listening before the
     theService('answer');
     await keyring.resumeSession(null);
     const opening = keyring.openKeysWithWallet(WALLET, aPageWithItsWalletFrame(), PAGE, undefined, COMPANY);
-    opening.catch(() => {});
+    opening.catch(() => undefined);
     await walletListening;
     /* RED WHEN: the page misses the wallet saying it is listening while it is still reading what to hand over, so it never sends the ask and the window waits for a request that never comes. */
     await waitFor(() => expect(reachedTheWallet.map((m) => [m['kind'], m['company']])).toEqual([['keyring', LABEL]]), {

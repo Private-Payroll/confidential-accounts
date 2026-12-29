@@ -83,7 +83,8 @@ describe('the words a screen loads', () => {
     expect(SCREENS.length).toBe(26);
     expect(SCREENS.filter((s) => basename(s.module, '.tsx') !== s.folder)).toEqual([]);
     expect([...CLOSURE.values()].every((c) => c.size > 0)).toBe(true);
-    expect(readdirSync(join(LOCALES, 'pages')).sort()).toEqual(
+    const pageFolders = readdirSync(join(LOCALES, 'pages'), { withFileTypes: true }).filter((e) => e.isDirectory());
+    expect(pageFolders.map((e) => e.name).sort()).toEqual(
       FOLDERS.sort().filter((f) => Object.keys(PAGE(f)).length > 0)
     );
   });

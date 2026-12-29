@@ -18,7 +18,6 @@ import type * as PoliciesResealedHereModule from 'vaults-web-shared/policies-res
 import type * as RecordsAnchoredHereModule from 'vaults-web-shared/records-anchored-here.js';
 import type { AnsweredCall } from 'vaults-web-shared/service-asks.js';
 import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';
-import type { CoinsKeptHere } from 'vaults-web-shared/vault-coins-kept-here.js';
 import type * as VaultKeysGivenModule from 'vaults-web-shared/vault-keys-given.js';
 import type * as VaultNotesHereModule from 'vaults-web-shared/vault-notes-here.js';
 import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
@@ -40,8 +39,7 @@ import {
   intent,
   judgesServing,
   nothingElse,
-  rosterReadsServing,
-  SECRETS_KEPT_NOWHERE
+  rosterReadsServing
 } from './a-company-reach.test-support.js';
 import type { CompanyReach } from './company-reach.js';
 import { type StepContext } from './definition.js';
@@ -268,15 +266,11 @@ export const withItsView = (reach: CompanyReach, ctx: StepContext, call: Answere
   return { ...reach, stepView, vaultsHere: vaultsReadInTheView(() => stepView.current(), reach.builder) };
 };
 
-/** A device that keeps no coin and is asked for none. */
-export const COINS_KEPT_NOWHERE: CoinsKeptHere = { coins: async () => [], keep: async () => undefined };
-
 /** What the four actions are built over, every door refusing by name. */
 export const theActionsReach = {
   chain: () => aChainServing({}),
   builder: () => aWorkerAnswering({}),
   now: () => 1,
-  secrets: () => SECRETS_KEPT_NOWHERE,
   pause: async () => undefined,
   indexerHttp: 'x'
 };

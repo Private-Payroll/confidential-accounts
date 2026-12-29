@@ -21,6 +21,10 @@ import { firstReadsAnswered } from './step-views.test-support.js';
 // the id of the wrap its seat opens. The judges are stood in: what they believe of the roster is each case's.
 
 const t = vi.hoisted(() => ({ roster: null as unknown, keys: async (): Promise<unknown> => ({}) }));
+vi.mock(
+  'vaults-web-shared/the-wallets-store.js',
+  () => import('vaults-web-shared/testing/a-browser-for-each-wallet.js')
+);
 vi.mock('vaults-web-shared/company-judges.js', async (real) => ({
   ...(await real<typeof companyJudgesModule>()),
   companyJudges: () => ({ companyKeysFor: () => t.keys(), openedHere: async () => t.roster })

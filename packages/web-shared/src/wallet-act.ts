@@ -1,3 +1,4 @@
+/** An action the wallet runs whole, over the page's calls to the service. */
 import { intentShapeOf, readActCall, readActEnded, readActKeep, routeOf } from 'midnight-identity/profile/act-channel';
 import type { ActEnded, ActStop, StepAt } from 'midnight-identity/profile/channel';
 import { ACT_CALLED_SCHEMA, ACT_KEPT_SCHEMA, MOST_ACT_STEPS, PROGRESS_SCHEMA } from 'midnight-identity/profile/channel';
@@ -6,6 +7,7 @@ import type { ServedHandedIn } from 'midnight-identity/profile/request';
 import { REQUEST_SCHEMA } from 'midnight-identity/profile/request';
 import type { KeyringHandedIn, SealedKeyring } from 'midnight-identity/profile/unlock';
 import { randomBytes, toHex } from 'vaults-core/core/crypto.js';
+import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
 
 import { serviceNotReached } from './hand-over.js';
 import {
@@ -13,7 +15,6 @@ import {
   type Openable,
   openWalletDialog,
   UNREADABLE_SAYS,
-  US_TO_A_WALLET,
   WalletClosed,
   type WalletDialog
 } from './wallet-sign-in.js';

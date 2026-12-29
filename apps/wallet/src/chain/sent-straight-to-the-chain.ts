@@ -25,7 +25,14 @@ import { actsOnThisWalletsLedger } from './carried.js';
 import type { BalanceDoors } from './deposit-paid-here.js';
 import { fieldOf } from './fields-read-off-unknown-values.js';
 import { FeeRefused, OwnFeeNotPaid, type OwnWalletFacade, paidFromOwnDust, said } from './paid-from-own-dust.js';
-import { answerFor, type ChainReader, LOOK_EVERY_MS, ownPartOf, watchedOnTheChain } from './seen-on-the-chain.js';
+import {
+  answerFor,
+  type ChainReader,
+  LOOK_EVERY_MS,
+  ownPartOf,
+  SHOWN_ONCE_FINAL_MS,
+  watchedOnTheChain
+} from './seen-on-the-chain.js';
 import { arrivesFinished, notWhatIsSentRefusal } from './what-is-sent-straight.js';
 
 /** The ledger as this wallet reads what it sends with it: proven, or finished. */
@@ -195,9 +202,6 @@ async function seenLanded(o: Pick<OwnWalletDoors, 'chain'>, mine: AskedAbout): P
 
 /** How one submission ended: on the chain, or refused by the network with its words. */
 type Ended = { readonly landed: true } | { readonly refusal: NonNullable<ReturnType<typeof poolRefusalOf>> };
-
-/** How long the indexer is waited for to show a transaction the node says is final. */
-const SHOWN_ONCE_FINAL_MS = 30_000;
 
 /** What the chain shows of the call within the time the indexer needs, or null while it shows nothing. */
 const shownWithin = (shown: Promise<'landed' | 'failed'>, waitMs: number): Promise<'landed' | 'failed' | null> =>

@@ -8,7 +8,8 @@ import { identityFromWords } from 'midnight-identity';
 import { companyLabelOf, readAccountAddress } from 'midnight-identity/profile/company-label';
 import { parseAsk } from 'midnight-identity/profile/request';
 import { unlockKeyFor } from 'midnight-identity/profile/unlock';
-import { type Hex, newWrappingKeypair } from 'vaults-core/core/crypto.js';
+import { type Hex } from 'vaults-core/core/crypto.js';
+import { US_TO_A_WALLET } from 'vaults-core/core/wallet-sign-in-ask.js';
 import { UNLOCK_PURPOSE, UNLOCK_WINDOW_MS, unlockAsk } from 'vaults-core/core/wallet-unlock.js';
 import { type WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import { accountVerifierKeysIn } from 'vaults-core/midnight/verifier-keys.js';
@@ -16,12 +17,8 @@ import { theCompiledAccount } from 'vaults-core/testing/account-providers-a-test
 import { nothingElse } from 'vaults-wallet/actions/a-company-reach.test-support';
 import { pinnedIn } from 'vaults-wallet/actions/seats-the-words-make.test-support';
 import { paymentsInAccountState } from 'vaults-wallet/chain/company-label-on-chain';
-import {
-  inFlightInMemory as inFlightRecordsInMemory,
-  type KeptOnThisDevice,
-  sealedOnThisDevice
-} from 'vaults-web-shared/in-flight-on-this-device.js';
 import { type DepositInFlight, type DepositsInFlight } from 'vaults-web-shared/private-deposit-in-flight.js';
+import { inFlightInMemory as inFlightInMemoryOf } from 'vaults-web-shared/vault-operation.test-support.js';
 import { type PaymentInFlight, type PaymentsInFlight } from 'vaults-web-shared/vault-payment-in-flight.js';
 
 import * as accountModule from '../managed/contract/index.js';
@@ -31,15 +28,8 @@ import { COMPANY_LABEL } from './simulator.js';
 
 export const COMPILED = await theCompiledAccount();
 
-/** Deposits or payments on their way, kept for the length of one test, sealed as the page keeps them. */
-const keptOnThisDevice = <T>(kind: 'deposit' | 'payment'): KeptOnThisDevice<T> =>
-  sealedOnThisDevice<T>(
-    inFlightRecordsInMemory(),
-    { signerId: 'ada', wrappingSecret: newWrappingKeypair().secret },
-    kind
-  );
-export const inFlightInMemory = (): DepositsInFlight => keptOnThisDevice<DepositInFlight>('deposit');
-export const paymentsInFlight = (): PaymentsInFlight => keptOnThisDevice<PaymentInFlight>('payment');
+export const inFlightInMemory = (): DepositsInFlight => inFlightInMemoryOf<DepositInFlight>();
+export const paymentsInFlight = (): PaymentsInFlight => inFlightInMemoryOf<PaymentInFlight>();
 
 export const NET = 'undeployed';
 export const RECORDS: readonly WireRecord[] = ['pool', 'deposit-journal', 'payment-journal', 'nonce-secret'];
@@ -79,8 +69,7 @@ export const pinnedOnly = (account: string) => ({
 export const releasedCompanyKey = (words: string, account: string): Uint8Array => {
   const ask = parseAsk(
     unlockAsk({
-      name: 'Confidential Accounts',
-      rdns: 'social.lemonade.confidential-accounts',
+      ...US_TO_A_WALLET,
       purpose: UNLOCK_PURPOSE,
       nonce: 'derivation-has-no-conversation',
       expiresAt: UNLOCK_WINDOW_MS,

@@ -30,7 +30,9 @@ const COMPILED: readonly Compiled[] = [
   ...Object.values(CONTRACT_TABLE).map((c) => ({ at: c.compiled, sources: contractSources(ROOT, c.source) }))
 ];
 /** The ledger-limit fixtures keep only contract-info.json and index.js: no map and no circuits to read. */
-const FIXTURE_DIRS = readdirSync(join(ROOT, FIXTURES)).map((d) => `${FIXTURES}/${d}`);
+const FIXTURE_DIRS = readdirSync(join(ROOT, FIXTURES), { withFileTypes: true })
+  .filter((d) => d.isDirectory())
+  .map((d) => `${FIXTURES}/${d.name}`);
 
 const read = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8');
 const infoOf = (rel: string): Info => JSON.parse(read(rel));

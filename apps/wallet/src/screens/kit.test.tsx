@@ -1,28 +1,15 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '../testing/render.js';
 import { networkRecord } from 'vaults-core/core/networks.js';
-import { NETWORK } from '../config.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * THE GALLERY. Three claims, and each one is a thing that would be a
- * defect rather than an ugly page if it stopped being true.
- *
- *   1. `#/kit` RENDERS WITH NO WALLET AT ALL. The gallery reads no secret, no
- *      storage and no network, and it answers before every phase gate — so it
- *      opens on a browser with no account, which is where somebody looking at
- *      a design system usually is. A gallery reachable only from an unlocked
- *      wallet is a gallery nobody opens.
- *   2. IT IS UNLINKED. The design adds the route "additive, unlinked
- *      from the navigation". A link to a workshop surface appearing in a
- *      person's wallet is the whole failure, and it would arrive silently.
- *   3. NOTHING ON IT LEAVES THE RUNNER. The page renders every
- *      variant including `danger`; not one specimen has a handler that does
- *      anything, and the page must not reach the network on render.
- */
+import { NETWORK } from '../config.js';
+import { cleanup, render, screen } from '../testing/render.js';
+import { aFreshBrowser } from '../testing/wallets-here.js';
+
+/* The gallery of the kit is drawn with no wallet at all, is linked from nowhere, and asks nobody for anything. */
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): void => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
@@ -31,10 +18,10 @@ vi.mock('midnight-identity/browser', () => ({
 import { App } from '../app.js';
 import { SessionProvider } from '../session.js';
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
   vi.clearAllMocks();
-  localStorage.clear();
+  await aFreshBrowser();
   window.location.hash = '#/kit';
 });
 
@@ -46,9 +33,7 @@ describe('the component gallery', () => {
       </SessionProvider>
     );
     expect(screen.getByText('The kit')).toBeTruthy();
-    /* Every section, by its heading, and the last line of the page — so a
-     * half-rendered gallery is a red test rather than a shorter page nobody
-     * notices. The list is the kit the design names. */
+    /* Every section by its heading, and the last line, so a gallery that stops half way is red. */
     for (const heading of [
       'Tokens',
       'Button',
@@ -60,24 +45,13 @@ describe('the component gallery', () => {
       'ListRow',
       'Table',
       'Skeleton and Separator',
-      /* The fetched component gets a section like every other, so a
-       * gallery that renders without it is a red test rather than a shorter
-       * page nobody notices. ADDED, not loosened: every heading already asserted is
-       * still asserted, in the same way. */
       'Tooltip',
-      /* The fetched BLOCK gets a section for the same reason the fetched
-       * component did. ADDED, not loosened: every heading already asserted is
-       * still asserted, in the same way. */
       'Sidebar',
       /* The fetched COMPONENT, same rule again. ADDED, not loosened. */
       'Dialog',
       /* WRITTEN rather than fetched, and it gets a section for the same
        * reason every other component has one. ADDED, not loosened. */
       'ActionTile',
-      /* WRITTEN, and it is the page furniture Settings needed: a titled
-       * region, in two tones, one of which is the destructive treatment. ADDED,
-       * not loosened: every heading already asserted is still
-       * asserted, in the same way. */
       'Section'
     ]) {
       expect(screen.getByRole('heading', { name: heading, level: 2 })).toBeTruthy();
@@ -85,13 +59,7 @@ describe('the component gallery', () => {
     expect(screen.getByText(/End of the kit/)).toBeTruthy();
   });
 
-  /* THE HEADER ACTION SLOT IS ON THE PAGE, IN BOTH FILLINGS.
-   * ADDED, not loosened: nothing above changed. The design says the
-   * slot is reviewed on the gallery *"rather than per screen"*, so a gallery
-   * that stopped showing it would put the decision back on whichever screen
-   * used it next. Both fillings are asserted because the point of the slot is
-   * that it takes either — a page showing only the chevron would still pass a
-   * one-filling test while the slot had quietly become a chevron holder. */
+  /* The slot in a card's header takes a word or a chevron, so both are on the page. */
   it('shows the card-header action slot, filled two ways', () => {
     render(
       <SessionProvider>

@@ -1,5 +1,5 @@
 /** A recovery of the company's records, raised, approved and carried out from the person's own wallet alone. */
-import type { Identity } from 'midnight-identity/keys/derivation';
+import type { Identity, Secret } from 'midnight-identity/keys/derivation';
 import { type AccountAddress, type CompanyLabel, readAccountAddress } from 'midnight-identity/profile/company-label';
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
 import type { ActIntent } from 'midnight-identity/profile/request';
@@ -30,7 +30,7 @@ import { alwaysPaysOwnFees } from '../accounts/own-fees.js';
 import { FeeRefused } from '../chain/paid-from-own-dust.js';
 import { type Handed, type OwnWalletDoors, sentFromTheOwnWallet } from '../chain/sent-straight-to-the-chain.js';
 import { companyAnchorsOnChain } from '../chain/view-doors.js';
-import type { CompanyChain } from './company-reach.js';
+import { type CompanyChain, companyKeyOf } from './company-reach.js';
 import { companyReachHead, seatOfThePin } from './company-reach-head.js';
 import {
   type ActionDefinition,
@@ -49,7 +49,8 @@ import { ActionStopped } from './run.js';
 export interface RecoveryReach {
   readonly chain: () => CompanyChain;
   readonly builder: () => VaultBuilderClient;
-  readonly kept: () => {
+  /** What the wallet of the act keeps of the company's record tree; before there is an act, the open wallet's, its headers sealed. */
+  readonly kept: (act?: { readonly secret: Secret; readonly companyKey: Hex }) => {
     readonly checked: CheckedHeadsStore;
     readonly headers: HeadersKeptStore;
     readonly windows: RecoveryWindowsKeptStore;
@@ -167,7 +168,7 @@ function doorsFor(
   handed: Handed
 ): RecoveryDoors {
   const account = ctx.held.account;
-  const kept = reach.kept();
+  const kept = reach.kept({ secret: ctx.held.secret, companyKey: companyKeyOf(ctx, r.label, r.account) });
   return {
     accountId: r.accountId,
     account: r.account,
@@ -182,6 +183,7 @@ function doorsFor(
       ownWallet: {
         send: async (tx: string) => {
           if (account === undefined) throw new StepRefused(why('no-account'));
+          await ctx.keyring?.noted?.();
           const own = reach.ownWallet(ctx.held.identity, account);
           const fee = feesOf(ctx, r.accountId);
           try {

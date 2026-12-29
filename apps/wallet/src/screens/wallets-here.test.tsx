@@ -1,56 +1,37 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '../testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
+import type * as Identity from 'midnight-identity';
 import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-/*
- * ════════════════════════════════════════════════════════════════════════════
- * THE LOCKED SCREEN'S LIST: ONE PRESS OPENS A WALLET, AND A CONTROL
- * LOOKS LIKE A CONTROL WITH NO POINTER ON IT.
- *
- * Both defects were found by using the product on a real machine, and both are
- * of a kind a green suite could not have caught, because nothing here executed
- * the list at all. `session.test.tsx` drives `switchTo` through a Probe's
- * `switch-0` button; that pins the SESSION's half and says nothing about what
- * the row does. This file renders the real `Unlock`, with the real
- * `WalletsHere` inside it, over real storage.
- *
- * §2 IS THE ONE THAT CAN LIE, so it is tested against the CEREMONY rather than
- * against a rendered word: `usePasskey` — the browser call, mocked because a
- * test runner has no authenticator — is what "an unlock was attempted" means.
- * A row that switched and stopped would leave every rendering assertion in this
- * file green.
- *
- * THE MUTATION THAT MUST KILL IT is named on the first test.
- *
- * §1 IS NOT HERE. It is a fact about the STYLESHEET and jsdom is the wrong
- * room to ask it in — `quiet-affordance.test.ts`, beside this file, says what
- * is asserted, what is not, and why.
- * ════════════════════════════════════════════════════════════════════════════
- */
+import { theElement } from '../testing/found.js';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '../testing/render.js';
+import { verifiedAs } from '../testing/session-probe.js';
+
+/* The locked screen's list: one press on a wallet opens it, and a control looks like one with no pointer on it. */
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): void => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
 }));
 
 vi.mock('midnight-identity', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('midnight-identity')>();
+  const actual = await importOriginal<typeof Identity>();
   return { ...actual, verifyRegistration: vi.fn(), verifyAssertion: vi.fn() };
 });
 
-import { usePasskey } from 'midnight-identity/browser';
 import { verifyAssertion } from 'midnight-identity';
-import type { Passkey } from 'midnight-identity/passkey/verify';
+import { usePasskey } from 'midnight-identity/browser';
 import { newSecret } from 'midnight-identity/keys/derivation';
-import { fingerprintOf } from 'midnight-identity/recovery/pieces';
 import { toBase64Url } from 'midnight-identity/passkey/bytes';
+import type { Passkey } from 'midnight-identity/passkey/verify';
+import { fingerprintOf } from 'midnight-identity/recovery/pieces';
+import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
+
+import { openWalletId } from '../accounts/wallets-held.js';
 import { SessionProvider, useSession } from '../session.js';
-import { forgetOpenWallet, openWalletId } from '../accounts/wallets-held.js';
-import { savePasskey, saveSecret, saveWalletName } from '../accounts/storage.js';
+import { aFreshBrowser, aWalletHere } from '../testing/wallets-here.js';
 import { Unlock } from './unlock.js';
 
 const mockUsePasskey = vi.mocked(usePasskey);
@@ -77,26 +58,14 @@ const assertionFixture = (credentialId: string) => ({
   userHandle: 'cGVyc29uLTE'
 });
 
-/**
- * A wallet put into this browser THROUGH THE REAL WRITERS — `saveSecret`
- * allocates the compartment, seals, records the holding and opens it
- * (`storage.ts:258`), and the name and the credential are written after, which
- * is the order every landing uses. Building the localStorage records by hand
- * would be a fixture standing in for the thing under test.
- *
- * `withPasskey: false` leaves the compartment with a sealed keyring and NO
- * credential record, which is what derives `account-no-passkey` — the state
- * the guard in `wallets-here.tsx` exists for.
- */
+/** Keeps a wallet, locked; without a passkey, it is one whose passkey went missing. */
 const putWallet = async (
   name: string,
   credentialId: string,
   withPasskey = true
 ): Promise<{ id: string; secret: Uint8Array }> => {
   const secret = newSecret();
-  const id = await saveSecret(secret);
-  saveWalletName(secret, name);
-  if (withPasskey) savePasskey(passkeyFixture(credentialId), id);
+  const id = await aWalletHere({ secret, passkeys: withPasskey ? [passkeyFixture(credentialId)] : [], name });
   return { id, secret };
 };
 
@@ -121,54 +90,28 @@ const mount = (): void => {
   );
 };
 
-/** The rows, and only the rows. The wallet this window points at is also
- * printed in the hero above (`unlock.tsx`'s `data-whole-wallet`), so a bare
- * `getByText` would find two of it and a scoped query is not a convenience. */
-const list = (): HTMLElement => {
-  const card = document.querySelector('[data-wallets-here]');
-  expect(card, 'the list did not render').not.toBeNull();
-  return card as HTMLElement;
-};
+/** The rows alone: the wallet this window looks at is printed above them too. */
+const list = (): HTMLElement => theElement('[data-wallets-here]', HTMLElement);
 
 const phase = (): string => screen.getByTestId('phase').textContent ?? '';
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
   vi.clearAllMocks();
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
-  /* Which compartment a window has open is module state and outlives a test. */
-  forgetOpenWallet();
+  await aFreshBrowser();
 });
 
-describe('§2 — pressing a wallet in the list OPENS it, in one press', () => {
-  /**
-   * **THE CLAIM THIS TEST EXISTS FOR, AND THE MUTATION THAT KILLS IT.**
-   *
-   * Mutation: in `screens/wallets-here.tsx`, change the row's handler from
-   *
-   *     onClick={() => open(wallet.id)}
-   *
-   * to
-   *
-   *     onClick={() => switchTo(wallet.id)}
-   *
-   * — the exact behaviour this was opened to fix. `openWalletId()` still moves,
-   * the list still re-renders with the bold in its new place, and every
-   * assertion about what is on screen stays green. The ceremony is never
-   * reached, so `usePasskey` is never called and the `waitFor` below times out
-   * red. That is the whole point: the visible effect of the press was never
-   * the thing that was missing.
-   */
+describe('pressing a wallet in the list OPENS it, in one press', () => {
+  /** RED WHEN: a press on a row only turns to that wallet, and asks for no passkey. */
   it('the press reaches the ONE ceremony — usePasskey is called, not merely switchTo', async () => {
     const founder = await putWallet('Founder', 'cred-founder');
     await putWallet('Employee', 'cred-employee');
-    /* `saveSecret` opened the compartment it landed in, so this window is
+    /* the wallet kept last is the one this window turned to, so this window is
      * pointing at Employee — Founder is the row a person would press. */
     expect(openWalletId()).not.toBe(founder.id);
 
     mockUsePasskey.mockResolvedValue(assertionFixture('cred-founder'));
-    mockVerifyAssertion.mockImplementation((_a: unknown, passkey: unknown) => Promise.resolve({ passkey }) as never);
+    mockVerifyAssertion.mockImplementation((_a, passkey) => Promise.resolve(verifiedAs(passkey)));
 
     mount();
     expect(phase()).toBe('locked');
@@ -176,14 +119,10 @@ describe('§2 — pressing a wallet in the list OPENS it, in one press', () => {
 
     /* HALF ONE — the switch. */
     expect(openWalletId()).toBe(founder.id);
-    /* HALF TWO — and this is the half that was missing. The ceremony is
-     * asynchronous (`session.tsx` issues a challenge before it prompts), so
-     * it is awaited rather than asserted synchronously. */
+    /* Awaited: a challenge is issued before the prompt. */
     await waitFor(() => expect(mockUsePasskey).toHaveBeenCalledTimes(1));
 
-    /* AND IT OPENS. Asserted on the UNLOCKED secret rather than on storage:
-     * a mutation that swapped in a fresh secret would write the very
-     * record a storage assertion reads, and pass it. */
+    /* The secret that is open, not what is stored: a new secret would pass for the old one there. */
     await waitFor(() => expect(phase()).toBe('unlocked'));
     expect(screen.getByTestId('secret-fp').textContent).toBe(toBase64Url(fingerprintOf(founder.secret)));
   });
@@ -194,24 +133,16 @@ describe('§2 — pressing a wallet in the list OPENS it, in one press', () => {
     expect(openWalletId()).toBe(employee.id);
 
     mockUsePasskey.mockResolvedValue(assertionFixture('cred-employee'));
-    mockVerifyAssertion.mockImplementation((_a: unknown, passkey: unknown) => Promise.resolve({ passkey }) as never);
+    mockVerifyAssertion.mockImplementation((_a, passkey) => Promise.resolve(verifiedAs(passkey)));
 
     mount();
-    /* It used to be a bare `<strong>` — no button, nothing to press. */
     fireEvent.click(within(list()).getByText('Employee'));
     await waitFor(() => expect(mockUsePasskey).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(phase()).toBe('unlocked'));
     expect(screen.getByTestId('secret-fp').textContent).toBe(toBase64Url(fingerprintOf(employee.secret)));
   });
 
-  /**
-   * THE GUARD, AND WHY IT IS NOT AN OPTIMISATION. A compartment with a sealed
-   * keyring and no credential record derives `account-no-passkey`, which has
-   * its own screen and its own doors. Prompting there is a biometric a person
-   * cannot answer with anything, whose refusal then writes a red line onto a
-   * screen that has already been replaced underneath it. `switchTo` hands back
-   * the phase it landed in so the row can tell the difference.
-   */
+  /** A wallet with no passkey has a screen of its own, and a prompt there could not be answered. */
   it('a wallet with no credential on record is SWITCHED to and NOT prompted for', async () => {
     const stranded = await putWallet('Old laptop wallet', 'unused', false);
     await putWallet('Employee', 'cred-employee');
@@ -221,27 +152,19 @@ describe('§2 — pressing a wallet in the list OPENS it, in one press', () => {
 
     expect(openWalletId()).toBe(stranded.id);
     expect(phase()).toBe('account-no-passkey');
-    /* Awaited long enough for a ceremony to have started if one were going
-     * to: the challenge issue is one microtask, and `waitFor` turns the loop
-     * either way. Asserted as a count so a later prompt cannot hide. */
+    /* Awaited long enough for a ceremony to have begun, and counted, so a late one shows. */
     await waitFor(() => expect(phase()).toBe('account-no-passkey'));
     expect(mockUsePasskey).not.toHaveBeenCalled();
   });
 
-  /**
-   * WHICH WALLET OPENS IS STILL THE CREDENTIAL'S ANSWER, NOT THE ROW'S. THIS
-   * §2's standing instruction: *"Do not remove the browser's own chooser as a
-   * route. `walletOfCredential` resolving whichever credential is picked stays
-   * exactly as it is."* This is that sentence, pinned from the new entry point
-   * — `session.test.tsx` pins it from the unlock button.
-   */
+  /** The passkey the person picks decides which wallet opens, whichever row was pressed. */
   it('the credential the person picks still decides, even when a row started it', async () => {
     const founder = await putWallet('Founder', 'cred-founder');
     await putWallet('Employee', 'cred-employee');
 
     /* The row pressed is Founder; the chooser hands back EMPLOYEE's. */
     mockUsePasskey.mockResolvedValue(assertionFixture('cred-employee'));
-    mockVerifyAssertion.mockImplementation((_a: unknown, passkey: unknown) => Promise.resolve({ passkey }) as never);
+    mockVerifyAssertion.mockImplementation((_a, passkey) => Promise.resolve(verifiedAs(passkey)));
 
     mount();
     fireEvent.click(within(list()).getByText('Founder'));
@@ -252,22 +175,16 @@ describe('§2 — pressing a wallet in the list OPENS it, in one press', () => {
   });
 });
 
-describe('§3 — a wallet pressed in the list is the only one the browser is asked about', () => {
-  /**
-   * The person answered *which wallet* by pressing it. The browser's chooser is
-   * the operating system's list of every passkey for this site, and showing it
-   * after that press asks the same question a second time, in names the person
-   * did not choose. So a press offers only the pressed wallet's passkeys, and
-   * the unlock button - where nobody has said which - still offers them all.
-   */
+describe('a wallet pressed in the list is the only one the browser is asked about', () => {
+  /** The press said which wallet, so the browser offers that wallet's passkeys alone. */
   it("a row press offers ONLY that wallet's passkeys to the browser", async () => {
     const founder = await putWallet('Founder', 'cred-founder');
     await putWallet('Employee', 'cred-employee');
-    savePasskey(passkeyFixture('cred-founder-phone'), founder.id);
+    await walletStore().keepPasskey(founder.id, passkeyFixture('cred-founder-phone'));
     expect(openWalletId()).not.toBe(founder.id);
 
     mockUsePasskey.mockResolvedValue(assertionFixture('cred-founder'));
-    mockVerifyAssertion.mockImplementation((_a: unknown, passkey: unknown) => Promise.resolve({ passkey }) as never);
+    mockVerifyAssertion.mockImplementation((_a, passkey) => Promise.resolve(verifiedAs(passkey)));
 
     mount();
     fireEvent.click(within(list()).getByText('Founder'));
@@ -285,7 +202,7 @@ describe('§3 — a wallet pressed in the list is the only one the browser is as
     await putWallet('Employee', 'cred-employee');
 
     mockUsePasskey.mockResolvedValue(assertionFixture('cred-employee'));
-    mockVerifyAssertion.mockImplementation((_a: unknown, passkey: unknown) => Promise.resolve({ passkey }) as never);
+    mockVerifyAssertion.mockImplementation((_a, passkey) => Promise.resolve(verifiedAs(passkey)));
 
     mount();
     fireEvent.click(screen.getByText('Unlock with your passkey'));

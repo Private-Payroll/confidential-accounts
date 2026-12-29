@@ -28,6 +28,7 @@ import {
   inFlightInMemory,
   LABEL,
   newestSecretIn,
+  NO_COINS_COMPARED,
   nothingToCheck,
   pacing,
   readOnTheDevice,
@@ -406,6 +407,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
           company: LABEL,
           account: ACCOUNT,
           inFlight: inFlightInMemory(),
+          ...NO_COINS_COMPARED,
           builder: { ...builder(log), secretIsTheVaults: async (i) => i.secret === theVaults },
           pay: async () => {
             log.push('paid');
@@ -881,7 +883,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
           ...t.doors,
           secretKeptHere: {
             keep: async () => undefined,
-            held: async () => null,
+            held: async () => ({ records: [], unread: 0 }),
             drop: async () => undefined,
             keepRun: async () => {
               order.push('kept');
@@ -918,7 +920,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
         });
         const kept = {
           keep: async () => undefined,
-          held: async () => null,
+          held: async () => ({ records: [], unread: 0 }),
           drop: async () => undefined,
           keepRun: async () => undefined
         };
@@ -1175,7 +1177,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
           ...t.doors,
           secretKeptHere: {
             keep: async () => undefined,
-            held: async () => null,
+            held: async () => ({ records: [], unread: 0 }),
             drop: async () => undefined,
             keepRun: async (_v: Hex, r: unknown) => {
               keptRuns.push(r);

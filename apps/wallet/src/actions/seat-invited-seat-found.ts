@@ -28,6 +28,8 @@ export interface Opened {
   readonly account: string;
   readonly invitation: Hex;
   readonly acceptance: Hex;
+  /** When the offer stops being answered; absent for a seat kept without it. */
+  readonly expiresAt?: number;
 }
 
 /** The seat this wallet takes for the company: which of its seats it is, its keys, its opening and its leaf. */

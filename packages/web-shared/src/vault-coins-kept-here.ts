@@ -1,40 +1,22 @@
 /**
- * **THE DEPOSIT COINS THIS DEVICE HAS BELIEVED FOR A VAULT, KEPT ON THIS DEVICE
- * AND SEALED UNDER THE SIGNER'S OWN KEY, AND HANDED TO ANOTHER SIGNER AS A FILE.**
- *
- * A deposit's note is found again from the chain only with its coin, or its
- * amount: a commitment cannot be turned back into one. The company's journals
- * hold every coin, and the company's service keeps the journals; so each
- * signer's device also keeps the coins it has read in a journal it believed,
- * and its own deposits once they land, in the same sealed store its records of
- * a step on its way use (`in-flight-on-this-device.ts`, kind `coins`). A
- * rebuild of the vault's notes reads them as well as the journals, so a service
- * that withholds the journals and the pool cannot leave a deposit unfound on a
- * device that has seen it.
- *
- * **A KEPT OR HANDED COIN IS ONLY A CANDIDATE.** Nothing here makes a note:
- * the rebuild believes a coin only where the chain holds or made its
- * commitment, so a coin kept wrongly, or forged in a file, names nothing.
- *
- * **NOTHING HERE IS SENT TO THE COMPANY'S SERVICE.** The kept coins never leave
- * this browser except in a file the signer saves and hands to another signer
- * themselves (`coinsFileText`, `coinsFileRead`). A coin with the chain confirms
- * an amount, so the file is sealed under the company's `vaults` purpose key,
- * the key every signer holds for what the company says about its vaults (the
- * one a vault's name is sealed under): the file shows only that it is one, and
- * opens only with this company's key.
+ * The deposit coins this device has believed for a vault: kept here, one row for each, so a vault's notes are found again
+ * without the service, and handed to another signer as a sealed file. Each is only a candidate until the chain holds it.
  */
-import { canonical, parseCanonical, seal, unseal, type Hex, type Sealed } from 'vaults-core/core/crypto.js';
+import { type FoundRow, isFields, type RecordsOfOne } from 'midnight-identity/store';
+import { type KeysHeld, sealingWith } from 'vaults-core/core/company-key.js';
+import { canonical, type Hex, parseCanonical, seal, type Sealed, unseal } from 'vaults-core/core/crypto.js';
 import { keyForThePurpose, type Purpose } from 'vaults-core/core/sealed-records.js';
-import { sealingWith, type KeysHeld } from 'vaults-core/core/company-key.js';
-import { keysByPurpose, openedWithAnyEpoch } from './keys-by-purpose.js';
+
 import {
+  type InFlightOpener,
   openInFlight,
+  overTheStore,
   sealInFlight,
   slotFor,
-  type InFlightOpener,
-  type InFlightRecords
+  vaultKey
 } from './in-flight-on-this-device.js';
+import { keysByPurpose, openedWithAnyEpoch } from './keys-by-purpose.js';
+import { VaultMoneyKinds } from './kinds-in-the-wallets-store.js';
 
 /** One coin as it is kept and handed over: its nonce and token as 64 lower-case hex characters, its value in decimal digits. */
 export interface CoinKept {
@@ -45,62 +27,67 @@ export interface CoinKept {
 
 /** The coins this device keeps for each vault. */
 export interface CoinsKeptHere {
-  coins(vault: Hex): Promise<readonly CoinKept[]>;
+  /** The vault's coins, and how many more are kept that cannot be read. */
+  coins(vault: Hex): Promise<{ readonly coins: readonly CoinKept[]; readonly unread: number }>;
   /** Adds coins to what is kept for the vault; a coin kept already is kept once. */
   keep(
     vault: Hex,
-    coins: ReadonlyArray<{ readonly nonce: string; readonly token: string; readonly value: bigint | string }>
+    coins: readonly { readonly nonce: string; readonly token: string; readonly value: bigint | string }[]
   ): Promise<void>;
 }
 
 const HEX64 = /^[0-9a-f]{64}$/u;
 const DIGITS = /^[1-9][0-9]*$/u;
-const KEEP_ATTEMPTS = 5;
+
+const textOf = (x: unknown): string => (typeof x === 'string' ? x : '');
 
 /** A coin in the one spelling kept, or null when it is not one. */
-const coinKept = (
-  c: { readonly nonce?: unknown; readonly token?: unknown; readonly value?: unknown } | null | undefined
-): CoinKept | null => {
-  const nonce = String(c?.nonce ?? '').toLowerCase();
-  const token = String(c?.token ?? '').toLowerCase();
-  const value = typeof c?.value === 'bigint' ? c.value.toString() : String(c?.value ?? '');
+const coinKept = (c: unknown): CoinKept | null => {
+  if (!isFields(c)) return null;
+  const nonce = textOf(c.nonce).toLowerCase();
+  const token = textOf(c.token).toLowerCase();
+  const value = typeof c.value === 'bigint' ? c.value.toString() : textOf(c.value);
   return HEX64.test(nonce) && HEX64.test(token) && DIGITS.test(value) ? { nonce, token, value } : null;
 };
-const keyOf = (c: CoinKept): string => `${c.nonce}:${c.token}:${c.value}`;
 
-/**
- * The coins kept on this device for this signer. Two tabs adding at once each
- * write only over the record they read, so neither's coins are dropped: a lost
- * write reads again and adds its coins to what it finds.
- */
-export function coinsKeptOnThisDevice(records: InFlightRecords, me: InFlightOpener): CoinsKeptHere {
-  const read = async (vault: Hex) => {
-    const sealed = await records.get(slotFor(me, 'coins', vault));
-    const opened = sealed === null ? null : openInFlight<{ coins?: unknown }>(me, 'coins', vault, sealed);
-    const coins = Array.isArray(opened?.coins)
-      ? (opened!.coins as unknown[]).map((c) => coinKept(c as never)).filter((c): c is CoinKept => c !== null)
-      : [];
-    return { sealed, coins };
+const { coins: kind } = VaultMoneyKinds;
+
+/** The coins kept on this device for this person: a row each, so nothing kept of one coin is written over by another. */
+export function coinsKeptOnThisDevice(records: RecordsOfOne, me: InFlightOpener): CoinsKeptHere {
+  const slotOf = (vault: Hex): string => slotFor(me, kind, vaultKey(vault));
+  const coinIn = (vault: Hex, row: FoundRow | undefined): CoinKept | null => {
+    if (row?.whole !== true) return null;
+    try {
+      return coinKept(openInFlight(me, kind, [vaultKey(vault), row.sub[1] ?? ''], row.value));
+    } catch {
+      return null; // counted by `coins` as one that cannot be read, and replaced by `keep`
+    }
   };
   return {
-    coins: async (vault) => (await read(vault)).coins,
+    coins: async (vault) => {
+      const [rows = []] = await overTheStore(() => records.read([{ kind, under: [slotOf(vault)] }]));
+      const coins = rows.map((row) => coinIn(vault, row)).filter((c) => c !== null);
+      return { coins, unread: rows.length - coins.length };
+    },
     keep: async (vault, coins) => {
-      const adding = coins.map((c) => coinKept(c)).filter((c): c is CoinKept => c !== null);
-      if (adding.length === 0) return;
-      for (let attempt = 1; attempt <= KEEP_ATTEMPTS; attempt += 1) {
-        const now = await read(vault);
-        const all = new Map(now.coins.map((c) => [keyOf(c), c]));
-        const before = all.size;
-        for (const c of adding) if (!all.has(keyOf(c))) all.set(keyOf(c), c);
-        if (all.size === before && now.sealed !== null) return;
-        const next = sealInFlight(me, 'coins', vault, { coins: [...all.values()] });
-        const slot = slotFor(me, 'coins', vault);
-        if (now.sealed === null ? await records.add(slot, next) : await records.replace(slot, now.sealed.claim, next))
-          return;
-      }
-      throw new Error(
-        'the coins this device keeps for this vault were written by another tab at the same time on every attempt, ' +
-          'so these were not added. Nothing kept before is lost; open the vault again to add them.'
+      const slot = slotOf(vault);
+      const adding = new Map(
+        coins
+          .map((c) => coinKept(c))
+          .filter((c) => c !== null)
+          .map((c) => [slotFor(me, kind, vaultKey(vault), c.nonce, c.token, c.value), c])
+      );
+      if (adding.size === 0) return;
+      const names = [...adding.keys()].map((its) => ({ kind, sub: [slot, its] }));
+      await overTheStore(() =>
+        records.change(names, (found) => ({
+          put: [...adding].flatMap(([its, coin], i) =>
+            coinIn(vault, found[i]?.[0]) === null
+              ? [{ kind, sub: [slot, its], value: sealInFlight(me, kind, [vaultKey(vault), its], coin) }]
+              : []
+          ),
+          answer: undefined
+        }))
       );
     }
   };
@@ -118,6 +105,10 @@ class CoinsFileUnreadable extends Error {
     this.name = 'CoinsFileUnreadable';
   }
 }
+
+/** Whether a file's sealed part has the three fields of one; whether it opens is asked of the key. */
+const isSealedText = (x: unknown): x is Sealed =>
+  isFields(x) && Object.values(x).length > 0 && Object.values(x).every((field) => typeof field === 'string');
 
 /** The company a file of coins is sealed for: its id, and the keys this device holds of it. */
 export interface CoinsFileCompany {
@@ -140,32 +131,33 @@ export const coinsFileText = (vault: Hex, coins: readonly CoinKept[], company: C
 
 /** The coins a file names for this vault, each in the one spelling; a file of another company, vault or format is refused. */
 export function coinsFileRead(text: string, vault: Hex, company: CoinsFileCompany): CoinKept[] {
-  let outer: { format?: unknown; sealed?: unknown };
+  let outer: unknown;
   try {
-    outer = JSON.parse(text) as typeof outer;
+    outer = JSON.parse(text);
   } catch {
     throw new CoinsFileUnreadable('it is not written as this product writes one');
   }
-  if (outer?.format !== COINS_FILE_FORMAT || outer.sealed === null || typeof outer.sealed !== 'object') {
+  if (!isFields(outer) || outer.format !== COINS_FILE_FORMAT || !isSealedText(outer.sealed))
     throw new CoinsFileUnreadable('it does not say it is a file of coins');
-  }
-  let parsed: { format?: unknown; vault?: unknown; coins?: unknown };
+  const { sealed } = outer;
+  let parsed: unknown;
   try {
     parsed = openedWithAnyEpoch(keysByPurpose(company.keys), (keys) =>
-      parseCanonical<typeof parsed>(unseal(outer.sealed as Sealed, keyForThePurpose(keys, company.id, COINS_PURPOSE)))
+      parseCanonical(unseal(sealed, keyForThePurpose(keys, company.id, COINS_PURPOSE)))
     );
   } catch {
     throw new CoinsFileUnreadable(
       "it does not open with this company's key: it was sealed for another company, or under a key this device does not hold"
     );
   }
-  if (parsed?.format !== COINS_FILE_FORMAT)
+  if (!isFields(parsed) || parsed.format !== COINS_FILE_FORMAT)
     throw new CoinsFileUnreadable('what is sealed inside does not say it is a file of coins');
-  if (String(parsed.vault ?? '').toLowerCase() !== String(vault).toLowerCase())
+  if (textOf(parsed.vault).toLowerCase() !== String(vault).toLowerCase())
     throw new CoinsFileUnreadable('it is for another vault');
   if (!Array.isArray(parsed.coins)) throw new CoinsFileUnreadable('it holds no list of coins');
-  const coins = parsed.coins.map((c) => coinKept(c as never));
-  if (coins.some((c) => c === null))
-    throw new CoinsFileUnreadable('a coin in it is not a nonce, a token and an amount');
-  return coins as CoinKept[];
+  return parsed.coins.map((c) => {
+    const coin = coinKept(c);
+    if (coin === null) throw new CoinsFileUnreadable('a coin in it is not a nonce, a token and an amount');
+    return coin;
+  });
 }

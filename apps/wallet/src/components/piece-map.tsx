@@ -1,41 +1,20 @@
+// Where a wallet's pieces are, for the screens where the wallet itself may not open. It says nothing of being safe.
 import type { ReactNode } from 'react';
-import type { SecuredSetup } from '../accounts/storage.js';
+
+import type { PlacedPiece, SecuredSetup } from '../accounts/pieces.js';
 import { defaultNameOf } from '../accounts/subwallets.js';
 import { CopyButton } from './ui.js';
-
-/**
- * THE MAP TO THE PIECES, shown where it is needed most — the screens where
- * the account itself cannot be opened. This read makes no security
- * claim: labels, holders and dates, never piece bytes, and never the tick —
- * `loadSecuredSetup` decides that, with the fingerprint check.
- *
- * SUBWALLET NAMES RIDE ON THE SAME SHEET — the answer (a), and
- * §5's own suggestion: a name is not a function of the secret,
- * so the sheet the securing flow prints is where names survive a lost
- * browser. `names` is optional and FINGERPRINT-CHECKED BY THE CALLER: the
- * securing screen has the secret in hand and passes `loadSubwallets`'
- * checked names; the broken and passkey-no-account screens cannot check, so
- * they pass nothing — dressing a rescue sheet in what might be another
- * account's labels is the same mistake with paper involved.
- *
- * AND THE SHEET SAYS IT IS A SNAPSHOT. A name given or changed after
- * printing is not on the paper, and a person who believes otherwise would
- * be wrong at the worst moment. The caveat is printed on the sheet itself,
- * and the rename flow says the sheet has aged (`home.tsx`).
- */
 
 export const day = (ms: number): string =>
   new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
 export const verifiedWords = (lastVerified: number | 'never' | null): string => {
-  /* Two idle states, two sentences — §7.12. */
   if (lastVerified === null) return 'unknown — can\u2019t be checked';
   if (lastVerified === 'never') return 'not yet checked';
   return `checked ${day(lastVerified)}`;
 };
 
-/** The named wallets, oldest slot first — only slots somebody actually
- * named; the unnamed ones need no sheet to come back. */
+/** The accounts somebody named; the others need no sheet to come back. */
 const namedWallets = (
   names: Readonly<Record<string, string>>
 ): readonly { readonly account: number; readonly name: string }[] =>
@@ -44,6 +23,7 @@ const namedWallets = (
     .filter((entry) => entry.name !== '')
     .sort((a, b) => a.account - b.account);
 
+const FILE_NAME = 'where-my-pieces-are';
 const SNAPSHOT_CAVEAT =
   'This sheet is a snapshot: names given or changed after it was made are not on ' +
   'it. After renaming a wallet, print it again.';
@@ -53,20 +33,10 @@ export const mapAsText = (setup: SecuredSetup, names: Readonly<Record<string, st
     `Where the pieces of this account are (any ${setup.threshold} of ${setup.pieces.length} recover it):`,
     ...(setup.partial ? ['  (a partial list — these are the pieces used to recover; there may be others)'] : []),
     ...setup.pieces.map((p) => `  - ${p.label} (${p.holder})`),
-    /* Only sets cut from THIS account are its history; the rest is a
-     * different account's map, kept, and exported as exactly that. */
-    ...setup.superseded
-      .filter((old) => old.fingerprint === setup.fingerprint)
-      .flatMap((old, i) => [
-        `Earlier set ${i + 1} — replaced, but its pieces still work (any ${old.threshold} of ${old.pieces.length}):`,
-        ...old.pieces.map((p) => `  - ${p.label} (${p.holder})`)
-      ]),
-    ...setup.superseded
-      .filter((old) => old.fingerprint !== setup.fingerprint)
-      .flatMap((old, i) => [
-        `A DIFFERENT account's piece list ${i + 1} — kept; these do NOT open this account (any ${old.threshold} of ${old.pieces.length} open that one):`,
-        ...old.pieces.map((p) => `  - ${p.label} (${p.holder})`)
-      ]),
+    ...setup.superseded.flatMap((old, i) => [
+      `Earlier set ${i + 1} — replaced, but its pieces still work (any ${old.threshold} of ${old.pieces.length}):`,
+      ...old.pieces.map((p) => `  - ${p.label} (${p.holder})`)
+    ]),
     ...(namedWallets(names).length > 0
       ? [
           `Wallet names on this account, as of ${day(Date.now())} (the wallets themselves ` +
@@ -77,13 +47,29 @@ export const mapAsText = (setup: SecuredSetup, names: Readonly<Record<string, st
       : [])
   ].join('\n');
 
+/** Each piece: where it is, and when its place was last asked for it. */
+export function PieceRows({ pieces }: { readonly pieces: readonly PlacedPiece[] }): ReactNode {
+  return (
+    <div>
+      {pieces.map((piece) => (
+        <div className="piece-row" key={`${piece.holder}:${piece.label}`}>
+          <span className="who">{piece.label}</span>
+          {piece.holder !== piece.label && <span className="faint small">{piece.holder}</span>}
+          <span className={typeof piece.lastVerified === 'number' ? 'verified' : 'verified never'}>
+            {verifiedWords(piece.lastVerified)}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function PieceMap({
   setup,
   names = {}
 }: {
   readonly setup: SecuredSetup;
-  /** Fingerprint-checked by the CALLER — pass `loadSubwallets(secret).names`
-   * where the secret is in hand, and nothing where it is not. */
+  /** The accounts' names, for the sheet that is printed: they live nowhere else. */
   readonly names?: Readonly<Record<string, string>>;
 }): ReactNode {
   return (
@@ -98,40 +84,14 @@ export function PieceMap({
           : `This account was secured. Any ${setup.threshold} of these ${setup.pieces.length} pieces ` +
             'put it back. Take a copy of this list — this browser is the only place it is written.'}
       </p>
-      <div>
-        {setup.pieces.map((piece) => (
-          <div className="piece-row" key={`${piece.holder}:${piece.label}`}>
-            <span className="who">{piece.label}</span>
-            {piece.holder !== piece.label && <span className="faint small">{piece.holder}</span>}
-            <span className={typeof piece.lastVerified === 'number' ? 'verified' : 'verified never'}>
-              {verifiedWords(piece.lastVerified)}
-            </span>
-          </div>
-        ))}
-      </div>
-      {setup.superseded.some((old) => old.fingerprint === setup.fingerprint) && (
+      <PieceRows pieces={setup.pieces} />
+      {setup.superseded.length > 0 && (
         <p className="warn-text small" style={{ marginTop: '0.75rem' }}>
-          {setup.superseded.filter((old) => old.fingerprint === setup.fingerprint).length === 1
+          {setup.superseded.length === 1
             ? 'An earlier, replaced set also still works: '
             : 'Earlier, replaced sets also still work, including: '}
-          {setup.superseded
-            .filter((old) => old.fingerprint === setup.fingerprint)
-            .flatMap((old) => old.pieces.map((p) => p.label))
-            .join('; ')}
-          . Replaced pieces cannot be switched off.
-        </p>
-      )}
-      {setup.superseded.some((old) => old.fingerprint !== setup.fingerprint) && (
-        /* A different account's map, kept because destroying a map is
-         * never ours to do — and never dressed as this account's history. */
-        <p className="muted small" style={{ marginTop: '0.75rem' }}>
-          A different account&rsquo;s piece list is also on file here — kept, but its pieces do <strong>not</strong>{' '}
-          open this account:{' '}
-          {setup.superseded
-            .filter((old) => old.fingerprint !== setup.fingerprint)
-            .flatMap((old) => old.pieces.map((p) => p.label))
-            .join('; ')}
-          .
+          {setup.superseded.flatMap((old) => old.pieces.map((p) => p.label)).join('; ')}. Replaced pieces cannot be
+          switched off.
         </p>
       )}
       {namedWallets(names).length > 0 && (
@@ -157,7 +117,7 @@ export function PieceMap({
             const url = URL.createObjectURL(new Blob([mapAsText(setup, names)], { type: 'text/plain' }));
             const a = document.createElement('a');
             a.href = url;
-            a.download = 'where-my-pieces-are.txt';
+            a.download = `${FILE_NAME}.txt`;
             a.click();
             URL.revokeObjectURL(url);
           }}

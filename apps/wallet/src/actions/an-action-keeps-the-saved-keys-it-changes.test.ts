@@ -4,9 +4,9 @@ import type { ActRequest } from 'midnight-identity/profile/request';
 import type { SealedKeyring } from 'midnight-identity/profile/unlock';
 import { toHex, unseal } from 'vaults-core/core/crypto.js';
 import { sealKeyring, withNewSeat } from 'vaults-web-shared/keyring-blob.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import type { KeyringMark, KeyringMarks } from '../keyring/held-keyring.js';
+import type { KeyringMark, KeyringMarks } from '../keyring/keyring-marks.js';
 import { keyringSealKeyFor } from '../keyring/seal-key.js';
 import { anActingChannel, endedInto } from './a-company-reach.test-support.js';
 import type { ActionDefinition, ActionStep, Held } from './definition.js';
@@ -194,6 +194,93 @@ describe('an action keeps the saved keys it changes', () => {
     expect(end.ended).toMatchObject({ ended: 'done' });
     expect(page.order).toEqual(['sent']);
     expect(page.ended.at(-1)?.keys?.readOnly).toBe(true);
+  });
+
+  /** Marks whose saving fails from the `nth` on, as on a full disk. */
+  const failingFrom = (nth: number): KeyringMarks => {
+    let asked = 0;
+    return {
+      markOf: () => null,
+      raise: () => ((asked += 1) >= nth ? Promise.reject(new Error('the disk is full')) : Promise.resolve())
+    };
+  };
+
+  it.each([
+    ['a step that keeps them', (order: string[]) => seatThenSend(order)],
+    [
+      'a step that only sends',
+      (order: string[]): ActionStep => ({
+        title: { key: 'x' },
+        run: async (c) => {
+          c.keyring!.open();
+          await sends(c, order);
+        }
+      })
+    ]
+  ])('stops %s before anything is sent, where the copy it opened could not be noted', async (_, stepOf) => {
+    const page = aPage(() => ({ of: 'kept', version: 6 }));
+    const end = await runAction({
+      definition: actionOf([stepOf(page.order)]),
+      request: request(2),
+      channel: page.channel,
+      held,
+      stop: new AbortController().signal,
+      marks: failingFrom(1)
+    });
+    /* RED WHEN: something is sent though this device could take an older copy for the newest one after it. */
+    expect(end.ended).toMatchObject({ ended: 'stopped', refused: 'act.saved-keys.why.not-noted' });
+    expect(page.order).toEqual([]);
+  });
+
+  it('goes on with a seat that the service keeps, though the note of the new copy fails', async () => {
+    const said = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const page = aPage(() => ({ of: 'kept', version: 6 }));
+    const end = await runAction({
+      definition: actionOf([seatThenSend(page.order)]),
+      request: request(2),
+      channel: page.channel,
+      held,
+      stop: new AbortController().signal,
+      marks: failingFrom(2)
+    });
+    /* RED WHEN: a seat that the service keeps already is told as failed, and made a second time. */
+    expect(end.ended).toMatchObject({ ended: 'done' });
+    expect(page.order).toEqual(['keep', 'sent']);
+    expect(said).toHaveBeenCalled();
+    said.mockRestore();
+  });
+
+  it.each([
+    ['until it is noted', true],
+    ['and no longer than a few seconds where the note does not come', false]
+  ])('tells the page that it is over only after the note of the copy it kept, %s', async (_, comes) => {
+    let raised = 0;
+    let note = (): void => undefined;
+    const slow: KeyringMarks = {
+      markOf: () => null,
+      raise: () =>
+        (raised += 1) === 1
+          ? Promise.resolve()
+          : new Promise((resolve) => {
+              note = resolve;
+            })
+    };
+    const page = aPage(() => ({ of: 'kept', version: 6 }));
+    const running = runAction({
+      definition: actionOf([seatThenSend(page.order)]),
+      request: request(2),
+      channel: page.channel,
+      held,
+      stop: new AbortController().signal,
+      marks: slow
+    });
+    await vi.waitFor(() => expect(page.order).toEqual(['keep', 'sent']));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    /* RED WHEN: the page closes the window at the end, and this device still counts the copy before it as the newest. */
+    expect(page.ended).toEqual([]);
+    if (comes) note();
+    expect((await running).ended).toMatchObject({ ended: 'done' });
+    expect(page.ended).toHaveLength(1);
   });
 
   it('a step of an ask that carried no saved keys has none to open', async () => {

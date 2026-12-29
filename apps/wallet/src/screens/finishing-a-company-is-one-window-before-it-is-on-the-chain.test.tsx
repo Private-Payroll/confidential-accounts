@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://identity.payroll.example/"}
-import { IDBFactory } from 'fake-indexeddb';
 import type * as MidnightIdentityModule from 'midnight-identity';
 import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,15 +33,16 @@ import { newSecret } from 'midnight-identity/keys/derivation';
 import type { Passkey } from 'midnight-identity/passkey/verify';
 import { PROGRESS_SCHEMA, READY_PING } from 'midnight-identity/profile/channel';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
+import { walletIdOf } from 'midnight-identity/store';
 import * as creation from 'vaults-web-shared/company-creation.js';
 import * as keyring from 'vaults-web-shared/keyring.js';
 import type { Openable } from 'vaults-web-shared/wallet-sign-in.js';
 
-import { savePasskey, saveSecret, saveWalletName } from '../accounts/storage.js';
-import { forgetOpenWallet } from '../accounts/wallets-held.js';
+import { nameWallet } from '../accounts/wallet-names.js';
 import { App } from '../app.js';
 import { forgetApprovalBeforeThePasskey } from '../framing.js';
 import { SessionProvider } from '../session.js';
+import { aFreshBrowser, aWalletHere } from '../testing/wallets-here.js';
 
 /** A value the screen gave with no type of its own, read as the kind the test expects; every field used is then checked. */
 // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the one place a test names the type
@@ -68,9 +68,8 @@ const passkeyFixture = (credentialId: string): Passkey => ({
 });
 const putWallet = async (): Promise<void> => {
   const secret = newSecret();
-  const id = await saveSecret(secret);
-  saveWalletName(secret, 'Everyday');
-  savePasskey(passkeyFixture('cred-a'), id);
+  await aWalletHere({ secret, passkeys: [passkeyFixture('cred-a')] });
+  await nameWallet(walletIdOf(secret), 'Everyday');
 };
 
 /** The page's side of the window: it keeps the first ask the page's own code sends, and answers nothing. */
@@ -142,13 +141,11 @@ const opener = {
 };
 
 const realFetch = globalThis.fetch;
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
   globalThis.fetch = realFetch;
   keyring.forgetLocally();
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
-  forgetOpenWallet();
+  await aFreshBrowser();
   forgetApprovalBeforeThePasskey();
   asking = null;
   window.location.hash = '#/approve';

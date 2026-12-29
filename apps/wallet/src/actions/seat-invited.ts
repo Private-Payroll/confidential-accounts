@@ -44,7 +44,7 @@ import { pinnedFor } from './company-pin.js';
 import { type ActionDefinition, type ActionStep, type StepContext, StepRefused, type Words } from './definition.js';
 import { handOverMarked, handOverOfAStep } from './hand-over-in-the-wallet.js';
 import { seated } from './holders-moved-here.js';
-import { pinnedAndOwedHere } from './seat-invited-pinned.js';
+import { admissionEnded } from './seat-invited-pinned.js';
 import { fieldOf, isSealed, refuse, type SeatInvitedReach, why } from './seat-invited-reach.js';
 import {
   isByAddress,
@@ -168,7 +168,8 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
           label: j.label,
           account: j.account,
           invitation,
-          acceptance
+          acceptance,
+          ...(j.expiresAt === undefined ? {} : { expiresAt: j.expiresAt })
         };
         return opened;
       };
@@ -208,7 +209,8 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
         label,
         account: String(account),
         invitation,
-        acceptance
+        acceptance,
+        expiresAt: o.expiresAt
       };
       return opened;
     };
@@ -332,7 +334,8 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
         inbox: o.inbox,
         label: o.label,
         account: o.account,
-        offer: o.offer
+        offer: o.offer,
+        ...(o.expiresAt === undefined ? {} : { expiresAt: o.expiresAt })
       }
     });
 
@@ -436,7 +439,7 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
           if (ctx.keyring === null) return refuse('no-saved-keys');
           const s = await seatOf(ctx, o);
           if (ctx.keyring.open().read().accounts[company] !== undefined)
-            return await pinnedAndOwedHere(reach, ctx, company, s);
+            return await admissionEnded(reach, ctx, company, s);
           const signingPublicKey = signingPublicKeyOf(s.signingSecret).toLowerCase() as Hex;
           const wrappingPublicKey = toHex(
             x25519.getPublicKey(Uint8Array.from(s.wrappingSecret.match(/../gu)!.map((x) => Number.parseInt(x, 16))))
@@ -470,7 +473,7 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
              * waiting for admission, and the next act on the company keeps it under the roster's id. */
             const refused = fieldOf(asked.body, 'refused');
             if ((asked.status === 410 && refused === 'used') || asked.status >= 500)
-              return await pinnedAndOwedHere(reach, ctx, company, s);
+              return await admissionEnded(reach, ctx, company, s);
             const said = fieldOf(asked.body, 'error');
             return refuse('not-asked', {
               says: typeof said === 'string' ? said : `the service answered ${asked.status}`
@@ -490,7 +493,7 @@ export function seatInvitedAction(reach: SeatInvitedReach): ActionDefinition {
               seat: s.n
             })
           );
-          await pinnedAndOwedHere(reach, ctx, company, s);
+          await admissionEnded(reach, ctx, company, s);
         }
       }
     ];

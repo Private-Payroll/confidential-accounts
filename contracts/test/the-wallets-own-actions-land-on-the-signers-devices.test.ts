@@ -27,13 +27,7 @@ import { stepOverItsCall } from 'vaults-wallet/actions/step-views.test-support';
 import { rolesInAccountState } from 'vaults-wallet/chain/company-label-on-chain';
 import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import { companyViewFor, viewHeldOver } from 'vaults-web-shared/company-view.js';
-import {
-  inFlightInMemory as inFlightRecordsInMemory,
-  sealedOnThisDevice
-} from 'vaults-web-shared/in-flight-on-this-device.js';
-import type { OneOffRaisedHere } from 'vaults-web-shared/one-off-under-way.js';
 import { serviceSource } from 'vaults-web-shared/records-source.js';
-import { type ChargeInFlight } from 'vaults-web-shared/run-charged-here.js';
 import { setSpendingPolicyOnDevice } from 'vaults-web-shared/spending-policy-here.js';
 import { leavesOfTheContract, noRetirementOnChain } from 'vaults-web-shared/testing/directory-seats.js';
 import { anchoredOver, onChainOf } from 'vaults-web-shared/testing/record-tree-double.js';
@@ -57,7 +51,6 @@ import {
   hex,
   LABEL,
   NET,
-  paymentsInFlight,
   paymentsReadOn,
   pinnedOnly,
   STEP_DOORS_NOT_REACHED,
@@ -253,29 +246,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         pause: async () => {
           /* nothing here waits */
         },
-        secrets: () => ({
-          held: async () => null,
-          keep: async () => {
-            /* no secret outlives the call here */
-          },
-          drop: async () => {
-            /* nothing was kept */
-          }
-        }),
         reachFor: async () => reach,
-        kept: () => ({
-          payments: paymentsInFlight(),
-          charges: sealedOnThisDevice<ChargeInFlight>(
-            inFlightRecordsInMemory(),
-            { signerId: 'ada', wrappingSecret: newWrappingKeypair().secret },
-            'charge'
-          ),
-          oneOffs: sealedOnThisDevice<OneOffRaisedHere>(
-            inFlightRecordsInMemory(),
-            { signerId: 'ada', wrappingSecret: newWrappingKeypair().secret },
-            'one-off'
-          )
-        }),
         assets: new StaticAssetRegistry([w.PAY_ROW]),
         network: NET,
         waitMs: 50,

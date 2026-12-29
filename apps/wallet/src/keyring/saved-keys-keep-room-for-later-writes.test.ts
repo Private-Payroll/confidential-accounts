@@ -14,7 +14,7 @@ import { type Keyring, openKeyring, sealKeyring, withCreation } from 'vaults-web
 import { describe, expect, it } from 'vitest';
 
 import { foundTheCompanyInTheWallet, NotFoundedHere } from './found-company.js';
-import type { KeyringMark, KeyringMarks } from './held-keyring.js';
+import type { KeyringMark, KeyringMarks } from './keyring-marks.js';
 import { keyringSealKeyFor } from './seal-key.js';
 
 const identity = identityFromSecret(newSecret());

@@ -14,7 +14,8 @@ import {
   tidiedWith
 } from 'vaults-web-shared/keyring-blob.js';
 
-import { type HeldHere, type KeyringMarks, openHeldKeyring } from './held-keyring.js';
+import { type HeldHere, openHeldKeyring } from './held-keyring.js';
+import type { KeyringMarks } from './keyring-marks.js';
 import { ownCopiesOpenedFrom, ownPayKeysOpenedFrom } from './own-copy-opener.js';
 
 /** The read of `k` for the page, naming every entry `held` kept unread and whether it is held to read only. */
@@ -67,6 +68,8 @@ function payKeysFor(
 /** The read for the page, and what to do once the answer carrying it has gone. */
 export interface KeysReadHere {
   readonly read: KeysRead;
+  /** Settled once this device has noted the copy it opened: wait for it before the answer goes. */
+  readonly noted: Promise<void> | null;
   /** Call once the answer with `read` in it has been handed to the page. */
   handedOver(): void;
 }
@@ -103,11 +106,15 @@ export function keysReadForThePage(input: {
         : Object.freeze({ counter: again.counter, digest: sealedDigestOf(again.sealed), under: 2 as const });
     let handed = false;
     return Object.freeze({
+      noted: held.noted ?? null,
       read: Object.freeze({ ...readFor(identity, request, after, held), resealed }),
       handedOver: (): void => {
         if (handed || mark === null) return;
         handed = true;
-        input.marks.raise(request.person, mark);
+        // The page has the copy: a mark that fails now is told to nobody but the console.
+        Promise.resolve(input.marks.raise(request.person, mark)).catch((cause: unknown) => {
+          console.warn('The newest copy of your saved keys was not noted on this device.', cause);
+        });
       }
     });
   } finally {

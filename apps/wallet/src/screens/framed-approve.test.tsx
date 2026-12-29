@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
+import { companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { messageFrom } from '../testing/a-message.js';
 import { act, cleanup, fireEvent, render, screen } from '../testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): void => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
@@ -16,24 +19,18 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { identityFromWords, secretFromWords } from 'midnight-identity/keys/derivation';
-import { READY_PING } from 'midnight-identity/profile/channel';
 import type { ChannelWindow } from 'midnight-identity/profile/channel';
+import { READY_PING } from 'midnight-identity/profile/channel';
+
+import { DWELL_MS } from '../framing.js';
+import { SessionProvider } from '../session.js';
+import { aBrowserWith } from '../testing/open-wallet.js';
+import { settled } from '../testing/settled-channel.js';
 import { Approve } from './approve.js';
 import { ApproveEntry } from './approve-entry.js';
-import { SessionProvider } from '../session.js';
-import { DWELL_MS } from '../framing.js';
-import { watchedStore } from '../testing/settled-store.js';
-import { settled } from '../testing/settled-channel.js';
 
-/**
- * **THE WALLET INSIDE THE PAGE THAT FRAMES IT.**
- *
- * A framed wallet has no `opener`, so everything here is the second shape of the
- * asker check: the parent, at the one origin the wallet was built for. And a
- * framed approval is the one surface a page around it could shrink, cover or
- * slide under a pointer, so its buttons are held until what the person would
- * press has been visible long enough to read.
- */
+/** The wallet inside the page that frames it: its asker is the parent, at the one origin it was built for, and its
+ * buttons wait until they have been in sight long enough to read. */
 
 const NOW = 1_755_000_000_000;
 const identity = identityFromWords(TEST_MNEMONIC);
@@ -52,13 +49,13 @@ const signIn = (): Record<string, unknown> => ({
 
 /** The wallet document, framed by `parent`. */
 const framed = () => {
-  const posted: Array<{ message: unknown; target: string }> = [];
+  const posted: { message: unknown; target: string }[] = [];
   const parent = {
     postMessage: (message: unknown, target: string) => {
       posted.push({ message, target });
     }
   };
-  const handlers: Array<(e: MessageEvent) => void> = [];
+  const handlers: ((e: MessageEvent) => void)[] = [];
   const view = {
     opener: null,
     parent,
@@ -67,14 +64,14 @@ const framed = () => {
     addEventListener: (_t: 'message', h: (e: MessageEvent) => void) => {
       handlers.push(h);
     },
-    removeEventListener: () => {}
+    removeEventListener: () => undefined
   };
   view.self = view;
   const from = (origin: string, data: unknown = signIn()) =>
     act(() => {
-      for (const h of handlers) h({ source: parent, origin, data } as unknown as MessageEvent);
+      for (const h of handlers) h(messageFrom(parent, origin, data));
     });
-  return { view: view as unknown as ChannelWindow, posted, from };
+  return { view: standIn<ChannelWindow>(view), posted, from };
 };
 
 const wait = (ms: number) =>
@@ -85,9 +82,8 @@ const wait = (ms: number) =>
       })
   );
 
-beforeEach(() => {
-  localStorage.clear();
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+beforeEach(async () => {
+  await aBrowserWith(SECRET);
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 460 });
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: 720 });
 });
@@ -95,19 +91,10 @@ afterEach(() => {
   cleanup();
 });
 
-describe('§1 - A FRAMED APPROVAL ANSWERS ITS EMBEDDER AND NOBODY ELSE', () => {
+describe('A FRAMED APPROVAL ANSWERS ITS EMBEDDER AND NOBODY ELSE', () => {
   it('WAITS, rather than saying nothing is asking, while the embedder prepares its request', async () => {
     const { view, posted } = framed();
-    render(
-      <Approve
-        identity={identity}
-        secret={SECRET}
-        port={watchedStore()}
-        view={view}
-        now={() => NOW}
-        embedder={EMBEDDER}
-      />
-    );
+    render(<Approve identity={identity} secret={SECRET} view={view} now={() => NOW} embedder={EMBEDDER} />);
     await settled();
     expect(document.querySelector('[data-waiting-for-ask]')).not.toBeNull();
     expect(screen.queryByText('Nothing is asking')).toBeNull();
@@ -116,16 +103,7 @@ describe('§1 - A FRAMED APPROVAL ANSWERS ITS EMBEDDER AND NOBODY ELSE', () => {
 
   it('IGNORES the parent speaking from any other origin', async () => {
     const { view, from } = framed();
-    render(
-      <Approve
-        identity={identity}
-        secret={SECRET}
-        port={watchedStore()}
-        view={view}
-        now={() => NOW}
-        embedder={EMBEDDER}
-      />
-    );
+    render(<Approve identity={identity} secret={SECRET} view={view} now={() => NOW} embedder={EMBEDDER} />);
     from(STRANGER);
     await settled();
     expect(document.querySelector('[data-approve]')).toBeNull();
@@ -133,19 +111,10 @@ describe('§1 - A FRAMED APPROVAL ANSWERS ITS EMBEDDER AND NOBODY ELSE', () => {
   });
 });
 
-describe('§2 - THE VISIBILITY GUARD HOLDS THE PRESS UNTIL THE APPROVAL COULD BE READ', () => {
+describe('THE VISIBILITY GUARD HOLDS THE PRESS UNTIL THE APPROVAL COULD BE READ', () => {
   it('the button is DISABLED, with its reason, until the frame has been in view long enough - then it answers', async () => {
     const { view, posted, from } = framed();
-    render(
-      <Approve
-        identity={identity}
-        secret={SECRET}
-        port={watchedStore()}
-        view={view}
-        now={() => NOW}
-        embedder={EMBEDDER}
-      />
-    );
+    render(<Approve identity={identity} secret={SECRET} view={view} now={() => NOW} embedder={EMBEDDER} />);
     from(EMBEDDER);
     await settled();
     const button = document.querySelector<HTMLButtonElement>('[data-approve]')!;
@@ -157,23 +126,17 @@ describe('§2 - THE VISIBILITY GUARD HOLDS THE PRESS UNTIL THE APPROVAL COULD BE
     expect(document.querySelector('[data-consent-refused]')).toBeNull();
     fireEvent.click(button);
     await settled();
-    const answer = posted.find((p) => (p.message as { schema?: string }).schema !== READY_PING);
+    const answer = posted.find(
+      ({ message }) =>
+        !(typeof message === 'object' && message !== null && 'schema' in message && message.schema === READY_PING)
+    );
     expect(answer?.target, 'the answer went somewhere other than the embedder').toBe(EMBEDDER);
   });
 
   it('a frame drawn TOO SMALL to read is never pressable, however long it waits', async () => {
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: 40 });
     const { view, from } = framed();
-    render(
-      <Approve
-        identity={identity}
-        secret={SECRET}
-        port={watchedStore()}
-        view={view}
-        now={() => NOW}
-        embedder={EMBEDDER}
-      />
-    );
+    render(<Approve identity={identity} secret={SECRET} view={view} now={() => NOW} embedder={EMBEDDER} />);
     from(EMBEDDER);
     await settled();
     await wait(DWELL_MS + 100);
@@ -182,46 +145,28 @@ describe('§2 - THE VISIBILITY GUARD HOLDS THE PRESS UNTIL THE APPROVAL COULD BE
   });
 
   it('a wallet in a window of its own is not held at all', async () => {
-    const opener = { postMessage: () => {} };
-    const handlers: Array<(e: MessageEvent) => void> = [];
+    const opener = { postMessage: () => undefined };
+    const handlers: ((e: MessageEvent) => void)[] = [];
     const view: ChannelWindow = {
       opener,
       addEventListener: (_t, h) => {
         handlers.push(h);
       },
-      removeEventListener: () => {}
+      removeEventListener: () => undefined
     };
-    render(
-      <Approve
-        identity={identity}
-        secret={SECRET}
-        port={watchedStore()}
-        view={view}
-        now={() => NOW}
-        embedder={EMBEDDER}
-      />
-    );
+    render(<Approve identity={identity} secret={SECRET} view={view} now={() => NOW} embedder={EMBEDDER} />);
     act(() => {
-      for (const h of handlers) h({ source: opener, origin: EMBEDDER, data: signIn() } as unknown as MessageEvent);
+      for (const h of handlers) h(messageFrom(opener, EMBEDDER, signIn()));
     });
     await settled();
     expect(document.querySelector<HTMLButtonElement>('[data-approve]')!.disabled).toBe(false);
   });
 });
 
-describe('§2b - THE WAIT IS TIMED FROM THE REQUEST, NOT FROM THE SCREEN', () => {
+describe('THE WAIT IS TIMED FROM THE REQUEST, NOT FROM THE SCREEN', () => {
   it('a request held back past the wait still arrives with its button held', async () => {
     const { view, from } = framed();
-    render(
-      <Approve
-        identity={identity}
-        secret={SECRET}
-        port={watchedStore()}
-        view={view}
-        now={() => NOW}
-        embedder={EMBEDDER}
-      />
-    );
+    render(<Approve identity={identity} secret={SECRET} view={view} now={() => NOW} embedder={EMBEDDER} />);
     await wait(DWELL_MS + 100);
     from(EMBEDDER);
     await settled();
@@ -235,13 +180,12 @@ describe('§2b - THE WAIT IS TIMED FROM THE REQUEST, NOT FROM THE SCREEN', () =>
   it('the KEY RELEASE is held the same way as the sign-in', async () => {
     const { view, from } = framed();
     /* The account is read off the chain and carries the label, so the frame's own guard is the only thing holding the press. */
-    const label = `co_${'c0'.repeat(32)}`;
-    const carries = async () => ({ of: 'carries' as const, label: label as never });
+    const label = companyLabelFrom(`co_${'c0'.repeat(32)}`);
+    const carries = async () => ({ of: 'carries' as const, label });
     render(
       <Approve
         identity={identity}
         secret={SECRET}
-        port={watchedStore()}
         view={view}
         now={() => NOW}
         embedder={EMBEDDER}
@@ -268,13 +212,13 @@ describe('§2b - THE WAIT IS TIMED FROM THE REQUEST, NOT FROM THE SCREEN', () =>
   });
 });
 
-describe('§3 - A FRAMED ENTRY SHOWS NO CONTROL UNTIL THE EMBEDDER HAS SPOKEN', () => {
+describe('A FRAMED ENTRY SHOWS NO CONTROL UNTIL THE EMBEDDER HAS SPOKEN', () => {
   it("a LOCKED wallet's entry, buttons and all, is not shown before the allowed page asks", async () => {
     const { view, from } = framed();
     render(
       <SessionProvider>
         <ApproveEntry
-          phase={{ name: 'locked' } as never}
+          phase={{ name: 'locked' }}
           entry={<button type="button">Unlock with your passkey</button>}
           view={view}
           now={() => NOW}
@@ -336,19 +280,10 @@ describe('§3 - A FRAMED ENTRY SHOWS NO CONTROL UNTIL THE EMBEDDER HAS SPOKEN', 
   });
 });
 
-describe('§4 - A REQUEST THAT HAS BEEN ANSWERED IS NEVER WAITED FOR AGAIN', () => {
+describe('A REQUEST THAT HAS BEEN ANSWERED IS NEVER WAITED FOR AGAIN', () => {
   it('after Do not sign in, the framed wallet says the request is finished, puts focus there, and does not say it is waiting', async () => {
     const { view, from } = framed();
-    render(
-      <Approve
-        identity={identity}
-        secret={SECRET}
-        port={watchedStore()}
-        view={view}
-        now={() => NOW}
-        embedder={EMBEDDER}
-      />
-    );
+    render(<Approve identity={identity} secret={SECRET} view={view} now={() => NOW} embedder={EMBEDDER} />);
     from(EMBEDDER);
     await settled();
     fireEvent.click(document.querySelector('[data-decline]')!);
@@ -363,14 +298,7 @@ describe('§4 - A REQUEST THAT HAS BEEN ANSWERED IS NEVER WAITED FOR AGAIN', () 
   it('a framed entry shown again after this window answered the ask says it is finished, and does not wait for it', async () => {
     const { view, from } = framed();
     const first = render(
-      <Approve
-        identity={identity}
-        secret={SECRET}
-        port={watchedStore()}
-        view={view}
-        now={() => NOW}
-        embedder={EMBEDDER}
-      />
+      <Approve identity={identity} secret={SECRET} view={view} now={() => NOW} embedder={EMBEDDER} />
     );
     from(EMBEDDER);
     await settled();

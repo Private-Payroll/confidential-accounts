@@ -6,10 +6,10 @@ import type { Hex } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { nothingWasSentBy } from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
-import { browserDepositsInFlight, browserPaymentsInFlight } from 'vaults-web-shared/in-flight-in-this-browser.js';
-import type { InFlightOpener } from 'vaults-web-shared/in-flight-on-this-device.js';
+import { depositsInFlight } from 'vaults-web-shared/private-deposit-in-flight.js';
 import { ApprovalNotOwed } from 'vaults-web-shared/proposal-approved-on-device.js';
 import { seatHereIn } from 'vaults-web-shared/vault-notes-here.js';
+import { paymentsInFlight } from 'vaults-web-shared/vault-payment-in-flight.js';
 import {
   approveRetireHere,
   carryRetireHere,
@@ -48,9 +48,6 @@ export interface RetireVaultReach extends StartKindsReach {
   readonly builder: () => VaultBuilderClient;
   /** Stands in for reading the company and this seat, for the tests. */
   readonly reachFor?: (ctx: StepContext) => Promise<CompanyReach>;
-  /** Where this wallet keeps a deposit and a payment on their way, which a retire looks at first; its own storage unless given.
-   * Named apart from a payment's `kept`, as the one approval hands every kind the same reach. */
-  readonly inFlight?: (opener: InFlightOpener) => Omit<NonNullable<RetireDoors['inFlight']>, 'seatHere'>;
 }
 
 /** What the page is told the retire got to. */
@@ -73,12 +70,6 @@ const vaultOf = (intent: ActIntent): Hex | null => {
 };
 const namedOf = (intent: ActIntent): RetireNamed => ({ vault: vaultOf(intent)!, proposal: intent.fields['proposal']! });
 
-/** This wallet's own storage for a deposit and a payment on their way: this origin's, which no page can reach. */
-const keptInTheWallet = (opener: InFlightOpener): Omit<NonNullable<RetireDoors['inFlight']>, 'seatHere'> => ({
-  deposits: browserDepositsInFlight(opener),
-  payments: browserPaymentsInFlight(opener)
-});
-
 /** The doors a retire acts through, each marking `handed` once it hands a call over; `proves` answers from the vault
  * circuits this wallet holds proving keys for. */
 export function retireDoorsFor(
@@ -92,7 +83,7 @@ export function retireDoorsFor(
       why('not-raised', { says: 'This wallet does not know the indexer it reads a vault at. Nothing was sent.' })
     );
   }
-  const d = vaultDoorsFor(ctx, r, { secrets: reach.secrets, pause: reach.pause, indexerHttp: reach.indexerHttp });
+  const d = vaultDoorsFor(ctx, r, { pause: reach.pause, indexerHttp: reach.indexerHttp });
   const service = governedCallServiceThrough(r.stepView);
   return {
     ...d,
@@ -100,7 +91,8 @@ export function retireDoorsFor(
     proves: (circuit) => VAULT_CIRCUITS_THE_WALLET_PROVES.includes(circuit),
     ...(service.closed === undefined ? {} : { closedSent: service.closed.bind(service) }),
     inFlight: {
-      ...(reach.inFlight ?? keptInTheWallet)(d.me),
+      deposits: depositsInFlight(r.onDevice, d.me),
+      payments: paymentsInFlight(r.onDevice, d.me),
       seatHere: () => seatHereIn(d.proposals.directory, r.seat.signingSecret)
     }
   };

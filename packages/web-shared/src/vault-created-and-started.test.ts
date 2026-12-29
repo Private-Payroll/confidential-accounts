@@ -7,14 +7,14 @@ import { openNonceSecrets, startNonceSecret } from 'vaults-core/midnight/company
 import { sealSecretCopy } from 'vaults-core/midnight/on-chain-seal.js';
 import { type SealedCompanyRecord, signCompanyFiling } from 'vaults-core/midnight/sealed-record-wire.js';
 import { openVaultInfo, sealVaultInfo } from 'vaults-core/midnight/vault-info-record.js';
-import { type SealedPool } from 'vaults-core/midnight/vault-pool.js';
 import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { describe, expect, it } from 'vitest';
 
 import { proposalsKeptInATest } from './a-vaults-start-proposals.test-support.js';
 import { ReadRanOutOfTime, SERVICE_READ_BOUND_MS } from './read-bound.js';
+import { secretsKeptInMemory } from './secrets-kept-in-memory.test-support.js';
 import { createCompanyVault } from './vault-created-and-started.js';
-import { type SecretKeptHere, type SecretReaderSources } from './vault-doors.js';
+import { type SecretReaderSources } from './vault-doors.js';
 import {
   ACCOUNT,
   ADA,
@@ -816,18 +816,9 @@ describe('CREATING A VAULT', () => {
   it('A START OVER A VAULT WHOSE SECRET IS SET FILES THE ONE THIS WALLET KEPT, WHEN THE CHAIN SHOWS IT, AND MAKES NONE AFRESH', async () => {
     const log: string[] = [];
     const setOnChain = view({ heldByCommittee: true, nonceCommitment: '5c'.repeat(32) });
-    const keptMap = new Map<string, SealedPool>();
-    const kept: SecretKeptHere = {
-      keep: async (v, p) => {
-        keptMap.set(v, p);
-      },
-      held: async (v) => keptMap.get(v) ?? null,
-      drop: async (v) => {
-        keptMap.delete(v);
-      }
-    };
+    const kept = secretsKeptInMemory();
     const made = startNonceSecret(VAULT, [readerOf(ADA)]);
-    await kept.keep(VAULT, made);
+    await kept.keep(VAULT, newestSecretIn(made), made);
     const theVaults = newestSecretIn(made);
     /* The filing was withheld: the records hold nothing; the chain shows the kept secret. */
     const doors = startDoors();
@@ -864,6 +855,21 @@ describe('CREATING A VAULT', () => {
     expect(e).toBeInstanceOf(VaultStartOwed);
     expect(messageOf(e)).toMatch(/already holds a secret[^]*on the device whose wallet made it/);
     expect(await second.records('nonce-secret').get(VAULT)).toBeNull();
+    /* RED WHEN: a wallet that keeps a secret it cannot read is told that it keeps none, and sent to look for itself. */
+    const unread = await createCompanyVault(
+      {
+        ...pacing,
+        ...walletReadsTheVault,
+        ...second,
+        account: ACCOUNT,
+        service: serviceFrom([setOnChain], log),
+        builder: b,
+        secretKeptHere: { ...secretsKeptInMemory(), held: async () => ({ records: [], unread: 1 }) }
+      },
+      { resume: VAULT }
+    ).catch((x) => x);
+    expect(messageOf(unread)).toMatch(/keeps a secret for this vault that it cannot read[^]*Another device/);
+    expect(messageOf(unread)).not.toMatch(/on the device whose wallet made it/);
   });
 
   /* RED WHEN: a start goes on with a signer the vault's filed secret is not wrapped to - their sealed copy would be missing. */

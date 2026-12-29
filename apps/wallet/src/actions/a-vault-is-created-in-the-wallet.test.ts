@@ -7,9 +7,10 @@ import type { Hex } from 'vaults-core/core/crypto.js';
 import { NO_VAULT_COUNTED } from 'vaults-core/core/seat-rights.js';
 import { refuseLeavingAVaultShort } from 'vaults-core/core/vault-approvers.js';
 import type * as VaultKeys from 'vaults-core/core/vault-keys.js';
+import { startNonceSecret } from 'vaults-core/midnight/company-nonce-secret.js';
 import type * as SecretReaders from 'vaults-core/midnight/secret-readers.js';
-import type { SealedPool } from 'vaults-core/midnight/vault-pool.js';
 import { aServedAccount } from 'vaults-core/testing/a-sealed-account-of-members.js';
+import { aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { accountAddressFrom, vaultAddressFrom } from 'vaults-core/testing/branded-ids.js';
 import type { OpenedAccount } from 'vaults-web-shared/company-judges.js';
 import type { HoldersStanding } from 'vaults-web-shared/company-view-probe.js';
@@ -22,7 +23,6 @@ import type { AnsweredCall } from 'vaults-web-shared/service-asks.js';
 import { theWalletSends } from 'vaults-web-shared/testing/the-persons-wallet-sends.js';
 import type * as VaultStarted from 'vaults-web-shared/vault-created-and-started.js';
 import type { CreateVaultDoors, SecretKeptHere } from 'vaults-web-shared/vault-doors.js';
-import type { VaultsMadeHere } from 'vaults-web-shared/vault-made-here.js';
 import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import type { DirectoryHere } from 'vaults-web-shared/vault-page-doors.js';
 import type { AccountCallChainOnTheWire, VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
@@ -50,6 +50,10 @@ const t = vi.hoisted(() => ({
   filed: 'filed' as unknown,
   company: null as unknown
 }));
+vi.mock(
+  'vaults-web-shared/the-wallets-store.js',
+  () => import('vaults-web-shared/testing/a-browser-for-each-wallet.js')
+);
 vi.mock('vaults-core/midnight/secret-readers.js', async (real) => ({
   ...(await real<typeof SecretReaders>()),
   rosterRefusalOf: (input: { seats: unknown }) => {
@@ -282,7 +286,6 @@ const builderOf = (extra: Partial<VaultBuilderClient> = {}) =>
     ...extra
   });
 const doorsReach = (indexerHttp: string): VaultDoorsReach => ({
-  secrets: () => ({ keep: async () => undefined, held: async () => null, drop: async () => undefined }),
   pause: async () => undefined,
   indexerHttp
 });
@@ -474,17 +477,27 @@ describe("the vault's secret is kept in the wallet before its filing leaves", ()
         if (refuse) throw new Error('the store is full');
         order.push('kept');
       },
-      held: async () => null,
+      held: async () => ({ records: [], unread: 0 }),
       drop: async () => undefined
     };
-    const records = recordsKeepingTheSecret(inner, kept);
-    const filed = standIn<SealedPool>({});
+    const ada = aSeat(4);
+    const me = {
+      signerId: ada.seat,
+      wrappingSecret: '01'.repeat(32),
+      companyKey: new Uint8Array(32),
+      ownCopy: ada.open
+    };
+    const records = recordsKeepingTheSecret(inner, kept, me);
+    const filed = startNonceSecret('d1'.repeat(32), [readerOf(ada)]);
     await records('nonce-secret').put('d1'.repeat(32), filed);
     // RED WHEN: the secret's filing leaves before the wallet kept it, so a page that withholds the filing loses it
     expect(order).toEqual(['kept', 'filed']);
     refuse = true;
     await expect(records('nonce-secret').put('d1'.repeat(32), filed)).rejects.toThrow(/full/);
     expect(order).toEqual(['kept', 'filed']);
+    // RED WHEN: a secret sealed only to others, which this wallet could never file again, is filed as if it were kept
+    const theirs = startNonceSecret('d1'.repeat(32), [readerOf(aSeat(5))]);
+    await expect(records('nonce-secret').put('d1'.repeat(32), theirs)).rejects.toThrow(/cannot open/);
     await records('pool').put('d1'.repeat(32), filed);
     // RED WHEN: every record is kept in the wallet, not the secret alone
     expect(order).toEqual(['kept', 'filed', 'filed']);
@@ -626,8 +639,7 @@ describe("the step that starts a vault says in the window what the vault's start
       standIn<CreateVaultReach>({
         ...doorsReach('x'),
         chain: () => chainWith([LEAF]),
-        builder: () => builder,
-        vaultsMade: () => standIn<VaultsMadeHere>({})
+        builder: () => builder
       })
     );
     const start = action

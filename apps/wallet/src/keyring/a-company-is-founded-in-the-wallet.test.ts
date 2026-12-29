@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 
 import { foundTheCompanyInTheWallet, NotFoundedHere } from './found-company.js';
 import { foundingSeatOf } from './founding-seat.js';
-import type { KeyringMark, KeyringMarks } from './held-keyring.js';
+import type { KeyringMark, KeyringMarks } from './keyring-marks.js';
 import { keyringSealKeyFor } from './seal-key.js';
 
 const PAGE = 'https://app.payroll.example';
@@ -150,7 +150,7 @@ describe('A COMPANY IS FOUNDED IN THE WALLET', () => {
   /* RED WHEN: saved keys older than ones this device has opened are founded over, which would drop a seat they no longer hold. */
   it('refuses saved keys older than ones this device has opened', async () => {
     const m = marks();
-    m.raise('usr_a', { counter: 9, digest: 'ab'.repeat(32) });
+    void m.raise('usr_a', { counter: 9, digest: 'ab'.repeat(32) });
     const held = sealKeyring({ accounts: {}, counter: 2 }, KEY);
     await expect(
       foundTheCompanyInTheWallet({

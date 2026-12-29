@@ -4,7 +4,9 @@ import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
 import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
 import type { HandOver } from 'vaults-web-shared/hand-over.js';
-import { inFlightInMemory, standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import { depositsInFlight } from 'vaults-web-shared/private-deposit-in-flight.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
+import { paymentsInFlight } from 'vaults-web-shared/vault-payment-in-flight.js';
 import type * as VaultRetireRoundModule from 'vaults-web-shared/vault-retire-round.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,9 +17,7 @@ import {
   anApprovalReach,
   aStepContext,
   intent as asked,
-  keptInMemory,
   refusedAs,
-  SECRETS_KEPT_NOWHERE,
   WORDS
 } from './a-company-reach.test-support.js';
 import type { ApproveProposalReach } from './approve-proposal.js';
@@ -40,6 +40,8 @@ type Carried = Awaited<ReturnType<Round['carryRetireHere']>>;
 /* The approvals the company asks: each round the stood-in raise leaves is read against them. */
 let company: { approvals: number; vaultThresholds: { vault: string; threshold: number }[] };
 const t = vi.hoisted(() => ({
+  /* The key this seat's wallet seals what it keeps on its way under. */
+  wrapping: '1a'.repeat(32),
   shared: [] as { act: string; named: RetireNamed | string }[],
   chain: {} as Record<string, RoundOnChain>,
   raised: null as null | Error,
@@ -88,6 +90,7 @@ vi.mock('vaults-web-shared/vault-retire-round.js', async (real) => {
 vi.mock('./vault-doors-here.js', async (real) => ({
   ...(await real<typeof VaultDoorsHereModule>()),
   vaultDoorsFor: () => ({
+    me: { wrappingSecret: t.wrapping },
     service: {},
     approvers: async () => ({}),
     handOver: t.handOver
@@ -164,16 +167,13 @@ const ctxOf = (i: ActIntent) => {
   });
   return { ctx, told, moves };
 };
-const NOTHING_KEPT = { get: async () => null };
 const reach = (over: Partial<ApproveProposalReach> = {}): ApproveProposalReach =>
   anApprovalReach({
     chain: () => aChainServing({}),
     pause: async () => undefined,
-    secrets: () => SECRETS_KEPT_NOWHERE,
     commitments: async () => MidnightCommitments,
     reachFor: async () => reachOf(),
     indexerHttp: 'https://indexer.example/api/v3/graphql',
-    inFlight: () => ({ deposits: NOTHING_KEPT, payments: inFlightInMemory<never>() }),
     ...over
   });
 const run = async (i: ActIntent, ctx: StepContext, r = reach()): Promise<void> => {
@@ -341,14 +341,18 @@ describe('THE DOORS A RETIRE ACTS THROUGH IN THE WALLET', () => {
     expect([sentBy, handed.over, t.called]).toEqual([[], false, []]);
   });
 
-  it("a retire approved through the one approval reads the deposits on their way from its own store, never from a payment's store in the same reach", async () => {
-    const depositOnItsWay = { get: async () => ({ vault: PAYROLL }) };
-    const shared = reach({
-      kept: keptInMemory,
-      inFlight: () => ({ deposits: depositOnItsWay, payments: inFlightInMemory<never>() })
-    });
-    const doors = retireDoorsFor(ctxOf(intent({})).ctx, reachOf(), shared, { over: false });
-    /* RED WHEN: a retire takes the one-off payment's store for its own, finds no deposits there, and retires a vault with a deposit still on its way into it. */
-    expect(doors.inFlight?.deposits).toBe(depositOnItsWay);
+  it('a retire reads the deposits and payments on their way from the store of the wallet that acts, whichever this window looks at', async () => {
+    const r = reachOf();
+    const { inFlight } = retireDoorsFor(ctxOf(intent({})).ctx, r, reach(), { over: false });
+    expect([await inFlight!.deposits.get(PAYROLL), await inFlight!.payments.get(PAYROLL)]).toEqual([null, null]);
+    const me = { wrappingSecret: t.wrapping };
+    const coin = { nonce: '01'.repeat(32), token: '02'.repeat(32), value: '5' };
+    const deposit = { coin, recordedAt: 0 };
+    const payment = { spent: coin, amount: '5', change: null, recordedAt: 0 };
+    await depositsInFlight(r.onDevice, me).claim(PAYROLL, deposit);
+    await paymentsInFlight(r.onDevice, me).claim(PAYROLL, payment);
+    /* RED WHEN: a retire looks in another store than its act's, finds nothing there, and retires a vault with money still on its way. */
+    expect(await inFlight!.deposits.get(PAYROLL)).toMatchObject(deposit);
+    expect(await inFlight!.payments.get(PAYROLL)).toMatchObject(payment);
   });
 });

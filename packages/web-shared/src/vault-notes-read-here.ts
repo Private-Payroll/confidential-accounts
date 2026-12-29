@@ -39,7 +39,10 @@ export async function nonceSecretsHere(
 export async function coinsKeptFor(doors: RebuildDoors, vault: Hex, said: string[]): Promise<readonly CoinKept[]> {
   let kept: readonly CoinKept[] = [];
   try {
-    kept = (await doors.kept?.coins(vault)) ?? [];
+    const here = await doors.kept?.coins(vault);
+    kept = here?.coins ?? [];
+    if (here !== undefined && here.unread > 0)
+      said.push(`${here.unread} of the coins this device keeps for this vault could not be read`);
   } catch (e) {
     said.push(`the coins this device keeps for this vault were not read: ${failedSaying(e)}`);
   }

@@ -11,13 +11,13 @@ import {
 } from 'vaults-core/midnight/company-nonce-secret.js';
 import { sealSecretCopy, type SecretReader } from 'vaults-core/midnight/on-chain-seal.js';
 import type { WireRecord } from 'vaults-core/midnight/sealed-record-wire.js';
-import { MemorySealedPoolStore, type SealedPool } from 'vaults-core/midnight/vault-pool.js';
+import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
 import { type ASeat, aSeat, readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { depositCoinOnThisDevice, VaultSecretBeingChanged } from './deposit-on-device.js';
 import type * as SealingKeysHereModule from './sealing-keys-here.js';
-import type { RunKept } from './vault-doors.js';
+import { secretsKeptInMemory } from './secrets-kept-in-memory.test-support.js';
 import {
   builder as unansweredWorker,
   pacing,
@@ -169,28 +169,6 @@ vi.mock('./sealing-keys-here.js', async (orig) => {
 const { vaultSecretsRotatedHere } = await import('./vault-secret-rotated-here.js');
 type RotationDoors = Parameters<typeof vaultSecretsRotatedHere>[0];
 
-/** A wallet's kept secrets and trees, in memory. */
-const aWallet = () => {
-  const kept = new Map<string, SealedPool>();
-  const runs = new Map<string, RunKept[]>();
-  return {
-    kept,
-    runs,
-    keep: async (v: Hex, r: SealedPool) => {
-      kept.set(v, r);
-    },
-    held: async (v: Hex) => kept.get(v) ?? null,
-    drop: async (v: Hex) => {
-      kept.delete(v);
-    },
-    keepRun: async (v: Hex, r: RunKept) => {
-      runs.set(`${v}:${r.commitment}`, [...(runs.get(`${v}:${r.commitment}`) ?? []), r]);
-    },
-    runHeld: async (v: Hex, c: Hex) => runs.get(`${v}:${c}`)?.at(-1) ?? null,
-    runsHeld: async (v: Hex, c: Hex) => runs.get(`${v}:${c}`) ?? []
-  };
-};
-
 /** The stand-in chain's removal count before it set a secret: the count its run was raised at. */
 const secretSetOf = (commitment: string) => chain.setAt.get(commitment) ?? 0;
 
@@ -201,7 +179,7 @@ const storesFor = () => {
 
 /** Ada's device: her records, her wallet, and the chain as her worker reads it. */
 const adasDevice = (records = storesFor()) => {
-  const wallet = aWallet();
+  const wallet = secretsKeptInMemory();
   const worker: VaultBuilderClient = {
     ...unansweredWorker([]),
     secretSetAt: async (i) => secretSetOf(i.commitment),
@@ -365,7 +343,7 @@ describe("a vault's secret, changed after a signer is removed", () => {
       needed: 2
     });
     Object.assign(chain, { approvals: 1, needed: 3 });
-    const kept = openNonceSecrets(wallet.kept.get(VAULT)!, VAULT, ADA);
+    const kept = openNonceSecrets([...wallet.kept.values()][0]!, VAULT, ADA);
     expect(kept.secrets.slice(0, 1), "RED WHEN: the wallet's record of the new secret drops an earlier secret").toEqual(
       [s1]
     );
@@ -496,6 +474,40 @@ describe("a vault's secret, changed after a signer is removed", () => {
     expect(filed.removals, 'RED WHEN: the count is carried for a secret a signer who left opens').toBe(2);
   });
 
+  it('A SECRET WHOSE RUN CANNOT BE READ HERE IS NEVER USED AGAIN, AND DOES NOT STOP THE CHANGE: A FRESH ONE IS MADE', async () => {
+    const { doors, records } = adasDevice();
+    started(records);
+    Object.assign(chain, { removals: 1, stayers: [readerOf(ADA), readerOf(BO)], needed: 2 });
+    expect((await vaultSecretsRotatedHere(doors, [VAULT], 'raise'))[0]!.state).toBe('awaiting-approvals');
+    Object.assign(chain, { needed: 1, approvals: 1, pending: null });
+    const unread = { ...doors, secretKeptHere: { ...doors.secretKeptHere!, runsHeld: async () => null } };
+    const [out] = await vaultSecretsRotatedHere(unread, [VAULT], 'raise');
+    expect(out!.state, 'RED WHEN: one unreadable run stops the change of the secret on this device for good').toBe(
+      'rotated'
+    );
+    expect(chain.raised[1], 'RED WHEN: a secret is raised again though who holds it is not known').not.toBe(
+      chain.raised[0]
+    );
+    expect((await newest(records, ADA)).secrets.at(-1)).toBe(chain.raised[1]);
+  });
+
+  it('WHERE THE CHAIN ALREADY HOLDS THE SECRET OF A RUN THAT CANNOT BE READ, THE PERSON IS TOLD A NEW ONE IS OWED AND WHY', async () => {
+    const { doors, records, wallet } = adasDevice();
+    started(records);
+    const s2 = newNonceSecret();
+    await wallet.keepRun(VAULT, treeOf(VAULT, s2, [readerOf(ADA), readerOf(BO), readerOf(CAROL)], chain.commitment));
+    Object.assign(chain, { commitment: commitmentOf(s2), secret: s2, copiesTo: [pk(ADA), pk(BO), pk(CAROL)] });
+    const unread = { ...doors, secretKeptHere: { ...wallet, runsHeld: async () => null } };
+    const [out] = await vaultSecretsRotatedHere(unread, [VAULT], 'finish');
+    expect(out, 'RED WHEN: copies are written from a run that was not read, or nothing is said').toMatchObject({
+      state: 'owed',
+      why: expect.stringMatching(
+        /sealed copies are not all written, and a signer who left may open them; a signer who stays/
+      )
+    });
+    expect(chain.copies).toBe(0);
+  });
+
   it('A COUNT RE-FILE IS REFUSED WHEN A KEPT RUN OF THE SECRET NAMES A SIGNER WHO LEFT, THOUGH THE RECORD DOES NOT', async () => {
     const { doors, records, wallet } = adasDevice();
     const s1 = started(records, [ADA, BO]);
@@ -580,7 +592,7 @@ describe("a vault's secret, changed after a signer is removed", () => {
     });
     await vaultSecretsRotatedHere(doors, [VAULT], 'raise');
     expect(
-      () => openNonceSecrets(wallet.kept.get(VAULT)!, VAULT, BO),
+      () => openNonceSecrets([...wallet.kept.values()][0]!, VAULT, BO),
       'RED WHEN: the kept record is wrapped to a signer the run left out'
     ).toThrow(/no copy is sealed/);
   });

@@ -1,3 +1,4 @@
+/** The send engine's steps, in order. */
 import { nativeToken, shieldedToken } from '@midnightntwrk/ledger-v9';
 import type { WalletFacade } from '@midnightntwrk/wallet-sdk';
 import type { BalancingRecipe, CombinedTokenTransfer } from '@midnightntwrk/wallet-sdk/facade';
@@ -5,12 +6,25 @@ import { MidnightBech32m, ShieldedAddress, UnshieldedAddress } from '@midnightnt
 import { Predicate } from 'effect';
 import { firstValueFrom } from 'rxjs';
 import { poolRefusalOf } from 'vaults-core/midnight/node-refusal.js';
+import { withinItsTime } from 'vaults-core/midnight/payer-time.js';
 import { causesOf, submissionRejectionOf } from 'vaults-core/midnight/wallet-sdk-failure.js';
 
 import { describeFailure } from '../lib/failure-text.js';
-import type { PendingOutcome } from './pending.js';
-import { lookedAt } from './pending.js';
-import { LOOK_EVERY_MS, watchedOnTheChain } from './seen-on-the-chain.js';
+import {
+  type AtThePress,
+  lookedAt,
+  outcomeOfAnswer,
+  type PendingOutcome,
+  type SendRefusal,
+  SendRefused
+} from './pending.js';
+import {
+  answerFor,
+  type ChainReader,
+  LOOK_EVERY_MS,
+  SHOWN_ONCE_FINAL_MS,
+  watchedOnTheChain
+} from './seen-on-the-chain.js';
 import type { SendDoors, SendFacts, SendPlan, SendStage, SendState } from './send.js';
 import { recipientBech32 } from './send.js';
 import { feeFromRecipe, identifiersOf, unshieldedStarsTo, unsignedUnshieldedInputs } from './send-recipe.js';
@@ -23,8 +37,14 @@ import { feeFromRecipe, identifiersOf, unshieldedStarsTo, unsignedUnshieldedInpu
 /** How long a silent submission is given before the screen says the outcome is not known yet. */
 export const SUBMIT_QUIET_MS = 45_000;
 
+const HOUR_MS = 60 * 60 * 1000;
+/** A final payment is shown within moments, and the person is waiting. */
+const ONCE_FINAL_LOOK_EVERY_MS = 1_000;
+
 /** One send's own state: what it tells the screen, its clock, the person's choice and the watch on the chain. */
 export interface SendRun {
+  /** When the person pressed Send, epoch ms. */
+  readonly pressedAt: number;
   readonly tell: (state: SendState) => void;
   readonly enterStage: (stage: SendStage) => void;
   readonly leaveStages: () => void;
@@ -74,6 +94,7 @@ export function sendRun(onState: (state: SendState) => void): SendRun {
   };
 
   return {
+    pressedAt: Date.now(),
     tell,
     enterStage,
     leaveStages,
@@ -107,7 +128,16 @@ export interface Confirmed {
   readonly recipe: BalancingRecipe;
   readonly facts: SendFacts;
   readonly ttl: Date;
+  /** The records of this same payment that were here at the press. */
+  readonly before: AtThePress;
 }
+
+/** Gives back the coins a payment set aside. It is best effort: what stopped the payment is told either way. */
+const released = async (facade: WalletFacade, booked: Parameters<WalletFacade['revert']>[0]): Promise<void> => {
+  await facade.revert(booked).catch((cause: unknown) => {
+    console.warn('The coins of a payment that was not sent are given back only when its hour is over.', cause);
+  });
+};
 
 /** Reads the transaction the coins were booked for; a read that throws releases the booking, as nothing was sent. */
 const readOrRelease = async <T>(
@@ -118,9 +148,7 @@ const readOrRelease = async <T>(
   try {
     return read();
   } catch (e) {
-    await facade.revert(booked).catch(() => {
-      /* release is best effort; the refusal still tells */
-    });
+    await released(facade, booked);
     throw e;
   }
 };
@@ -156,38 +184,45 @@ const outputOf = (plan: SendPlan): CombinedTokenTransfer => {
       };
 };
 
+/** Tells why a payment stopped before it left, with the technical text beside the words. */
+function toldRefused({ tell, leaveStages }: SendRun, refused: SendRefused): null {
+  const details = refused.cause === undefined ? {} : { details: describeFailure(refused.cause) };
+  leaveStages();
+  tell({ name: 'refused', code: refused.code, message: refused.message, ...details });
+  return null;
+}
+
+/** What was thrown, as a refusal: one of ours as it is, and any other as the one named here. */
+const asRefusal = (cause: unknown, code: SendRefusal): SendRefused =>
+  cause instanceof SendRefused ? cause : new SendRefused(code, { cause });
+
 /** Balances the payment, reads back what it will do and asks the person; null when it was refused or cancelled. */
 export async function balancedAndConfirmed(run: SendRun, doors: SendDoors, plan: SendPlan): Promise<Confirmed | null> {
   const { tell, enterStage, leaveStages } = run;
-  /* A person who believes a payment failed sends it again: while the same recipient and amount is unresolved,
-   * the payment is refused before any wallet is reached. */
-  if (doors.pending?.duplicateUnresolved(recipientBech32(plan.recipient), plan.stars)) {
-    tell({
-      name: 'refused',
-      message:
-        'You already sent this exact payment, to the same person for the same amount, and its result is not known ' +
-        'yet. Sending it again could pay twice. This wallet is watching the first one and it shows on the home ' +
-        'screen. When it shows as sent or failed, you can send this payment again.'
-    });
-    return null;
+  enterStage('starting');
+  /* A person who believes a payment failed sends it again, so the records are asked before any wallet is reached. */
+  const payment = { recipientBech32: recipientBech32(plan.recipient), stars: plan.stars };
+  let before: AtThePress;
+  try {
+    before = await doors.pending.atThePress(payment);
+  } catch (e) {
+    return toldRefused(run, asRefusal(e, 'not-read'));
   }
 
-  /* STARTING — what does this wallet hold, right now? */
-  enterStage('starting');
   const facade = await doors.facade();
-  const before = await facade.waitForSyncedState();
+  const holds = await facade.waitForSyncedState();
   const now = facade.clock.now();
   const nightBefore =
     plan.recipient.kind === 'unshielded'
-      ? (before.unshielded.balances[nativeToken().raw] ?? 0n)
-      : (before.shielded.balances[shieldedToken().raw] ?? 0n);
-  const dustBefore = before.dust.balance(now);
+      ? (holds.unshielded.balances[nativeToken().raw] ?? 0n)
+      : (holds.shielded.balances[shieldedToken().raw] ?? 0n);
+  const dustBefore = holds.dust.balance(now);
 
   /* The confirmation is read from the recipe the facade builds and balances. */
   enterStage('balancing');
   const output = outputOf(plan);
-  /* A transaction not on chain past its TTL can never land, which is what lets an unknown outcome end as a fact. */
-  const ttl = new Date(facade.clock.now().getTime() + (doors.ttlMs ?? 60 * 60 * 1000));
+  /* A transaction not on chain past its TTL can never land, so the watch on it comes to an end. */
+  const ttl = new Date(facade.clock.now().getTime() + (doors.ttlMs ?? HOUR_MS));
   const recipe = await facade.transferTransaction([output], { ttl });
 
   /* READ BACK what will actually happen. */
@@ -201,17 +236,9 @@ export async function balancedAndConfirmed(run: SendRun, doors: SendDoors, plan:
     /* A transaction that does not pay what the plan said is a defect in this wallet, and no person is asked to
      * approve it. */
     if (stars !== plan.stars) {
-      await facade.revert(recipe).catch(() => {
-        /* release is best effort */
-      });
-      tell({
-        name: 'refused',
-        message:
-          'the transaction this wallet built does not pay what was asked: ' +
-          `the form said ${plan.stars} STARs and the transaction says ${stars}. ` +
-          'That is a defect in this wallet, nothing was sent, and no money moved.'
-      });
-      return null;
+      await released(facade, recipe);
+      const cause = `the form said ${plan.stars} STARs and the transaction says ${stars}`;
+      return toldRefused(run, new SendRefused('went-wrong', { cause: new Error(cause) }));
     }
   }
   const facts: SendFacts = {
@@ -226,18 +253,22 @@ export async function balancedAndConfirmed(run: SendRun, doors: SendDoors, plan:
     dustAfter: dustBefore - feeSpecks
   };
 
+  /* A record lives one day past its payment's hour, so a press this old could outlive the record of its double. */
+  if (Date.now() - run.pressedAt > HOUR_MS) {
+    await released(facade, recipe);
+    return toldRefused(run, new SendRefused('started-long-ago'));
+  }
+
   /* Nothing is signed, proved or sent yet, so cancelling releases the coins the balancer booked. */
   leaveStages();
   tell({ name: 'confirm', facts });
   const choice = await run.choice();
   if (choice === 'cancel') {
-    await facade.revert(recipe).catch(() => {
-      /* release is best effort */
-    });
+    await released(facade, recipe);
     tell({ name: 'cancelled' });
     return null;
   }
-  return { facade, recipe, facts, ttl };
+  return { facade, recipe, facts, ttl, before };
 }
 
 /** What the second step hands on: the signed recipe and its proved transaction. */
@@ -252,44 +283,27 @@ export async function authorisedAndProven(
   doors: SendDoors,
   { facade, recipe }: Confirmed
 ): Promise<Proven | null> {
-  const { tell, enterStage, leaveStages } = run;
+  const { enterStage } = run;
   /* Signed after the person says yes, since a signature is the authorisation, and before proving, since
    * `finalizeRecipe` binds the intent and a bound intent takes no signature. */
   enterStage('signing');
   let signed: BalancingRecipe;
   try {
     signed = await facade.signRecipe(recipe, doors.signSegment());
-  } catch (e) {
-    leaveStages();
-    await facade.revert(recipe).catch(() => {
-      /* release is best effort */
-    });
-    tell({
-      name: 'refused',
-      message:
-        `this payment could not be authorised: ${describeFailure(e)}. ` +
-        'Nothing was sent and no money moved; the coins are released.'
-    });
-    return null;
+  } catch (cause) {
+    await released(facade, recipe);
+    return toldRefused(run, new SendRefused('went-wrong', { cause }));
   }
 
   /* Counted, not trusted: the simulator accepts an unshielded transfer with no signatures, which the chain refuses,
    * so the wallet checks before spending minutes on a proof. */
   const unsigned = unsignedUnshieldedInputs(signed);
   if (unsigned > 0) {
-    leaveStages();
-    await facade.revert(recipe).catch(() => {
-      /* release is best effort */
-    });
-    tell({
-      name: 'refused',
-      message:
-        `this wallet built a payment with ${unsigned} unshielded ` +
-        `${unsigned === 1 ? 'input that carries' : 'inputs that carry'} no ` +
-        'signature, and the chain refuses such a transaction. That is a defect ' +
-        'in this wallet. Nothing was sent and no money moved.'
-    });
-    return null;
+    await released(facade, recipe);
+    return toldRefused(
+      run,
+      new SendRefused('went-wrong', { cause: new Error(`${unsigned} of its inputs carry no signature`) })
+    );
   }
 
   /* A proof that fails is released by the facade itself, so nothing is released here. */
@@ -297,15 +311,8 @@ export async function authorisedAndProven(
   let finalized;
   try {
     finalized = await facade.finalizeRecipe(signed);
-  } catch (e) {
-    leaveStages();
-    tell({
-      name: 'refused',
-      message:
-        `the proof could not be built: ${describeFailure(e)}. Nothing was ` +
-        'sent and no money moved; the coins are released.'
-    });
-    return null;
+  } catch (cause) {
+    return toldRefused(run, new SendRefused('went-wrong', { cause }));
   }
 
   /* Checked before submission, with every check the facade offers, while nothing moved is still true. */
@@ -314,70 +321,64 @@ export async function authorisedAndProven(
       flags: { enforceBalancing: true, verifySignatures: true, enforceLimits: true },
       blockData: signed.blockData ?? recipe.blockData
     });
-  } catch (e) {
-    leaveStages();
-    await facade.revert(finalized).catch(() => {
-      /* release is best effort */
-    });
-    tell({
-      name: 'refused',
-      message:
-        `the finished transaction failed its own pre-flight check: ` +
-        `${describeFailure(e)}. It was NOT submitted; nothing moved.`
-    });
-    return null;
+  } catch (cause) {
+    await released(facade, finalized);
+    return toldRefused(run, new SendRefused('went-wrong', { cause }));
   }
   return { signed, finalized };
 }
 
-/** Writes the payment down before the network is touched; false, with the coins released, when it could not be. */
+/** Writes the payment down before the network is touched; false, with the coins released, when it was refused. */
 async function writtenDownFirst(
   run: SendRun,
   doors: SendDoors,
-  plan: SendPlan,
-  { facade, facts }: Pick<Confirmed, 'facade' | 'facts'>,
+  { facade, facts, ttl, before }: Confirmed,
   finalized: Proven['finalized'],
-  identifiers: string[],
-  ttlAt: number
+  identifiers: readonly string[]
 ): Promise<boolean> {
-  const { tell, leaveStages } = run;
-  if (doors.pending) {
-    try {
-      doors.pending.write({
-        identifiers,
-        kind: plan.recipient.kind,
-        recipientBech32: recipientBech32(plan.recipient),
-        stars: facts.stars,
-        feeSpecks: facts.feeSpecks,
-        ttlAt
-      });
-    } catch (e) {
-      leaveStages();
-      await facade.revert(finalized).catch(() => {
-        /* release is best effort */
-      });
-      tell({
-        name: 'refused',
-        message:
-          'This payment was not sent because this wallet could not save a record of it first. Without that ' +
-          'record nobody could tell later whether the money moved. Nothing moved.',
-        details: describeFailure(e)
-      });
-      return false;
-    }
+  const { kind, recipientBech32: to, stars, feeSpecks } = facts;
+  const draft = { identifiers, kind, recipientBech32: to, stars, feeSpecks, ttlAt: ttl.getTime() };
+  try {
+    await doors.pending.write(draft, before);
+    return true;
+  } catch (e) {
+    await released(facade, finalized);
+    toldRefused(run, asRefusal(e, 'not-saved'));
+    return false;
   }
-  return true;
+}
+
+/** Notes how a payment ended. It has left, so a record that cannot be changed now is left to the next look at the chain. */
+function settledOnRecord({ pending }: SendDoors, key: string, outcome: PendingOutcome): void {
+  pending.settle(key, outcome).catch((cause: unknown) => {
+    console.warn('The outcome of a payment could not be written down. The home screen looks again.', cause);
+  });
+}
+
+/** Final says a block holds the payment, not that its own part held: the chain shows that a moment later, or null. */
+async function shownOnceFinal(
+  chain: ChainReader | undefined,
+  identifiers: readonly string[]
+): Promise<PendingOutcome | null> {
+  if (chain === undefined) return null;
+  /* No block time is handed over, so only a payment that was found is judged here. */
+  const look = async () => outcomeOfAnswer({ ttlAt: 0 }, await answerFor(identifiers, chain.status), null);
+  const watch = watchedOnTheChain(look, ONCE_FINAL_LOOK_EVERY_MS);
+  const first = look().then((seen) => seen ?? watch.answered);
+  const shown = await withinItsTime(first, SHOWN_ONCE_FINAL_MS, () => null);
+  watch.stop();
+  return shown;
 }
 
 /** Writes the payment down, submits it and watches the chain until it has an answer. */
 export async function submittedAndWatched(
   run: SendRun,
   doors: SendDoors,
-  plan: SendPlan,
-  { facade, facts, ttl }: Confirmed,
+  confirmed: Confirmed,
   { finalized }: Proven
 ): Promise<void> {
   const { tell, enterStage, leaveStages, stopWatching } = run;
+  const { facade, facts, ttl } = confirmed;
   /* From here a transaction can land without this wallet hearing: only a refusal at the node's door is told as failed,
    * any other failure as not known yet. */
   enterStage('submitting');
@@ -385,29 +386,26 @@ export async function submittedAndWatched(
   const identifiers = await readOrRelease(facade, finalized, () => identifiersOf(finalized));
   const ttlAt = ttl.getTime();
   const pendingKey = identifiers[0] ?? '';
-  if (!(await writtenDownFirst(run, doors, plan, { facade, facts }, finalized, identifiers, ttlAt))) return;
+  if (!(await writtenDownFirst(run, doors, confirmed, finalized, identifiers))) return;
 
   /* Once the outcome is not known, the chain is asked by identifier until it answers or the TTL has passed;
    * leaving the screen stops only this watcher, and the home screen carries on. */
-  const sendFacts = facts;
   let settled = false;
   const settleAs = (outcome: PendingOutcome, details?: string): void => {
     settled = true;
     stopWatching();
     leaveStages();
-    try {
-      doors.pending?.settle(pendingKey, outcome);
-    } catch {
-      /* the state below still tells */
-    }
+    settledOnRecord(doors, pendingKey, outcome);
     if (outcome.name === 'sent') {
-      tell({ name: 'sent', txId: pendingKey, facts: sendFacts });
+      tell({ name: 'sent', txId: pendingKey, facts });
+    } else if (outcome.name === 'unconfirmed') {
+      tell({ name: 'unconfirmed', identifiers, facts });
     } else {
       tell({
         name: 'failed',
         identifiers,
-        facts: sendFacts,
-        message: outcome.reason.charAt(0).toUpperCase() + outcome.reason.slice(1),
+        facts,
+        message: outcome.reason,
         ...(details === undefined ? {} : { details })
       });
     }
@@ -422,34 +420,35 @@ export async function submittedAndWatched(
     });
   };
 
+  const notKnownYet = (told: {
+    readonly message: string;
+    readonly code?: 'final';
+    readonly details?: string;
+  }): void => {
+    /* The stage's clock is stopped first, or its next tick would take these words off the screen. */
+    leaveStages();
+    tell({ name: 'unknown', identifiers, facts, stillWaiting: true, ...told });
+    startWatching();
+  };
+
   const submitted = facade.submitTransaction(finalized);
   const quiet = setTimeout(() => {
-    tell({
-      name: 'unknown',
-      identifiers,
-      facts: sendFacts,
-      stillWaiting: true,
+    notKnownYet({
       message:
-        `The network has not answered in ${Math.round(quietMs / 1000)} seconds. The payment was handed over and ` +
-        'may still go through. This wallet keeps checking and will show the result here and on the home screen, ' +
-        'even if you close this page. Do not send this payment again: the wallet will refuse it until the result ' +
-        'is known.'
+        'The network has not answered yet. The payment may still go through. Do not send it again. The wallet ' +
+        'checks while it is open and shows the result on the home screen.'
     });
-    startWatching();
   }, quietMs);
   try {
-    const txId = await submitted;
+    await submitted;
     clearTimeout(quiet);
     /* What the chain showed stands: a later answer of the submission never replaces it. */
     if (settled) return;
-    stopWatching();
-    leaveStages();
-    try {
-      doors.pending?.settle(pendingKey, { name: 'sent', at: Date.now() });
-    } catch {
-      /* told below */
-    }
-    tell({ name: 'sent', txId, facts: sendFacts });
+    const shown = await shownOnceFinal(doors.chain, identifiers);
+    if (settled) return;
+    if (shown === null)
+      notKnownYet({ code: 'final', message: 'The node called the payment final and the chain shows none.' });
+    else settleAs(shown);
   } catch (e) {
     clearTimeout(quiet);
     if (settled) return;
@@ -460,11 +459,7 @@ export async function submittedAndWatched(
       settleAs({ name: 'failed', at: Date.now(), reason: notIncludedWords(rejection, back) }, describeFailure(e));
       return;
     }
-    tell({
-      name: 'unknown',
-      identifiers,
-      facts: sendFacts,
-      stillWaiting: true,
+    notKnownYet({
       message:
         (refusal === null
           ? 'This payment was handed to the network, but no answer came back. '
@@ -474,11 +469,9 @@ export async function submittedAndWatched(
           ? 'The money shows in this wallet again for now, and leaves it if the payment goes through. '
           : 'The money for this payment stays held in this wallet until the answer is known, so your balance may ' +
             'leave it out for now. ') +
-        'This wallet keeps checking with the network until it knows, and the payment stays on the home screen either ' +
-        'way. Do not send this payment again: the wallet will refuse it while this one is waiting for its answer.',
+        'Do not send it again. The wallet checks while it is open and shows the result on the home screen.',
       details: describeFailure(e)
     });
-    startWatching();
   }
 }
 

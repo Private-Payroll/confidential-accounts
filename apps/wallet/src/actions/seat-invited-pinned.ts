@@ -1,4 +1,5 @@
-/** The joiner's pin and its private registry entry, wherever an invited seat's admission ends. */
+/** What an invited seat's admission does wherever it ends: the joiner's pin, its private registry entry, and the seats
+ * of earlier invitations nobody took let go. */
 import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
 import { signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 
@@ -7,17 +8,13 @@ import type { StepContext } from './definition.js';
 import { registryEntryOwed, registryWriteThrough, type SeatToEnter } from './registry-entry.js';
 import type { SeatInvitedReach } from './seat-invited-reach.js';
 import type { Seat } from './seat-invited-seat-found.js';
+import { seatsNeverTakenLetGo } from './seats-never-taken.js';
 
 /**
  * Pins the company to the account the person confirmed once the chain seats the seat, and names its registry entry
  * owed once the seat is saved; a failed read of the account's holders leaves both for the next reach of the company.
  */
-export async function pinnedAndOwedHere(
-  reach: SeatInvitedReach,
-  ctx: StepContext,
-  company: string,
-  s: Seat
-): Promise<void> {
+async function pinnedAndOwedHere(reach: SeatInvitedReach, ctx: StepContext, company: string, s: Seat): Promise<void> {
   const label = readCompanyLabel(ctx.intent.fields['company']);
   const account = readAccountAddress(ctx.intent.fields['account']);
   if (label === null || account === null || ctx.keyring === null) return;
@@ -62,5 +59,25 @@ export async function pinnedAndOwedHere(
       },
       seat
     );
+  });
+}
+
+/** Ends an admission: the pin and the entry first, then any seat kept here for an earlier invitation nobody took. */
+export async function admissionEnded(
+  reach: SeatInvitedReach,
+  ctx: StepContext,
+  company: string,
+  s: Seat
+): Promise<void> {
+  await pinnedAndOwedHere(reach, ctx, company, s);
+  const label = readCompanyLabel(ctx.intent.fields['company']);
+  const account = readAccountAddress(ctx.intent.fields['account']);
+  if (label === null || account === null) return;
+  await seatsNeverTakenLetGo(ctx, {
+    accountId: company,
+    label,
+    account,
+    builder: reach.builder(),
+    chain: reach.chain()
   });
 }

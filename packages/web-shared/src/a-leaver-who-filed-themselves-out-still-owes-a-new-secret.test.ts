@@ -122,7 +122,7 @@ const adasDevice = (records: ReturnType<typeof storesFor>, key = ADA) =>
     records,
     secretKeptHere: {
       keep: async () => undefined,
-      held: async () => null,
+      held: async () => ({ records: [], unread: 0 }),
       drop: async () => undefined,
       keepRun: async () => undefined,
       runsHeld: async (): Promise<RunKept[]> => []

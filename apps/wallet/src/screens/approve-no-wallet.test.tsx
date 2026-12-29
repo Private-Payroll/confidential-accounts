@@ -1,24 +1,12 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://identity.payroll.example/"}
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '../testing/render.js';
-import { IDBFactory } from 'fake-indexeddb';
 
-/**
- * **AN INVITEE WITH NO WALLET, AND THE WINDOW THAT OPENED FOR THEM.**
- *
- * The hiring journey works — **for somebody who already has
- * a wallet.** This file is the other case, which is nearly everybody: a person
- * who has just been hired, opening a link a colleague sent them, in a browser
- * with nothing in it.
- *
- * **TWO THINGS HAVE TO BE TRUE AND ONLY ONE OF THEM IS WORDS.** The screen has
- * to say what state this is, and the wallet has to tell the page that opened it
- * that somebody is here — because the asking side gives a wallet twenty seconds
- * to say so, and twenty seconds is a page load rather than a first-time person
- * reading a screen and making a passkey. `screens/approve-entry.tsx` carries
- * the argument.
- */
+import { messageFrom } from '../testing/a-message.js';
+import { cleanup, render, screen, waitFor } from '../testing/render.js';
+
+/** A window opened for a request in a browser with no wallet: the screen says so and offers to make one, and the
+ * page that asked is told that a wallet listens. */
 
 /* The page this wallet is built to answer: a window opened by any other page is answered nothing. */
 vi.hoisted(() => {
@@ -26,7 +14,7 @@ vi.hoisted(() => {
 });
 
 vi.mock('midnight-identity/browser', () => ({
-  ensureBuffer: (): void => {},
+  ensureBuffer: (): void => undefined,
   passkeysAvailable: (): boolean => true,
   createPasskey: vi.fn(),
   usePasskey: vi.fn()
@@ -36,15 +24,16 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
-import { READY_PING } from 'midnight-identity/profile/channel';
-import type { ChannelWindow } from 'midnight-identity/profile/channel';
 import { newSecret } from 'midnight-identity/keys/derivation';
-import { App } from '../app.js';
-import { ApproveEntry } from './approve-entry.js';
-import { SessionProvider } from '../session.js';
-import { savePasskey, saveSecret } from '../accounts/storage.js';
-import { ORIGINAL_SLOT } from '../accounts/wallets-held.js';
 import type { Passkey } from 'midnight-identity/passkey/verify';
+import type { ChannelWindow } from 'midnight-identity/profile/channel';
+import { READY_PING } from 'midnight-identity/profile/channel';
+import { openTheStore } from 'vaults-web-shared/the-wallets-store.js';
+
+import { App } from '../app.js';
+import { SessionProvider } from '../session.js';
+import { aFreshBrowser, aWalletHere } from '../testing/wallets-here.js';
+import { ApproveEntry } from './approve-entry.js';
 
 const NOW = 1_755_000_000_000;
 const ASKER = 'https://payroll.example';
@@ -78,11 +67,10 @@ const withAnOpener = (): void => {
   });
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup();
-  localStorage.clear();
   window.location.hash = '#/approve';
-  (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
+  await aFreshBrowser();
   withAnOpener();
 });
 
@@ -94,56 +82,40 @@ const mount = (): void => {
   );
 };
 
-describe('§1 — a window opened for a request, with no wallet in it', () => {
+describe('a window opened for a request, with no wallet in it', () => {
   it('SAYS SO, AND OFFERS TO MAKE ONE HERE', () => {
-    /*
-     * **THE STATE HAD NO WORDS AND THIS IS THEM.** The ordinary welcome screen
-     * is a correct screen for somebody who wandered in and the wrong one for
-     * somebody whose employer's page is waiting behind this window: it says
-     * nothing about a question being asked, so a person who has been told to
-     * approve something reads a product pitch and closes it.
-     *
-     * The heading is asserted as well as its absence, because *the old screen
-     * is gone* and *the right screen is here* are two different facts and only
-     * one of them is worth anything.
-     */
+    /* The ordinary welcome says nothing of the page that waits behind this window. */
     mount();
     expect(screen.getByText('You have no wallet yet.')).toBeTruthy();
     expect(screen.getByText('Create your wallet')).toBeTruthy();
     expect(screen.queryByText('Your wallet on Midnight.')).toBeNull();
-    /* And the thing a person actually worries about at this moment: where the
-     * offer they were reading has gone. The wallet is a dialog, so it
-     * has gone nowhere. */
+    /* And where the offer they were reading has gone: nowhere. */
     expect(screen.getByText(/still open behind this window/)).toBeTruthy();
   });
 
+  it('TELLS IT THE SAME WHERE THE WALLETS CANNOT BE READ, SINCE AN ASK MAY NEED NONE', async () => {
+    openTheStore(() => {
+      throw new DOMException('', 'SecurityError');
+    });
+    mount();
+    await screen.findByText('This browser will not open your wallet');
+    // RED WHEN: a page's ask waits for wallets that are not read, or cannot be
+    expect(posted.map((p) => p.message)).toContainEqual({ schema: READY_PING });
+  });
+
   it('AND TELLS THE ASKING PAGE A WALLET IS LISTENING, SO THE OFFER IS NOT LOST', () => {
-    /*
-     * **THE HALF THAT IS NOT WORDS.** Before this, nothing was said to the
-     * opener from any phase but `unlocked`, so the asking page's twenty-second
-     * ready window expired while the person was reading — and a person who did
-     * exactly what the screen asked came back to an offer that had given up.
-     *
-     * The ping carries one constant string and nothing else, and goes only to
-     * the page origin the wallet was built to answer, so this asserts all three:
-     * that it was sent, where it went, and that it carried nothing.
-     */
+    /* The page gives up after twenty seconds with no word. The word carries one constant, and goes only to the page
+     * the wallet was built to answer. */
     mount();
     expect(posted.map((p) => p.message)).toContainEqual({ schema: READY_PING });
     /* RED WHEN: the ready ping goes to `*`, so any page that opened the wallet learns it is listening. */
     expect(posted.map((p) => p.target)).toEqual(posted.map(() => ASKER));
-    expect(posted.every((p) => Object.keys(p.message as object).length === 1)).toBe(true);
+    expect(posted.map((p) => p.message)).toEqual(posted.map(() => ({ schema: READY_PING })));
   });
 
   it('AND A BROWSER THAT HAS A WALLET STILL GETS ITS OWN SCREEN, LISTENING TOO', async () => {
-    /*
-     * The wrapper is not a replacement for the entry screens: `entryFor` is
-     * still the one decision about which screen a phase means. **What every
-     * phase gains is the ping** — a locked wallet is the ordinary case for a
-     * second ask, and it was inside the same twenty seconds.
-     */
-    savePasskey(passkeyFixture('cred-1'), ORIGINAL_SLOT);
-    await saveSecret(newSecret());
+    /* A locked wallet tells the page too: its entry screen stays as it is. */
+    await aWalletHere({ secret: newSecret(), passkeys: [passkeyFixture('cred-1')] });
     mount();
     await waitFor(() => {
       if (!screen.queryByText('Welcome back.')) throw new Error('waiting');
@@ -153,12 +125,8 @@ describe('§1 — a window opened for a request, with no wallet in it', () => {
   });
 
   it('NAMES THE PAGE THAT ASKED BY THE ORIGIN THE BROWSER OBSERVED', async () => {
-    /*
-     * The rule reaches here in the simplest possible form: the origin is a
-     * FACT the browser filled in, the name is a CLAIM the asking page chose,
-     * and there is nothing on this screen for a person to weigh a claim
-     * against — so the claim is not rendered at all and the fact is.
-     */
+    /* The origin is a fact the browser filled in; the name is the page's own claim, and nothing here lets a person
+     * weigh it. */
     const handlers: ((event: MessageEvent) => void)[] = [];
     const opener = {
       postMessage: () => {
@@ -180,18 +148,16 @@ describe('§1 — a window opened for a request, with no wallet in it', () => {
       </SessionProvider>
     );
     for (const h of handlers) {
-      h({
-        source: opener,
-        origin: ASKER,
-        data: {
+      h(
+        messageFrom(opener, ASKER, {
           schema: 'midnight-identity/disclosure-request/v1',
           kind: 'sign-in',
           requester: { name: 'Something Else Entirely', rdns: 'example.payroll' },
           purpose: 'So we know it is you.',
           nonce: 'n1',
           expiresAt: NOW + 60_000
-        }
-      } as unknown as MessageEvent);
+        })
+      );
     }
     await waitFor(() => {
       if (!screen.queryByText(new RegExp(ASKER))) throw new Error('waiting');
