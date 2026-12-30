@@ -122,14 +122,22 @@ export const aCoinSpent = (value: bigint, owner: string, segment = 0): L.ZswapOf
 const PERSON = L.ZswapSecretKeys.fromSeed(new Uint8Array(32).fill(7));
 
 /** A coin of `value` a person holds, spent from their own wallet's state in an offer of its own. */
-export const aPersonsCoinSpent = (value: bigint): L.ZswapOffer<L.PreProof> => {
+export const aPersonsCoinSpent = (value: bigint, segment = 0): L.ZswapOffer<L.PreProof> => {
   const coin = L.createShieldedCoinInfo(SHIELDED, value);
   const held = L.ZswapOutput.new(coin, 0, PERSON.coinPublicKey, PERSON.encryptionPublicKey);
   const wallet = new L.ZswapLocalState().apply(PERSON, L.ZswapOffer.fromOutput(held, SHIELDED, value));
   const [coinHeld] = wallet.coins;
   if (coinHeld === undefined) throw new Error("the person's wallet holds no coin to spend");
-  const [, input] = wallet.spend(PERSON, coinHeld, 0);
+  const [, input] = wallet.spend(PERSON, coinHeld, segment);
   return L.ZswapOffer.fromInput(input, SHIELDED, value);
+};
+
+/** A coin a person makes and spends in the same offer, with their own wallet's key. */
+export const aPersonsCoinMadeAndSpent = (): L.ZswapOffer<L.PreProof> => {
+  const coin = L.createShieldedCoinInfo(SHIELDED, 1n);
+  const output = L.ZswapOutput.new(coin, 0, PERSON.coinPublicKey, PERSON.encryptionPublicKey);
+  const [, transient] = new L.ZswapLocalState().spendFromOutput(PERSON, { ...coin, mt_index: 0n }, 0, output);
+  return L.ZswapOffer.fromTransient(transient);
 };
 
 /** A coin the contract `owner` makes and spends in the same offer. */

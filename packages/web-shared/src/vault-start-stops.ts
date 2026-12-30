@@ -194,3 +194,6 @@ export class VaultStartOwed extends Error {
     if (stoppedAt !== undefined) this.stoppedAt = stoppedAt;
   }
 }
+
+/** A change of this vault's secret is open already, or its raise may still land: that one is approved, and no second raised. */
+export class AnotherSecretOpen extends VaultStartOwed {}

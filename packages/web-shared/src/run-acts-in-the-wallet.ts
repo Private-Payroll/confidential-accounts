@@ -19,6 +19,14 @@ interface CompanyNamed {
   readonly called?: string;
 }
 
+/** A press that can pay may have this one payment proved on the person's own device. */
+export interface ProvedHere {
+  readonly provedOn?: 'device';
+}
+
+export const provedHere = ({ provedOn }: ProvedHere): Readonly<Record<string, string>> =>
+  provedOn === undefined ? {} : { provedOn };
+
 type ActOptions = { readonly onStep?: (at: StepAt) => void };
 
 const askedOfTheWallet = (
@@ -45,7 +53,7 @@ export type RunList = (typeof RUN_LIST)[keyof typeof RUN_LIST];
 const walletFormOf = (form: RunForm): string => (form === RUN_FORM.shielded ? 'private' : 'public');
 
 /** The leg of a run the page shows, as the pay-run act takes it: the wallet compares each of these with the run it opens, and pays nothing unless they agree. */
-interface PayRunAsk extends CompanyNamed {
+interface PayRunAsk extends CompanyNamed, ProvedHere {
   readonly proposal: string;
   readonly run: string;
   readonly period: string;
@@ -73,7 +81,8 @@ export function payRunInTheWallet(
     token: ask.token,
     form: walletFormOf(ask.form),
     payees: ask.payees.toString(),
-    total: ask.total.toString()
+    total: ask.total.toString(),
+    ...provedHere(ask)
   };
   return askedOfTheWallet(PAY_RUN, ask, fields, walletOrigin, opts, view);
 }
@@ -154,7 +163,7 @@ export function retryRunInTheWallet(
 
 const ONE_OFF = 'one-off-payment';
 
-interface OneOffAsk extends CompanyNamed {
+interface OneOffAsk extends CompanyNamed, ProvedHere {
   readonly vault: string;
   readonly token: string;
   readonly amount: bigint;
@@ -180,7 +189,8 @@ export function oneOffInTheWallet(
     payee: ask.payee,
     reason: ask.reason,
     ...(ask.payeeName === undefined ? {} : { payeeName: ask.payeeName }),
-    ...(ask.vendor === undefined ? {} : { vendor: ask.vendor })
+    ...(ask.vendor === undefined ? {} : { vendor: ask.vendor }),
+    ...provedHere(ask)
   };
   return askedOfTheWallet(ONE_OFF, ask, fields, walletOrigin, opts, view);
 }

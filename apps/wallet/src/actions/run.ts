@@ -4,7 +4,6 @@ import {
   ACT_ENDED_SCHEMA,
   ACT_REFUSED_CODE,
   ACT_REFUSED_KEY,
-  MOST_ACT_HANDED_OVER,
   MOST_ACT_STEPS,
   readOutcome
 } from 'midnight-identity/profile/channel';
@@ -17,9 +16,11 @@ import {
   actionLog,
   ActionStopped,
   cutAtStop,
+  cutFromOutside,
   DEADLINE_MARGIN_MS,
   HEARTBEAT_MS,
   heldThrough,
+  mayLandOnAStop,
   MOST_ACT_MS,
   PAGE_PATIENCE_MS,
   type Raced,
@@ -27,6 +28,7 @@ import {
   type RunEnded,
   type RunOf,
   type RunState,
+  type SeenOfTheSteps,
   thrown
 } from './action-run-shapes.js';
 import { actionSavedKeys } from './action-saved-keys.js';
@@ -70,13 +72,6 @@ import {
   StepViews,
   type StraightDoor
 } from './step-views.js';
-
-/** What the window shows of the steps: how each ended, whether proposing approves, and what the one running is doing. */
-interface SeenOfTheSteps {
-  readonly passed: StepEnd[];
-  proposingApproves?: boolean;
-  doing?: StepStage | undefined;
-}
 
 /**
  * Runs one action step by step over its ask's one channel, within the wallet's own deadline and limits, and always ends
@@ -336,7 +331,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     sentStraight += 1;
     views?.sent();
   };
-  const { confirm, confirmFee, confirmItsOwnFee } = actionConfirms({
+  const { confirm, confirmFee, confirmItsOwnFee, proveHereInstead } = actionConfirms({
     run,
     cut: cut.signal,
     now,
@@ -356,8 +351,8 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
     cut.abort();
     /* A stop counts a transaction this wallet sent itself as not confirmed, since it may be on the chain; an action that
      * ran to its end read back what it sent, so it ends with nothing unconfirmed. */
-    const mayLandOnAStop = Math.min(sentStraight, MOST_ACT_HANDED_OVER);
-    const mayLand = why === null ? 0 : mayLandOnAStop;
+    const mayLandYet = mayLandOnAStop(sentStraight, seen);
+    const mayLand = why === null ? 0 : mayLandYet.count;
     const answer: ActEnded = Object.freeze({
       schema: ACT_ENDED_SCHEMA,
       nonce: request.nonce,
@@ -380,6 +375,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       says: end.ended === 'done' ? (shownAtTheEnd[0] ?? null) : says,
       more: end.ended === 'done' ? shownAtTheEnd.slice(1) : shownAtTheEnd.filter(({ key }) => key === MARK_UNREAD),
       abandoned: !stepSettled,
+      ...(end.ended === 'done' ? {} : mayLandYet.held),
       listed: listedOnceOver(definition, request, where(), end)
     });
     let sent: ActEnded = mustBeRead(asItEnded(answer)) ? Object.freeze({ ...answer, stays: true as const }) : answer;
@@ -395,7 +391,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
         ended: 'stopped' as const,
         step,
         steps: total,
-        unconfirmed: mayLandOnAStop,
+        unconfirmed: mayLandYet.count,
         why: 'step-failed' as const,
         stays: true as const
       });
@@ -493,11 +489,14 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       held,
       at,
       signal: cut.signal,
+      timeLeft: () => deadline - now(),
       keyring: saved.savedKeysAt(at),
       tell,
       show,
       confirm,
       confirmFee: feeOfItsOwn ? confirmItsOwnFee : confirmFee,
+      proveHereInstead,
+      heldByAService: (notSentHere) => void (seen.heldByAService = notSentHere),
       sentByTheWallet,
       proposingApproves: (approves) => {
         seen.proposingApproves = approves;
@@ -555,17 +554,7 @@ export async function runAction(run: RunOf): Promise<RunEnded> {
       channel.step({ step: current, steps: total });
     }, HEARTBEAT_MS);
 
-    /* Resolves when the action is cut short from outside a step: Stop, or the deadline. */
-    const outside = new Promise<ActStop>((resolve) => {
-      const late = setTimeout(() => resolve('out-of-time'), Math.max(0, deadline - now()));
-      const stopped = (): void => {
-        clearTimeout(late);
-        resolve('stopped');
-      };
-      if (run.stop.aborted) stopped();
-      else run.stop.addEventListener('abort', stopped, { once: true });
-      cut.signal.addEventListener('abort', () => clearTimeout(late), { once: true });
-    });
+    const outside = cutFromOutside(run.stop, cut.signal, () => deadline - now());
 
     for (const [i, step] of steps.entries()) {
       startsStep(i + 1);

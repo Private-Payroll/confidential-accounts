@@ -49,6 +49,7 @@ vi.mock('midnight-identity/profile/act-intents', async (importOriginal) => ({
     },
     'confirms-twice': { fields: { vault: 'vault' } },
     'fee-after-a-send': { fields: { vault: 'vault' } },
+    'held-by-a-service': { fields: { vault: 'vault' } },
     'reads-the-role': { fields: { vault: 'vault' } },
     'left-over': { fields: { vault: 'vault' }, outcome: { approvals: 'count', needed: 'count' } }
   })
@@ -165,6 +166,17 @@ vi.mock('./registry.js', async () => {
       if (await c.confirmFee(READ)) gate.built.push(1);
     }
   };
+  /* Its payment was given to a proving service and is not seen landed: the step waits on it until it is cut short. */
+  const held = {
+    title: { key: 'act.vault.shown.called', values: { name: 'paid' } },
+    run: async (c: { signal: AbortSignal; heldByAService(notSentHere: number | null): void }) => {
+      c.heldByAService(1);
+      gate.built.push(1);
+      await new Promise<never>((_, no) =>
+        c.signal.addEventListener('abort', () => no(new Error('cut short')), { once: true })
+      );
+    }
+  };
   const withSteps = (steps: readonly unknown[]) => ({ ...action, steps: () => steps });
   const acts: Record<string, unknown> = {
     'three-transfers': action,
@@ -184,7 +196,8 @@ vi.mock('./registry.js', async () => {
     'confirm-after-a-send': withSteps([late, step(2)]),
     'confirm-after-a-write': withSteps([wrote, step(2)]),
     'confirms-twice': withSteps([twice, step(2)]),
-    'fee-after-a-send': withSteps([fee])
+    'fee-after-a-send': withSteps([fee]),
+    'held-by-a-service': withSteps([held])
   };
   return { ACTIONS: acts, actionFor: (name: string) => acts[name] ?? null };
 });
@@ -428,6 +441,23 @@ describe('an action runs whole in one window, on one passkey', () => {
     expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({ ended: 'done', stays: true });
     /* RED WHEN: what a done action shows in its window is also sent to the page. */
     expect(JSON.stringify(posted)).not.toContain('K7QM');
+  });
+
+  it('Stop while a proving service holds a payment says that service could still send it, and tells the page', async () => {
+    await runFromTheWindow('held-by-a-service');
+    await until(() => expect(gate.built).toEqual([1]));
+    await until(() => expect(document.querySelector('[data-act-stop]')).not.toBeNull());
+    fireEvent.click(document.querySelector<HTMLElement>('[data-act-stop]')!);
+    await until(() => expect(document.querySelector('[data-act-ended="stopped"]')).not.toBeNull());
+    const words = en as Record<string, string>;
+    /* RED WHEN: the stopped window says nothing of the payment a service was given and may still send. */
+    expect(document.querySelector('[data-act-held-by-a-service]')?.textContent).toBe(
+      words['act.prove-here.may-still-send']
+    );
+    /* RED WHEN: the window says this wallet sent a transaction, when only the service has it. */
+    expect(document.querySelector('[data-act-unconfirmed]')).toBeNull();
+    /* RED WHEN: the page is told that nothing of this action may still land. */
+    expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({ ended: 'stopped', why: 'stopped', unconfirmed: 1 });
   });
 
   it('Stop between two steps leaves "step 2 of 3", and nothing more is sent', async () => {

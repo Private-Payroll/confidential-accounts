@@ -64,7 +64,7 @@ import {
   StartRoundRefused
 } from './vault-start-round.js';
 import type { StartStanding } from './vault-start-steps.js';
-import { START_STOP } from './vault-start-stops.js';
+import { AnotherSecretOpen, START_STOP } from './vault-start-stops.js';
 import type { VaultBuilderClient } from './vault-worker-client.js';
 
 /*
@@ -1016,7 +1016,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
       const refusalOf = async (
         rec: SealedProposal,
         chain: { landed: boolean; inWindow?: boolean; beforeARemoval?: boolean; unread?: boolean },
-        mine = `${'5f'.repeat(31)}00`
+        mine: string | null = `${'5f'.repeat(31)}00`
       ) => {
         const log: string[] = [];
         const a = ada([null], log);
@@ -1082,12 +1082,10 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
           standing: read.standing,
           run: read.run
         };
-        return noOtherRunStanding(doors, VAULT as Hex, at, {
-          secret: mine as Hex,
-          readers: [MINE as Hex]
-        }).then(
+        const own = mine === null ? null : { secret: mine as Hex, readers: [MINE as Hex] };
+        return noOtherRunStanding(doors, VAULT as Hex, at, own).then(
           () => null,
-          (e: Error) => e.message
+          (e: Error) => (e instanceof AnotherSecretOpen ? e.message : `not told as another run: ${e.message}`)
         );
       };
 
@@ -1099,6 +1097,10 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
           /prp_bosRunAAAAAA, another run setting a new secret for this vault, open on the chain/u
         );
         expect(await refusalOf(bos(recent), { landed: false })).toMatch(/whose raise may still reach the chain/u);
+        /* RED WHEN: before a secret is made, an open run is not found, so a second secret is made beside it. */
+        expect(await refusalOf(bos(old), { landed: true }, null)).toMatch(
+          /^Setting up this vault .*open on the chain/u
+        );
         /* RED WHEN: a run that can no longer set a secret holds every later one up. */
         expect(await refusalOf(bos(old), { landed: false })).toBeNull();
         expect(await refusalOf(bos(old), { landed: true, inWindow: false })).toBeNull();
@@ -1112,7 +1114,7 @@ describe("THE VAULT'S COMMITTEE AND ITS SECRET, FROM THE CHAIN", () => {
         expect(
           await refusalOf(bos(new Date(NOW_MS - 3_600_000).toISOString()), { landed: true, unread: true })
         ).toMatch(
-          /the company's proposals could not be checked against the chain, so no secret run was raised \(the worker stopped\)/u
+          /^not told as another run: .*the company's proposals could not be checked against the chain, so no secret run was raised \(the worker stopped\)/u
         );
       });
     });

@@ -1,13 +1,27 @@
-/** A company's vault secrets changed from this wallet after a removal: a press raises, the upkeep only finishes; the
+/** A company's vault secrets changed from this wallet, where owed or asked for: a press raises, the upkeep only finishes; the
  * page is told how many vaults ended in each state, never which. */
 import type { Hex } from 'vaults-core/core/crypto.js';
 import type { RotationDoors } from 'vaults-web-shared/company-key-here.js';
+import { MINUTES_FOR_ONE_CALL } from 'vaults-web-shared/minutes-for-one-call.js';
 import { vaultSecretsRotatedHere } from 'vaults-web-shared/vault-secret-rotated-here.js';
 
 import type { CompanyReach } from './company-reach.js';
 import type { StepContext } from './definition.js';
 import { retiredVaultsKeptHere } from './retired-vaults-here.js';
 import { vaultDoorsFor, type VaultDoorsReach } from './vault-doors-here.js';
+
+/** What one transaction of a change is given to be proved and land, what is kept back for the rest of the action, and the
+ * most a change waits to have: with many signers its last copies are written by the next action. */
+const ONE_CALL_MS = MINUTES_FOR_ONE_CALL * 60_000;
+const KEPT_BACK_MS = 5 * 60_000;
+const MOST_WAITED_FOR_MS = 22 * 60_000;
+
+/** Whether the action has time to set a secret and write its copies, so no vault is left unable to pay between two actions. */
+const timeForIn =
+  (ctx: StepContext) =>
+  (readers: number): boolean =>
+    ctx.timeLeft === undefined ||
+    ctx.timeLeft() >= Math.min((readers + 1) * ONE_CALL_MS + KEPT_BACK_MS, MOST_WAITED_FOR_MS);
 
 /** What happened to each vault. */
 export type VaultsChanged = Awaited<ReturnType<typeof vaultSecretsRotatedHere>>;
@@ -27,7 +41,7 @@ export const toldOf = (changed: VaultsChanged): VaultsChangedTold => ({
   vaultsAwaiting: changed.filter((v) => v.state === 'awaiting-approvals').length,
   vaultsOwed: changed.filter((v) => v.state === 'owed').length,
   vaultsWaiting: changed.filter((v) => v.state === 'waits' || v.state === 'not-this-seat').length,
-  vaultsNotChanged: changed.filter((v) => v.state === 'not-rotated').length
+  vaultsNotChanged: changed.filter((v) => v.state === 'not-rotated' || v.state === 'already-open').length
 });
 
 /** True when a vault still owes its change: anything but a vault on its new secret or one that owed nothing. */
@@ -36,7 +50,7 @@ export const stillOwed = (changed: VaultsChanged): boolean =>
 
 /**
  * Changes `o.vault`'s secret, or every adopted vault's and each retired one that may hold money, as `may` allows; the
- * leaver `o.leaf`'s wallet makes nothing. Throws only when the account, retired vaults or this seat's doors are unread.
+ * leaver `o.leaf`'s wallet makes nothing, and with `o.asked` a vault that owes nothing gets a new secret too. Throws only when the account, retired vaults or this seat's doors are unread.
  */
 export async function vaultSecretsChangedHere(
   ctx: StepContext,
@@ -44,7 +58,7 @@ export async function vaultSecretsChangedHere(
   reach: VaultDoorsReach,
   rotation: Pick<RotationDoors, 'leaving' | 'admitted' | 'filings'>,
   may: 'raise' | 'finish',
-  o: { readonly leaf?: string; readonly vault?: Hex; readonly retired?: readonly Hex[] } = {}
+  o: { readonly leaf?: string; readonly vault?: Hex; readonly retired?: readonly Hex[]; readonly asked?: boolean } = {}
 ): Promise<VaultsChanged> {
   const base = vaultDoorsFor(ctx, r, reach);
   const adopted = (await r.holders()).adoptedVaults.map((v) => v.toLowerCase() as Hex);
@@ -65,6 +79,8 @@ export async function vaultSecretsChangedHere(
     directory: r.judges.directoryHereFor(r.accountId, r.label, r.account, r.companyKeys, r.roster)
   };
   return vaultSecretsRotatedHere(doors, vaults, may, {
+    ...(may === 'finish' || o.asked === true ? { timeFor: timeForIn(ctx) } : {}),
+    ...(o.asked === true ? { asked: true } : {}),
     ...(o.leaf === undefined ? {} : { leaf: o.leaf }),
     ...(retired.length === 0 ? {} : { retired })
   });

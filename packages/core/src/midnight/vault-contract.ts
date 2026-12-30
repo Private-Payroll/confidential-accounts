@@ -14,23 +14,25 @@ interface VaultCircuitRow {
   readonly calls: readonly AccountCircuit[];
   /** Whether a signer's wallet proves it; no other device proves a vault's circuit. */
   readonly theWalletProves: boolean;
-  /** Whether it takes a value, as an argument or from a witness, that its proof keeps off the chain: only a device proves it. */
+  /** Whether it pays people: it and what it calls may be proved by a server the company chose, and no other circuit may. */
+  readonly pays: boolean;
+  /** Whether it takes a value, as an argument or from a witness, that its proof keeps off the chain: whoever proves it sees that value. */
   readonly carriesASecret: boolean;
 }
 
-/** Every circuit the compiled vault proves, once: what it calls in the account and whether a wallet proves it. */
+/** Every circuit the compiled vault proves, once: what it calls in the account, whether a wallet proves it and whether it pays. */
 export const VAULT_CIRCUIT_TABLE: Readonly<Record<VaultCircuit, VaultCircuitRow>> = Object.freeze({
-  batchPayout: { calls: ['recordBatchFromVault'], theWalletProves: false, carriesASecret: true },
-  deposit: { calls: ['removalCount'], theWalletProves: true, carriesASecret: true },
-  depositUnshielded: { calls: [], theWalletProves: true, carriesASecret: false },
-  mergeNotes: { calls: [], theWalletProves: true, carriesASecret: true },
-  payout: { calls: ['recordPaymentFromVault'], theWalletProves: true, carriesASecret: true },
-  payoutUnshielded: { calls: ['recordPaymentFromVault'], theWalletProves: true, carriesASecret: true },
-  retire: { calls: ['vaultGovernance'], theWalletProves: true, carriesASecret: true },
-  setConverter: { calls: ['vaultGovernance'], theWalletProves: false, carriesASecret: true },
-  setNonceSecret: { calls: ['approveVaultChange'], theWalletProves: true, carriesASecret: true },
-  splitNote: { calls: ['approveVaultChange'], theWalletProves: false, carriesASecret: true },
-  writeSecretCopy: { calls: [], theWalletProves: true, carriesASecret: true }
+  batchPayout: { calls: ['recordBatchFromVault'], theWalletProves: false, pays: true, carriesASecret: true },
+  deposit: { calls: ['removalCount'], theWalletProves: true, pays: false, carriesASecret: true },
+  depositUnshielded: { calls: [], theWalletProves: true, pays: false, carriesASecret: false },
+  mergeNotes: { calls: [], theWalletProves: true, pays: false, carriesASecret: true },
+  payout: { calls: ['recordPaymentFromVault'], theWalletProves: true, pays: true, carriesASecret: true },
+  payoutUnshielded: { calls: ['recordPaymentFromVault'], theWalletProves: true, pays: true, carriesASecret: true },
+  retire: { calls: ['vaultGovernance'], theWalletProves: true, pays: false, carriesASecret: true },
+  setConverter: { calls: ['vaultGovernance'], theWalletProves: false, pays: false, carriesASecret: true },
+  setNonceSecret: { calls: ['approveVaultChange'], theWalletProves: true, pays: false, carriesASecret: true },
+  splitNote: { calls: ['approveVaultChange'], theWalletProves: false, pays: false, carriesASecret: true },
+  writeSecretCopy: { calls: [], theWalletProves: true, pays: false, carriesASecret: true }
 });
 
 const isVaultCircuit = (name: string): name is VaultCircuit => Object.hasOwn(VAULT_CIRCUIT_TABLE, name);

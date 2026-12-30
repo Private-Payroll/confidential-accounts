@@ -156,7 +156,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       const order = run.order();
       const before = chain.applied.length;
 
-      await payPubliclyFromCompanyVault(publicDoors(run), { order, payment: order.payments[0]! });
+      await payPubliclyFromCompanyVault(publicDoors(), { order, payment: order.payments[0]! });
 
       /* RED WHEN: money a company put in publicly from the page cannot be paid out publicly from the page. */
       expect(chain.applied.slice(before).map((a) => [a.ok, a.error])).toEqual([[true, '']]);

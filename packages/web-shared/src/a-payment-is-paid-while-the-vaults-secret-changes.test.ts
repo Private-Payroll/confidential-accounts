@@ -129,7 +129,7 @@ describe("A PAYMENT, A MERGE AND A CARRY WHILE THE VAULT'S SECRET CHANGES", () =
       [
         EARLIER_COMMITMENT,
         null,
-        /sealed copies of it are still being written[^]*Nothing was sent\. Finishing the vault's secret change on any signer's device writes them/u
+        /sealed copies of it are still being written[^]*Nothing was sent\. The next action of a signer who raised or approved the vault's secret change writes them/u
       ],
       [NOW_COMMITMENT, null, notFiled],
       [NOW_COMMITMENT, 'ee'.repeat(32), notFiled]

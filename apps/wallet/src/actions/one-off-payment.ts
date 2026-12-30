@@ -20,6 +20,7 @@ import {
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
 import { serviceNotReached } from 'vaults-web-shared/hand-over.js';
 import { LegNotRaisedHere } from 'vaults-web-shared/leg-raise-doors.js';
+import { PersonPaidAlready } from 'vaults-web-shared/line-paid-here.js';
 import { oneOffRaisedByHere, refuseAOneOffToAnotherVendorHere } from 'vaults-web-shared/one-off-here.js';
 import {
   approveWith,
@@ -29,6 +30,7 @@ import {
 } from 'vaults-web-shared/one-off-in-the-wallet.js';
 import { oneOffToPayHere } from 'vaults-web-shared/one-off-raised-here.js';
 import { OneOffPaidAlready, OneOffRaisedAtAnotherSeat } from 'vaults-web-shared/one-off-under-way.js';
+import { NotProvedHere } from 'vaults-web-shared/payment-proved-where-chosen.js';
 import { ApprovalNotOwed, notEnoughApprovalsYet } from 'vaults-web-shared/proposal-approved-on-device.js';
 import { ChargeNotYetSeen, RunNotChargedHere } from 'vaults-web-shared/run-charged-here.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
@@ -62,7 +64,13 @@ import {
 } from './definition.js';
 import { type Handed } from './hand-over-in-the-wallet.js';
 import { HEX64, NEVER_MATCHES, notAsShown, oneOffAskedOf, why } from './one-off-payment-asked.js';
-import { governedDoorsFor, keptPaymentSettled, payDoorsFor, raiseDoorsFor } from './one-off-payment-doors.js';
+import {
+  governedDoorsFor,
+  keptPaymentSettled,
+  payDoorsFor,
+  provedOnShown,
+  raiseDoorsFor
+} from './one-off-payment-doors.js';
 import { paidMeanwhile } from './paid-meanwhile.js';
 import {
   type ApprovalStop,
@@ -95,6 +103,8 @@ export interface OneOffPaymentReach {
   readonly assets?: AssetRegistry;
   /** The network a typed-in address must be on; this wallet's own unless given. */
   readonly network?: NetworkName;
+  /** Why nothing at an address answers as a proof server, or null when it does; absent, every payment is proved on this device. */
+  readonly proverAnswers?: (at: string, signal: AbortSignal) => Promise<string | null>;
   /** How long and how often the wallet waits for the chain to show the proposal, in milliseconds. */
   readonly waitMs?: number;
   readonly everyMs?: number;
@@ -219,7 +229,8 @@ const paymentShown = (intent: ActIntent, network: NetworkName, registry: AssetRe
       : [{ key: 'act.one-off-payment.shown.name', values: { name: f['payeeName'] }, from: 'page' as const }]),
     { key: 'act.one-off-payment.shown.reason', values: { reason: f['reason'] ?? '' }, from: 'page' as const },
     vaultCalled(intent),
-    ...(form === null ? [] : [{ key: `act.one-off-payment.shown.${form}`, from: 'action' as const }])
+    ...(form === null ? [] : [{ key: `act.one-off-payment.shown.${form}`, from: 'action' as const }]),
+    ...provedOnShown(intent)
   ];
 };
 
@@ -324,15 +335,16 @@ function oneOffCarry(reach: OneOffPaymentReach, read: ReadCompany, here: Approvi
         }
         const doors = payDoorsFor(ctx, r, reach, handed);
         if (order.form === 'shielded') await payPrivatelyFromCompanyVault(doors, { order, payment });
-        else
-          await payPubliclyFromCompanyVault(
-            { ...doors, paidYet: async () => (await paidAmong([payment.leaf])).paid.length === 1 },
-            { order, payment }
-          );
+        else await payPubliclyFromCompanyVault(doors, { order, payment });
         ctx.tell({ state: ONE_OFF_STATE.paid });
         return 'done';
       } catch (e) {
         if (e instanceof LegNotRaisedHere) throw new StepRefused(why('not-found', { says: e.message }));
+        if (e instanceof PersonPaidAlready) {
+          ctx.tell({ state: ONE_OFF_STATE.alreadyPaid });
+          return 'not-needed';
+        }
+        if (e instanceof NotProvedHere) throw new StepRefused(why('not-proved', { says: e.message }));
         if (e instanceof PaymentNotYetSeen || e instanceof PublicPaymentNotYetSeen)
           throw new StepRefused(why('payment-not-seen', { says: e.message }));
         if (e instanceof PaymentLandedUnrecorded)

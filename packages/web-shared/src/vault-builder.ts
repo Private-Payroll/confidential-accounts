@@ -17,6 +17,7 @@ import { isSignatureKind } from 'vaults-core/midnight/signature-kind.js';
 import { type PaymentsFitAnswer, paymentsFitAnswer } from 'vaults-core/midnight/vault-notes.js';
 
 import { DIGITS, noteFromWire, type NoteOnTheWire } from './vault-notes-wire.js';
+import type { ProverNamed } from './vault-payout-asks.js';
 import type { Provable } from './vault-proof-workers.js';
 
 export { newestTimeToLive, readTransaction, type TransactionRead } from './transaction-read-here.js';
@@ -56,6 +57,11 @@ export interface VaultBuilderDeps {
   readonly zkConfig: ZKConfigProvider<string>;
   /** Proves an unproven transaction. `circuit` names the one it calls, when it calls one. */
   readonly prove: (unproven: Provable, circuit?: string) => Promise<{ serialize(): Uint8Array }>;
+  /** Proves as `prove` does, at the server named, one payment out of `vault` and nothing else; absent where none is asked. */
+  readonly proveAt?: (
+    prover: ProverNamed,
+    company: { readonly vault: string; readonly account: string }
+  ) => VaultBuilderDeps['prove'];
   readonly network: NetworkName;
   readonly random?: (n: number) => Uint8Array;
   readonly now?: () => number;

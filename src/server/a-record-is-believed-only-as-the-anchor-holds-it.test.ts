@@ -38,6 +38,7 @@ import { HttpSealedPoolStore } from 'vaults-web-shared/http-sealed-pool-store.js
 import { inviteHere } from 'vaults-web-shared/invitation-on-device.js';
 import type { InvitationSend as WireSend } from 'vaults-web-shared/invitation-refusals.js';
 import { type InvitingCompany } from 'vaults-web-shared/invitation-refusals.js';
+import { displacedToTell } from 'vaults-web-shared/own-number-taken-here.js';
 import { type PeopleDevice, readPeopleHere, setStatusHere } from 'vaults-web-shared/people-on-device.js';
 import { type Anchored, anchorTheRecordsHere } from 'vaults-web-shared/records-anchored-here.js';
 import { manifestServiceOf, serviceSource, treeServiceOf } from 'vaults-web-shared/records-source.js';
@@ -461,10 +462,10 @@ describe("A VAULT'S RECORDS, READ THROUGH THE ANCHOR", () => {
       /read the record again for the version that stands/u
     );
     /* RED WHEN: Ada's page enters its superseded filing again at every anchor, or lets go of it without telling her. */
-    expect((await anchoredByAda()).superseded).toEqual([
-      expect.stringMatching(/version 3 of vault record .* was superseded: version 4/u)
-    ]);
-    expect((await anchoredByAda()).superseded).toBeUndefined();
+    await anchoredByAda();
+    expect(displacedToTell(CO)).toMatchObject([{ store: 'vault', version: 3 }]);
+    await anchoredByAda();
+    expect(displacedToTell(CO)).toEqual([]);
   });
 });
 

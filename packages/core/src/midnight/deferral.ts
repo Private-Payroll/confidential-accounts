@@ -18,7 +18,7 @@ interface AccountCircuitRow {
   /** The creation step that inserts it, counted from 1 for the deploy, or the plug-ins the super admins insert later. */
   readonly arrives: 1 | 2 | 3 | 'plug-in';
   readonly provedBy: AccountProver | null;
-  /** Whether it takes a value, as an argument or from a witness, that its proof keeps off the chain: only a device proves it. */
+  /** Whether it takes a value, as an argument or from a witness, that its proof keeps off the chain: whoever proves it sees that value. */
   readonly carriesASecret: boolean;
 }
 

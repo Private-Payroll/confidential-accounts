@@ -16,6 +16,7 @@ import {
   LegStopped,
   payAnApprovedLeg
 } from 'vaults-web-shared/leg-paid-here.js';
+import { NotProvedHere } from 'vaults-web-shared/payment-proved-where-chosen.js';
 import { legToPayHere, type PaymentsHereDeps } from 'vaults-web-shared/payments-made-here.js';
 import { payrollRoundsHere } from 'vaults-web-shared/payroll-rounds-here.js';
 import { notEnoughApprovalsYet } from 'vaults-web-shared/proposal-approved-on-device.js';
@@ -44,7 +45,7 @@ import {
   type Words
 } from './definition.js';
 import { type Handed } from './hand-over-in-the-wallet.js';
-import { keptPaymentSettled, payDoorsFor } from './one-off-payment-doors.js';
+import { keptPaymentSettled, payDoorsFor, provedOnShown } from './one-off-payment-doors.js';
 import { paidMeanwhile } from './paid-meanwhile.js';
 import { atTheBar, onTheChain, type ReadCompany, stopOfAClose } from './proposal-kinds.js';
 import { payrollKind, type RaiseRunReach } from './raise-run.js';
@@ -105,6 +106,7 @@ const mayStillLand = (e: unknown): boolean =>
  */
 const refusalOf = (e: unknown, handed: Handed): Words => {
   if (e instanceof LegNotPayable) return why('not-payable', { says: said(e) });
+  if (e instanceof NotProvedHere) return why('not-proved', { says: said(e) });
   if (e instanceof ChargeNotYetSeen) return why('charge-not-seen');
   if (e instanceof RunNotChargedHere) return why('not-charged', { says: said(e) });
   if (e instanceof PaymentNotYetSeen || e instanceof PublicPaymentNotYetSeen)
@@ -228,7 +230,6 @@ function payStep(reach: PayRunReach, read: ReadCompany, here: Paying): ActionSte
         const pay = payDoorsFor(ctx, r, reach, handed);
         const doors: LegDoors = {
           ...pay,
-          paidYet: async (payment) => (await paidAmong([payment.leaf as Hex])).paid.length === 1,
           mergesProvedHere: reach.mergesProvedHere ?? (() => walletHoldsTheMergeKey())
         };
         const done = await payAnApprovedLeg(
@@ -283,6 +284,7 @@ export function payRunAction(reach: PayRunReach): ActionDefinition {
         from: 'page' as const
       },
       ...runShownLines(intent, registry, 'act.pay-run.shown'),
+      ...provedOnShown(intent),
       { key: 'act.pay-run.shown.matched', from: 'action' as const },
       { key: 'act.pay-run.shown.pay', from: 'action' as const },
       {

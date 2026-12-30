@@ -29,7 +29,7 @@ import {
   type StartStanding,
   ZERO_HEX
 } from './vault-start-steps.js';
-import { VaultStartOwed } from './vault-start-stops.js';
+import { AnotherSecretOpen, VaultStartOwed } from './vault-start-stops.js';
 import type { SecretRunOnTheWire } from './vault-worker-client.js';
 
 /** The summary each secret run's record is sealed with: setting a new vault up, or replacing its secret. */
@@ -328,13 +328,13 @@ export async function secretRunStillStanding(
   return null;
 }
 
-/** Refuses a fresh secret while another signer's run for another secret is open on the chain or may still land, so the
- * signers approve that run instead of racing it. @throws VaultStartOwed naming that run */
+/** Refuses a fresh secret while a run for another secret is open on the chain or may still land, so the signers approve
+ * that run instead of racing it; null asks before a secret is made. @throws AnotherSecretOpen naming that run */
 export async function noOtherRunStanding(
   doors: CreateVaultDoors,
   vault: Hex,
   at: StartStanding,
-  secret: RunSecret
+  secret: RunSecret | null
 ): Promise<void> {
   const nowMs = doors.clock?.() ?? Date.now();
   let open: Awaited<ReturnType<typeof secretRecordsOpen>>;
@@ -352,14 +352,14 @@ export async function noOtherRunStanding(
     if (opened.copies === undefined) continue;
     /* A run with no copy of its secret this signer opens is not one this device can approve, so it holds nothing up here. */
     const other = await proposalsChecked(vault, () => runSecretOfTheRecord(doors, vault, opened));
-    if (other === null || other.secret === secret.secret.toLowerCase()) continue;
+    if (other === null || other.secret === secret?.secret.toLowerCase()) continue;
     const s = await proposalsChecked(vault, () => standingOver(doors, vault, at, other, window));
     if (s.set || s.raise?.proposal.toLowerCase() !== String(rec.chainId).toLowerCase()) continue;
     const landed = s.landed.some((x) => x.toLowerCase() === String(rec.chainId).toLowerCase());
     const until = new Date(Number(window.closesAt) * 1000).toISOString();
     if (landed && runLive(s.run)) {
       throw refusedBeforeSending(
-        new VaultStartOwed(
+        new AnotherSecretOpen(
           vault,
           `the company's proposals hold ${rec.id}, another run setting a new secret for this vault, open on the ` +
             `chain until ${until}, so no other is raised beside it. Nothing was sent. Approve or carry that one; once it is carried, or its ` +
@@ -369,7 +369,7 @@ export async function noOtherRunStanding(
     }
     const raiseBy = raiseByOf(rec.createdAt, 'run');
     if (!landed && raiseMayStillLandAt(raiseBy, nowMs)) {
-      throw new VaultStartOwed(
+      throw new AnotherSecretOpen(
         vault,
         `the company's proposals hold ${rec.id}, another run setting a new secret for this vault, whose raise ` +
           `may still reach the chain until ${new Date(Number(raiseBy) * 1000).toISOString()}, so no other is raised beside it. Nothing was ` +

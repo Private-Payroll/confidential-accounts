@@ -4,17 +4,13 @@
  */
 import type { VaultCallOnChain } from 'vaults-core/midnight/note-index.js';
 import type { PayKeyWrapsRead } from 'vaults-core/midnight/pay-key-wraps.js';
-import type {
-  PrivatePaymentOnTheWire,
-  PrivatePaymentOrderOnTheWire
-} from 'vaults-core/midnight/private-payment-wire.js';
 import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import type { OwnChainCopy } from 'vaults-core/midnight/secret-copies-on-the-chain.js';
 import type { Committee } from 'vaults-core/midnight/vault-committee.js';
-import type { PaymentsFitAnswer } from 'vaults-core/midnight/vault-notes.js';
 
 import type { SuperAdminAnswer, SuperAdminAsk } from './super-admin-asks.js';
-import type { EventOnTheWire, NoteOnTheWire, PaymentConfirmation, TransactionRead } from './vault-builder.js';
+import type { EventOnTheWire, NoteOnTheWire, TransactionRead } from './vault-builder.js';
+import type { PayoutAnswer, PayoutAsk } from './vault-payout-asks.js';
 import type { StepOnTheWire, VaultRebuildAsked, VaultRebuilt } from './vault-rebuild-wire.js';
 import type { RetireAsk } from './vault-retire-built.js';
 import type { SecretRunOnTheWire } from './vault-secret-built.js';
@@ -96,7 +92,6 @@ export interface CoinOnTheWire {
 }
 /** What a deposit is made of before its coin is chosen. */
 type MoneyWire = Omit<CoinOnTheWire, 'nonce'>;
-export type OrderOnTheWire = Omit<PrivatePaymentOrderOnTheWire, 'payments'>;
 /**
  * Which transaction created a note: `found`; `refused`, its events do not show this note made there and asking again will
  * not change that; or `unreadable`, and asking again may answer it.
@@ -228,72 +223,11 @@ export type VaultAsk =
   | {
       id: number;
       network: string;
-      ask: 'notes-for-payment';
-      notes: readonly NoteOnTheWire[];
-      token: string;
-      amount: string;
-    }
-  | {
-      id: number;
-      network: string;
-      ask: 'payments-fit';
-      notes: readonly NoteOnTheWire[];
-      payments: readonly { token: string; amount: string }[];
-    }
-  | {
-      id: number;
-      network: string;
-      ask: 'after-payment';
-      notes: readonly NoteOnTheWire[];
-      spent: string;
-      further?: readonly string[];
-      amount: string;
-      change: NoteOnTheWire | null;
-      createdIn: string | null;
-    }
-  | {
-      id: number;
-      network: string;
-      ask: 'confirm-payment';
-      vault: string;
-      transactionHash: string;
-      change: NoteOnTheWire | null;
-      events: readonly EventOnTheWire[];
-      merge?: true;
-    }
-  | {
-      id: number;
-      network: string;
       ask: 'creating-transaction';
       vault: string;
       commitment: string;
       transactionHash: string;
       events: readonly EventOnTheWire[];
-    }
-  | {
-      id: number;
-      network: string;
-      ask: 'payout';
-      vault: string;
-      account: string;
-      order: OrderOnTheWire;
-      payment: PrivatePaymentOnTheWire;
-      note: NoteOnTheWire;
-      events: readonly EventOnTheWire[];
-      further?: readonly { readonly note: NoteOnTheWire; readonly events: readonly EventOnTheWire[] }[];
-      chain: PayoutChainOnTheWire;
-      /** The vault's current nonce secret, opened on this device, for this one payment. */
-      secret: string;
-    }
-  | {
-      id: number;
-      network: string;
-      ask: 'merge';
-      vault: string;
-      notes: readonly { readonly note: NoteOnTheWire; readonly events: readonly EventOnTheWire[] }[];
-      chain: PayoutChainOnTheWire;
-      /** The vault's current nonce secret, opened on this device, for this one merge. */
-      secret: string;
     }
   /* A vault's start, or a secret run replacing its secret over `previous`: the secret the page opened, and `earlier`, the
      ones it holds for the vault, are handed to the worker on the same device, which keeps none. */
@@ -338,16 +272,6 @@ export type VaultAsk =
       place: number;
       state: string;
       parameters: string;
-    }
-  | {
-      id: number;
-      network: string;
-      ask: 'payout-publicly';
-      vault: string;
-      account: string;
-      order: OrderOnTheWire;
-      payment: PrivatePaymentOnTheWire;
-      chain: PayoutChainOnTheWire;
     }
   /*
    * A proposal's identity, made in the worker by the account's own functions from the change and its salt: a change of
@@ -522,9 +446,10 @@ export type VaultAsk =
       transactions: string[];
     }
   /* A change of the super admins: the chain's reads and the ledger's part, asked of the worker so the ledger loads only there. */
+  | PayoutAsk
   | SuperAdminAsk;
 
-type Answered<A extends VaultAsk['ask'], T> = { id: number; ok: true; ask: A } & T;
+export type Answered<A extends VaultAsk['ask'], T> = { id: number; ok: true; ask: A } & T;
 
 /**
  * A one-off payment as the worker opens it, as much as a page reads, with its payment leaf built here as the wallet builds
@@ -567,14 +492,7 @@ export type VaultAnswer =
   | Answered<'secret-is-the-vaults', { matches: boolean }>
   | Answered<'own-chain-copy', { copy: OwnChainCopy }>
   | Answered<'secret-set-at', { removals: number }>
-  | Answered<'notes-for-payment', { notes: NoteOnTheWire[] }>
-  | Answered<'payments-fit', { answer: PaymentsFitAnswer }>
-  | Answered<'after-payment', { notes: NoteOnTheWire[] }>
-  | Answered<'confirm-payment', { confirmation: PaymentConfirmation }>
   | Answered<'creating-transaction', { answer: CreatingTransactionAnswer }>
-  | Answered<'payout', { tx: string; spent: string; change: NoteOnTheWire | null }>
-  | Answered<'merge', { tx: string; spent: string[]; kept: NoteOnTheWire }>
-  | Answered<'payout-publicly', { tx: string }>
   | Answered<'governed-call', { tx: string }>
   | Answered<'clear-run', { tx: string | null; spent: string | null }>
   | Answered<'expired-close', { tx: string }>
@@ -610,6 +528,7 @@ export type VaultAnswer =
   | Answered<'set-nonce-secret', { tx: string }>
   | Answered<'write-secret-copy', { tx: string }>
   | Answered<'retire', { tx: string }>
+  | PayoutAnswer
   | SuperAdminAnswer
   | { id: number; ok: false; error: string; name?: string; kind?: string; nothingWasSent?: true; because?: string };
 

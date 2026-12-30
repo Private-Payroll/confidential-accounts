@@ -48,6 +48,8 @@ let keptStep: PaymentInFlight | null = null;
 let keptStepWasOver = false;
 /* Whether the step kept may still land when a leg found short asks what is on its way. */
 let stillOnItsWay = false;
+/* Who the account turns out to have paid already as their payment is about to be made, though the run as read still owed them. */
+let foundPaid = new Set<number>();
 vi.mock('./payments-made-here.js', () => ({
   legToPayHere: async () => ({
     order: {
@@ -84,6 +86,7 @@ vi.mock('./vault-notes-here.js', async (real) => {
 vi.mock('./vault-pay-privately-and-merge.js', async (real) => {
   const actual = await real<typeof vaultPayPrivatelyAndMergeModule>();
   const { PaymentNotYetSeen, PaymentStillInFlight } = await import('./vault-payment-in-flight.js');
+  const { PersonPaidAlready } = await import('./line-paid-here.js');
   const coin = (nonce: string, value: bigint) => ({ nonce, token: TOKEN, value: value.toString() });
   return {
     ...actual,
@@ -121,6 +124,10 @@ vi.mock('./vault-pay-privately-and-merge.js', async (real) => {
       _d: unknown,
       i: { payment: PrivatePaymentOnTheWire; notes: { nonce: string; value: string }[] }
     ) => {
+      if (foundPaid.has(i.payment.index)) {
+        calls.push(`found ${i.payment.index} paid`);
+        throw new PersonPaidAlready(VAULT, i.payment.leaf);
+      }
       if (movesEveryTime-- > 0 || (moveOnce !== null && i.notes.some((n) => n.nonce === moveOnce))) {
         moveOnce = null;
         calls.push(`moved under ${i.payment.index}`);
@@ -149,11 +156,12 @@ vi.mock('./vault-public-payout.js', async (real) => {
   const actual = await real<typeof vaultPublicPayoutModule>();
   return {
     ...actual,
-    payPubliclyFromCompanyVault: async (
-      d: { paidYet: () => Promise<boolean | null> },
-      i: { payment: PrivatePaymentOnTheWire }
-    ) => {
-      calls.push(`pay publicly ${i.payment.index} ${i.payment.amount} asking ${String(await d.paidYet())}`);
+    payPubliclyFromCompanyVault: async (_d: unknown, i: { payment: PrivatePaymentOnTheWire }) => {
+      if (foundPaid.has(i.payment.index)) {
+        const { PersonPaidAlready } = await import('./line-paid-here.js');
+        throw new PersonPaidAlready(VAULT, i.payment.leaf);
+      }
+      calls.push(`pay publicly ${i.payment.index} ${i.payment.amount}`);
       if (stopsAt === i.payment.index) throw new actual.PublicPaymentNotYetSeen(VAULT);
       paidOnTheAccount.add(i.payment.index);
     }
@@ -233,16 +241,10 @@ const aVault = async (notes: { nonce: string; value: bigint }[]) => {
     const now = await pool().load(VAULT);
     await pool().save(VAULT, { notes: asNotes(ns) }, now.readAt);
   };
-  /* The account's answer about a public payment, recorded with which payment it was asked about. */
-  const paidYet = async (p: PrivatePaymentOnTheWire) => {
-    calls.push(`asked about ${p.index}`);
-    return true;
-  };
   return legDoorsServing({
     me: { signerId: 'ada', wrappingSecret: wrapping.secret, companyKey: new Uint8Array(32).fill(0x11) },
     signers,
     records,
-    paidYet,
     inFlight: {
       ...inFlightInMemory<PaymentInFlight>(),
       get: async () => (keptStep === null ? null : { ...keptStep, claim: 'earlier' })
@@ -282,6 +284,7 @@ beforeEach(() => {
   keptStep = null;
   keptStepWasOver = false;
   stillOnItsWay = false;
+  foundPaid = new Set();
 });
 
 describe('A STEP STILL ON ITS WAY WHEN THE LEG IS PAID AGAIN', () => {
@@ -394,6 +397,29 @@ describe('A LEG PRESSED IN A SECOND WINDOW, WHILE A STEP OF THE FIRST HAS THE NO
     await expect(payAnApprovedLeg(await aVault(LEFT), leg)).rejects.toThrow(/Deposit 590 more/u);
     /* RED WHEN: a leg found short is read again without end. */
     expect(calls).toEqual(['asked what is on its way']);
+  });
+});
+
+describe('SOMEBODY THE ACCOUNT RECORDS AS PAID BY THE TIME THEIR PAYMENT IS MADE', () => {
+  const people = (n: number, kind: 'shielded' | 'unshielded' = 'shielded') =>
+    Array.from({ length: n }, (_, i) => ({ ...aPayment(i, 10, kind), leaf: `c${i}`.repeat(32) }));
+
+  it('is not paid again: the rest is planned again without them, however many there are, and they are counted as paid already', async () => {
+    order = anOrder(people(6));
+    foundPaid = new Set([0, 1, 2, 3, 4]);
+    const done = await payAnApprovedLeg(await aVault([{ nonce: 'a1'.repeat(32), value: 100n }]), leg);
+    /* RED WHEN: a payment a proving service sent itself uses up one of the leg's plans, so the leg stops with people owed. */
+    expect(calls.filter((c) => c.startsWith('found'))).toHaveLength(5);
+    expect(calls.filter((c) => c.startsWith('pay '))).toEqual(['pay 5 10 from a1:100']);
+    expect([done.paid, [...done.alreadyPaid].sort()]).toEqual([[5], [0, 1, 2, 3, 4]]);
+  });
+
+  it('is passed over in a public leg, and the next person is paid', async () => {
+    order = anOrder(people(2, 'unshielded'), 'unshielded');
+    foundPaid = new Set([0]);
+    const done = await payAnApprovedLeg(await aVault([]), leg);
+    /* RED WHEN: a person paid meanwhile stops a public leg, or is counted as paid now. */
+    expect([done.paid, done.alreadyPaid]).toEqual([[1], [0]]);
   });
 });
 
@@ -528,7 +554,7 @@ describe('PAYING AN APPROVED LEG', () => {
     expect(done.steps.map((x) => x.kind)).toEqual(['charge', 'payment']);
   });
 
-  it('A LEG PAID IN PUBLIC MONEY IS NOT PLANNED: EACH PERSON STILL OWED IS PAID PUBLICLY, ASKED OF THEIR OWN PAYMENT', async () => {
+  it('A LEG PAID IN PUBLIC MONEY IS NOT PLANNED: EACH PERSON STILL OWED IS PAID PUBLICLY', async () => {
     order = anOrder(
       [aPayment(0, 30, 'unshielded'), aPayment(1, 40, 'unshielded'), aPayment(2, 50, 'unshielded')],
       'unshielded'
@@ -537,14 +563,7 @@ describe('PAYING AN APPROVED LEG', () => {
     const doors = await aVault([]);
     const done = await payAnApprovedLeg(doors, leg);
     /* RED WHEN: a public leg is planned over notes, or pays a person the account records paid. */
-    /* RED WHEN: each payment is not asked about by itself. */
-    expect(calls).toEqual([
-      'charge no-policy',
-      'asked about 0',
-      'pay publicly 0 30 asking true',
-      'asked about 2',
-      'pay publicly 2 50 asking true'
-    ]);
+    expect(calls).toEqual(['charge no-policy', 'pay publicly 0 30', 'pay publicly 2 50']);
     const sent: StepSent[] = [
       { kind: 'public-payment', index: 0 },
       { kind: 'public-payment', index: 2 }
@@ -668,7 +687,7 @@ describe('A LEG THAT STOPS PART WAY, AND PAID AGAIN', () => {
     stopsAt = null;
     calls.length = 0;
     await payAnApprovedLeg(await aVault([]), leg);
-    expect(calls.filter((c) => c.startsWith('pay'))).toEqual(['pay publicly 1 40 asking true']);
+    expect(calls.filter((c) => c.startsWith('pay'))).toEqual(['pay publicly 1 40']);
   });
 
   it("A STOP BEFORE ANY STEP WAS SENT IS THE STEP'S OWN REFUSAL, NOT A LEG STOPPED PART WAY", async () => {

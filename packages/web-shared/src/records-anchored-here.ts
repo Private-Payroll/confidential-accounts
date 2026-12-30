@@ -18,27 +18,21 @@ import {
   type ManifestEntry,
   proposalEntry,
   recordKeyOf,
-  signManifestEntry,
-  supersededSaid
+  signManifestEntry
 } from 'vaults-core/midnight/record-manifest.js';
 import {
   type CheckedHead,
-  checkForward,
-  GENESIS,
-  type HeadStep,
   headStepOf,
   leafHashOf,
   nextTreeHeader,
   provenRefusal,
-  type TransitionInput,
-  type TransitionStop,
   transitionStopSaid,
   treeBatchOf,
   type TreeHeader,
   treeKeyOf,
   type TreeLeaf
 } from 'vaults-core/midnight/record-tree.js';
-import { DIRECTORY, newestAnchored } from 'vaults-core/midnight/records-held.js';
+import { DIRECTORY } from 'vaults-core/midnight/records-held.js';
 import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import type { DirectoryFiling } from 'vaults-core/midnight/seat-directory.js';
 
@@ -55,10 +49,11 @@ import {
   refusedBeforeSending,
   saysNothingWasSent
 } from './hand-over.js';
+import { ownFilingsSettled, ownLeftOut, ownLeftOutNoted, ownNumberTakenNoted } from './own-number-taken-here.js';
 import type { VouchedRunHere } from './payroll-rounds-here.js';
 import type { SignerMaterial } from './private-state.js';
 import { enteredOnThisPage, letGoOfEntered, type ManifestService, type TreeService } from './record-entered-here.js';
-import { AnchorNotMade, headOn, keptAfter, type ReadHere } from './records-as-anchored.js';
+import { AnchorNotMade, headOn, type ReadHere } from './records-as-anchored.js';
 import { type CheckedHeadsStore, type HeadersKeptStore, keptWith } from './tree-kept-here.js';
 import type { DirectoryBelieved } from './vault-page-doors.js';
 import type { AccountCallChainOnTheWire, VaultBuilderClient } from './vault-worker-client.js';
@@ -151,8 +146,6 @@ export const anchorsOnChainAt = async (
 export interface Anchored {
   readonly anchored: number;
   readonly head: Hex;
-  /** This device's own filings superseded by a later version before the anchor held them: said, never entered again. */
-  readonly superseded?: readonly string[];
 }
 
 export { AnchorNotMade, headOn, keptAfter, type ReadHere, seatAsAnchoredHere } from './records-as-anchored.js';
@@ -286,10 +279,10 @@ const eachRecordInVersionOrder = (entries: readonly ManifestEntry[]): ManifestEn
 };
 
 /**
- * Every entry this page signed that the served manifest does not name, entered again; one superseded by a newer version is
- * let go of and returned. Whether the rest is given is asked of the header's own read (`ownFilingsLeftOut`), by `READ_AT_ONCE`.
+ * Every entry this page signed that the served manifest does not name, entered again; one the service says a newer version
+ * superseded is returned, and kept until the header's own read shows nothing took its number (`ownFilingsSettled`).
  */
-async function ownFilingsEntered(doors: AnchorDoors): Promise<string[]> {
+async function ownFilingsEntered(doors: AnchorDoors): Promise<readonly ManifestEntry[]> {
   const company = doors.accountId;
   const mine = signingPublicKeyOf(doors.material.signingSecret as Hex);
   const own = enteredOnThisPage(company).filter((e) => e.filedBy.publicKey.toLowerCase() === mine);
@@ -297,10 +290,7 @@ async function ownFilingsEntered(doors: AnchorDoors): Promise<string[]> {
   const names = [...new Map(own.map((e) => [recordKeyOf(e), { store: e.store, kind: e.kind, id: e.id }])).values()];
   const versions = await inParts(names, (part) => doors.manifest.newest(company, part));
   const newest = new Map(names.map((r, i) => [recordKeyOf(r), versions[i] ?? 0] as const));
-  const superseded = own
-    .filter((e) => (newest.get(recordKeyOf(e)) ?? 0) > e.version)
-    .map((e) => supersededSaid(e, newest.get(recordKeyOf(e))!));
-  letGoOfEntered(company, (e) => (newest.get(recordKeyOf(e)) ?? 0) > e.version);
+  const superseded = own.filter((e) => (newest.get(recordKeyOf(e)) ?? 0) > e.version);
   const missing = own.filter((e) => (newest.get(recordKeyOf(e)) ?? 0) < e.version);
   if (missing.length === 0) return superseded;
   try {
@@ -322,18 +312,14 @@ async function ownFilingsEntered(doors: AnchorDoors): Promise<string[]> {
  */
 const ownFilingsLeftOut = (doors: AnchorDoors, read: ReadHere): string | null => {
   const mine = signingPublicKeyOf(doors.material.signingSecret as Hex);
-  const still = enteredOnThisPage(doors.accountId).filter(
-    (e) =>
-      e.filedBy.publicKey.toLowerCase() === mine &&
-      !read.pending.has(entryIdOf(e)) &&
-      newestAnchored(read.records, e) < e.version
-  );
+  const still = ownLeftOut(doors.accountId, read).filter((e) => e.filedBy.publicKey.toLowerCase() === mine);
   if (still.length === 0) return null;
   const e = still[0]!;
-  return (
+  return ownLeftOutNoted(
+    doors.accountId,
+    still,
     `the service keeps leaving version ${e.version} of ${e.store} record ${e.id}, which this device filed and entered, out of ` +
-    `the company's records${still.length > 1 ? `, and ${still.length - 1} more` : ''}, so it would never be anchored. Nothing was ` +
-    'sent. Reload the page; if it happens again, the service is withholding it'
+      `the company's records${still.length > 1 ? `, and ${still.length - 1} more` : ''}, so it would never be anchored`
   );
 };
 
@@ -361,17 +347,17 @@ async function anchorAttempt(doors: AnchorDoors, mayRetry: boolean): Promise<Att
   await directoryWitnessed(doors);
   if ((await doors.onChain()).landed.length === 0) await foundingRecordsEntered(doors);
   await ownProposalsEntered(doors);
-  const superseded = await ownFilingsEntered(doors);
-  const told = superseded.length === 0 ? {} : { superseded };
+  const behind = await ownFilingsEntered(doors);
   const own = enteredOnThisPage(company).map((e) => ({ store: e.store, kind: e.kind, id: e.id }));
   const read = await heldHere(doors, { everyPending: true, records: own });
   const { records } = read;
-  /* What this page entered is let go of once the anchor holds it, and not before. */
-  letGoOfEntered(company, (e) => newestAnchored(records, e) >= e.version);
   if (records.stopped !== null) throw new AnchorNotMade(transitionStopSaid(records.stopped));
+  const taken = ownNumberTakenNoted(company, read);
+  if (taken !== null) throw new AnchorNotMade(taken);
+  ownFilingsSettled(company, read, behind);
   const leftOut = ownFilingsLeftOut(doors, read);
   if (leftOut !== null) throw new AnchorNotMade(leftOut);
-  if (records.notYetAnchored.length === 0) return { anchored: 0, head: records.head, ...told };
+  if (records.notYetAnchored.length === 0) return { anchored: 0, head: records.head };
   const first = firstAnchorRefusal(
     doors,
     records.head,
@@ -398,8 +384,8 @@ async function anchorAttempt(doors: AnchorDoors, mayRetry: boolean): Promise<Att
     );
   }
   const made = await batchMadeHere(doors, read, judged);
-  if (made === null) return { anchored: 0, head: records.head, ...told };
-  return anchorSent(doors, records.head, made.header, made.batch, judged, told, mayRetry);
+  if (made === null) return { anchored: 0, head: records.head };
+  return anchorSent(doors, records.head, made.header, made.batch, judged, mayRetry);
 }
 
 /** **THE BATCH THIS ATTEMPT ANCHORS**: its header made from the read, kept on this device and filed before anything is sent. */
@@ -462,7 +448,6 @@ async function anchorSent(
   header: TreeHeader,
   batch: ReturnType<typeof treeBatchOf>,
   judged: BatchHolders,
-  told: Pick<Anchored, 'superseded'>,
   mayRetry: boolean
 ): Promise<Attempted> {
   const company = doors.accountId;
@@ -490,7 +475,7 @@ async function anchorSent(
       const sent = new Set(header.changes.map((c) => c.leaf.entryId));
       letGoOfEntered(company, (e) => sent.has(entryIdOf(e)));
     }
-    return { anchored: header.changes.length, head: ours, ...told };
+    return { anchored: header.changes.length, head: ours };
   } catch (e) {
     /*
      * Read again: the head moved, or the account's approvals or signers changed since the batch was judged; the account refused
@@ -513,62 +498,6 @@ async function anchorSent(
     }
     return 'raced';
   }
-}
-
-/* ------------------------------------------------------------------ the full check */
-
-/** What the full check asks of this device. */
-export interface FullCheckDoors {
-  readonly accountId: string;
-  readonly tree: TreeService;
-  /** The account's history at the indexer the person's own wallet names. */
-  readonly onChain: () => Promise<Pick<AnchorsOnChain, 'landed'>>;
-  /** The head after each step, by the account's own functions in the page's worker. */
-  readonly headsOf: (steps: readonly HeadStep[]) => Promise<readonly Hex[]>;
-  /** Which seat the directory as anchored at a version says holds a key, for a filing or for anchoring. */
-  readonly seatOf: TransitionInput['seatOf'];
-  readonly checked: CheckedHeadsStore;
-  readonly pageSize?: number;
-}
-
-/** Where a full check's progress is kept beside the heads a device that started from a later head keeps. */
-const FULL_CHECK_APART = '#checked-from-the-first';
-
-/**
- * The full check: every header of the company's records from the first, checked here against the one before it up to the
- * chain's head, a page at a time from the last head checked; `not-given` where withheld, `dishonest` naming the key.
- */
-export async function fullCheckHere(
-  doors: FullCheckDoors
-): Promise<{ readonly reached: CheckedHead; readonly stop: TransitionStop | null }> {
-  const company = doors.accountId;
-  const { landed } = await doors.onChain();
-  const kept = await doors.checked.read(company);
-  /*
-   * A device that started from a later head (`CheckedHeads.from`) keeps that start while this check runs, its progress apart,
-   * and holds this check's heads in their place only once it reaches the head on chain whole.
-   */
-  const own = kept === null || kept.from === undefined;
-  const where = own ? company : `${company}${FULL_CHECK_APART}`;
-  let progress = own ? kept : await doors.checked.read(where);
-  const chainHead = landed.length === 0 ? GENESIS.head : landed[landed.length - 1]!.head.toLowerCase();
-  const r = await checkForward({
-    company,
-    from: progress?.fromZero ?? GENESIS,
-    landed: new Set(landed.map((l) => l.head.toLowerCase())),
-    chainHead,
-    headersAfter: (seq, limit) => doors.tree.headersAfter(company, seq, limit),
-    headsOf: doors.headsOf,
-    seatOf: doors.seatOf,
-    pageSize: doors.pageSize,
-    keep: async (c) => {
-      progress = keptAfter(progress, c, true);
-      await doors.checked.write(where, progress);
-    }
-  });
-  if (!own && r.stop === null && r.reached.head === chainHead && progress !== null)
-    await doors.checked.write(company, progress);
-  return r;
 }
 
 /**

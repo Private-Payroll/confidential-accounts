@@ -18,7 +18,7 @@ import {
 } from './governance-from-the-chain.js';
 import { type GovernanceOnTheWire, identityOfAChange, lastRecoveryIn } from './governed-call-builder.js';
 import { ApprovalNotOwed } from './proposal-approved-on-device.js';
-import { fullCheckHere } from './records-anchored-here.js';
+import { fullCheckHere } from './records-fully-checked-here.js';
 import {
   approveRecoveryHere,
   carryOutRecoveryHere,

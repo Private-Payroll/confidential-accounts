@@ -100,6 +100,8 @@ const NEEDS_NO_NOTE = new Set([
   'act.change-role.step.done',
   'act.change-super-admins.step.send',
   'act.change-threshold.step.carry',
+  'act.choose-company-prover.step.file',
+  'act.choose-company-prover.step.recorded',
   'act.choose-company-service.step.file',
   'act.claim-by-address.step.claim',
   'act.create-vault.step.entry',
@@ -424,12 +426,16 @@ describe('the window that says how an action ended keeps its steps', () => {
 
 describe('a running step says what it is doing now', () => {
   const START = 'act.create-vault.step.start';
-  const drawn = (state: StepState | null, doing?: 'opening-pool') =>
+  const drawn = (state: StepState | null, doing?: 'opening-pool' | { readonly provingAt: string }) =>
     render(<ActionSteps steps={stepsShown([step(START)], () => state, undefined, doing)} />).container;
 
   it('says it in the place of the note, and says nothing once the step is over', () => {
     /* RED WHEN: a person watching a vault being created sees one fixed sentence and cannot tell that it moves. */
     expect(drawn('running', 'opening-pool').querySelector('[data-step-doing]')?.textContent).toBe('Opening vault pool');
+    /* RED WHEN: a payment at a server is waited for with the server not named. */
+    expect(
+      drawn('running', { provingAt: 'https://prover.example.com' }).querySelector('[data-step-doing]')?.textContent
+    ).toBe('Being proved by https://prover.example.com');
     cleanup();
     /* RED WHEN: "May approve for you" stands beside a step that is running or done, in the place of what it does. */
     for (const state of ['running', 'done', 'waiting'] as const) {
@@ -453,7 +459,8 @@ describe('a running step says what it is doing now', () => {
       'act.step.doing.checking-records': 'Checking vault records',
       'act.step.doing.encrypting-secrets': 'Encrypting vault secrets for signers',
       'act.step.doing.encrypting-pay-key': 'Encrypting pay key for signers',
-      'act.step.doing.anchoring-records': 'Anchoring company records'
+      'act.step.doing.anchoring-records': 'Anchoring company records',
+      'act.step.doing.proving-at-service': 'Being proved by {service}'
     });
   });
 });

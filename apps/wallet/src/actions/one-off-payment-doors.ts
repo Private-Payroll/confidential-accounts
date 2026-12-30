@@ -1,7 +1,10 @@
 /** How a one-off payment's steps charge, pay and raise from this wallet's own reads. */
+import { NETWORK } from 'midnight-identity/network';
+import type { ActIntent } from 'midnight-identity/profile/request';
 import { fromHex, type Hex } from 'vaults-core/core/crypto.js';
 import { newProposalId } from 'vaults-core/core/proposal-filing.js';
 import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js';
+import { companyProverHere } from 'vaults-web-shared/company-prover-here.js';
 import { deviceVaultHoldings } from 'vaults-web-shared/device-vault-holdings.js';
 import { type GovernedCallDoors } from 'vaults-web-shared/governed-call-on-device.js';
 import { governedCallServiceThrough } from 'vaults-web-shared/governed-call-through-the-view.js';
@@ -9,7 +12,9 @@ import { HttpCompanyRecordStore } from 'vaults-web-shared/http-company-record-st
 import { openerFrom } from 'vaults-web-shared/in-flight-on-this-device.js';
 import { type OneOffRaiseDoors } from 'vaults-web-shared/one-off-raised-here.js';
 import { oneOffsRaised } from 'vaults-web-shared/one-off-under-way.js';
+import { type PaymentsProving, paymentsProving } from 'vaults-web-shared/payment-proved-where-chosen.js';
 import { signerMaterialOf } from 'vaults-web-shared/private-state.js';
+import { wasSentNothing } from 'vaults-web-shared/proof-server-failed.js';
 import { type ChargeDoors, chargesInFlight } from 'vaults-web-shared/run-charged-here.js';
 import type { CompanyRecordsHere } from 'vaults-web-shared/run-rebuilt-here.js';
 import { readsJoinedIn } from 'vaults-web-shared/sealed-store-reach.js';
@@ -26,7 +31,7 @@ import { chainTimeOf } from './chain-time.js';
 import { enteredFor } from './company-doors-of-the-step.js';
 import { type CompanyReach } from './company-reach.js';
 import { type CompanyRecordsInTheWallet, type PureCircuits } from './company-records-in-the-wallet.js';
-import { type StepContext, StepRefused } from './definition.js';
+import { type ShownLine, type StepContext, StepRefused } from './definition.js';
 import { type Handed, handOverMarked } from './hand-over-in-the-wallet.js';
 import { stopsFor } from './leaving-read-in-the-wallet.js';
 import type { OneOffPaymentReach } from './one-off-payment.js';
@@ -47,6 +52,38 @@ const keptFor = (r: CompanyReach) => {
   };
 };
 
+/** The field a page's box sets for one press: its payments are proved on this device, whatever the company chose. */
+const saidThisDevice = (intent: ActIntent): boolean => intent.fields['provedOn'] === 'device';
+
+/** The line saying the person ticked the page's box, else what a service is given if the company chose one: which is read only once the wallet is open. */
+export const provedOnShown = (intent: ActIntent): readonly ShownLine[] =>
+  saidThisDevice(intent)
+    ? [{ key: 'act.prove-here.shown', from: 'page' }]
+    : [{ key: 'act.prove-here.shown-company', from: 'action' }];
+
+/** Where this step's payments are proved: on this device when the person said so, else where the company chose. */
+const provingFor = (ctx: StepContext, r: CompanyReach, reach: OneOffPaymentReach): PaymentsProving =>
+  paymentsProving({
+    onThisDevice: saidThisDevice(ctx.intent),
+    chosen: async () => (await companyProverHere(r)).inForce?.choice ?? null,
+    network: reach.network ?? NETWORK,
+    ...(reach.proverAnswers === undefined ? {} : { answers: reach.proverAnswers }),
+    ask: async ({ service, why }) =>
+      (await ctx.proveHereInstead?.([
+        { key: `act.prove-here.${why}`, values: { service } },
+        ...(wasSentNothing(why)
+          ? []
+          : [{ key: 'act.prove-here.nothing-sent-here' }, { key: 'act.prove-here.may-still-send' }]),
+        { key: 'act.prove-here.yes' }
+      ])) ?? false,
+    heldByAService: (notSentHere) => {
+      ctx.heldByAService?.(notSentHere);
+      ctx.tell({ heldByAService: notSentHere === null ? 0 : 1 });
+    },
+    working: (service) => ctx.doing?.(service === null ? null : { provingAt: service }),
+    signal: ctx.signal
+  });
+
 /**
  * Everything charging and paying out of the vault needs, from this wallet's own reads, with the calls that send the
  * charge, payment and merge (`handOverFor`), each marking `handed` once it hands a transaction over.
@@ -56,7 +93,7 @@ export function payDoorsFor(
   r: CompanyReach,
   reach: OneOffPaymentReach,
   handed: Handed = { over: false }
-): PayoutDoors & ChargeDoors & { readonly paidYet: () => Promise<boolean | null> } {
+): PayoutDoors & ChargeDoors {
   const person =
     ctx.person ??
     (() => {
@@ -83,7 +120,7 @@ export function payDoorsFor(
     seatHere: () => seatHereIn(directory, r.seat.signingSecret),
     now: () => new Date(reach.now()),
     chargesInFlight: kept.charges,
-    paidYet: async () => null,
+    proving: provingFor(ctx, r, reach),
     handOver: handOverMarked(r.handOver, handed)
   };
 }

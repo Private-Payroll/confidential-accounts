@@ -11,3 +11,6 @@ export const VAULTS_CHANGED_OUTCOME = Object.freeze({
   vaultsWaiting: 'count' as const,
   vaultsNotChanged: 'count' as const
 });
+
+/** What an act that pays tells the page of a proving service: 1 while one holds a payment not seen landed and could still send it itself, 0 once none does. Absent, none was given any. */
+export const HELD_BY_A_SERVICE_OUTCOME = Object.freeze({ heldByAService: 'count' as const });

@@ -11,7 +11,9 @@ import type { Note } from 'vaults-core/midnight/vault-notes.js';
 import { type SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
 
 import { handedOver, RECORDED_ALREADY, refusedBeforeSending } from './hand-over.js';
+import { lineHere, refuseWhenPaid } from './line-paid-here.js';
 import { refuseUnlessPayableNow } from './payment-payable-now.js';
+import { madeAgainHere, PROVED_HERE, sentHere } from './payment-proved-where-chosen.js';
 import type { EventOnTheWire, NoteOnTheWire } from './vault-builder.js';
 import type { VaultChainView } from './vault-doors.js';
 import { fundableOrThrow } from './vault-fundable-here.js';
@@ -81,7 +83,7 @@ async function earlierStepSettled(
 
 /** The vault opened for a step: the kept step to send again, or its pool as the records hold it once nothing is on its way. */
 type OpenedForAStep =
-  | { readonly again: StepOnItsWay }
+  | { readonly again: StepOnItsWay; readonly view: VaultChainView }
   | {
       readonly again?: undefined;
       readonly view: VaultChainView;
@@ -123,7 +125,7 @@ async function openedForAStepOut(
   /* An earlier step from this browser is settled first: while it can still land, the record does not say which
    * notes are left, so none is chosen. */
   const again = await earlierStepSettled(doors, vault, pressed, order);
-  if (again !== undefined) return { again };
+  if (again !== undefined) return { again, view };
   /* Then every note the vault holds is brought into its record, advisory here: what it cannot do it says, and the
    * step is planned only from the record as filed. */
   await vaultNotesHere(doors, vault, view);
@@ -155,6 +157,9 @@ function exactlyTheNotesNamed(
   });
 }
 
+/** Both contracts as one block has them, and the account they were read for. */
+type OneBlock = PayoutChainOnTheWire & { readonly account: Hex };
+
 /* What a step out is built on, read here at the person's own indexer: its notes with their creating transactions
  * and events, one block's view of vault and account, and the vault's secret; nothing written down yet. */
 async function readyToSpend(
@@ -162,10 +167,11 @@ async function readyToSpend(
   vault: Hex,
   view: VaultChainView,
   notes: readonly NoteOnTheWire[],
-  what: string
+  what: string,
+  at?: OneBlock
 ): Promise<{
   readonly withEvents: readonly { readonly note: NoteOnTheWire; readonly events: EventOnTheWire[] }[];
-  readonly chain: PayoutChainOnTheWire & { readonly account: Hex };
+  readonly chain: OneBlock;
   readonly secret: string;
 }> {
   if (notes.some((n) => n.createdIn === undefined)) {
@@ -195,7 +201,7 @@ async function readyToSpend(
   doors.progress?.('reading the chain');
   const withEvents: { note: NoteOnTheWire; events: EventOnTheWire[] }[] = [];
   for (const n of notes) withEvents.push({ note: n, events: await eventsHere(doors, vault, n.createdIn!) });
-  const chain = await chainAtOneBlockHere(doors, vault);
+  const chain = at ?? (await chainAtOneBlockHere(doors, vault));
 
   /* The vault's secret, opened here before anything is written down: the vault refuses a coin made with any other,
    * and nothing is filed on the way. */
@@ -203,8 +209,8 @@ async function readyToSpend(
   return { withEvents, chain, secret };
 }
 
-/* Written down once the step is built and checked, and this may not move below the send: a build the account
- * refuses, or one spending other notes than chosen, writes no line. */
+/* Written down once the step is built and checked, or before a service is asked to prove it, since that service could send
+ * it itself. This may not move below the send. */
 async function writtenDown(
   doors: PayoutDoors,
   vault: Hex,
@@ -238,14 +244,16 @@ type StepToSend = Parameters<typeof sendAStepOut>[2];
 
 /** How one kind of step is handed over: the vault's own call, with what its record keeps told as it is sent. */
 const sentAs =
-  (doors: PayoutDoors, kind: 'payout' | 'merge'): StepToSend['send'] =>
+  (doors: PayoutDoors, kind: 'payout' | 'merge', leaf?: string): StepToSend['send'] =>
   (vault, tx, kept) =>
-    handedOver(doors.handOver, {
-      tx,
-      call: { kind, contract: vault, circuit: kind, account: doors.account },
-      before: RECORDED_ALREADY,
-      kept
-    });
+    sentHere(doors.proving, leaf, () =>
+      handedOver(doors.handOver, {
+        tx,
+        call: { kind, contract: vault, circuit: kind, account: doors.account },
+        before: RECORDED_ALREADY,
+        kept
+      })
+    );
 
 /** The step an earlier press kept, as it is sent again. */
 const theStepAgain = (doors: PayoutDoors, p: PaymentInFlight): StepToSend => ({
@@ -254,27 +262,149 @@ const theStepAgain = (doors: PayoutDoors, p: PaymentInFlight): StepToSend => ({
   kept: p.change,
   merge: p.merge === true,
   tx: p.transaction ?? '',
-  send: sentAs(doors, p.merge === true ? 'merge' : 'payout'),
+  send: sentAs(doors, p.merge === true ? 'merge' : 'payout', p.pays?.leaf),
   words: p.merge === true ? A_MERGE : A_PAYMENT
 });
 
-/** Pays one person privately out of the company's vault against a round it approved, spending exactly the plan's
- * notes when named; the pool advances only on this payment's own transaction. */
-export async function payPrivatelyFromCompanyVault(
+/** What one private payment is made from: the approved round and the person's line in it. */
+interface OneLine {
+  readonly order: PrivatePaymentOrderOnTheWire;
+  readonly payment: PrivatePaymentOnTheWire;
+}
+
+/** One private payment built from exactly `chosen`, in that order, and handed over; proved where `proving` says. */
+async function builtAndPaid(
   doors: PayoutDoors,
-  input: {
-    readonly order: PrivatePaymentOrderOnTheWire;
-    readonly payment: PrivatePaymentOnTheWire;
-    readonly notes?: readonly NoteOnTheWire[];
+  vault: Hex,
+  { order, payment }: OneLine,
+  {
+    chosen,
+    chain: at,
+    view,
+    inPlaceOf
+  }: {
+    readonly chosen: readonly NoteOnTheWire[];
+    readonly chain: OneBlock;
+    readonly view: VaultChainView;
+    readonly inPlaceOf?: StepOnItsWay;
   }
-): Promise<{
-  transactionHash: string;
-  spent: Hex;
-  change: NoteOnTheWire | null;
-  /** `its-own-transaction` when its own transaction was read and judged, `by-what-it-left` when it was found by its
-   * change, which another equal payment from the same note also leaves: only the run says who was paid. */
-  seenAs: 'its-own-transaction' | 'by-what-it-left';
-}> {
+) {
+  const [note, ...further] = chosen;
+  if (note === undefined)
+    throw refusedBeforeSending(
+      new Error('no note was chosen for this payment, so nothing was built. Nothing was sent.')
+    );
+  const { withEvents, chain, secret } = await readyToSpend(doors, vault, view, chosen, A_PAYMENT.what, at);
+
+  doors.progress?.(A_PAYMENT.building);
+  const { payments: _all, ...round } = order;
+  const { account, ...oneBlock } = chain;
+  const proving = inPlaceOf === undefined ? (doors.proving ?? PROVED_HERE) : PROVED_HERE;
+  const { built, provedAt } = await proving.proved({
+    leaf: payment.leaf,
+    secret: view.nonceCommitment,
+    build: (prover, stop) =>
+      doors.builder.payout(
+        {
+          vault,
+          account,
+          order: round,
+          payment,
+          note,
+          events: withEvents[0]!.events,
+          secret,
+          ...(further.length === 0 ? {} : { further: withEvents.slice(1) }),
+          chain: oneBlock,
+          ...(prover === undefined ? {} : { prover })
+        },
+        stop
+      ),
+    checked: ({ spent }) => {
+      if (spent === note.nonce) return;
+      throw refusedBeforeSending(
+        new Error(
+          'the payment built spends a different note from the one chosen, so it was not sent. Nothing was sent.'
+        )
+      );
+    },
+    /* One in a kept step's place is written down already: the same notes and amount. */
+    ...(inPlaceOf === undefined
+      ? {
+          writtenDown: async () => {
+            doors.progress?.(A_PAYMENT.writing);
+            await writtenDown(doors, vault, chosen, 'payment', payment.amount);
+          }
+        }
+      : {})
+  });
+  return paidAs(
+    doors,
+    vault,
+    {
+      notes: chosen,
+      amount: payment.amount,
+      kept: built.change,
+      merge: false,
+      pays: { proposal: order.proposal, leaf: payment.leaf },
+      tx: built.tx,
+      provedAt,
+      ...(inPlaceOf === undefined ? {} : { inItsPlace: true as const }),
+      send: sentAs(doors, 'payout', payment.leaf),
+      words: A_PAYMENT
+    },
+    inPlaceOf
+  );
+}
+
+/** Whether a kept step is proved again: a server proved it, which may have been badly, and the person said this device. */
+const provedAgainHere = (doors: PayoutDoors, { step }: StepOnItsWay): boolean =>
+  step.provedAt !== undefined && doors.proving?.onThisDevice() === true;
+
+/** A kept payment a server proved, proved again on this device from exactly its notes in their order; the bytes kept stay kept
+ * until that proof is made. */
+async function keptPaymentProvedHere(
+  doors: PayoutDoors,
+  vault: Hex,
+  line: OneLine,
+  again: StepOnItsWay,
+  view: VaultChainView
+) {
+  refuseUnlessPayableNow((doors.now ?? (() => new Date()))(), line.order, line.payment);
+  const chain = await chainAtOneBlockHere(doors, vault);
+  await refuseWhenPaid(doors, vault, line.payment.leaf, chain);
+  const { spent, further = [] } = again.step;
+  const chosen = exactlyTheNotesNamed(await poolOf(doors).load(vault), [spent, ...further], A_PAYMENT.what);
+  return builtAndPaid(doors, vault, line, { chosen, chain, view, inPlaceOf: again });
+}
+
+/** Whether the person of the line `leaf` is paid: a payment found only by the coin it left may be another's, so the account is asked. */
+const itsPersonIsPaid =
+  (doors: PayoutDoors, vault: string, leaf: string) =>
+  async (paid?: Pick<Awaited<ReturnType<typeof paidAs>>, 'seenAs'>): Promise<boolean> =>
+    paid?.seenAs === 'its-own-transaction' || (await lineHere(doors, vault.toLowerCase() as Hex, leaf))?.paid === true;
+
+/**
+ * Pays one person privately out of the company's vault against a round it approved, spending exactly the plan's notes when
+ * named. `seenAs` is `by-what-it-left` where only its change was found, which another equal payment also leaves.
+ * @throws PersonPaidAlready when the account records them as paid; NotProvedHere when neither its service nor this device proved it
+ */
+export function payPrivatelyFromCompanyVault(
+  doors: PayoutDoors,
+  input: OneLine & { readonly notes?: readonly NoteOnTheWire[] }
+): ReturnType<typeof paidAs> {
+  const { leaf } = input.payment;
+  return madeAgainHere(
+    doors.proving,
+    leaf,
+    () => paidPrivately(doors, input),
+    itsPersonIsPaid(doors, input.order.vault, leaf)
+  );
+}
+
+async function paidPrivately(
+  doors: PayoutDoors,
+  input: OneLine & { readonly notes?: readonly NoteOnTheWire[] }
+): ReturnType<typeof paidAs> {
   const { order, payment } = input;
   const vault = order.vault.toLowerCase() as Hex;
   if (payment.kind !== 'shielded') {
@@ -283,10 +413,17 @@ export async function payPrivatelyFromCompanyVault(
     );
   }
   refuseUnlessPayableNow((doors.now ?? (() => new Date()))(), order, payment);
-  const pays = { proposal: order.proposal, leaf: payment.leaf };
-  const opened = await openedForAStepOut(doors, vault, pays, order);
-  if (opened.again !== undefined) return paidAs(doors, vault, theStepAgain(doors, opened.again.step), opened.again);
+  const opened = await openedForAStepOut(doors, vault, { proposal: order.proposal, leaf: payment.leaf }, order);
+  if (opened.again !== undefined) {
+    if (opened.again.step.provedAt !== undefined) doors.proving?.takenUp(payment.leaf);
+    return provedAgainHere(doors, opened.again)
+      ? keptPaymentProvedHere(doors, vault, input, opened.again, opened.view)
+      : paidAs(doors, vault, theStepAgain(doors, opened.again.step), opened.again);
+  }
   const { view, pool } = opened;
+  /* The payment is built on the very block that says its person is not paid. */
+  const chain = await chainAtOneBlockHere(doors, vault);
+  await refuseWhenPaid(doors, vault, payment.leaf, chain);
 
   doors.progress?.('choosing the notes');
   /* In place order: the first is the note the vault is offered, the rest go in the payment's further place. */
@@ -298,50 +435,7 @@ export async function payPrivatelyFromCompanyVault(
           token: payment.token,
           amount: payment.amount
         });
-  const [note, ...further] = chosen;
-  if (note === undefined)
-    throw refusedBeforeSending(
-      new Error('no note was chosen for this payment, so nothing was built. Nothing was sent.')
-    );
-  const { withEvents, chain, secret } = await readyToSpend(doors, vault, view, chosen, A_PAYMENT.what);
-
-  doors.progress?.(A_PAYMENT.building);
-  const { payments: _all, ...round } = order;
-  const built = await doors.builder.payout({
-    vault,
-    account: chain.account,
-    order: round,
-    payment,
-    note,
-    events: withEvents[0]!.events,
-    secret,
-    ...(further.length === 0 ? {} : { further: withEvents.slice(1) }),
-    chain: {
-      blockHash: chain.blockHash,
-      vaultState: chain.vaultState,
-      zswapState: chain.zswapState,
-      parameters: chain.parameters,
-      accountState: chain.accountState
-    }
-  });
-  if (built.spent !== note.nonce) {
-    throw refusedBeforeSending(
-      new Error('the payment built spends a different note from the one chosen, so it was not sent. Nothing was sent.')
-    );
-  }
-
-  doors.progress?.(A_PAYMENT.writing);
-  await writtenDown(doors, vault, chosen, 'payment', payment.amount);
-  return paidAs(doors, vault, {
-    notes: chosen,
-    amount: payment.amount,
-    kept: built.change,
-    merge: false,
-    pays,
-    tx: built.tx,
-    send: sentAs(doors, 'payout'),
-    words: A_PAYMENT
-  });
+  return builtAndPaid(doors, vault, input, { chosen, chain, view });
 }
 
 /** A step sent and what it did; one found only by the coin it left may be another's, so it is not named as this one's. */
@@ -426,8 +520,8 @@ async function mergedAs(doors: PayoutDoors, vault: Hex, step: StepToSend, again?
 }
 
 /**
- * Ends the step this browser still keeps on its way: its very bytes sent again, or found as it ended. No new step is ever
- * built here, so whoever pays the leg plans what is left of it in one place.
+ * Ends the step this browser still keeps on its way: its very bytes sent again, the same payment proved here in their place,
+ * or found as it ended. Never another step: whoever pays the leg plans what is left of it in one place.
  *
  * @returns What it did when its bytes went again; null when it was already over, and nothing was sent.
  */
@@ -437,11 +531,23 @@ export async function keptStepEnded(
   kept: PaymentInFlight,
   order: PrivatePaymentOrderOnTheWire
 ): Promise<Awaited<ReturnType<typeof paidAs>> | null> {
-  await vaultThatPaysOut(doors, vault);
+  const view = await vaultThatPaysOut(doors, vault);
   const { pays } = kept;
   const itself: Pressed = pays === undefined ? { merges: [kept.spent, ...(kept.further ?? [])] } : pays;
+  const leaf = pays?.leaf;
+  const isPaid = itsPersonIsPaid(doors, vault, leaf ?? '');
   const again = await earlierStepSettled(doors, vault, itself, order);
-  return again === undefined ? null : paidAs(doors, vault, theStepAgain(doors, again.step), again);
+  if (again === undefined) {
+    if (leaf !== undefined && doors.proving?.holds(leaf) === true && (await isPaid())) doors.proving.landed(leaf);
+    return null;
+  }
+  const payment = order.payments.find((p) => pays !== undefined && lowerOf(p.leaf) === lowerOf(pays.leaf));
+  if (again.step.provedAt !== undefined && leaf !== undefined) doors.proving?.takenUp(leaf);
+  const ended = () =>
+    payment !== undefined && provedAgainHere(doors, again)
+      ? keptPaymentProvedHere(doors, vault, { order, payment }, again, view)
+      : paidAs(doors, vault, theStepAgain(doors, again.step), again);
+  return madeAgainHere(doors.proving, leaf, ended, isPaid);
 }
 
 /**

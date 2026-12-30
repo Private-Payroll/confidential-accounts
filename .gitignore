@@ -124,9 +124,10 @@ id_dsa
 *.command
 
 
-# Under docs/ only the two hand-written contract pages are published. The rules exclude contents, not
-# folders, so the `!` lines can take effect.
+# Under docs/ only the page on running a proof server and the two contract pages are published. The rules
+# exclude contents, not folders, so the `!` lines can take effect.
 docs/*
+!docs/run-your-own-proof-server.md
 !docs/design/
 docs/design/*
 !docs/design/the-account-contract.md

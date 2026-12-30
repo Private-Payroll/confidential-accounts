@@ -90,8 +90,8 @@ const NO_SECRET_HERE =
 
 const COPIES_STILL_OWED =
   "this vault's new secret is set on the chain and its signers' sealed copies of it are still being " +
-  "written, and the vault pays nothing until they are. Nothing was sent. Finishing the vault's secret change on any " +
-  "signer's device writes them; then pay again.";
+  'written, and the vault pays nothing until they are. Nothing was sent. The next action of a signer who raised or ' +
+  "approved the vault's secret change writes them; then pay again.";
 
 const NOT_YET_FILED =
   "neither the company's records nor a copy on the chain sealed to your key holds the secret this vault " +

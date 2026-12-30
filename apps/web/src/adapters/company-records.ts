@@ -1,13 +1,13 @@
 import { NETWORK } from 'midnight-identity/network';
 import { type CompanyLabel, readAccountAddress } from 'midnight-identity/profile/company-label';
-import { type AssetRegistry, assets } from 'vaults-core/core/assets.js';
-import type { CompanyKeys } from 'vaults-core/core/company-key.js';
-import { reviveBigints } from 'vaults-core/core/crypto.js';
+import { assets } from 'vaults-core/core/assets.js';
+import { type Hex, reviveBigints } from 'vaults-core/core/crypto.js';
 import { type AddSignerByAddress, addSignerByAddressIn } from 'vaults-core/core/proposal-filing.js';
 import { type RefusedEntry, ROSTER_ID } from 'vaults-core/core/roster-record.js';
 import type { Account, SealedAccount, SealedProposal, SealedRun } from 'vaults-core/core/types.js';
+import { COMPANY_PROVER_RECORD } from 'vaults-core/midnight/company-prover-record.js';
 import type { NetworkName } from 'vaults-core/midnight/network.js';
-import { type TokenAmount } from 'vaults-ui';
+import type { CompanyKeyHere } from 'vaults-web-shared/company-key-here.js';
 import { canOpenCompanies, openKeysWithWallet } from 'vaults-web-shared/keyring.js';
 import { type PeopleReader, readPeopleHere } from 'vaults-web-shared/people-read-here.js';
 import {
@@ -17,13 +17,6 @@ import {
   NOT_READ,
   proposalAsksHere
 } from 'vaults-web-shared/proposal-asks-here.js';
-import {
-  KIND_FIELD,
-  NEVER_WITHDRAWN,
-  RUN_FORM,
-  RUN_LIST,
-  WALLET_KIND
-} from 'vaults-web-shared/proposal-in-the-wallet.js';
 import type { DirectoryRead } from 'vaults-web-shared/vault-page-doors.js';
 import { readVendorsHere } from 'vaults-web-shared/vendors-read-here.js';
 
@@ -39,6 +32,7 @@ import {
   runsPaidFromTheChain,
   seatsTakenOnChain
 } from './company-proposals.js';
+import { proverOfTheRead, type ProverSaid } from './company-prover.js';
 import { chainOfTheCompany } from './company-vaults-read.js';
 import {
   companyKeysQuietlyFor,
@@ -53,12 +47,9 @@ import { keyringFor, keysOnTheWayIn } from './keyring-person.js';
 import { PROPOSAL_STANDING } from './proposal-standing-on-chain.js';
 import { alone, OPENED, READ, type Read } from './reads.js';
 import {
-  amountOf,
   type InvitationRow,
   invitationRows,
   type InviteRow,
-  markOf,
-  paidTo,
   personRow,
   proposalRow,
   type VendorRow,
@@ -91,20 +82,28 @@ export {
   type VendorRow,
   visibilityKnown
 } from './records-as-rows.js';
+export {
+  canApprove,
+  canPay,
+  canRetry,
+  canWithdraw,
+  oneOffLegOf,
+  type OneOffRow,
+  openOneOffsOf,
+  type PayableVendor,
+  payableVendors,
+  walletKindOf
+} from './row-offers.js';
 
 /* A company's records, opened on this device with the person's saved keys: no key goes to the service, each read stands
  * on its own, and what this device does not believe is left out and counted, never shown as read. */
 
 import {
-  PAID,
-  PAID_STATE,
   type PersonRow,
   type ProposalRow,
-  type RunLeg,
   type RunRow,
   SERVICE,
   type SignerRow,
-  STANDING,
   type VaultRow
 } from './company-rows.js';
 
@@ -130,161 +129,6 @@ export interface VendorsRead {
   notBelieved: readonly string[];
   notPayable: readonly { vendor: VendorRow; why: string }[];
   rows: readonly VendorRow[];
-}
-
-/* Which presses a proposal or a leg is offered, from what the records and the chain show of it. The wallet decides again,
- * with its words, before it signs anything. */
-/** The wallet's name for a row's kind, read off the wallet's one list of kinds; none for a kind the wallet does not act on. */
-export const walletKindOf = (row: ProposalRow): string | undefined => WALLET_KIND[row.kind];
-
-/** A waiting proposal of a kind the wallet knows, carrying the fields its kind takes; and a one-off payment held approved
- * while the chain shows it not paid, since paying does not close it. Never one shown paid, or not read. */
-export const canApprove = (row: ProposalRow): boolean =>
-  (row.status === 'open' ||
-    (row.status === PROPOSAL_STANDING.approved && row.kind === 'transfer' && row.paidOnChain === false)) &&
-  walletKindOf(row) !== undefined &&
-  (row.kind === 'pay-key' || Object.keys(row.asks ?? {}).some((k) => k !== KIND_FIELD));
-
-/** Whether Withdraw is offered: a company change or a one-off payment only to the seat whose signed filing raised it, a
- * payroll run to any seated signer, as the account lets any signer withdraw one before its payment window opens. */
-export function canWithdraw(row: ProposalRow): boolean {
-  if (NEVER_WITHDRAWN.has(row.kind) || WALLET_KIND[row.kind] === undefined) return false;
-  if (row.kind === 'payroll') return row.status === 'open' || row.status === 'approved';
-  if (row.status !== 'open') return false;
-  return row.raisedByYou === true && (row.raiserNotBelieved ?? null) === null;
-}
-
-/** Whether Retry is offered on a leg: the chain shows people not paid, the page can name them, and the leg can no longer
- * pay them, its window closed by this device's clock or its proposal stopped. Never on a leg not read. */
-export function canRetry(
-  leg: Pick<RunLeg, 'proposal' | 'form' | 'paidOnChain' | 'unpaid' | 'amounts' | 'leaves' | 'closesAt'>,
-  proposals: Read<readonly ProposalRow[]>,
-  nowMs: number
-): boolean {
-  if (leg.proposal === null || leg.form === null || leg.paidOnChain === undefined || leg.paidOnChain === PAID_STATE.all)
-    return false;
-  if (
-    leg.unpaid === undefined ||
-    leg.unpaid.length === 0 ||
-    leg.amounts === undefined ||
-    leg.amounts.length !== leg.leaves?.length ||
-    leg.closesAt === undefined
-  )
-    return false;
-  const row = proposals.of === READ.read ? proposals.value.find((p) => p.id === leg.proposal) : undefined;
-  return (
-    row !== undefined &&
-    (row.status === 'cancelled' ||
-      row.status === 'blocked' ||
-      row.status === 'expired' ||
-      row.status === 'closed' ||
-      BigInt(nowMs) >= leg.closesAt * 1000n)
-  );
-}
-
-/** A vendor a one-off payment can be made to from the vendor list: active, with an address in their entry, and nothing this device holds against paying them. */
-export interface PayableVendor {
-  id: string;
-  name: string;
-  address: string;
-}
-
-/** The vendors the payee select offers: those a signer could pay now, so choosing one never ends in a refusal the list
- * already knew the reason of. */
-export function payableVendors(vendors: readonly VendorRow[]): readonly PayableVendor[] {
-  return vendors.flatMap((v) =>
-    v.standing === STANDING.active && v.notPayable === null && v.address !== null
-      ? [{ id: v.id, name: v.name, address: v.address }]
-      : []
-  );
-}
-
-/** A single payment as the public-facts block reads a leg. Null when the address is not one the page can place as private
- * or public, so no screen says what such a payment makes public. */
-export function oneOffLegOf(
-  one: { vault: string; token: string; units: bigint; address: string; name: string },
-  registry: AssetRegistry = assets
-): RunLeg | null {
-  const paid = paidTo(one.address);
-  if (paid === PAID.notKnown) return null;
-  return {
-    code: one.token,
-    asset: one.token,
-    symbol: registry.find(one.token)?.symbol ?? null,
-    paid,
-    vault: one.vault,
-    payees: 1,
-    proposal: null,
-    form: paid === PAID.privately ? RUN_FORM.shielded : RUN_FORM.unshielded,
-    list: RUN_LIST.vendors,
-    people: 1,
-    total: one.units,
-    pays: [{ name: one.name, address: one.address, amount: amountOf(one.units, one.token, paid, registry) }]
-  };
-}
-
-/** A one-off payment waiting on a signer as a vault's page lists it: what it pays, to whom and why, with the approvals it has and needs, and the proposal row to approve or pay. */
-export interface OneOffRow {
-  id: string;
-  amount: TokenAmount | null;
-  /** The name it is shown under: the name it was raised with, else the address. */
-  payee: string;
-  /** The payment as the public-facts block reads it, `null` when the address is not one the page can place as private or public. */
-  leg: RunLeg | null;
-  reason: string;
-  approvals: number;
-  needed: number | null;
-  proposal: ProposalRow;
-}
-
-/** The one-off payments of one vault waiting on a signer and carrying what they pay. A payee shows by the name it was
- * raised with, else by its address; the amount is null for a currency this app does not know. */
-export function openOneOffsOf(
-  proposals: readonly ProposalRow[],
-  vault: string,
-  registry: AssetRegistry = assets
-): readonly OneOffRow[] {
-  return proposals.flatMap((p) => {
-    if (p.kind !== 'transfer' || !canApprove(p) || p.asks === undefined) return [];
-    const { vault: from, token, amount, payee, payeeName, reason } = p.asks;
-    if (typeof from !== 'string' || from.toLowerCase() !== vault.toLowerCase() || typeof payee !== 'string') return [];
-    const units =
-      typeof amount === 'bigint'
-        ? amount
-        : typeof amount === 'string' && /^[0-9]+$/u.test(amount)
-          ? BigInt(amount)
-          : null;
-    return [
-      {
-        id: p.id,
-        amount:
-          units === null || typeof token !== 'string' ? null : amountOf(units, token, markOf(paidTo(payee)), registry),
-        leg:
-          units === null || typeof token !== 'string'
-            ? null
-            : oneOffLegOf(
-                { vault: from, token, units, address: payee, name: typeof payeeName === 'string' ? payeeName : '' },
-                registry
-              ),
-        payee: typeof payeeName === 'string' && payeeName !== '' ? payeeName : payee,
-        reason: typeof reason === 'string' ? reason : '',
-        approvals: p.approvals,
-        needed: p.needed,
-        proposal: p
-      }
-    ];
-  });
-}
-
-/** Whether Pay is offered on a leg, or a retry made into one: only when the chain shows its proposal approved and the leg
- * not paid in full, both of them read. The wallet decides again, on the window and the chain, before it pays. */
-export function canPay(
-  leg: Pick<RunLeg, 'proposal' | 'form' | 'paidOnChain'>,
-  proposals: Read<readonly ProposalRow[]>
-): boolean {
-  if (leg.proposal === null || leg.form === null || leg.paidOnChain === undefined || leg.paidOnChain === PAID_STATE.all)
-    return false;
-  return proposals.of === READ.read && proposals.value.some((p) => p.id === leg.proposal && p.status === 'approved');
 }
 
 /** A company's records, opened. */
@@ -316,6 +160,8 @@ export interface CompanyRecords {
   /** The believed proposals that invite a signer by address and still wait, each as the chain holds it; one whose seat the
    * roster holds active is left out. Unreadable when the proposals are, or when none could be opened. */
   signersInvited?: Read<readonly SignerInvited[]>;
+  /** Where the company's payments are proved; absent for a company with no account on the chain (set by `readCompany`). */
+  prover?: ProverSaid;
 }
 
 export type Company =
@@ -351,7 +197,10 @@ export function companyPagesOpen(companyId: string): () => void {
 /** What reading a company proves of its records, named before the first read so one read of what its anchor holds proves
  * all of it: the read grants, the roster, and every person, vendor and proposal. */
 const READ_BY_EVERY_PAGE = {
-  records: [{ store: PROVEN.company, kind: PROVEN.roster, id: ROSTER_ID }],
+  records: [
+    { store: PROVEN.company, kind: PROVEN.roster, id: ROSTER_ID },
+    { store: PROVEN.company, ...COMPANY_PROVER_RECORD }
+  ],
   kinds: [
     { store: PROVEN.company, kind: PROVEN.grants },
     { store: PROVEN.company, kind: PROVEN.person },
@@ -371,7 +220,7 @@ const openedHere = (o: OpenedForTheRead | Company): o is OpenedForTheRead => OWN
 interface OpenedForTheRead {
   readonly sealed: SealedAccount;
   readonly account: Account & { readonly refused?: readonly RefusedEntry[]; readonly waited?: readonly string[] };
-  readonly viewingKey: CompanyKeys & { readonly notOpened?: readonly number[] };
+  readonly viewingKey: CompanyKeyHere & { readonly notOpened?: readonly number[] };
   readonly ownSeat: { readonly signerId: string; readonly signingPublicKey: string };
 }
 
@@ -487,6 +336,26 @@ async function proposalsReadOf(
   };
 }
 
+/** Where the company's payments are proved, for a company with an account on the chain. */
+async function proverReadOf(
+  view: PageView,
+  { sealed, account, viewingKey }: OpenedForTheRead,
+  directory: DirectoryRead | null,
+  ownKey: string
+): Promise<ProverSaid | undefined> {
+  const label = sealed.companyLabel ?? null;
+  const address = readAccountAddress(sealed.contractAddress);
+  if (directory === null || label === null || address === null) return undefined;
+  return proverOfTheRead(viewingKey, {
+    view,
+    label: label as CompanyLabel,
+    account: address,
+    roster: async () => account,
+    directory,
+    ownKey: ownKey as Hex
+  });
+}
+
 /** The people and vendors as the screens show them, from what their reads found. */
 function peopleAndVendorsShown(
   peopleHere: Read<Awaited<ReturnType<typeof readPeopleHere>>>,
@@ -592,7 +461,7 @@ async function companyReadFrom(view: PageView, o: OpenedForTheRead): Promise<Com
     oneOff: (id) => oneOffHereFor(view, sealed, account, viewingKey, reader?.directory ?? null, id)
   };
   const ownKey = ownSeat.signingPublicKey.toLowerCase();
-  const [rows, proposalsRead, peopleHere, chain, invitations, vendorsHere] = await Promise.all([
+  const [rows, proposalsRead, peopleHere, chain, invitations, vendorsHere, prover] = await Promise.all([
     runs,
     alone(() => proposalsReadOf(view, o, { opened, paidAt, directory, reads, ownKey })),
     peopleRead,
@@ -600,7 +469,8 @@ async function companyReadFrom(view: PageView, o: OpenedForTheRead): Promise<Com
     alone(async () => invitationRows(rowsOf<InviteRow>(await listed(view, LIST.invites)), Date.now())),
     reader === null
       ? Promise.resolve({ of: READ.unreadable } as const)
-      : alone(async () => readVendorsHere(reader, undefined, { handedOver: true }))
+      : alone(async () => readVendorsHere(reader, undefined, { handedOver: true })),
+    proverReadOf(view, o, directory, ownKey)
   ]);
   const proposals: Read<readonly ProposalRow[]> =
     proposalsRead.of === READ.read ? { of: READ.read, value: proposalsRead.value.rows } : proposalsRead;
@@ -654,7 +524,8 @@ async function companyReadFrom(view: PageView, o: OpenedForTheRead): Promise<Com
     vendorsBelief,
     signerStandings: standings,
     approvalsForSigners: forSigners,
-    signersInvited
+    signersInvited,
+    ...(prover === undefined ? {} : { prover })
   };
 }
 

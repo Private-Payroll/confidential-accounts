@@ -38,7 +38,7 @@ export function useProposalAct(): {
       setResult(ended);
       if (
         ended.of === PROPOSAL_ACTED.done ||
-        (ended.of === PROPOSAL_ACTED.stopped && (ended.partial || ended.handedOver))
+        (ended.of === PROPOSAL_ACTED.stopped && (ended.partial || ended.handedOver || ended.held === true))
       )
         reload();
     });
@@ -124,8 +124,8 @@ export function ActStopped({ calm, children, ...marks }: { calm: boolean; childr
   );
 }
 
-/** What an act on a proposal is doing and what it ended as: `done` is what a finished act says, `own` the words of reasons only it has.
- * Only a stop that may have sent something is told as anything but a refusal that sent nothing. */
+/** What an act on a proposal is doing and ended as; `own` words only its reasons. Only a stop that may have sent something is not told as a refusal.
+ * Where the wallet tells that a proving service holds the payment, which it may still send, that is said too. */
 export function ActedSays({
   phase,
   result,
@@ -141,6 +141,7 @@ export function ActedSays({
   const whySays = useWhySays(own);
   const stopped = result?.of === PROPOSAL_ACTED.stopped ? result : null;
   const ended = result?.of === PROPOSAL_ACTED.done ? result : null;
+  const maySend = stopped?.held === true;
   return (
     <ActOutcome phase={phase} refused={result?.of === PROPOSAL_ACTED.refused ? result.why : null}>
       {ended === null ? null : (
@@ -151,11 +152,19 @@ export function ActedSays({
           ) : null}
         </ActDone>
       )}
+      {ended?.held === true ? (
+        <p className="text-sm" role="alert" data-proving-sent>
+          {t('proving.sent')}
+        </p>
+      ) : null}
       {stopped === null ? null : (
-        <ActStopped calm={stopped.partial || stopped.handedOver} data-proposal-stopped={stopped.why}>
-          <AlertDescription>
-            {stopped.handedOver && !stopped.partial ? t('signers.sent') : whySays[stopped.why]}
-          </AlertDescription>
+        <ActStopped calm={stopped.partial || stopped.handedOver || maySend} data-proposal-stopped={stopped.why}>
+          {maySend ? <AlertDescription data-proving-sent>{t('proving.sent')}</AlertDescription> : null}
+          {maySend && !stopped.partial ? null : (
+            <AlertDescription>
+              {stopped.handedOver && !stopped.partial ? t('signers.sent') : whySays[stopped.why]}
+            </AlertDescription>
+          )}
           {stopped.partial ? <AlertDescription data-partial>{t('signers.partial')}</AlertDescription> : null}
         </ActStopped>
       )}

@@ -17,6 +17,7 @@ import { depositsAndNotesAnswered } from './deposits-and-notes-answered.js';
 import type { RoundOnChain } from './governed-call-builder.js';
 import { saysNothingWasSent } from './hand-over.js';
 import { payoutsAnswered } from './payouts-answered.js';
+import { proofServerFailureOf } from './proof-server-failed.js';
 import { provingToldOf, toldThePage } from './proving-told-to-the-page.js';
 import { superAdminAnswered } from './super-admins-answered.js';
 import { transactionReadAndFinished } from './transaction-read-here.js';
@@ -77,7 +78,7 @@ async function roundsOnChainHere(
 
 /**
  * A failure as it crosses to the page: its whole chain of reasons, its own name if it has one, and how proving
- * material was refused when anything in the chain was such a refusal.
+ * material was refused, or a proof server failed, when anything in the chain was such a failure.
  */
 const failureFor = (
   id: number,
@@ -94,6 +95,7 @@ const failureFor = (
     seen.add(at);
     const k = at as { name?: unknown; kind?: unknown };
     if (k.name === 'ProvingMaterialRefused' && typeof k.kind === 'string') kind = k.kind;
+    kind ??= proofServerFailureOf(at) ?? undefined;
   }
   return {
     id,

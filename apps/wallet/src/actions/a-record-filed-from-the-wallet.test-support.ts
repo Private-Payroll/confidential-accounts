@@ -89,7 +89,9 @@ export const aService = () => ({
   /* How the service answers the next filing instead of taking it, when set. */
   putAnswer: null as { status: number; body: { error: string } } | null,
   /* The versions the company's records anchor, as the directory read gives them. */
-  anchored: new Map<string, HeldVersion[]>()
+  anchored: new Map<string, HeldVersion[]>(),
+  /* The time of the network's newest block, which is also when every version above was anchored. */
+  chainTime: Date.parse('2026-12-01T09:00:00.000Z')
 });
 export type Service = ReturnType<typeof aService>;
 
@@ -124,7 +126,10 @@ export const reachOf = (record: RecordFiled, me: Seat, s: Service, co: Company):
       id,
       version,
       digest: s.digests.get(version) ?? '',
-      filedBy: { publicKey: me.signing.publicKey, signature: '' }
+      filedBy: {
+        publicKey: s.filed.find((v) => v.version === version)?.filedBy?.publicKey ?? me.signing.publicKey,
+        signature: ''
+      }
     }));
   return viewOverItsApi(
     aCompanyReachServing({
@@ -134,6 +139,9 @@ export const reachOf = (record: RecordFiled, me: Seat, s: Service, co: Company):
       leaf: me.leaf,
       companyKey: me.companyKey,
       opener: me.opener,
+      builder: aWorkerAnswering({
+        accountPresence: async () => ({ held: true, blockHeight: 1, blockTime: s.chainTime, ttl: 0 })
+      }),
       seat: {
         signerId: me.leaf,
         signingSecret: me.signing.secret,
@@ -212,6 +220,7 @@ export const reachOf = (record: RecordFiled, me: Seat, s: Service, co: Company):
               history: s.anchored,
               held: () => ({ ...base.holders, seats: co.onChain, approvals: co.bar, seatBar: co.bar }),
               notYetAnchored: entries(),
+              landedOf: async () => ({ at: s.chainTime, recoveredSince: false }),
               reached: { seq: 4, head: 'ab'.repeat(32), root: 'cd'.repeat(32), dirVersion: 1 }
             }
           };

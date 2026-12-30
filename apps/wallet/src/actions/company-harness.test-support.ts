@@ -529,6 +529,7 @@ const NOTHING_ELSE_ANSWERED = {
   commitments: notBuiltHere('commitments'),
   stepKept: notBuiltHere('stepKept'),
   chainAtOneBlock: notBuiltHere('chainAtOneBlock'),
+  lineAtABlock: notBuiltHere('lineAtABlock'),
   sealingKeys: notBuiltHere('sealingKeys'),
   secretIsTheVaults: notBuiltHere('secretIsTheVaults'),
   notesForPayment: notBuiltHere('notesForPayment'),

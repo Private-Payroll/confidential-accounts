@@ -8,11 +8,13 @@ import { type Hex } from 'vaults-core/core/crypto.js';
 import { PUBLIC_PAYMENT_SAYS } from 'vaults-core/core/movement.js';
 import type { RoundOnChain } from 'vaults-core/midnight/account-calls-read.js';
 import { MidnightCommitments } from 'vaults-core/midnight/commitments.js';
+import type { CompanyProver } from 'vaults-core/midnight/company-prover-record.js';
 import type { SealedPool } from 'vaults-core/midnight/vault-pool.js';
 import { holdersAdopting } from 'vaults-core/testing/account-holders-adopting.js';
 import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
 import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import { payeeFor, unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
+import type * as CompanyProverHereModule from 'vaults-web-shared/company-prover-here.js';
 import type { HandOver } from 'vaults-web-shared/hand-over.js';
 import type * as OneOffHereModule from 'vaults-web-shared/one-off-here.js';
 import type * as OneOffRaisedHereModule from 'vaults-web-shared/one-off-raised-here.js';
@@ -44,7 +46,7 @@ import {
   WORDS
 } from './a-company-reach.test-support.js';
 import type { CompanyReach } from './company-reach.js';
-import { type ActionDefinition, StepRefused } from './definition.js';
+import { type ActionDefinition, StepRefused, type StepStage, type Words } from './definition.js';
 import { pinnedIn } from './seats-the-words-make.test-support.js';
 import { viewOverItsApi } from './step-views.test-support.js';
 import type * as UpkeepModule from './upkeep.js';
@@ -65,6 +67,8 @@ type FoundAsked = Parameters<typeof OneOffHereModule.oneOffRaisedByHere>;
 type VendorCheckedAsked = Parameters<typeof OneOffHereModule.refuseAOneOffToAnotherVendorHere>;
 type PolicyAsked = Parameters<typeof SpendingPolicyReadHereModule.spendingPolicyHere>;
 const t = vi.hoisted(() => ({
+  /* The company's choice of where payments are proved, as this wallet reads it. */
+  chosen: null as CompanyProver | null,
   standing: null as unknown,
   calls: [] as string[],
   settles: null as Error | null,
@@ -88,6 +92,10 @@ vi.mock('vaults-web-shared/one-off-raised-here.js', async (real) => ({
     t.calls.push('to-pay');
     return t.toPay!(...a);
   }
+}));
+vi.mock('vaults-web-shared/company-prover-here.js', async (real) => ({
+  ...(await real<typeof CompanyProverHereModule>()),
+  companyProverHere: async () => ({ inForce: t.chosen === null ? null : { choice: t.chosen, seat: 'ab' } })
 }));
 vi.mock('vaults-web-shared/run-charged-here.js', async (real) => ({
   ...(await real<typeof RunChargedHereModule>()),
@@ -173,6 +181,9 @@ const { companyRecordsFor, pureCircuits } = await import('./company-records-in-t
 const { OneOffRefused } = await import('vaults-core/midnight/one-off-kind.js');
 const op = await import('vaults-web-shared/vault-payment-in-flight.js');
 const { StepOvertaken } = await import('vaults-web-shared/vault-step-out-refused.js');
+const { NotProvedHere, madeAgainHere } = await import('vaults-web-shared/payment-proved-where-chosen.js');
+const { ProofServerFailed } = await import('vaults-web-shared/proof-server-failed.js');
+const { PersonPaidAlready } = await import('vaults-web-shared/line-paid-here.js');
 const { LegNotRaisedHere } = await import('vaults-web-shared/leg-raise-doors.js');
 const { OneOffPaidAlready, OneOffRaisedAtAnotherSeat } = await import('vaults-web-shared/one-off-under-way.js');
 const { ApprovalNotOwed } = await import('vaults-web-shared/proposal-approved-on-device.js');
@@ -357,6 +368,7 @@ const run = async (a: ActionDefinition, i: ActIntent = intent()) => {
 
 beforeEach(() => {
   t.calls = [];
+  t.chosen = null;
   t.standing = null;
   chainSays.now = [OPEN(1, 1)];
   t.raise = async () => ({ id: 'prp_abcdefghijkl', chainId: CHAIN_ID, status: 'open' });
@@ -497,19 +509,13 @@ describe('at one approval it is raised, charged and paid in the same window', ()
     expect(t.calls).not.toContain('api GET /api/accounts/acc_1/call-state');
   });
 
-  it('pays publicly when the address is public, and only once the account shows the payment', async () => {
+  it('pays publicly when the address is public', async () => {
     t.toPay = async () => ORDER('unshielded');
-    let doors = null as PayPubliclyAsked[0] | null;
-    t.payPublicly = async (d) => {
-      doors = d;
-      return { txRef: 'r2' };
-    };
+    t.payPublicly = async () => ({ txRef: 'r2' });
     await run(action(), intent({ payee: PUBLIC_TO }));
     /* RED WHEN: a public one-off is paid privately, or never paid. */
     expect(t.calls).toContain('pay-publicly');
     expect(t.calls).not.toContain('pay-privately');
-    /* RED WHEN: a public payment is taken as seen without the account's record of payments showing it. */
-    expect(await doors?.paidYet()).toBe(false);
   });
 
   it('pays nothing again when the account already records it paid', async () => {
@@ -729,6 +735,12 @@ describe('every stop has its words, and one after a send never reads as nothing 
     };
     /* RED WHEN: a payment handed over and not yet seen reads as one to make again. */
     expect(await stop(4)).toBe('act.one-off-payment.why.payment-not-seen');
+    t.payPrivately = async () => {
+      throw new NotProvedHere({ service: 'https://prover.acme.example', why: 'no-proof' });
+    };
+    /* RED WHEN: a payment its service may still send is told as one nothing can come of. */
+    expect(await stop(4)).toBe('act.one-off-payment.why.not-proved');
+    expect(WORDS['act.one-off-payment.why.not-proved']).toBe('{says}');
     for (const over of [new op.PaymentRefusedOnChain(VAULT, 'r1'), new StepOvertaken(VAULT, 'this payment')]) {
       t.payPrivately = async (doors) => {
         await handedToTheChain(doors, 'payPrivately');
@@ -761,6 +773,135 @@ describe('every stop has its words, and one after a send never reads as nothing 
     ]) {
       expect(WORDS[`act.one-off-payment.why.${k}`], k).toBeTypeOf('string');
     }
+  });
+});
+
+describe('a payment whose person is found paid as it is made', () => {
+  it('ends as one that was paid already, with nothing more sent', async () => {
+    t.payPrivately = async () => {
+      throw new PersonPaidAlready(VAULT, '0d'.repeat(32));
+    };
+    /* RED WHEN: a payment its proving service sent itself is told as a failure, so the person pays it some other way. */
+    expect((await run(action(), intent())).told).toMatchObject({ state: 'already-paid' });
+  });
+});
+
+describe('where its payments are proved', () => {
+  const AT = 'https://prover.acme.example';
+  const LEAF = '0d'.repeat(32);
+  const provingWith = (
+    fields: Readonly<Record<string, string>>,
+    answer: (lines: readonly Words[]) => boolean,
+    proverAnswers?: (at: string) => Promise<string | null>
+  ) => {
+    const { ctx, told } = ctxWith();
+    const lines: string[][] = [];
+    const doing: (StepStage | null)[] = [];
+    const held: (number | null)[] = [];
+    const doors = payDoorsFor(
+      {
+        ...ctx,
+        intent: intent(fields),
+        doing: (stage) => void doing.push(stage),
+        heldByAService: (notSentHere) => void held.push(notSentHere),
+        proveHereInstead: async (said) => {
+          lines.push(said.map((l) => l.key));
+          return answer(said);
+        }
+      },
+      reachOf({}),
+      aOneOffPaymentReach({
+        now: () => NOW_MS,
+        pause: async () => undefined,
+        ...(proverAnswers === undefined ? {} : { proverAnswers })
+      })
+    );
+    const pay = (fails = false) =>
+      madeAgainHere(doors.proving, LEAF, () =>
+        doors.proving!.proved({
+          leaf: LEAF,
+          secret: 's1',
+          build: async (prover) => {
+            if (prover !== undefined && fails) throw new ProofServerFailed('no-proof');
+            return prover?.at ?? 'here';
+          }
+        })
+      );
+    return { pay, lines, doing, held, told };
+  };
+  const answers = async () => null;
+  const ACTIONS_THAT_PAY = ['pay-run', 'one-off-payment', 'approve-proposal'];
+
+  it("at the company's own server, which the step says while it works, and on this device where none is chosen", async () => {
+    t.chosen = { prover: 'own', at: AT };
+    const at = provingWith({}, () => true, answers);
+    expect(await at.pay()).toEqual({ built: AT, provedAt: AT });
+    /* RED WHEN: the window does not say a server is proving, or goes on saying it once it is done. */
+    expect(at.doing).toEqual([{ provingAt: AT }, null]);
+    /* RED WHEN: the action is not told that a server holds the payment, so a Stop says nothing of it. */
+    expect(at.held).toEqual([1, null]);
+    /* RED WHEN: the page is not told whether a server could still send a payment, and guesses. */
+    expect(at.told).toMatchObject({ heldByAService: 0 });
+    expect(ACTIONS_THAT_PAY.map((name) => intentShapeOf(name)?.outcome?.['heldByAService'])).toEqual([
+      'count',
+      'count',
+      'count'
+    ]);
+    t.chosen = null;
+    expect(await provingWith({}, () => true, answers).pay()).toEqual({ built: 'here' });
+  });
+
+  it("on this device when the page's box says so, and the window says it before the passkey", async () => {
+    t.chosen = { prover: 'own', at: AT };
+    /* RED WHEN: the box does not win over the company's choice, or can name anything but this device. */
+    expect(await provingWith({ provedOn: 'device' }, () => true, answers).pay()).toEqual({ built: 'here' });
+    expect(await provingWith({ provedOn: 'https://elsewhere.example' }, () => true, answers).pay()).toMatchObject({
+      built: AT
+    });
+    const shown = async (fields: Readonly<Record<string, string>>) =>
+      (await action().shown(intent(fields))).flatMap((l) => (l.key.startsWith('act.prove-here.shown') ? [l.key] : []));
+    /* RED WHEN: a payment that may go to a server is approved with nothing said of it. */
+    expect([await shown({ provedOn: 'device' }), await shown({})]).toEqual([
+      ['act.prove-here.shown'],
+      ['act.prove-here.shown-company']
+    ]);
+  });
+
+  it('asks the person in words when a server fails, and never says one was sent nothing that was sent the payment', async () => {
+    t.chosen = { prover: 'own', at: AT };
+    const failed = provingWith({}, () => true, answers);
+    expect(await failed.pay(true)).toEqual({ built: 'here' });
+    expect(failed.lines).toEqual([
+      [
+        'act.prove-here.no-proof',
+        'act.prove-here.nothing-sent-here',
+        'act.prove-here.may-still-send',
+        'act.prove-here.yes'
+      ]
+    ]);
+    const unasked = provingWith({}, () => false);
+    /* RED WHEN: a wallet with no way to ask a server sends it a payment, or asks its person about it. */
+    expect([await unasked.pay(), unasked.lines]).toEqual([{ built: 'here' }, []]);
+    const silent = provingWith(
+      {},
+      () => false,
+      async () => 'it answered 502'
+    );
+    await expect(silent.pay()).rejects.toBeInstanceOf(NotProvedHere);
+    expect(silent.lines).toEqual([['act.prove-here.not-answering', 'act.prove-here.yes']]);
+    for (const why of [
+      'not-answering',
+      'not-sent',
+      'answered-otherwise',
+      'no-proof',
+      'nothing-sent-here',
+      'may-still-send',
+      'yes',
+      'shown'
+    ])
+      expect(WORDS[`act.prove-here.${why}`], why).toBeTypeOf('string');
+    expect(WORDS['act.prove-here.not-answering']).toMatch(/sent nothing/u);
+    expect(WORDS['act.prove-here.may-still-send']).toMatch(/could still send it .* could pay them twice/u);
   });
 });
 

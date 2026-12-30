@@ -78,6 +78,7 @@ const NOT_THE_COMPANYS_SERVICE: Readonly<Record<string, string>> = Object.freeze
   'packages/core/src/midnight/indexer-queries.ts': 'the chain indexer, by the address of the indexer the caller names',
   'packages/core/src/midnight/projections-dust-wallet.ts':
     'the chain indexer, by the address of the indexer the caller names',
+  'apps/wallet/src/chain/proof-server.ts': 'the proof server the company chose, asked its version',
   'apps/wallet/src/chain/sent-to-the-companys-service.ts':
     "the relay the company hosts itself, handed a finished call through the runner's one send gate"
 });

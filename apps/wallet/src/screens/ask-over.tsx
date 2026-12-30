@@ -45,10 +45,14 @@ const CONTINUE: Readonly<Record<string, string>> = Object.freeze({
   'remove-signer': 'act.remove-signer.over.continue'
 });
 
+/** The transactions this wallet sent itself that may still land: a payment only a proving service could send is told apart. */
+const sentHere = ({ ended, heldByAService }: Pick<EndedHere, 'ended' | 'heldByAService'>): number =>
+  ended.unconfirmed - (heldByAService ?? 0);
+
 /** The stopped window's title, from the runner's own count of the transactions that had left the wallet by then. */
-const titleOf = (ended: EndedHere['ended']): string => {
+const titleOf = ({ ended, heldByAService }: EndedHere): string => {
   if (ended.why !== 'check-failed') return `act.why.${ended.why ?? 'step-failed'}`;
-  if (ended.unconfirmed > 0) return 'act.over.refused-maybe-sent';
+  if (sentHere({ ended, heldByAService }) > 0) return 'act.over.refused-maybe-sent';
   return 'act.why.check-failed';
 };
 
@@ -114,18 +118,25 @@ function ShownAtTheEnd({ words }: { readonly words: Words }): ReactNode {
 }
 
 /** Why an action stopped, what of it may still reach the network, and what pressing again does. */
-function WhyItStopped({ end: { ended, says } }: { readonly end: EndedHere }): ReactNode {
+function WhyItStopped({ end }: { readonly end: EndedHere }): ReactNode {
   const t = useText();
+  const { ended, says } = end;
+  const sent = sentHere(end);
   return (
-    <StatusAlert tone="warning" title={t(titleOf(ended))}>
+    <StatusAlert tone="warning" title={t(titleOf(end))}>
       {says !== null && (
         <p className="m-0" data-act-says>
           {say(t, says)}
         </p>
       )}
-      {ended.unconfirmed > 0 && (
+      {end.heldByAService !== undefined && (
+        <p className="m-0" data-act-held-by-a-service>
+          {t('act.prove-here.may-still-send')}
+        </p>
+      )}
+      {sent > 0 && (
         <p className="m-0" data-act-unconfirmed>
-          {t('act.over.unconfirmed', { count: ended.unconfirmed })}
+          {t('act.over.unconfirmed', { count: sent })}
         </p>
       )}
       <p className="m-0" data-act-continue>

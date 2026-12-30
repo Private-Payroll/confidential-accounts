@@ -118,6 +118,7 @@ describe('a test waits for a page through the one helper', () => {
       'apps/web/src/foundation-look.test.tsx',
       'apps/web/src/join-link.test.tsx',
       'apps/web/src/one-menu.test.tsx',
+      'apps/web/src/records/company-prover.test.tsx',
       'apps/web/src/records/pages-that-read.test.tsx',
       'apps/web/src/screens/landing-not-opened.test.tsx',
       'apps/web/src/screens/vault-deposit.test.tsx',

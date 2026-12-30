@@ -76,7 +76,7 @@ import { openCompanyVaultPool } from 'vaults-web-shared/vault-pool-opened.js';
 import { depositIntoCompanyVault } from 'vaults-web-shared/vault-private-deposit.js';
 import type { Provable } from 'vaults-web-shared/vault-proof-workers.js';
 import { type VaultService } from 'vaults-web-shared/vault-service.js';
-import { checkedAccountKeys } from 'vaults-web-shared/vault-worker-entry.js';
+import { checkedAccountKeys, type WorkerDeps } from 'vaults-web-shared/vault-worker-entry.js';
 import { afterEach, beforeEach } from 'vitest';
 
 import type { CompanyWritesAt } from '../../src/db/company-at.js';
@@ -326,9 +326,10 @@ export const aVaultPayingThroughThePage = () => {
     },
     lookupKey: async () => undefined
   };
-  /** The worker's own handler through the page's own client, with no Worker and no prover; `over` replaces the call builder. */
-  const builder = (over?: Parameters<typeof callsTheProductBuilds>[0]) => {
-    const deps = async () => ({
+  /** What the worker builds with here, with no prover; `over` replaces the call builder. */
+  const workerDeps =
+    (over?: Parameters<typeof callsTheProductBuilds>[0]): (() => Promise<WorkerDeps>) =>
+    async () => ({
       ledger: unprovenWhereProven,
       vault: vaultModule,
       runtimeState: runtime.ContractState,
@@ -353,6 +354,10 @@ export const aVaultPayingThroughThePage = () => {
               details: detailsOf(e, BigInt)
             }));
           }
+        },
+        vaultAtABlock: async (vault: string) => {
+          const state = chain.found(vault);
+          return state === null ? null : { state, blockTime: Date.now() };
         },
         atOneBlock: async (vault: string, account: string) => {
           const v = chain.found(vault);
@@ -435,8 +440,8 @@ export const aVaultPayingThroughThePage = () => {
         return unproven.prove(neverAsked, L.CostModel.initialCostModel());
       }
     });
-    return aWorkerInThisProcess(deps, NET);
-  };
+  /** The worker's own handler through the page's own client, with no Worker. */
+  const builder = (over?: Parameters<typeof callsTheProductBuilds>[0]) => aWorkerInThisProcess(workerDeps(over), NET);
   /* A proven transaction is read by the service's own reader; the unproven ones this watch makes, as themselves. */
   const readers = {
     proven: async (b: Uint8Array) => {
@@ -1077,21 +1082,50 @@ export const aVaultPayingThroughThePage = () => {
     };
     return { order, payeeKeys, leaf: run.tree.leaves[0]!, id };
   };
+  /**
+   * A vault that already holds public money, put there by its public deposit circuit straight onto this chain, which does not
+   * check balance: how the test gets public money in, not how a company does.
+   */
+  const holdingPublicly = async (vault: Hex, amount: bigint, token: Hex = PUBLIC_TOKEN) => {
+    const keys = L.ZswapSecretKeys.fromSeed(new Uint8Array(randomBytes(32)));
+    const built = await callsTheProductBuilds().buildCall(
+      vaultZk,
+      {
+        compiledContract: vaultCompiled({
+          noteToSpend: () => {
+            throw new Error('nothing here spends');
+          },
+          nonceSecret: () => {
+            throw new Error('nothing here spends');
+          }
+        }),
+        circuitId: 'depositUnshielded',
+        contractAddress: vault,
+        coinPublicKey: keys.coinPublicKey,
+        network: NET,
+        read: readFrom(asRuntime(chain.held(vault))),
+        args: [fromHex(token), amount]
+      },
+      keys.encryptionPublicKey
+    );
+    const r = chain.apply(theTransaction(built.private.transaction));
+    if (!r.ok) throw new Error(`the chain refused the public deposit: ${r.error}`);
+    chain.applied.pop();
+  };
+
   const publicBalance = (vault: Hex, token: Hex = PUBLIC_TOKEN): bigint => {
     let held = 0n;
     for (const [type, value] of chain.held(vault).balance)
       if (String('raw' in type ? type.raw : '') === token) held += value;
     return held;
   };
-  const publicDoors = (run: { leaf: Hex }) => ({
+  const publicDoors = () => ({
     ...pacing,
     handOver,
     service,
     builder: builder(),
     account: readAccountAddress(company)!,
-    onChain: walletReads,
-    paidYet: async () =>
-      accountLedgerOf(chain.held(company)).movements.member(accountCircuits.paidMovementOf(fromHex(run.leaf)))
+    onChain: walletReads
   });
   /** What the hooks made for the test running now. */
   const thisTest = () => ({
@@ -1113,6 +1147,7 @@ export const aVaultPayingThroughThePage = () => {
   return {
     thisTest,
     builder,
+    workerDeps,
     callAccount,
     accountZk,
     accountCompiled,
@@ -1133,6 +1168,7 @@ export const aVaultPayingThroughThePage = () => {
     theSecretReadBack,
     anApprovedRun,
     publicBalance,
+    holdingPublicly,
     publicDoors
   };
 };

@@ -12,6 +12,7 @@ import {
   type KeptOnThisDevice,
   sealedOnThisDevice
 } from './in-flight-on-this-device.js';
+import type { PaymentsProving } from './payment-proved-where-chosen.js';
 import { DEPOSIT_TIME_TO_LIVE_MS } from './private-deposit-in-flight.js';
 import type { NoteOnTheWire } from './vault-builder.js';
 import { type ChainHereDoors, type PoolDoors } from './vault-doors.js';
@@ -52,6 +53,8 @@ export interface PaymentInFlight {
   readonly transaction?: string;
   /** When a fee a payer may have added to it can no longer land, epoch ms; absent while none can have been added. */
   readonly feeUntil?: number;
+  /** The proof server that proved it; absent when this device did. */
+  readonly provedAt?: string;
   /** When a payer that said no said it can pay again, epoch ms; absent when it named no time, or none was asked. */
   readonly payerFreeAt?: number;
 }
@@ -66,6 +69,8 @@ export interface PaymentSettlingDoors extends PoolDoors {
   readonly inFlight: PaymentsInFlight;
   /** This device's own seat as its believed directory holds it: a rebuild on the way to a payment files only what its role may file. */
   readonly seatHere: RebuildDoors['seatHere'];
+  /** Where this act's payments are proved; absent, on this device. */
+  readonly proving?: PaymentsProving;
 }
 
 /** What a step out of a vault is sent with, beside what settles it. */
@@ -208,7 +213,16 @@ export const noteOf = (n: NoteOnTheWire): Note => ({
 
 /** What a payment kept on this device left, once it is settled. */
 export type PaymentSettled =
-  | { readonly state: 'none' | 'already-recorded' | 'never-landed' | 'spent-elsewhere' | 'not-matched' | 'overtaken' }
+  | {
+      readonly state:
+        | 'none'
+        | 'already-recorded'
+        | 'never-landed'
+        | 'spent-elsewhere'
+        | 'not-matched'
+        | 'overtaken'
+        | 'paid-otherwise';
+    }
   | { readonly state: 'recorded'; readonly createdIn: Hex | null };
 
 /** The one circuit of the vault a payment out of it calls. */

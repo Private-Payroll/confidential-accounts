@@ -7,6 +7,7 @@ import type {
 import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
 import { describe, expect, it } from 'vitest';
 
+import { PersonPaidAlready } from './line-paid-here.js';
 import {
   builder,
   type ChainBehind,
@@ -65,9 +66,11 @@ describe('A PUBLIC PAYMENT OUT', () => {
   };
   const doorsFor = (
     log: string[],
-    answers: (boolean | null)[],
+    /* What the account records of the line, one answer a look after the payment is built; `paidBefore`, at the look before. */
+    answers: boolean[],
     over: Partial<StandInService> & Partial<VaultCallsTaken> & Partial<ChainBehind> = {},
-    seen: TestView = view({ heldByCommittee: true, started: true })
+    seen: TestView = view({ heldByCommittee: true, started: true }),
+    paidBefore = false
   ) => {
     let i = 0;
     const service = serviceFrom([seen], log, over);
@@ -78,10 +81,13 @@ describe('A PUBLIC PAYMENT OUT', () => {
       service,
       handOver: theWalletOver(service),
       indexer: indexerOf(service),
-      builder: builder(log),
-      paidYet: async () => {
-        log.push('asked the account');
-        return answers[Math.min(i++, answers.length - 1)]!;
+      builder: {
+        ...builder(log),
+        lineAtABlock: async () => {
+          const built = log.some((l) => l.startsWith('build'));
+          log.push('asked the account');
+          return { paid: built ? answers[Math.min(i++, answers.length - 1)]! : paidBefore, notes: [] };
+        }
       }
     };
   };
@@ -135,11 +141,22 @@ describe('A PUBLIC PAYMENT OUT', () => {
      * reports done before the company's account records it. */
     expect(log).toEqual([
       'read the block here',
+      'asked the account',
       'build public payout of 250 to mn_addr_x at B1',
       'sent public payout',
+      'read the block here',
       'asked the account',
+      'read the block here',
       'asked the account'
     ]);
+  });
+
+  it('NOBODY THE ACCOUNT RECORDS AS PAID AT THE BLOCK IT WOULD BE BUILT ON IS PAID, THOUGH THE RUN AS OPENED STILL OWED THEM', async () => {
+    const log: string[] = [];
+    const paid = doorsFor(log, [true], {}, view({ heldByCommittee: true, started: true }), true);
+    /* RED WHEN: a person paid since the run was opened, by another device or a proof server, is built a second payment. */
+    await expect(payPubliclyFromCompanyVault(paid, order())).rejects.toBeInstanceOf(PersonPaidAlready);
+    expect(log).toEqual(['read the block here', 'asked the account']);
   });
 
   it('A PRIVATE PAYMENT IS NEVER PAID PUBLICLY, AND A PUBLIC ONE NEVER PRIVATELY', async () => {

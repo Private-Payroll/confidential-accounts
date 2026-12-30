@@ -18,6 +18,7 @@ import { notePlaces } from 'vaults-core/midnight/vault-step-notes.js';
 import { refusedBeforeSending } from './hand-over.js';
 import { atTheBlock, fromHex, throwawayKeys, type VaultBuilderDeps } from './vault-builder.js';
 import { DIGITS, noteFromWire, type NoteOnTheWire, servedFromWire } from './vault-notes-wire.js';
+import type { ProverNamed } from './vault-payout-asks.js';
 
 /** The run a payment is made under, as the vault hands it to the account, its asset the token the vault sends; a round
  * with no bar of its own needs none beyond its vault's. */
@@ -69,6 +70,18 @@ const paymentDescribedInFull = (
   return { vault, account, order, payment, compiledWith: deps.compiledWith };
 };
 
+/** What proves a payment: this device, or the server named, which is then handed this one payment of this vault's alone. */
+const proverOf = (
+  deps: Pick<VaultBuilderDeps, 'prove' | 'proveAt'>,
+  prover: ProverNamed | undefined,
+  company: { readonly vault: string; readonly account: string }
+): VaultBuilderDeps['prove'] => {
+  if (prover === undefined) return deps.prove;
+  if (deps.proveAt === undefined)
+    throw refusedBeforeSending(new Error('payments are proved on this device alone here, so nothing was built.'));
+  return deps.proveAt(prover, company);
+};
+
 /** One public payment out of the vault, built and proved here: no note is spent and no change comes back, and only a
  * leg named public whose address decodes as public is built. */
 export async function buildPublicPayout(
@@ -79,9 +92,11 @@ export async function buildPublicPayout(
     readonly order: Omit<PrivatePaymentOrderOnTheWire, 'payments'>;
     readonly payment: PrivatePaymentOnTheWire;
     readonly chain: PayoutChain;
+    readonly prover?: ProverNamed;
   }
 ): Promise<{ proven: Uint8Array }> {
   const { vault, account, order, payment, compiledWith } = paymentDescribedInFull(deps, input);
+  const prove = proverOf(deps, input.prover, { vault, account });
   if (payment.kind !== 'unshielded') {
     throw new Error('this payment is not a public one, so it is not built as one. Nothing was built.');
   }
@@ -118,7 +133,7 @@ export async function buildPublicPayout(
       new Error('the vault asked to spend a note for a public payment, so it was not sent. Nothing was sent.')
     );
   }
-  const proven = await deps.prove(built.private.unprovenTx, 'payoutUnshielded');
+  const proven = await prove(built.private.unprovenTx, 'payoutUnshielded');
   return { proven: proven.serialize() };
 }
 
@@ -163,9 +178,11 @@ export async function buildPayout(
     readonly chain: PayoutChain;
     /** The vault's current nonce secret, opened on this device from the company's record of it. */
     readonly secret: string;
+    readonly prover?: ProverNamed;
   }
 ): Promise<{ proven: Uint8Array; spent: string; change: NoteOnTheWire | null }> {
   const { vault, account, order, payment, compiledWith } = paymentDescribedInFull(deps, input);
+  const prove = proverOf(deps, input.prover, { vault, account });
   /* A payment the leg names as public is never built through the private payout, whatever its address reads as. */
   if (payment.kind !== 'shielded') {
     throw new Error('this payment is not a private one, so it is not built as one. Nothing was built.');
@@ -229,7 +246,7 @@ export async function buildPayout(
     );
   }
   const kept = changeCoinOf(built.private.nextZswapLocalState, vault as Hex);
-  const proven = await deps.prove(built.private.unprovenTx, 'payout');
+  const proven = await prove(built.private.unprovenTx, 'payout');
   return {
     proven: proven.serialize(),
     spent: chosen.nonce,

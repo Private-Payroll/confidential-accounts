@@ -16,25 +16,29 @@ import {
   SectionRow,
   useText
 } from 'vaults-ui';
+
+import { ActRefused } from '../act-refused.js';
+import { ACT_REFUSAL } from '../adapters/refusals.js';
 import {
   chooseService,
+  readService,
   SERVICE_ACTED,
+  SERVICE_CHOICE,
   SERVICE_READ,
   SERVICE_STATE,
   SERVICE_WHY,
-  readService,
-  SERVICE_CHOICE,
   type ServiceActed,
   type ServiceFiler,
   type ServiceHeld,
   type ServiceWhy
 } from '../adapters/service-acts.js';
-import { ACT_REFUSAL } from '../adapters/refusals.js';
-import { ActRefused } from '../act-refused.js';
+import { CompanyProverSection } from '../records/company-prover.js';
 import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
-import { ActDone, ActOutcome, ActStopped, type ActPhase } from '../records/proposal-act.js';
 import { useListSaid } from '../records/list-said.js';
+import { ActDone, ActOutcome, type ActPhase, ActStopped } from '../records/proposal-act.js';
+import { seatShort } from '../records/proving.js';
 import { useSession } from '../session.js';
+import { usePanel } from '../shell/right-panel.js';
 
 type Words = ReturnType<typeof useText>;
 type Choice = (typeof SERVICE_CHOICE)[keyof typeof SERVICE_CHOICE];
@@ -74,7 +78,7 @@ const FORM_SAYS = (t: Words): Record<Choice, { readonly name: string; readonly s
 
 /** A seat as the company's directory names it: the start of its id, which is all a seat is called here. */
 const seatSays = (t: Words, f: ServiceFiler): string =>
-  f.you ? t('service.asked.you', { seat: f.seat.slice(0, 8) }) : f.seat.slice(0, 8);
+  f.you ? t('service.asked.you', { seat: seatShort(f.seat) }) : seatShort(f.seat);
 
 function Standing({ read }: { read: Extract<ServiceHeld, { of: 'read' }> }) {
   const t = useText();
@@ -140,7 +144,11 @@ function FileForm({
       >
         <FieldSet disabled={busy}>
           <FieldLegend variant="label">{t('service.form.legend')}</FieldLegend>
-          <RadioGroup value={choice} onValueChange={(v) => setChoice(v as Choice)} data-field="service-choice">
+          <RadioGroup
+            value={choice}
+            onValueChange={(v) => setChoice(CHOICES.find((c) => c === v) ?? choice)}
+            data-field="service-choice"
+          >
             {CHOICES.map((c) => (
               <Field key={c} orientation="horizontal">
                 <RadioGroupItem value={c} id={ids + c} disabled={busy} data-choice={c} />
@@ -209,6 +217,41 @@ function Outcome({ phase, acted }: { phase: ActPhase; acted: ServiceActed | null
   );
 }
 
+/** The form of the company's choice of service, in the side panel: its own press, and what came of it. */
+function ChooseServicePanel({ again }: { again: boolean }) {
+  const view = useCompanyView();
+  const { person } = useSession();
+  const { reload } = useCompanyRecords();
+  const [phase, setPhase] = useState<ActPhase>(null);
+  const [acted, setActed] = useState<ServiceActed | null>(null);
+  const busy = phase !== null;
+  const file = (choice: Choice, at: string): void => {
+    if (view === null || busy) return;
+    setActed(null);
+    setPhase({ step: 0, steps: 0 });
+    void chooseService(
+      person.id,
+      view,
+      choice === SERVICE_CHOICE.own ? { service: SERVICE_CHOICE.own, at } : { service: choice },
+      (step, steps) => setPhase({ step, steps })
+    ).then((ended) => {
+      setPhase(null);
+      setActed(ended);
+      if (
+        ended.of === SERVICE_ACTED.done ||
+        (ended.of === SERVICE_ACTED.stopped && (ended.partial || ended.handedOver))
+      )
+        reload();
+    });
+  };
+  return (
+    <div className="flex flex-col gap-4">
+      <FileForm busy={busy} again={again} onFile={file} />
+      <Outcome phase={phase} acted={acted} />
+    </div>
+  );
+}
+
 /** The Service tab of Settings: the company's choice of service as the company's records say it, who has filed it, filing it, and the providers to come. */
 export function Service() {
   const view = useCompanyView();
@@ -217,11 +260,9 @@ export function Service() {
   const { openKeys } = useCompanyRecords();
   const [read, setRead] = useState<ServiceHeld | null>(null);
   const [reads, setReads] = useState(0);
-  const [phase, setPhase] = useState<ActPhase>(null);
-  const [acted, setActed] = useState<ServiceActed | null>(null);
   const [opening, setOpening] = useState(false);
+  const panel = usePanel();
   const again = (): void => setReads((n) => n + 1);
-  const busy = phase !== null;
 
   useEffect(() => {
     if (view === null) return undefined;
@@ -240,28 +281,10 @@ export function Service() {
     setOpening(false);
     again();
   };
-  const file = (choice: Choice, at: string): void => {
-    if (view === null || busy) return;
-    setActed(null);
-    setPhase({ step: 0, steps: 0 });
-    void chooseService(
-      person.id,
-      view,
-      choice === SERVICE_CHOICE.own ? { service: SERVICE_CHOICE.own, at } : { service: choice },
-      (step, steps) => setPhase({ step, steps })
-    ).then((ended) => {
-      setPhase(null);
-      setActed(ended);
-      if (
-        ended.of === SERVICE_ACTED.done ||
-        (ended.of === SERVICE_ACTED.stopped && (ended.partial || ended.handedOver))
-      )
-        again();
-    });
-  };
-
   const unread = read?.of === SERVICE_READ.unread ? read : null;
   const canFile = read?.of === SERVICE_READ.read || unread?.canFileOver === true;
+  const change = (): void =>
+    panel.open({ title: t('service.form.title'), body: <ChooseServicePanel again={unread !== null} /> });
   return (
     <div className="flex flex-col gap-6" data-screen="service">
       <p className="text-sm text-muted-foreground">{t('service.intro')}</p>
@@ -296,8 +319,14 @@ export function Service() {
           <AlertDescription>{unread.canFileOver ? t('service.unread') : t('service.unread.cannot')}</AlertDescription>
         </Alert>
       )}
-      {canFile ? <FileForm busy={busy} again={unread !== null} onFile={file} /> : null}
-      <Outcome phase={phase} acted={acted} />
+      {canFile ? (
+        <div>
+          <Button type="button" variant="outline" data-action="change-service" onClick={change}>
+            {t('service.change')}
+          </Button>
+        </div>
+      ) : null}
+      <CompanyProverSection />
       <Section
         title={t('service.providers.title')}
         description={t('service.providers.description')}

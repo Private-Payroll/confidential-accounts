@@ -16,6 +16,7 @@ import { DataTable, type DataTableColumn, type DataTableFilter } from 'vaults-ui
 import { Approve } from '../actions/approve.js';
 import { InvitePeople } from '../actions/invite.js';
 import { RaiseRun } from '../actions/raise-run.js';
+import { serviceInUse, serviceNamed } from '../adapters/company-prover.js';
 import { type CompanyRecords, READ, type Read } from '../adapters/company-records.js';
 import { type ProposalRow } from '../adapters/company-rows.js';
 import { browserKeep, keepFold, readFolds } from '../adapters/kept-folds.js';
@@ -35,6 +36,7 @@ import {
   waitingRead,
   WithRecords
 } from '../records/parts.js';
+import { useChosenBySaid, useProverSaid } from '../records/proving.js';
 import { RunsNotRead, RunStatus } from '../records/run-standing.js';
 import { go, PageLink } from '../router.js';
 import { useSession } from '../session.js';
@@ -84,6 +86,7 @@ export function Home() {
                 <span data-company-name>{nameOf(companies.find((c) => c.id === records.id) ?? {}, records.name)}</span>
               }
             />
+            <ProvedBy />
             <SetupCard
               key={records.id}
               company={records.id}
@@ -118,6 +121,28 @@ export function Home() {
         )}
       </WithRecords>
     </div>
+  );
+}
+
+/** Said to every signer while a proving service is in force: what it is and who chose it. It cannot be dismissed. */
+function ProvedBy() {
+  const t = useText();
+  const said = useProverSaid();
+  const chosenBy = useChosenBySaid();
+  const service = serviceInUse(said);
+  const seat = said?.inForce?.seat;
+  if (said === undefined || service === null || seat === undefined) return null;
+  const { name, at } = serviceNamed(service);
+  return (
+    <p className="text-sm" data-part="proved-by">
+      {service.prover === 'own'
+        ? t('home.prover.own', { at: at ?? name })
+        : t('home.prover.hosted', { name, at: at ?? name })}{' '}
+      {chosenBy(seat, said.you)}{' '}
+      <PageLink to={PAGE.settingsService} className="underline underline-offset-4" data-action="see-prover">
+        {t('home.prover.settings')}
+      </PageLink>
+    </p>
   );
 }
 

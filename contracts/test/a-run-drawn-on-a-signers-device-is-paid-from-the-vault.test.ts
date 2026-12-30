@@ -351,8 +351,7 @@ describe.skipIf(!KEYS_ON_DISK)(
           onChain: walletReads,
           builder: builder(),
           inFlight: paymentsInFlight(),
-          seatHere: anAdminsSeat,
-          paidYet: async () => null
+          seatHere: anAdminsSeat
         };
         /* The vault holds 1,000, 500 and 400: no two of them cover 1,600. */
         for (const value of [500n, 400n])
@@ -526,7 +525,6 @@ describe.skipIf(!KEYS_ON_DISK)(
       builder: builder(),
       inFlight: paymentsInFlight(),
       seatHere: anAdminsSeat,
-      paidYet: async () => null,
       chargesInFlight: inFlightInMemoryOf<ChargeInFlight>()
     });
     const paidAmongNow = async (leaves: readonly Hex[]) => {

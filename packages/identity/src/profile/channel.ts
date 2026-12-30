@@ -125,7 +125,7 @@ export type ActStop = (typeof ACT_STOPS)[number];
 export const ACT_REFUSED_KEY = /^act\.[a-z-]+\.why\.[a-z-]+$/u;
 export const ACT_REFUSED_CODE = /^[a-z]+(?:-[a-z]+){0,7}$/u;
 
-/** How an action ended, its one terminal answer: `step` is the last on `done`, else the first that did not finish; `unconfirmed` counts the transactions this wallet sent that may land, on a stop.
+/** How an action ended, its one terminal answer: `step` is the last on `done`, else the first that did not finish; `unconfirmed` counts the transactions that may still land, on a stop: this wallet's, and each payment only a proving service could send.
  * `outcome` carries only the public facts the action's entry lists; `readKeys` is the one part that is not public, only on a reader's act that ended done. */
 export interface ActEnded {
   readonly schema: typeof ACT_ENDED_SCHEMA;

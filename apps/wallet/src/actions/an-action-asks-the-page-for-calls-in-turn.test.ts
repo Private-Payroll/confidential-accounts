@@ -274,7 +274,7 @@ describe('a running step says what it is doing', () => {
   });
 
   it("has words for each stage of a vault's start, and drops them while other signers are waited for", () => {
-    const said: (string | null)[] = [];
+    const said: unknown[] = [];
     const say = saidAsItGoes({ doing: (stage) => said.push(stage) });
     for (const stage of [
       'building the vault',

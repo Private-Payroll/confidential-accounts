@@ -4,6 +4,8 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 
 import { parseSync } from 'vite';
 
+import { SERVICE_CODES } from './service-codes.test-support.js';
+
 export interface Source {
   path: string;
   text: string;
@@ -1584,17 +1586,7 @@ export const CODES: Readonly<Record<string, string>> = {
     "the wallet's refusal codes for setting the recovery window, each to the page's code for it, read by the code and never shown",
   'apps/web/src/adapters/recovery-window.ts#WINDOW_ACTED':
     'how setting the recovery window ended, compared by the code',
-  'apps/web/src/adapters/service-acts.ts#SERVICE_READ':
-    "whether the company's choice of service was read, compared by the code",
-  'apps/web/src/adapters/service-acts.ts#SERVICE_WHY':
-    'why the wallet stopped a choice of service, one of a fixed set that a screen turns into its own words by key',
-  'apps/web/src/adapters/service-acts.ts#WHY_OF_CODE':
-    "the wallet's refusal codes for a choice of service, each to the page's code for it, read by the code and never shown",
-  'apps/web/src/adapters/service-acts.ts#SERVICE_ACTED': 'how a choice of service ended, compared by the code',
-  'apps/web/src/adapters/service-acts.ts#SERVICE_PROBLEM':
-    'what is wrong with a choice of service asked of the page, one of a fixed set that a screen turns into its own words by key',
-  'apps/web/src/adapters/service-acts.ts#SERVICE_CHOICE':
-    "the three services a company can choose, by the wallet's word for each, compared and sent, never shown; each is shown by its key",
+  ...SERVICE_CODES,
   'apps/web/src/adapters/change-asked.ts#CHANGE_ASKED':
     "the core's name for each kind of change it prices, passed and never shown",
   'apps/web/src/adapters/change-asked.ts#SEAT_CHANGE':

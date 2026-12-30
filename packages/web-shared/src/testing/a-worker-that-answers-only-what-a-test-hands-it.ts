@@ -26,6 +26,7 @@ export const aWorkerAnswering = (answers: Partial<VaultBuilderClient>): VaultBui
   payout: notAsked('payout'),
   mergeNotes: notAsked('mergeNotes'),
   payoutPublicly: notAsked('payoutPublicly'),
+  lineAtABlock: notAsked('lineAtABlock'),
   proposalIdentity: notAsked('proposalIdentity'),
   vouchedRunIdentity: notAsked('vouchedRunIdentity'),
   companyWide: notAsked('companyWide'),

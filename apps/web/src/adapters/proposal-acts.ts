@@ -5,15 +5,10 @@ import type { NetworkName } from 'vaults-core/midnight/network.js';
 import { actOnACompanyInTheWallet } from 'vaults-web-shared/keyring.js';
 import {
   changeThresholdInTheWallet,
+  heldByAServiceOf,
   KIND_FIELD,
   oneOffInTheWallet,
   partlySent,
-  PAY_RUN_WHY,
-  payRunCountsOf,
-  payRunInTheWallet,
-  payRunPartlyPaid,
-  type PayRunWhy,
-  payRunWhyOf,
   PROPOSAL_ACT,
   PROPOSAL_ACTED,
   PROPOSAL_WHY,
@@ -48,16 +43,20 @@ import { canApprove, canPay, canWithdraw, oneOffLegOf, walletKindOf } from './co
 import { type ProposalAsks, type ProposalRow, type RunLeg } from './company-rows.js';
 import type { PageView } from './filing-judge.js';
 import { namedBefore } from './named-before.js';
-import { ACT_REFUSAL, type ActRefusal, refusalOf } from './refusals.js';
+import { PAY_RUN_WHY, payRun, type PayRunActed, type PayRunWhy } from './pay-run-act.js';
+import { ACT_REFUSAL, type ActRefused, refusalOf, refused } from './refusals.js';
 import { ACCOUNT_ORIGIN } from './session.js';
 
 /* The proposals' wallet acts: which rows are offered each, what the wallet is asked and what its stops come to. The
    names of the acts and refusals are the shared code's (`proposal-in-the-wallet.ts`); a screen is handed codes, never words. */
 export {
+  type ActRefused,
   canApprove,
   canPay,
   canWithdraw,
   PAY_RUN_WHY,
+  payRun,
+  type PayRunActed,
   type PayRunWhy,
   PROPOSAL_ACT,
   PROPOSAL_ACTED,
@@ -74,15 +73,14 @@ export {
   type WindowProblem
 };
 
-/** An act the wallet was never asked, or whose answer could not be read: the one ending every act shares, whatever else the act returns. */
-export type ActRefused = { readonly of: typeof PROPOSAL_ACTED.refused; readonly why: ActRefusal };
-
 export type ProposalActed =
   | {
       readonly of: typeof PROPOSAL_ACTED.done;
       readonly state: string | null;
       readonly approvals: number | null;
       readonly needed: number | null;
+      /** Set while a proving service holds a payment not seen landed and could still send it. */
+      readonly held?: true;
     }
   | {
       readonly of: typeof PROPOSAL_ACTED.stopped;
@@ -90,24 +88,25 @@ export type ProposalActed =
       readonly why: ProposalWhy;
       readonly partial: boolean;
       readonly handedOver: boolean;
+      readonly held?: true;
     }
   | ActRefused;
-
-const refused = (why: ActRefusal): ActRefused => ({ of: PROPOSAL_ACTED.refused, why });
 
 /**
  * How an act ended: done, with where the chain holds the proposal after it; or stopped, with the wallet's reason, whether
  * the wallet says part of it may have gone (`partial`), and whether it handed any transaction over to be sent.
  */
 function actedOf(act: ProposalAct, ended: ActOutcome): ProposalActed {
-  if (ended.of === PROPOSAL_ACTED.done) return { of: PROPOSAL_ACTED.done, ...proposalOutcomeOf(ended) };
+  const held = heldByAServiceOf(ended) ? ({ held: true } as const) : {};
+  if (ended.of === PROPOSAL_ACTED.done) return { of: PROPOSAL_ACTED.done, ...proposalOutcomeOf(ended), ...held };
   const why = proposalWhyOf(act, ended.refused);
   return {
     of: PROPOSAL_ACTED.stopped,
     act,
     why,
     partial: partlySent(why),
-    handedOver: ended.unconfirmed > 0
+    handedOver: ended.unconfirmed > 0,
+    ...held
   };
 }
 
@@ -126,7 +125,8 @@ async function ask(
   personId: string,
   view: PageView,
   row: ProposalRow,
-  onStep?: (step: number, steps: number) => void
+  onStep?: (step: number, steps: number) => void,
+  provedOn?: 'device'
 ): Promise<ProposalActed> {
   try {
     const kind = walletKindOf(row);
@@ -139,7 +139,8 @@ async function ask(
         ...named,
         proposal: row.id,
         kind,
-        ...(act === PROPOSAL_ACT.approve ? { asked: approvalFields(row) } : {})
+        ...(act === PROPOSAL_ACT.approve ? { asked: approvalFields(row) } : {}),
+        ...(provedOn === undefined ? {} : { provedOn })
       },
       ACCOUNT_ORIGIN,
       onStep === undefined ? {} : { onStep: (at) => onStep(at.step, at.steps) }
@@ -155,10 +156,11 @@ export function approveProposal(
   personId: string,
   view: PageView,
   row: ProposalRow,
-  onStep?: (step: number, steps: number) => void
+  onStep?: (step: number, steps: number) => void,
+  provedOn?: 'device'
 ): Promise<ProposalActed> {
   return canApprove(row)
-    ? ask(PROPOSAL_ACT.approve, personId, view, row, onStep)
+    ? ask(PROPOSAL_ACT.approve, personId, view, row, onStep, provedOn)
     : Promise.resolve(refused(ACT_REFUSAL.didNotFinish));
 }
 
@@ -226,91 +228,6 @@ export async function retireVault(
       onStep === undefined ? {} : { onStep: (at) => onStep(at.step, at.steps) }
     );
     return actedOf(PROPOSAL_ACT.approve, ended);
-  } catch (e) {
-    return refused(refusalOf(e));
-  }
-}
-
-/** The leg of a run the page shows, as the wallet's pay-run act is asked to pay it. `form` is the leg's own (`shielded` pays privately). */
-interface PayRunLeg {
-  readonly proposal: string;
-  readonly run: string;
-  readonly period: string;
-  readonly list: RunList;
-  readonly vault: string;
-  readonly token: string;
-  readonly form: RunForm | null;
-  readonly payees: number;
-  readonly total: bigint;
-}
-
-/** Where a pay-run came to, with the people paid, still owed and possibly still landing where the wallet told them (null where it did not). */
-export type PayRunActed =
-  | {
-      readonly of: typeof PROPOSAL_ACTED.done;
-      readonly state: string | null;
-      readonly paid: number | null;
-      readonly owed: number | null;
-      readonly unseen: number | null;
-    }
-  | {
-      readonly of: typeof PROPOSAL_ACTED.stopped;
-      readonly why: PayRunWhy;
-      readonly partial: boolean;
-      readonly handedOver: boolean;
-      readonly paid: number | null;
-      readonly owed: number | null;
-      readonly unseen: number | null;
-    }
-  | ActRefused;
-
-/** Asks the person's wallet to pay one leg of an approved run, once, as the run shows it; what the wallet would refuse is
- * refused here first, and the wallet pays nothing unless its own count of the run's people and total agrees. */
-export async function payRun(
-  personId: string,
-  view: PageView,
-  leg: PayRunLeg,
-  onStep?: (step: number, steps: number) => void
-): Promise<PayRunActed> {
-  if (
-    leg.form === null ||
-    leg.proposal === '' ||
-    leg.run === '' ||
-    !/^[0-9]{4}-(0[1-9]|1[0-2])$/u.test(leg.period) ||
-    !Number.isSafeInteger(leg.payees) ||
-    leg.payees < 1 ||
-    leg.total < 1n
-  )
-    return refused(ACT_REFUSAL.didNotFinish);
-  try {
-    const named = await namedBefore(personId, view, leg.vault);
-    if (typeof named === 'string') return refused(named);
-    const ended = await payRunInTheWallet(
-      {
-        ...named,
-        proposal: leg.proposal,
-        run: leg.run,
-        period: leg.period,
-        list: leg.list,
-        vault: leg.vault,
-        token: leg.token,
-        form: leg.form,
-        payees: leg.payees,
-        total: leg.total
-      },
-      ACCOUNT_ORIGIN,
-      onStep === undefined ? {} : { onStep: (at) => onStep(at.step, at.steps) }
-    );
-    if (ended.of === PROPOSAL_ACTED.done)
-      return { of: PROPOSAL_ACTED.done, state: proposalOutcomeOf(ended).state, ...payRunCountsOf(ended) };
-    const why = payRunWhyOf(ended.refused);
-    return {
-      of: PROPOSAL_ACTED.stopped,
-      why,
-      partial: payRunPartlyPaid(why),
-      handedOver: ended.unconfirmed > 0,
-      ...payRunCountsOf(ended)
-    };
   } catch (e) {
     return refused(refusalOf(e));
   }
@@ -493,6 +410,8 @@ const AMOUNT_MOST = 1n << 128n;
 
 /** What the person typed for a one-off payment, every field as text, plus the vendor entry when the payee was chosen from the vendor list. */
 export interface OneOffDraft {
+  /** Set when the person has this payment proved on their own device. */
+  readonly provedOn?: 'device';
   readonly vault: string;
   readonly token: string;
   readonly amount: string;
@@ -595,7 +514,8 @@ export async function raiseOneOff(
         payee: draft.payee.trim(),
         reason: draft.reason.trim(),
         ...(name === '' ? {} : { payeeName: name }),
-        ...(draft.vendor === null ? {} : { vendor: draft.vendor })
+        ...(draft.vendor === null ? {} : { vendor: draft.vendor }),
+        ...(draft.provedOn === undefined ? {} : { provedOn: draft.provedOn })
       },
       ACCOUNT_ORIGIN,
       onStep === undefined ? {} : { onStep: (at) => onStep(at.step, at.steps) }

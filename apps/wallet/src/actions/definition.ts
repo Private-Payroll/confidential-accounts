@@ -103,6 +103,8 @@ export interface StepContext {
   readonly at: StepAt;
   /** Aborted when the person presses Stop or the action runs out of time. A step stops building when it is. */
   readonly signal: AbortSignal;
+  /** Milliseconds the action has left to run. Absent, the step is under no limit it can read. */
+  timeLeft?(): number;
   /**
    * The step's one view of a company, built by the runner over its calls: the step names the company, the doors it reads who holds it through and how it reads which records the anchor holds.
    * Everything the step reads of the company is read once through it and every write is checked first; it ends with the step.
@@ -147,6 +149,14 @@ export interface StepContext {
    * A window that cannot ask resolves false. @throws ActionStopped when the action is stopped or runs out of time while it waits.
    */
   confirmFee?(lines: readonly Words[], fee?: bigint): Promise<boolean>;
+  /**
+   * Asks the person, in this window, whether to prove a payment on this device after its proving service failed, and resolves
+   * true only when they press its button. @throws ActionStopped when the action is stopped or runs out of time meanwhile.
+   */
+  proveHereInstead?(lines: readonly Words[]): Promise<boolean>;
+  /** Says how many payments a proving service could still send that this wallet has not sent itself, or null when it holds
+   * none: while it holds any, every stop of the action says so. */
+  heldByAService?(notSentHere: number | null): void;
   /** The fee routes of our service, through the page, for a call whose fee alone it is asked to pay. Absent in a run with no page. */
   readonly fees?: FeeSource;
   /** The person chose to always pay network fees from their own DUST: no fee payer is asked, and each fee is still shown first. */
@@ -171,7 +181,8 @@ export type StepStage =
   | 'checking-records'
   | 'encrypting-secrets'
   | 'encrypting-pay-key'
-  | 'anchoring-records';
+  | 'anchoring-records'
+  | { readonly provingAt: string };
 
 /** How a step that did not fail ended, said by the step where it decides it: what it left to others or to a later press is never said as done. */
 export type StepEnd =

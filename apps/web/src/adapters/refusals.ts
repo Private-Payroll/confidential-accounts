@@ -5,9 +5,14 @@ import { AnotherPersonError, AuthError, ServiceRefused } from 'vaults-web-shared
 import { WalletClosed } from 'vaults-web-shared/wallet-sign-in.js';
 
 /* The codes themselves live in `refusal-codes.ts`, which loads nothing, so a screen the first download carries can name them without loading the keyring. */
-import { ACT_REFUSAL, type ActRefusal } from './refusal-codes.js';
+import { ACT_REFUSAL, ACTED, type ActRefusal } from './refusal-codes.js';
 
 export { ACT_REFUSAL, ACTED, type ActRefusal, SEAT_REFUSALS } from './refusal-codes.js';
+
+/** An act the wallet was never asked, or whose answer could not be read: the one ending every act shares. */
+export type ActRefused = { readonly of: typeof ACTED.refused; readonly why: ActRefusal };
+
+export const refused = (why: ActRefusal): ActRefused => ({ of: ACTED.refused, why });
 
 /** The refusal a failure from the keyring, the service, the account or the network is, told apart by its kind and never by its words (an ask that ran out while the account was open, by the refusal's `while`). */
 export function refusalOf(e: unknown): ActRefusal {

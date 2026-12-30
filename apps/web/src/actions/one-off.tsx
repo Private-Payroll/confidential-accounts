@@ -37,11 +37,13 @@ import {
   WHY
 } from '../adapters/proposal-acts.js';
 import { OPENED, READ } from '../adapters/reads.js';
+import { AmountField, RaiseButton, ReasonField } from '../fields/one-off-fields.js';
 import { CHOICE, type Offered, useChosen } from '../fields/use-chosen.js';
 import { ReadAgain, useVaultChoice, type VaultChoice } from '../fields/vault-choice.js';
 import { PAGE } from '../pages.js';
 import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
 import { ActedSays, useProposalAct } from '../records/proposal-act.js';
+import { useProving } from '../records/proving.js';
 import { PublicFacts } from '../records/public-facts.js';
 import { useVaultCalled } from '../records/vault-names.js';
 import { PageLink } from '../router.js';
@@ -109,7 +111,7 @@ function Approving({ pay, vault }: { pay: OneOffRow; vault: string }) {
       <p className="text-muted-foreground" data-one-off-note>
         {approved ? t('oneOff.paying.walletNote') : t('oneOff.pay.walletNote')}
       </p>
-      <Approve row={pay.proposal} />
+      <Approve row={pay.proposal} inPanel />
     </div>
   );
 }
@@ -122,7 +124,10 @@ function Answered({ act, done }: { act: ReturnType<typeof useProposalAct>; done:
 
 /** Whether a payment may be on its way after its act stopped, by the wallet's own word or its silence. */
 const maybeSent = (result: ProposalActed | null): boolean =>
-  result?.of === PROPOSAL_ACTED.stopped && (result.partial || result.handedOver);
+  result?.of === PROPOSAL_ACTED.stopped && (result.partial || result.handedOver || result.held === true);
+
+/** Whether the wallet tells that a proving service holds this payment. */
+const heldOf = (result: ProposalActed | null): boolean => result?.of === PROPOSAL_ACTED.stopped && result.held === true;
 
 function useProblemSays(): Record<OneOffProblem, string> {
   const t = useText();
@@ -326,7 +331,7 @@ function PayeeFields({
 }
 
 /** What the form ends with when the payment may be on its way: where to look for it, and a new form for another. */
-function MaybeSent({ onAnother }: { onAnother: () => void }) {
+function MaybeSent({ onAnother, held }: { onAnother: () => void; held: boolean }) {
   const t = useText();
   const panel = usePanel();
   const said = useRef<HTMLDivElement>(null);
@@ -337,7 +342,8 @@ function MaybeSent({ onAnother }: { onAnother: () => void }) {
   return (
     <div className="flex flex-col gap-3" data-may-be-sent>
       <Alert ref={said} tabIndex={-1} role="alert">
-        <AlertDescription>{t('oneOff.maybeSent')}</AlertDescription>
+        {held ? <AlertDescription data-proving-sent>{t('proving.sent')}</AlertDescription> : null}
+        <AlertDescription>{held ? t('oneOff.maybeSent.look') : t('oneOff.maybeSent')}</AlertDescription>
       </Alert>
       <div className="flex flex-wrap gap-2">
         <Button asChild>
@@ -354,6 +360,51 @@ function MaybeSent({ onAnother }: { onAnother: () => void }) {
   );
 }
 
+/** The currency paid in: the one the form was opened for, or the first. One it cannot pay in is said, never swapped. */
+function useCurrency(symbol: string | undefined) {
+  const currencies = runCurrencies();
+  const chosen = useChosen({ of: READ.read, value: currencies }, (c) => c.code, {
+    first: (symbol === undefined ? currencies[0] : currencies.find((c) => c.symbol === symbol))?.code ?? ''
+  });
+  return { ...chosen, currencies };
+}
+
+function draftOf(
+  vault: string,
+  currency: ReturnType<typeof useCurrency>,
+  amount: string,
+  payee: Payee,
+  reason: string
+): OneOffDraft {
+  return {
+    vault,
+    token: currency.stands === CHOICE.chosen ? currency.value : '',
+    amount,
+    payee: (payee.typing ? payee.typed.address : payee.vendor?.address) ?? '',
+    payeeName: (payee.typing ? payee.typed.name : payee.vendor?.name) ?? '',
+    reason,
+    vendor: payee.vendor?.id ?? null
+  };
+}
+
+/** What the press waits for. A list not read is told at its own field, and a field not filled in at the press. */
+const whyNot = (t: ReturnType<typeof useText>, vault: VaultChoice, payee: Payee): string | null => {
+  if (vault.stands === CHOICE.gone) return t('oneOff.problem.no-vault');
+  return payee.stands === CHOICE.none ? t('oneOff.problem.no-payee') : null;
+};
+
+/** The one vault the form was opened for, named, with why it cannot pay where it cannot. */
+function OpenedFrom({ choice, name, locked }: { choice: VaultChoice; name: string; locked: boolean }) {
+  const t = useText();
+  return (
+    <>
+      <p data-one-off-from>{t('oneOff.from', { vault: name })}</p>
+      {locked || choice.problem === null ? null : <FieldError data-problem="vault">{choice.problem}</FieldError>}
+      {!locked && choice.stands === CHOICE.unread ? <ReadAgain /> : null}
+    </>
+  );
+}
+
 function Raise({
   vault: fixed,
   symbol,
@@ -366,15 +417,11 @@ function Raise({
   onAnother: () => void;
 }) {
   const t = useText();
-  const ids = { form: useId(), token: useId(), whyOff: useId(), amount: useId(), reason: useId() };
+  const form = useId();
   const act = useProposalAct();
   const view = useCompanyView();
   const problems = useProblemSays();
-  const currencies = runCurrencies();
-  const currency = useChosen({ of: READ.read, value: currencies }, (c) => c.code, {
-    /* One the form was opened for and cannot pay in is said, and no other put in its place. */
-    first: (symbol === undefined ? currencies[0] : currencies.find((c) => c.symbol === symbol))?.code ?? ''
-  });
+  const currency = useCurrency(symbol);
   const vaultNow = useVaultChoice(fixed);
   const payeeNow = usePayee(preset);
   const [amount, setAmount] = useState('');
@@ -384,15 +431,7 @@ function Raise({
   const [sent, setSent] = useState<{ draft: OneOffDraft; vault: VaultChoice; payee: Payee } | null>(null);
   const maySent = maybeSent(act.result);
   const locked = act.phase !== null || act.done || maySent;
-  const live: OneOffDraft = {
-    vault: vaultNow.vault,
-    token: currency.stands === CHOICE.chosen ? currency.value : '',
-    amount,
-    payee: (payeeNow.typing ? payeeNow.typed.address : payeeNow.vendor?.address) ?? '',
-    payeeName: (payeeNow.typing ? payeeNow.typed.name : payeeNow.vendor?.name) ?? '',
-    reason,
-    vendor: payeeNow.vendor?.id ?? null
-  };
+  const live = draftOf(vaultNow.vault, currency, amount, payeeNow, reason);
   const { draft, vault, payee } = locked && sent !== null ? sent : { draft: live, vault: vaultNow, payee: payeeNow };
   const vaultName = vault.called ?? t('oneOff.vault.unnamed');
   /* Opened from a vault's page, the form only names that vault, until it can no longer pay out and another has to be chosen. */
@@ -400,21 +439,14 @@ function Raise({
     fixed !== undefined &&
     (vault.value === fixed.toLowerCase() || vault.stands === CHOICE.reading || vault.stands === CHOICE.unread);
   const leg = oneOffLeg(draft);
+  const proving = useProving(leg?.form ?? null);
   const wrong = tried && !locked ? oneOffProblem(draft) : null;
   const says: Says = (field) => (wrong !== null && wrong.field === field ? problems[wrong.problem] : null);
   const reading = view === null || vault.stands === CHOICE.reading || payee.stands === CHOICE.reading;
   const choosable =
     vault.problem === null && payee.stands === CHOICE.chosen && currency.stands === CHOICE.chosen && !reading;
-  /* What the press waits for; a list not read is told at its own field, and a field not filled in at the press. */
-  const whyOff = reading
-    ? t('records.stillReading')
-    : vault.stands === CHOICE.gone
-      ? t('oneOff.problem.no-vault')
-      : payee.stands === CHOICE.none
-        ? t('oneOff.problem.no-payee')
-        : null;
-  const noCurrency = currency.stands !== CHOICE.chosen;
-  const wrongAmount = noCurrency ? null : says(ONE_OFF_FIELD.amount);
+  const whyOff = reading ? t('records.stillReading') : whyNot(t, vault, payee);
+  const wrongAmount = currency.stands === CHOICE.chosen ? says(ONE_OFF_FIELD.amount) : null;
   useHolds(
     maySent || (!act.done && [amount, reason, payeeNow.typed.address, payeeNow.typed.name].some((one) => one !== '')),
     act.phase !== null
@@ -425,14 +457,15 @@ function Raise({
     setTried(true);
     if (oneOffProblem(live) !== null) return;
     setSent({ draft: live, vault: vaultNow, payee: payeeNow });
-    act.start((personId, companyId, onStep) => raiseOneOff(personId, companyId, live, onStep));
+    const asked = proving.provedOn === undefined ? live : { ...live, provedOn: proving.provedOn };
+    act.start((personId, companyId, onStep) => raiseOneOff(personId, companyId, asked, onStep));
   };
   const state = act.result?.of === PROPOSAL_ACTED.done ? act.result.state : null;
   const done = state === 'paid' || state === 'already-paid' ? t('oneOff.done.paid') : t('oneOff.done.raised');
 
   return (
     <form
-      id={ids.form}
+      id={form}
       className="flex max-w-xl flex-col gap-4 text-sm"
       data-action="one-off-panel"
       onSubmit={(e) => {
@@ -442,85 +475,27 @@ function Raise({
     >
       <CompanyNotListed after={vault.stands} />
       {opened ? (
-        <>
-          <p data-one-off-from>{t('oneOff.from', { vault: vaultName })}</p>
-          {locked || vault.problem === null ? null : <FieldError data-problem="vault">{vault.problem}</FieldError>}
-          {!locked && vault.stands === CHOICE.unread ? <ReadAgain /> : null}
-        </>
+        <OpenedFrom choice={vault} name={vaultName} locked={locked} />
       ) : (
         <VaultField choice={vault} locked={locked} says={says} />
       )}
       <PayeeFields payee={payee} readAgain={vault.stands !== CHOICE.unread} locked={locked} says={says} />
-      <Field data-invalid={wrongAmount !== null || undefined}>
-        <FieldLabel htmlFor={ids.amount}>{t('oneOff.amount')}</FieldLabel>
-        <div className="flex gap-2">
-          <Input
-            id={ids.amount}
-            data-field="amount"
-            value={amount}
-            disabled={locked}
-            aria-invalid={wrongAmount !== null}
-            onChange={(e) => setAmount(e.target.value)}
-          />
-          <Select value={currency.value} onValueChange={currency.choose} disabled={locked}>
-            <SelectTrigger id={ids.token} aria-label={t('invite.currency')} data-field="currency">
-              <SelectValue placeholder={currency.seen?.symbol} />
-            </SelectTrigger>
-            <SelectContent>
-              {currencies.map((c) => (
-                <SelectItem key={c.code} value={c.code}>
-                  {c.symbol}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        {wrongAmount === null ? null : <FieldError data-problem="amount">{wrongAmount}</FieldError>}
-        {locked || !noCurrency ? null : <FieldError data-problem="currency">{t('oneOff.problem.no-asset')}</FieldError>}
-      </Field>
-      <Field data-invalid={says(ONE_OFF_FIELD.reason) !== null || undefined}>
-        <FieldLabel htmlFor={ids.reason}>{t('oneOff.reason')}</FieldLabel>
-        <Input
-          id={ids.reason}
-          data-field="reason"
-          value={reason}
-          disabled={locked}
-          aria-invalid={says(ONE_OFF_FIELD.reason) !== null}
-          onChange={(e) => setReason(e.target.value)}
-        />
-        {says(ONE_OFF_FIELD.reason) === null ? null : (
-          <FieldError data-problem="reason">{says(ONE_OFF_FIELD.reason)}</FieldError>
-        )}
-      </Field>
+      <AmountField currency={currency} amount={amount} setAmount={setAmount} locked={locked} wrong={wrongAmount} />
+      <ReasonField reason={reason} setReason={setReason} locked={locked} wrong={says(ONE_OFF_FIELD.reason)} />
       {leg === null ? null : <PublicFacts leg={leg} vaultName={vaultName} payment />}
       {maySent ? null : (
         <p className="text-muted-foreground" data-one-off-note>
           {t('oneOff.walletNote')}
         </p>
       )}
+      {maySent ? null : proving.says}
       <PanelFooter>
         {maySent ? (
-          <MaybeSent onAnother={onAnother} />
+          <MaybeSent onAnother={onAnother} held={heldOf(act.result)} />
         ) : (
-          <div className="flex flex-col gap-4">
-            <div>
-              <Button
-                type="submit"
-                form={ids.form}
-                disabled={locked || !choosable}
-                aria-describedby={ids.whyOff}
-                data-action="raise-one-off"
-              >
-                {t('oneOff.raise')}
-              </Button>
-            </div>
-            {locked || whyOff === null ? null : (
-              <p id={ids.whyOff} className="text-xs text-muted-foreground" data-why-off>
-                {whyOff}
-              </p>
-            )}
+          <RaiseButton form={form} off={locked || !choosable} whyOff={locked ? null : whyOff}>
             <Answered act={act} done={done} />
-          </div>
+          </RaiseButton>
         )}
       </PanelFooter>
     </form>

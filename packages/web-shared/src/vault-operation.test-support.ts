@@ -334,6 +334,8 @@ const aRunOfOneCopy = (): SecretRunOnTheWire => ({
 /** How many coins the stand-in chain has named, across every stand-in builder. */
 let coinsNamed = 0;
 export const builder = (log: string[]): VaultBuilderClient => ({
+  /* Nobody is paid until a test says so. */
+  lineAtABlock: async () => ({ paid: false, notes: [] }),
   /* What a governance proposal is called, and the value a company-wide run names: no vault operation asks either. */
   proposalIdentity: async () => {
     throw new Error('a vault operation never names a governance proposal');
@@ -809,9 +811,7 @@ export const aVaultServiceServing = (over: Partial<VaultService> = {}): VaultSer
 });
 
 /** What paying a leg asks of a device, answering with `over` and refusing every other door by name. */
-export const legDoorsServing = (
-  over: Pick<LegDoors, 'me' | 'signers' | 'records' | 'paidYet'> & Partial<LegDoors>
-): LegDoors => ({
+export const legDoorsServing = (over: Pick<LegDoors, 'me' | 'signers' | 'records'> & Partial<LegDoors>): LegDoors => ({
   sleep: async () => undefined,
   service: aVaultServiceServing(),
   account: accountAddressFrom('ac'.repeat(32)),

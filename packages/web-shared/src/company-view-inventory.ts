@@ -105,6 +105,12 @@ export const COMPANY_VIEW_INVENTORY: readonly Place[] = Object.freeze([
     file: 'apps/wallet/src/actions/choose-company-service.ts',
     reads: 'company'
   },
+  {
+    kind: 'wallet action',
+    name: 'choose-company-prover',
+    file: 'apps/wallet/src/actions/choose-company-prover.ts',
+    reads: 'company'
+  },
   { kind: 'wallet action', name: 'grant-read', file: 'apps/wallet/src/actions/grant-read.ts', reads: 'company' },
   {
     kind: 'wallet action',

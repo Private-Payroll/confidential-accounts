@@ -12,6 +12,7 @@ import { recordsKeypairFrom } from 'vaults-core/midnight/company-nonce-secret.js
 import { PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
 import { SealedNotePool } from 'vaults-core/midnight/vault-pool.js';
 import { refusalForPayout } from 'vaults-core/wiring/payout-submission.js';
+import { PersonPaidAlready } from 'vaults-web-shared/line-paid-here.js';
 import { NO_COINS_COMPARED } from 'vaults-web-shared/vault-operation.test-support.js';
 import {
   mergeNotesInCompanyVault,
@@ -47,6 +48,11 @@ if (!KEYS_ON_DISK) {
     `  NOT CHECKED HERE: a private payment was not made out of a company vault through the routes the page calls, because ${KEYS.why}`
   );
 }
+
+/* A device that cannot read whether a person is paid. */
+const neverRead = async (): Promise<never> => {
+  throw new Error('the account was not read');
+};
 
 describe.skipIf(!KEYS_ON_DISK)(
   "A PRIVATE PAYMENT OUT OF A COMPANY VAULT, FROM THE SIGNER'S DEVICE [needs contracts/managed-vault/keys and contracts/managed/keys; `npm run compact` then `npm run compact:vault -- --full` build them]",
@@ -477,9 +483,13 @@ describe.skipIf(!KEYS_ON_DISK)(
       ).load(vault);
       const applied = chain.applied.length;
       const payoutsSent = arrivals.length;
-      await expect(payPrivatelyFromCompanyVault(doors, { order: first, payment: first.payments[0]! })).rejects.toThrow(
-        /there is no open proposal with that id/
-      );
+      await expect(
+        payPrivatelyFromCompanyVault(doors, { order: first, payment: first.payments[0]! })
+      ).rejects.toBeInstanceOf(PersonPaidAlready);
+      const cannotAsk = { ...doors, builder: { ...doors.builder, lineAtABlock: neverRead } };
+      await expect(
+        payPrivatelyFromCompanyVault(cannotAsk, { order: first, payment: first.payments[0]! })
+      ).rejects.toThrow(/there is no open proposal with that id/);
       expect(chain.applied.length).toBe(applied);
       expect(arrivals.length).toBe(payoutsSent);
       const poolAfter = await new SealedNotePool(

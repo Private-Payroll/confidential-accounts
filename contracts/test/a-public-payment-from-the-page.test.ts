@@ -28,6 +28,7 @@ import { unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
 import { payeeAddressFromKeys, payFor } from 'vaults-core/testing/payees.js';
 import { vaultDetails } from 'vaults-core/testing/vault-details.js';
 import { refusalForPayout, refusalForPublicPayout } from 'vaults-core/wiring/payout-submission.js';
+import { PersonPaidAlready } from 'vaults-web-shared/line-paid-here.js';
 import { payPrivatelyFromCompanyVault } from 'vaults-web-shared/vault-pay-privately-and-merge.js';
 import { payPubliclyFromCompanyVault } from 'vaults-web-shared/vault-public-payout.js';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -45,14 +46,12 @@ import {
   accountCircuits,
   accountLedgerOf,
   anAdminsSeat,
-  asRuntime,
   aVaultPayingThroughThePage,
   calledAt,
   hex,
   NET,
   paymentsInFlight,
   PUBLIC_TOKEN,
-  theTransaction,
   type ThisTest,
   TOKEN,
   USER,
@@ -60,7 +59,6 @@ import {
 } from './a-vault-paying-through-the-page.test-support.js';
 import { keysOnDisk, provingKeysHere } from './keys-on-disk.js';
 import { change, raiseHeadOf, rootOfTestLeaves, ZERO_32 } from './simulator.js';
-import { callsTheProductBuilds, readFrom } from './the-calls-the-product-builds.js';
 
 /* Only a full compile makes the verifier keys, so the general checks skip this file by name and the key-building job runs it. */
 const KEYS = keysOnDisk();
@@ -71,6 +69,11 @@ if (!KEYS_ON_DISK) {
   );
 }
 
+/* A device that cannot read whether a person is paid. */
+const neverRead = async (): Promise<never> => {
+  throw new Error('the account was not read');
+};
+
 describe.skipIf(!KEYS_ON_DISK)(
   "A PUBLIC PAYMENT OUT OF A COMPANY VAULT, FROM THE SIGNER'S DEVICE [needs contracts/managed-vault/keys and contracts/managed/keys; `npm run compact` then `npm run compact:vault -- --full` build them]",
   () => {
@@ -78,8 +81,6 @@ describe.skipIf(!KEYS_ON_DISK)(
     const {
       builder,
       callAccount,
-      vaultZk,
-      vaultCompiled,
       service,
       handOver,
       records,
@@ -90,6 +91,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       anApprovedRun,
       publicBalance,
       publicDoors,
+      holdingPublicly,
       pacing
     } = page;
     let chain: ThisTest['chain'];
@@ -102,37 +104,6 @@ describe.skipIf(!KEYS_ON_DISK)(
       ({ chain, company, me, arrivals, readAsHandedOver, founder } = page.thisTest());
     });
 
-    /**
-     * A vault that already holds public money, put there by its public deposit circuit straight onto this chain, which does not
-     * check balance: how the test gets public money in, not how a company does.
-     */
-    const holdingPublicly = async (vault: Hex, amount: bigint, token: Hex = PUBLIC_TOKEN) => {
-      const keys = L.ZswapSecretKeys.fromSeed(new Uint8Array(randomBytes(32)));
-      const built = await callsTheProductBuilds().buildCall(
-        vaultZk,
-        {
-          compiledContract: vaultCompiled({
-            noteToSpend: () => {
-              throw new Error('nothing here spends');
-            },
-            nonceSecret: () => {
-              throw new Error('nothing here spends');
-            }
-          }),
-          circuitId: 'depositUnshielded',
-          contractAddress: vault,
-          coinPublicKey: keys.coinPublicKey,
-          network: NET,
-          read: readFrom(asRuntime(chain.held(vault))),
-          args: [fromHex(token), amount]
-        },
-        keys.encryptionPublicKey
-      );
-      const r = chain.apply(theTransaction(built.private.transaction));
-      if (!r.ok) throw new Error(`the chain refused the public deposit: ${r.error}`);
-      chain.applied.pop();
-    };
-
     it("ONE PERSON IS PAID PUBLICLY: THE VAULT'S PUBLIC PAYOUT PAYS THEIR PUBLIC ADDRESS, AND THE ACCOUNT RECORDS IT", async () => {
       const { vault } = await aFundedVault();
       await holdingPublicly(vault, 1_000n);
@@ -143,7 +114,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       const before = chain.applied.length;
       const notesBefore = [...vaultLedgerOf(chain.held(vault)).notes].map((c: Uint8Array) => hex(c));
 
-      await payPubliclyFromCompanyVault(publicDoors(run), { order, payment: order.payments[0]! });
+      await payPubliclyFromCompanyVault(publicDoors(), { order, payment: order.payments[0]! });
 
       /* RED WHEN: the payment does not reach the chain through the public door, or the chain refuses it. */
       expect(chain.applied.slice(before).map((a) => [a.ok, a.error])).toEqual([[true, '']]);
@@ -183,17 +154,22 @@ describe.skipIf(!KEYS_ON_DISK)(
       await holdingPublicly(vault, 1_000n);
       const run = await anApprovedRun(vault, 100n, { payee: unshieldedPayeeFor(USER, NET), token: PUBLIC_TOKEN });
       const first = run.order();
-      await payPubliclyFromCompanyVault(publicDoors(run), { order: first, payment: first.payments[0]! });
+      await payPubliclyFromCompanyVault(publicDoors(), { order: first, payment: first.payments[0]! });
       const again = run.order();
       /* RED WHEN: `paid` is not read back from the account for a public payee. */
       await expect(
-        payPubliclyFromCompanyVault(publicDoors(run), { order: again, payment: again.payments[0]! })
+        payPubliclyFromCompanyVault(publicDoors(), { order: again, payment: again.payments[0]! })
       ).rejects.toThrow(/already records this person paid/);
       const applied = chain.applied.length;
       const sentBefore = arrivals.length;
-      /* Built anyway from the order read before: the account refuses it while it is built, so nothing is sent. */
+      /* RED WHEN: a person paid since the order was read is built a second payment. */
       await expect(
-        payPubliclyFromCompanyVault(publicDoors(run), { order: first, payment: first.payments[0]! })
+        payPubliclyFromCompanyVault(publicDoors(), { order: first, payment: first.payments[0]! })
+      ).rejects.toBeInstanceOf(PersonPaidAlready);
+      /* Built anyway, by a device that cannot ask: the account refuses it while it is built, so nothing is sent. */
+      const cannotAsk = { ...publicDoors(), builder: { ...builder(), lineAtABlock: neverRead } };
+      await expect(
+        payPubliclyFromCompanyVault(cannotAsk, { order: first, payment: first.payments[0]! })
       ).rejects.toThrow(/there is no open proposal with that id/);
       expect(chain.applied.length).toBe(applied);
       expect(arrivals.length).toBe(sentBefore);
@@ -209,18 +185,18 @@ describe.skipIf(!KEYS_ON_DISK)(
       const sentBefore = arrivals.length;
       /* RED WHEN: the public door takes a payment the leg names private. */
       await expect(
-        payPubliclyFromCompanyVault(publicDoors(privateRun), { order: priv, payment: priv.payments[0]! })
+        payPubliclyFromCompanyVault(publicDoors(), { order: priv, payment: priv.payments[0]! })
       ).rejects.toThrow(/not a public one/);
       /* RED WHEN: the public builder takes a private address because the payment was relabelled public. */
       await expect(
-        payPubliclyFromCompanyVault(publicDoors(privateRun), {
+        payPubliclyFromCompanyVault(publicDoors(), {
           order: priv,
           payment: { ...priv.payments[0]!, kind: 'unshielded' }
         })
       ).rejects.toThrow(/is not a public payee address for undeployed/);
       /* RED WHEN: the account pays a private payee's approved leaf to a public address - the leaf is built by kind. */
       await expect(
-        payPubliclyFromCompanyVault(publicDoors(privateRun), {
+        payPubliclyFromCompanyVault(publicDoors(), {
           order: priv,
           payment: {
             ...priv.payments[0]!,
@@ -549,7 +525,7 @@ describe.skipIf(!KEYS_ON_DISK)(
         await payPrivatelyFromCompanyVault(privateDoors(), { order: priv, payment: next });
       }
       const pub = publicRun.order();
-      await payPubliclyFromCompanyVault(publicDoors(publicRun), { order: pub, payment: pub.payments[0]! });
+      await payPubliclyFromCompanyVault(publicDoors(), { order: pub, payment: pub.payments[0]! });
 
       /* RED WHEN any payment of either run does not reach the chain, or the chain refuses it: three people, three payments. */
       expect(chain.applied.slice(before).map((a) => [a.ok, a.error])).toEqual([

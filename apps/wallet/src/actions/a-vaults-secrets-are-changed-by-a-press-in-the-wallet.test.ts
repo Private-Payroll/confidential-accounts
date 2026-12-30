@@ -46,7 +46,12 @@ import { pinnedIn } from './seats-the-words-make.test-support.js';
  */
 
 const t = vi.hoisted(() => ({
-  asked: [] as { doors: Record<string, unknown>; vaults: readonly string[]; may: string; o: Record<string, unknown> }[],
+  asked: [] as {
+    doors: Record<string, unknown>;
+    vaults: readonly string[];
+    may: string;
+    o: { readonly timeFor?: (readers: number) => boolean };
+  }[],
   answer: [] as { vault: string; state: string }[],
   order: [] as string[],
   leaving: async () => new Set<string>(['leaving']),
@@ -58,7 +63,7 @@ vi.mock('vaults-web-shared/vault-secret-rotated-here.js', async (real) => ({
     doors: Record<string, unknown>,
     vaults: readonly string[],
     may: string,
-    o: Record<string, unknown> = {}
+    o: { readonly timeFor?: (readers: number) => boolean } = {}
   ) => {
     t.order.push('change');
     t.asked.push({ doors, vaults, may, o });
@@ -93,6 +98,8 @@ vi.mock('./upkeep.js', async (real) => ({
 
 const { afterARemoval } = await import('./registry.js');
 const { rotateVaultSecretsAction } = await import('./rotate-vault-secrets.js');
+const { vaultSecretsChangedHere } = await import('./vault-secrets-changed-here.js');
+const ROTATION = { leaving: t.leaving, admitted: t.admitted, filings: async () => [] };
 
 const LABEL = drawCompanyLabel();
 const LEAVER = 'a4'.repeat(32);
@@ -279,6 +286,67 @@ describe('A SIGNER WHO STAYS PRESSES TO CHANGE AN OWED VAULT SECRET', () => {
     expect(t.asked).toEqual([]);
   });
 
+  it('a new secret asked for one vault is asked of the change for that vault alone, and the window says nothing requires it', async () => {
+    t.answer = [{ vault: VAULTS[0]!, state: 'rotated' }];
+    const asked = intent({ ...BASE, vault: VAULTS[0]!, asked: 'yes' });
+    expect(await run(asked)).toContainEqual(expect.objectContaining({ state: 'done', vaultsRotated: 1 }));
+    /* RED WHEN: the ask is dropped on its way, so a vault that owes nothing keeps its secret. */
+    expect(t.asked.map((a) => [a.vaults, a.o])).toEqual([
+      [[VAULTS[0]!.toLowerCase()], { asked: true, timeFor: expect.any(Function) }]
+    ]);
+    const act = rotateVaultSecretsAction(pressReach());
+    const said = (await act.shown(asked)).map((l) => l.key);
+    /* RED WHEN: the person approves a new secret as one that is owed, or is not told the vault pays nobody meanwhile. */
+    expect(said).toContain('act.rotate-vault-secrets.shown.asked');
+    expect(said).toContain('act.rotate-vault-secrets.shown.asked-pause');
+    expect(said).not.toContain('act.rotate-vault-secrets.shown.what');
+    expect(act.checksFor!(asked)[0]).toEqual({ key: 'act.rotate-vault-secrets.check.asked' });
+    expect(act.checksFor!(intent(BASE))[0]).toEqual({ key: 'act.rotate-vault-secrets.check.owed' });
+    /* RED WHEN: one press can ask a new secret of every vault. */
+    expect(await act.check(intent({ ...BASE, asked: 'yes' }), HELD)).toEqual({
+      key: 'act.rotate-vault-secrets.why.not-a-vault'
+    });
+  });
+
+  it('beside a change open already, or for a vault with no secret yet, an ask is refused in words of its own', async () => {
+    const asked = intent({ ...BASE, vault: VAULTS[0]!, asked: 'yes' });
+    for (const [state, key] of [
+      ['already-open', 'already-open'],
+      ['not-owed', 'no-secret-yet']
+    ]) {
+      t.answer = [{ vault: VAULTS[0]!, state: state! }];
+      /* RED WHEN: the person is told the vault has a new secret, or that nothing was needed, and none was made. */
+      await expect(run(asked)).rejects.toMatchObject({ words: { key: `act.rotate-vault-secrets.why.${key}` } });
+    }
+  });
+
+  it('every state but a new secret and nothing owed is counted, so none is told as done', async () => {
+    const states = ['awaiting-approvals', 'owed', 'waits', 'not-this-seat', 'not-rotated', 'already-open'];
+    for (const state of states) {
+      t.answer = [{ vault: VAULTS[0]!, state }];
+      const told = (await run(intent(BASE))).find((x) => 'state' in x)!;
+      const { state: said, ...counts } = told;
+      /* RED WHEN: a vault that still owes its change after a removal is counted nowhere, and the page says none is owed. */
+      expect([state, said, Object.values(counts).reduce<number>((a, b) => a + Number(b), 0)]).toEqual([
+        state,
+        'partial',
+        1
+      ]);
+    }
+  });
+
+  it('a later action finishes a change only while it has time for the set and every copy', async () => {
+    const { ctx } = ctxOf();
+    let left = 17 * 60_000;
+    const timed = { ...ctx, timeLeft: () => left };
+    await vaultSecretsChangedHere(timed, companyRead(), vaultReach, ROTATION, 'finish');
+    const { timeFor } = t.asked[0]!.o;
+    /* RED WHEN: a vault is left unable to pay between two actions, or a company of many signers can never finish. */
+    expect([timeFor?.(3), timeFor?.(4)]).toEqual([true, false]);
+    left = 22 * 60_000;
+    expect(timeFor?.(40)).toBe(true);
+  });
+
   it('every call the change and its upkeep make is one the act lists, and every word it says is written', () => {
     const shape = intentShapeOf('rotate-vault-secrets')!;
     const calls: [string, string][] = [
@@ -291,8 +359,8 @@ describe('A SIGNER WHO STAYS PRESSES TO CHANGE AN OWED VAULT SECRET', () => {
     ];
     /* RED WHEN: the page refuses a call the change of a vault's secret or its upkeep makes, so the press stops part way. */
     for (const [method, path] of calls) expect(routeOf(shape, method, path), `${method} ${path}`).not.toBeNull();
-    /* RED WHEN: the act takes a field the page could use to name what it is not, beyond the company, one vault and its name. */
-    expect(Object.keys(shape.fields).sort()).toEqual(['account', 'called', 'company', 'record', 'vault']);
+    /* RED WHEN: the act takes a field the page could use to name what it is not, beyond the company, one vault, its name and that a new secret is asked for. */
+    expect(Object.keys(shape.fields).sort()).toEqual(['account', 'asked', 'called', 'company', 'record', 'vault']);
     const source = readFileSync(new URL('./rotate-vault-secrets.ts', import.meta.url), 'utf8');
     const keys = [...source.matchAll(/'(act\.rotate-vault-secrets\.[a-z.-]+)'/gu)].map((m) => m[1]!);
     const whys = [...source.matchAll(/why\('([a-z-]+)'/gu)].map((m) => m[1]!);

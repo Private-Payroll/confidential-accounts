@@ -28,7 +28,7 @@ import {
   identityOfAChange,
   lastRecoveryIn
 } from 'vaults-web-shared/governed-call-builder.js';
-import { fullCheckHere } from 'vaults-web-shared/records-anchored-here.js';
+import { fullCheckHere } from 'vaults-web-shared/records-fully-checked-here.js';
 import { approveRecoveryHere, type RecoveryDoors } from 'vaults-web-shared/records-recovered-here.js';
 import { recoveryFileOf } from 'vaults-web-shared/recovery-file.js';
 import { aWorkerAnswering } from 'vaults-web-shared/testing/a-worker-that-answers-only-what-a-test-hands-it.js';

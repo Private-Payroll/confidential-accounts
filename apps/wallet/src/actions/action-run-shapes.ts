@@ -1,5 +1,10 @@
 /** The limits of an action's run, and how it is cut short. */
-import type { ActEnded, ActingChannel, ActStop } from 'midnight-identity/profile/channel';
+import {
+  type ActEnded,
+  type ActingChannel,
+  type ActStop,
+  MOST_ACT_HANDED_OVER
+} from 'midnight-identity/profile/channel';
 import type { ActRequest } from 'midnight-identity/profile/request';
 
 import type { KeyringMarks } from '../keyring/keyring-marks.js';
@@ -13,6 +18,19 @@ export const cutAtStop = (stop: AbortSignal): AbortController => {
   else stop.addEventListener('abort', () => cut.abort(), { once: true });
   return cut;
 };
+
+/** Resolves when the action is cut short from outside a step: Stop, or its deadline, `left` milliseconds from now. */
+export const cutFromOutside = (stop: AbortSignal, ended: AbortSignal, left: () => number): Promise<ActStop> =>
+  new Promise<ActStop>((resolve) => {
+    const late = setTimeout(() => resolve('out-of-time'), Math.max(0, left()));
+    const stopped = (): void => {
+      clearTimeout(late);
+      resolve('stopped');
+    };
+    if (stop.aborted) stopped();
+    else stop.addEventListener('abort', stopped, { once: true });
+    ended.addEventListener('abort', () => clearTimeout(late), { once: true });
+  });
 
 /** The longest any action may run, whatever deadline the page wrote. */
 export const MOST_ACT_MS = 30 * 60_000;
@@ -95,8 +113,28 @@ export interface RunState {
   readonly doing?: StepStage;
 }
 
-/** What a question is about: what a step read, a fee from DUST after a hand-over, or how an earlier deposit ended. */
-export type Asks = 'read' | 'fee' | 'earlier';
+/** What the window shows of the steps: how each ended, whether proposing approves, and what the one running is doing. */
+export interface SeenOfTheSteps {
+  readonly passed: StepEnd[];
+  proposingApproves?: boolean;
+  doing?: StepStage | undefined;
+  heldByAService?: number | null;
+}
+
+/** What may still land on a stop: every transaction this wallet sent, and each payment only a proving service could send,
+ * with the window's mark of those; never nothing while a service holds a payment. */
+export const mayLandOnAStop = (
+  sent: number,
+  { heldByAService: held }: SeenOfTheSteps
+): { readonly count: number; readonly held: Pick<RunEnded, 'heldByAService'> } => {
+  if (held === undefined || held === null) return { count: Math.min(sent, MOST_ACT_HANDED_OVER), held: {} };
+  const count = Math.min(Math.max(1, sent + held), MOST_ACT_HANDED_OVER);
+  return { count, held: { heldByAService: Math.max(0, count - sent) } };
+};
+
+/** What a question is about: what a step read, a fee from DUST after a hand-over, how an earlier deposit ended, or whether
+ * a payment its service did not prove is proved on this device. */
+export type Asks = 'read' | 'fee' | 'earlier' | 'prove-here';
 
 export interface RunOf {
   readonly definition: ActionDefinition;
@@ -125,6 +163,9 @@ export interface RunEnded {
   /** Further words a done action's steps gave to show, after `says`, in the order given. */
   readonly more: readonly Words[];
   readonly abandoned: boolean;
+  /** Set on a stop while a proving service holds a payment it could still send itself: how many of `unconfirmed` are of
+   * payments this wallet has not sent. */
+  readonly heldByAService?: number;
   /** Its steps, each as it was left. */
   readonly listed: readonly StepShown[];
 }

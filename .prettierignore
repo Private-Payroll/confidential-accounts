@@ -22,7 +22,6 @@ contracts/src/witnesses.ts
 
 # NOT FORMATTED YET. Format a file when you change it, and take its line off.
 apps/wallet/src/actions/a-page-that-files-past-256-records-anchors-them.test.ts
-apps/wallet/src/actions/actions-each-count-file-runs.test-support.ts
 apps/wallet/src/actions/seats-the-words-make.test-support.ts
 packages/identity/src/index.ts
 packages/core/src/core/a-one-off-proposal-is-sealed-at-one-size.test.ts

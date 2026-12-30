@@ -1,4 +1,5 @@
-/** The window's one question: what a step read with the seat's keys, a fee from DUST, or how an earlier deposit ended. */
+/** The window's one question: what a step read with the seat's keys, a fee from DUST, how an earlier deposit ended, or
+ * whether a payment is proved on this device. */
 import type { Framing } from 'midnight-identity/profile/channel';
 import type { ReactNode } from 'react';
 import { useEffect, useRef } from 'react';
@@ -33,7 +34,7 @@ export function ConfirmWhatWasRead({
 }): ReactNode {
   const t = useText();
   const consent = useConsent(framing, lines);
-  /* A fee asked after a hand-over, and an earlier deposit's end, each have words of their own. */
+  /* Every question but the first has words of its own. */
   const of = asks === 'read' ? '' : `${asks}-`;
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
