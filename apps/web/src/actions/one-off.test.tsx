@@ -110,6 +110,9 @@ const { addressOf } = await import('../router.js');
 const { VIEWS } = await import('../pages.js');
 const { assets } = await import('vaults-core/core/assets.js');
 
+/* The pages the tests open load on demand; loaded here, once, so no test waits on that load. */
+await Promise.all([import('../screens/vault.js'), import('../screens/vendors.js')]);
+
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
   observe() {
     return undefined;
@@ -486,7 +489,6 @@ describe("paying someone from a vault's page", () => {
       ['no-seat', 'seat'],
       ['not-a-payment', 'not-a-proposal'],
       ['not-raised', 'not-raised'],
-      ['raise-may-be-sent', 'may-be-sent'],
       ['nobody-knows', 'other']
     ] as const) {
       kr.ended = stopped(`act.one-off-payment.why.${code}`);

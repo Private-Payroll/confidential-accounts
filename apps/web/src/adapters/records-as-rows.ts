@@ -95,6 +95,17 @@ function legOf(key: string): { asset: string; paid: Paid } {
   };
 }
 
+/** A run this device could not read, by its id and the month it was signed for where that is known. */
+export const unreadRunRow = (id: string, period: string | null): RunRow => ({
+  id,
+  period: period ?? '',
+  unread: true,
+  payees: [],
+  currencies: [],
+  legs: [],
+  unrecognised: 0
+});
+
 /** A run for a screen: its people and amounts, each token split by how it is paid. */
 export function runRow(run: PayrollRun, registry: AssetRegistry = assets): RunRow {
   let unrecognised = 0;

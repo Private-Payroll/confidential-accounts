@@ -1,5 +1,6 @@
 import { Invoice01Icon } from '@hugeicons/core-free-icons';
 import { Amount, Button, EmptyState, PageHeader, Section, SectionRow, useText } from 'vaults-ui';
+
 import { Approve } from '../actions/approve.js';
 import { PayRun } from '../actions/pay-run.js';
 import { RetryRun } from '../actions/retry-run.js';
@@ -9,50 +10,42 @@ import {
   canPay,
   canRetry,
   canWithdraw,
+  type CompanyRecords,
   legOfRetry,
   READ,
-  type CompanyRecords,
   type Read
 } from '../adapters/company-records.js';
 import {
   PAID,
-  PAID_STATE,
   type Paid,
+  PAID_STATE,
   type ProposalRow,
   type RunCurrency,
   type RunLeg,
   type RunRow
 } from '../adapters/company-rows.js';
 import { PAGE } from '../pages.js';
-import { PageLink, useCurrentPage } from '../router.js';
 import {
   Approvals,
   PaidWords,
   paymentKindOf,
   ReadOf,
   RunMoney,
-  RunStatus,
   UnbuiltAction,
   useMonth,
   WithRecords
 } from '../records/parts.js';
+import { RunStatus } from '../records/run-standing.js';
+import { PageLink, useCurrentPage } from '../router.js';
 import { usePanel } from '../shell/right-panel.js';
+import { useTicker } from '../stage-progress.js';
 
 /** The order a run's forms and its people are shown in: the private payments, then the public ones, then those whose form is not known. */
 const FORM_ORDER: readonly Paid[] = [PAID.privately, PAID.publicly, PAID.notKnown, PAID.notSetUp];
 const formRank = (paid: Paid): number => FORM_ORDER.indexOf(paid);
 
-/**
- * A PAYROLL RUN'S OWN PAGE: its month and where it stands; for each token, in
- * a section of its own, one line for each way it is paid, side by side, each
- * with its label, its amount, its approvals, what the chain shows paid of it
- * and its own Approve, Withdraw and Pay, because the private and the public
- * payments of a token are approved separately; and everyone it pays, the
- * people paid privately together and then those paid publicly, each with their
- * amount and how they are paid. Whether a run is paid is read on this device
- * from the chain, never from the service's status. Exporting is not built yet
- * and is shown disabled.
- */
+/** A payroll run's own page: where it stands, a line for each way each token is paid, whose approvals are separate, and everyone
+ * it pays. Whether it is paid is read on this device from the chain, never from the service's status. */
 export function Run() {
   const t = useText();
   const month = useMonth();
@@ -68,6 +61,7 @@ export function Run() {
             {(runs) => {
               const run = runs.find((r) => r.id === params.run);
               if (run === undefined) return <EmptyState icon={Invoice01Icon}>{t('run.notFound')}</EmptyState>;
+              if (run.unread) return <EmptyState icon={Invoice01Icon}>{t('run.notRead')}</EmptyState>;
               /* Null when the proposals could not be read: then no payments are said to be unsent. */
               const proposals =
                 records.proposals.of === READ.read
@@ -127,14 +121,8 @@ export function Run() {
   );
 }
 
-/**
- * ONE TOKEN OF A RUN, ONE LINE FOR EACH WAY IT IS PAID. A run's approvals are
- * per leg, one token in one form, so the forms with a line are those the
- * run's legs and its proposals name, and those its people's addresses add up
- * to. A leg written before a run paid one form is put on the token's one form
- * when it has only one, and on a line of its own otherwise, so its approvals
- * are never said of payments they do not cover.
- */
+/** One token of a run, a line for each way its legs, its proposals or its people pay. A leg written before a run paid one form goes
+ * on the token's one form, or on a line of its own, so its approvals are never said of payments they do not cover. */
 function TokenForms({
   run,
   token,
@@ -267,12 +255,8 @@ function RetryOf({
   );
 }
 
-/**
- * THE PRESSES ON A PROPOSAL OF A RUN: Approve, Withdraw and Pay, each opening the shell's panel, where the one action
- * the person presses runs and its answer stays through the records being read again. Each is offered by the page's own
- * rule for it (`canApprove`, `canWithdraw`, `canPay`), and a Retry of the people the chain shows unpaid once the leg can no longer
- * pay them (`canRetry`); the wallet decides again before it signs anything.
- */
+/** The presses on a proposal of a run, each opening the panel, which keeps the answer while the records are read again. The page's
+ * own rules offer them, and the wallet decides again before it signs anything. */
 function Acts({
   run,
   records,
@@ -287,12 +271,13 @@ function Acts({
   const t = useText();
   const month = useMonth();
   const panel = usePanel();
+  const now = useTicker();
   if (proposal === undefined) return null;
   const vaults: Read<readonly { readonly vault: string }[]> = records.vaults;
   const number =
     vaults.of === READ.read ? vaults.value.findIndex((v) => v.vault.toLowerCase() === leg?.vault.toLowerCase()) + 1 : 0;
   const pay = leg !== undefined && number > 0 && canPay(leg, records.proposals);
-  const retry = leg !== undefined && canRetry(leg, records.proposals, Date.now());
+  const retry = leg !== undefined && canRetry(leg, records.proposals, now);
   return (
     <div className="flex flex-wrap gap-2">
       {!canApprove(proposal) ? null : (

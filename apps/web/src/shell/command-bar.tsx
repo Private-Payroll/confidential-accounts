@@ -1,39 +1,27 @@
-import { useId, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { HugeiconsIcon } from '@hugeicons/react';
 import { Search01Icon } from '@hugeicons/core-free-icons';
-import {
-  Button,
-  ComingSoon,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  Input,
-  Kbd,
-  useText
-} from 'vaults-ui';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { type KeyboardEvent, type ReactNode, useId, useState } from 'react';
+import { ComingSoon, Dialog, DialogContent, DialogDescription, DialogTitle, Input, useText } from 'vaults-ui';
+
 import { LANGUAGES } from '../languages.js';
-import { EVERY_PAGE, isBuilt, mayOpen, reachedByName, type Page, type PageId, type Text } from '../pages.js';
+import { EVERY_PAGE, mayOpen, type Page, type PageId, reachedByName, type Text, VIEWS } from '../pages.js';
+import { computerIsDark, MODES, themeFor } from '../preferences.js';
 import { go } from '../router.js';
 import { useSession } from '../session.js';
 import { SHORTCUT, type ShortcutId } from '../shortcuts.js';
+import { useLeaving } from './right-panel.js';
 import { ShortcutKeys } from './shortcut-keys.js';
 
-/**
- * THE COMMAND BAR: every page the person may open, found by its name in the
- * language shown or in English, and every command, with its shortcut. It is
- * opened by its shortcut or by the button at the top of every page, so a
- * browser that keeps the shortcut for itself still leaves a way in.
- */
-
 /** A thing the command bar can run that is not a page. */
-export interface Command {
+interface Command {
   id: string;
   name: (t: Text) => string;
   words?: (t: Text) => string;
   shortcut?: ShortcutId;
   run: () => void;
 }
+
+const SHORTCUT_IDS = Object.values(SHORTCUT);
 
 /** One line of the command bar. */
 interface Line {
@@ -74,20 +62,21 @@ export function linesFor(
   t: Text,
   pages: readonly (Page & { id: PageId })[],
   commands: readonly Command[],
-  close: () => void
+  close: () => void,
+  leaving: (to: () => void) => () => void
 ): Line[] {
   const lines: Line[] = [];
   for (const p of pages) {
-    const soon = isBuilt(p) ? null : (p.shows as { comingSoon: (t: Text) => string }).comingSoon(t);
+    const soon = p.shows.screen === undefined ? p.shows.comingSoon(t) : null;
     lines.push({
       key: p.id,
       name: p.name(t),
       soon,
-      shortcut: p.shortcut as ShortcutId | undefined,
+      shortcut: SHORTCUT_IDS.find((id) => id === p.shortcut),
       found: [p.name(t), p.words?.(t) ?? '', p.name(english), p.words?.(english) ?? ''].map(comparable),
       run: () => {
         close();
-        go(p.id);
+        leaving(() => go(p.id))();
       }
     });
   }
@@ -115,20 +104,73 @@ export function found(lines: readonly Line[], search: string): Line[] {
   return lines.filter((l) => words.every((w) => l.found.some((f) => f.includes(w))));
 }
 
+/** What opens beside the command bar from a line of it. */
+interface OpensBeside {
+  readonly openSwitcher: () => void;
+  readonly openHelp: () => void;
+}
+
+/** The commands a person has, for the view they are in. */
+function useCommands({ openSwitcher, openHelp }: OpensBeside): readonly Command[] {
+  const { viewer, preferences, choose, chooseView, signOut } = useSession();
+  const leaving = useLeaving();
+  const shownDark = themeFor(preferences.mode, computerIsDark()) === MODES[1];
+  const toggle =
+    viewer.view === VIEWS.company
+      ? { name: (t: Text) => t('view.toEmployee'), run: leaving(() => chooseView(VIEWS.employee)) }
+      : { name: (t: Text) => t('view.toCompany'), run: leaving(() => chooseView(VIEWS.company)) };
+  const table: Record<string, Omit<Command, 'id'> | null> = {
+    light: {
+      name: (t) => t('command.light'),
+      words: (t) => t('command.appearance.words'),
+      shortcut: shownDark ? SHORTCUT.lightOrDark : undefined,
+      run: () => choose({ mode: MODES[0] })
+    },
+    dark: {
+      name: (t) => t('command.dark'),
+      words: (t) => t('command.appearance.words'),
+      shortcut: shownDark ? undefined : SHORTCUT.lightOrDark,
+      run: () => choose({ mode: MODES[1] })
+    },
+    system: {
+      name: (t) => t('command.system'),
+      words: (t) => t('command.appearance.words'),
+      run: () => choose({ mode: MODES[2] })
+    },
+    switchView: viewer.signs ? toggle : null,
+    switchCompany: {
+      name: (t) => t('command.switchCompany'),
+      shortcut: SHORTCUT.switchCompany,
+      run: leaving(openSwitcher)
+    },
+    everyShortcut: {
+      name: (t) => t('shortcuts.title'),
+      words: (t) => t('command.shortcuts.words'),
+      shortcut: SHORTCUT.everyShortcut,
+      run: openHelp
+    },
+    signOut: { name: (t) => t('account.signOut'), run: signOut }
+  };
+  return Object.entries(table).flatMap(([id, c]) => (c === null ? [] : [{ id, ...c }]));
+}
+
+/** The command bar: every page the person may open, found by its name in the language shown or in English, and every command
+ * with its shortcut. Its button opens it too, for a browser that keeps the shortcut for itself. */
 export function CommandBar({
   open,
   onOpenChange,
-  commands
+  ...beside
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  commands: readonly Command[];
-}) {
+} & OpensBeside) {
   const t = useText();
+  const commands = useCommands(beside);
   const { viewer } = useSession();
   const [search, setSearch] = useState('');
   const [at, setAt] = useState(0);
   const listId = useId();
+  const leaving = useLeaving();
   const close = (): void => {
     onOpenChange(false);
     setSearch('');
@@ -136,7 +178,7 @@ export function CommandBar({
   };
   /* A page that stands for a value, such as one run's page, is opened from its row and not by name. */
   const pages = EVERY_PAGE.filter((p) => mayOpen(p, viewer) && reachedByName(p));
-  const lines = useMemo(() => found(linesFor(t, pages, commands, close), search), [t, pages.length, commands, search]);
+  const lines = found(linesFor(t, pages, commands, close, leaving), search);
   const chosen = Math.min(at, Math.max(lines.length - 1, 0));
 
   /* Moving through the list and choosing from it, while the search box has the focus. These keys belong to the list, not to the application's shortcuts. */
@@ -213,25 +255,5 @@ export function CommandBar({
         </p>
       </DialogContent>
     </Dialog>
-  );
-}
-
-/** The command bar's button, at the top of every page: the way in for a person who does not use the shortcut, or whose browser keeps it. */
-export function CommandBarButton({ onOpen }: { onOpen: () => void }) {
-  const t = useText();
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={onOpen}
-      className="gap-2 text-muted-foreground"
-      data-action="open-command-bar"
-    >
-      <HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
-      <span>{t('commandBar.button')}</span>
-      <Kbd>
-        <ShortcutKeys id={SHORTCUT.commandBar} bare />
-      </Kbd>
-    </Button>
   );
 }

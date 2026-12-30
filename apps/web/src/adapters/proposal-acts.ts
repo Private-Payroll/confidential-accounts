@@ -363,6 +363,10 @@ export type RaiseRunActed =
 export const runCurrencies = (): readonly Pick<Asset, 'code' | 'symbol' | 'name'>[] =>
   assets.enabled().map((a) => ({ code: a.code, symbol: a.symbol, name: a.name }));
 
+/** Whether a run may be on its way after its act stopped, by the wallet's own word or its silence. */
+export const runMayBeSent = (result: RaiseRunActed | null): boolean =>
+  result?.of === PROPOSAL_ACTED.stopped && (result.handedOver || result.why === RAISE_RUN_WHY.mayBeSent);
+
 /** Asks the wallet to draw and raise a run over the window the person gave, which the wallet shows the people and total of;
  * nothing is asked for a window that is missing, opens at or before `nowMs`, or closes at or before it opens. */
 export async function raiseRun(

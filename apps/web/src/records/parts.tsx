@@ -574,39 +574,6 @@ export function ProposalsNotRead({ rows }: { rows: readonly ProposalRow[] }) {
   );
 }
 
-/** A run's standing in words: paid, partly paid or not paid as the chain shows it, not read where the chain was not read, and a draft while the company's record of it names no proposal for any leg. Nothing the service says of the run is read. */
-export function RunStatus({ run }: { run: RunRow }) {
-  const t = useText();
-  const paid = run.paidOnChain;
-  const draft = run.legs.every((l) => l.proposal === null);
-  return (
-    <span
-      data-status={
-        paid === PAID_STATE.all
-          ? 'paid'
-          : paid === PAID_STATE.some
-            ? 'partly-paid'
-            : draft
-              ? 'draft'
-              : paid === PAID_STATE.none
-                ? 'not-paid'
-                : 'not-read'
-      }
-      data-paid-on-chain={paid ?? ''}
-    >
-      {paid === PAID_STATE.all
-        ? t('payroll.status.paid')
-        : paid === PAID_STATE.some
-          ? t('payroll.status.partlyPaid')
-          : draft
-            ? t('payroll.status.draft')
-            : paid === PAID_STATE.none
-              ? t('payroll.status.notPaid')
-              : t('payroll.status.paidUnread')}
-    </span>
-  );
-}
-
 /** Whether a run's amounts read as paid: only once the chain shows every payment of it paid, whatever the service says of the run. */
 export const paymentKindOf = (run: RunRow): AmountKind =>
   run.paidOnChain === PAID_STATE.all ? AMOUNT_KIND.paid : AMOUNT_KIND.toBePaid;

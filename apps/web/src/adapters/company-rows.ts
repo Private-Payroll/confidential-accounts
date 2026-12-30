@@ -12,8 +12,8 @@ import type { ClosedAs } from 'vaults-web-shared/run-rebuilt-here.js';
 /** The purposes the service's records are sealed for, and the words of its answers: compared, never shown. */
 export const SERVICE = {
   proposalsRecord: 'proposals',
-  runsRecord: 'payroll',
   proposalKind: 'proposal',
+  runKind: 'run',
   active: 'active',
   pending: 'pending',
   leaver: 'leaver',
@@ -166,9 +166,12 @@ interface RunLegPay {
 
 /** A payroll run, as the runs list and its own page show it. */
 export interface RunRow {
+  /** Its name, by which its page opens; empty where it carries none, so it has no page. */
   id: string;
-  /** The month it pays, as the service wrote it (year and month). */
+  /** The month it pays, as the seat that filed it signed it (year and month); empty where no signed month was read. */
   period: string;
+  /** Set where this device does not believe the run, cannot open it or was not given it: nothing else of it is known. */
+  unread?: true;
   /** How much of the run the chain shows paid, from its legs; absent where any leg's was not read. Nothing the service says of a run is carried: whether it was paid is the chain's alone. */
   paidOnChain?: PaidState;
   payees: readonly RunPayee[];

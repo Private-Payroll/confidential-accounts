@@ -160,6 +160,11 @@ const opened = async () => {
   await untilPageShown(view.container);
   await press('[data-action=new-run]');
 };
+/** The panel with the one thing chosen that it fills in for nobody. */
+const openedInACurrency = async () => {
+  await opened();
+  await press('[data-panel] [data-token]');
+};
 const local = (ms: number): string => {
   const d = new Date(ms);
   const two = (n: number): string => String(n).padStart(2, '0');
@@ -208,7 +213,7 @@ describe('New run on the payroll page', () => {
     expect(kr.acts).toEqual([]);
   });
 
-  it('offers only the vaults that can pay, each by the name its own page shows, and draws the run from the first of them', async () => {
+  it('offers only the vaults that can pay, each by the name its own page shows, and fills in none of several', async () => {
     const row = { recordedAt: '2026-09-01T00:00:00Z', standing: 'held-by-committee', adopted: true };
     const [unfinished, retired, third, fourth] = ['c1', 'c2', 'c3', 'c4'].map((b) => b.repeat(32));
     kr.names = { [third!]: 'Payroll' };
@@ -226,9 +231,9 @@ describe('New run on the payroll page', () => {
     };
     await opened();
     const offered = Array.from(document.body.querySelectorAll('[data-field=vault] [data-vault]'));
-    /* RED WHEN: a vault not set up, or a retired one, is offered to draw a run from, or is the one chosen before the person chooses. */
+    /* RED WHEN: a vault not set up, or a retired one, is offered to draw a run from, or one of several is chosen before the person chooses. */
     expect(offered.map((o) => o.getAttribute('data-vault'))).toEqual([third, fourth]);
-    expect(offered.map((o) => o.getAttribute('aria-checked'))).toEqual(['true', 'false']);
+    expect(offered.map((o) => o.getAttribute('aria-checked'))).toEqual(['false', 'false']);
     /* RED WHEN: a vault is called by a number where its own page shows a name. */
     expect(q('[data-field=vault]')!.textContent).toBe(`Payroll${words('vaults.tile.name', { number: 4 })}`);
   });
@@ -240,7 +245,7 @@ describe('New run on the payroll page', () => {
     kr.hold = new Promise<void>((r) => {
       release = r;
     });
-    await opened();
+    await openedInACurrency();
     fireEvent.change(q('[data-field=month]')!, { target: { value: '2026-11' } });
     const opens = local(Date.now() + 2 * DAY);
     const closes = local(Date.now() + 9 * DAY);
@@ -277,7 +282,7 @@ describe('New run on the payroll page', () => {
 
   /* RED WHEN: the result shows a count the wallet did not give, or is lost when the company's records are read again. */
   it("shows the wallet's answer and keeps it while the records are read again", async () => {
-    await opened();
+    await openedInACurrency();
     await goodWindow();
     await press('[data-panel] [data-action=raise-run]');
     expect(q('[data-panel] [data-raise-state=raised]')!.textContent).toBe(
@@ -287,7 +292,7 @@ describe('New run on the payroll page', () => {
     expect(button('[data-action=raise-run]')!.disabled).toBe(true);
     cleanup();
     kr.ended = { of: 'done', steps: 5, outcome: { state: 'raised' } };
-    await opened();
+    await openedInACurrency();
     await goodWindow();
     await press('[data-panel] [data-action=raise-run]');
     expect(q('[data-panel] [data-raise-state=raised]')!.textContent).toBe(EN['raiseRun.done']);
@@ -306,33 +311,70 @@ describe('New run on the payroll page', () => {
     ] as const) {
       kr.ended = stopped(`act.raise-run.why.${code}`);
       cleanup();
-      await opened();
+      await openedInACurrency();
       await goodWindow();
       await press('[data-panel] [data-action=raise-run]');
       expect(q(`[data-raise-stopped=${why}]`)!.textContent, code).toContain(EN[`raiseRun.why.${why}`]);
-      expect(button('[data-action=raise-run]')!.disabled, code).toBe(false);
+      /* RED WHEN: after a run that may be on its way, the form still has a press to raise it. */
+      const again = button('[data-action=raise-run]');
+      expect(again === null ? 'no press' : again.disabled, code).toBe(why === 'may-be-sent' ? 'no press' : false);
     }
     kr.ended = stopped();
     cleanup();
-    await opened();
+    await openedInACurrency();
     await goodWindow();
     await press('[data-panel] [data-action=raise-run]');
     expect(q('[data-raise-stopped=stopped]')!.textContent).toContain(EN['signers.why.stopped']);
     kr.user = null;
     kr.acts = [];
     cleanup();
-    await opened();
+    await openedInACurrency();
     await goodWindow();
     await press('[data-panel] [data-action=raise-run]');
     expect(kr.acts).toEqual([]);
     expect(document.body.querySelector('[role=alert], [data-slot=alert]')).not.toBeNull();
   });
 
-  /* RED WHEN: the panel starts with a window filled in, can be pressed with either end empty, in the past or out of order, asks the wallet anything then, or does not say in words what is wrong. */
-  it('has no window until the person gives one, and refuses a missing, past or backwards window on the page with its words', async () => {
-    await opened();
-    expect(input('[data-field=opens]')!.value).toBe('');
-    expect(input('[data-field=closes]')!.value).toBe('');
+  /* RED WHEN: the window does not start as tomorrow at this hour until three days later, by the person's own clock, the day a clock changes too, or changes by itself. */
+  it('starts with a window that opens tomorrow at the same hour and closes three days later', async () => {
+    vi.stubEnv('TZ', 'America/New_York');
+    vi.useFakeTimers({ now: new Date('2026-10-31T14:37:00-04:00'), toFake: ['Date'] });
+    try {
+      await openedInACurrency();
+      const filledIn = () => [input('[data-field=opens]')!.value, input('[data-field=closes]')!.value];
+      expect(filledIn()).toEqual(['2026-11-01T14:00', '2026-11-04T14:00']);
+      expect(q('[data-window-means]')!.textContent).toBe(EN['raiseRun.window.means']);
+      expect(q('[data-window-problem]')).toBeNull();
+      expect(button('[data-action=raise-run]')!.disabled).toBe(false);
+      vi.setSystemTime(new Date('2026-10-31T16:05:00-04:00'));
+      await settle();
+      expect(filledIn()).toEqual(['2026-11-01T14:00', '2026-11-04T14:00']);
+      await press('[data-panel] [data-action=raise-run]');
+      expect(kr.acts.map((a) => [a['opensAt'], a['closesAt']])).toEqual([
+        ['2026-11-01T14:00:00-05:00', '2026-11-04T14:00:00-05:00'].map((at) => String(Date.parse(at) / 1000))
+      ]);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  /* RED WHEN: a run cannot be opened later today, or its window is held to a least time nobody asked for. */
+  it('takes a window the person changes, to later today too', async () => {
+    await openedInACurrency();
+    const opens = local(Date.now() + 5 * 60_000);
+    const closes = local(Date.now() + 65 * 60_000);
+    await give(opens, closes);
+    await press('[data-panel] [data-action=raise-run]');
+    expect(kr.acts.map((a) => [a['opensAt'], a['closesAt']])).toEqual([
+      [String(new Date(opens).getTime() / 1000), String(new Date(closes).getTime() / 1000)]
+    ]);
+  });
+
+  /* RED WHEN: the panel can be pressed with either end empty, in the past or out of order, asks the wallet anything then, or does not say why. */
+  it('refuses a missing, past or backwards window on the page with its words', async () => {
+    await openedInACurrency();
+    await give('', '');
     expect(button('[data-action=raise-run]')!.disabled).toBe(true);
     expect(q('[data-window-problem=missing]')!.textContent).toBe(EN['raiseRun.window.missing']);
     await give(local(Date.now() + 2 * DAY), '');
@@ -351,19 +393,39 @@ describe('New run on the payroll page', () => {
     expect(button('[data-action=raise-run]')!.disabled).toBe(false);
   });
 
-  /* RED WHEN: a company whose vaults are only not read yet, as right after a run was raised, is told it has none. */
-  it('says the vaults are not read yet, never that there are none, while they are read', async () => {
-    kr.company = { ...records(), vaults: { of: 'refused', why: 'other' } };
+  /* RED WHEN: one of several currencies is taken for the person, or the press is off with no word of what it waits for. */
+  it('fills in no currency of several, and says what is still to choose', async () => {
     await opened();
-    expect(q('[data-raise-run-no-vault]')).toBeNull();
-    expect(q('[data-raise-run-vaults-not-read]')!.textContent).toBe(EN['raiseRun.vaultsNotRead']);
+    expect(q('[data-token][aria-checked=true]')).toBeNull();
+    fireEvent.submit(q('[data-action=raise-run-panel]')!);
+    await settle();
+    expect(kr.acts).toEqual([]);
+    expect(q('[data-why-off]')!.textContent).toBe(EN['oneOff.problem.no-asset']);
+    await press('[data-panel] [data-token]');
+    expect(button('[data-action=raise-run]')!.disabled).toBe(false);
+    fireEvent.change(q('[data-field=month]')!, { target: { value: '' } });
+    await settle();
     expect(button('[data-action=raise-run]')!.disabled).toBe(true);
+    expect(q('[data-why-off]')!.textContent).toBe(EN['raiseRun.problem.no-month']);
+  });
+
+  /* RED WHEN: a company whose vaults could not be read is told it has none, or is given nothing to press to read them again. */
+  it('says the vaults could not be read, never that there are none, and reads them again when asked', async () => {
+    kr.company = { ...records(), vaults: { of: 'refused', why: 'other' } };
+    await openedInACurrency();
+    expect(q('[data-raise-run-no-vault]')).toBeNull();
+    expect(q('[data-problem=vault]')!.textContent).toBe(EN['chosen.vault.unread']);
+    expect(button('[data-action=raise-run]')!.disabled).toBe(true);
+    kr.company = records();
+    await press('[data-panel] [data-action=read-again]');
+    expect(q('[data-problem=vault]')).toBeNull();
+    expect(button('[data-action=raise-run]')!.disabled).toBe(false);
   });
 
   /* RED WHEN: a company with no vault can ask the wallet for a run. */
   it('cannot be pressed for a company with no vault to pay from', async () => {
     kr.company = { ...records(), vaults: { of: 'read', value: [] } };
-    await opened();
+    await openedInACurrency();
     expect(q('[data-raise-run-no-vault]')).not.toBeNull();
     expect(button('[data-action=raise-run]')!.disabled).toBe(true);
     await press('[data-panel] [data-action=raise-run]');

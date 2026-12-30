@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { Invoice01Icon } from '@hugeicons/core-free-icons';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
   Alert,
   AlertDescription,
@@ -13,34 +14,28 @@ import {
   Textarea,
   useText
 } from 'vaults-ui';
-import { Invoice01Icon } from '@hugeicons/core-free-icons';
+
 import { ActRefused } from '../act-refused.js';
-import { ACTED } from '../adapters/refusals.js';
-import { readerCodeFromTheWallet, type ReaderCode } from '../adapters/reader-join-code.js';
+import { type ReaderCode, readerCodeFromTheWallet } from '../adapters/reader-join-code.js';
 import {
   askForReaderKeys,
   openAsReader,
-  readerLinkOf,
-  readOpened,
   READER_WHY,
-  rememberWhyNotOpen,
-  takeWhyNotOpen,
+  readerLinkOf,
   type ReaderOpened,
-  type ReaderWhy
+  type ReaderWhy,
+  readOpened,
+  rememberWhyNotOpen,
+  takeWhyNotOpen
 } from '../adapters/reader-open.js';
 import { READER_OF, type ReaderCompany, type ReaderLink } from '../adapters/reader-records.js';
 import { READ } from '../adapters/reads.js';
+import { ACTED } from '../adapters/refusals.js';
 import { OF, signIn, type SignInRefusal } from '../adapters/session.js';
 import { PAGE } from '../pages.js';
-import {
-  Approvals,
-  ProposalStatus,
-  ProposalWhat,
-  ProposalsNotRead,
-  RunMoney,
-  RunStatus,
-  useMonth
-} from '../records/parts.js';
+import { runsNotRead } from '../records/counts.js';
+import { Approvals, ProposalsNotRead, ProposalStatus, ProposalWhat, RunMoney, useMonth } from '../records/parts.js';
+import { RunStatus } from '../records/run-standing.js';
 import { go, useCurrentPage } from '../router.js';
 import { useSession, useSessionIfAny } from '../session.js';
 import { useVisitor } from '../visitor.js';
@@ -231,8 +226,9 @@ export function ReaderSignUp() {
 function RunsSection({ runs }: { runs: Open['runs'] }) {
   const t = useText();
   const month = useMonth();
-  const rows = runs.of === READ.read ? runs.value.rows : [];
-  const unread = runs.of === READ.read ? runs.value.unreadable.length : 0;
+  const all = runs.of === READ.read ? runs.value : [];
+  const rows = all.filter((r) => !r.unread);
+  const unread = runsNotRead(all);
   return (
     <Section
       title={t('reader.runs.title')}
@@ -335,8 +331,11 @@ export function Reader() {
     if (opened.of === READER_OF.open) setShown({ of: SHOWN.open, company: opened.company });
     else leave(opened);
   };
-  useEffect(() => {
+  const readNow = useEffectEvent(() => {
     if (link !== null) void readOpened(link).then(take);
+  });
+  useEffect(() => {
+    readNow();
   }, [params.id]);
   const check = (): void => {
     if (link === null || checking) return;

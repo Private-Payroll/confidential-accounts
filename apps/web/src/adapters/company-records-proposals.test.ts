@@ -55,7 +55,7 @@ describe('proposals, vaults and invitations', () => {
         null,
         1,
         2,
-        { run: 'r1', period: '2026-10', asset: NIGHT.code, symbol: 'NIGHT', paid: 'publicly' }
+        { run: 'run_0000000000r1', period: '2026-10', asset: NIGHT.code, symbol: 'NIGHT', paid: 'publicly' }
       ],
       ['p2', 'add-signer', 'open', null, 1, 2, null]
     ]);
@@ -572,7 +572,7 @@ describe('what an open proposal carries for the wallet to approve it', () => {
   /* The run the payroll proposal pays one leg of: two people paid publicly in NIGHT, and one privately the proposal does not pay. */
   const theRun = () =>
     sealedRun(
-      'r9',
+      'run_0000000000r9',
       '2026-11',
       'proposed',
       [
@@ -614,7 +614,7 @@ describe('what an open proposal carries for the wallet to approve it', () => {
     fileTheOneOff('q-one');
     bya.bodies['q-add'] = invited('0c'.repeat(32));
     const rows = await rowsOf([
-      proposal('p1', 'payroll', { runId: 'r9' }),
+      proposal('p1', 'payroll', { runId: 'run_0000000000r9' }),
       proposal('q-one', 'transfer', { oneOff: { id: ONE, version: 1 } }),
       proposal('q-add', 'add-signer', BY_ADDRESS),
       proposal('q-out', 'remove-signer', { leaf: LEAF, newThreshold: 1 }),
@@ -639,7 +639,7 @@ describe('what an open proposal carries for the wallet to approve it', () => {
         kind: 'payroll',
         approvable: true,
         asks: {
-          run: 'r9',
+          run: 'run_0000000000r9',
           period: '2026-11',
           list: 'employees',
           vault: V,
@@ -855,7 +855,7 @@ describe('what an open proposal carries for the wallet to approve it', () => {
       proposalId: 'q-retry'
     };
     const run = sealedRun(
-      'r9',
+      'run_0000000000r9',
       '2026-11',
       'proposed',
       [
@@ -865,11 +865,11 @@ describe('what an open proposal carries for the wallet to approve it', () => {
       { payout: { [NIGHT_PUBLICLY]: { vault: V, payees: 2n, leaves: [], retries: [retry] } } }
     );
     kr.answers[ROUTE('/runs')] = [run];
-    expect((await rowsOf([proposal('q-retry', 'payroll', { runId: 'r9' })]))['q-retry']).toEqual({
+    expect((await rowsOf([proposal('q-retry', 'payroll', { runId: 'run_0000000000r9' })]))['q-retry']).toEqual({
       kind: 'payroll',
       approvable: true,
       asks: {
-        run: 'r9',
+        run: 'run_0000000000r9',
         period: '2026-11',
         list: 'employees',
         vault: V,
@@ -880,14 +880,14 @@ describe('what an open proposal carries for the wallet to approve it', () => {
       }
     });
     /* The same retry served beside a seal that holds none. */
-    const bare = sealedRun('r9', '2026-11', 'proposed', [
+    const bare = sealedRun('run_0000000000r9', '2026-11', 'proposed', [
       { id: 'e1', name: 'Ana', asset: NIGHT.code, amount: 5n, paidTo: PUBLIC_ADDRESS, form: 'unshielded' },
       { id: 'e2', name: 'Bo', asset: NIGHT.code, amount: 7n, paidTo: PUBLIC_ADDRESS, form: 'unshielded' }
     ]);
     kr.answers[ROUTE('/runs')] = [
       { ...bare, payout: { [NIGHT_PUBLICLY]: { vault: V, payees: 2n, leaves: [], retries: [retry] } } }
     ];
-    expect((await rowsOf([proposal('q-retry', 'payroll', { runId: 'r9' })]))['q-retry']).toEqual({
+    expect((await rowsOf([proposal('q-retry', 'payroll', { runId: 'run_0000000000r9' })]))['q-retry']).toEqual({
       kind: 'payroll',
       approvable: false,
       asks: undefined,

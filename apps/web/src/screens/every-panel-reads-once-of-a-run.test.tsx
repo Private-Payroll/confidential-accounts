@@ -35,6 +35,8 @@ const raisesTheRun = joined([
       'the month',
       `2027-${String(months).padStart(2, '0')}`
     );
+    await choose(() => document.querySelector<HTMLElement>('[data-field="vault"] [data-vault]'), 'the vault');
+    await choose(() => document.querySelector<HTMLElement>('[data-token]'), 'the currency');
     await choose(() => document.querySelector<HTMLElement>('[data-form="unshielded"]'), 'pay in public');
     await choose(() => document.querySelector<HTMLElement>('[data-field="opens"]'), 'when the window opens', day(1));
     await choose(() => document.querySelector<HTMLElement>('[data-field="closes"]'), 'when the window closes', day(2));

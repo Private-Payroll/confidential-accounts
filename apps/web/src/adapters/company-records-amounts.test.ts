@@ -30,7 +30,7 @@ afterEach(() => {
 
 /** A run that holds only the people its legs are read from. */
 const aRunOf = (employees: Employee[], over: Partial<PayrollRun> = {}): PayrollRun => ({
-  id: 'r1',
+  id: 'run_0000000000r1',
   accountId: 'c1',
   period: '2026-10',
   employees,
@@ -48,7 +48,7 @@ describe('amounts, marked by how they are paid', () => {
     const c = await readCompany('u1', aViewOf('c1'));
     if (c.of !== 'open' || c.runs.of !== 'read') throw new Error('not read');
     const [next, paid] = c.runs.value;
-    expect([next!.id, paid!.id]).toEqual(['r1', 'r0']);
+    expect([next!.id, paid!.id]).toEqual(['run_0000000000r1', 'run_0000000000r0']);
     expect(next!.payees.map((p) => [p.name, p.paid, p.amount === null ? null : visibilityOf(p.amount)])).toEqual([
       ['Ana', 'privately', 'private'],
       ['Bo', 'publicly', 'public'],
@@ -119,7 +119,7 @@ describe('amounts, marked by how they are paid', () => {
           payout: { [NIGHT_PUBLICLY]: { vault: 'ab'.repeat(32), payees: 2n, leaves } }
         }
       );
-    kr.answers[ROUTE('/runs')] = [run('r5', ['aa', 'bb'])];
+    kr.answers[ROUTE('/runs')] = [run('run_0000000000r5', ['aa', 'bb'])];
     const stateOf = async () => {
       const c = await readCompany('u1', aViewOf('c1'));
       if (c.of !== 'open' || c.runs.of !== 'read') throw new Error('not read');
@@ -180,7 +180,7 @@ describe('amounts, marked by how they are paid', () => {
     ];
     const SHIELDED = `${NIGHT.code}:shielded`;
     kr.answers[ROUTE('/runs')] = [
-      sealedRun('r5', '2026-11', 'proposed', employees, {
+      sealedRun('run_0000000000r5', '2026-11', 'proposed', employees, {
         payout: {
           [SHIELDED]: { vault: 'ab'.repeat(32), payees: 3n, leaves: ['a1', 'a2', 'a3'], closesAt: 1_800_000_000n },
           [NIGHT_PUBLICLY]: { vault: 'ab'.repeat(32), payees: 2n, leaves: ['b1', 'b2'], closesAt: 1_800_000_000n }
@@ -208,7 +208,7 @@ describe('amounts, marked by how they are paid', () => {
     expect([publicly.unpaid, publicly.paidOnChain]).toEqual([[], 2]);
     /* A leg that lists other people than it was raised over names no amounts, so no place can be named for it. */
     kr.answers[ROUTE('/runs')] = [
-      sealedRun('r5', '2026-11', 'proposed', employees, {
+      sealedRun('run_0000000000r5', '2026-11', 'proposed', employees, {
         payout: { [SHIELDED]: { vault: 'ab'.repeat(32), payees: 2n, leaves: ['a1', 'a2'], closesAt: 1n } }
       })
     ];
@@ -225,7 +225,7 @@ describe('amounts, marked by how they are paid', () => {
     kr.answers[ROUTE('/proposals')] = [sealedProposal('p1', 'open', {}), sealedProposal('p3', 'open', {})];
     kr.answers[ROUTE('/runs')] = [
       sealedRun(
-        'r5',
+        'run_0000000000r5',
         '2026-11',
         'proposed',
         [
@@ -269,7 +269,7 @@ describe('amounts, marked by how they are paid', () => {
       ]
     ]);
     expect(c.proposals.value.find((p) => p.id === 'p3')!.pays).toMatchObject({
-      run: 'r5',
+      run: 'run_0000000000r5',
       period: '2026-11',
       asset: NIGHT.code,
       paid: 'publicly'

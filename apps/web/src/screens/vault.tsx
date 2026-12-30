@@ -46,8 +46,10 @@ import { type VaultRow } from '../adapters/company-rows.js';
 import { READ } from '../adapters/reads.js';
 import { PRIVATE_MONEY } from '../adapters/vault-private-money.js';
 import { PAGE } from '../pages.js';
+import { runsNotRead } from '../records/counts.js';
 import { PaidWords, PrivateMoneyUnshown, ReadOf, useDay, useMonth, WithRecords } from '../records/parts.js';
 import { RetiredMayHold, retiredVaultShown, useRetiredVaultOnChain } from '../records/retired-vault.js';
+import { RunsNotRead } from '../records/run-standing.js';
 import {
   holdsMoney,
   MONEY,
@@ -433,7 +435,10 @@ function Payouts({ records, vault, number }: { records: CompanyRecords; vault: s
           <Section
             title={t('vault.payouts')}
             count={legs.length}
-            empty={<EmptyState icon={Invoice01Icon}>{t('vault.payouts.none')}</EmptyState>}
+            description={runsNotRead(runs) > 0 ? <RunsNotRead runs={runs} /> : undefined}
+            empty={
+              runsNotRead(runs) > 0 ? null : <EmptyState icon={Invoice01Icon}>{t('vault.payouts.none')}</EmptyState>
+            }
             data-part="payouts"
           >
             {legs.map(({ run, leg }, i) => (

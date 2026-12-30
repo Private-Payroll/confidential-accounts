@@ -162,6 +162,7 @@
   "switcher.companies": "Companies",
   "company.startedOn": "A company you started on {date}",
   "company.started": "A company you started",
+  "company.notListed": "Your account holds a seat in a company that is not listed here. Unless you left it or were removed, check the company name before you pay or invite anyone.",
   "switcher.approvals": "{needed}/{signers} Approval",
   "switcher.signersOnly_one": "{count} signer",
   "switcher.signersOnly_other": "{count} signers",

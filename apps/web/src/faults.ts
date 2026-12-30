@@ -19,7 +19,8 @@ export const FAULT = {
   judgeAskedAnotherCompany: 'web-21-judge-asked-another-company',
   pageListNotSelfNamed: 'web-22-page-list-not-self-named',
   serviceAnsweredNoAccount: 'web-23-service-answered-no-account',
-  serviceAnsweredNoList: 'web-24-service-answered-no-list'
+  serviceAnsweredNoList: 'web-24-service-answered-no-list',
+  noAccountToReadRunsFrom: 'web-25-no-account-to-read-runs-from'
 } as const;
 
 export type FaultCode = (typeof FAULT)[keyof typeof FAULT];

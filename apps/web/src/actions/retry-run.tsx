@@ -1,63 +1,45 @@
 import { useId, useState } from 'react';
-import {
-  AlertDescription,
-  Amount,
-  AMOUNT_KIND,
-  Button,
-  FieldError,
-  FieldLegend,
-  FieldSet,
-  Input,
-  Section,
-  SectionRow,
-  useText
-} from 'vaults-ui';
+import { AlertDescription, Amount, AMOUNT_KIND, Button, Section, SectionRow, useText } from 'vaults-ui';
+
+import type { RunLeg, RunRow } from '../adapters/company-rows.js';
 import {
   PROPOSAL_ACTED,
   RAISE_RUN_WHY,
-  paymentWindow,
-  retryRun,
-  WINDOW_OF,
-  WINDOW_PROBLEM,
   type RaiseRunActed,
   type RaiseRunWhy,
-  type WindowProblem
+  retryRun,
+  runMayBeSent,
+  WINDOW_OF
 } from '../adapters/proposal-acts.js';
-import type { RunLeg, RunRow } from '../adapters/company-rows.js';
+import { PaymentWindow, usePaymentWindow } from '../fields/payment-window.js';
 import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
 import { useMonth } from '../records/parts.js';
-import { ActDone, ActOutcome, ActStopped, type ActPhase } from '../records/proposal-act.js';
-import { PanelFooter } from '../shell/right-panel.js';
+import { ActDone, ActOutcome, type ActPhase, ActStopped } from '../records/proposal-act.js';
 import { useSession } from '../session.js';
+import { PanelFooter, useHolds } from '../shell/right-panel.js';
 
-/**
- * THE RETRY PANEL OF A RUN'S LEG: the people of the leg the chain shows unpaid, named by their place among the leg's leaves, and the
- * window the person types for the retry (opens and closes, neither given a default, Raise waiting for both and for an opening in the
- * future). Raise asks the wallet once; the wallet checks the run, the people, the total and whether the leg can still pay them, shows
- * them, and raises only on the person's Confirm there. The answer stays on screen when the records are read again.
- */
+/** Retries a run's part for the people the chain shows unpaid, named by their place in it, over a window the person gives. The
+ * wallet checks and shows them, and raises the retry only on the person's yes there. */
 export function RetryRun({ run, leg }: { run: RunRow; leg: RunLeg }) {
   const view = useCompanyView();
   const t = useText();
-  const opensId = useId();
-  const closesId = useId();
   const formId = useId();
   const month = useMonth();
   const { person, company: companyId } = useSession();
   const { reload } = useCompanyRecords();
-  const [opens, setOpens] = useState('');
-  const [closes, setCloses] = useState('');
+  const period = usePaymentWindow(false);
   const [phase, setPhase] = useState<ActPhase>(null);
   const [result, setResult] = useState<RaiseRunActed | null>(null);
   const busy = phase !== null;
   const raised = result?.of === PROPOSAL_ACTED.done;
+  const maySent = runMayBeSent(result);
   const places = leg.unpaid ?? [];
   const total = places.reduce((sum, i) => sum + (leg.amounts?.[i] ?? 0n), 0n);
-  const span = paymentWindow(opens, closes, Date.now());
+  const { given } = period;
+  useHolds(period.touched);
 
   const raise = async (): Promise<void> => {
-    const given = paymentWindow(opens, closes, Date.now());
-    if (view === null || busy || raised || leg.form === null || given.of !== WINDOW_OF.given) return;
+    if (view === null || busy || raised || maySent || leg.form === null || given.of !== WINDOW_OF.given) return;
     setResult(null);
     setPhase({ step: 0, steps: 0 });
     const ended = await retryRun(
@@ -103,66 +85,36 @@ export function RetryRun({ run, leg }: { run: RunRow; leg: RunLeg }) {
           </SectionRow>
         ))}
       </Section>
-      <FieldSet disabled={busy || raised}>
-        <FieldLegend variant="label">
-          <label htmlFor={opensId}>{t('retryRun.opens')}</label>
-        </FieldLegend>
-        <Input
-          id={opensId}
-          type="datetime-local"
-          value={opens}
-          onChange={(e) => setOpens(e.target.value)}
-          data-field="opens"
-        />
-        <FieldLegend variant="label">
-          <label htmlFor={closesId}>{t('retryRun.closes')}</label>
-        </FieldLegend>
-        <Input
-          id={closesId}
-          type="datetime-local"
-          value={closes}
-          onChange={(e) => setCloses(e.target.value)}
-          data-field="closes"
-        />
-        {span.of === WINDOW_OF.given ? null : (
-          <FieldError data-window-problem={span.problem}>{windowSays(t, span.problem)}</FieldError>
-        )}
-      </FieldSet>
+      <PaymentWindow period={period} missing={t('retryRun.window.missing')} locked={busy || raised || maySent} />
       <p className="text-muted-foreground" data-retry-run-note>
         {t('retryRun.walletNote')}
       </p>
       <PanelFooter>
         <div className="flex flex-col gap-4">
-          <div>
-            <Button
-              type="submit"
-              form={formId}
-              disabled={
-                busy ||
-                raised ||
-                companyId === null ||
-                leg.form === null ||
-                places.length === 0 ||
-                span.of !== WINDOW_OF.given
-              }
-              data-action="retry-run"
-            >
-              {t('retryRun.raise')}
-            </Button>
-          </div>
+          {maySent ? null : (
+            <div>
+              <Button
+                type="submit"
+                form={formId}
+                disabled={
+                  busy ||
+                  raised ||
+                  companyId === null ||
+                  leg.form === null ||
+                  places.length === 0 ||
+                  given.of !== WINDOW_OF.given
+                }
+                data-action="retry-run"
+              >
+                {t('retryRun.raise')}
+              </Button>
+            </div>
+          )}
           <Said phase={phase} result={result} />
         </div>
       </PanelFooter>
     </form>
   );
-}
-
-function windowSays(t: (key: string) => string, problem: WindowProblem): string {
-  return problem === WINDOW_PROBLEM.missing
-    ? t('retryRun.window.missing')
-    : problem === WINDOW_PROBLEM.past
-      ? t('retryRun.window.past')
-      : t('retryRun.window.order');
 }
 
 function Said({ phase, result }: { phase: ActPhase; result: RaiseRunActed | null }) {

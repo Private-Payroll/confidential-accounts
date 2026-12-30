@@ -1,14 +1,23 @@
+import { ArrowDown01Icon, ArrowUp01Icon, Tick02Icon, UnfoldMoreIcon } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { Select as SelectPrimitive } from 'radix-ui';
 import type * as React from 'react';
 import { cn } from 'vaults-ui/lib/utils';
-import { Select as SelectPrimitive } from 'radix-ui';
-import { HugeiconsIcon } from '@hugeicons/react';
-import { UnfoldMoreIcon, Tick02Icon, ArrowUp01Icon, ArrowDown01Icon } from '@hugeicons/core-free-icons';
 
 /** Where the list opens: over the trigger, lined up with the chosen item, or below it as a popup. Names the primitive reads, never shown. */
 const SELECT_POSITION = { itemAligned: 'item-aligned', popper: 'popper' } as const;
 
-function Select({ ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
-  return <SelectPrimitive.Root data-slot="select" {...props} />;
+/** A choice from a list. The primitive reports an empty choice by itself when its list is drawn again; that is nobody's, and is not passed on. */
+function Select({ onValueChange, ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
+  return (
+    <SelectPrimitive.Root
+      data-slot="select"
+      onValueChange={(value) => {
+        if (value !== '') onValueChange?.(value);
+      }}
+      {...props}
+    />
+  );
 }
 
 function SelectGroup({ className, ...props }: React.ComponentProps<typeof SelectPrimitive.Group>) {

@@ -1,9 +1,18 @@
 import { readAccountAddress, readCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
 import type { CompanyKeys } from 'vaults-core/core/company-key.js';
-import type { Account, Proposal, ProposalStatus, SealedAccount, SealedProposal } from 'vaults-core/core/types.js';
+import type {
+  Account,
+  PayrollRun,
+  Proposal,
+  ProposalStatus,
+  SealedAccount,
+  SealedProposal,
+  SealedRun
+} from 'vaults-core/core/types.js';
 import { CompanyRecordRead } from 'vaults-web-shared/company-record-read.js';
 import type { RoundOnChain } from 'vaults-web-shared/governed-call-builder.js';
+import { type HeldForReading, keysByPurpose } from 'vaults-web-shared/keys-by-purpose.js';
 import { oneOffHere } from 'vaults-web-shared/one-off-here.js';
 import type { OneOffHere } from 'vaults-web-shared/proposal-asks-here.js';
 import { seatsTakenAsked } from 'vaults-web-shared/seat-not-read-on-the-chain.js';
@@ -23,6 +32,7 @@ import {
 import { filingJudgeFor, type PageView, rosterReadsIn, storeReachIn, walletIndexerIn } from './filing-judge.js';
 import { type ClosingRead, type ProposalStanding, shownStatus, statusOnChain } from './proposal-standing-on-chain.js';
 import { alone, READ, type Read } from './reads.js';
+import { runRow, unreadRunRow } from './records-as-rows.js';
 import { openProposal } from './runs-and-proposals-opened.js';
 import { theVaultBuilder } from './vault-builder.js';
 
@@ -141,6 +151,68 @@ export async function oneOffsPaidFromTheChain(
   }
 }
 
+/** A run this device does not believe or cannot open, or was not given: its month only where a seat signed it. */
+interface RunUnread {
+  readonly id: string;
+  readonly period: string | null;
+}
+
+/** The company's runs this device believes and opened, and every other one its records name or the service gave. */
+export interface RunsHere {
+  readonly opened: readonly PayrollRun[];
+  readonly unread: readonly RunUnread[];
+}
+
+/**
+ * The company's runs as its records name them and its seats filed them: each believed whole, then opened. One the service
+ * left out, serves otherwise or this device cannot open is listed as unread. @throws when the records cannot be read.
+ */
+export async function runsHere(
+  company: string,
+  served: readonly SealedRun[],
+  directory: DirectoryRead | null,
+  readWith: HeldForReading
+): Promise<RunsHere> {
+  if (directory === null) throw new Fault(FAULT.noAccountToReadRunsFrom);
+  const [{ refuseARunNoSeatFiled }, { kindAsked, namedHere }, { openSealedRun }, { RUN_ID }] = await Promise.all([
+    import('vaults-web-shared/run-rebuilt-here.js'),
+    import('vaults-web-shared/vault-page-doors.js'),
+    import('vaults-core/core/run-legs.js'),
+    import('vaults-core/core/run-filing.js')
+  ]);
+  /* Every run's record is proven in this one read of the kind, and each run's filer is judged against it. */
+  const ofTheKind = await directory(kindAsked(SERVICE.runKind));
+  const named = new Set(namedHere(ofTheKind, SERVICE.runKind, SERVICE.runKind));
+  const opened = new Map<string, PayrollRun>();
+  /* One that carries no run's name has no page to open, so however many there are they are one row with no name. */
+  const nameOf = (id: string): string => (RUN_ID.test(id) ? id : '');
+  const unread = new Map<string, RunUnread>([...named].map((id) => [nameOf(id), { id: nameOf(id), period: null }]));
+  for (const rec of served) {
+    if (opened.has(rec.id)) continue;
+    const id = nameOf(rec.id);
+    if (!unread.has(id)) unread.set(id, { id, period: null });
+    if (id === '' || !named.has(id)) continue;
+    try {
+      await refuseARunNoSeatFiled({ directory: async () => ofTheKind }, company, rec);
+      unread.set(id, { id, period: rec.period });
+      const run = openSealedRun(rec, keysByPurpose(readWith).at(rec.keyEpoch));
+      /* What is sealed inside may not name another run or company than the seat signed for. */
+      if (run.id !== id || run.accountId !== company || run.period !== rec.period) continue;
+      opened.set(id, run);
+      unread.delete(id);
+    } catch {
+      /* Not believed, or not opened with the keys held here: it stays listed as unread. */
+    }
+  }
+  return { opened: [...opened.values()], unread: [...unread.values()] };
+}
+
+/** The runs as rows for a screen: those not read first, for a person to see before they act, then the newest month first. */
+export const runRowsOf = ({ opened, unread }: RunsHere): RunRow[] => [
+  ...unread.map(({ id, period }) => unreadRunRow(id, period)).sort((a, b) => a.id.localeCompare(b.id)),
+  ...opened.map((r) => runRow(r)).sort((a, b) => b.period.localeCompare(a.period))
+];
+
 /** A proposal listed by its id alone: this device does not believe it, or cannot open it, so nothing is read from it. */
 const unreadableRow = (id: string, raisedAt: string): ProposalRow => ({
   id,
@@ -231,7 +303,10 @@ export async function proposalsHere(
     ...[...listed.setAside].map((rec) => unreadableRow(rec.id, rec.createdAt))
   ];
   const believed: (ProposalHere & { readonly standing: ProposalStanding })[] = [];
+  const taken = new Set<string>();
   for (const rec of listed) {
+    /* One given twice is one payment, never two. */
+    if (taken.has(rec.id)) continue;
     if (!named.has(rec.id)) {
       unreadable.push(unreadableRow(rec.id, rec.createdAt));
       continue;
@@ -259,9 +334,10 @@ export async function proposalsHere(
       raised: r !== undefined && r.held !== 'never',
       outrun: r !== undefined && r.held !== 'closed' && r.outrun === true
     };
+    taken.add(rec.id);
     believed.push({ rec, opened, status: standing.status, approvals: standing.approvals, standing });
   }
-  return { believed, unreadable };
+  return { believed, unreadable: unreadable.filter((row) => !taken.has(row.id)) };
 }
 
 /**

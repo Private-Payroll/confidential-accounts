@@ -1,5 +1,3 @@
-import { lazy, Suspense } from 'react';
-import { HugeiconsIcon } from '@hugeicons/react';
 import {
   KeyboardIcon,
   LanguageSquareIcon,
@@ -9,6 +7,8 @@ import {
   UserSwitchIcon,
   Wallet01Icon
 } from '@hugeicons/core-free-icons';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { lazy, Suspense } from 'react';
 import {
   Avatar,
   AvatarFallback,
@@ -26,21 +26,22 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
+  SectionLoading,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  SectionLoading,
   usePopupSide,
   useSidebar,
   useText
 } from 'vaults-ui';
-import { LANGUAGES, languageName } from '../languages.js';
+
+import { languageName, LANGUAGES } from '../languages.js';
 import { SETTINGS_OF, VIEWS } from '../pages.js';
-import { FOLLOW_BROWSER, MODE_NAMES, MODES, type Mode } from '../preferences.js';
+import { FOLLOW_BROWSER, MODE_NAMES, MODES } from '../preferences.js';
 import { go } from '../router.js';
 import { useSession } from '../session.js';
 import { SHORTCUT } from '../shortcuts.js';
-import { usePanel } from './right-panel.js';
+import { useLeaving, usePanel } from './right-panel.js';
 import { ShortcutKeys } from './shortcut-keys.js';
 
 /** The account's tokens are fetched when Balances is pressed, so they are not part of what every page loads first. */
@@ -49,22 +50,62 @@ const AccountTokens = lazy(() => import('../actions/account-tokens.js').then((m)
 /** The first letter of a name, for the avatar when there is no picture. */
 const initial = (name: string): string => Array.from(name.trim())[0]?.toUpperCase() ?? '';
 
-/**
- * THE ACCOUNT MENU, AT THE FOOT OF THE LEFT MENU: who is signed in, what is
- * Coming soon of the account, Balances, light and dark, the language,
- * switching between the company view and the person's own pay, Settings, the
- * shortcuts, and signing out.
- *
- * THE ACCOUNT'S ADDRESSES ARE SHOWN COMING SOON. Balances opens the right-hand
- * panel with the account's tokens, which the person's account shows only when
- * the button in the panel is pressed.
- */
+/** Light, dark or as the computer is. */
+function ModeChoice() {
+  const t = useText();
+  const { preferences, choose } = useSession();
+  return (
+    <DropdownMenuRadioGroup
+      value={preferences.mode}
+      onValueChange={(named) => {
+        const mode = MODES.find((m) => m === named);
+        if (mode !== undefined) choose({ mode });
+      }}
+    >
+      {MODES.map((m) => (
+        <DropdownMenuRadioItem key={m} value={m} data-mode={m}>
+          {MODE_NAMES[m](t)}
+        </DropdownMenuRadioItem>
+      ))}
+    </DropdownMenuRadioGroup>
+  );
+}
+
+function LanguageChoice() {
+  const t = useText();
+  const { preferences, choose } = useSession();
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger data-action="language">
+        <HugeiconsIcon icon={LanguageSquareIcon} strokeWidth={2} />
+        {t('language.title')}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent>
+        <DropdownMenuRadioGroup
+          value={preferences.language ?? FOLLOW_BROWSER}
+          onValueChange={(v) => choose({ language: v === FOLLOW_BROWSER ? null : v })}
+        >
+          <DropdownMenuRadioItem value={FOLLOW_BROWSER}>{t('language.followBrowser')}</DropdownMenuRadioItem>
+          {LANGUAGES.map((l) => (
+            <DropdownMenuRadioItem key={l.tag} value={l.tag} lang={l.tag} data-language={l.tag}>
+              {languageName(l.tag)}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
+/** The account menu at the foot of the menu. The account's addresses are shown Coming soon, and its balances only once the
+ * person's wallet is asked for them in the panel. */
 export function AccountMenu({ showShortcuts }: { showShortcuts: () => void }) {
   const t = useText();
-  const { person, viewer, chooseView, preferences, choose, signOut } = useSession();
+  const { person, viewer, chooseView, signOut } = useSession();
   const { isMobile, setOpenMobile } = useSidebar();
   const { end } = usePopupSide();
   const panel = usePanel();
+  const leaving = useLeaving();
   const other = viewer.view === VIEWS.company ? VIEWS.employee : VIEWS.company;
   return (
     <SidebarMenu>
@@ -129,41 +170,17 @@ export function AccountMenu({ showShortcuts }: { showShortcuts: () => void }) {
             <DropdownMenuLabel className="text-xs text-muted-foreground">
               {t('appearance.mode.title')}
             </DropdownMenuLabel>
-            <DropdownMenuRadioGroup value={preferences.mode} onValueChange={(m) => choose({ mode: m as Mode })}>
-              {MODES.map((m) => (
-                <DropdownMenuRadioItem key={m} value={m} data-mode={m}>
-                  {MODE_NAMES[m](t)}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger data-action="language">
-                <HugeiconsIcon icon={LanguageSquareIcon} strokeWidth={2} />
-                {t('language.title')}
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                <DropdownMenuRadioGroup
-                  value={preferences.language ?? FOLLOW_BROWSER}
-                  onValueChange={(v) => choose({ language: v === FOLLOW_BROWSER ? null : v })}
-                >
-                  <DropdownMenuRadioItem value={FOLLOW_BROWSER}>{t('language.followBrowser')}</DropdownMenuRadioItem>
-                  {LANGUAGES.map((l) => (
-                    <DropdownMenuRadioItem key={l.tag} value={l.tag} lang={l.tag} data-language={l.tag}>
-                      {languageName(l.tag)}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
+            <ModeChoice />
+            <LanguageChoice />
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
               {viewer.signs ? (
-                <DropdownMenuItem onSelect={() => chooseView(other)} data-action="switch-view">
+                <DropdownMenuItem onSelect={leaving(() => chooseView(other))} data-action="switch-view">
                   <HugeiconsIcon icon={UserSwitchIcon} strokeWidth={2} />
                   {other === VIEWS.employee ? t('view.toEmployee') : t('view.toCompany')}
                 </DropdownMenuItem>
               ) : null}
-              <DropdownMenuItem onSelect={() => go(SETTINGS_OF[viewer.view])}>
+              <DropdownMenuItem onSelect={leaving(() => go(SETTINGS_OF[viewer.view]))}>
                 <HugeiconsIcon icon={Settings01Icon} strokeWidth={2} />
                 {t('page.settings.name')}
               </DropdownMenuItem>

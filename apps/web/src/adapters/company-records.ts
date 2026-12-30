@@ -5,7 +5,7 @@ import type { CompanyKeys } from 'vaults-core/core/company-key.js';
 import { reviveBigints } from 'vaults-core/core/crypto.js';
 import { type AddSignerByAddress, addSignerByAddressIn } from 'vaults-core/core/proposal-filing.js';
 import { type RefusedEntry, ROSTER_ID } from 'vaults-core/core/roster-record.js';
-import type { Account, PayrollRun, SealedAccount, SealedProposal, SealedRun } from 'vaults-core/core/types.js';
+import type { Account, SealedAccount, SealedProposal, SealedRun } from 'vaults-core/core/types.js';
 import type { NetworkName } from 'vaults-core/midnight/network.js';
 import { type TokenAmount } from 'vaults-ui';
 import { canOpenCompanies, openKeysWithWallet } from 'vaults-web-shared/keyring.js';
@@ -24,6 +24,7 @@ import {
   RUN_LIST,
   WALLET_KIND
 } from 'vaults-web-shared/proposal-in-the-wallet.js';
+import type { DirectoryRead } from 'vaults-web-shared/vault-page-doors.js';
 import { readVendorsHere } from 'vaults-web-shared/vendors-read-here.js';
 
 import { FAULT, Fault } from '../faults.js';
@@ -32,6 +33,9 @@ import {
   oneOffHereFor,
   oneOffsPaidFromTheChain,
   proposalsHere,
+  runRowsOf,
+  type RunsHere,
+  runsHere,
   runsPaidFromTheChain,
   seatsTakenOnChain
 } from './company-proposals.js';
@@ -57,12 +61,10 @@ import {
   paidTo,
   personRow,
   proposalRow,
-  runRow,
   type VendorRow,
   vendorRow
 } from './records-as-rows.js';
 import { ACT_REFUSAL, ACTED, type ActRefusal, refusalOf } from './refusals.js';
-import { openRun } from './runs-and-proposals-opened.js';
 import { ACCOUNT_ORIGIN } from './session.js';
 import {
   approvalsForSigners,
@@ -181,7 +183,7 @@ export function canRetry(
 }
 
 /** A vendor a one-off payment can be made to from the vendor list: active, with an address in their entry, and nothing this device holds against paying them. */
-interface PayableVendor {
+export interface PayableVendor {
   id: string;
   name: string;
   address: string;
@@ -325,7 +327,7 @@ const isListOf = <T extends object>(v: unknown): v is T[] =>
   Array.isArray(v) && v.every((row) => typeof row === 'object' && row !== null);
 
 /** A list the service served, its rows still to be opened and judged one by one. @throws when it is no list of rows */
-const rowsOf = <T extends object>(served: unknown): T[] => {
+export const rowsOf = <T extends object>(served: unknown): T[] => {
   if (!isListOf<T>(served)) throw new Fault(FAULT.serviceAnsweredNoList);
   return served;
 };
@@ -354,6 +356,7 @@ const READ_BY_EVERY_PAGE = {
     { store: PROVEN.company, kind: PROVEN.grants },
     { store: PROVEN.company, kind: PROVEN.person },
     { store: PROVEN.company, kind: PROVEN.vendor },
+    { store: SERVICE.runKind, kind: SERVICE.runKind },
     { store: SERVICE.proposalKind, kind: SERVICE.proposalKind }
   ]
 } as const;
@@ -442,11 +445,11 @@ function peopleReaderOf(
   };
 }
 
-/** What the proposals read is given beside the company opened: the runs opened, where the chain is read, the people's reader, the asks' reads and this seat's key. */
+/** What the proposals read is given beside the company opened: the runs opened, where the chain is read, the company's directory, the asks' reads and this seat's key. */
 interface ProposalsReadWith {
-  readonly opened: Promise<Read<PayrollRun[]>>;
+  readonly opened: Promise<Read<RunsHere>>;
   readonly paidAt: ReturnType<typeof chainReadIn>;
-  readonly reader: PeopleReader | null;
+  readonly directory: DirectoryRead | null;
   readonly reads: AsksReads;
   readonly ownKey: string;
 }
@@ -455,12 +458,12 @@ interface ProposalsReadWith {
 async function proposalsReadOf(
   view: PageView,
   { sealed, account, viewingKey }: OpenedForTheRead,
-  { opened, paidAt, reader, reads, ownKey }: ProposalsReadWith
+  { opened, paidAt, directory, reads, ownKey }: ProposalsReadWith
 ) {
   const read = await opened;
   const served = rowsOf<SealedProposal>(await listed(view, LIST.proposals));
-  const here = await proposalsHere(paidAt, sealed, served, reader?.directory ?? null, viewingKey);
-  const runsRead = read.of === READ.read ? read.value : [];
+  const here = await proposalsHere(paidAt, sealed, served, directory, viewingKey);
+  const runsRead = read.of === READ.read ? read.value.opened : [];
   const oneOffLeaves = new Map<string, string>();
   const believedRows = await Promise.all(
     here.believed.map(async (p): Promise<ProposalRow> => {
@@ -565,22 +568,17 @@ async function companyReadFrom(view: PageView, o: OpenedForTheRead): Promise<Com
   const { sealed, account, viewingKey, ownSeat } = o;
   const signers: SignerRow[] = account.signers.map((s) => ({ id: s.id, name: s.name }));
   const paidAt = chainReadIn(view);
-  const opened = alone(async () => rowsOf<SealedRun>(await listed(view, LIST.runs)).map((r) => openRun(r, viewingKey)));
-  /* Each run is made into its row inside the read, so a run that cannot be made fails the runs alone. */
-  const runs = opened.then((read) =>
-    read.of === READ.read
-      ? alone(async () =>
-          runsPaidFromTheChain(
-            paidAt,
-            sealed,
-            read.value.map((r) => runRow(r)).sort((a, b) => b.period.localeCompare(a.period))
-          )
-        )
-      : read
-  );
   /* The seats the company's directory holds an entry for, as the people read's own directory read found them: no read more. */
   const found: { entries: ReadonlySet<string> | null } = { entries: null };
   const reader = peopleReaderOf(view, o, found);
+  const directory = reader?.directory ?? null;
+  const opened = alone(async () =>
+    runsHere(companyId, rowsOf<SealedRun>(await listed(view, LIST.runs)), directory, viewingKey)
+  );
+  /* Each run is made into its row inside the read, so a run that cannot be made fails the runs alone. */
+  const runs = opened.then((read) =>
+    read.of === READ.read ? alone(async () => runsPaidFromTheChain(paidAt, sealed, runRowsOf(read.value))) : read
+  );
   const peopleRead: Promise<Read<Awaited<ReturnType<typeof readPeopleHere>>>> =
     reader === null ? Promise.resolve({ of: READ.unreadable }) : alone(async () => readPeopleHere(reader));
   /* Each invitation is opened once, whether for what its row asks the wallet to check or for the signers it invites. */
@@ -596,7 +594,7 @@ async function companyReadFrom(view: PageView, o: OpenedForTheRead): Promise<Com
   const ownKey = ownSeat.signingPublicKey.toLowerCase();
   const [rows, proposalsRead, peopleHere, chain, invitations, vendorsHere] = await Promise.all([
     runs,
-    alone(() => proposalsReadOf(view, o, { opened, paidAt, reader, reads, ownKey })),
+    alone(() => proposalsReadOf(view, o, { opened, paidAt, directory, reads, ownKey })),
     peopleRead,
     chainOfTheCompany(view, sealed),
     alone(async () => invitationRows(rowsOf<InviteRow>(await listed(view, LIST.invites)), Date.now())),

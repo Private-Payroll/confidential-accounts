@@ -388,6 +388,31 @@ describe("what a vendor's panel says", () => {
   });
 });
 
+describe("a press beside a vendor's panel", () => {
+  const pressBeside = async () => {
+    fireEvent.pointerDown(document.body);
+    fireEvent.click(document.body);
+    await settle();
+  };
+
+  /* RED WHEN: a monthly amount typed and hidden again by the other terms is thrown away by a press beside the panel. */
+  it('keeps the amount typed while the form hides it, and closes when nothing was typed', async () => {
+    kr.company = records({ vendorsBelief: belief([vendor()]) });
+    await draw();
+    await open('ven_aa');
+    await press('[data-panel] [data-terms=monthly]');
+    fireEvent.input(input('[data-panel] [data-field=termsAmount]')!, { target: { value: '12' } });
+    await press('[data-panel] [data-terms=one-off]');
+    expect(q('[data-field=termsAmount]')).toBeNull();
+    await pressBeside();
+    await press('[data-panel] [data-terms=monthly]');
+    expect(input('[data-panel] [data-field=termsAmount]')!.value).toBe('12');
+    fireEvent.input(input('[data-panel] [data-field=termsAmount]')!, { target: { value: '' } });
+    await pressBeside();
+    expect(q('[data-panel]')).toBeNull();
+  });
+});
+
 describe('a vendor the check will not pay', () => {
   const drawn = async (standing = 'active') => {
     kr.company = records({

@@ -235,10 +235,10 @@ describe('each read, on its own', () => {
   /* RED WHEN: a run or proposal sealed under another key is shown as read, which would be plausible rubbish; or the runs failing hides the proposals. */
   it('hands on runs sealed under another key as unreadable, and still reads the proposals', async () => {
     const { readCompany } = await load();
-    kr.answers[ROUTE('/runs')] = [sealedRun('r9', '2026-10', 'draft', [], {}, OTHER_VK)];
+    kr.answers[ROUTE('/runs')] = [sealedRun('run_0000000000r9', '2026-10', 'draft', [], {}, OTHER_VK)];
     const c = await readCompany('u1', aViewOf('c1'));
     if (c.of !== 'open') throw new Error('not open');
-    expect([c.runs.of, c.proposals.of]).toEqual(['unreadable', 'read']);
+    expect([c.runs.of === 'read' ? c.runs.value.map((r) => r.unread) : null, c.proposals.of]).toEqual([[true], 'read']);
   });
 
   /* RED WHEN: the viewing key is sent to the service on any read - the people's included, which used to carry it in its address. */
