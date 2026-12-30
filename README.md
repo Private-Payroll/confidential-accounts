@@ -176,5 +176,7 @@ Not style preferences. Breaking one turns this into a normal SaaS app that menti
 
 Proving runs where the private data already is. The web application and the wallet prove in the
 browser, with Midnight's WebAssembly prover, in a background worker
-(`packages/core/src/midnight/wasm-proving.ts`). The service proves nothing. The scripts that hold a wallet use a
+(`packages/core/src/midnight/wasm-proving.ts`). A company can choose a proof server of its own for its payments, and for
+nothing else: [Run your own proof server](docs/run-your-own-proof-server.md) says what that server is told. The service
+proves nothing. The scripts that hold a wallet use a
 proof server on `MIDNIGHT_PROVER_PORT`: run the image named in `.github/checks/toolchain.mjs`.

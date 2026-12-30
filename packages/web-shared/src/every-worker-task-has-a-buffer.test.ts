@@ -108,6 +108,7 @@ const BARE: Record<string, Record<string, unknown>> = {
   payout: { vault: 'ab'.repeat(32), account: 'cd'.repeat(32), order: {}, payment: {}, note: {}, events: [], chain: {} },
   merge: { vault: 'ab'.repeat(32), notes: [], chain: {}, secret: 'cd'.repeat(32) },
   'payout-publicly': { vault: 'ab'.repeat(32), account: 'cd'.repeat(32), order: {}, payment: {}, chain: {} },
+  'line-at-a-block': { vaultState: '', accountState: '', leaf: '0d'.repeat(32) },
   'governed-call': { account: 'cd'.repeat(32), order: {}, material: {}, chain: {}, opened: {} },
   'clear-run': { account: 'cd'.repeat(32), run: {}, runs: [], chain: { accountState: '', parameters: '' } },
   'expired-close': { account: 'cd'.repeat(32), proposal: '0f'.repeat(32), chain: { accountState: '', parameters: '' } },

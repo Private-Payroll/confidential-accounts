@@ -325,8 +325,8 @@ export const CHANGE_PERSON_CALLS: readonly CallRoute[] = once([
 ]);
 
 /**
- * What filing the company's choice of service reads and writes: the choice's versions already filed, and the next one
- * filed in one call and entered.
+ * What filing the company's choice of service, or of where its payments are proved, reads and writes: the choice's
+ * versions already filed, and the next one filed in one call and entered.
  */
 export const CHOOSE_COMPANY_SERVICE_CALLS: readonly CallRoute[] = once([
   ...COMPANY_RECORD_CALLS,

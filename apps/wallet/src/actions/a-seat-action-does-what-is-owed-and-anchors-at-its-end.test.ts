@@ -1,7 +1,9 @@
 import { intentShapeOf, routeOf } from 'midnight-identity/profile/request';
 import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import { SEALED_KEY_BYTES } from 'vaults-core/midnight/on-chain-seal.js';
+import { signManifestEntry } from 'vaults-core/midnight/record-manifest.js';
 import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
+import { ownLeftOutNoted } from 'vaults-web-shared/own-number-taken-here.js';
 import type { AnsweredCall } from 'vaults-web-shared/service-asks.js';
 import { treeKeptInMemory } from 'vaults-web-shared/tree-kept-here.js';
 import { NOT_SEALED } from 'vaults-web-shared/vault-records-filed-again-here.js';
@@ -15,7 +17,8 @@ import {
   aSignerAt,
   aSuperAdminWorkerListing,
   intent,
-  nothingElse
+  nothingElse,
+  WORDS
 } from './a-company-reach.test-support.js';
 import {
   ACCOUNT,
@@ -357,7 +360,7 @@ describe('the tail finishes a change of a vault secret that stopped part way, an
       { vault: VAULTS[1], did: [], state: 'not-owed' }
     ];
     const { ctx, told } = ctxWith('private-deposit');
-    const doing: (string | null)[] = [];
+    const doing: unknown[] = [];
     await upkeepSteps(company().doors, {}).last.run({ ...ctx, doing: (stage) => doing.push(stage) });
     /* RED WHEN: the person is not told that the company's records are being checked, or that they are being anchored. */
     expect([doing.at(0), doing.at(-1)]).toEqual(['checking-records', 'anchoring-records']);
@@ -368,6 +371,29 @@ describe('the tail finishes a change of a vault secret that stopped part way, an
     expect(at).toBeGreaterThan(Math.max(...t.order.map((x, index) => (x.startsWith('refile') ? index : -1))));
     expect(at).toBeLessThan(t.order.indexOf('anchor'));
     expect(told).toEqual({ upkeep: UPKEEP.done, anchored: 2 });
+  });
+
+  it('does not end done, and says which record to look at, once another took the place of what this wallet filed', async () => {
+    const pay = { store: 'company', kind: 'person', id: 'emp_1', version: 7, digest: 'd1'.repeat(32) } as const;
+    ownLeftOutNoted('acc_1', [signManifestEntry('acc_1', pay, SEAT.signingSecret as Hex)], 'the service left it out');
+    const { ctx, told } = ctxWith('private-deposit');
+    const shown: string[] = [];
+    const last = () => upkeepSteps(company().doors, {}).last.run({ ...ctx, show: (w) => shown.push(w.key) });
+    /* RED WHEN: an act ends done though an older pay was recorded in place of the one just filed, or does not say so. */
+    expect(await last()).toBe('not-finished');
+    expect(shown).toEqual(['act.upkeep.left.replaced-person']);
+    expect(told['upkeep']).toBe(UPKEEP.partial);
+    /* RED WHEN: it is said again at every act after, or an honest act does not end done. */
+    expect(await last()).toBeUndefined();
+    expect(shown).toHaveLength(1);
+    const pool = { store: 'vault', kind: 'pool', id: 'a1'.repeat(32), version: 2, digest: 'd2'.repeat(32) } as const;
+    ownLeftOutNoted('acc_1', [signManifestEntry('acc_1', pool, SEAT.signingSecret as Hex)], 'the service left it out');
+    await last();
+    /* RED WHEN: a person is told to make again a vault's record that no press makes. */
+    expect(WORDS[shown[1]!]).toMatch(
+      /There is nothing for you to make again\. Your next action in this wallet checks the vault/u
+    );
+    expect(WORDS[shown[1]!]).not.toMatch(/make it again/u);
   });
 
   it('finishes an owed change and gives the secret of a vault the company retired, even with no vault adopted', async () => {

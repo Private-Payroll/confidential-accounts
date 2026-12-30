@@ -26,6 +26,7 @@ import { changePersonAction } from './change-person.js';
 import { changeRoleAction, dropRoleChangeAction } from './change-role.js';
 import { changeSuperAdminsAction } from './change-super-admins.js';
 import { changeThresholdAction } from './change-threshold.js';
+import { chooseCompanyProverAction } from './choose-company-prover.js';
 import { chooseCompanyServiceAction } from './choose-company-service.js';
 import { claimByAddressAction } from './claim-by-address.js';
 import type { CompanyChain } from './company-reach.js';
@@ -130,7 +131,10 @@ const VAULTS = Object.freeze({
   })(),
   now: () => Date.now(),
   pause,
-  indexerHttp: INDEXER_HTTP_URL
+  indexerHttp: INDEXER_HTTP_URL,
+  /* Loaded only when a server is asked: it brings Midnight.js's client of one. */
+  proverAnswers: async (at: string, signal: AbortSignal) =>
+    (await import('../chain/proof-server.js')).proofServerAnswers(at, signal)
 });
 
 /**
@@ -292,6 +296,14 @@ export const ACTIONS: Readonly<Record<ActIntentName, ActionDefinition>> = Object
   ),
   'choose-company-service': chooseCompanyServiceAction(
     given('choose-company-service', { chain: VAULTS.chain, builder: VAULTS.builder, pause })
+  ),
+  'choose-company-prover': chooseCompanyProverAction(
+    given('choose-company-prover', {
+      chain: VAULTS.chain,
+      builder: VAULTS.builder,
+      network: NETWORK,
+      proverAnswers: VAULTS.proverAnswers
+    })
   ),
   'grant-read': grantReadAction(given('grant-read', { chain: VAULTS.chain, builder: VAULTS.builder })),
   'set-recovery-window': setRecoveryWindowAction(

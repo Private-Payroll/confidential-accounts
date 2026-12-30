@@ -21,6 +21,7 @@
     "./chain/deposit-paid-here": "./src/chain/deposit-paid-here.ts",
     "./chain/company-label-on-chain": "./src/chain/company-label-on-chain.ts",
     "./chain/key-material": "./src/chain/key-material.ts",
+    "./chain/proof-server": "./src/chain/proof-server.ts",
     "./keyring/founding-seat": "./src/keyring/founding-seat.ts",
     "./keyring/own-copy-opener": "./src/keyring/own-copy-opener.ts",
     "./testing/a-wallet-founds-a-company": "./src/testing/a-wallet-founds-a-company.ts",
@@ -30,6 +31,7 @@
     "./chain/facade": "./src/chain/facade.ts",
     "./chain/facade-on-a-network": "./src/chain/facade-on-a-network.ts",
     "./chain/carried": "./src/chain/carried.ts",
+    "./chain/vault-builder": "./src/chain/vault-builder.ts",
     "./config": "./src/config.ts"
   },
   "scripts": {
@@ -43,6 +45,7 @@
     "@midnightntwrk/compact-js": "6.1.0",
     "@midnightntwrk/ledger-v9": "1.0.2",
     "@midnightntwrk/midnight-js-contracts": "6.0.0",
+    "@midnightntwrk/midnight-js-http-client-proof-provider": "6.0.0",
     "@midnightntwrk/midnight-js-types": "6.0.0",
     "@midnightntwrk/wallet-sdk": "2.0.1",
     "@midnightntwrk/wallet-sdk-address-format": "4.0.1",

@@ -84,6 +84,7 @@ vi.mock('../adapters/session.js', async (real) => ({
 }));
 
 const { Service } = await import('./service.js');
+const { PanelProvider, RightPanel } = await import('../shell/right-panel.js');
 const { SessionProvider } = await import('../session.js');
 const { CompanyRecordsProvider } = await import('../records/company-records.js');
 
@@ -147,7 +148,10 @@ const draw = async () => {
     <KitProvider languages={LANGUAGES} pick="en">
       <SessionProvider session={session()}>
         <CompanyRecordsProvider>
-          <Service />
+          <PanelProvider>
+            <Service />
+            <RightPanel />
+          </PanelProvider>
         </CompanyRecordsProvider>
       </SessionProvider>
     </KitProvider>
@@ -162,6 +166,9 @@ const press = async (selector: string) => {
   await waitFor(() => expect(q('[data-working]')).toBeNull());
   await settle();
 };
+
+/** The form opens in the side panel, behind the tab's own Change. */
+const openForm = () => press('[data-action=change-service]');
 
 beforeEach(() => {
   kr.acts = [];
@@ -218,13 +225,13 @@ describe('the choice shown', () => {
     await draw();
     expect(q('[data-service-unread]')!.getAttribute('data-service-unread')).toBe('may-file-over');
     expect(q('[data-service-in-force]')).toBeNull();
+    await openForm();
     expect(q('[data-action=file-again]')).not.toBeNull();
     cleanup();
     kr.filed = { unread: 'withheld' };
     await draw();
     expect(q('[data-service-unread]')!.getAttribute('data-service-unread')).toBe('cannot-file-over');
-    expect(q('[data-action=file-again]')).toBeNull();
-    expect(q('[data-action=file-choice]')).toBeNull();
+    expect(q('[data-action=change-service]')).toBeNull();
   });
 
   /* RED WHEN: the providers to come are drawn as something that can be chosen, or are not marked coming soon. */
@@ -239,6 +246,7 @@ describe('filing the choice', () => {
   /* RED WHEN: the press asks the wallet for another act or another choice, or the shown count is the act's and not the page's own read of the records. */
   it('asks the wallet for the choice, says how it stands, and reads the records again for what it shows', async () => {
     await draw();
+    await openForm();
     fireEvent.click(q('[data-choice=own]')!);
     await settle();
     fireEvent.change(q('[data-field=service-address]')!, { target: { value: OWN.at } });
@@ -255,6 +263,7 @@ describe('filing the choice', () => {
   /* RED WHEN: a choice that was not asked for in the wallet's words reaches the wallet, or an address that is not one is filed. */
   it('opens no wallet for an address that is not a secure site address', async () => {
     await draw();
+    await openForm();
     fireEvent.click(q('[data-choice=own]')!);
     await settle();
     fireEvent.change(q('[data-field=service-address]')!, { target: { value: 'http://x.example.com' } });
@@ -267,6 +276,7 @@ describe('filing the choice', () => {
   /* RED WHEN: a stop of the wallet is shown as done, or in another's words. */
   it('says a stop of the wallet in its own words', async () => {
     await draw();
+    await openForm();
     kr.ended = {
       of: 'stopped',
       step: 3,

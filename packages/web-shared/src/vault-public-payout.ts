@@ -14,7 +14,9 @@ import {
   saysNothingWasSent,
   THE_CHAIN_IS_THE_RECORD
 } from './hand-over.js';
+import { lineHere, refuseWhenPaid } from './line-paid-here.js';
 import { refuseUnlessPayableNow } from './payment-payable-now.js';
+import { madeAgainHere, type PaymentsProving, PROVED_HERE, sentHere } from './payment-proved-where-chosen.js';
 import { type ChainHereDoors, type Pacing, until, type VaultOnChainDoors } from './vault-doors.js';
 import { fundableOrThrow } from './vault-fundable-here.js';
 import { chainAtOneBlockHere } from './vault-read-here.js';
@@ -36,6 +38,7 @@ export class PublicPaymentNotYetSeen extends Error {
   }
 }
 
+/** What a public payment is sent and looked for with. */
 interface PublicPayoutDoors extends Pacing {
   /** Where the payout goes: from the person's own wallet, or through the service the company hosts itself. */
   readonly handOver: HandOver;
@@ -44,14 +47,30 @@ interface PublicPayoutDoors extends Pacing {
   readonly onChain: VaultOnChainDoors['onChain'];
   readonly indexer: ChainHereDoors['indexer'];
   readonly now?: () => Date;
-  /** Whether the company's account records this payment as made, asked again after it is sent; `null` when this
-   * deployment cannot say. */
-  readonly paidYet: () => Promise<boolean | null>;
+  /** Where this act's payments are proved; absent, on this device. */
+  readonly proving?: PaymentsProving;
 }
 
-/** Pays one person publicly out of the company's vault against a round the company approved; done when the account
- * records it, the same record that refuses paying them twice. Nothing on this device changes. */
-export async function payPubliclyFromCompanyVault(
+/** Whether the company's account shows this payment made now; a read that failed is not a yes. */
+const recordedAsPaid = async (
+  doors: PublicPayoutDoors,
+  vault: Hex,
+  { leaf }: PrivatePaymentOnTheWire
+): Promise<boolean> => (await lineHere(doors, vault, leaf))?.paid === true;
+
+/**
+ * Pays one person publicly out of the company's vault against an approved round, done when the account records it: the same
+ * record that refuses paying them twice.
+ * @throws PersonPaidAlready when the account records them as paid; NotProvedHere when neither its service nor this device proved it
+ */
+export function payPubliclyFromCompanyVault(
+  doors: PublicPayoutDoors,
+  input: { readonly order: PrivatePaymentOrderOnTheWire; readonly payment: PrivatePaymentOnTheWire }
+): Promise<void> {
+  return madeAgainHere(doors.proving, input.payment.leaf, () => paidPublicly(doors, input));
+}
+
+async function paidPublicly(
   doors: PublicPayoutDoors,
   input: { readonly order: PrivatePaymentOrderOnTheWire; readonly payment: PrivatePaymentOnTheWire }
 ): Promise<void> {
@@ -77,49 +96,43 @@ export async function payPubliclyFromCompanyVault(
         `sent. Reason: ${answer.why}`
     );
   }
-  const chain = await chainAtOneBlockHere(doors, vault);
+  const { account, ...chain } = await chainAtOneBlockHere(doors, vault);
+  await refuseWhenPaid(doors, vault, payment.leaf, chain);
 
   doors.progress?.('building the payment');
   const { payments: _all, ...round } = order;
-  const built = await doors.builder.payoutPublicly({
-    vault,
-    account: chain.account,
-    order: round,
-    payment,
-    chain: {
-      blockHash: chain.blockHash,
-      vaultState: chain.vaultState,
-      zswapState: chain.zswapState,
-      parameters: chain.parameters,
-      accountState: chain.accountState
-    }
+  const { built } = await (doors.proving ?? PROVED_HERE).proved({
+    leaf: payment.leaf,
+    build: (prover, stop) =>
+      doors.builder.payoutPublicly(
+        { vault, account, order: round, payment, chain, ...(prover === undefined ? {} : { prover }) },
+        stop
+      )
   });
 
   doors.progress?.('sending the payment');
   try {
-    await handedOver(doors.handOver, {
-      tx: built.tx,
-      call: { kind: 'public-payout', contract: vault, circuit: 'payoutUnshielded', account: doors.account },
-      before: THE_CHAIN_IS_THE_RECORD
-    });
+    await sentHere(doors.proving, payment.leaf, () =>
+      handedOver(doors.handOver, {
+        tx: built.tx,
+        call: { kind: 'public-payout', contract: vault, circuit: 'payoutUnshielded', account: doors.account },
+        before: THE_CHAIN_IS_THE_RECORD
+      })
+    );
   } catch (e) {
     if (saysNothingWasSent(e)) throw e;
     /* It may have left all the same: the account's own record says whether this person is paid. */
-    if (await recordedAsPaid(doors)) return;
+    if (await recordedAsPaid(doors, vault, payment)) return;
     throw new PublicPaymentNotYetSeen(vault, messageOf(e));
   }
 
   /* ---- from here the money may have moved, and every failure says so ---- */
   doors.progress?.('waiting for the payment');
-  const recorded = await until(doors, async () => ((await recordedAsPaid(doors)) ? true : null)).catch((e: unknown) => {
-    throw new PublicPaymentNotYetSeen(vault, messageOf(e));
-  });
+  const recorded = await until(doors, async () => ((await recordedAsPaid(doors, vault, payment)) ? true : null)).catch(
+    (e: unknown) => {
+      throw new PublicPaymentNotYetSeen(vault, messageOf(e));
+    }
+  );
   if (recorded === null) throw new PublicPaymentNotYetSeen(vault);
   doors.progress?.('done');
-}
-
-/** Whether the company's account shows this payment made now; a read that failed is not a yes. */
-async function recordedAsPaid(doors: Pick<PublicPayoutDoors, 'paidYet'>): Promise<boolean> {
-  const [read] = await Promise.allSettled([doors.paidYet()]);
-  return read.status === 'fulfilled' && read.value === true;
 }

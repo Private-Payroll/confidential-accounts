@@ -10,6 +10,7 @@ import type {
 } from 'vaults-core/midnight/private-payment-wire.js';
 import type { Note } from 'vaults-core/midnight/vault-notes.js';
 
+import { PersonPaidAlready } from './line-paid-here.js';
 import type { LegNamed } from './material-made-here.js';
 import { legToPayHere, type PaymentsHereDeps } from './payments-made-here.js';
 import { type ChargeDoors, chargeTheRunHere } from './run-charged-here.js';
@@ -28,12 +29,10 @@ import { type PaymentInFlight, type PayoutDoors, wireOf } from './vault-payment-
 import { payPubliclyFromCompanyVault } from './vault-public-payout.js';
 import { poolOf } from './vault-record-opened.js';
 
-/** What paying a leg is done with: the doors every step out of the vault takes, and the account's record of a payment. */
+/** What paying a leg is done with: the doors every step out of the vault takes, and the run's charge. */
 export interface LegDoors extends PayoutDoors {
   /** Where this device keeps a charge it sent until the chain shows it; a run from a policy vault is not paid without it. */
   readonly chargesInFlight?: ChargeDoors['chargesInFlight'];
-  /** Whether the account records this payment, asked again after a public one is sent; null when this deployment cannot say. */
-  readonly paidYet: (payment: PrivatePaymentOnTheWire) => Promise<boolean | null>;
   /** Whether this device can prove a merge of the vault's notes: when not, a plan with one is refused before the run is
    * charged. Absent, a merge is proved as any step is. */
   readonly mergesProvedHere?: () => Promise<boolean>;
@@ -252,11 +251,43 @@ async function shortOnlyOfWhatIsOnItsWay(
   await nothingStillOnItsWay(doors, vault, order);
 }
 
+/** A public leg's people still owed, paid one by one; one found paid as their payment was about to be made is passed over. */
+async function paidPersonByPerson(
+  doors: LegDoors,
+  order: PrivatePaymentOrderOnTheWire,
+  owed: readonly PrivatePaymentOnTheWire[],
+  beforeAPayment: () => Promise<void>,
+  { paid, steps, alreadyPaid }: Record<'paid' | 'alreadyPaid', number[]> & { readonly steps: LegStepSent[] }
+): Promise<void> {
+  for (const payment of owed) {
+    await beforeAPayment();
+    try {
+      await payPubliclyFromCompanyVault(doors, { order, payment });
+    } catch (e) {
+      if (!(e instanceof PersonPaidAlready)) throw e;
+      alreadyPaid.push(payment.index);
+      continue;
+    }
+    paid.push(payment.index);
+    steps.push({ kind: 'public-payment', index: payment.index });
+  }
+}
+
 async function legPaidStepByStep(doors: LegDoors, leg: LegHere, done: LegProgress): Promise<LegPaid> {
   const { steps, paid, sentNotNamed } = done;
   let alreadyPaid: number[] | null = null;
   let chargeSettled = false;
   let readAgain = false;
+  /* People found paid as their payment was about to be made: by another device, or by the service it was given to. */
+  const foundPaid = new Set<number>();
+  /* Whether `e` says so, and the leg is planned again without that person: it may have counted on their payment's change. */
+  const plannedAgainWithout = (e: unknown, owed: readonly PrivatePaymentOnTheWire[]): boolean => {
+    const them = e instanceof PersonPaidAlready ? owed.find((p) => p.leaf === e.leaf) : undefined;
+    if (them === undefined) return false;
+    foundPaid.add(them.index);
+    alreadyPaid = null;
+    return true;
+  };
   /* The run charged to its vault's period, when the vault is under a policy: once, just before the leg's first step. */
   const chargedFirst = async (toPay: Awaited<ReturnType<typeof legToPayHere>>): Promise<void> => {
     if (chargeSettled) return;
@@ -282,21 +313,17 @@ async function legPaidStepByStep(doors: LegDoors, leg: LegHere, done: LegProgres
       refuseARunALeaverRaisedHere(leg.records, leg.accountId, leg.viewingKey, toPay.proposalId);
     /* Nobody this loop has already sent a payment to is planned again, whatever the account's read says yet. */
     const sentTo = new Set([...paid, ...sentNotNamed]);
-    alreadyPaid ??= order.payments.filter((p) => p.paid === true && !sentTo.has(p.index)).map((p) => p.index);
+    const isPaid = (p: PrivatePaymentOnTheWire) => p.paid === true || foundPaid.has(p.index);
+    alreadyPaid ??= order.payments.filter((p) => isPaid(p) && !sentTo.has(p.index)).map((p) => p.index);
     done.alreadyPaid = alreadyPaid;
     done.payees = order.payments.length;
-    const owed = order.payments.filter((p) => p.paid !== true && !sentTo.has(p.index));
+    const owed = order.payments.filter((p) => !isPaid(p) && !sentTo.has(p.index));
     if (owed.length === 0) return { paid, sentNotNamed, alreadyPaid, steps };
 
     /* ---- public money spends no note: nothing to plan, so the run is charged before the first person is paid ---- */
     if (order.form === 'unshielded') {
       await chargedFirst(toPay);
-      for (const payment of owed) {
-        await beforeAPayment();
-        await payPubliclyFromCompanyVault({ ...doors, paidYet: () => doors.paidYet(payment) }, { order, payment });
-        paid.push(payment.index);
-        steps.push({ kind: 'public-payment', index: payment.index });
-      }
+      await paidPersonByPerson(doors, order, owed, beforeAPayment, { paid, steps, alreadyPaid });
       return { paid, sentNotNamed, alreadyPaid, steps };
     }
 
@@ -306,12 +333,13 @@ async function legPaidStepByStep(doors: LegDoors, leg: LegHere, done: LegProgres
       await chargedFirst(toPay);
       try {
         const sent = await stepOnItsWayEnded(doors, order, onItsWay, beforeAPayment);
-        /* One that was over may have paid its person: who is paid already is read again from the account. */
+        /* One that was over may have paid its person: who is paid is worked out again, and asked before each payment. */
         if (sent === null) alreadyPaid = null;
         else steps.push(sent);
         if (sent?.kind === 'payment') (sent.seenAs === 'its-own-transaction' ? paid : sentNotNamed).push(sent.index);
       } catch (e) {
-        if (!(e instanceof NotesMovedUnderAStep) || plans >= PLANS_AT_MOST) throw e;
+        if (plannedAgainWithout(e, owed)) plans -= 1;
+        else if (!(e instanceof NotesMovedUnderAStep) || plans >= PLANS_AT_MOST) throw e;
       }
       continue;
     }
@@ -363,7 +391,8 @@ async function legPaidStepByStep(doors: LegDoors, leg: LegHere, done: LegProgres
        * The notes moved before a step was sent, or another step spent a note one sent spends and landed first, so it
        * never can: plan again from the record as it is now, for the people still owed.
        */
-      if (!(e instanceof NotesMovedUnderAStep) || plans >= PLANS_AT_MOST) throw e;
+      if (plannedAgainWithout(e, owed)) plans -= 1;
+      else if (!(e instanceof NotesMovedUnderAStep) || plans >= PLANS_AT_MOST) throw e;
     }
   }
 }

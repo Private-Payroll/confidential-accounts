@@ -13,6 +13,7 @@ import {
 import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
 import { useMonth } from '../records/parts.js';
 import { ActDone, ActOutcome, type ActPhase, ActStopped } from '../records/proposal-act.js';
+import { useProving } from '../records/proving.js';
 import { PublicFacts } from '../records/public-facts.js';
 import { useVaultCalled } from '../records/vault-names.js';
 import { useSession } from '../session.js';
@@ -30,6 +31,7 @@ export function PayRun({ run, leg, vaultName: numbered }: { run: RunRow; leg: Ru
   const [phase, setPhase] = useState<ActPhase>(null);
   const [result, setResult] = useState<PayRunActed | null>(null);
   const busy = phase !== null;
+  const proving = useProving(leg.form);
   /* After the wallet's own answer that everyone is paid, or already shown paid, nothing is left to pay and Pay is not offered again. */
   const nothingLeft =
     result?.of === PROPOSAL_ACTED.done && (result.state === 'paid' || result.state === 'already-paid');
@@ -50,7 +52,8 @@ export function PayRun({ run, leg, vaultName: numbered }: { run: RunRow; leg: Ru
         token: leg.asset,
         form: leg.form,
         payees: leg.people,
-        total: leg.total
+        total: leg.total,
+        ...(proving.provedOn === undefined ? {} : { provedOn: proving.provedOn })
       },
       (step, steps) => setPhase({ step, steps })
     );
@@ -58,7 +61,7 @@ export function PayRun({ run, leg, vaultName: numbered }: { run: RunRow; leg: Ru
     setResult(ended);
     if (
       ended.of === PROPOSAL_ACTED.done ||
-      (ended.of === PROPOSAL_ACTED.stopped && (ended.partial || ended.handedOver))
+      (ended.of === PROPOSAL_ACTED.stopped && (ended.partial || ended.handedOver || ended.held === true))
     )
       reload();
   };
@@ -76,6 +79,7 @@ export function PayRun({ run, leg, vaultName: numbered }: { run: RunRow; leg: Ru
       <p className="text-muted-foreground" data-pay-run-note>
         {t('payRun.walletNote')}
       </p>
+      {proving.says}
       <PanelFooter>
         <div className="flex flex-col gap-4">
           <div>
@@ -118,6 +122,8 @@ function Said({ phase, result }: { phase: ActPhase; result: PayRunActed | null }
   };
   const ended = result?.of === PROPOSAL_ACTED.done ? result : null;
   const stopped = result?.of === PROPOSAL_ACTED.stopped ? result : null;
+  /* The wallet tells whether a proving service holds a payment, which it may still send. */
+  const maySend = (ended ?? stopped)?.held === true;
   const doneWords = (r: NonNullable<typeof ended>): string => {
     const { state, paid, owed, unseen } = r;
     return state === 'already-paid'
@@ -139,15 +145,23 @@ function Said({ phase, result }: { phase: ActPhase; result: PayRunActed | null }
           {doneWords(ended)}
         </ActDone>
       )}
+      {maySend && ended !== null ? (
+        <p className="text-sm" role="alert" data-proving-sent>
+          {t('proving.sent')}
+        </p>
+      ) : null}
       {stopped === null ? null : (
-        <ActStopped calm={stopped.partial || stopped.handedOver} data-pay-stopped={stopped.why}>
-          <AlertDescription>{says[stopped.why] ?? t('payRun.why.other')}</AlertDescription>
+        <ActStopped calm={stopped.partial || stopped.handedOver || maySend} data-pay-stopped={stopped.why}>
+          {maySend ? <AlertDescription data-proving-sent>{t('proving.sent')}</AlertDescription> : null}
+          {maySend ? null : <AlertDescription>{says[stopped.why] ?? t('payRun.why.other')}</AlertDescription>}
           {stopped.paid !== null && stopped.owed !== null ? (
             <AlertDescription data-pay-counts>
               {t('payRun.counts', { paid: stopped.paid, owed: stopped.owed })}
             </AlertDescription>
           ) : null}
-          {stopped.handedOver && !stopped.partial ? <AlertDescription>{t('signers.sent')}</AlertDescription> : null}
+          {!maySend && stopped.handedOver && !stopped.partial ? (
+            <AlertDescription>{t('signers.sent')}</AlertDescription>
+          ) : null}
         </ActStopped>
       )}
     </ActOutcome>

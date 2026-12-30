@@ -1,8 +1,11 @@
-// The quick start and the install-scripts table are refused when they differ from package.json.
+// The quick start and the install-scripts table are refused when they differ from package.json, and the page on
+// running a proof server when it names another image than the pinned one.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { quickStart, quickStartProblems, tableProblems } from './documented-commands.mjs';
+import { PROOF_SERVER_IMAGE } from './toolchain.mjs';
 
 const page = (block) =>
   `# A page\n\n## Quick start\n\n\`\`\`bash\n${block}\`\`\`\n\n## Next\n\n\`\`\`bash\nnpm run other\n\`\`\`\n`;
@@ -40,4 +43,11 @@ test('the table holds every entry of the field, the same way round, each with a 
   ]) {
     assert.notDeepEqual(tableProblems(table(rows), field), []);
   }
+});
+
+test('the page on running a proof server names the pinned image and no other', () => {
+  const text = readFileSync(new URL('../../docs/run-your-own-proof-server.md', import.meta.url), 'utf8');
+  const named = text.match(/midnightntwrk\/proof-server:[\w.-]+/g) ?? [];
+  // RED WHEN: the pin moves and a company following the page starts a server its wallets do not match.
+  assert.deepEqual([...new Set(named)], [PROOF_SERVER_IMAGE]);
 });

@@ -3,9 +3,40 @@ import {
   type VaultAnswer,
   type VaultAsk,
   type VaultBuilderClient,
+  vaultBuilderOnWorkers,
   vaultBuilderOver
 } from 'vaults-web-shared/vault-worker-client.js';
-import { answerVaultAsk, type WorkerDeps } from 'vaults-web-shared/vault-worker-entry.js';
+import { answerVaultAsk, startVaultWorker, type WorkerDeps } from 'vaults-web-shared/vault-worker-entry.js';
+
+type Hears = (event: { data: unknown; message?: string }) => void;
+
+/** The real worker's own handler answering from `deps`, with no thread: what it posts reaches whoever listens, until ended. */
+const workerHere = (deps: () => Promise<WorkerDeps>) => {
+  const asks: ((event: { readonly data: VaultAsk }) => void)[] = [];
+  const hears: Hears[] = [];
+  let ended = false;
+  return {
+    start: () =>
+      startVaultWorker(
+        {
+          addEventListener: (_type, l) => {
+            asks.push(l);
+          },
+          postMessage: (data) => {
+            if (!ended) hears.forEach((l) => l({ data }));
+          }
+        },
+        deps
+      ),
+    postMessage: (data: VaultAsk) => asks.forEach((l) => l({ data })),
+    hear: (l: Hears) => {
+      hears.push(l);
+    },
+    terminate: () => {
+      ended = true;
+    }
+  };
+};
 
 /** The page's builder on `network`, over a worker here answering from `deps` as the worker loads them. */
 export const aWorkerInThisProcess = (deps: () => Promise<WorkerDeps>, network: string): VaultBuilderClient => {
@@ -26,3 +57,25 @@ export const aWorkerInThisProcess = (deps: () => Promise<WorkerDeps>, network: s
     network
   );
 };
+
+/** The wallet's builder on `network`, which starts such a worker for its first ask and another once one was `ended`. */
+export const workersInThisProcess = (
+  deps: () => Promise<WorkerDeps>,
+  network: string,
+  ended: () => void
+): VaultBuilderClient =>
+  vaultBuilderOnWorkers(() => {
+    const worker = workerHere(deps);
+    queueMicrotask(worker.start);
+    return {
+      postMessage: worker.postMessage,
+      addEventListener: (type: string, l: Hears) => {
+        if (type === 'message') worker.hear(l);
+      },
+      removeEventListener: () => undefined,
+      terminate: () => {
+        worker.terminate();
+        ended();
+      }
+    };
+  }, network);

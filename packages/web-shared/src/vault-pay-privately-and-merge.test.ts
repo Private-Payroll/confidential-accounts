@@ -6,6 +6,7 @@ import { vaultNoteCommitment } from 'vaults-core/midnight/note-index.js';
 import { describe, expect, it } from 'vitest';
 
 import type { Kept } from './in-flight-on-this-device.js';
+import { paymentsProving } from './payment-proved-where-chosen.js';
 import type { EventOnTheWire } from './vault-builder.js';
 import { confirmPayment } from './vault-builder.js';
 import {
@@ -68,7 +69,7 @@ describe('A PRIVATE PAYMENT OUT', () => {
     expect(asked).toEqual([]);
     /* RED WHEN: the payment is built at any block but the one this device read, or on any events but those it read. */
     expect(t.log).toContain('build payout spending 01 with 1 event(s) at B1');
-    expect(t.log.filter((l) => l.endsWith(' here'))).toEqual(['read events of 0e here', 'read the block here']);
+    expect(t.log.filter((l) => l.endsWith(' here'))).toEqual(['read the block here', 'read events of 0e here']);
     /* RED WHEN: the change is recorded under anything but the transaction the vault's own history, read here, shows made it. */
     expect(await t.notesNow()).toEqual([{ ...CHANGE, createdIn: PAID_IN }]);
     /* RED WHEN: a payment whose own transaction the chain shows is not said to be this person's. */
@@ -98,9 +99,9 @@ describe('A PRIVATE PAYMENT OUT', () => {
     /* RED WHEN: the payment is built with anything but the vault's secret as the company's filed record holds it. */
     expect(builtWith).toBe(openNonceSecrets((await b.records('nonce-secret').get(VAULT))!, VAULT, ADA).secrets[0]);
     expect(t.log).toEqual([
+      'read the block here',
       'choose',
       'read events of 0e here',
-      'read the block here',
       'build payout spending 01 with 1 event(s) at B1',
       expect.stringMatching(/^found [0-9a-f]{4} in dd$/u)
     ]);
@@ -222,10 +223,10 @@ describe('A PRIVATE PAYMENT OUT', () => {
     };
     const done = await payPrivatelyFromCompanyVault(b, order());
     expect(t.log).toEqual([
+      'read the block here',
       'choose',
       'read events of 0e here',
       'read events of 0f here',
-      'read the block here',
       'build payout spending 02+03 with 1+1 event(s) at B1',
       expect.stringMatching(/^found [0-9a-f]{4} in dd$/u)
     ]);
@@ -444,17 +445,27 @@ describe('A PRIVATE PAYMENT OUT', () => {
   it('TWO PAYMENTS FROM ONE NOTE FOR ONE AMOUNT: THE ONE WHOSE OWN TRANSACTION THE CHAIN DOES NOT HOLD IS NEVER NAMED AS LANDED, AND THE RECORD FOLLOWS THE ONE THAT DID', async () => {
     /* The other payment landed and made exactly this payment's change coin, so what the vault holds cannot say whose it was. */
     const t = await setUp();
-    const done = await payPrivatelyFromCompanyVault(
-      t.doors({
-        payout: async () => {
-          paymentEvents.set('a1'.repeat(32), await eventsOfAPayment('a1'.repeat(32), CHANGE));
-          ownOnChain.set('O', { of: 'landed', transactionHash: 'b1'.repeat(32) });
-        }
-      }),
-      order()
-    );
+    const holdsIt: (number | null)[] = [];
+    const proving = paymentsProving({
+      onThisDevice: false,
+      chosen: async () => ({ prover: 'own', at: 'https://prover.acme.example' }),
+      network: 'preprod',
+      answers: async () => null,
+      ask: async () => false,
+      heldByAService: (notSentHere) => holdsIt.push(notSentHere),
+      signal: new AbortController().signal
+    });
+    const doors = t.doors({
+      payout: async () => {
+        paymentEvents.set('a1'.repeat(32), await eventsOfAPayment('a1'.repeat(32), CHANGE));
+        ownOnChain.set('O', { of: 'landed', transactionHash: 'b1'.repeat(32) });
+      }
+    });
+    const done = await payPrivatelyFromCompanyVault({ ...doors, proving }, order());
     /* RED WHEN: a payment found by the coin it left is said to be this person's, whose own transaction is another. */
     expect([done.seenAs, done.transactionHash]).toEqual(['by-what-it-left', '']);
+    /* RED WHEN: that coin says the service holds nothing, though the account does not show this person paid. */
+    expect(holdsIt).toEqual([1, 0]);
     /* RED WHEN: the note the chain nullified stays in the record, or its change is recorded under any transaction but the one that made it. */
     expect(await t.notesNow()).toEqual([{ ...CHANGE, createdIn: 'a1'.repeat(32) }]);
   });
@@ -628,7 +639,7 @@ describe('A PRIVATE PAYMENT OUT', () => {
     await expect(payPrivatelyFromCompanyVault(t.doors(), order())).rejects.toThrow(
       /does not record which transaction created it/
     );
-    expect(t.log).toEqual(['choose']);
+    expect(t.log).toEqual(['read the block here', 'choose']);
     expect(await t.journal()).toEqual([]);
   });
 
@@ -638,7 +649,7 @@ describe('A PRIVATE PAYMENT OUT', () => {
     await expect(payPrivatelyFromCompanyVault(t.doors(landsWhenSent()), order())).rejects.toThrow(
       /a step that spent it has landed that this record does not show/
     );
-    expect(t.log).toEqual(['choose']);
+    expect(t.log).toEqual(['read the block here', 'choose']);
     expect(await t.journal()).toEqual([]);
   });
 

@@ -1199,7 +1199,6 @@ export const aRunOnTheSignersDevices = () => {
     onChain: walletReads,
     builder: builder(),
     inFlight: paymentsInFlight(),
-    paidYet: async () => null,
     /* No seat is believed on this device, so a rebuild on the way to the payment files nothing. */
     seatHere: undefined,
     chargesInFlight: inFlightInMemoryOf<ChargeInFlight>()

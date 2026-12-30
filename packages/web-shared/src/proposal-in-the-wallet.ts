@@ -5,6 +5,7 @@ import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/com
 
 import { actOnACompanyInTheWallet } from './keyring.js';
 import type { ProposalAct } from './proposal-refusals-in-the-wallet.js';
+import { type ProvedHere, provedHere } from './run-acts-in-the-wallet.js';
 import { calledIn } from './vault-called.js';
 import type { ActOutcome } from './wallet-act.js';
 import { walletInThisPage } from './wallet-frame.js';
@@ -78,6 +79,8 @@ interface ProposalActAsk {
   readonly kind: string;
   readonly asked?: ProposalAsked;
   readonly called?: string;
+  /** Set when the person has this one payment proved on their own device; absent, the company's choice stands. */
+  readonly provedOn?: ProvedHere['provedOn'];
 }
 
 /** Asks the person's wallet to act on one proposal, over one window; what was read for the wallet goes first so it cannot stand in for the act. */
@@ -94,6 +97,7 @@ export function proposalActInTheWallet(
     {
       ...carried,
       ...calledIn(ask),
+      ...provedHere(ask),
       name: ask.act,
       record: ask.record,
       company: ask.company,
@@ -173,6 +177,9 @@ export function changeThresholdInTheWallet(
     view
   );
 }
+
+/** Whether a proving service holds a payment not seen landed and could still send it itself, as an act that pays tells it. */
+export const heldByAServiceOf = (ended: ActOutcome): boolean => ended.outcome?.['heldByAService'] === 1;
 
 /** The people paid, still owed and possibly still landing, as the wallet's pay-run act tells them (null where it did not). */
 export function payRunCountsOf(ended: ActOutcome): {
@@ -276,9 +283,16 @@ export function removeSignerInTheWallet(
   );
 }
 
-/** Asks the person's wallet to change the company's vault secrets after a signer left, from a signer who stays, for every vault whose change is owed. */
+/** Asks the person's wallet to change the company's vault secrets after a signer left, from a signer who stays, for every
+ * vault whose change is owed; with `vault`, for that one though nothing is owed, where a change already open is refused. */
 export function rotateVaultSecretsInTheWallet(
-  ask: { readonly record: string; readonly company: CompanyLabel; readonly account: AccountAddress },
+  ask: {
+    readonly record: string;
+    readonly company: CompanyLabel;
+    readonly account: AccountAddress;
+    readonly vault?: string;
+    readonly called?: string;
+  },
   walletOrigin: string,
   opts: { readonly onStep?: (at: StepAt) => void } = {},
   view: Openable = walletInThisPage(window)
@@ -288,8 +302,43 @@ export function rotateVaultSecretsInTheWallet(
       name: ROTATE_VAULT_SECRETS,
       record: ask.record,
       company: ask.company,
-      account: ask.account
+      account: ask.account,
+      ...(ask.vault === undefined ? {} : { ...calledIn(ask), vault: ask.vault, asked: 'yes' })
     },
+    walletOrigin,
+    { ...(opts.onStep === undefined ? {} : { onStep: opts.onStep }) },
+    view
+  );
+}
+
+const CHOOSE_COMPANY_PROVER = 'choose-company-prover';
+
+/** Where an admin asks for payments to be proved: each person's device, the company's own server, or a hosted service. */
+export type ProverAsked =
+  | { readonly prover: 'device' }
+  | { readonly prover: 'own'; readonly at: string }
+  | { readonly prover: 'hosted'; readonly service: string };
+
+/** Files the company's choice of where payments are proved through the wallet, which seals it to every seated signer. */
+export function chooseProverInTheWallet(
+  ask: { readonly record: string; readonly company: CompanyLabel; readonly account: AccountAddress } & ProverAsked,
+  walletOrigin: string,
+  opts: { readonly onStep?: (at: StepAt) => void } = {},
+  view: Openable = walletInThisPage(window)
+): Promise<ActOutcome> {
+  const named = {
+    name: CHOOSE_COMPANY_PROVER,
+    record: ask.record,
+    company: ask.company,
+    account: ask.account,
+    prover: ask.prover
+  };
+  return actOnACompanyInTheWallet(
+    ask.prover === 'own'
+      ? { ...named, at: ask.at }
+      : ask.prover === 'hosted'
+        ? { ...named, service: ask.service }
+        : named,
     walletOrigin,
     { ...(opts.onStep === undefined ? {} : { onStep: opts.onStep }) },
     view

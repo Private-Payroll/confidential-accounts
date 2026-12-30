@@ -54,6 +54,10 @@ interface StepSent {
   /** Whose payment it is; absent on a merge. */
   readonly pays?: PaidByAPayment;
   readonly tx: string;
+  /** The proof server that proved these bytes; absent when this device did. */
+  readonly provedAt?: string | undefined;
+  /** The kept step again as this device proved it from the same notes: its bytes take the kept ones' place. */
+  readonly inItsPlace?: true;
   readonly send: (vault: Hex, tx: string, kept: CallKept) => Promise<void>;
   readonly words: StepWords;
 }
@@ -265,7 +269,7 @@ async function keptBeforeItIsSent(
   s: StepSent,
   again: StepOnItsWay | undefined
 ): Promise<RecordKept> {
-  if (again !== undefined) {
+  if (again !== undefined && s.inItsPlace !== true) {
     const { claim: earlier, ...record } = again.step;
     if (!isNamed(record)) throw new PaymentStillInFlight(vault, paymentLandsBy(record));
     const claim = await doors.inFlight.reclaim(vault, earlier, record);
@@ -282,14 +286,19 @@ async function keptBeforeItIsSent(
       : { further: further.map((n) => ({ nonce: n.nonce, token: n.token, value: n.value })) }),
     ...(s.merge ? { merge: true as const } : {}),
     ...(s.pays === undefined ? {} : { pays: s.pays }),
+    ...(s.provedAt === undefined ? {} : { provedAt: s.provedAt }),
     amount: s.amount,
     change: s.kept,
     recordedAt: (doors.now ?? (() => new Date()))().getTime(),
     ...(await finishedAndNamed(doors, vault, s))
   };
-  const claim = await doors.inFlight.claim(vault, record);
+  const claim =
+    again === undefined
+      ? await doors.inFlight.claim(vault, record)
+      : await doors.inFlight.reclaim(vault, again.step.claim, record);
   if (claim === null) throw new PaymentStartedElsewhere(vault);
-  return { claim, record, heldBefore: false, payerNotAsked: undefined };
+  /* The bytes it takes the place of may still land, so this record is held whatever becomes of its own send. */
+  return { claim, record, heldBefore: again !== undefined, payerNotAsked: undefined };
 }
 
 /** The endings of a step that may have been sent, each said by its own error. */
@@ -309,7 +318,7 @@ const SAID_ALREADY = [
  * Sends one step out of the vault, kept on this device before anybody is asked to pay for it, and records it once the
  * chain shows it: by its own transaction, or the coin it kept, never by anyone's answer.
  *
- * @param again The same step as an earlier press kept it, whose very bytes are sent again.
+ * @param again The same step as an earlier press kept it: its very bytes are sent again, or `s` in their place.
  */
 export async function sendAStepOut(
   doors: PayoutDoors,

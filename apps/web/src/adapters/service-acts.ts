@@ -24,7 +24,7 @@ import type { ActOutcome } from 'vaults-web-shared/wallet-act.js';
 import type { PageView } from './filing-judge.js';
 import { namedBefore } from './named-before.js';
 import { type ActRefusal, refusalOf, SEAT_REFUSALS } from './refusals.js';
-import { ACCOUNT_ORIGIN } from './session.js';
+import { ACCOUNT_ORIGIN, stepsTo } from './session.js';
 import { seatAndRecordsHere } from './vault-private-money.js';
 
 export { SERVICE_STATE };
@@ -75,22 +75,36 @@ const UNREAD = 'unread';
 const wasUnread = (got: ServiceRead): got is Extract<ServiceRead, { readonly unread: string }> =>
   UNREAD in got && typeof got.unread === 'string';
 
+/** How the shared readers of the company's own records reach them here: through the view alone, for reads only. */
+export const serviceReachIn = (
+  view: PageView,
+  here: Omit<ServiceReach, 'accountId' | 'records' | 'judges'> & {
+    readonly directory: ReturnType<ServiceReach['judges']['directoryHereFor']>;
+  }
+): ServiceReach => {
+  const { directory, ...rest } = here;
+  return {
+    accountId: view.company,
+    records: (asked) => view.records(asked),
+    judges: { directoryHereFor: () => directory },
+    ...rest
+  };
+};
+
 /** Reads the company's choice of service as the wallet reads it, from the page's own seat and the company's directory. */
 export async function readService(personId: string, view: PageView): Promise<ServiceHeld> {
   try {
     const here = await seatAndRecordsHere(personId, view);
     if (typeof here === 'string') return { of: SERVICE_READ.refused, why: here };
     const companyKeys: CompanyKeyHere = here.viewingKey;
-    const reach: ServiceReach = {
-      accountId: view.company,
-      records: (asked) => view.records(asked),
-      judges: { directoryHereFor: () => here.directory },
+    const reach = serviceReachIn(view, {
+      directory: here.directory,
       label: here.company,
       account: here.account,
       companyKeys,
       roster: async () => here.opened,
       opener: serviceOpenerOfSigner(view.company, here.mine, companyKeys)
-    };
+    });
     const got = await companyServiceFiledHere(reach);
     if (wasUnread(got)) return { of: SERVICE_READ.unread, why: got.unread, canFileOver: got.fileOver !== undefined };
     const seats = (await here.directory()).dir.seats;
@@ -220,9 +234,7 @@ export async function chooseService(
   try {
     const named = await namedBefore(personId, view);
     if (typeof named === 'string') return { of: SERVICE_ACTED.refused, why: named };
-    const step =
-      onStep === undefined ? {} : { onStep: (at: { step: number; steps: number }) => onStep(at.step, at.steps) };
-    return actedOf(await chooseServiceInTheWallet({ ...named, ...asked }, ACCOUNT_ORIGIN, step));
+    return actedOf(await chooseServiceInTheWallet({ ...named, ...asked }, ACCOUNT_ORIGIN, stepsTo(onStep)));
   } catch (e) {
     return { of: SERVICE_ACTED.refused, why: refusalOf(e) };
   }

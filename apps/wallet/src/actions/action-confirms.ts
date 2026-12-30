@@ -1,4 +1,5 @@
-/* The person's answers in the wallet's window during one action: the one Confirm of what a step read, and its fees. */
+/* The person's answers in the wallet's window during one action: the one Confirm of what a step read, its fees, and whether
+ * a payment is proved on this device after all. */
 import type { ActStop } from 'midnight-identity/profile/channel';
 
 import { ActionStopped, type Asks, type RunOf } from './action-run-shapes.js';
@@ -25,6 +26,7 @@ export interface ActionConfirms {
   confirm(lines: readonly Words[], about?: 'earlier'): Promise<void>;
   confirmFee(lines: readonly Words[], fee?: bigint): Promise<boolean>;
   confirmItsOwnFee(lines: readonly Words[]): Promise<boolean>;
+  proveHereInstead(lines: readonly Words[]): Promise<boolean>;
 }
 
 /** Said with a fee question whose yes also pays the action's later fees. */
@@ -94,5 +96,13 @@ export function actionConfirms(doors: ActionConfirmsDoors): ActionConfirms {
     doors.log(`the registry write's fee ${yes ? 'confirmed' : 'declined'} in the window`);
     return yes;
   };
-  return { confirm, confirmFee, confirmItsOwnFee };
+  /* A yes holds for the action: whoever asks keeps it, and asks no more. */
+  const proveHereInstead = async (lines: readonly Words[]): Promise<boolean> => {
+    stoppedYet();
+    if (asked === undefined) return false;
+    const yes = await askedInTheWindow(lines, 'prove-here');
+    doors.log(`${doors.where()}: proving on this device ${yes ? 'confirmed' : 'declined'} in the window`);
+    return yes;
+  };
+  return { confirm, confirmFee, confirmItsOwnFee, proveHereInstead };
 }

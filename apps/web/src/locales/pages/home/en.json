@@ -23,5 +23,8 @@
   "home.recentActivity.none": "Nothing to show here yet.",
   "home.create.newRun": "New run",
   "home.create.oneOff": "One-off payment",
-  "home.create.approvals": "Change approvals needed"
+  "home.create.approvals": "Change approvals needed",
+  "home.prover.own": "Payments are proved by the company's own server at {at}.",
+  "home.prover.hosted": "Payments are proved by {name}'s service at {at}.",
+  "home.prover.settings": "See it in Settings"
 }

@@ -1126,6 +1126,92 @@ export const ON_THEIR_OWN_ACTION_PINS: Readonly<Record<string, readonly Readonly
       'route POST /api/accounts/:record/records/read': 4,
       'route POST /api/accounts/:record/vault-records/read': 1
     }
+  ],
+  'choose-company-prover': [
+    {
+      'builder ownSeat': 1,
+      'holders holders': 1,
+      'indexer invitedSeats': 1,
+      'indexer payments': 1,
+      'onChain anchorsOnChain': 1,
+      'route GET /api/accounts/:record': 1,
+      'route GET /api/accounts/:record/directory': 1,
+      'route GET /api/accounts/:record/manifest/tree/pending': 1,
+      'route POST /api/accounts/:record/manifest/newest': 3,
+      'route POST /api/accounts/:record/manifest/tree/proofs': 4,
+      'route POST /api/accounts/:record/records/read': 2
+    },
+    {
+      'builder ownSeat': 1,
+      'holders holders': 1,
+      'indexer invitedSeats': 1,
+      'indexer payments': 1,
+      'indexer roundsOnChain': 1,
+      'onChain anchorsOnChain': 1,
+      'route GET /api/accounts/:record': 1,
+      'route GET /api/accounts/:record/directory': 1,
+      'route GET /api/accounts/:record/manifest/tree/pending': 1,
+      'route GET /api/accounts/:record/proposals': 1,
+      'route GET /api/accounts/:record/vault-keys/offers': 1,
+      'route POST /api/accounts/:record/manifest/newest': 3,
+      'route POST /api/accounts/:record/manifest/tree/proofs': 5,
+      'route POST /api/accounts/:record/records/read': 2
+    },
+    {
+      'builder ownSeat': 1,
+      'holders holders': 2,
+      'indexer accountPresence': 1,
+      'indexer invitedSeats': 1,
+      'indexer payments': 1,
+      'indexer roundsOnChain': 1,
+      'onChain anchorsOnChain': 1,
+      'route GET /api/accounts/:record': 2,
+      'route GET /api/accounts/:record/directory': 2,
+      'route GET /api/accounts/:record/manifest/tree/pending': 1,
+      'route GET /api/accounts/:record/proposals': 1,
+      'route POST /api/accounts/:record/manifest/newest': 5,
+      'route POST /api/accounts/:record/manifest/tree/proofs': 6,
+      'route POST /api/accounts/:record/records/read': 3,
+      'route PUT /api/accounts/:record/records/:kind/:id/:version': 1
+    },
+    {
+      'builder anchor': 1,
+      'builder anchorHeads': 2,
+      'builder anchorTag': 1,
+      'builder ownSeat': 1,
+      'builder payKeyWraps': 1,
+      'holders holders': 5,
+      'indexer invitedSeats': 2,
+      'indexer payments': 1,
+      'indexer roundsOnChain': 1,
+      'indexer vaultsOnChain': 1,
+      'onChain anchorsOnChain': 2,
+      'onChain callState': 1,
+      'route GET /api/accounts/:record': 5,
+      'route GET /api/accounts/:record/directory': 5,
+      'route GET /api/accounts/:record/manifest/tree/headers': 1,
+      'route GET /api/accounts/:record/manifest/tree/pending': 2,
+      'route GET /api/accounts/:record/proposals': 1,
+      'route POST /api/accounts/:record/fee': 1,
+      'route POST /api/accounts/:record/manifest/newest': 13,
+      'route POST /api/accounts/:record/manifest/tree/headers': 1,
+      'route POST /api/accounts/:record/manifest/tree/proofs': 14,
+      'route POST /api/accounts/:record/records/read': 4,
+      'route POST /api/accounts/:record/vault-records/read': 1
+    },
+    {
+      'builder ownSeat': 1,
+      'holders holders': 1,
+      'indexer invitedSeats': 1,
+      'indexer payments': 1,
+      'onChain anchorsOnChain': 1,
+      'route GET /api/accounts/:record': 1,
+      'route GET /api/accounts/:record/directory': 1,
+      'route GET /api/accounts/:record/manifest/tree/pending': 1,
+      'route POST /api/accounts/:record/manifest/newest': 4,
+      'route POST /api/accounts/:record/manifest/tree/proofs': 5,
+      'route POST /api/accounts/:record/records/read': 3
+    }
   ]
 };
 
@@ -1135,7 +1221,8 @@ export const ON_THEIR_OWN_CARRIED_PINS: Readonly<Record<string, readonly number[
   'create-vault': [20, 18, 16, 92, 134],
   'retire-vault': [22, 22, 64, 17, 164],
   'one-off-payment': [16, 20, 148, 0, 0, 63],
-  'grant-read': [16, 20, 31, 136]
+  'grant-read': [16, 20, 31, 136],
+  'choose-company-prover': [16, 20, 33, 133, 21]
 };
 
 /* The records the service's answers to each step of an action counted on a company of its own carried, on the company at twice its first size. */
@@ -1144,7 +1231,8 @@ export const ON_THEIR_OWN_CARRIED_PINS_AT_TWICE: Readonly<Record<string, readonl
   'one-off-payment': [16, 22, 160, 0, 0, 95],
   'create-vault': [23, 21, 16, 98, 209],
   recovery: [0, 0, 0],
-  'retire-vault': [26, 26, 72, 17, 244]
+  'retire-vault': [26, 26, 72, 17, 244],
+  'choose-company-prover': [16, 21, 39, 180, 22]
 };
 
 /* The records the service's answers to each step of an action set up for first carried, on the company at twice its first size. */

@@ -10,7 +10,8 @@ import { describe, expect, it } from 'vitest';
 
 import { PAYROLL_CACHES, PAYROLL_KINDS } from './kinds-in-the-wallets-store.js';
 import type { TreeService } from './record-entered-here.js';
-import { type FullCheckDoors, fullCheckHere, treeHeaderHere } from './records-anchored-here.js';
+import { treeHeaderHere } from './records-anchored-here.js';
+import { type FullCheckDoors, fullCheckHere } from './records-fully-checked-here.js';
 import { aTreeCompany, headsByTheAccount, HELD_IN_A_TEST, tagInATest } from './testing/record-tree-double.js';
 import { recordsHere } from './testing/records-here.js';
 import { type CheckedHeads, checkedHeadsInMemory, type CheckedHeadsStore, type KeptHeader } from './tree-kept-here.js';

@@ -9,17 +9,14 @@ import {
   CHANGE_PERSON_CALLS,
   CHANGE_SUPER_ADMINS_CALLS,
   CHANGE_THRESHOLD_CALLS,
-  CHOOSE_COMPANY_SERVICE_CALLS,
   CREATE_VAULT_CALLS,
   FEE_SPONSORED,
   FINISH_COMPANY_CALLS,
-  GRANT_READ_CALLS,
   ONE_OFF_PAYMENT_CALLS,
   PAY_RUN_CALLS,
   PRIVATE_DEPOSIT_CALLS,
   PUBLIC_DEPOSIT_CALLS,
   RAISE_RUN_CALLS,
-  READER_KEYS_CALLS,
   RECORDS_AND_UPKEEP_CALLS,
   RECOVERY_CALLS,
   RETIRE_VAULT_CALLS,
@@ -36,7 +33,8 @@ export { entersOnly, listsRoute, routeOf, writesIn } from './act-intent-shape.js
 
 import type { IntentShape } from './act-intent-shape.js';
 import { SEAT_INTENTS } from './act-intents-seats.js';
-import { UPKEEP_OUTCOME, VAULTS_CHANGED_OUTCOME } from './act-outcomes.js';
+import { SETTINGS_INTENTS } from './act-intents-settings.js';
+import { HELD_BY_A_SERVICE_OUTCOME, UPKEEP_OUTCOME, VAULTS_CHANGED_OUTCOME } from './act-outcomes.js';
 
 /** What a deposit's ask names, private or public: `amount` of `token` into `vault`, which the page calls `called`. */
 const WHAT_A_DEPOSIT_NAMES = {
@@ -141,7 +139,8 @@ export const ACT_INTENTS = Object.freeze({
       payeeName: 'words' as const,
       reason: 'words' as const,
       proposal: 'record' as const,
-      vendor: 'record' as const
+      vendor: 'record' as const,
+      provedOn: 'words' as const
     }),
     optional: Object.freeze([
       'called',
@@ -152,7 +151,8 @@ export const ACT_INTENTS = Object.freeze({
       'payeeName',
       'reason',
       'proposal',
-      'vendor'
+      'vendor',
+      'provedOn'
     ]),
     calls: ONE_OFF_PAYMENT_CALLS,
     outcome: Object.freeze({
@@ -160,6 +160,7 @@ export const ACT_INTENTS = Object.freeze({
       charge: 'code' as const,
       approvals: 'count' as const,
       needed: 'count' as const,
+      ...HELD_BY_A_SERVICE_OUTCOME,
       ...UPKEEP_OUTCOME
     })
   }),
@@ -234,7 +235,8 @@ export const ACT_INTENTS = Object.freeze({
       periodLength: 'amount' as const,
       bands: 'words' as const,
       bar: 'amount' as const,
-      readers: 'words' as const
+      readers: 'words' as const,
+      provedOn: 'words' as const
     }),
     optional: Object.freeze([
       'personName',
@@ -270,7 +272,8 @@ export const ACT_INTENTS = Object.freeze({
       'periodLength',
       'bands',
       'bar',
-      'readers'
+      'readers',
+      'provedOn'
     ]),
     calls: APPROVE_PROPOSAL_CALLS,
     outcome: Object.freeze({
@@ -283,6 +286,7 @@ export const ACT_INTENTS = Object.freeze({
       vaultSecrets: 'code' as const,
       vaultSecretsWhy: 'code' as const,
       ...VAULTS_CHANGED_OUTCOME,
+      ...HELD_BY_A_SERVICE_OUTCOME,
       ...UPKEEP_OUTCOME
     })
   }),
@@ -440,9 +444,10 @@ export const ACT_INTENTS = Object.freeze({
       token: 'token' as const,
       form: 'words' as const,
       payees: 'amount' as const,
-      total: 'amount' as const
+      total: 'amount' as const,
+      provedOn: 'words' as const
     }),
-    optional: Object.freeze(['called', 'run', 'list']),
+    optional: Object.freeze(['called', 'run', 'list', 'provedOn']),
     calls: PAY_RUN_CALLS,
     outcome: Object.freeze({
       state: 'code' as const,
@@ -452,6 +457,7 @@ export const ACT_INTENTS = Object.freeze({
       charge: 'code' as const,
       approvals: 'count' as const,
       needed: 'count' as const,
+      ...HELD_BY_A_SERVICE_OUTCOME,
       ...UPKEEP_OUTCOME
     })
   }),
@@ -504,16 +510,17 @@ export const ACT_INTENTS = Object.freeze({
     calls: WITHDRAW_PROPOSAL_CALLS,
     outcome: Object.freeze({ state: 'code' as const, proposal: 'record' as const })
   }),
-  /** After a removal, a new secret for `vault` or every adopted vault, its run raised and, at its approvals, set. */
+  /** A new secret for `vault` or every adopted vault where a removal owes one, or for `vault` as `asked`; set at its approvals. */
   'rotate-vault-secrets': Object.freeze({
     fields: Object.freeze({
       record: 'record' as const,
       company: 'company' as const,
       account: 'account' as const,
       vault: 'vault' as const,
-      called: 'words' as const
+      called: 'words' as const,
+      asked: 'words' as const
     }),
-    optional: Object.freeze(['called', 'vault']),
+    optional: Object.freeze(['called', 'vault', 'asked']),
     calls: ROTATE_VAULT_SECRETS_CALLS,
     outcome: Object.freeze({ state: 'code' as const, ...VAULTS_CHANGED_OUTCOME, ...UPKEEP_OUTCOME })
   }),
@@ -575,74 +582,7 @@ export const ACT_INTENTS = Object.freeze({
     calls: CHANGE_PERSON_CALLS,
     outcome: Object.freeze({ state: 'code' as const, ...UPKEEP_OUTCOME })
   }),
-  /** File the company's choice of the service its calls go through (`service`: ours, own at `at`, or none). */
-  'choose-company-service': Object.freeze({
-    fields: Object.freeze({
-      record: 'record' as const,
-      company: 'company' as const,
-      account: 'account' as const,
-      service: 'words' as const,
-      at: 'words' as const
-    }),
-    optional: Object.freeze(['at']),
-    calls: CHOOSE_COMPANY_SERVICE_CALLS,
-    outcome: Object.freeze({
-      state: 'code' as const,
-      filed: 'count' as const,
-      needed: 'count' as const,
-      ...UPKEEP_OUTCOME
-    })
-  }),
-  /**
-   * Give a read grant from a reader's join `code` at `role`, or take one away from `recipient` (`away`); in force once
-   * signers at the seat bar have signed it, and a taking-away changes the company's key.
-   */
-  'grant-read': Object.freeze({
-    fields: Object.freeze({
-      record: 'record' as const,
-      company: 'company' as const,
-      account: 'account' as const,
-      recipient: 'seat' as const,
-      code: 'words' as const,
-      role: 'words' as const,
-      away: 'words' as const
-    }),
-    optional: Object.freeze(['recipient', 'code', 'role', 'away']),
-    calls: GRANT_READ_CALLS,
-    outcome: Object.freeze({
-      state: 'code' as const,
-      filed: 'count' as const,
-      needed: 'count' as const,
-      ...UPKEEP_OUTCOME
-    })
-  }),
-  /** Repair the company's key from this seat when a signer's copy of the newest one does not open; the payout seed is kept. */
-  'repair-company-key': Object.freeze({
-    fields: Object.freeze({ record: 'record' as const, company: 'company' as const, account: 'account' as const }),
-    calls: RECORDS_AND_UPKEEP_CALLS,
-    outcome: Object.freeze({ state: 'code' as const, epoch: 'count' as const, ...UPKEEP_OUTCOME })
-  }),
-  /** Read a company as one of its readers: only the keys the newest read grant wraps to this reader, and nothing is signed. */
-  'reader-keys': Object.freeze({
-    fields: Object.freeze({ record: 'record' as const, company: 'company' as const, account: 'account' as const }),
-    calls: READER_KEYS_CALLS
-  }),
-  /** Set the company's recovery window to `seconds`, or sign a change to that length still gathering signatures. */
-  'set-recovery-window': Object.freeze({
-    fields: Object.freeze({
-      record: 'record' as const,
-      company: 'company' as const,
-      account: 'account' as const,
-      seconds: 'amount' as const
-    }),
-    calls: RECORDS_AND_UPKEEP_CALLS,
-    outcome: Object.freeze({
-      state: 'code' as const,
-      signed: 'count' as const,
-      needed: 'count' as const,
-      ...UPKEEP_OUTCOME
-    })
-  }),
+  ...SETTINGS_INTENTS,
   ...SEAT_INTENTS
 }) satisfies Readonly<Record<string, IntentShape>>;
 

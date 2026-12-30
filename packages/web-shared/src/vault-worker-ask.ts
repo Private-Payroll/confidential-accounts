@@ -225,7 +225,12 @@ export function askOver(reach: Reach, network: string, now: () => number) {
     if (!answers(a, request.ask)) throw new Error('the vault worker answered a different question.');
     return a;
   };
-  return { ask, opened: () => reached().then(() => undefined) };
+  return {
+    ask,
+    opened: () => reached().then(() => undefined),
+    /** Ends the worker and every ask waiting on it; the next ask starts another. */
+    stop: () => failAll(generation, 'stopped')
+  };
 }
 
 /** Starts a worker only when an ask needs one, waiting thirty seconds for it to say it is ready. */

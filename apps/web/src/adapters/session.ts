@@ -50,6 +50,10 @@ const SERVICE = {
 /** Where the person's account is served, set when the page is built. Empty when it is not set. */
 export const ACCOUNT_ORIGIN = (import.meta.env.VITE_WALLET_ORIGIN ?? '').replace(/\/+$/, '');
 
+/** An act's options for the wallet: each step it tells is passed on as the two numbers a screen counts by. */
+export const stepsTo = (onStep: ((step: number, steps: number) => void) | undefined) =>
+  onStep === undefined ? {} : { onStep: (at: { step: number; steps: number }) => onStep(at.step, at.steps) };
+
 /** A person signed in. */
 export interface Person {
   id: string;

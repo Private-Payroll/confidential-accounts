@@ -44,6 +44,12 @@ const chain = vi.hoisted(() => ({
   set: 0,
   copies: 0,
   beforeARemoval: false,
+  /** Whether the run is within its payment window, and whether another signer's change of this secret is open. */
+  inWindow: true,
+  otherOpen: false,
+  /** How many times the chain was asked where a run stands. */
+  asks: 0,
+  unreadable: false,
   approvedHere: true,
   counts: [] as number[],
   stayersAtRaise: null as null | SecretReader[],
@@ -74,11 +80,20 @@ vi.mock('./vault-read-here.js', async (orig) => ({
 vi.mock('./removals-on-the-chain.js', () => ({
   removalsOnTheChainHere: async () => chain.counts.shift() ?? chain.removals
 }));
-vi.mock('./vault-secret-run-record.js', async (orig) => ({ ...(await orig<object>()), heldSecretsOf: async () => [] }));
+vi.mock('./vault-secret-run-record.js', async (orig) => ({
+  ...(await orig<object>()),
+  heldSecretsOf: async () => [],
+  /* As the real one: asked before a secret is made, this signer's own open change stops it too. */
+  noOtherRunStanding: async (_d: unknown, vault: Hex) => {
+    const { AnotherSecretOpen } = await import('./vault-start-stops.js');
+    if (chain.otherOpen || (chain.pending !== null && chain.inWindow && chain.approvals < chain.needed))
+      throw new AnotherSecretOpen(vault, 'another run is open.');
+  }
+}));
 const runOnChain = vi.hoisted(() => () => ({
   proposal: 'p1',
   open: true,
-  inWindow: true,
+  inWindow: chain.inWindow,
   beforeARemoval: chain.beforeARemoval,
   approvals: chain.approvals,
   needed: chain.needed,
@@ -86,15 +101,19 @@ const runOnChain = vi.hoisted(() => () => ({
 }));
 vi.mock('./vault-start-steps.js', async (orig) => ({
   ...(await orig<object>()),
-  standingNow: async (_d: unknown, _v: unknown, run: { secret: string }) => ({
-    run: { commitment: commitmentOf(run.secret) },
-    standing: {
-      secret: {
-        rootIsThisRuns: true,
-        run: chain.pending !== null && chain.pending.secret === run.secret ? runOnChain() : null
+  standingNow: async (_d: unknown, _v: unknown, run?: { secret: string }) => {
+    chain.asks += 1;
+    if (chain.unreadable) throw new Error('the chain did not answer');
+    return {
+      run: run === undefined ? undefined : { commitment: commitmentOf(run.secret) },
+      standing: {
+        secret: {
+          rootIsThisRuns: true,
+          run: chain.pending !== null && chain.pending.secret === run?.secret ? runOnChain() : null
+        }
       }
-    }
-  })
+    };
+  }
 }));
 const treeOf = vi.hoisted(
   () => (vault: string, secret: string, readers: readonly SecretReader[], previous: string) => ({
@@ -251,6 +270,10 @@ beforeEach(() => {
     set: 0,
     copies: 0,
     beforeARemoval: false,
+    inWindow: true,
+    otherOpen: false,
+    asks: 0,
+    unreadable: false,
     approvedHere: true,
     counts: [],
     stayersAtRaise: null,
@@ -661,5 +684,128 @@ describe("a vault's secret, changed after a signer is seated", () => {
     // RED WHEN: a seat whose published key no seal can use is counted a reader, so a run is owed that can never reach it
     expect(out!.state).toBe('not-owed');
     expect(chain.raised).toEqual([]);
+  });
+});
+
+describe("a vault's secret, changed because a signer asks", () => {
+  const press = (doors: RotationDoors) => vaultSecretsRotatedHere(doors, [VAULT], 'raise', { asked: true });
+  const later = (doors: RotationDoors, timeFor?: (readers: number) => boolean) =>
+    vaultSecretsRotatedHere(doors, [VAULT], 'finish', timeFor === undefined ? {} : { timeFor });
+
+  it('A VAULT THAT OWES NOTHING GETS ONE NEW SECRET A PRESS, AND A PRESS THAT DID NOT ASK MAKES NONE', async () => {
+    const { doors, records, wallet } = adasDevice();
+    const s1 = started(records);
+    const [plain] = await vaultSecretsRotatedHere(doors, [VAULT], 'raise');
+    expect([plain!.state, chain.raised.length], 'RED WHEN: a press nobody asked a secret of makes one').toEqual([
+      'not-owed',
+      0
+    ]);
+    const [out] = await press(doors);
+    expect([out!.state, out!.did], 'RED WHEN: asked, the press does nothing or makes a second secret').toEqual([
+      'rotated',
+      ['new secret set', 'new secret filed']
+    ]);
+    expect([chain.raised.length, chain.set, chain.written === chain.commitment]).toEqual([1, 1, true]);
+    expect((await newest(records, BO)).secrets, 'RED WHEN: the secret before it is lost').toEqual([s1, chain.secret]);
+    expect(wallet.kept.size).toBe(0);
+    await press(doors);
+    expect(chain.raised.length, 'RED WHEN: the signers cannot ask again').toBe(2);
+  });
+
+  it('A PRESS THAT FINDS THE COPIES OR THE FILING LEFT FINISHES THEM AND MAKES NO OTHER SECRET', async () => {
+    for (const written of [false, true]) {
+      const { doors, records, wallet } = adasDevice();
+      const s1 = started(records);
+      const s2 = newNonceSecret();
+      await wallet.keepRun(VAULT, treeOf(VAULT, s2, [readerOf(ADA), readerOf(BO), readerOf(CAROL)], chain.commitment));
+      Object.assign(chain, {
+        commitment: commitmentOf(s2),
+        secret: s2,
+        copiesTo: [pk(ADA), pk(BO), pk(CAROL)],
+        pending: { secret: s2, readers: [], previous: chain.commitment },
+        raised: [],
+        ...(written ? { written: commitmentOf(s2) } : {})
+      });
+      const [out] = await press(doors);
+      expect(
+        [out!.state, chain.raised.length],
+        `RED WHEN: a half-done change starts another, or is told as the new secret asked for (${written})`
+      ).toEqual(['not-rotated', 0]);
+      expect((await newest(records, ADA)).secrets).toEqual([s1, s2]);
+    }
+  });
+
+  it('A CHANGE THAT WAITS IS GONE ON WITH, NEVER RAISED TWICE, AND FINISHED BY A LATER ACTION ONCE APPROVED', async () => {
+    const { doors, records } = adasDevice();
+    started(records);
+    Object.assign(chain, { needed: 2 });
+    expect((await press(doors))[0]).toMatchObject({ state: 'awaiting-approvals', approvals: 1, needed: 2 });
+    expect((await press(doors))[0]!.state).toBe('awaiting-approvals');
+    expect(new Set(chain.raised).size, 'RED WHEN: a second press makes a second secret').toBe(1);
+    expect((await later(doors))[0]!.state, 'RED WHEN: a change nothing requires leaves other actions unfinished').toBe(
+      'not-owed'
+    );
+    expect(chain.set).toBe(0);
+    chain.approvals = 2;
+    expect((await later(doors, () => false))[0]!.state, 'RED WHEN: it is set with no time left for its copies').toBe(
+      'not-owed'
+    );
+    expect(chain.set).toBe(0);
+    let asked = 0;
+    const [out] = await later(doors, (readers) => (asked = readers) > 0);
+    expect([out!.state, chain.set, asked], 'RED WHEN: an approved change waits for another press').toEqual([
+      'rotated',
+      1,
+      3
+    ]);
+  });
+
+  it('ONE THAT CLOSED, OR CANNOT BE READ, OWES NOTHING; ITS SECRET STAYS IN THE WALLET AND THE NEXT PRESS RAISES IT AGAIN', async () => {
+    const { doors, records, wallet } = adasDevice();
+    started(records);
+    Object.assign(chain, { needed: 2 });
+    await press(doors);
+    Object.assign(chain, { approvals: 2, inWindow: false });
+    expect((await later(doors))[0]!.state, 'RED WHEN: a closed change nags at every action').toBe('not-owed');
+    Object.assign(chain, { unreadable: true });
+    expect((await later(doors))[0]!.state).toBe('not-owed');
+    expect([chain.set, wallet.kept.size]).toEqual([0, 1]);
+    Object.assign(chain, { unreadable: false, inWindow: true, approvals: 1, needed: 1, pending: null });
+    expect((await press(doors))[0]!.state).toBe('rotated');
+    expect(new Set(chain.raised).size, 'RED WHEN: a second secret is made while one is kept').toBe(1);
+  });
+
+  it('AN APPROVED CHANGE IS NOT SET BY A PRESS WITH TOO LITTLE TIME LEFT FOR ITS COPIES', async () => {
+    const { doors, records } = adasDevice();
+    started(records);
+    const short = await vaultSecretsRotatedHere(doors, [VAULT], 'raise', { asked: true, timeFor: () => false });
+    expect([short[0]!.state, chain.set], 'RED WHEN: a press leaves the vault unable to pay').toEqual(['owed', 0]);
+    expect((await press(doors))[0]!.state).toBe('rotated');
+    expect(new Set(chain.raised).size).toBe(1);
+  });
+
+  it("BESIDE ANOTHER SIGNER'S OPEN CHANGE NO SECRET IS MADE, AND THE PERSON IS TOLD ONE IS OPEN", async () => {
+    const { doors, records, wallet } = adasDevice();
+    started(records);
+    chain.otherOpen = true;
+    expect((await press(doors))[0]!.state).toBe('already-open');
+    expect([wallet.kept.size, chain.raised.length], 'RED WHEN: a secret is made before the look').toEqual([0, 0]);
+  });
+
+  it('AFTER A REMOVAL, A PRESS THAT ASKS MAKES THE ONE SECRET THAT IS OWED; A VAULT WITH NONE YET IS LEFT', async () => {
+    const { doors, records } = adasDevice();
+    started(records);
+    Object.assign(chain, { removals: 1, stayers: [readerOf(ADA), readerOf(BO)] });
+    expect((await press(doors))[0]!.state).toBe('rotated');
+    expect(chain.raised.length, 'RED WHEN: one press sets two secrets').toBe(1);
+    Object.assign(chain, { commitment: '0'.repeat(64) });
+    expect((await press(doors))[0]!.state).toBe('not-owed');
+  });
+
+  it('A COMPANY THAT KEEPS NO CHANGE ASKS THE CHAIN NOTHING MORE AT EACH ACTION', async () => {
+    const { doors, records } = adasDevice();
+    started(records);
+    await later(doors);
+    expect(chain.asks, 'RED WHEN: every action reads the chain once more for a change nobody asked for').toBe(0);
   });
 });

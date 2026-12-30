@@ -5,12 +5,10 @@
 import type { AddressClaimFor, UnshieldedAddressClaim } from 'midnight-identity/profile/address-claim';
 import type { VaultCallOnChain } from 'vaults-core/midnight/note-index.js';
 import type { PayKeyWrapsRead } from 'vaults-core/midnight/pay-key-wraps.js';
-import type { PrivatePaymentOnTheWire } from 'vaults-core/midnight/private-payment-wire.js';
 import type { BatchHolders } from 'vaults-core/midnight/record-manifest.js';
 import type { SealedCompanyRecord } from 'vaults-core/midnight/sealed-record-wire.js';
 import type { OwnChainCopy } from 'vaults-core/midnight/secret-copies-on-the-chain.js';
 import type { Committee } from 'vaults-core/midnight/vault-committee.js';
-import type { PaymentsFitAnswer } from 'vaults-core/midnight/vault-notes.js';
 
 import type { AnchorPlacement } from './anchor-call-builder.js';
 import type {
@@ -28,7 +26,8 @@ import type {
 import type { RunChargeStanding, RunToChargeOnTheWire, RunTreeOnTheWire } from './run-charge-builder.js';
 import { type SuperAdminWorker, superAdminWorkerOver } from './super-admin-asks.js';
 import { VaultAskFailed } from './vault-ask-failed.js';
-import type { EventOnTheWire, NoteOnTheWire, PaymentConfirmation, TransactionRead } from './vault-builder.js';
+import type { EventOnTheWire, NoteOnTheWire, TransactionRead } from './vault-builder.js';
+import { type PayoutBuilder, payoutsAskedOver } from './vault-payout-asks.js';
 import type { StepOnTheWire, VaultRebuildAsked, VaultRebuilt } from './vault-rebuild-wire.js';
 import type { RetireAsk } from './vault-retire-built.js';
 import type { SecretRunOnTheWire } from './vault-secret-built.js';
@@ -40,11 +39,9 @@ import type {
   AccountCallChainOnTheWire,
   AccountPresenceOnTheWire,
   CoinOnTheWire,
-  CreatingTransactionAnswer,
   DepositCoinOnTheWire,
   InvitedSeatOnTheWire,
   OneOffOnTheWire,
-  OrderOnTheWire,
   PayoutChainOnTheWire,
   SealToSeatOnTheWire,
   SeatOpeningsAnswer,
@@ -56,8 +53,7 @@ import type {
 export { VaultAskFailed };
 
 /** What the page needs from wherever vault transactions are built. */
-export interface VaultBuilderClient {
-  /** The proofs the worker is working out now, each with how long it has run, read off the worker's own word. */
+export interface VaultBuilderClient extends PayoutBuilder {
   /** A vault deployed held by the company's committee at its threshold from its first transaction, proved, and until
    * when it can land, epoch ms. */
   bornHeldVault?(input: {
@@ -189,69 +185,6 @@ export interface VaultBuilderClient {
     commitment: string;
     indexer: { indexerUri: string; indexerWsUri: string };
   }): Promise<number>;
-  /** The notes a payment spends, in place order, by the one choice every payment makes; refuses with what the pool holds. */
-  notesForPayment(input: { notes: readonly NoteOnTheWire[]; token: string; amount: string }): Promise<NoteOnTheWire[]>;
-  /**
-   * Whether the notes can make every payment in turn: `fits`, or `does-not-fit`
-   * naming the first they cannot. Refuses only when it could not ask.
-   */
-  paymentsFit(input: {
-    notes: readonly NoteOnTheWire[];
-    payments: readonly { token: string; amount: string }[];
-  }): Promise<PaymentsFitAnswer>;
-  /** The pool after a payment landed: `spent` and every `further` note gone, the change added. */
-  afterPayment(input: {
-    notes: readonly NoteOnTheWire[];
-    spent: string;
-    further?: readonly string[];
-    amount: string;
-    change: NoteOnTheWire | null;
-    createdIn: string | null;
-  }): Promise<NoteOnTheWire[]>;
-  /** What this payment's own events say about it; with `merge`, what a merge's own events say about it. */
-  confirmPayment(input: {
-    vault: string;
-    transactionHash: string;
-    change: NoteOnTheWire | null;
-    events: readonly EventOnTheWire[];
-    merge?: true;
-  }): Promise<PaymentConfirmation>;
-  /** Which transaction created the note with this commitment, as these events of the named transaction say. */
-  creatingTransaction(input: {
-    vault: string;
-    commitment: string;
-    transactionHash: string;
-    events: readonly EventOnTheWire[];
-  }): Promise<CreatingTransactionAnswer>;
-  payout(input: {
-    vault: string;
-    account: string;
-    order: OrderOnTheWire;
-    payment: PrivatePaymentOnTheWire;
-    note: NoteOnTheWire;
-    events: readonly EventOnTheWire[];
-    /** The further notes the payment draws on, in place order, each with the events of the transaction that created it. */
-    further?: readonly { readonly note: NoteOnTheWire; readonly events: readonly EventOnTheWire[] }[];
-    chain: PayoutChainOnTheWire;
-    /** The vault's current nonce secret, opened on this device. */
-    secret: string;
-  }): Promise<{ tx: string; spent: string; change: NoteOnTheWire | null }>;
-  /** A merge of two to four of the vault's notes into one, built and proved; answers the notes spent and the coin kept. */
-  mergeNotes(input: {
-    vault: string;
-    notes: readonly { readonly note: NoteOnTheWire; readonly events: readonly EventOnTheWire[] }[];
-    chain: PayoutChainOnTheWire;
-    /** The vault's current nonce secret, opened on this device. */
-    secret: string;
-  }): Promise<{ tx: string; spent: string[]; kept: NoteOnTheWire }>;
-  /** A public payment out of the vault, built and proved: no note, no change. */
-  payoutPublicly(input: {
-    vault: string;
-    account: string;
-    order: OrderOnTheWire;
-    payment: PrivatePaymentOnTheWire;
-    chain: PayoutChainOnTheWire;
-  }): Promise<{ tx: string }>;
   /** A governance proposal's payload and its identity on chain under the salt given and no vault, by the contract's own functions. */
   proposalIdentity(change: RoundChangeOnTheWire, salt: string): Promise<ProposalIdentity>;
   /** The identity on chain a leg's run would have, raised over the head it seals; null for a run of no vault. */
@@ -504,7 +437,7 @@ export function vaultBuilderOver(
       /* a worker this client did not start is not its to stop */
     }
   };
-  const { ask } = askOver(
+  const asked = askOver(
     async (hear) => {
       hearNow = hear;
       return reached;
@@ -512,7 +445,7 @@ export function vaultBuilderOver(
     network,
     now
   );
-  return clientFrom(ask);
+  return clientFrom(asked);
 }
 
 /** A client that starts its own workers with `start`, and starts a new one after a worker fails. */
@@ -521,8 +454,7 @@ export function vaultBuilderOnWorkers(
   network: string,
   now: () => number = Date.now
 ): VaultBuilderClient {
-  const { ask } = askOver(reachOver(start), network, now);
-  return clientFrom(ask);
+  return clientFrom(askOver(reachOver(start), network, now));
 }
 
 /** The name the wallet gives its own vault builder's worker, in which the page's builder does not start itself. */
@@ -532,11 +464,9 @@ export const WALLET_VAULT_BUILDER = 'wallet-vault-builder';
 export function startVaultBuilder(network: string): Promise<VaultBuilderClient> {
   const start = () =>
     new Worker(new URL('./vault-worker-entry.js', import.meta.url), { type: 'module', name: 'vault-builder' });
-  const { ask, opened } = askOver(reachOver(start), network, Date.now);
-  return opened().then(() => clientFrom(ask));
+  const asked = askOver(reachOver(start), network, Date.now);
+  return asked.opened().then(() => clientFrom(asked));
 }
-
-type Ask = ReturnType<typeof askOver>['ask'];
 
 /** Each pair's keys as the worker answered them, in the order asked; an answer that does not give one for every pair is refused whole. */
 const keysEachOf = (
@@ -551,8 +481,10 @@ const keysEachOf = (
 };
 
 /** Every ask of the client, each through the one `ask`. */
-function clientFrom(ask: Ask): VaultBuilderClient {
+function clientFrom(asked: ReturnType<typeof askOver>): VaultBuilderClient {
+  const { ask } = asked;
   return {
+    ...payoutsAskedOver(asked),
     bornHeldVault: async (input) => {
       const a = await ask({ ask: 'born-held-vault', ...input });
       return { vault: a.vault, tx: a.tx, landsBy: a.landsBy };
@@ -589,20 +521,6 @@ function clientFrom(ask: Ask): VaultBuilderClient {
     secretIsTheVaults: async (input) => (await ask({ ask: 'secret-is-the-vaults', ...input })).matches,
     ownChainCopy: async (input) => (await ask({ ask: 'own-chain-copy', ...input })).copy,
     secretSetAt: async (input) => (await ask({ ask: 'secret-set-at', ...input })).removals,
-    notesForPayment: async (input) => (await ask({ ask: 'notes-for-payment', ...input })).notes,
-    paymentsFit: async (input) => (await ask({ ask: 'payments-fit', ...input })).answer,
-    afterPayment: async (input) => (await ask({ ask: 'after-payment', ...input })).notes,
-    confirmPayment: async (input) => (await ask({ ask: 'confirm-payment', ...input })).confirmation,
-    creatingTransaction: async (input) => (await ask({ ask: 'creating-transaction', ...input })).answer,
-    payout: async (input) => {
-      const a = await ask({ ask: 'payout', ...input });
-      return { tx: a.tx, spent: a.spent, change: a.change };
-    },
-    mergeNotes: async (input) => {
-      const a = await ask({ ask: 'merge', ...input });
-      return { tx: a.tx, spent: a.spent, kept: a.kept };
-    },
-    payoutPublicly: async (input) => ({ tx: (await ask({ ask: 'payout-publicly', ...input })).tx }),
     governedCall: async (input) => ({ tx: (await ask({ ask: 'governed-call', ...input })).tx }),
     closeExpired: async (input) => ({ tx: (await ask({ ask: 'expired-close', ...input })).tx }),
     clearRun: async (input) => {

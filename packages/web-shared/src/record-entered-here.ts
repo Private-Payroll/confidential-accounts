@@ -11,6 +11,7 @@ import {
   entryIdOf,
   type ManifestEntry,
   type ManifestEntryBody,
+  recordKeyOf,
   runEntry,
   signManifestEntry,
   SUPERSEDED
@@ -120,6 +121,13 @@ const kept = new Map<string, Map<Hex, ManifestEntry>>();
 export const enteredOnThisPage = (accountId: string): readonly ManifestEntry[] => [
   ...(kept.get(accountId)?.values() ?? [])
 ];
+
+/** A record's number, as one name: every entry of one version of one record shares it. */
+export const numberOf = (e: ManifestEntryBody): string => `${recordKeyOf(e)}@${e.version}`;
+
+/** The entry this page signed at each number for `accountId`, the last one where it signed more than one. */
+export const enteredHereByNumber = (accountId: string): ReadonlyMap<string, ManifestEntry> =>
+  new Map(enteredOnThisPage(accountId).map((e) => [numberOf(e), e]));
 
 /** Lets go of every entry this page signed for `accountId` that `held` says the company's records now hold. */
 export const letGoOfEntered = (accountId: string, held: (e: ManifestEntry) => boolean): void => {

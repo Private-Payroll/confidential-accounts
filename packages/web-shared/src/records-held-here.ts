@@ -58,6 +58,7 @@ import {
   type SeatsHere,
   seatsHere
 } from './held-heads-here.js';
+import { enteredHereByNumber, numberOf } from './record-entered-here.js';
 import { pastTheRaisedBoundary } from './record-refused-here.js';
 import { AnchorNotMade, headOn, type ReadHere, seatAsAnchoredHere } from './records-as-anchored.js';
 import type { CheckedHeads, StartedFrom } from './tree-kept-here.js';
@@ -276,6 +277,8 @@ async function heldFrom(
       await heads.headsBackTo([h]);
       return heads.seqOfHead(h);
     },
+    landedOf: heads.landedOf,
+    lastRecovery: landed.filter((l) => l.recovered === true).at(-1)?.at ?? null,
     ...(stop !== null && servedShort !== undefined ? { directoryServed: servedShort } : {})
   };
   return { landed, now, here, records, pending: new Set(pending.map(entryIdOf)) };
@@ -293,31 +296,38 @@ export const newestWaitingOf = (
 };
 
 /**
- * What is not yet anchored of the entries waiting: the first at each version of an asked record, newer than its leaf,
- * filed by a seat that may file it now, naming no older bytes, and none past a leaving seat's raised boundary.
+ * What is not yet anchored of the entries waiting: at each version of an asked record newer than its leaf, the entry this
+ * page filed there if listed (`own`), else the first by a seat that may file it now, none past its raised boundary.
  */
 const waitingAmong = (
   pending: readonly ManifestEntry[],
   history: ReadonlyMap<string, readonly HeldVersion[]>,
   ofAsked: (e: ManifestEntryBody) => boolean,
   seatNow: (publicKey: Hex, entry: ManifestEntryBody) => string | null,
+  own: ReadonlyMap<string, ManifestEntry>,
   leaving?: LeavingBoundaries
 ): ManifestEntry[] => {
   const out: ManifestEntry[] = [];
   const named = new Set<string>();
+  const listed = new Set(pending.map(entryIdOf));
+  /* The service lists entries in the order it likes, so the first at a number is never taken over this page's own. */
+  const yieldsToOwn = (e: ManifestEntry): boolean => {
+    const mine = own.get(numberOf(e));
+    return mine !== undefined && entryIdOf(mine) !== entryIdOf(e) && listed.has(entryIdOf(mine));
+  };
   const seen = new Map<string, Hex[]>([...history].map(([k, v]) => [k, v.map((x) => x.digest)]));
   for (const e of pending) {
     const key = recordKeyOf(e);
     const at = history.get(key);
     const anchored = at === undefined || at.length === 0 ? 0 : at[at.length - 1]!.version;
-    if (!ofAsked(e) || anchored >= e.version || named.has(`${key}@${e.version}`)) continue;
+    if (!ofAsked(e) || anchored >= e.version || named.has(numberOf(e)) || yieldsToOwn(e)) continue;
     if (seatNow(e.filedBy.publicKey, e) === null || (seen.get(key) ?? []).includes(e.digest)) continue;
     if (
       e.store !== 'directory' &&
       pastTheRaisedBoundary(leaving, e.filedBy.publicKey, boundaryKeyOfEntry(e), e.version)
     )
       continue;
-    named.add(`${key}@${e.version}`);
+    named.add(numberOf(e));
     seen.set(key, [...(seen.get(key) ?? []), e.digest]);
     out.push(e);
   }
@@ -391,7 +401,14 @@ async function heldAtTheRoot(
     given === undefined && retired.boundaries.size === 0
       ? undefined
       : new Map([...(given?.boundaries ?? []), ...retired.boundaries]);
-  const notYetAnchored = waitingAmong(pending, history, ofAsked, seatOfHere(here, held), leaving);
+  const notYetAnchored = waitingAmong(
+    pending,
+    history,
+    ofAsked,
+    seatOfHere(here, held),
+    enteredHereByNumber(company),
+    leaving
+  );
   return {
     pending,
     wanted,

@@ -79,6 +79,14 @@ export const WRITES_ON_A_SOURCE: Readonly<
     why: THE_ANCHORS_OWN_WRITES
   },
   'src/server/record-manifest-route.test.ts': { how: ['door'], why: THE_ANCHORS_OWN_WRITES },
+  'src/server/a-device-anchors-its-own-entry-at-a-number-it-filed.test.ts': {
+    how: ['door'],
+    why: THE_ANCHORS_OWN_WRITES
+  },
+  'src/server/where-payments-are-proved-is-one-admins-recorded-choice.test.ts': {
+    how: ['door'],
+    why: THE_ANCHORS_OWN_WRITES
+  },
   'src/server/the-records-are-anchored-from-a-device.test.ts': { how: ['door'], why: THE_ANCHORS_OWN_WRITES },
   'src/server/the-records-are-anchored-from-a-device.test-support.ts': { how: ['door'], why: THE_ANCHORS_OWN_WRITES },
   'src/server/the-records-open-after-their-signers-change.test.ts': { how: ['door'], why: THE_ANCHORS_OWN_WRITES },

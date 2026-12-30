@@ -1,8 +1,8 @@
-/* The wallet actions that each need a company of their own to be counted on (a recovery, a new vault's creation, a vault's retirement, a one-off payment), counted at the first size and at twice it. */
+/* The wallet actions that each need a company of their own to be counted on (a recovery, a new vault's creation, a vault's retirement, a one-off payment, where payments are proved), counted at the first size and at twice it. */
 // First: it registers the mocks, and what is loaded before them keeps the real modules.
 import './company-harness.test-support.js';
 
-import { beforeAll } from 'vitest';
+import { beforeAll, vi } from 'vitest';
 
 import { acmeChain, ORIGIN } from '../../../../src/server/a-company-of-two-seats.test-support.js';
 import { ADA, BO } from '../../../../src/server/a-company-whose-signers-change-on-the-chain.test-support.js';
@@ -21,7 +21,8 @@ export const COUNTED_ALONE: readonly string[] = [
   'create-vault',
   'retire-vault',
   'one-off-payment',
-  'grant-read'
+  'grant-read',
+  'choose-company-prover'
 ];
 
 let landedAlone = 0;
@@ -138,6 +139,37 @@ const readGranted = async (company: Company, at: 0 | 1): Promise<IntentCount> =>
   return given;
 };
 
+/* The ledger's own major version, which is all a wallet reads of the answer. */
+const LEDGER = 9;
+const PROVER = 'https://prover.acme.example';
+/* The company's own proof server as a wallet asks whether it is one: it answers its version, and is asked nothing else. */
+const proverAnswering = () => {
+  const own = globalThis.fetch;
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (at, init) => {
+    const { origin, pathname } = new URL(at instanceof Request ? at.url : at);
+    if (origin !== PROVER) return own(at, init);
+    if (pathname !== '/version') throw new Error(`the proof server is asked only its version here, not ${pathname}`);
+    return new Response(`${LEDGER}.0.0`);
+  });
+};
+
+/* The founding seat's wallet chooses the company's own proof server, recorded and in force once the act ends. */
+const proverChosen = async (company: Company): Promise<IntentCount> => {
+  const prover = proverAnswering();
+  const chosen = await runIntent(
+    'choose-company-prover',
+    {
+      name: 'choose-company-prover',
+      fields: { ...company.fields, prover: 'own', at: PROVER }
+    },
+    company,
+    ADA.person
+  ).finally(() => prover.mockRestore());
+  if (chosen.told['state'] !== 'in-force')
+    throw new Error(`the choice was left at ${JSON.stringify(chosen.told)}, not in force`);
+  return chosen;
+};
+
 /**
  * Counts the one action of the ones counted here that the count file at `url` lists, on a company of its own, at its
  * first size and at twice it. Call it where the file's tests are declared, once.
@@ -155,7 +187,8 @@ export function countedOnACompanyOfItsOwn(url: string): void {
     'create-vault': () => aVaultMoreCreated(company),
     'retire-vault': () => retireRaised(company),
     'one-off-payment': () => company.oneOffRaised(),
-    'grant-read': (at) => readGranted(company, at)
+    'grant-read': (at) => readGranted(company, at),
+    'choose-company-prover': () => proverChosen(company)
   };
   if (!Object.hasOwn(every, name)) throw new Error(`no action counted on a company of its own is named ${name}`);
   if (name === 'create-vault') beforeAll(() => keysGivenByTheFoundingSeat(company), 160_000);

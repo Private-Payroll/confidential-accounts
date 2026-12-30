@@ -7,9 +7,12 @@ import { canNoLongerLand } from 'vaults-core/midnight/intent-lifetime.js';
 import { attemptKey, PaymentJournalInStore, stepOfLine } from 'vaults-core/midnight/vault-journal.js';
 import { isALostPoolRace } from 'vaults-core/midnight/vault-pool.js';
 
+import type { Kept } from './in-flight-on-this-device.js';
+import { lineHere } from './line-paid-here.js';
 import { ownCallOnChain, type OwnCallSeen } from './own-call-on-chain.js';
 import type { NoteOnTheWire } from './vault-builder.js';
 import type { VaultChainView } from './vault-doors.js';
+import { vaultNotesHere } from './vault-notes-here.js';
 import {
   A_MERGE_CALL,
   A_PAYOUT,
@@ -302,12 +305,61 @@ async function refusedByTheChain(
 }
 
 /**
+ * Whether a kept payment can never land because its person was paid by another one, both read at one block. With its own
+ * notes held it is over; with one of them gone, only once the vault's record is brought to what the chain holds.
+ */
+async function paidByAnother(doors: PaymentSettlingDoors, vault: Hex, p: PaymentInFlight): Promise<boolean> {
+  const line = p.pays === undefined ? null : await lineHere(doors, vault, p.pays.leaf);
+  if (line?.paid !== true) return false;
+  const onChain = new Set(line.notes.map(lowerOf));
+  let everyNoteHeld = true;
+  for (const coin of [p.spent, ...(p.further ?? [])])
+    if (!onChain.has(lowerOf((await doors.builder.commitments({ vault, coin })).held))) everyNoteHeld = false;
+  if (everyNoteHeld) return true;
+  /* Its own change, or its own transaction, says it is this one that landed: that is settled by what the chain shows. */
+  if (p.change === null) {
+    const own = await ownPaymentOnChain(doors, vault, p);
+    if (own.of === 'landed' || own.of === 'cannot') return false;
+  } else {
+    const { output, held } = await doors.builder.commitments({ vault, coin: p.change });
+    const [seen] = await Promise.allSettled([notesAtABlockHere(doors, vault)]);
+    if (seen.status === 'rejected' || onChain.has(lowerOf(held))) return false;
+    if ((seen.value.everCreated ?? []).some((c) => bare(c) === bare(output))) return false;
+  }
+  const { of } = await vaultNotesHere(doors, vault);
+  return of === 'as-filed' || of === 'filed';
+}
+
+/**
  * Settles a payment this browser sent and has not yet recorded, by what the chain shows: landed, overtaken by another
- * step, or never landed. Nothing is recorded that the chain does not show.
+ * step, never landed, or its person paid by another payment. Nothing is recorded that the chain does not show.
  */
 export async function settlePaymentInFlight(doors: PaymentSettlingDoors, vault: Hex): Promise<PaymentSettled> {
   const p = await doors.inFlight.get(vault);
   if (p === null) return { state: 'none' };
+  try {
+    return await settledByTheChain(doors, vault, p);
+  } catch (e) {
+    if (!(e instanceof PaymentStillInFlight)) throw e;
+    if (!(await paidByAnother(doors, vault, p))) {
+      /* Whatever stops the act now, a service that proved this payment may still send it, unless its person is seen paid. */
+      if (doors.proving !== undefined && p.provedAt !== undefined && p.pays !== undefined)
+        if ((await lineHere(doors, vault, p.pays.leaf))?.paid !== true) doors.proving.takenUp(p.pays.leaf);
+      throw e;
+    }
+    await doors.inFlight.forget(vault, p.claim).catch(() => {
+      /* the next look settles it again */
+    });
+    return { state: 'paid-otherwise' };
+  }
+}
+
+/** What the chain shows of a kept payment itself. @throws PaymentStillInFlight while it may still land */
+async function settledByTheChain(
+  doors: PaymentSettlingDoors,
+  vault: Hex,
+  p: Kept<PaymentInFlight>
+): Promise<PaymentSettled> {
   const forget = () =>
     doors.inFlight.forget(vault, p.claim).catch(() => {
       /* the next look settles it again */

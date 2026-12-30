@@ -5,6 +5,7 @@ import { PaymentJournalInStore } from 'vaults-core/midnight/vault-journal.js';
 import { changeAfterSpending, mergedNoteOf } from 'vaults-core/midnight/vault-made-coins.js';
 import { describe, expect, it } from 'vitest';
 
+import { PROVED_HERE } from './payment-proved-where-chosen.js';
 import { DEPOSIT_TIME_TO_LIVE_MS } from './private-deposit-in-flight.js';
 import {
   ADA,
@@ -997,6 +998,23 @@ describe('A PRIVATE PAYMENT OUT', () => {
       [timed.unread, /never will/.test(timed.message)],
       'RED WHEN: a hold the time settles stops naming the time'
     ).toEqual([false, true]);
+
+    /* The same hold on a payment a service proved, read by an act that stops there, before it takes the payment up again. */
+    const unread = doors([view({ onChain: false, heldByCommittee: true, started: true, notes: undefined })]);
+    const kept = await unread.inFlight.get(VAULT);
+    const held: string[] = [];
+    const proving = { ...PROVED_HERE, takenUp: (leaf: string) => void held.push(leaf) };
+    for (const step of [kept!, { ...kept!, provedAt: 'https://prover.example.com' }])
+      await heldBy(
+        settlePaymentInFlight({ ...unread, proving, inFlight: { ...unread.inFlight, get: async () => step } }, VAULT)
+      );
+    expect(held, 'RED WHEN: the act ends without saying that the service could still send it').toEqual([
+      kept!.pays!.leaf
+    ]);
+    const paid = { ...unread.builder, lineAtABlock: async () => ({ paid: true, notes: [] }) };
+    const inFlight = { ...unread.inFlight, get: async () => ({ ...kept!, provedAt: 'https://prover.example.com' }) };
+    await heldBy(settlePaymentInFlight({ ...unread, builder: paid, proving, inFlight }, VAULT));
+    expect(held.length, 'RED WHEN: a person seen paid is said to be paid by a service still').toBe(1);
   });
 
   it("A PAYMENT THAT KEPT NO COIN, WHOSE NOTE A JOURNALLED MERGE SPENT, IS HELD WITHOUT A TIME WHILE THE TRANSFER THAT MADE THE MERGE'S COIN CANNOT BE READ", async () => {

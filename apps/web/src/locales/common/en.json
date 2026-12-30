@@ -564,6 +564,7 @@
   "proposal.act.why.not-raised": "The network does not hold this proposal raised yet, so there is nothing to act on and nothing was sent. Reload the page once the network shows it.",
   "proposal.act.why.outrun": "A signer was removed or replaced since this proposal was raised, so the network will not carry it out. Nothing was sent. Raise it again.",
   "proposal.act.why.other": "Your account refused this for a reason this page does not know, and shows it in its window. Nothing was sent. Read the reason there, and if it happens again, tell the company's other signers.",
+  "proposal.act.alsoPays": "If yours is the last approval needed, your wallet also pays it.",
   "changeThreshold.title": "Change approvals needed",
   "changeThreshold.description": "Choose how many of the signers must approve each payment.",
   "changeThreshold.label": "Approvals the company asks for",
@@ -812,5 +813,16 @@
   "signers.code.readOutWhy": "Ask them to read out the fingerprint their wallet shows, and compare it with the one your account showed. Your account proposes their seat only for the request that fingerprint names.",
   "signers.code.raise": "Propose their seat",
   "signers.code.filed": "{name}'s request is filed. Compare the fingerprint they read out with the one your account showed, then propose their seat here.",
-  "signers.code.raised": "The proposal to seat {name} is raised with your approval. The other signers approve it from their own accounts; {name}'s own wallet then takes the seat."
+  "signers.code.raised": "The proposal to seat {name} is raised with your approval. The other signers approve it from their own accounts; {name}'s own wallet then takes the seat.",
+  "proving.service.own": "the company's own server at {at}",
+  "proving.service.hosted": "{name}'s service",
+  "proving.line.private": "Proved by {service}. It sees who is paid, how much, and this vault's secret. The secret shows what the vault holds and its private payments and deposits, past and future, until the vault has a new secret. It cannot pay anybody the signers did not approve.",
+  "proving.line.public": "Proved by {service}. It sees who is paid and how much. It cannot pay anybody the signers did not approve.",
+  "proving.line.unread": "The company's choice of where payments are proved could not be read, so this device proves them.",
+  "proving.box": "Prove on this device this time.",
+  "proving.box.says": "Nothing about these payments is given to a server to be proved. Allow a few minutes for each person.",
+  "proving.sent": "A payment may still go through until the payment window closes: your wallet or the proving service may send it. Do not pay these people any other way until then, or they could be paid twice. Paying from this same proposal never pays anybody twice.",
+  "proving.chosenBy": "Chosen by {seat}, an admin.",
+  "proving.chosenByYou": "Chosen by you.",
+  "oneOff.maybeSent.look": "Pay it from Proposals, on the same proposal. A new one-off payment would be another payment and could pay them twice."
 }

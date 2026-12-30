@@ -189,6 +189,12 @@ const keptRunsStillTied = (
   return kept.filter((r) => believed.includes(r));
 };
 
+/** When the anchor of a batch landed, by its block's time, and whether a recovery moved the records in that block or since. */
+export interface BatchLanded {
+  readonly at: number;
+  readonly recoveredSince: boolean;
+}
+
 /** **THE HEAD EACH BATCH LEFT**, as this device checked it from where it started (`kept`), and what each head says. */
 export const headsHere = (
   doors: Pick<HeldDoors, 'accountId' | 'tree' | 'builder'>,
@@ -235,6 +241,13 @@ export const headsHere = (
       await nextPageRead(doors, read, base);
     }
   };
+  /** When a batch's anchor landed, and whether a recovery came with it or after it; null for one not shown to have landed. */
+  const landedOf = async (batch: number): Promise<BatchLanded | null> => {
+    await headsBefore([batch]);
+    const l = landedFrom(batch);
+    if (l === null) return null;
+    return { at: l.at, recoveredSince: landed.slice(landed.indexOf(l)).some((x) => x.recovered === true) };
+  };
   const seqOfHead = (h: string): number | null => {
     const asked = h.toLowerCase();
     if (asked === EMPTY_HEAD) return -1;
@@ -256,6 +269,7 @@ export const headsHere = (
     base,
     headsBySeq,
     landedFrom,
+    landedOf,
     headsBefore,
     headsBackTo,
     /** What the device keeps of the heads before its start after this read: null when this read found none to add. */

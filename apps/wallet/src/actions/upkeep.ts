@@ -4,6 +4,7 @@
  */
 import { type Hex, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
+import type { ManifestEntry } from 'vaults-core/midnight/record-manifest.js';
 import { WIRE_RECORDS } from 'vaults-core/midnight/sealed-record-wire.js';
 import { mayFile } from 'vaults-core/midnight/seat-directory.js';
 import { type KeyRotated } from 'vaults-web-shared/company-key-here.js';
@@ -11,6 +12,7 @@ import { rotateTheCompanyKeyHere } from 'vaults-web-shared/company-key-sealed.js
 import { withCompanyKeys } from 'vaults-web-shared/governed-call-on-device.js';
 import { grantsWrappedAgainHere } from 'vaults-web-shared/grants-filed-here.js';
 import { withoutOwedEntry } from 'vaults-web-shared/keyring-blob.js';
+import { displacedToTell } from 'vaults-web-shared/own-number-taken-here.js';
 import { sealPoliciesToNewSignersHere } from 'vaults-web-shared/policies-resealed-here.js';
 import { keepRecoveryWindowHere, recoveryWindowHere } from 'vaults-web-shared/recovery-window-here.js';
 import { readsJoinedIn } from 'vaults-web-shared/sealed-store-reach.js';
@@ -293,6 +295,22 @@ const whatIsLeftShown = (ctx: StepContext, offers: readonly string[], seats: rea
   if (seats.length > 0) ctx.show({ key: 'act.upkeep.left.seat-rights-unread', values: { seats: seats.join(', ') } });
 };
 
+/* What is said of a filing another took the place of, by the kind of its record. */
+const REPLACED_WORDS: Readonly<Record<string, string>> = Object.freeze({
+  person: 'act.upkeep.left.replaced-person',
+  vendor: 'act.upkeep.left.replaced-person',
+  policy: 'act.upkeep.left.replaced-setting',
+  grants: 'act.upkeep.left.replaced-readers',
+  roster: 'act.upkeep.left.replaced-signers',
+  directory: 'act.upkeep.left.replaced-signers',
+  run: 'act.upkeep.left.replaced-run',
+  'vault-info': 'act.upkeep.left.replaced-vault-setting',
+  'spending-policy': 'act.upkeep.left.replaced-vault-setting'
+});
+/* A vault's own records are filed by this wallet, never by a press, so nobody is told to make one again. */
+const replacedWords = ({ store, kind }: Pick<ManifestEntry, 'store' | 'kind'>): string =>
+  store === 'vault' ? 'act.upkeep.left.replaced-vault' : (REPLACED_WORDS[kind] ?? 'act.upkeep.left.replaced-record');
+
 const ROTATED: ReadonlySet<KeyRotated['state']> = new Set(['rotated', 'rotated-elsewhere']);
 const LEFT_FOR_LATER: ReadonlySet<KeyRotated['state']> = new Set(['not-rotated', 'filed-not-anchored', 'waits']);
 const NOT_YET_ANCHORED = /not yet anchored/u;
@@ -493,6 +511,9 @@ export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { rea
         if (e instanceof ActionStopped) throw e;
         left();
       }
+      const replaced = displacedToTell(r.accountId);
+      if (replaced.length > 0) left();
+      for (const key of new Set(replaced.map(replacedWords))) ctx.show({ key });
       w.rethrow();
       const window = await keepRecoveryWindowHere(
         r.accountId,
@@ -506,6 +527,7 @@ export function upkeepSteps(company: UpkeepCompany, reach: UpkeepReach, o: { rea
       w.rethrow();
       ctx.tell({ upkeep: partial ? UPKEEP.partial : UPKEEP.done, anchored });
       await seatsNeverTakenLetGo(ctx, r);
+      return replaced.length > 0 ? 'not-finished' : undefined;
     }
   };
 

@@ -72,8 +72,10 @@ function StepRow({ step, n }: { readonly step: StepShown; readonly n: number }):
                 </TraceDescription>
               )}
               {doing !== undefined && (
-                <TraceDescription role="status" data-step-doing={doing}>
-                  {t(`act.step.doing.${doing}`)}
+                <TraceDescription role="status" data-step-doing>
+                  {typeof doing === 'string'
+                    ? t(`act.step.doing.${doing}`)
+                    : t('act.step.doing.proving-at-service', { service: doing.provingAt })}
                 </TraceDescription>
               )}
               {note !== null && <TraceDescription>{t(`act.step.note.${note}`)}</TraceDescription>}

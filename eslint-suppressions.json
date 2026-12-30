@@ -142,14 +142,6 @@
       "count": 1
     }
   },
-  "apps/wallet/src/actions/actions-each-count-file-runs.test-support.ts": {
-    "comments/at-most-two-lines": {
-      "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/wallet/src/actions/an-upkeep-leaves-what-its-batch-did-not-file.test.ts": {
     "comments/at-most-two-lines": {
       "count": 1
@@ -1319,14 +1311,6 @@
       "count": 1
     }
   },
-  "apps/web/src/actions/approve.tsx": {
-    "comments/at-most-two-lines": {
-      "count": 1
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
   "apps/web/src/actions/change-threshold.tsx": {
     "comments/at-most-two-lines": {
       "count": 2
@@ -2017,14 +2001,6 @@
     }
   },
   "apps/web/src/screens/roles.tsx": {
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "apps/web/src/screens/service.tsx": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
     "simple-import-sort/imports": {
       "count": 1
     }
@@ -3803,23 +3779,6 @@
     },
     "comments/at-most-two-lines": {
       "count": 2
-    },
-    "simple-import-sort/imports": {
-      "count": 1
-    }
-  },
-  "packages/web-shared/src/a-payout-is-built-with-every-note-chosen.test.ts": {
-    "@typescript-eslint/array-type": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 10
-    },
-    "comments/at-most-two-lines": {
-      "count": 1
     },
     "simple-import-sort/imports": {
       "count": 1

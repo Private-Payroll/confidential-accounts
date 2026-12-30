@@ -38,6 +38,7 @@ import type { DeviceRecords, DeviceSigner } from './deposit-on-device.js';
 import { believedIn, memberHere, replaysOf } from './directory-replayed-here.js';
 import { type DirectoryReplaysKept } from './directory-replays-kept.js';
 import type { AccountDeployed } from './governed-call-builder.js';
+import type { BatchLanded } from './held-heads-here.js';
 import { removedWithRetirementOwed } from './key-change-owed.js';
 import { type HeldForReading } from './keys-by-purpose.js';
 import { mayEnterItsOwnHere, unenteredSaidIn } from './own-filing-unentered.js';
@@ -198,6 +199,10 @@ export type RecordsHeldHere = RecordsHeld & {
    * started later; null when no header the service gives makes it. A removal's boundary is judged there.
    */
   readonly seqAtHead?: (head: string) => Promise<number | null>;
+  /** When a batch's anchor landed and whether a recovery came since (`headsHere`); null for one not shown to have landed. */
+  readonly landedOf?: (batch: number) => Promise<BatchLanded | null>;
+  /** The time of the block a recovery last moved the records in, or null while none has. */
+  readonly lastRecovery?: number | null;
 } & FirstAnchorSeats;
 
 /**
@@ -220,7 +225,10 @@ export interface DirectoryHere {
   /** The company's records as the head on chain holds them for this read: what every record read here is believed by. */
   readonly records: RecordsHeld &
     FirstAnchorSeats &
-    Pick<RecordsHeldHere, 'checkedFrom' | 'leaving' | 'leftUnchecked' | 'seqAtHead' | 'held'>;
+    Pick<
+      RecordsHeldHere,
+      'checkedFrom' | 'leaving' | 'leftUnchecked' | 'seqAtHead' | 'landedOf' | 'lastRecovery' | 'held'
+    >;
   readonly dir: Directory;
   readonly holders: AccountHoldersRead;
   /** The leaf the account's own `signerLeaf` makes of each entry's opening for this read, null for one not asked. */

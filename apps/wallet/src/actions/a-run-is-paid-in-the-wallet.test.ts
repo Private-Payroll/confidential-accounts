@@ -149,6 +149,7 @@ const { LegStopped } = await import('vaults-web-shared/leg-paid-here.js');
 const { PaymentLandedUnrecorded, PaymentNotYetSeen, PaymentRefusedOnChain, PaymentStillInFlight } =
   await import('vaults-web-shared/vault-payment-in-flight.js');
 const { RunNotChargedHere } = await import('vaults-web-shared/run-charged-here.js');
+const { NotProvedHere } = await import('vaults-web-shared/payment-proved-where-chosen.js');
 const { StepOvertaken } = await import('vaults-web-shared/vault-step-out-refused.js');
 const { PublicPaymentNotYetSeen } = await import('vaults-web-shared/vault-public-payout.js');
 const { pureCircuits: P } = await import('vaults-contracts/account');
@@ -406,6 +407,9 @@ describe('THE WINDOW SHOWS THE RUN AS THE PAGE GAVE IT, AND WHAT ITS FORM MAKES 
     expect(unmerged).toContain('act.pay-run.shown.no-merge');
     expect(unmerged).not.toContain('act.pay-run.shown.merge');
     expect(WORDS['act.pay-run.shown.pay']).not.toMatch(/merg/u);
+    /* RED WHEN: a press with the box ticked says nothing of it before the passkey, or one without it says it was. */
+    expect(keys).not.toContainEqual(['act.prove-here.shown', 'page']);
+    expect((await action().shown(intent({ provedOn: 'device' }))).map((l) => l.key)).toContain('act.prove-here.shown');
     const publicly = (await action().shown(intent({ form: 'public' }))).map((l) => l.key);
     /* RED WHEN: a run paid publicly is shown without saying the addresses and amounts go on a record anyone can read. */
     expect(publicly).toContain('act.pay-run.shown.public');
@@ -484,25 +488,20 @@ describe('AN APPROVED RUN IS PAID THROUGH THE ONE PAYMENT PATH', () => {
     const { doors, leg } = firstPaid();
     expect(leg).toMatchObject({ runId: 'run_1', accountId: 'acc_1', which: { asset: TEST_TOKEN, form: 'shielded' } });
     expect(leg.retry).toBeUndefined();
-    /* RED WHEN: the leg is paid from records read anywhere but the one door, or without the merge check and the paid read. */
+    /* RED WHEN: the leg is paid from records read anywhere but the one door, or without the merge check. */
     expect(typeof leg.records.payments.read).toBe('function');
-    expect(typeof doors.paidYet).toBe('function');
     expect(await doors.mergesProvedHere?.()).toBe(true);
     expect(told).toMatchObject({ state: 'paid', paid: 2, owed: 0, charge: 'charged', approvals: 2, needed: 2 });
   });
 
-  it('pays a public leg, asking the chain the wallet reads whether each payment is recorded', async () => {
+  it('pays a public leg by the same path', async () => {
     t.run = RAISED(PUBLIC_LEG, 'unshielded');
     t.rounds = [roundOf('prp_leg', 'unshielded')];
     t.order = ORDER({ form: 'unshielded' });
     const told = await run(intent({ form: 'public' }));
-    const { doors, leg } = firstPaid();
+    const { leg } = firstPaid();
+    /* RED WHEN: a public leg is paid as a private one. */
     expect(leg.which).toEqual({ asset: TEST_TOKEN, form: 'unshielded' });
-    /* RED WHEN: a public payment is asked about by anything but the account's own record of payments, read here. */
-    const payment = setFirst(t.order, 'the order').payments[0]!;
-    expect(await doors.paidYet(payment)).toBe(false);
-    t.held = [hexOf(P.paidMovementOf(Buffer.from(payment.leaf, 'hex')))];
-    expect(await doors.paidYet(payment)).toBe(true);
     expect(told).toMatchObject({ state: 'paid' });
     /* RED WHEN: a run paid whole is listed as anything but done. */
     expect(new Set(ended)).toEqual(new Set(['done']));
@@ -690,6 +689,12 @@ describe('A RUN THAT STOPS PART WAY SAYS WHO WAS PAID, AND PAYING AGAIN PAYS ONL
       throw new PaymentNotYetSeen(VAULT, 'gone');
     };
     expect((await stopped(intent())).key).toBe('act.pay-run.why.payment-not-seen');
+    t.payAnswer = async () => {
+      throw new NotProvedHere({ service: 'https://prover.acme.example', why: 'answered-otherwise' });
+    };
+    const unproved = await stopped(intent());
+    expect(unproved.key).toBe('act.pay-run.why.not-proved');
+    expect(unproved.values!['says']).toMatch(/was sent the payment and answered without a proof/u);
     t.payAnswer = async () => {
       throw new Error('the vault holds too little. Nothing was sent.');
     };

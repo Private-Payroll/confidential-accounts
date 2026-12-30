@@ -3,6 +3,7 @@ import type { ActRequest } from 'midnight-identity/profile/request';
 import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import { describe, expect, it } from 'vitest';
 
+import { WORDS } from './a-company-reach.test-support.js';
 import type { Asks } from './action-run-shapes.js';
 import type { ActionDefinition, ActionStep, Held, StepContext, Words } from './definition.js';
 import { runAction } from './run.js';
@@ -225,5 +226,38 @@ describe('the fee question comes after a hand-over, once', () => {
     /* RED WHEN: the fee question's room after a hand-over lets the read question in too. */
     expect(asks).toBe(0);
     expect(ended).toEqual([expect.objectContaining({ ended: 'stopped' })]);
+  });
+});
+
+describe('whether a payment is proved on this device after all', () => {
+  it("is asked as that question, before a hand-over or after one, and the answer is the step's", async () => {
+    const asked: (string | undefined)[] = [];
+    const answers: (boolean | undefined)[] = [];
+    const ended = await ranWith(
+      async (c) => {
+        answers.push(await c.proveHereInstead?.(LINES));
+        c.sentByTheWallet();
+        answers.push(await c.proveHereInstead?.(LINES));
+      },
+      async (_lines, _cut, asks) => {
+        asked.push(asks);
+        return asked.length === 1;
+      }
+    );
+    /* RED WHEN: the question is refused once a payment was handed over, or shown as another one. */
+    expect([asked, answers]).toEqual([
+      ['prove-here', 'prove-here'],
+      [true, false]
+    ]);
+    expect(ended).toEqual([expect.objectContaining({ ended: 'done' })]);
+  });
+
+  it('is no where the window cannot ask, and the window has words for it', async () => {
+    const answers: (boolean | undefined)[] = [];
+    await ranWith(async (c) => void answers.push(await c.proveHereInstead?.(LINES)));
+    /* RED WHEN: a payment comes to this device with nobody asked. */
+    expect(answers).toEqual([false]);
+    for (const part of ['title', 'lede', 'more', 'button', 'stop-why'])
+      expect(WORDS[`act.confirm.prove-here-${part}`], part).toBeTypeOf('string');
   });
 });

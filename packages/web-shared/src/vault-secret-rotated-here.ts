@@ -1,5 +1,5 @@
-/** Changes a vault's secret after a removal, or for a seat with no copy on the chain, doing only what the chain says is
- * owed; raising needs `may: 'raise'`, a person's press, and `'finish'` only sets an approved run and writes its copies. */
+/** Changes a vault's secret where the chain says a change is owed, or where a signer asked for one; raising needs
+ * `may: 'raise'`, a person's press, and `'finish'` only sets an approved run and writes its copies. */
 import { type Hex, HEX64, signingPublicKeyOf } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import {
@@ -28,9 +28,10 @@ import {
   secretRunApprovedHere,
   secretSetHere
 } from './vault-secret-run.js';
-import { heldSecretsOf, NEW_SECRET_SUMMARY, runLive } from './vault-secret-run-record.js';
+import { heldSecretsOf, NEW_SECRET_SUMMARY, noOtherRunStanding, runLive } from './vault-secret-run-record.js';
 import { ownChainSecret } from './vault-secret-to-spend.js';
 import { approvedHere, standingNow, type StartStanding } from './vault-start-steps.js';
+import { AnotherSecretOpen } from './vault-start-stops.js';
 import {
   OWED_ON_THE_CHAIN,
   seatsWithNoCopyOnTheChain,
@@ -46,10 +47,18 @@ interface VaultRotationDoors extends CreateVaultDoors, Pick<RotationDoors, 'leav
 /** `raise`: a person's press, which may raise a new secret run. `finish`: the upkeep, which never raises or approves. */
 type RotationMay = 'raise' | 'finish';
 
+/** A change nothing requires: asked for on this press, or raised on an earlier one and finished while there is time. */
+interface NotRequired {
+  /** A signer asked for a new secret, so one is made though nothing is owed; one press sets one at most. */
+  readonly asked?: boolean;
+  /** Whether the action has time left to set a secret and write a copy for each of `readers`. Absent, it has. */
+  readonly timeFor?: (readers: number) => boolean;
+}
+
 /** Where one vault's secret change stands after a press. */
 type RotationOutcome =
   | { readonly state: 'not-owed' | 'rotated' }
-  | { readonly state: 'waits' | 'not-this-seat' | 'owed' | 'not-rotated'; readonly why: string }
+  | { readonly state: 'waits' | 'not-this-seat' | 'owed' | 'not-rotated' | 'already-open'; readonly why: string }
   | { readonly state: 'awaiting-approvals'; readonly approvals: number; readonly needed: number };
 
 /** What became of one vault's secret. `did` names each step taken on this press. */
@@ -82,7 +91,7 @@ interface RotationRead {
 
 /** What a vault's secret still needs, from the chain and the company's records. */
 type SecretOwed =
-  | { readonly owed: 'nothing' }
+  | { readonly owed: 'nothing'; readonly read: RotationRead }
   | { readonly owed: 'not-started' }
   | { readonly owed: 'copies'; readonly read: RotationRead }
   | { readonly owed: 'file'; readonly read: RotationRead }
@@ -184,7 +193,7 @@ async function vaultSecretOwedHere(doors: CreateVaultDoors, vault: Hex): Promise
     set: () => whenTheSecretWasSetHere(doors, vault, commitment),
     uncopied: () => seatsWithNoCopyOnTheChain(copyOf, vault, state, readers)
   });
-  if (must === null) return { owed: 'nothing' };
+  if (must === null) return { owed: 'nothing', read };
   if (must.why === 'behind-the-chain') return { owed: 'count', read };
   return {
     owed: 'new-run',
@@ -348,7 +357,8 @@ async function carriedWhenMet(
   vault: Hex,
   from: StartStanding,
   run: RunSecret,
-  may: RotationMay
+  may: RotationMay,
+  timeFor?: NotRequired['timeFor']
 ): Promise<Carried> {
   let at = from;
   let r = at.standing.secret?.run ?? null;
@@ -366,13 +376,22 @@ async function carriedWhenMet(
     r = at.standing.secret?.run ?? r;
   }
   if (r.approvals < r.needed) return { state: 'awaiting-approvals', approvals: r.approvals, needed: r.needed };
+  if (timeFor?.(run.readers.length) === false)
+    return {
+      state: 'owed',
+      why: 'it is approved, and too little of this action is left to set it; pressing again does'
+    };
   at = await secretSetHere(doors, vault, at, run, r);
   await everyCopyWritten(doors, vault, at, at.run!, run);
   return { state: 'carried' };
 }
 
-/** An approved run this wallet made, set and written (the upkeep's carry); null when this wallet keeps none. */
-async function keptRunCarried(doors: CreateVaultDoors, vault: Hex, read: RotationRead): Promise<Carried | null> {
+/** The run of the next secret this wallet made and keeps, and where it stands; null when this wallet keeps none. */
+async function keptRunHere(
+  doors: CreateVaultDoors,
+  vault: Hex,
+  read: RotationRead
+): Promise<{ readonly at: StartStanding; readonly run: RunSecret } | null> {
   const secret = await keptNextSecret(doors, vault, read);
   if (secret === null) return null;
   const earlier = await heldSecretsOf(doors, vault);
@@ -381,38 +400,110 @@ async function keptRunCarried(doors: CreateVaultDoors, vault: Hex, read: Rotatio
   const kept = probe.run === undefined ? null : await treeHere(doors, vault, lower(probe.run.commitment));
   if (kept === null || kept.secret !== secret) return null;
   const run: RunSecret = { secret, readers: kept.readers, previous: kept.previous, earlier };
-  return carriedWhenMet(doors, vault, await standingNow(doors, vault, run), run, 'finish');
+  return { at: await standingNow(doors, vault, run), run };
+}
+
+/** An approved run this wallet made, set and written (the upkeep's carry); null when this wallet keeps none. */
+async function keptRunCarried(doors: CreateVaultDoors, vault: Hex, read: RotationRead): Promise<Carried | null> {
+  const kept = await keptRunHere(doors, vault, read);
+  return kept === null ? null : carriedWhenMet(doors, vault, kept.at, kept.run, 'finish');
 }
 
 /**
  * Raises the vault's next secret run, then carries it when its approvals are met on this press. The wallet's next
  * record is kept again wrapped to the readers the run was raised with, which are read again at the raise.
  */
-async function raisedAndCarried(doors: CreateVaultDoors, vault: Hex, read: RotationRead): Promise<Carried> {
+async function raisedAndCarried(
+  doors: CreateVaultDoors,
+  vault: Hex,
+  read: RotationRead,
+  timeFor?: NotRequired['timeFor']
+): Promise<Carried> {
   const secret = await nextSecretKept(doors, vault, read);
   const raised = await raiseASecretRunHere(doors, vault, secret);
   await nextRecordKept(doors, vault, read.newest!, secret, raised.run.readers);
-  return carriedWhenMet(doors, vault, raised.at, raised.run, 'raise');
+  return carriedWhenMet(doors, vault, raised.at, raised.run, 'raise', timeFor);
 }
 
+/** Finishes a change nothing requires once it is approved; one that waits, has closed or cannot be read is left, and owes nothing. */
+async function notRequiredFinished(
+  doors: CreateVaultDoors,
+  vault: Hex,
+  read: RotationRead,
+  timeFor: NotRequired['timeFor']
+): Promise<Carried | null> {
+  const kept = await keptRunHere(doors, vault, read).catch(() => {
+    /* Nothing requires this change, so one that cannot be read now holds no action up: a later one reads it again. */
+    return null;
+  });
+  const r = kept?.at.standing.secret?.run ?? null;
+  if (kept === null || r === null || !runLive(r) || r.approvals < r.needed) return null;
+  if (timeFor?.(kept.run.readers.length) === false) return null;
+  return carriedWhenMet(doors, vault, kept.at, kept.run, 'finish');
+}
+
+/** Raises the new secret a signer asked for, or goes on with the one this wallet raised. A change open already is looked for before a secret is made. */
+async function askedForHere(
+  doors: CreateVaultDoors,
+  vault: Hex,
+  read: RotationRead,
+  timeFor: NotRequired['timeFor']
+): Promise<Carried> {
+  if ((await keptNextSecret(doors, vault, read)) === null)
+    await noOtherRunStanding(doors, vault, await standingNow(doors, vault), null);
+  return raisedAndCarried(doors, vault, read, timeFor);
+}
+
+/** What a step did, as `did` names it. */
+const DID = {
+  copies: 'copies written',
+  filed: 'new secret filed',
+  set: 'new secret set',
+  counted: 'filed again for the removals counted'
+} as const;
+
 /** One vault: the owed function, then its step, until nothing is owed or a step waits. */
-async function oneVaultRotatedHere(doors: CreateVaultDoors, vault: Hex, may: RotationMay): Promise<VaultSecretRotated> {
+async function oneVaultRotatedHere(
+  doors: CreateVaultDoors,
+  vault: Hex,
+  may: RotationMay,
+  notRequired: NotRequired
+): Promise<VaultSecretRotated> {
   const did: string[] = [];
+  const changed = (): boolean => did.some((d) => d !== DID.counted);
   const out = (o: RotationOutcome): VaultSecretRotated => ({ vault, did, ...o });
   try {
     for (let step = 0; step < 6; step += 1) {
       const owed = await vaultSecretOwedHere(doors, vault);
-      if (owed.owed === 'nothing' || owed.owed === 'not-started')
-        return out({ state: did.length === 0 ? 'not-owed' : 'rotated' });
+      if (owed.owed === 'not-started') return out({ state: 'not-owed' });
+      if (owed.owed === 'nothing') {
+        const more = changed()
+          ? null
+          : may === 'finish'
+            ? await notRequiredFinished(doors, vault, owed.read, notRequired.timeFor)
+            : notRequired.asked === true
+              ? await askedForHere(doors, vault, owed.read, notRequired.timeFor)
+              : null;
+        /* Finishing an earlier change is not the secret asked for, which this press then says it did not make. */
+        if (more === null && notRequired.asked === true && !did.includes(DID.set))
+          return out({
+            state: 'not-rotated',
+            why: 'an earlier change was finished; pressing again makes a new secret'
+          });
+        if (more === null) return out({ state: did.length === 0 ? 'not-owed' : 'rotated' });
+        if (more.state !== 'carried') return out(more);
+        did.push(DID.set);
+        continue;
+      }
       if (owed.owed === 'copies') {
         await copiesWrittenHere(doors, vault, owed.read);
-        did.push('copies written');
+        did.push(DID.copies);
         continue;
       }
       if (owed.owed === 'file') {
         const no = await chainsSecretFiledHere(doors, vault, owed.read);
         if (no !== null) return out({ state: 'owed', why: no });
-        did.push('new secret filed');
+        did.push(DID.filed);
         continue;
       }
       if (owed.owed === 'count') {
@@ -429,7 +520,7 @@ async function oneVaultRotatedHere(doors: CreateVaultDoors, vault: Hex, may: Rot
               owed.read.removals
             )
           );
-        did.push('filed again for the removals counted');
+        did.push(DID.counted);
         continue;
       }
       const carried =
@@ -442,14 +533,15 @@ async function oneVaultRotatedHere(doors: CreateVaultDoors, vault: Hex, may: Rot
           why: `${owed.why}; a signer who stays changes it by pressing to change the vault's secret`
         });
       if (carried.state !== 'carried') return out(carried);
-      did.push('new secret set');
+      did.push(DID.set);
     }
     return out({
       state: 'not-rotated',
       why: "the vault's secret change did not settle on this press; pressing again goes on from where it stopped"
     });
   } catch (e) {
-    return out({ state: 'not-rotated', why: messageOf(e) });
+    const open = notRequired.asked === true && e instanceof AnotherSecretOpen;
+    return out({ state: open ? 'already-open' : 'not-rotated', why: messageOf(e) });
   }
 }
 
@@ -484,12 +576,12 @@ async function waitsHere(
 export const heldForItsSecret = <D extends VaultOnChainDoors>(doors: D, retired: readonly Hex[]): D =>
   retired.length === 0 ? doors : { ...doors, retiredAdmitted: retired.map(lower) };
 
-/** Changes every vault's secret after a removal from a staying signer's device; a vault that cannot go on says why and the others do. */
+/** Changes each vault's secret where a change is owed or asked for, from a seated signer's device; a vault that cannot go on says why and the others do. */
 export async function vaultSecretsRotatedHere(
   given: VaultRotationDoors,
   vaults: readonly Hex[],
   may: RotationMay,
-  o: { readonly leaf?: string; readonly retired?: readonly Hex[] } = {}
+  o: NotRequired & { readonly leaf?: string; readonly retired?: readonly Hex[] } = {}
 ): Promise<readonly VaultSecretRotated[]> {
   const doors = heldForItsSecret(given, o.retired ?? []);
   let waited: Awaited<ReturnType<typeof waitsHere>>;
@@ -501,6 +593,6 @@ export async function vaultSecretsRotatedHere(
   if (waited !== null) return vaults.map((vault) => ({ vault, did: [], ...waited! }));
   doors.vaultsHere?.declare(vaults);
   const out: VaultSecretRotated[] = [];
-  for (const vault of vaults) out.push(await oneVaultRotatedHere(doors, lower(vault), may));
+  for (const vault of vaults) out.push(await oneVaultRotatedHere(doors, lower(vault), may, o));
   return out;
 }

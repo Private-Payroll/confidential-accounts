@@ -4,16 +4,30 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { MaintenanceUpdate } from '@midnightntwrk/ledger-v9';
 import { LedgerTransaction, type ProofProvider, type UnprovenTx } from '@midnightntwrk/midnight-js-types';
 import { ACCOUNT_CIRCUIT_TABLE } from 'vaults-core/midnight/deferral.js';
 import { contractProviders } from 'vaults-core/midnight/providers.js';
 import {
   type EntryPointsAt,
   remoteProverOfNoSecret,
+  remoteProverOfPayments,
   SecretProvedOnlyOnTheDevice
 } from 'vaults-core/midnight/remote-prover.js';
 import { VAULT_CIRCUIT_TABLE } from 'vaults-core/midnight/vault-contract.js';
-import { type Call, callsIn } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
+import {
+  aCoinMadeAndSpent,
+  aCoinPaid,
+  aCoinSpent,
+  aCoinToAPerson,
+  aPersonsCoinMadeAndSpent,
+  aPersonsCoinSpent,
+  aPublicCoinSpent,
+  aPublicCoinToAPerson,
+  type Beside,
+  type Call,
+  callsIn
+} from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -109,8 +123,10 @@ describe('WHICH CIRCUITS CARRY A SECRET IS WHAT THE COMPILER RECORDS EACH ONE KE
 });
 
 const ACCOUNT = 'c45b42a29a08ded3c9400cab83d9454b83e122a953848aad1f97a36cd135d996';
+const holding = (calls: readonly Call[], beside: Beside = {}): UnprovenTx =>
+  LedgerTransaction.seal('v9', 'Unproven', callsIn(calls, beside));
 const unproven = (calls: readonly Call[], second?: readonly Call[]): UnprovenTx =>
-  LedgerTransaction.seal('v9', 'Unproven', callsIn(calls, second === undefined ? {} : { secondIntent: second }));
+  holding(calls, second === undefined ? {} : { secondIntent: second });
 
 let asked = 0;
 let server: Server;
@@ -156,22 +172,21 @@ const deployed: EntryPointsAt = async (address) =>
     [PROBE]: ['issuePublic', 'wrap', 'deposit', 'pay']
   })[address] ?? null;
 
-/** A remote prover that counts what it is asked, behind the guard, the chain read through `deployed`. */
-const guarded = (): ProofProvider =>
-  remoteProverOfNoSecret(
-    {
-      supportedEras: ['v9'],
-      proveTx: async () => {
-        asked += 1;
-        return Promise.reject(new Error('not proved in this test'));
-      }
-    },
-    deployed
-  );
+/** A remote prover that counts what it is asked. */
+const counting: ProofProvider = {
+  supportedEras: ['v9'],
+  proveTx: async () => {
+    asked += 1;
+    return Promise.reject(new Error('not proved in this test'));
+  }
+};
 
-/** The circuits a refusal names, or what came back when it was not the refusal. */
+/** It behind the guard, the chain read through `deployed`. */
+const guarded = (): ProofProvider => remoteProverOfNoSecret(counting, deployed);
+
+/** The parts a refusal names, or what came back when it was not the refusal. */
 const refusedFor = (answer: unknown): unknown =>
-  answer instanceof SecretProvedOnlyOnTheDevice ? answer.circuits : answer;
+  answer instanceof SecretProvedOnlyOnTheDevice ? answer.parts : answer;
 
 const sent = async (prover: ProofProvider, tx: UnprovenTx): Promise<{ asked: number; answer: unknown }> => {
   asked = 0;
@@ -214,6 +229,28 @@ describe("THE SERVICE'S REMOTE PROVER IS NEVER HANDED A CALL IT CANNOT SHOW CARR
     ]);
   });
 
+  it("refuses the network fee's own proof and a person's coin beside a call that carries no secret", async () => {
+    const free: readonly Call[] = [[ACCOUNT, 'closeDeadProposal']];
+    /* RED WHEN: a proof made with a person's fee key or coin key is asked of the prover the service was given. */
+    expect(await sent(guarded(), holding(free, { dustRegistered: true }))).toMatchObject({
+      asked: 0,
+      answer: { parts: ["the network fee's own part"] }
+    });
+    for (const beside of [
+      { guaranteedOffer: aPersonsCoinSpent(1n) },
+      { fallibleOffer: aPersonsCoinSpent(1n, 1) },
+      { guaranteedOffer: aPersonsCoinMadeAndSpent() }
+    ])
+      expect(await sent(guarded(), holding(free, beside))).toMatchObject({
+        asked: 0,
+        answer: { parts: ["a person's own coin"] }
+      });
+    /* RED WHEN: a contract's own coin, or an empty fee, is refused as though a person's key were in it. */
+    expect(
+      (await sent(guarded(), holding(free, { nothingMoved: true, guaranteedOffer: aCoinSpent(1n, VAULT) }))).asked
+    ).toBe(1);
+  });
+
   it('still sends a call into the account that carries no secret to the remote prover', async () => {
     const { asked: reached, answer } = await sent(guarded(), unproven([[ACCOUNT, 'closeDeadProposal']]));
     /* RED WHEN: the refusal reaches circuits that carry no secret, and the service can prove nothing remotely. */
@@ -252,5 +289,159 @@ describe("THE SERVICE'S REMOTE PROVER IS NEVER HANDED A CALL IT CANNOT SHOW CARR
     /* RED WHEN: the guard changes what the remote prover is asked, or claims eras it does not serve. */
     expect(seen).toEqual([tx, { timeout: 5 }]);
     expect(prover.supportedEras).toEqual(['v9']);
+  });
+});
+
+const PAYING: Readonly<Record<string, { readonly calls: readonly Call[]; readonly beside: Beside }>> = {
+  payout: {
+    calls: [
+      [VAULT, 'payout'],
+      [ACCOUNT, 'recordPaymentFromVault']
+    ],
+    beside: { guaranteedOffer: aCoinSpent(3n, VAULT).merge(aCoinPaid(1n)).merge(aCoinPaid(2n, VAULT)) }
+  },
+  payoutUnshielded: {
+    calls: [
+      [VAULT, 'payoutUnshielded'],
+      [ACCOUNT, 'recordPaymentFromVault']
+    ],
+    beside: { fallibleUnshieldedOffer: aPublicCoinToAPerson() }
+  },
+  batchPayout: {
+    calls: [
+      [VAULT, 'batchPayout'],
+      [ACCOUNT, 'recordBatchFromVault']
+    ],
+    beside: { guaranteedOffer: aCoinSpent(1n, VAULT), fallibleOffer: aCoinSpent(1n, VAULT, 1) }
+  }
+};
+const EVERY_CIRCUIT = [...Object.keys(ACCOUNT_CIRCUIT_TABLE), ...Object.keys(VAULT_CIRCUIT_TABLE)];
+
+const toTheCompanysProver = async (tx: UnprovenTx): Promise<{ asked: number; answer: unknown }> =>
+  sent(remoteProverOfPayments(counting, { vault: VAULT, account: ACCOUNT }), tx);
+const expectRefused = async (tx: UnprovenTx, parts: readonly string[]): Promise<void> => {
+  const { asked: reached, answer } = await toTheCompanysProver(tx);
+  expect(refusedFor(answer)).toEqual(parts);
+  expect(reached).toBe(0);
+};
+
+describe("A PROVER THE COMPANY CHOSE IS HANDED ONE PAYMENT OUT OF THE COMPANY'S VAULT AND NOTHING ELSE", () => {
+  it('names as payments the three circuits that pay people, and no other', () => {
+    const pays = Object.entries(VAULT_CIRCUIT_TABLE).flatMap(([circuit, row]) => (row.pays ? [circuit] : []));
+    /* RED WHEN: a circuit that merges, splits, sets a secret or governs is marked as one that pays, and may leave the device. */
+    expect(pays).toEqual(['batchPayout', 'payout', 'payoutUnshielded']);
+    expect(pays.sort()).toEqual(Object.keys(PAYING).sort());
+  });
+
+  it.each(Object.entries(PAYING))(
+    'hands it a %s with the step of the account it calls, as built',
+    async (_, paying) => {
+      const seen: unknown[] = [];
+      const remote: ProofProvider = {
+        supportedEras: ['v9'],
+        proveTx: async (...given) => {
+          seen.push(...given);
+          return Promise.reject(new Error('not proved in this test'));
+        }
+      };
+      const tx = holding(paying.calls, paying.beside);
+      const prover = remoteProverOfPayments(remote, { vault: VAULT, account: ACCOUNT });
+      await prover.proveTx(tx, { timeout: 5 }).catch(() => undefined);
+      /* RED WHEN: a company that chose a prover has its payments refused, or changed on the way there. */
+      expect(seen).toEqual([tx, { timeout: 5 }]);
+      expect(prover.supportedEras).toEqual(['v9']);
+      /* RED WHEN: a payment is refused because the wallet wrote an address in capitals. */
+      const inCapitals = remoteProverOfPayments(counting, {
+        vault: VAULT.toUpperCase(),
+        account: ACCOUNT.toUpperCase()
+      });
+      expect((await sent(inCapitals, tx)).asked).toBe(1);
+      /* RED WHEN: a payment is refused because the account's step was written before the vault's. */
+      expect((await toTheCompanysProver(holding([...paying.calls].reverse(), paying.beside))).asked).toBe(1);
+    }
+  );
+
+  it('refuses every circuit of the account and the vault called alone, at either address', async () => {
+    for (const circuit of EVERY_CIRCUIT)
+      for (const address of [ACCOUNT, VAULT]) {
+        /* RED WHEN: any circuit leaves the device outside a payment, one that pays without its step in the account included. */
+        await expectRefused(holding([[address, circuit]]), [circuit]);
+      }
+  });
+
+  it.each(Object.entries(PAYING))('refuses every circuit called beside a %s, at either address', async (_, paying) => {
+    for (const circuit of EVERY_CIRCUIT)
+      for (const address of [ACCOUNT, VAULT]) {
+        const tx = holding([...paying.calls, [address, circuit]], paying.beside);
+        const { asked: reached, answer } = await toTheCompanysProver(tx);
+        /* RED WHEN: an approval, a run's charge, a merge or a second payment rides out beside a payment. */
+        expect([circuit, address, reached, answer instanceof SecretProvedOnlyOnTheDevice]).toEqual([
+          circuit,
+          address,
+          0,
+          true
+        ]);
+      }
+  });
+
+  it("refuses a payment of another vault, into another account, or with another payment's step", async () => {
+    const elsewhere = 'cd'.repeat(32);
+    /* RED WHEN: a payment this action did not build, from a vault it does not name, is shown to the prover. */
+    await expectRefused(
+      holding([
+        [elsewhere, 'payout'],
+        [ACCOUNT, 'recordPaymentFromVault']
+      ]),
+      ['payout', 'recordPaymentFromVault']
+    );
+    await expectRefused(
+      holding([
+        [VAULT, 'payout'],
+        [elsewhere, 'recordPaymentFromVault']
+      ]),
+      ['recordPaymentFromVault']
+    );
+    await expectRefused(
+      holding([
+        [VAULT, 'payout'],
+        [ACCOUNT, 'recordBatchFromVault']
+      ]),
+      ['recordBatchFromVault']
+    );
+  });
+
+  const anUpdate = new MaintenanceUpdate(VAULT, [], 0n);
+  const payout: readonly Call[] = [
+    [VAULT, 'payout'],
+    [ACCOUNT, 'recordPaymentFromVault']
+  ];
+  it.each<[string, Beside, string]>([
+    ["the network fee's part", { dustRegistered: true }, "the network fee's own part"],
+    ["a person's private coin", { guaranteedOffer: aPersonsCoinSpent(1n) }, "a person's own coin"],
+    ["a person's private coin in the second part", { fallibleOffer: aPersonsCoinSpent(1n, 1) }, "a person's own coin"],
+    ["another vault's coin", { guaranteedOffer: aCoinSpent(1n, 'cd'.repeat(32)) }, "another contract's coin"],
+    [
+      'a coin the vault makes and spends',
+      { guaranteedOffer: aCoinMadeAndSpent(VAULT) },
+      'a coin made and spent at once'
+    ],
+    [
+      'a coin a person makes and spends',
+      { guaranteedOffer: aPersonsCoinMadeAndSpent() },
+      'a coin made and spent at once'
+    ],
+    ['a public coin', { guaranteedUnshieldedOffer: aPublicCoinSpent() }, 'a public coin of a person'],
+    ['a public coin in the second part', { fallibleUnshieldedOffer: aPublicCoinSpent() }, 'a public coin of a person'],
+    ['an empty second set of calls', { secondIntent: [] }, 'more than one set of calls'],
+    ['a deploy', { deploy: true }, 'a deploy or an update of a contract'],
+    ['an update of a contract', { update: anUpdate }, 'a deploy or an update of a contract']
+  ])('refuses a payment that also holds %s', async (_, beside, part) => {
+    /* RED WHEN: a part made with a person's own key, or one that is no payment, reaches the prover beside a payment. */
+    await expectRefused(holding(payout, beside), [part]);
+  });
+
+  it('refuses a transaction that calls nothing', async () => {
+    /* RED WHEN: a plain transfer of a person's money is taken for a payment of the company's. */
+    await expectRefused(holding([], { guaranteedOffer: aCoinToAPerson() }), ['a transaction that pays nobody']);
   });
 });

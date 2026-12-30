@@ -1,7 +1,9 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import VAULT_MANIFEST from 'vaults-contracts/vault/contract-manifest.json' with { type: 'json' };
+import { remoteProverOfPayments } from 'vaults-core/midnight/remote-prover.js';
 import { detailsOfKind } from 'vaults-core/midnight/vault-details.js';
 import { once } from 'vaults-web-shared/company-view-doors.js';
+import { provedTransaction } from 'vaults-web-shared/vault-proof-workers.js';
 import type { WorkerDeps } from 'vaults-web-shared/vault-worker-entry.js';
 import { checkedAccountKeys } from 'vaults-web-shared/vault-worker-entry.js';
 import { byCircuitName, runtimeVersionOf, verifierOnlySource, zkConfigOver } from 'vaults-web-shared/zk-config.js';
@@ -18,11 +20,11 @@ import {
   type PinnedKeyMaterial,
   type PinnedKeyMaterialOptions
 } from './key-material.js';
-import { builderProving, type keptProvers, type ProofEvent } from './proving.js';
+import { browserProvingProvider, builderProving, type keptProvers, type ProofEvent } from './proving.js';
 
 /*
  * The wallet's own vault builder: the page's builder given this wallet's pinned keys, checked against this build, and its
- * own prover; nothing here takes a key, a call or a proof from a page.
+ * own prover, or the server a payment names; nothing here takes a key, a call or a proof from a page.
  */
 
 export interface VaultBuilderOptions {
@@ -61,10 +63,20 @@ export const vaultBuilderDeps = (options: VaultBuilderOptions = {}): (() => Prom
       vaultVerifiers: VAULT_CIRCUITS_THE_WALLET_DEPLOYS,
       compiledVaultVerifierKeys: vaultVk
     });
-    const prove = builderProving(keyMaterial, {
+    const proving = {
       ...(options.provers === undefined ? {} : { provers: options.provers }),
       ...(options.onProof === undefined ? {} : { onProof: options.onProof })
-    });
+    };
+    const prove = builderProving(keyMaterial, proving);
+    /* Midnight.js's client of a proof server is loaded only where a payment names one. */
+    const proveAt: NonNullable<WorkerDeps['proveAt']> =
+      ({ at }, company) =>
+      async (unproven) => {
+        const { keysOfPayments, proofServerAt } = await import('./proof-server.js');
+        const { check } = browserProvingProvider(keyMaterial, proving);
+        const server = proofServerAt(at, { keys: keysOfPayments(keyMaterial), check });
+        return provedTransaction(remoteProverOfPayments(server, company), unproven);
+      };
     const deps: WorkerDeps = {
       ...accountCallsWith(pieces, keyMaterial),
       vault,
@@ -79,7 +91,8 @@ export const vaultBuilderDeps = (options: VaultBuilderOptions = {}): (() => Prom
       vaultKeys: verifiersFrom((c) => keyMaterial.vaultVerifierKey(c), vaultVk, 'the vault'),
       vaultDetails: detailsOfKind(vault.pureCircuits),
       startPure: { vault: vault.pureCircuits, account: account.pureCircuits },
-      prove
+      prove,
+      proveAt
     };
     return deps;
   });
