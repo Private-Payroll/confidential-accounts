@@ -6,14 +6,13 @@ import { OF_THE_BROWSER, WalletKinds } from 'midnight-identity/store';
 import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
 import { useContext } from 'react';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { NETWORK } from '../config.js';
 import { renderHook } from '../testing/render.js';
 import { aFreshBrowser, loadedAgain } from '../testing/wallets-here.js';
 import { liveDoors, SendContext } from './send-context.js';
 import { loadTermsSeen, recordTermsSeen } from './terms.js';
-import { unshieldedKeystoreFor } from './unshielded.js';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
@@ -63,19 +62,13 @@ describe('the live doors', () => {
     expect(typeof wiring.rehearsalDoorsFor).toBe('function');
   });
 
-  it('constructing the doors dials NOTHING; the facade starts on first use only', async () => {
-    /* No network here: a door that dialled would hang or throw. The first connection waits for a press. */
-    const doors = liveDoors(ours, 2);
-    expect(typeof doors.facade).toBe('function');
-    await doors.stop();
-  });
-
-  it('the change-detection address is the same wallet the keystore pays from', () => {
-    const doors = liveDoors(ours, 2);
-    expect(doors.ownUnshieldedHex).toBe(unshieldedKeystoreFor(ours, 2).getAddress());
-  });
-
-  it('refuses a slot the picker does not offer, like every other door', () => {
-    expect(() => liveDoors(ours, 11).ownUnshieldedHex).toThrow(/not a wallet/);
+  it('nothing is started for a screen that is only looked at', () => {
+    const worker = vi.fn();
+    vi.stubGlobal('Worker', worker);
+    const way = liveDoors(ours, 2);
+    expect(way.account).toBe(2);
+    /* RED WHEN: opening the send screen starts the wallet, before anything is pressed. */
+    expect(worker).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 });

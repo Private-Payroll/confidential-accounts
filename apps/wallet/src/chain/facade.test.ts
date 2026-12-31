@@ -1,43 +1,28 @@
 // @vitest-environment jsdom
 // The facade that pays is the same three wallets the balance screens show, and nothing here proves, signs or
 // submits: its prover refuses, so a construction path that reaches proving goes red.
-import { coinCommitment, coinNullifier, shieldedToken, ZswapLocalState } from '@midnightntwrk/ledger-v9';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
 import { NoOpTransactionHistoryStorage, WalletFacade } from '@midnightntwrk/wallet-sdk';
 import { MidnightBech32m } from '@midnightntwrk/wallet-sdk-address-format';
 import { Buffer as PolyfillBuffer } from 'buffer/';
 import type { Identity } from 'midnight-identity';
 import { addressFor, identityFromWords } from 'midnight-identity';
-import { EMPTY, firstValueFrom } from 'rxjs';
+import { EMPTY } from 'rxjs';
 import { networkRecord, websocketNodeOf } from 'vaults-core/core/networks.js';
 import { describe, expect, it } from 'vitest';
 
-import { NETWORK } from '../config.js';
-import { secretKeysFor, shieldedKeysFor, walletFor } from './balance.js';
+import { NETWORK, NODE_RPC_URL } from '../config.js';
+import { SHIELDED_CONFIG, walletFor } from './balance.js';
 import { dustAddressFor, dustWalletFor } from './dust.js';
 import type { FacadeServiceOverrides } from './facade.js';
-import { FACADE_CONFIG, facadeFor, failingProving, NODE_RPC_URL, seedsFor, startForAPage } from './facade.js';
-import { unshieldedAddressFor, unshieldedWalletFor } from './unshielded.js';
+import { FACADE_CONFIG, failingProving, seedsFor } from './facade.js';
+import { openedWallet } from './opened-wallet.js';
+import { unshieldedAddressFor } from './public-address.js';
+import { unshieldedWalletFor } from './unshielded.js';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
 const ours: Identity = identityFromWords(TEST_MNEMONIC);
-
-const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
-
-/** A wallet snapshot as JSON, refused when it is not an object. */
-const snapshotFields = (text: string): Record<string, unknown> => {
-  const parsed: unknown = JSON.parse(text);
-  if (!isRecord(parsed)) throw new Error('a wallet snapshot that is not an object');
-  return parsed;
-};
-
-/** A private part's snapshot, as far as these tests read its state and its coin key. */
-const isShieldedSnapshot = (x: unknown): x is { state: string; publicKeys: { coinPublicKey: string } } =>
-  isRecord(x) &&
-  typeof x.state === 'string' &&
-  isRecord(x.publicKeys) &&
-  typeof x.publicKeys.coinPublicKey === 'string';
 
 // The SDK's default submission and lifecycle services dial the network during init, so these offline ones stand in
 // through its own seams; anything submitted through them is refused, never taken as sent.
@@ -60,9 +45,11 @@ const offlineServices: FacadeServiceOverrides = {
   })
 };
 
+const OFFLINE = { proving: failingProving, services: offlineServices };
+
 describe('the facade composes the SAME wallets the screens show', () => {
   it("all three of the facade's wallets report the app's own addresses", async () => {
-    const facade = await facadeFor(ours, 2, failingProving, offlineServices);
+    const { facade } = await openedWallet(ours, 2, null, {}, OFFLINE);
     try {
       const shielded = MidnightBech32m.encode(NETWORK, await facade.shielded.getAddress()).asString();
       const unshielded = MidnightBech32m.encode(NETWORK, await facade.unshielded.getAddress()).asString();
@@ -76,7 +63,12 @@ describe('the facade composes the SAME wallets the screens show', () => {
   }, 60_000);
 
   it('refuses a slot the picker does not offer', async () => {
-    await expect(facadeFor(ours, 11, failingProving, offlineServices)).rejects.toThrow(/not a wallet/);
+    await expect(openedWallet(ours, 11, null, {}, OFFLINE)).rejects.toThrow(/not a wallet/);
+  });
+
+  it('the private part is read a hundred events at a time', () => {
+    /* RED WHEN: the batch goes back to the SDK's ten, and a first private read takes about three fifths longer. */
+    expect(SHIELDED_CONFIG.batchUpdates).toEqual({ size: 100 });
   });
 
   it('the no-prover prover refuses instead of proving nothing', async () => {
@@ -117,7 +109,7 @@ describe('the facade composes the SAME wallets the screens show', () => {
   }, 60_000);
 
   it('the facade carries EXACTLY the proving service it was handed', async () => {
-    const facade = await facadeFor(ours, 2, failingProving, offlineServices);
+    const { facade } = await openedWallet(ours, 2, null, {}, OFFLINE);
     try {
       // RED WHEN a layer between the seam and the facade substitutes a prover: the facade keeps the very object handed in.
       expect(facade.provingService).toBe(failingProving);
@@ -135,101 +127,4 @@ describe('the facade composes the SAME wallets the screens show', () => {
     expect(dustAddressFor(ours, 2)).toContain(`mn_dust_${NETWORK}1`);
     expect(() => seedsFor(ours, 11)).toThrow(/not a wallet/);
   });
-});
-
-describe("A PAGE'S PAYMENT STARTS WHAT IT PAYS FROM, FROM WHERE THIS WALLET LAST GOT TO", () => {
-  it('starts the private part, the public part and the transaction lifecycle - and never the DUST wallet', async () => {
-    const started: string[] = [];
-    const part = (name: string) => ({
-      start: async () => {
-        started.push(name);
-      }
-    });
-    const parts = {
-      shielded: part('shielded'),
-      unshielded: part('unshielded'),
-      transactionLifecycleService: part('lifecycle'),
-      dust: part('dust')
-    };
-    await startForAPage(
-      // @ts-expect-error a page's facade stood in by parts that only start, without the wallet types they lack
-      parts,
-      { shielded: shieldedKeysFor(ours, 2) }
-    );
-    /* RED WHEN: the payment starts DUST's read from the beginning of the chain beside the one it waits for, or stops letting a failed transaction go. */
-    expect(started.sort()).toEqual(['lifecycle', 'shielded', 'unshielded']);
-  });
-
-  it('rebuilds the private part from a snapshot of this account, which says it is not connected until it hears the network', async () => {
-    const cold = await walletFor(ours, 2);
-    /* A snapshot that has read to event 4242, so a part rebuilt from it can be told apart from one started cold. */
-    const serialized = JSON.stringify({ ...snapshotFields(await cold.serializeState()), offset: '4242' });
-    await cold.stop();
-    const facade = await facadeFor(ours, 2, failingProving, offlineServices, { restoreShieldedFrom: serialized });
-    try {
-      /* RED WHEN: the snapshot is ignored and the part starts from nothing, or it comes back as another account's. */
-      expect(MidnightBech32m.encode(NETWORK, await facade.shielded.getAddress()).asString()).toBe(
-        addressFor(ours.moneyAt(2).zswap, NETWORK).bech32
-      );
-      const first = await firstValueFrom(facade.shielded.state);
-      /* RED WHEN: the snapshot is not used, and the payment reads the private chain from the beginning again. */
-      expect(first.progress.appliedIndex).toBe(4242n);
-      /* RED WHEN: a restored part reports itself connected before it has heard the network - balancing could then run on the snapshot's own view. */
-      expect(first.progress.isConnected).toBe(false);
-    } finally {
-      await facade.stop();
-    }
-    // And only a snapshot of this account, from this network, with nothing in flight: each below is the same snapshot
-    // bent one way, read to event 4242 so a part rebuilt from it is told by where it starts.
-    const other = await walletFor(ours, 0);
-    const account0 = JSON.stringify({ ...snapshotFields(await other.serializeState()), offset: '4242' });
-    await other.stop();
-    const ownSnapshot = snapshotFields(serialized);
-    if (!isShieldedSnapshot(ownSnapshot)) throw new Error("this account's snapshot carries no state and coin key");
-    const local = ZswapLocalState.deserialize(Uint8Array.from(Buffer.from(ownSnapshot.state, 'hex')));
-    const coin = { type: shieldedToken().raw, nonce: '11'.repeat(32), value: 5n };
-    const expecting = local.watchFor(ownSnapshot.publicKeys.coinPublicKey, coin);
-    /* The SDK restores a snapshot only with the hashes of every coin it holds or expects, as its own snapshots carry them. */
-    const hashes = {
-      [coin.nonce]: {
-        commitment: coinCommitment(coin, ownSnapshot.publicKeys.coinPublicKey),
-        nullifier: coinNullifier(coin, secretKeysFor(ours, 2).coinSecretKey)
-      }
-    };
-    for (const [why, bent] of [
-      ["another account's", account0],
-      ["another network's", JSON.stringify({ ...ownSnapshot, networkId: 'another-network' })],
-      [
-        'one with a coin expected',
-        JSON.stringify({
-          ...ownSnapshot,
-          state: Buffer.from(expecting.serialize()).toString('hex'),
-          coinHashes: hashes
-        })
-      ]
-    ] as const) {
-      const refused = await facadeFor(ours, 2, failingProving, offlineServices, { restoreShieldedFrom: bent });
-      try {
-        /* RED WHEN: the named snapshot is restored: another account's coins paid from under this one's name, another
-         * network's view balanced against this one, or a coin in flight kept in flight for good. */
-        expect(MidnightBech32m.encode(NETWORK, await refused.shielded.getAddress()).asString(), why).toBe(
-          addressFor(ours.moneyAt(2).zswap, NETWORK).bech32
-        );
-        expect((await firstValueFrom(refused.shielded.state)).progress.appliedIndex, why).not.toBe(4242n);
-      } finally {
-        await refused.stop();
-      }
-    }
-    const damaged = await facadeFor(ours, 2, failingProving, offlineServices, {
-      restoreShieldedFrom: 'not a snapshot'
-    });
-    try {
-      /* RED WHEN: a snapshot the SDK refuses stops the payment instead of reading from the beginning. */
-      expect(MidnightBech32m.encode(NETWORK, await damaged.shielded.getAddress()).asString()).toBe(
-        addressFor(ours.moneyAt(2).zswap, NETWORK).bech32
-      );
-    } finally {
-      await damaged.stop();
-    }
-  }, 60_000);
 });

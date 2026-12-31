@@ -12,38 +12,22 @@ import { MidnightBech32m } from '@midnightntwrk/wallet-sdk-address-format';
 import { Buffer as PolyfillBuffer } from 'buffer/';
 import type { Identity, Secret } from 'midnight-identity';
 import { addressFor, identityFromSecret, identityFromWords, newSecret, secretFromWords } from 'midnight-identity';
-import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
 import { networkRecord } from 'vaults-core/core/networks.js';
-import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import { mentionsViewingKey, VIEWING_KEY_FIELD } from '../../scripts/viewing-key-tripwire.mjs';
-import { type CheckpointOf, loadWalletCheckpoint, saveWalletCheckpoint } from '../accounts/saved-balances.js';
 import { WALLET_ACCOUNTS } from '../accounts/subwallets.js';
-import { openWallet } from '../accounts/wallets-held.js';
 import { INDEXER_HOST, INDEXER_HTTP_URL, INDEXER_WS_URL, NETWORK } from '../config.js';
 import { Home } from '../screens/home.js';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '../testing/render.js';
-import { snapshotForTest } from '../testing/snapshot.js';
-import { aWalletWithBalances } from '../testing/wallet-with-balances.js';
-import { aFreshBrowser, aWalletHere } from '../testing/wallets-here.js';
+import { aFreshBrowser } from '../testing/wallets-here.js';
 import { dustFromSpecks, exactSpecks, exactStars, nightFromStars } from './amount.js';
-import type { BalanceEngine, BalanceState } from './balance.js';
-import {
-  GIVE_UP_AFTER_MS,
-  QUIET_AFTER_MS,
-  syncedFromBalances,
-  syncedFromCheckpoint,
-  walletFor,
-  walletRestoredFrom,
-  withOwnClock
-} from './balance.js';
+import { walletFor, walletRestoredFrom } from './balance.js';
 import type { BalanceEngines } from './balance-context.js';
-import { BalanceEnginesContext } from './balance-context.js';
+import { BalanceEnginesContext, SavedFigureContext } from './balance-context.js';
+import { syncedFrom } from './balance-engines.js';
+import type { BalanceEngine, BalanceState } from './balance-state.js';
 import { shortColour, smallestUnits } from './shielded-tokens.js';
-
-const CACHE = 'midnight-wallet-cache';
-const A_STATE = snapshotForTest({ coinPublicKey: 'coin-key-a' });
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
@@ -345,21 +329,10 @@ const bigBalance = (container: HTMLElement): string | null =>
 const bigBalanceOf = (container: HTMLElement, kind: 'shielded' | 'unshielded'): string | null =>
   container.querySelector(`[data-kind="${kind}"] .balance-big`)?.textContent ?? null;
 
-let browser: TestBrowser;
 beforeEach(async () => {
   cleanup();
-  browser = await aFreshBrowser();
+  await aFreshBrowser();
 });
-
-/** What lies on the disk for one account's saved balance: the sealed bytes, read as text. */
-const onDisk = async ({ walletId, account }: { walletId: string; account: number }): Promise<string> => {
-  const row = await browser.raw<unknown>(CACHE, 'checkpoints', 'readonly', (s) => s.get([walletId, String(account)]));
-  const text = JSON.stringify(row, (_k, v: unknown) =>
-    ArrayBuffer.isView(v) ? Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('latin1') : v
-  );
-  if (text === undefined) throw new Error('no saved balance is kept here');
-  return text;
-};
 
 describe('zero and “I do not know” are different sentences', () => {
   it('nothing is asked and nothing leaves until the button is pressed', () => {
@@ -430,7 +403,7 @@ describe('zero and “I do not know” are different sentences', () => {
     const fake = fakeEngine();
     const { container } = renderHome(newSecret(), { shielded: fake.engine });
     fireEvent.click(screen.getByText('Check the balance'));
-    fake.emit({ name: 'synced', night: 1234567n, asOf: Date.now() });
+    fake.emit({ name: 'synced', night: 1234567n, asOf: Date.now(), others: {} });
 
     /* divide by the atomic unit, say which token, keep the exact
      * figure available — never round. */
@@ -456,13 +429,13 @@ describe('zero and “I do not know” are different sentences', () => {
     });
     fireEvent.click(screen.getByText('Check the balance'));
     /* The faucet's 5000 tNIGHT arriving unshielded: 5,000,000,000 STARs. */
-    unshielded.emit({ name: 'synced', night: 5_000_000_000n, asOf: Date.now() });
+    unshielded.emit({ name: 'synced', night: 5_000_000_000n, asOf: Date.now(), others: {} });
     expect(bigBalanceOf(container, 'unshielded')).toContain('5000');
     expect(bigBalanceOf(container, 'unshielded')).toContain('tNIGHT');
     expect(screen.getByText(/Exactly 5,000,000,000 STARs/)).toBeTruthy();
     /* The shielded side has NOT answered — no number may appear there. */
     expect(bigBalanceOf(container, 'shielded')).toBeNull();
-    shielded.emit({ name: 'synced', night: 1_000_000n, asOf: Date.now() });
+    shielded.emit({ name: 'synced', night: 1_000_000n, asOf: Date.now(), others: {} });
     expect(bigBalanceOf(container, 'shielded')).toContain('1');
     /* And the lines say which is which, on the card itself. */
     expect(screen.getByText(/Unshielded NIGHT — ordinary transfers, the faucet/)).toBeTruthy();
@@ -475,14 +448,14 @@ describe('zero and “I do not know” are different sentences', () => {
     fireEvent.click(screen.getByText('Check the balance'));
 
     /* Half a DUST. SPECKs sent through NIGHT's divider would print a nonsense number. */
-    dust.emit({ name: 'synced', night: 500_000_000_000_000n, asOf: Date.now() });
+    dust.emit({ name: 'synced', night: 500_000_000_000_000n, asOf: Date.now(), others: {} });
     const line = container.querySelector('[data-kind="dust"] .balance-big');
     expect(line?.textContent).toContain('0.5');
     expect(line?.textContent).toContain('tDUST');
     expect(screen.getByText(/Exactly 500,000,000,000,000 SPECKs/)).toBeTruthy();
 
     /* A real zero says why: DUST is made by registered NIGHT, and none is registered. */
-    dust.emit({ name: 'synced', night: 0n, asOf: Date.now() });
+    dust.emit({ name: 'synced', night: 0n, asOf: Date.now(), others: {} });
     expect(container.querySelector('[data-kind="dust"] .balance-big')?.textContent).toContain('0');
     expect(screen.getByText(/A real zero, not an unknown/)).toBeTruthy();
     expect(screen.getByText(/registered none yet/)).toBeTruthy();
@@ -497,7 +470,7 @@ describe('zero and “I do not know” are different sentences', () => {
       unshielded: unshielded.engine
     });
     fireEvent.click(screen.getByText('Check the balance'));
-    fake.emit({ name: 'synced', night: 42n, asOf: Date.now() });
+    fake.emit({ name: 'synced', night: 42n, asOf: Date.now(), others: {} });
     expect(bigBalance(container)).toContain('0.000042');
 
     fireEvent.click(screen.getByText('Switch wallet'));
@@ -540,150 +513,8 @@ describe('a NIGHT figure is exact or it is not shown', () => {
   });
 });
 
-describe('the wallet’s own clock — because the socket does not report its own death', () => {
-  /* The SDK's stream says nothing when a connection is refused, so the clock is tested alone, over a silent engine and fake timers. */
-  const silentEngine = (): { engine: BalanceEngine; stops: number[]; tell: (s: BalanceState) => void } => {
-    const stops: number[] = [];
-    let onState: ((s: BalanceState) => void) | null = null;
-    return {
-      stops,
-      tell: (s) => onState?.(s),
-      engine: (_i, _a, tell) => {
-        onState = tell;
-        return () => stops.push(1);
-      }
-    };
-  };
-  const identity = identityFromSecret(newSecret());
-
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('says the silence out loud, then gives up into the failed state and stops the sync', () => {
-    const inner = silentEngine();
-    const seen: BalanceState[] = [];
-    withOwnClock(inner.engine, 10_000, 45_000)(identity, 0, (s) => seen.push(s));
-
-    vi.advanceTimersByTime(10_001);
-    expect(seen.at(-1)).toEqual({ name: 'connecting', quietMs: 10_000 });
-
-    vi.advanceTimersByTime(35_000);
-    const last = seen.at(-1);
-    expect(last?.name).toBe('failed');
-    expect(last?.name === 'failed' && last.message).toMatch(/nothing answered in 45 seconds/);
-    /* And it stopped the sync itself — a give-up that leaves the socket
-     * grinding is not a give-up. */
-    expect(inner.stops).toHaveLength(1);
-  });
-
-  it('any real answer disarms it — a number, progress, or an honest error', () => {
-    for (const answer of [
-      { name: 'synced', night: 5n, asOf: 1 },
-      { name: 'syncing', applied: 1n, highest: 2n },
-      { name: 'failed', message: 'real error' }
-    ] as const) {
-      const inner = silentEngine();
-      const seen: BalanceState[] = [];
-      withOwnClock(inner.engine, 10_000, 45_000)(identity, 0, (s) => seen.push(s));
-      inner.tell(answer);
-      vi.advanceTimersByTime(60_000);
-      expect(seen.at(-1)).toEqual(answer);
-      expect(inner.stops).toHaveLength(0);
-    }
-  });
-
-  it('once the silence is said, a bare "connecting" cannot quietly unsay it', () => {
-    const inner = silentEngine();
-    const seen: BalanceState[] = [];
-    withOwnClock(inner.engine, 10_000, 45_000)(identity, 0, (s) => seen.push(s));
-    vi.advanceTimersByTime(10_001);
-    inner.tell({ name: 'connecting' });
-    expect(seen.at(-1)).toEqual({ name: 'connecting', quietMs: 10_000 });
-  });
-
-  it('the SHIPPED thresholds are finite, ordered, and inside a sane ceiling', () => {
-    /* RED WHEN: the wait is set so long that the wallet in practice never gives up. */
-    expect(Number.isSafeInteger(QUIET_AFTER_MS)).toBe(true);
-    expect(Number.isSafeInteger(GIVE_UP_AFTER_MS)).toBe(true);
-    expect(QUIET_AFTER_MS).toBeGreaterThan(0);
-    expect(QUIET_AFTER_MS).toBeLessThan(GIVE_UP_AFTER_MS);
-    expect(GIVE_UP_AFTER_MS).toBeLessThanOrEqual(120_000);
-  });
-
-  it('with nothing injected, the clock escalates at the shipped numbers', () => {
-    /* `withOwnClock(engine)` — no test values. This is the wiring the app
-     * ships, run to its own give-up under fake timers. */
-    const inner = silentEngine();
-    const seen: BalanceState[] = [];
-    withOwnClock(inner.engine)(identity, 0, (s) => seen.push(s));
-
-    vi.advanceTimersByTime(QUIET_AFTER_MS - 1);
-    expect(seen.some((s) => s.name === 'connecting' && s.quietMs !== undefined)).toBe(false);
-    vi.advanceTimersByTime(2);
-    expect(seen.at(-1)).toEqual({ name: 'connecting', quietMs: QUIET_AFTER_MS });
-
-    vi.advanceTimersByTime(GIVE_UP_AFTER_MS - QUIET_AFTER_MS);
-    expect(seen.at(-1)?.name).toBe('failed');
-    expect(inner.stops).toHaveLength(1);
-  });
-
-  it('stopping from outside cancels both timers', () => {
-    const inner = silentEngine();
-    const seen: BalanceState[] = [];
-    const stop = withOwnClock(inner.engine, 10_000, 45_000)(identity, 0, (s) => seen.push(s));
-    stop();
-    vi.advanceTimersByTime(60_000);
-    expect(seen.filter((s) => s.name === 'failed')).toHaveLength(0);
-    expect(inner.stops).toHaveLength(1);
-  });
-});
-
-describe('checkpoints: sealed, named by their wallet, and only ever a cache', () => {
-  const checkpointOf = (whose: CheckpointOf) => ({
-    serialized: snapshotForTest(whose),
-    night: 123_456n,
-    asOf: 1_700_000_000_000
-  });
-
-  it('round-trips for the wallet that wrote it, and is null for any other', async () => {
-    const { of } = await aWalletWithBalances();
-    await saveWalletCheckpoint(of(2), checkpointOf(of(2)));
-    expect(await loadWalletCheckpoint(of(2))).toEqual(checkpointOf(of(2)));
-    /* RED WHEN: another account's saved balance is read as this one's. */
-    expect(await loadWalletCheckpoint({ ...of(3), account: 2 })).toBeNull();
-    expect(await loadWalletCheckpoint({ ...of(2), account: 3 })).toBeNull();
-  });
-
-  it('is sealed at rest: the snapshot is not readable off the disk', async () => {
-    const { of } = await aWalletWithBalances();
-    await saveWalletCheckpoint(of(0), checkpointOf(of(0)));
-    const raw = await onDisk(of(0));
-    for (const plain of ['publicKeys', checkpointOf(of(0)).serialized, '123456', 'coinPublicKey'])
-      expect(raw).not.toContain(plain);
-  });
-
-  it('damage is absence, never a dead end — a cache must not block a screen', async () => {
-    const said = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const { of, walletId } = await aWalletWithBalances();
-    await saveWalletCheckpoint(of(0), checkpointOf(of(0)));
-    await browser.raw(CACHE, 'checkpoints', 'readwrite', (s) => s.put(new Uint8Array(40), [walletId, '0']));
-    expect(await loadWalletCheckpoint(of(0))).toBeNull();
-    said.mockRestore();
-  });
-
-  it('forgetting the wallet forgets the checkpoints', async () => {
-    const { of, walletId } = await aWalletWithBalances();
-    await saveWalletCheckpoint(of(0), checkpointOf(of(0)));
-    await walletStore().forgetWallet(walletId);
-    await waitFor(async () => expect(await loadWalletCheckpoint(of(0))).toBeNull());
-  });
-
-  it('the RESTORE door agrees with the address card too', async () => {
-    /* A wallet restored from a checkpoint must be this account's too. */
+describe('a private part opened from what was saved', () => {
+  it('is the wallet the address card shows', async () => {
     const ours = identityFromWords(TEST_MNEMONIC);
     const cold = await walletFor(ours, 2);
     const serialized = await cold.serializeState();
@@ -694,6 +525,29 @@ describe('checkpoints: sealed, named by their wallet, and only ever a cache', ()
     expect(fromRestored).toBe(addressFor(ours.moneyAt(2).zswap, NETWORK).bech32);
   }, 60_000);
 });
+
+/** Home over figures saved for these accounts, and over nothing for the rest. */
+function homeOver(saved: Readonly<Record<number, { night: bigint; asOf?: number; others?: Record<string, bigint> }>>) {
+  const secret = newSecret();
+  const savedFigure = async (_: Identity, account: number) => {
+    const figure = saved[account];
+    return figure === undefined
+      ? null
+      : ({
+          name: 'synced',
+          night: figure.night,
+          asOf: figure.asOf ?? Date.now(),
+          others: figure.others ?? {}
+        } as const);
+  };
+  return render(
+    <SavedFigureContext.Provider value={savedFigure}>
+      <BalanceEnginesContext.Provider value={{ shielded: inert, unshielded: inert, dust: inert }}>
+        <Home identity={identityFromSecret(secret)} secret={secret} />
+      </BalanceEnginesContext.Provider>
+    </SavedFigureContext.Provider>
+  );
+}
 
 /** Home's every-wallet card -> the switcher, through the chevron. */
 function openEveryWallet(): void {
@@ -724,19 +578,8 @@ describe('every wallet, honestly — decided, and the invisible-money answer', (
     expect(accounts).toEqual(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
   });
 
-  it('a checkpointed wallet shows its last number WITH ITS AGE, not as a fresh fact', async () => {
-    const { secret, of } = await aWalletWithBalances();
-    await saveWalletCheckpoint(of(3), {
-      serialized: snapshotForTest(of(3)),
-      night: 2_500_000n,
-      asOf: new Date(2026, 7, 18, 9, 30).getTime()
-    });
-    const fake = fakeEngine();
-    render(
-      <BalanceEnginesContext.Provider value={{ shielded: fake.engine, unshielded: inert, dust: inert }}>
-        <Home identity={identityFromSecret(secret)} secret={secret} />
-      </BalanceEnginesContext.Provider>
-    );
+  it('a wallet with a saved figure shows its last number WITH ITS AGE, not as a fresh fact', async () => {
+    homeOver({ 3: { night: 2_500_000n, asOf: new Date(2026, 7, 18, 9, 30).getTime() } });
     await waitFor(() => expect(screen.getByText(/2\.5 tNIGHT/)).toBeTruthy());
     /* A locale may write the date either way round, so its parts are checked. The row says that it is the shielded side only. */
     const row = screen.getByText(/2\.5 tNIGHT shielded ·/);
@@ -750,7 +593,7 @@ describe('every wallet, honestly — decided, and the invisible-money answer', (
     const calls: number[] = [];
     const auto: BalanceEngine = (_identity, account, tell) => {
       calls.push(account);
-      tell({ name: 'synced', night: BigInt(account) * 1_000_000n, asOf: Date.now() });
+      tell({ name: 'synced', night: BigInt(account) * 1_000_000n, asOf: Date.now(), others: {} });
       return () => undefined;
     };
     /* The sweep reads the SHIELDED side (and says so on the card) — wiring
@@ -779,25 +622,8 @@ describe('every wallet, honestly — decided, and the invisible-money answer', (
   });
 
   it('a funded slot outranks an empty one for a place in the preview', async () => {
-    const { secret, of } = await aWalletWithBalances();
-    /* Account 9 holds money and is past the first three. Account 10 was checked and holds nothing: its record has every token, so it is
-     * a real zero. */
-    await saveWalletCheckpoint(of(9), {
-      serialized: snapshotForTest(of(9)),
-      night: 4_000_000n,
-      asOf: Date.now()
-    });
-    await saveWalletCheckpoint(of(10), {
-      serialized: snapshotForTest(of(10)),
-      night: 0n,
-      others: {},
-      asOf: Date.now()
-    });
-    render(
-      <BalanceEnginesContext.Provider value={{ shielded: inert, unshielded: inert, dust: inert }}>
-        <Home identity={identityFromSecret(secret)} secret={secret} />
-      </BalanceEnginesContext.Provider>
-    );
+    /* Account 9 holds money and is past the first three. Account 10 was checked and holds nothing. */
+    homeOver({ 9: { night: 4_000_000n }, 10: { night: 0n } });
     const previewed = (): string[] =>
       [...document.querySelectorAll('[data-wallet-preview-row]')].map((row) => row.getAttribute('data-account') ?? '');
     /* The funded slot is IN, the checked-empty one is not, and the preview is
@@ -806,65 +632,9 @@ describe('every wallet, honestly — decided, and the invisible-money answer', (
   });
 
   it('and the preview GROWS rather than hiding money — five funded slots are five rows', async () => {
-    const { secret, of } = await aWalletWithBalances();
-    for (const account of [2, 4, 6, 8, 10]) {
-      await saveWalletCheckpoint(of(account), {
-        serialized: snapshotForTest(of(account)),
-        night: BigInt(account) * 1_000_000n,
-        asOf: Date.now()
-      });
-    }
-    render(
-      <BalanceEnginesContext.Provider value={{ shielded: inert, unshielded: inert, dust: inert }}>
-        <Home identity={identityFromSecret(secret)} secret={secret} />
-      </BalanceEnginesContext.Provider>
-    );
+    homeOver(Object.fromEntries([2, 4, 6, 8, 10].map((account) => [account, { night: BigInt(account) * 1_000_000n }])));
     /* Three is a FLOOR. Ranking alone would still have hidden two of these
      * five, which is the rule happening through a layout decision. */
-    await waitFor(() =>
-      expect(
-        [...document.querySelectorAll('[data-wallet-preview-row]')].map((row) => row.getAttribute('data-account'))
-      ).toEqual(['2', '4', '6', '8', '10'])
-    );
-  });
-});
-
-describe('a wallet switch mid-flight does not move where the work lands', () => {
-  it('THE WRITER WRITES WHERE IT IS TOLD, not where the person now is', async () => {
-    /* The engine started while A was open; the sync answers after the person has turned to B. */
-    const { of } = await aWalletWithBalances();
-    const a = { ...of(3), coinPublicKey: 'coin-key-a' };
-    const other = await aWalletHere();
-    openWallet(other);
-    await saveWalletCheckpoint(a, { serialized: A_STATE, night: 5n, asOf: 1_000 });
-    expect((await loadWalletCheckpoint(a))?.serialized).toBe(A_STATE);
-    /* RED WHEN: it lands under the wallet that is open when the work ends. */
-    await expect(onDisk({ ...a, walletId: other })).rejects.toThrow(/no saved balance/);
-  });
-
-  it('AND THE READER TOO: rows started for one wallet finish reading its own', async () => {
-    const { secret, of } = await aWalletWithBalances();
-    const other = await aWalletHere();
-    openWallet(of(0).walletId);
-    /* Five funded slots in the wallet that is open. The eleven-slot read loop awaits
-     * once per slot, so all but the first resolve after the switch below. */
-    for (const account of [2, 4, 6, 8, 10]) {
-      await saveWalletCheckpoint(of(account), {
-        serialized: snapshotForTest(of(account)),
-        night: BigInt(account) * 1_000_000n,
-        asOf: Date.now()
-      });
-    }
-
-    render(
-      <BalanceEnginesContext.Provider value={{ shielded: inert, unshielded: inert, dust: inert }}>
-        <Home identity={identityFromSecret(secret)} secret={secret} />
-      </BalanceEnginesContext.Provider>
-    );
-    /* THE SWITCH, while the loop is in flight. */
-    openWallet(other);
-
-    /* RED WHEN: the later reads go to the wallet opened meanwhile, and these rows fall out of the preview. */
     await waitFor(() =>
       expect(
         [...document.querySelectorAll('[data-wallet-preview-row]')].map((row) => row.getAttribute('data-account'))
@@ -884,7 +654,8 @@ describe('every private token the wallet holds, from the SDK to the screen', () 
     container.querySelector(`[data-kind="shielded"] [data-token="${colour}"]`);
 
   it('the state a completed sync makes carries the whole map, NIGHT as itself', () => {
-    const synced = syncedFromBalances({ [NIGHT_RAW]: 1_234_567n, [TOKEN]: 5_000n, [SECOND]: 0n }, 42);
+    const balances = { [NIGHT_RAW]: 1_234_567n, [TOKEN]: 5_000n, [SECOND]: 0n };
+    const synced = syncedFrom('shielded', { balances, asOf: 42 });
     /* RED WHEN NIGHT is read from anything but its own key. */
     expect(synced.night).toBe(1_234_567n);
     /* RED WHEN the state goes back to one key and drops the rest, or keeps a
@@ -913,16 +684,12 @@ describe('every private token the wallet holds, from the SDK to the screen', () 
   });
 
   it("6. NIGHT's line is unchanged by other tokens beside it: same unit, same exact figure", () => {
-    const lineOf = (others?: Record<string, bigint>): [string | null, string | null] => {
+    const lineOf = (others: Record<string, bigint> = {}): [string | null, string | null] => {
       cleanup();
       const fake = fakeEngine();
       const { container } = renderHome(newSecret(), { shielded: fake.engine });
       fireEvent.click(screen.getByText('Check the balance'));
-      fake.emit(
-        others === undefined
-          ? { name: 'synced', night: 1_234_567n, asOf: 1_700_000_000_000 }
-          : { name: 'synced', night: 1_234_567n, asOf: 1_700_000_000_000, others }
-      );
+      fake.emit({ name: 'synced', night: 1_234_567n, asOf: 1_700_000_000_000, others });
       const exact = [...container.querySelectorAll('[data-kind="shielded"] p')].find((p) =>
         /^Exactly /.test(p.textContent ?? '')
       );
@@ -947,24 +714,7 @@ describe('every private token the wallet holds, from the SDK to the screen', () 
 
     /* The list. Account 9 holds only the other token and cannot reach the
      * first three by slot order; account 10 is checked and holds nothing. */
-    const { secret, of } = await aWalletWithBalances();
-    await saveWalletCheckpoint(of(9), {
-      serialized: snapshotForTest(of(9)),
-      night: 0n,
-      others: { [TOKEN]: 5_000n },
-      asOf: Date.now()
-    });
-    await saveWalletCheckpoint(of(10), {
-      serialized: snapshotForTest(of(10)),
-      night: 0n,
-      others: {},
-      asOf: Date.now()
-    });
-    render(
-      <BalanceEnginesContext.Provider value={{ shielded: inert, unshielded: inert, dust: inert }}>
-        <Home identity={identityFromSecret(secret)} secret={secret} />
-      </BalanceEnginesContext.Provider>
-    );
+    homeOver({ 9: { night: 0n, others: { [TOKEN]: 5_000n } }, 10: { night: 0n } });
     const previewed = (): string[] =>
       [...document.querySelectorAll('[data-wallet-preview-row]')].map((row) => row.getAttribute('data-account') ?? '');
     /* RED WHEN `holdsMoney` asks about NIGHT alone: 9 ranks as empty and the
@@ -1008,27 +758,6 @@ describe('every private token the wallet holds, from the SDK to the screen', () 
     );
   });
 
-  it('"not recorded" is said on the private line only, never on the public or DUST card', () => {
-    const shielded = fakeEngine();
-    const unshielded = fakeEngine();
-    const dust = fakeEngine();
-    const { container } = renderHome(newSecret(), {
-      shielded: shielded.engine,
-      unshielded: unshielded.engine,
-      dust: dust.engine
-    });
-    fireEvent.click(screen.getByText('Check the balance'));
-    /* None of the three carries `others`: the public and DUST engines never do. */
-    unshielded.emit({ name: 'synced', night: 5n, asOf: Date.now() });
-    dust.emit({ name: 'synced', night: 5n, asOf: Date.now() });
-    shielded.emit({ name: 'synced', night: 5n, asOf: Date.now() });
-    const said = [...container.querySelectorAll('[data-others="not-recorded"]')];
-    /* RED WHEN the note appears on a card whose engine never records other
-     * tokens, where "a completed check reads them" would never come true. */
-    expect(said).toHaveLength(1);
-    expect(said[0]!.closest('[data-kind]')?.getAttribute('data-kind')).toBe('shielded');
-  });
-
   it('3. a token the wallet holds none of is not shown as a zero line', () => {
     const fake = fakeEngine();
     const { container } = renderHome(newSecret(), { shielded: fake.engine });
@@ -1038,59 +767,5 @@ describe('every private token the wallet holds, from the SDK to the screen', () 
     /* RED WHEN a zero amount earns a line. */
     expect(tokenLine(container, TOKEN)).toBeNull();
     expect(container.querySelectorAll('[data-kind="shielded"] [data-token]')).toHaveLength(0);
-    /* And a recorded map is not "not recorded". */
-    expect(container.querySelector('[data-others="not-recorded"]')).toBeNull();
-  });
-
-  it('4. a checkpoint that recorded no other token loads, shows its NIGHT, and invents no zero for anything else', async () => {
-    const { secret, of } = await aWalletWithBalances();
-    await saveWalletCheckpoint(of(3), {
-      serialized: snapshotForTest(of(3)),
-      night: 2_500_000n,
-      asOf: new Date(2026, 7, 18, 9, 30).getTime()
-    });
-    const loaded = await loadWalletCheckpoint(of(3));
-    /* RED WHEN the record does not load, or its NIGHT moves. */
-    expect(loaded?.night).toBe(2_500_000n);
-    /* RED WHEN absence is read as an empty map: "holds no other token". */
-    expect(loaded && 'others' in loaded).toBe(false);
-    const state = syncedFromCheckpoint(loaded!);
-    expect('others' in state).toBe(false);
-
-    /* The home screen, shown the state the engine makes from it. */
-    const fake = fakeEngine();
-    const { container } = renderHome(secret, { shielded: fake.engine });
-    fireEvent.click(screen.getByText('Check the balance'));
-    fake.emit(state);
-    expect(bigBalanceOf(container, 'shielded')).toContain('2.5');
-    /* RED WHEN the screen shows no line and no word, which reads as none. */
-    expect(container.querySelector('[data-others="not-recorded"]')?.textContent).toMatch(/not recorded/);
-    expect(container.querySelectorAll('[data-kind="shielded"] [data-token]')).toHaveLength(0);
-
-    /* And the list row for the same slot. */
-    const row = await waitFor(() => {
-      const found = [...document.querySelectorAll('[data-wallet-preview-row][data-account="3"]')];
-      expect(found).toHaveLength(1);
-      expect(found[0]!.textContent).toMatch(/2\.5 tNIGHT shielded ·/);
-      return found[0]!;
-    });
-    expect(row.textContent).toMatch(/other private tokens not recorded/);
-    expect(row.textContent).not.toMatch(/\b0 of token/);
-  });
-
-  it('5. a new checkpoint round-trips every token, and is sealed as before', async () => {
-    const { of } = await aWalletWithBalances();
-    const CP = {
-      serialized: snapshotForTest(of(0)),
-      night: 123_456n,
-      asOf: 1_700_000_000_000,
-      others: { [TOKEN]: 18_446_744_073_709_551_615n, [SECOND]: 7n }
-    };
-    await saveWalletCheckpoint(of(0), CP);
-    /* RED WHEN a token, a digit, or NIGHT is lost on the way through. */
-    expect(await loadWalletCheckpoint(of(0))).toEqual(CP);
-    /* RED WHEN the token map is written beside the sealed bytes instead of in them. */
-    const raw = await onDisk(of(0));
-    for (const plain of [TOKEN, '18446744073709551615', 'others']) expect(raw).not.toContain(plain);
   });
 });

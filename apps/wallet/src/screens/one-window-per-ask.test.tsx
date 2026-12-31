@@ -46,7 +46,7 @@ import { App } from '../app.js';
 import { anAskIsApproved, approveBeforeThePasskey, forgetApprovalBeforeThePasskey } from '../framing.js';
 import { rememberSignIn, signedInWalletHere } from '../lib/signed-in-here.js';
 import { SessionProvider, useSession } from '../session.js';
-import { aBrowserWith, keepDetails } from '../testing/open-wallet.js';
+import { aBrowserWith, aLineKeptFor, keepDetails, thePickKept } from '../testing/open-wallet.js';
 import { aFreshBrowser, aWalletHere, loadedAgain } from '../testing/wallets-here.js';
 import { Approve } from './approve.js';
 
@@ -188,6 +188,7 @@ describe('an ask that reaches a locked wallet is one window', () => {
     expect(document.querySelector('[data-warning]')?.textContent).toContain('Nothing can take back what has gone');
     expect(document.querySelector('[data-decline]')).not.toBeNull();
     passkeyAnswers('cred-a');
+    const written = aLineKeptFor(only.secret, ASKER);
     fireEvent.click(approve);
     /* RED WHEN: once the passkey opens the wallet, the sign-in waits for another press before it is answered. */
     await waitFor(() => expect(answers(RESPONSE)).toHaveLength(1), { timeout: 5000 });
@@ -195,6 +196,7 @@ describe('an ask that reaches a locked wallet is one window', () => {
     /* RED WHEN: the passkey prompt offers every passkey for this site rather than only the opening wallet's. */
     expect(mockUsePasskey.mock.calls[0]![0]).toMatchObject({ allow: ['cred-a'] });
     expect(signedInWalletHere(ASKER)).toEqual({ of: 'here', walletId: only.id });
+    await written();
   });
 
   it('Decline answers declined and asks for no passkey', async () => {
@@ -209,7 +211,7 @@ describe('an ask that reaches a locked wallet is one window', () => {
   });
 
   it('a cancelled passkey leaves the same window with Approve to press again, and nothing is sent', async () => {
-    await putWallet('Everyday', 'cred-a');
+    const only = await putWallet('Everyday', 'cred-a');
     mount(ask('sign-in'));
     const approve = await theWindow('sign-in');
     mockUsePasskey.mockRejectedValueOnce(new Error('the passkey prompt was cancelled.'));
@@ -221,8 +223,10 @@ describe('an ask that reaches a locked wallet is one window', () => {
     expect(answers(RESPONSE)).toHaveLength(0);
     expect(answers(REFUSED)).toHaveLength(0);
     passkeyAnswers('cred-a');
+    const written = aLineKeptFor(only.secret, ASKER);
     press('[data-approve-window]');
     await waitFor(() => expect(answers(RESPONSE)).toHaveLength(1), { timeout: 5000 });
+    await written();
   });
 
   it('an ask the page changes after the passkey is refused, and the window says it is not what was approved', async () => {
@@ -325,9 +329,11 @@ describe('the list of wallets appears only at the first sign-in', () => {
     expect(document.querySelectorAll('[data-wallet-choice]')).toHaveLength(2);
     press(`[data-wallet-choice="${second.id}"]`);
     passkeyAnswers('cred-b');
+    const written = aLineKeptFor(second.secret, ASKER);
     fireEvent.click(approve);
     await waitFor(() => expect(answers(RESPONSE)).toHaveLength(1), { timeout: 5000 });
     expect(mockUsePasskey.mock.calls[0]![0]).toMatchObject({ allow: ['cred-b'] });
+    await written();
 
     /* The next window is a fresh load, with the first wallet the one this browser has open. */
     cleanup();
@@ -384,6 +390,7 @@ describe('what the window shows, and what the opened wallet still refuses', () =
     passkeyAnswers('cred-b', () => rememberSignIn(ASKER, first.id));
     fireEvent.click(approve);
     await waitFor(() => expect(document.querySelector('[data-not-this-wallet]')).not.toBeNull(), { timeout: 5000 });
+    await thePickKept(ASKER, second.id);
     await new Promise((r) => {
       setTimeout(r, 300);
     });
@@ -404,6 +411,7 @@ describe('a wallet picked from the list is kept for the page', () => {
     passkeyAnswers('cred-b');
     fireEvent.click(approve);
     await waitFor(() => expect(answers(KEYRING)).toHaveLength(1), { timeout: 5000 });
+    await thePickKept(ASKER, second.id);
     cleanup();
     openWallet(first.id);
     await loadedAgain(browser);
@@ -512,9 +520,11 @@ describe('a key approved in the window is given at once only when nothing warns'
   };
 
   it('an unlock is given with no press once the account carries the label', async () => {
+    const written = aLineKeptFor(secret, ASKER);
     const { given } = opened(wire('unlock', 'u-at-once'));
     /* RED WHEN: an unlock approved in the window waits for the screen's own press once the wallet is open. */
     await waitFor(() => expect(given()).toHaveLength(1), { timeout: 5000 });
+    await written();
   });
 
   it("an unlock is held, with the reason above its button, when another wallet here answered the page's sign-in", async () => {

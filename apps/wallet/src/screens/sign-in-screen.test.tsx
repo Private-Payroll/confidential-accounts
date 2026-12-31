@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { NETWORK } from '../config.js';
 import { disclosureIn, messageFrom } from '../testing/a-message.js';
-import { aBrowserWith, afterTheSave, detailsOf, keepDetails } from '../testing/open-wallet.js';
+import { aBrowserWith, aLineKeptFor, detailsOf, keepDetails } from '../testing/open-wallet.js';
 import { cleanup, fireEvent, render, screen } from '../testing/render.js';
 import type { WatchedOpener } from '../testing/settled-channel.js';
 /* REOPENED — the answer is AWAITED rather than polled for. Both waits
@@ -81,9 +81,7 @@ const open = (data: unknown = signIn(), origin = ORIGIN) => {
   for (const h of handlers) {
     h(messageFrom(opener, origin, data));
   }
-  /** The answer has crossed and the screen has caught up with it. */
-  const answered = () => afterTheAnswer(opener);
-  return { sent, answered };
+  return { sent };
 };
 
 const someone = async (): Promise<string[]> => {
@@ -96,6 +94,14 @@ const someone = async (): Promise<string[]> => {
 /** The button is written in the OBSERVED origin's words, so the label
  * follows it rather than being typed at each call site. */
 const signInTo = (origin = ORIGIN): string => `Sign in to ${origin}`;
+
+/** Presses the sign-in button, and waits for the answer to cross and for its line to be written down. */
+const signInPressed = async (): Promise<void> => {
+  const written = aLineKeptFor(SECRET, ORIGIN);
+  fireEvent.click(screen.getByText(signInTo()));
+  await afterTheSigning();
+  await written();
+};
 
 describe('a sign-in asks one question and lists nothing', () => {
   it('the question names the site, and there is not a single attribute row', async () => {
@@ -236,11 +242,10 @@ describe('NO SILENT SIGN-IN, EVER', () => {
 
 describe('what crosses back, and what it is bound to', () => {
   const pressIt = async () => {
-    const { sent, answered } = open();
+    const { sent } = open();
     await settled();
     screen.getByText('Who is asking');
-    fireEvent.click(screen.getByText(signInTo()));
-    await answered();
+    await signInPressed();
     return sent;
   };
 
@@ -279,13 +284,12 @@ describe('what crosses back, and what it is bound to', () => {
 
   it('the address it is signed by is the one the screen showed', async () => {
     await someone();
-    const { sent, answered } = open();
+    const { sent } = open();
     await settled();
     const address = document.querySelector('[data-address]');
     if (!address) throw new Error('the screen never showed the address it would sign as');
     const shown = address.textContent ?? '';
-    fireEvent.click(screen.getByText(signInTo()));
-    await answered();
+    await signInPressed();
     expect(disclosureIn(sent).payload.address).toBe(shown);
   });
 });
@@ -296,10 +300,7 @@ describe('what the wallet writes down about it', () => {
     const { sent } = open();
     await settled();
     screen.getByText('Who is asking');
-    const written = afterTheSave(SECRET);
-    fireEvent.click(screen.getByText(signInTo()));
-    await afterTheSigning();
-    await written();
+    await signInPressed();
     const opened = await detailsOf(SECRET);
     const entry = opened.grants[0]!.disclosures[0]!;
     expect(entry.kind).toBe('sign-in');
@@ -317,10 +318,7 @@ describe('what the wallet writes down about it', () => {
     const { sent } = open();
     await settled();
     screen.getByText('Who is asking');
-    const written = afterTheSave(SECRET);
-    fireEvent.click(screen.getByText(signInTo()));
-    await afterTheSigning();
-    await written();
+    await signInPressed();
 
     const said = document.querySelector('[data-signed-in]')?.textContent ?? '';
     expect(said).toContain(ORIGIN);
@@ -345,10 +343,7 @@ describe('what the wallet writes down about it', () => {
     open();
     await settled();
     screen.getByText('Who is asking');
-    const written = afterTheSave(SECRET);
-    fireEvent.click(screen.getByText(signInTo()));
-    await afterTheSigning();
-    await written();
+    await signInPressed();
     const after = await detailsOf(SECRET);
     const grant = after.grants.find((g) => g.subwallet === 0);
     if (!grant) throw new Error('the sign-in left no grant for this subwallet');
@@ -360,8 +355,7 @@ describe('what the wallet writes down about it', () => {
     open();
     await settled();
     screen.getByText('Who is asking');
-    fireEvent.click(screen.getByText(signInTo()));
-    await afterTheSigning();
+    await signInPressed();
     expect(document.body.textContent).toContain('Nothing can take back what has gone');
     for (const control of [...document.querySelectorAll('button, a')]) {
       const words = (control.textContent ?? '').toLowerCase();
@@ -380,7 +374,7 @@ describe('what this wallet says it DID, and never what it achieved', () => {
     open();
     await settled();
     screen.getByText('Who is asking');
-    fireEvent.click(screen.getByText(signInTo()));
+    await signInPressed();
 
     const heading = await afterTheSigning();
     expect(heading.tagName).toBe('H1');
@@ -400,7 +394,7 @@ describe('what this wallet says it DID, and never what it achieved', () => {
     open();
     await settled();
     screen.getByText('Who is asking');
-    fireEvent.click(screen.getByText(signInTo()));
+    await signInPressed();
 
     const heading = await afterTheSigning();
     expect(heading.textContent).toContain(ORIGIN);

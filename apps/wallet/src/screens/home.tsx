@@ -16,6 +16,7 @@ import { NETWORK } from '../config.js';
 import { hrefOf } from '../routes.js';
 import { useWallets } from '../shell/wallets.js';
 import { HeroCard } from './home-hero.js';
+import { PendingSendsCard } from './home-payments.js';
 import {
   PairedUnknownCard,
   RecoveredUnknownCard,
@@ -25,7 +26,7 @@ import {
   UnsecuredNotice
 } from './home-securing.js';
 import { QuickActions } from './home-shortcuts.js';
-import { AllWalletsCard, PendingSendsCard, RecentActivity } from './home-wallet-cards.js';
+import { AllWalletsCard, RecentActivity } from './home-wallet-cards.js';
 
 /** The money in an open wallet, what can be done with it, and first of all whether the wallet is secured. */
 export function Home({
@@ -96,7 +97,7 @@ export function Home({
       />
 
       {/* A payment on its way shows under the balance, and nothing shows when there is none. */}
-      <PendingSendsCard secret={secret} />
+      <PendingSendsCard identity={identity} secret={secret} />
 
       {/* What waits in another place. It approves nothing, and it says so where nothing waits. */}
       <InboxCard />

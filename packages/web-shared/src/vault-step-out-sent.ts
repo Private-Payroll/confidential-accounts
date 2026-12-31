@@ -3,9 +3,10 @@
 import { bare, type Hex } from 'vaults-core/core/crypto.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 
-import { type CallKept, refusedBeforeSending, saysNothingWasSent } from './hand-over.js';
+import { type CallKept, proofWasRefused, refusedBeforeSending, saysNothingWasSent } from './hand-over.js';
 import { whyAfterTheSend } from './own-call-on-chain.js';
 import { payerKeptOn, whyNoPayerIsAsked } from './payer-asked-before.js';
+import { badProofPointedOn } from './payment-proved-where-chosen.js';
 import type { EventOnTheWire, NoteOnTheWire } from './vault-builder.js';
 import { type BuiltOnHereDoors, until } from './vault-doors.js';
 import {
@@ -106,15 +107,21 @@ interface RecordKept {
   readonly heldBefore: boolean;
   /** Why no payer is asked for these bytes now, or undefined when one may be. */
   readonly payerNotAsked: string | undefined;
+  /** What was kept before, where these bytes took its place: another transaction, which may still land. */
+  readonly inPlaceOf?: PaymentInFlight;
 }
 
-/** A kept step handed to `send`, the end of any fee on its record before a payer is asked; answers why it may still land.
- * The record goes only when this press made these bytes, no payer was asked, and the send says nothing was sent. */
+/** Why a step made again here may still land though the network refused this device's proof of it. */
+const THE_FIRST_MAY_LAND =
+  'the network did not take the proof this device made in its place, and the payment a server proved earlier can still be sent';
+
+/** A kept step handed to `send`; answers why it may still land. Its record goes only when no other press or payer had these
+ * bytes and the send says nothing was sent, or when the network refused their proof, which every copy carries. */
 async function sentOrLetGo(
   doors: PayoutDoors,
   vault: Hex,
   s: StepSent,
-  { claim, record, heldBefore, payerNotAsked }: RecordKept
+  { claim, record, heldBefore, payerNotAsked, inPlaceOf }: RecordKept
 ): Promise<string | undefined> {
   doors.progress?.(s.words.sending);
   const payer = payerKeptOn(record, {
@@ -131,13 +138,19 @@ async function sentOrLetGo(
     });
     return undefined;
   } catch (e) {
-    if (heldBefore || payer.asked() || !saysNothingWasSent(e)) return messageOf(e);
+    const isOver = proofWasRefused(e);
+    if (!isOver && (heldBefore || payer.asked() || !saysNothingWasSent(e))) return messageOf(e);
     /* Another window that took this record up may have sent these bytes, so their ending is never told from here. */
     const [there] = await Promise.allSettled([doors.inFlight.get(vault)]);
     if (there.status === 'rejected' || there.value?.claim !== claim) return TAKEN_UP_ELSEWHERE;
+    if (inPlaceOf !== undefined) {
+      /* Not put back, the new bytes stay kept, and are refused and put back at the next press. */
+      await Promise.allSettled([doors.inFlight.reclaim(vault, claim, inPlaceOf)]);
+      return THE_FIRST_MAY_LAND;
+    }
     /* A record not let go here is settled by the next step, which finds it never landed. */
     await Promise.allSettled([doors.inFlight.forget(vault, claim)]);
-    throw e;
+    throw badProofPointedOn(e, record.provedAt);
   }
 }
 
@@ -298,7 +311,9 @@ async function keptBeforeItIsSent(
       : await doors.inFlight.reclaim(vault, again.step.claim, record);
   if (claim === null) throw new PaymentStartedElsewhere(vault);
   /* The bytes it takes the place of may still land, so this record is held whatever becomes of its own send. */
-  return { claim, record, heldBefore: again !== undefined, payerNotAsked: undefined };
+  if (again === undefined) return { claim, record, heldBefore: false, payerNotAsked: undefined };
+  const { claim: _earlier, ...inPlaceOf } = again.step;
+  return { claim, record, heldBefore: true, payerNotAsked: undefined, inPlaceOf };
 }
 
 /** The endings of a step that may have been sent, each said by its own error. */

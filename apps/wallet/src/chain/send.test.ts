@@ -23,20 +23,16 @@ import { NETWORK } from '../config.js';
 import { aBrowserWith } from '../testing/open-wallet.js';
 import { carriedBy } from './carried.js';
 import { dustAddressFor } from './dust.js';
-import { readSends, resolvePendingSends, type SendDraft, sendRecordsFor, SendRefused } from './pending.js';
+import { readSends, sendRecordsFor } from './pending.js';
 import type { Rehearsal } from './rehearsal.js';
 import { rehearsalDoors, startRehearsal } from './rehearsal.js';
 import type { SendDoors, SendFacts, SendPlan, SendState } from './send.js';
-import {
-  feeFromRecipe,
-  parseRecipient,
-  starsFromNight,
-  startSend,
-  unshieldedStarsTo,
-  unsignedUnshieldedInputs
-} from './send.js';
-import { identifiersOf } from './send-recipe.js';
+import { parseRecipient, starsFromNight } from './send.js';
+import { runSend } from './send-engine.js';
+import { feeFromRecipe, identifiersOf, unshieldedStarsTo, unsignedUnshieldedInputs } from './send-recipe.js';
+import { type SendDraft, SendRefused } from './send-record.js';
 import { unshieldedKeystoreFor } from './unshielded.js';
+import { whatBecameOf } from './what-became-of-a-send.js';
 
 /*
  * The send flow, held to the sending rules: every engine test drives the real facade over the SDK's simulated chain
@@ -246,13 +242,13 @@ const facadeWith = (facade: WalletFacade, own: Partial<WalletFacade>): WalletFac
 const FailingProver = { prove: () => Promise.reject(new Error('the prover fell over')) };
 
 /** Drive one send to its final state, collecting every state on the way. */
-const runSend = (doors: SendDoors, plan: SendPlan, choose: 'confirm' | 'cancel' = 'confirm'): Promise<SendState[]> =>
+const statesOf = (doors: SendDoors, plan: SendPlan, choose: 'confirm' | 'cancel' = 'confirm'): Promise<SendState[]> =>
   new Promise((resolve, reject) => {
     const states: SendState[] = [];
     const timer = setTimeout(() => {
       reject(new Error(`send did not finish; states: ${states.map((s) => s.name).join(',')}`));
     }, 30_000);
-    const sending = startSend(doors, plan, (state) => {
+    const sending = runSend(doors, plan, (state) => {
       states.push(state);
       if (state.name === 'confirm') sending[choose]();
       /* 'unknown' ends the collection, not the payment: the record watches it to sent or failed, and tests that care
@@ -294,7 +290,7 @@ describe('an unshielded send, whole, against the rehearsal chain', () => {
     const sharedDoors: SendDoors = { ...doors, facade: async () => rehearsal.facade, chain: rehearsal.chain };
     try {
       const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
-      const states = await runSend(sharedDoors, { recipient, stars: 250_000_000n });
+      const states = await statesOf(sharedDoors, { recipient, stars: 250_000_000n });
 
       /* The order of stages IS the design's order: read, balance, confirm,
        * prove, submit, report. */
@@ -351,7 +347,7 @@ describe('a shielded send, whole, against the rehearsal chain', () => {
     };
     try {
       const recipient = parseRecipient(addressFor(ours.moneyAt(2).zswap, NETWORK).bech32, NETWORK);
-      const states = await runSend(doors, { recipient, stars: 40_000_000n });
+      const states = await statesOf(doors, { recipient, stars: 40_000_000n });
       expect(stageNames(states)).toEqual([
         'working:starting',
         'working:balancing',
@@ -387,11 +383,11 @@ describe('cancelling releases what balancing booked', () => {
     };
     try {
       const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
-      const cancelled = await runSend(doors, { recipient, stars: 4_000_000_000n }, 'cancel');
+      const cancelled = await statesOf(doors, { recipient, stars: 4_000_000_000n }, 'cancel');
       expect(stageNames(cancelled)).toEqual(['working:starting', 'working:balancing', 'confirm', 'cancelled']);
       /* If the booked coins were NOT released, this second send — needing
        * nearly the whole balance — could not select its inputs. */
-      const again = await runSend(doors, { recipient, stars: 4_900_000_000n });
+      const again = await statesOf(doors, { recipient, stars: 4_900_000_000n });
       expect(stageNames(again).at(-1)).toBe('sent');
     } finally {
       await rehearsal.stop();
@@ -409,7 +405,7 @@ describe('refusals happen while "nothing moved" is still true', () => {
     };
     try {
       const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
-      const states = await runSend(doors, { recipient, stars: 6_000_000_000n });
+      const states = await statesOf(doors, { recipient, stars: 6_000_000_000n });
       const last = states.at(-1);
       if (last?.name !== 'refused') throw new Error(`expected refused, got ${last?.name}`);
       expect(last.message).toMatch(/Nothing was sent and no money moved/u);
@@ -429,7 +425,7 @@ describe('refusals happen while "nothing moved" is still true', () => {
     };
     try {
       const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
-      const states = await runSend(doors, { recipient, stars: 1_000_000n });
+      const states = await statesOf(doors, { recipient, stars: 1_000_000n });
       const last = states.at(-1);
       if (last?.name !== 'refused') throw new Error(`expected refused, got ${last?.name}`);
       expect(last.message).toMatch(/Nothing was sent and no money moved/u);
@@ -486,7 +482,7 @@ describe('refusals happen while "nothing moved" is still true', () => {
           ...stop(rehearsal)
         };
         try {
-          const last = (await runSend(doors, { recipient: recipient(), stars: 1_000_000n })).at(-1);
+          const last = (await statesOf(doors, { recipient: recipient(), stars: 1_000_000n })).at(-1);
           if (last?.name !== 'refused') throw new Error(`expected refused, got ${last?.name}`);
           /* RED WHEN: the technical text is put in the sentence a person reads, or is lost. */
           expect(last.code).toBe('went-wrong');
@@ -521,7 +517,7 @@ describe('THE DANGEROUS MIDDLE — the proof succeeds, the submission fails', ()
     };
     try {
       const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
-      const states = await runSend(doors, { recipient, stars: 1_000_000n });
+      const states = await statesOf(doors, { recipient, stars: 1_000_000n });
       const last = states.at(-1);
       if (last?.name !== 'unknown') throw new Error(`expected unknown, got ${last?.name}`);
       /* It reached proving and submitting first — this is the middle, not
@@ -557,7 +553,7 @@ describe('THE DANGEROUS MIDDLE — the proof succeeds, the submission fails', ()
       facade: () => Promise.resolve(facadeOver(rehearsal.facade))
     };
     const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
-    return { last: (await runSend(doors, { recipient, stars: 1_000_000n })).at(-1), rehearsal };
+    return { last: (await statesOf(doors, { recipient, stars: 1_000_000n })).at(-1), rehearsal };
   };
 
   /* RED WHEN: a payment the network turned away is told as not known, or as anything but refused with the money back. */
@@ -593,11 +589,11 @@ describe('THE DANGEROUS MIDDLE — the proof succeeds, the submission fails', ()
       const doors: SendDoors = { ...rehearsalDoors(ours, 0), facade: async () => rehearsal.facade };
       try {
         const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
-        const first = (await runSend(doors, { recipient, stars: 1_000_000n })).at(-1);
+        const first = (await statesOf(doors, { recipient, stars: 1_000_000n })).at(-1);
         if (first?.name !== 'unknown') throw new Error(`expected unknown, got ${first?.name}`);
         expect(first.message).toMatch(/it may still go through/u);
         expect(first.message).toMatch(/The money shows in this wallet again for now/u);
-        const second = (await runSend(doors, { recipient, stars: 1_000_000n })).at(-1);
+        const second = (await statesOf(doors, { recipient, stars: 1_000_000n })).at(-1);
         if (second?.name !== 'refused') throw new Error(`expected refused, got ${second?.name}`);
         expect(second.code).toBe('on-its-way');
       } finally {
@@ -669,7 +665,7 @@ describe('THE DANGEROUS MIDDLE — the proof succeeds, the submission fails', ()
         const timer = setTimeout(() => {
           reject(new Error('no quiet report'));
         }, 30_000);
-        const sending = startSend(doors, { recipient, stars: 1_000_000n }, (s) => {
+        const sending = runSend(doors, { recipient, stars: 1_000_000n }, (s) => {
           if (s.name === 'confirm') sending.confirm();
           if (s.name === 'unknown') {
             clearTimeout(timer);
@@ -718,6 +714,10 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
     close: () => Promise.resolve()
   };
 
+  /** What the wallet SDK does once the indexer shows it that a payment landed. */
+  const landed = ({ facade }: Rehearsal, identifiers: readonly string[]): void =>
+    void facade.transactionLifecycleService.included(identifiers, { status: 'SUCCESS' });
+
   /** A pending guard that remembers everything done to it, in order. */
   const spyGuard = () => {
     const events: string[] = [];
@@ -730,6 +730,8 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
         write: async () => {
           events.push('write');
         },
+        takeBack: async () => undefined,
+        leftUnsaved: async () => undefined,
         settle: async (key: string, outcome: { name: string }) => {
           events.push(`settle:${outcome.name}`);
           settled.push({ key, outcome: outcome.name });
@@ -752,11 +754,11 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
       ...rehearsalDoors(ours, 0),
       facade: async () => rehearsal.facade,
       pending: spy.guard,
-      chain: { status: async () => ({ found: true, status: 'SUCCESS' }), newestBlockTime: async () => null }
+      chain: { status: async () => ({ found: true, status: 'SUCCESS' }), newestBlock: async () => null }
     };
     try {
       const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
-      const states = await runSend(doors, { recipient, stars: 1_000_000n });
+      const states = await statesOf(doors, { recipient, stars: 1_000_000n });
       expect(states.at(-1)?.name).toBe('sent');
       /* THE PIN: write strictly before submit, settle after the answer. A
        * tab killed between those two calls still knows the question. */
@@ -783,12 +785,14 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
       pending: {
         atThePress: async () => new Set(),
         write: () => Promise.reject(new Error('storage is full')),
+        takeBack: async () => undefined,
+        leftUnsaved: async () => undefined,
         settle: async () => undefined
       }
     };
     try {
       const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
-      const states = await runSend(doors, { recipient, stars: 1_000_000n });
+      const states = await statesOf(doors, { recipient, stars: 1_000_000n });
       const last = states.at(-1);
       if (last?.name !== 'refused') throw new Error(`expected refused, got ${last?.name}`);
       expect(last.code).toBe('not-saved');
@@ -810,18 +814,20 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
       pending: {
         atThePress: () => Promise.reject(new SendRefused('on-its-way')),
         write: async () => undefined,
+        takeBack: async () => undefined,
+        leftUnsaved: async () => undefined,
         settle: async () => undefined
       }
     };
     const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
-    const states = await runSend(doors, { recipient, stars: 1_000_000n });
+    const states = await statesOf(doors, { recipient, stars: 1_000_000n });
     const last = states.at(-1);
     if (last?.name !== 'refused') throw new Error(`expected refused, got ${last?.name}`);
     expect(last.code).toBe('on-its-way');
     expect(dialled).toBe(0);
   }, 60_000);
 
-  it('the watched middle ends as SENT when the chain confirms by identifier', async () => {
+  it('the watched middle ends as SENT when the wallet SDK, which asks the chain about it, hears that it landed', async () => {
     const spy = spyGuard();
     const rehearsal: Rehearsal = await startRehearsal(ours, 0, {
       submissionService: failingSubmission
@@ -830,7 +836,7 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
       ...rehearsalDoors(ours, 0),
       facade: async () => rehearsal.facade,
       pending: spy.guard,
-      chain: { status: async () => ({ found: true, status: 'SUCCESS' }), newestBlockTime: async () => null },
+      chain: rehearsal.chain,
       watchEveryMs: 50
     };
     try {
@@ -840,9 +846,10 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
         const timer = setTimeout(() => {
           reject(new Error(`no ending; states: ${seen.map((x) => x.name).join(',')}`));
         }, 30_000);
-        const sending = startSend(doors, { recipient, stars: 1_000_000n }, (state) => {
+        const sending = runSend(doors, { recipient, stars: 1_000_000n }, (state) => {
           seen.push(state);
           if (state.name === 'confirm') sending.confirm();
+          if (state.name === 'unknown') landed(rehearsal, state.identifiers);
           if (state.name === 'sent' || state.name === 'failed' || state.name === 'refused') {
             clearTimeout(timer);
             sending.detach();
@@ -884,7 +891,7 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
     try {
       const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
       const seen: SendState[] = [];
-      const sending = startSend(doors, { recipient, stars: 1_000_000n }, (state) => {
+      const sending = runSend(doors, { recipient, stars: 1_000_000n }, (state) => {
         seen.push(state);
         if (state.name === 'confirm') sending.confirm();
       });
@@ -916,7 +923,7 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
       ...rehearsalDoors(ours, 0),
       facade: async () => rehearsal.facade,
       pending: spy.guard,
-      chain: { status: async () => ({ found: true, status: 'SUCCESS' }), newestBlockTime: async () => null },
+      chain: rehearsal.chain,
       watchEveryMs: 50,
       submitQuietMs: 50
     };
@@ -924,9 +931,10 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
       const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
       const seen: SendState[] = [];
       await new Promise<void>((resolve) => {
-        const sending = startSend(doors, { recipient, stars: 1_000_000n }, (state) => {
+        const sending = runSend(doors, { recipient, stars: 1_000_000n }, (state) => {
           seen.push(state);
           if (state.name === 'confirm') sending.confirm();
+          if (state.name === 'unknown') landed(rehearsal, state.identifiers);
           if (state.name === 'sent') resolve();
         });
       });
@@ -942,6 +950,7 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
 
   it("a chain silent past the transaction's OWN TTL ends as not confirmed, never as failed", async () => {
     const spy = spyGuard();
+    let height = 0;
     const rehearsal: Rehearsal = await startRehearsal(ours, 0, {
       submissionService: failingSubmission
     });
@@ -951,7 +960,10 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
       pending: spy.guard,
       chain: {
         status: async () => ({ found: false }),
-        newestBlockTime: async () => Date.now() + 2 * LANDS_BY_MARGIN_MS
+        newestBlock: async () => {
+          height += 1;
+          return { height, time: Date.now() + (1 + height) * LANDS_BY_MARGIN_MS };
+        }
       },
       watchEveryMs: 50,
       ttlMs: 1
@@ -962,8 +974,10 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
         const timer = setTimeout(() => {
           reject(new Error('never ended'));
         }, 30_000);
-        const sending = startSend(doors, { recipient, stars: 1_000_000n }, (state) => {
+        const sending = runSend(doors, { recipient, stars: 1_000_000n }, (state) => {
           if (state.name === 'confirm') sending.confirm();
+          /* The wallet SDK asks about it only until the clock it is given passes the deadline. */
+          if (state.name === 'unknown') void rehearsal.fastForward(60n);
           if (state.name === 'failed' || state.name === 'sent' || state.name === 'unconfirmed') {
             clearTimeout(timer);
             sending.detach();
@@ -1007,7 +1021,7 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
         const timer = setTimeout(() => {
           reject(new Error('never reached the middle'));
         }, 30_000);
-        const sending = startSend(doors, { recipient, stars: 1_000_000n }, (state) => {
+        const sending = runSend(doors, { recipient, stars: 1_000_000n }, (state) => {
           if (state.name === 'confirm') sending.confirm();
           if (state.name === 'unknown') {
             clearTimeout(timer);
@@ -1025,14 +1039,16 @@ describe('THE MIDDLE ENDS — written down first, watched to an answer', () => {
       expect(pending[0].stars).toBe('1000000');
       expect(pending[0].identifiers.length).toBeGreaterThan(0);
 
-      /* ...and it resolves itself — the exact call the home screen makes on
+      /* ...and it resolves itself — the look the home screen has made on
        * every start, with the chain answering by identifier. */
-      const settled = await resolvePendingSends(secret, {
+      const [left] = pending;
+      const look = whatBecameOf(left, {
         status: async () => ({ found: true, status: 'SUCCESS' }),
-        newestBlockTime: async () => Date.now(),
-        now: Date.now
+        newestBlock: async () => null
       });
-      expect(settled.length).toBe(1);
+      const outcome = await look(null);
+      if (outcome === null) throw new Error('the chain showed nothing');
+      await sendRecordsFor(secret, 0).settle(left.key, outcome);
       expect((await readSends(secret)).records[0]?.outcome?.name).toBe('sent');
     } finally {
       await rehearsal.stop();
@@ -1045,7 +1061,7 @@ describe('the prover is one injected object — the flow cannot tell provers apa
     const doors = rehearsalDoors(ours, 0, 'slow-proving', { slowMs: 1_100 });
     try {
       const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
-      const states = await runSend(doors, { recipient, stars: 1_000_000n });
+      const states = await statesOf(doors, { recipient, stars: 1_000_000n });
       expect(stageNames(states)).toEqual([
         'working:starting',
         'working:balancing',
@@ -1146,7 +1162,7 @@ describe('the unshielded inputs a send spends are signed', () => {
     };
     try {
       const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
-      const states = await runSend(doors, { recipient, stars: 250_000_000n });
+      const states = await statesOf(doors, { recipient, stars: 250_000_000n });
 
       /* Signing is its own stage, after the person agrees (a signature is the authorisation) and before binding,
        * since `addSignature` refuses a bound intent. */
@@ -1282,7 +1298,7 @@ describe('A TRANSACTION THE WALLET CANNOT READ AFTER BOOKING ITS COINS RELEASES 
     });
     try {
       const recipient = parseRecipient(unshieldedKeystoreFor(ours, 2).getBech32Address().asString(), NETWORK);
-      const states = await runSend(
+      const states = await statesOf(
         { ...rehearsalDoors(ours, 0), facade: async () => facade },
         { recipient, stars: 1_000_000n }
       );
@@ -1323,10 +1339,12 @@ describe('A TRANSACTION THE WALLET CANNOT READ AFTER BOOKING ITS COINS RELEASES 
           write: async (r: SendDraft) => {
             written.push(r);
           },
+          takeBack: async () => undefined,
+          leftUnsaved: async () => undefined,
           settle: async () => undefined
         }
       };
-      const states = await runSend(doors, { recipient, stars: 1_000_000n });
+      const states = await statesOf(doors, { recipient, stars: 1_000_000n });
       expect(states.at(-1)).toMatchObject({
         name: 'refused',
         message: expect.stringMatching(/could not read the transaction it finished.*Nothing was sent/su)

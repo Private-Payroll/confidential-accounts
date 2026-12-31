@@ -1,54 +1,22 @@
-/**
- * **WHAT THE INDEXER CLIENT DRAGS IN WITH IT, MEASURED, AND THE REFUSALS THAT
- * KEEP A WRONG ENDPOINT FROM BEING SILENT.**
- *
- * -- THE MEASUREMENT IS THE POINT OF THIS FILE -----------------------------
- *
- * The specification this was built from calls the public data provider
- * "ordinary wiring". It is, in every respect except one: the package reaches
- * the wallet SDK's ledger module, which is the WebAssembly that left this
- * application's page blank in every real browser for four rounds. A dynamic
- * import does not change that - the page's BUILD still carries it - so the
- * module that wraps this package can never be reachable from the page's own
- * graph, and where a governed call is built is therefore not a free choice.
- *
- * That is a claim about a module graph, so it is measured by asking the
- * bundler, in the same way the page's own guard does, rather than read off the
- * package's manifest. A static read of a package's dependencies says what MIGHT
- * be reached; what is asserted here is what a production build actually loads.
- *
- * **AND IT IS ASSERTED IN THE DIRECTION THAT MAKES IT NEWS EITHER WAY.** If the
- * package ever stops reaching the ledger, this case goes red, and that is worth
- * knowing: it would mean the reader could live in the page after all.
- */
-import { describe, expect, it } from 'vitest';
-import { build } from 'vite';
+/** What the indexer client brings with it, measured by asking the bundler what a production build of it loads, and the
+ * addresses a wallet reports that are refused before anything is read. */
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { build } from 'vite';
+import { describe, expect, it } from 'vitest';
 
 import { publicDataProviderFor, refuseEndpointsThatCannotWork } from './public-data.js';
 
 const REPO = fileURLToPath(new URL('../../..', import.meta.url));
 
-/**
- * The same two families the page's own guard names, and for the same reason:
- * the extension alone misses a wasm-bindgen package's glue, and the packages
- * alone miss a binary from somewhere else.
- */
+/** The packages that carry WebAssembly, whose glue has another extension, and any binary from somewhere else. */
 const WEBASSEMBLY = /@midnightntwrk[/\\](?:ledger-v9|onchain-runtime-v4)|\.wasm(\?|$)/;
 
-/**
- * Builds ONE module through a production build and reports which WebAssembly
- * packages its graph reached.
- *
- * A library build of the single file rather than the page, because the question
- * is what THIS module brings with it. `NODE_ENV` is set and put back for the
- * reason the page's guard documents: the build tool reads it first and the
- * runner has set it to `test`, so a production build asked for inside a test is
- * otherwise a development one.
- */
+/** Builds one module for production and says which WebAssembly packages it reaches. `NODE_ENV` is set for the build and put
+ * back, because the build tool reads it first and the test runner has set it. */
 const packagesReachedBy = async (file: string): Promise<string[]> => {
   const out = mkdtempSync(join(tmpdir(), 'mn-reach-out-'));
   const cacheDir = mkdtempSync(join(tmpdir(), 'mn-reach-cache-'));
@@ -106,42 +74,21 @@ describe('what the indexer client brings with it', () => {
       ]);
   });
 
-  /**
-   * **THE CONTROL FOR THE CASE ABOVE, AND IT IS NOT DECORATION.** Without it,
-   * "this module reaches WebAssembly" would also be true of a measurement that
-   * matched everything, a build that produced nothing, and a pattern that
-   * matched the whole of `node_modules`. The adapter beside it is a real module
-   * in this repository, built through the same function, and it reaches none.
-   */
+  /* The control for the case above: a measurement that matched everything would say the same of any module. */
   it(
-    'and the provider a call is assembled with reaches none of it, through the same measurement',
+    "and the reader of a contract's runtime version reaches none of it, through the same measurement",
     { timeout: 180_000 },
     async () => {
       const reached = await packagesReachedBy(join('packages', 'web-shared', 'src', 'zk-config.ts'));
 
       expect(
         reached,
-        'the adapter over the artefact cache has started reaching WebAssembly. It has no run-time ' +
-          'import of the package whose types it uses, and that is what keeps it loadable anywhere'
+        'the reader of a compiled manifest has started reaching WebAssembly. It imports nothing, and that is what keeps it loadable anywhere'
       ).toEqual([]);
     }
   );
 
-  /**
-   * **AND NEITHER DOES THE THIRD OF THE THREE, WHICH IS THE ONE HOLDING A
-   * SIGNER'S OWN MATERIAL.**
-   *
-   * The module that composes a call's private record has to be loadable
-   * wherever a call is assembled, and a module that pulled WebAssembly in with
-   * it would decide that place by accident rather than by the measurement
-   * above. It takes the contract's record as a TYPE, which erases, and the
-   * scheme's interface as a type as well - so what it costs to load is what
-   * this case says it costs.
-   *
-   * Measured through the same function as the two above, so the case that says
-   * "none" and the case that says "the ledger" differ in their subject and in
-   * nothing else.
-   */
+  /* It is loaded wherever a call is assembled, and takes the contract's record as a type only. */
   it("and neither does the one that composes a signer's own record", { timeout: 180_000 }, async () => {
     const reached = await packagesReachedBy(join('packages', 'web-shared', 'src', 'private-state.ts'));
 
@@ -192,13 +139,7 @@ describe('the endpoints a wallet reports', () => {
     );
   });
 
-  /**
-   * **THE EASIEST ONE TO GET WRONG.** The two fields differ by four characters
-   * in every configuration anybody has written. The package refuses this one
-   * too, by the name of an internal protocol error; what is refused here is
-   * refused in words that say which of the two addresses was wrong and that
-   * nothing was read.
-   */
+  /* The easiest one to get wrong: the two fields differ by four characters. */
   it('refuses an http address in the subscription slot, in words a reader can act on', () => {
     expect(() => refuseEndpointsThatCannotWork({ ...good, indexerWsUri: good.indexerUri })).toThrow(
       /not a websocket address/

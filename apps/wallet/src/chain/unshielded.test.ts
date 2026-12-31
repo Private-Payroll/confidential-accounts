@@ -11,13 +11,8 @@ import { describe, expect, it } from 'vitest';
 import { ownedAddressFor } from '../accounts/owned-address.js';
 import { WALLET_ACCOUNTS } from '../accounts/subwallets.js';
 import { NETWORK } from '../config.js';
-import {
-  oneCoinThatCovers,
-  shortUnshielded,
-  unshieldedAddressFor,
-  unshieldedKeystoreFor,
-  unshieldedWalletFor
-} from './unshielded.js';
+import { shortUnshielded, unshieldedAddressFor } from './public-address.js';
+import { oneCoinThatCovers, unshieldedKeystoreFor, unshieldedWalletFor } from './unshielded.js';
 
 /* The unshielded door, held to the same bar as the shielded one. */
 

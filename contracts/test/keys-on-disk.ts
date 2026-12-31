@@ -4,7 +4,12 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-import { parseZkArtifactManifest, ZK_MANIFEST_DIR, ZK_MANIFEST_FILE_NAME } from '@midnightntwrk/midnight-js-utils';
+import {
+  parseZkArtifactManifest,
+  verifyZkArtifactIntegrity,
+  ZK_MANIFEST_DIR,
+  ZK_MANIFEST_FILE_NAME
+} from '@midnightntwrk/midnight-js-utils';
 import { VAULT_CIRCUITS } from 'vaults-core/midnight/vault-contract.js';
 import {
   ACCOUNT_CIRCUITS_THE_WALLET_HOLDS_KEYS_FOR,
@@ -12,10 +17,10 @@ import {
   VAULT_CIRCUITS_THE_WALLET_DEPLOYS,
   VAULT_CIRCUITS_THE_WALLET_PROVES
 } from 'vaults-wallet/chain/account-circuits';
-import { ACCOUNT_KEYS_FOLDER, REGISTRY_KEYS_FOLDER, VAULT_KEYS_FOLDER } from 'vaults-wallet/chain/key-material';
 import { contractFilesServed } from 'vaults-wallet/scripts/vendor-contract-keys.mjs';
 import { KEYS_DIR } from 'vaults-wallet/scripts/vendor-places.mjs';
 
+import CONTRACT_TABLE from '../contract-table.json' with { type: 'json' };
 import { Contract as AccountContract, expectedVk as accountExpectedVk } from '../managed/contract/index.js';
 import { expectedVk as vaultExpectedVk } from '../managed-vault/contract/index.js';
 import { witnesses as accountWitnesses } from '../src/witnesses.js';
@@ -137,45 +142,48 @@ const WALLET_FILES = contractFilesServed({
   account: ACCOUNT_CIRCUITS_THE_WALLET_HOLDS_KEYS_FOR,
   vaultProved: VAULT_CIRCUITS_THE_WALLET_PROVES,
   vaultDeployed: VAULT_CIRCUITS_THE_WALLET_DEPLOYS,
-  registry: REGISTRY_CIRCUITS_THE_WALLET_PROVES,
-  folders: { account: ACCOUNT_KEYS_FOLDER, vault: VAULT_KEYS_FOLDER, registry: REGISTRY_KEYS_FOLDER }
+  registry: REGISTRY_CIRCUITS_THE_WALLET_PROVES
 });
 
-/** Each file the compile wrote under one compiled folder, by its path there, with the digest its manifest certifies. */
-const certifiedIn = (compiled: string): ReadonlyMap<string, { readonly hash: string }> => {
-  const file = join(ROOT, 'contracts', compiled, ZK_MANIFEST_DIR, ZK_MANIFEST_FILE_NAME);
-  return existsSync(file) ? parseZkArtifactManifest(readFileSync(file, 'utf8')).files : new Map();
+/** The manifest's place in a compile, and in the folder the wallet serves that contract's keys from. */
+const MANIFEST = join(ZK_MANIFEST_DIR, ZK_MANIFEST_FILE_NAME);
+
+/** Whether a served file is the one a compile certifies: a prover by its size alone, any other by its bytes. */
+const asCertified = (manifest: ReturnType<typeof parseZkArtifactManifest>, file: string, at: string): boolean => {
+  if (file.endsWith('.prover')) return statSync(at).size === manifest.files.get(file)?.size;
+  try {
+    verifyZkArtifactIntegrity({ manifest, relativePath: file, bytes: readFileSync(at), mode: 'require' });
+    return true;
+  } catch {
+    return false;
+  }
 };
 
-/** Whether a compile certifies any key: a compile without keys has none to hold the wallet's copies to. */
-const builtKeys = (files: ReadonlyMap<string, unknown>): boolean =>
-  [...files.keys()].some((f) => f.startsWith('keys/'));
-
 /**
- * Every way the wallet's served copies of this build's contract keys are missing or stale: each file the wallet serves
- * from a compile that built keys must be pinned in its keys manifest as that compile certifies it, at the pinned size.
+ * Every way the wallet's served copies of this build's contract keys are missing or stale, held to the manifest of each
+ * compile that built keys: that manifest itself, and each file the wallet proves with.
  * @param keysDir the folder the wallet serves its keys from
  */
 export function walletKeysProblems(keysDir: string = KEYS_DIR): string[] {
-  const pinsFile = join(keysDir, 'manifest.json');
-  if (!existsSync(pinsFile)) return [`${shown(pinsFile)} is missing`];
-  const pins: Readonly<Record<string, { bytes: number; sha256: string } | undefined>> =
-    JSON.parse(readFileSync(pinsFile, 'utf8')).artefacts ?? {};
-  const certified = new Map<string, ReadonlyMap<string, { readonly hash: string }>>();
   const problems: string[] = [];
-  for (const { served, built } of WALLET_FILES) {
-    const [, compiled = '', ...rest] = built.split(/[\\/]/u);
-    if (!certified.has(compiled)) certified.set(compiled, certifiedIn(compiled));
-    const files = certified.get(compiled) ?? new Map<string, { readonly hash: string }>();
-    if (!builtKeys(files)) continue;
-    const want = files.get(rest.join('/'))?.hash;
-    const pin = pins[served];
-    const file = join(keysDir, served);
-    if (pin === undefined) problems.push(`${shown(file)} is not vendored`);
-    else if (pin.sha256 !== want)
-      problems.push(`${shown(file)} is stale: it is not the file this build's compile certifies`);
-    else if (!existsSync(file) || statSync(file).size !== pin.bytes)
-      problems.push(`${shown(file)} is not the file pinned for it`);
+  for (const contract of ['account', 'vault', 'registry'] as const) {
+    const compiled = join(ROOT, 'contracts', CONTRACT_TABLE[contract].compiled, MANIFEST);
+    const text = existsSync(compiled) ? readFileSync(compiled, 'utf8') : null;
+    const parsed = text === null ? null : parseZkArtifactManifest(text);
+    const certified = parsed?.files;
+    /* A compile without keys has none to hold the wallet's copies to. */
+    if (parsed === null || certified === undefined || ![...certified.keys()].some((f) => f.startsWith('keys/')))
+      continue;
+    const manifest = join(keysDir, contract, MANIFEST);
+    if (!existsSync(manifest)) problems.push(`${shown(manifest)} is not vendored`);
+    else if (readFileSync(manifest, 'utf8') !== text)
+      problems.push(`${shown(manifest)} is stale: it is not the manifest this build's compile wrote`);
+    for (const { file } of WALLET_FILES.filter((f) => f.contract === contract)) {
+      const at = join(keysDir, contract, file);
+      if (!existsSync(at)) problems.push(`${shown(at)} is not vendored`);
+      else if (!asCertified(parsed, file, at))
+        problems.push(`${shown(at)} is stale: it is not the file this build's compile certifies`);
+    }
   }
   return problems;
 }

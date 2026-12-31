@@ -3,7 +3,7 @@ import type { ChallengeStore, Passkey } from 'midnight-identity';
 import { verifyAssertion } from 'midnight-identity';
 import { usePasskey as askPasskey } from 'midnight-identity/browser';
 
-import { ORIGIN, RP_ID } from '../config.js';
+import { ORIGIN, RP_ID } from '../page-origin.js';
 import { FRAMED_BY } from './framed-by.js';
 
 /**

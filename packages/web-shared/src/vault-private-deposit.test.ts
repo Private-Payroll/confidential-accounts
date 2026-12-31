@@ -274,7 +274,7 @@ describe('THE POOL AND A DEPOSIT', () => {
           throw new VaultAskFailed(
             'commitments',
             'stopped',
-            'the part of this page that builds and proves vault transactions stopped before it answered.'
+            "the part of this page that works with the company's vaults stopped before it answered."
           );
         return base.commitments(input);
       }

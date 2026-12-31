@@ -60,6 +60,7 @@ const chargeDoorsOver = (records: CompanyRecordsHere): Parameters<typeof chargeT
   account: accountAddressFrom('cc'.repeat(32)),
   indexer: async () => null,
   builder: aWorkerAnswering({}),
+  provingKeysMissing: async () => [],
   sleep: async () => undefined
 });
 const ORDER: PrivatePaymentOrderOnTheWire = {

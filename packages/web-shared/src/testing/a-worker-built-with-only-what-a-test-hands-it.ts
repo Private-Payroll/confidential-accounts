@@ -11,11 +11,6 @@ import type { WorkerDeps } from 'vaults-web-shared/vault-worker-deps.js';
 const notHanded = (piece: string) => (): never => {
   throw new Error(`this test's worker is never asked to use ${piece}`);
 };
-const keysNotHanded = (piece: string) => ({
-  getVerifierKey: notHanded(`${piece}.getVerifierKey`),
-  getVerifierKeys: notHanded(`${piece}.getVerifierKeys`)
-});
-
 /** A worker's pieces: the compiled contracts and ledger, what `handed` holds, and every other piece refusing when it is used. */
 export const workerDepsWith = (handed: Partial<WorkerDeps>): WorkerDeps => ({
   vault: VaultModule,
@@ -29,7 +24,6 @@ export const workerDepsWith = (handed: Partial<WorkerDeps>): WorkerDeps => ({
   accountCompiled: 'no compiled account was handed',
   accountZkConfig: NO_KEY_FILES,
   prove: notHanded('prove'),
-  vaultKeys: keysNotHanded('vaultKeys'),
   ...handed
 });
 

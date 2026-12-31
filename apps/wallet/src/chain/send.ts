@@ -1,4 +1,4 @@
-/** One payment from this wallet, driven through a handed-in facade: read back, confirmed, proved, written down, sent, watched. */
+/** One payment as it is asked for and told: its recipient and amount read, what the person confirms, and how it stands. */
 import type { WalletFacade } from '@midnightntwrk/wallet-sdk';
 import { MidnightBech32m, UnshieldedAddress } from '@midnightntwrk/wallet-sdk-address-format';
 import type { SignSegment } from '@midnightntwrk/wallet-sdk-facade';
@@ -8,19 +8,10 @@ import type { NetworkName } from 'midnight-identity/network';
 import { assets, NIGHT, parseAmount } from 'vaults-core/core/assets.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 
-import { describeFailure } from '../lib/failure-text.js';
-import type { SendRecords, SendRefusal } from './pending.js';
+import type { ChoosesCoins } from './coins-in-hand.js';
+import type { RunningWallet } from './running-wallet.js';
 import type { ChainReader } from './seen-on-the-chain.js';
-import { feeFromRecipe, unshieldedStarsTo, unsignedUnshieldedInputs } from './send-recipe.js';
-import {
-  authorisedAndProven,
-  balancedAndConfirmed,
-  sendRun,
-  SUBMIT_QUIET_MS,
-  submittedAndWatched
-} from './send-steps.js';
-
-export { feeFromRecipe, SUBMIT_QUIET_MS, unshieldedStarsTo, unsignedUnshieldedInputs };
+import type { SendRecords, SendRefusal } from './send-record.js';
 
 /* ---------------------------------------------------------------- the plan */
 
@@ -210,8 +201,8 @@ export type SendState =
   | { readonly name: 'cancelled' }
   /** Stopped before anything moved; the screen has the words for a `code`, and `details` is the failure as it came. */
   | { readonly name: 'refused'; readonly message: string; readonly code?: SendRefusal; readonly details?: string }
-  /** The network accepted it. The one state allowed a cheerful sentence. */
-  | { readonly name: 'sent'; readonly txId: string; readonly facts: SendFacts }
+  /** It went through; `unseen` where the network called it final and has not shown yet how it ended. */
+  | { readonly name: 'sent'; readonly txId: string; readonly unseen?: true; readonly facts: SendFacts }
   /** Submitted and answered: it failed on the chain, no block holds it, or it was refused at the door. */
   | {
       readonly name: 'failed';
@@ -225,31 +216,56 @@ export type SendState =
       readonly name: 'unknown';
       readonly identifiers: readonly string[];
       readonly message: string;
-      /** The network took it and the chain has not shown it yet; the screen has the words. */
-      readonly code?: 'final';
       readonly details?: string;
       readonly facts: SendFacts;
       readonly stillWaiting: true;
     }
-  /** Past its deadline the chain had not shown it: neither sent nor failed. */
-  | { readonly name: 'unconfirmed'; readonly identifiers: readonly string[]; readonly facts: SendFacts };
+  /** `never`: past its deadline the chain does not hold it, and its fee is unspent. Else the chain does not show how it ended. */
+  | {
+      readonly name: 'never' | 'unconfirmed';
+      readonly identifiers: readonly string[];
+      /** DUST of its fee has been spent, so it may well have gone through. */
+      readonly feeGone?: true;
+      readonly facts: SendFacts;
+    };
+
+/**
+ * What is said of a payment handed over with no answer: whether the network took it in and let go of it, and whether its
+ * money shows here again.
+ */
+export const notKnownWords = ({ letGo, back }: { readonly letGo: boolean; readonly back: boolean }): string =>
+  (letGo
+    ? 'The network took this payment in and then let go of it, but it may still go through. '
+    : 'This payment was handed to the network, but no answer came back. ') +
+  'Whether the money moved is not known yet. ' +
+  (back
+    ? 'The money shows in this wallet again for now, and leaves it if the payment goes through. '
+    : 'The money for this payment stays held in this wallet until the answer is known, so your balance may ' +
+      'leave it out for now. ') +
+  'Do not send it again. The wallet checks while it is open and shows the result on the home screen.';
 
 /* -------------------------------------------------------------- the doors */
 
 /** Everything the engine needs handed in: a rehearsal and a live network hand in different doors, the engine the same. */
 export interface SendDoors {
-  /** A STARTED facade over the paying wallet. */
+  /** A STARTED facade over the paying wallet, once it can pay. */
   readonly facade: () => Promise<WalletFacade>;
   /** Signs each unshielded input this wallet spends, through `signRecipe`; derived per call. */
   readonly signSegment: () => SignSegment;
-  /** The paying wallet's own unshielded address in hex, which tells change from payment in the read-back. */
-  readonly ownUnshieldedHex: string;
   /** How long a silent submission is given before the person is told no answer came; `SUBMIT_QUIET_MS` when absent. */
   readonly submitQuietMs?: number;
+  /** Chooses the payment's coins, held under whoever runs the wallet. */
+  readonly inHand: ChoosesCoins;
+  /** Saves the wallet with this payment in it, just before it is submitted. */
+  readonly saveNow?: () => Promise<boolean>;
+  /** Told of the node's refusal, with the DUST the payment spent. */
+  readonly refused?: RunningWallet['refused'];
   /** The payment's record: looked at when Send is pressed, written before it is submitted, settled with its outcome. */
   readonly pending: SendRecords;
-  /** The chain, asked beside the submission; absent, only the home screen watches the written record. */
-  readonly chain?: ChainReader;
+  /** The chain, asked beside the submission. */
+  readonly chain: ChainReader;
+  /** The wallet's last passes over its DUST; absent, whether the fee was spent is never known. */
+  readonly dustReadings?: RunningWallet['dustReadings'];
   /** The transaction's time to live; one hour when absent. */
   readonly ttlMs?: number;
   /** How often the unknown middle re-asks the chain. */
@@ -259,41 +275,8 @@ export interface SendDoors {
 export interface SendController {
   /** Valid in `confirm` only: proceed to prove and submit. */
   readonly confirm: () => void;
-  /** Valid in `confirm` only: release the booked coins and stop. */
+  /** Stops a payment that has not been confirmed, and gives its coins back. */
   readonly cancel: () => void;
   /** Stops the reporting when the screen is left; a submission on its way cannot be recalled. */
   readonly detach: () => void;
-}
-
-/** One send, driven start to finish: states arrive through `onState`, and the handle carries confirm, cancel and detach. */
-export function startSend(doors: SendDoors, plan: SendPlan, onState: (state: SendState) => void): SendController {
-  const run = sendRun(onState);
-  const { tell, leaveStages } = run;
-  void (async (): Promise<void> => {
-    /* No state is reported before startSend returns, so the caller holds the handle before the first callback. */
-    await Promise.resolve();
-    try {
-      const confirmed = await balancedAndConfirmed(run, doors, plan);
-      if (confirmed === null) return;
-      const proven = await authorisedAndProven(run, doors, confirmed);
-      if (proven === null) return;
-      await submittedAndWatched(run, doors, confirmed, proven);
-    } catch (e) {
-      /* Any failure before the middle: nothing signed, proved or sent. */
-      leaveStages();
-      tell({
-        name: 'refused',
-        message: `${describeFailure(e)}. Nothing was sent and no money moved.`
-      });
-    } finally {
-      leaveStages();
-    }
-  })();
-
-  return {
-    confirm: () => run.decideAs('confirm'),
-    cancel: () => run.decideAs('cancel'),
-    /* Detaching silences this engine only: the written record is still settled by the home screen. */
-    detach: run.detach
-  };
 }

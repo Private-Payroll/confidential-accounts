@@ -63,11 +63,11 @@ const SENDS_ITSELF = new Set(['packages/web-shared/src/service-transport.ts']);
 const NOT_THE_COMPANYS_SERVICE: Readonly<Record<string, string>> = Object.freeze({
   'apps/wallet/src/chain/company-label-on-chain.ts': "the chain indexer, read as the view's door",
   'packages/web-shared/src/vault-on-chain-here.ts': "the chain indexer, read as the view's door",
-  'packages/web-shared/src/key-material.ts': 'the proving keys',
-  'apps/wallet/src/chain/key-material.ts': 'the proving keys',
+  'apps/wallet/src/chain/keys-kept-by-the-browser.ts': 'the proving keys',
+  'apps/wallet/src/chain/proving-keys-served.ts': 'whether the proving keys are there',
+  'apps/wallet/src/screens/fresh-when-asked.ts': "the wallet's own page, to see whether it is still the one served",
   'apps/wallet/src/chain/vault-builder.ts': "the account's proving keys, checked by digest",
-  'packages/web-shared/src/vault-worker-deps.ts': 'the proving keys and parameters, in the worker',
-  'packages/web-shared/src/my-payslips.ts': "the payee's own payslips",
+  'packages/web-shared/src/vault-worker-deps.ts': "the vault's verifying keys, in the worker",
   'packages/web-shared/src/error-sink.ts': "the development console's error report",
   'packages/core/src/core/account.ts':
     "the ledger's own `fetch` of an account's state record, which is no request to the service",
@@ -923,9 +923,9 @@ describe("the company's records are read one way", () => {
   });
 
   it("lets a file that asks something other than the company's service send and name its path, and nothing more", () => {
-    const payslips = 'packages/web-shared/src/my-payslips.ts';
-    expect(secondWaysIn(payslips, "const r = await fetch('/api/payslips');")).toEqual([]);
-    expect(secondWaysIn(payslips, "import { serviceCall } from './service-transport.js';").map((w) => w.way)).toEqual([
+    const sink = 'packages/web-shared/src/error-sink.ts';
+    expect(secondWaysIn(sink, "const r = await fetch('/api/client-errors');")).toEqual([]);
+    expect(secondWaysIn(sink, "import { serviceCall } from './service-transport.js';").map((w) => w.way)).toEqual([
       'imports serviceCall'
     ]);
     for (const file of Object.keys(NOT_THE_COMPANYS_SERVICE)) expect(statSync(join(ROOT, file)).isFile()).toBe(true);

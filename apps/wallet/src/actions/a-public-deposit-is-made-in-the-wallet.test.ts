@@ -11,7 +11,7 @@ import type { PublicDepositDoors, PublicDepositMoney } from 'vaults-web-shared/v
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { NoOneCoinCovers } from '../chain/balance-refused.js';
-import { OwnFeeNotPaid } from '../chain/paid-from-own-dust.js';
+import { OwnFeeNotPaid } from '../chain/fee-refused.js';
 import EN from '../locales/en.json' with { type: 'json' };
 import { type Held, StepRefused } from './definition.js';
 import {
@@ -194,7 +194,7 @@ describe('WHAT THE PUBLIC DEPOSIT STEP HANDS OVER, AND WHAT IT TELLS THE PAGE', 
     expect(seen[0]?.handOver).toBe(reach.handOver);
     /* RED WHEN: coins are put into a deposit of another kind than the window showed. */
     expect(refused).toMatchObject({ words: { key: 'act.public-deposit.why.not-as-built' } });
-    expect(paid).toEqual(['stopped']);
+    expect(paid).toEqual([]);
     expect(told).toEqual({ vault: VAULT, state: 'not-sent' });
   });
 

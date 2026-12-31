@@ -28,6 +28,7 @@ export const chargingOn = (
   accountId: CO,
   viewingKey: KEY,
   account: ADDRESS,
+  provingKeysMissing: async () => [],
   indexer: async () => ({ indexerUri: 'http://indexer.test', indexerWsUri: 'ws://indexer.test' }),
   builder: {
     chainAtOneBlock: async () => ({

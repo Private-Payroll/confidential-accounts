@@ -1,46 +1,24 @@
-import { CostModel, Transaction } from '@midnightntwrk/ledger-v9';
 import type { ProvingProvider } from '@midnightntwrk/ledger-v9';
+import { CostModel, Transaction } from '@midnightntwrk/ledger-v9';
+import { createLedger9ProofProvider } from '@midnightntwrk/midnight-js-types';
 import type {
   AnyVersionUnboundTransaction,
   AnyVersionUnprovenTransaction,
   VersionedProvingService
 } from '@midnightntwrk/wallet-sdk/capabilities/proving';
 import type { KeyMaterialProvider } from '@midnightntwrk/zkir-v2';
-import { makePinnedKeyMaterialProvider } from './key-material.js';
-import { describeFailure } from '../lib/failure-text.js';
-import { createLedger9ProofProvider } from '@midnightntwrk/midnight-js-types';
-import { provedTransaction, type Provable } from 'vaults-web-shared/vault-proof-workers.js';
+import { type Provable, provedTransaction } from 'vaults-web-shared/vault-proof-workers.js';
 
-/**
- * THE IN-BROWSER PROVER: the facade's proving service for this wallet. Each
- * ledger-v9 transaction is proved with `transaction.prove(provider,
- * CostModel.initialCostModel())`, the call the SDK's own WASM proving service
- * makes, with each proof computed in a web worker of this app's own
- * (`proving-worker.ts`). The worker proves a contract's circuit with the
- * zkir-v3 engine and one of the network's own keys with the zkir-v2 engine,
- * chosen by where the key lives (`zkirEngineFor`).
- *
- * The worker says `ready` once its listener stands, and the page posts nothing
- * before it hears that: a message posted to a module worker while its
- * WebAssembly is still loading is dropped, and a proof posted at once would
- * never be answered. A worker that finished is kept for the next proof of the
- * same circuit rather than terminated, so it does not read its key again
- * (`keptProvers`). Key material is fetched by the thread that owns the workers
- * (the page, or the wallet's account builder) and moved to the worker that
- * asked, not copied, so a proving key leaves memory with the proof. A proof
- * still running at the SDK's own ten-minute ceiling is refused.
- *
- * Key material comes only from this wallet's own origin (`key-material.ts`):
- * artefacts vendored with their SHA-256 pinned, cached in IndexedDB, and
- * refused on any mismatch, with no fallback to any other source.
+import { describeFailure } from '../lib/failure-text.js';
+import { walletKeyMaterial } from './key-material.js';
+
+/*
+ * The wallet's prover: each proof in a web worker of its own (proving-worker.ts), with key files read by the thread that
+ * owns the workers and moved, never copied, to the one that asked, so a key leaves memory with its proof.
  */
 
-/** The SDK's own ceiling (MAX_TIME_TO_PROCESS, WasmProver.js:27). */
+/** How long one proof may run before it is refused: the SDK's own ceiling. */
 export const PROVING_CEILING_MS = 10 * 60 * 1000;
-
-/** The default key material source — OURS: own origin, hash-pinned,
- * IndexedDB-cached (`key-material.ts`). NOT the SDK's bucket. */
-export const defaultKeyMaterial = (): KeyMaterialProvider => makePinnedKeyMaterialProvider();
 
 type FromWorker =
   | { readonly op: 'ready' }
@@ -63,22 +41,10 @@ export interface ProofEvent {
   readonly at: 'start' | 'end';
 }
 
-/**
- * **HOW LONG A PROVING WORKER IS KEPT WITH NOTHING TO DO.** A worker that has
- * proved once has read its circuit's key, and reading it is the part of a proof
- * that is not the proof itself: measured on 29 Sep, 6.3 s of a 45.9 s output
- * proof and 14.0 s of a 90.0 s spend proof, and 79 ms the second time in a
- * worker that was kept. What a kept worker costs is the memory it proved in,
- * which a browser does not give back while the worker lives, so it is let go
- * after this long.
- */
+/** How long a worker with nothing to do is kept: it has read its circuit's key, which costs seconds, and holds memory while it lives. */
 export const KEPT_IDLE_MS = 2 * 60_000;
 
-/**
- * The buffers a key-material answer can be moved in rather than copied: each
- * key, circuit or parameter file's own bytes, once each. The provider hands
- * out a fresh copy per ask and keeps none, so moving it takes it from nobody.
- */
+/** The buffers a key-material answer is moved in rather than copied, once each; the provider keeps none of what it hands out. */
 export const buffersOf = (value: unknown): ArrayBuffer[] => {
   const parts =
     value instanceof Uint8Array
@@ -100,12 +66,8 @@ interface Job {
 }
 
 /**
- * **THE WORKERS PROOFS RUN IN, KEPT BETWEEN PROOFS.** At most one idle worker
- * is kept per circuit - by the key location the ledger names for each proof -
- * so the next proof of that circuit reuses a worker that has already read its
- * key. Proofs that run at the same time each get their own worker, exactly as
- * before: a proof never waits for another to finish. A worker that failed, was
- * lost or ran past the ceiling is never kept.
+ * The workers proofs run in: one idle worker is kept per circuit, so its next proof does not read the key again, and proofs
+ * asked together each get their own. A worker that failed, was lost or ran past the ceiling is never kept.
  */
 export function keptProvers(
   spawn: () => ProvingWorkerLike,
@@ -269,14 +231,11 @@ export function keptProvers(
 /** The workers this wallet's proofs run in, for as long as the page is open. */
 let provers: ReturnType<typeof keptProvers> | null = null;
 const theProvers = (): ReturnType<typeof keptProvers> => {
-  provers ??= keptProvers(
-    () =>
-      new Worker(new URL('./proving-worker.ts', import.meta.url), { type: 'module' }) as unknown as ProvingWorkerLike
-  );
+  provers ??= keptProvers(() => new Worker(new URL('./proving-worker.ts', import.meta.url), { type: 'module' }));
   return provers;
 };
 
-/** Where the proofs run and who hears of each one: the wallet's own kept workers when no workers are named. */
+/** Where the proofs run and who hears of each one. */
 export interface BrowserProvingOptions {
   /** Each proof starting and ending, as it happens. */
   readonly onProof?: (event: ProofEvent) => void;
@@ -285,17 +244,14 @@ export interface BrowserProvingOptions {
 }
 
 /**
- * The provider the ledger calls back into, one proof obligation at a time
- * (`ProvingProvider`): each proof and check runs in a kept worker for its
- * key's location, which goes with it so the worker proves with the engine that
- * location calls for, and key material is read from `keyMaterialProvider`, the
- * wallet's own pinned material when none is named.
+ * The provider the ledger calls back into, one proof at a time: each runs in a worker kept for its key's location, with keys
+ * read from `keyMaterialProvider`, the wallet's own checked ones when none is named.
  */
 export function browserProvingProvider(
   keyMaterialProvider?: KeyMaterialProvider,
   options: BrowserProvingOptions = {}
 ): ProvingProvider {
-  const km = keyMaterialProvider ?? defaultKeyMaterial();
+  const km = keyMaterialProvider ?? walletKeyMaterial();
   const workers = options.provers ?? theProvers();
 
   const callWorker = (
@@ -319,19 +275,22 @@ export function browserProvingProvider(
   };
 
   return {
-    check: (preimage, keyLocation) => callWorker('check', keyLocation, preimage) as Promise<(bigint | undefined)[]>,
-    prove: (preimage, keyLocation, overwriteBindingInput) =>
-      callWorker('prove', keyLocation, preimage, overwriteBindingInput) as Promise<Uint8Array>,
+    check: async (preimage, keyLocation) => {
+      const checked = await callWorker('check', keyLocation, preimage);
+      if (!Array.isArray(checked)) throw new Error('the proving worker answered a check with something else.');
+      return checked;
+    },
+    prove: async (preimage, keyLocation, overwriteBindingInput) => {
+      const proof = await callWorker('prove', keyLocation, preimage, overwriteBindingInput);
+      if (!(proof instanceof Uint8Array)) throw new Error('the proving worker answered a proof with something else.');
+      return proof;
+    },
     /* Key material is read on this side, as the SDK's own provider reads it. */
     lookupKey: (keyLocation) => km.lookupKey(keyLocation)
   };
 }
 
-/**
- * What the wallet's contract builders prove with: a transaction as Midnight.js builds it, or one a builder made
- * itself, handed to Midnight.js's own proof provider over `browserProvingProvider`, the way the page's builders hand
- * theirs (`provedTransaction`). Midnight.js opens the handle; nothing here reads inside it.
- */
+/** What the wallet's contract builders prove with: Midnight.js's own proof provider over `browserProvingProvider`. */
 export function builderProving(
   keyMaterialProvider?: KeyMaterialProvider,
   options: BrowserProvingOptions = {}
@@ -340,18 +299,12 @@ export function builderProving(
   return (unproven) => provedTransaction(prover, unproven);
 }
 
-/**
- * The facade's proving service for this wallet: a ledger-v9 transaction is
- * proved in the browser through `browserProvingProvider`, and any other is
- * refused before anything is proved.
- */
+/** The wallet SDK's proving service for this wallet: a ledger-v9 transaction is proved here, any other is refused before a proof. */
 export function makeBrowserProvingService(
   keyMaterialProvider?: KeyMaterialProvider,
   options: BrowserProvingOptions = {}
 ): VersionedProvingService<AnyVersionUnboundTransaction, AnyVersionUnprovenTransaction> {
   const provider = browserProvingProvider(keyMaterialProvider, options);
-  /* The SDK's own invocation for a ledger-v9 transaction. A transaction of an
-   * earlier ledger is refused: this wallet holds no prover for it. */
   return {
     prove: async (transaction) => {
       if (!(transaction instanceof Transaction)) {

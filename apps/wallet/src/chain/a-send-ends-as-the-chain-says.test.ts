@@ -1,8 +1,7 @@
 /** How a send ends: nothing was sent, it is on the chain, the chain refused it, or it may still land. */
 import type * as L from '@midnightntwrk/ledger-v9';
-import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
-import { of } from 'rxjs';
 import { letGoLater, neverReached, refusedAtTheDoor } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
+import { proofNotValid } from 'vaults-core/midnight/pool-refusal.js';
 import {
   dustSpentOn,
   type Finished,
@@ -11,14 +10,22 @@ import {
   withItsFeeAdded
 } from 'vaults-core/testing/a-call-with-only-its-fee-added.test-support.js';
 import { callsIn, type Unproven } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
-import { type CallKept, callWasOutrun, type ChainCall, MayStillLand } from 'vaults-web-shared/hand-over.js';
+import {
+  type CallKept,
+  callWasOutrun,
+  type ChainCall,
+  MayStillLand,
+  proofWasRefused
+} from 'vaults-web-shared/hand-over.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { facadeOf } from '../actions/own-wallet-double.test-support.js';
+import { FeeRefused, OwnFeeNotPaid } from './fee-refused.js';
 import { fieldOf } from './fields-read-off-unknown-values.js';
-import { FeeRefused, OwnFeeNotPaid } from './paid-from-own-dust.js';
+import type { OwnWalletDoors } from './own-wallet.js';
+import { ownWalletOverAFacade, type WalletInATest } from './own-wallet-over-a-facade.test-support.js';
 import type { ChainAnswer } from './seen-on-the-chain.js';
-import { type FeeAndSubmit, type OwnWalletDoors, sentFromTheOwnWallet } from './sent-straight-to-the-chain.js';
+import { type FeeAndSubmit, sentFromTheOwnWallet } from './sent-straight-to-the-chain.js';
 import { arrivesFinished } from './what-is-sent-straight.js';
 
 /* What each kind must be is held elsewhere: these tests are about how a send of any kind ends. */
@@ -44,28 +51,19 @@ interface World {
 const aWallet = (log: string[], call: Unproven | Finished, w: World = {}): OwnWalletDoors => {
   let sent = 0;
   const submits = w.submits ?? [async () => 'sent'];
-  return {
+  return ownWalletOverAFacade({
     pace: { lookEveryMs: 5, noAnswerAfterMs: w.noAnswerAfterMs ?? 60 },
-    chain: { newestBlockTime: async () => null, status: async () => w.chain?.() ?? { found: false } },
+    chain: { newestBlock: async () => null, status: async () => w.chain?.() ?? { found: false } },
     ledger: async () => ({
       Transaction: {
         deserialize: (_s, _p, b, raw): L.Transaction<L.SignatureEnabled, L.Proofish, L.Bindingish> =>
           b === 'binding' ? finishedFrom(raw) : call
       }
     }),
-    signSegment: () => vi.fn<ReturnType<OwnWalletDoors['signSegment']>>(),
+    signSegment: () => vi.fn<ReturnType<WalletInATest['signSegment']>>(),
     facade: async () => {
       if (w.cannotOpen === true) throw new Error('no connection');
       return facadeOf({
-        dust: {
-          state: {
-            subscribe: (x: { next: (s: unknown) => void }) => {
-              x.next({ progress: { isConnected: true, isStrictlyComplete: () => true } });
-              return { unsubscribe: () => undefined };
-            }
-          }
-        },
-        state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
         adoptTransaction: finishedFrom,
         estimateTransactionFee: async (tx: Finished) => dustSpentOn(tx),
         balanceFinalizedTransaction: async (tx: Finished) => {
@@ -85,7 +83,7 @@ const aWallet = (log: string[], call: Unproven | Finished, w: World = {}): OwnWa
         }
       });
     }
-  };
+  });
 };
 
 const rejects = (e: Promise<unknown>) => async (): Promise<never> => {
@@ -105,7 +103,7 @@ const send = async (w: World, way: (log: string[]) => FeeAndSubmit = () => ({}),
   const unproven = callsIn([[ACCOUNT, 'approve']]);
   const call = finished ? finishedFrom(unproven.bind().serialize()) : unproven;
   const handed = { over: false };
-  const e = await sentFromTheOwnWallet(aWallet(log, call, w), b64(call), expected, Date.now, () => true, handed, {
+  const e = await sentFromTheOwnWallet(aWallet(log, call, w), b64(call), expected, () => true, handed, {
     offer: async () => true,
     ...way(log)
   }).then(
@@ -440,13 +438,92 @@ describe('A CALL WHOSE STEP KEEPS ITS FINISHED BYTES', () => {
   it('never says a payment handed over before was not sent, whatever refuses it now', async () => {
     for (const way of [{ offer: async () => false }, { ownWalletChosen: true }] satisfies FeeAndSubmit[]) {
       const { e } = await send(
-        { submits: [rejects(refusedAtTheDoor(1010, 'Custom error: 115'))] },
+        { submits: [rejects(refusedAtTheDoor(1010, 'Custom error: 171'))] },
         (into) => ({ ...way, kept: keeping(into, { heldBefore: true, payerNotAsked: 'it was asked already' }) }),
         PAYOUT
       );
       /* RED WHEN: a second press that is declined, or refused at the door, reads as nothing sent though the first may land. */
       expect(e).toBeInstanceOf(MayStillLand);
     }
+  });
+});
+
+describe('A PROOF THE NETWORK SAYS IS NOT VALID', () => {
+  const theProof = (code: number) => rejects(refusedAtTheDoor(1010, `Custom error: ${code}`));
+  const NOT_VALID = 'the proof was not valid, so the network did not take it and nothing was paid by it. Try again.';
+  const wentQuiet = async () =>
+    Promise.reject(Object.assign(new Error('gone quiet'), { unreached: true, nothingWasSent: false }));
+  const heldBefore: CallKept = {
+    heldBefore: true,
+    payerNotAsked: 'it was asked already',
+    feeAdded: async () => undefined,
+    payerSaidNo: async () => undefined
+  };
+  const WAYS: Readonly<Record<string, readonly [(log: string[]) => FeeAndSubmit, readonly string[]]>> = {
+    'the fee payer paid': [(log) => ({ sponsor: payer(log) }), ['payer asked', 'sent']],
+    'the fee payer gave no answer': [() => ({ sponsor: silent, payerAnswersWithinMs: 20 }), ['own DUST', 'sent']],
+    'the person chose their own DUST': [() => ({ ownWalletChosen: true }), ['own DUST', 'sent']],
+    'the person said yes to their own DUST': [() => ({}), ['own DUST', 'sent']],
+    'an earlier press handed over the same bytes': [() => ({ kept: heldBefore }), ['own DUST', 'sent']],
+    "the company's service went quiet on what the payer paid": [
+      (log) => ({ sponsor: payer(log), submit: wentQuiet }),
+      ['payer asked', 'sent']
+    ],
+    "the company's service went quiet on what the person paid": [
+      () => ({ ownWalletChosen: true, submit: wentQuiet }),
+      ['own DUST', 'sent']
+    ]
+  };
+  for (const [name, [way, steps]] of Object.entries(WAYS)) {
+    it.each([115, 235])(`${name}: code %i ends it, and says that nothing was paid`, async (code) => {
+      let refused = 0;
+      const { log, e } = await send(
+        { submits: [theProof(code)] },
+        (into) => ({ ...way(into), refusedForGood: () => void (refused += 1) }),
+        ofKind('payout')
+      );
+      /* RED WHEN: the person is asked to pay a fee for bytes the network has said it can never take. */
+      expect(log).toEqual(steps);
+      /* RED WHEN: it is told as one that may still land, or its step cannot tell that these bytes are over. */
+      expect(fieldOf(e, 'message')).toBe(NOT_VALID);
+      expect([proofWasRefused(e), fieldOf(e, 'nothingWasSent')]).toEqual([true, true]);
+      /* RED WHEN: the window counts it among what may still reach the network. */
+      expect(refused).toBe(1);
+    });
+  }
+
+  it('is no other refusal: one that may pass later, or of the fee alone, ends as before', async () => {
+    for (const code of [104, 113, 170, 171, 196, 241]) {
+      const { log, e } = await send({ submits: [theProof(code)] }, (into) => ({ sponsor: payer(into) }));
+      /* RED WHEN: a payment good bytes could still make is told as over, and made a second time beside the first. */
+      expect([log, e instanceof MayStillLand], String(code)).toEqual([
+        ['payer asked', 'sent', 'own DUST', 'sent'],
+        true
+      ]);
+      expect(proofWasRefused(e), String(code)).toBe(false);
+    }
+  });
+
+  it('is said only at the door: of a call the node had taken in, its proof held then', () => {
+    const said = (when: 'at-the-door' | 'later', custom: number | null) => proofNotValid({ when, custom });
+    /* RED WHEN: a call another node may still hold is told as one that can never land. */
+    expect([said('at-the-door', 115), said('later', 115), said('later', 235), said('at-the-door', null)]).toEqual([
+      true,
+      false,
+      false,
+      false
+    ]);
+  });
+
+  it('says nothing of a call the chain already shows', async () => {
+    const { e } = await send(
+      { submits: [theProof(115)], chain: () => ({ found: true, status: 'SUCCESS' }) },
+      (log) => ({
+        sponsor: payer(log)
+      })
+    );
+    /* RED WHEN: a payment that landed is told as refused, and made again. */
+    expect(e).toBeNull();
   });
 });
 

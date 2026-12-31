@@ -11,6 +11,7 @@ import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
 import { AccountSimulator, privateStateFor } from 'vaults-contracts/test/simulator';
 import { type AccountPrivateState, witnesses } from 'vaults-contracts/witnesses';
 import {
+  ACCOUNT_CIRCUITS_A_DEVICE_PROVES,
   CREATION_STEPS,
   creationStepOf,
   DEPLOYED_CIRCUITS,
@@ -21,7 +22,7 @@ import {
   THIRD_STEP_CIRCUITS
 } from 'vaults-core/midnight/deferral.js';
 import { BYTES_WRITTEN_LIMIT, extrinsicCeiling } from 'vaults-core/midnight/dispatch-ceiling.js';
-import { ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE } from 'vaults-core/midnight/vault-contract.js';
+import { ACCOUNT_CIRCUITS_A_VAULT_CALLS } from 'vaults-core/midnight/vault-contract.js';
 import { describe, expect, it } from 'vitest';
 
 const HEADER = new TextEncoder().encode('midnight:verifier-key[v6]:');
@@ -148,7 +149,8 @@ describe('the three steps, as lists', () => {
       compiled.filter((c) => !(PLUGIN_CIRCUITS as readonly string[]).includes(c))
     );
     /* RED WHEN: a device is told to prove, or to fetch the key of, a circuit the account does not have. */
-    for (const c of ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE) expect(compiled, c).toContain(c);
+    for (const c of [...ACCOUNT_CIRCUITS_A_VAULT_CALLS, ...ACCOUNT_CIRCUITS_A_DEVICE_PROVES])
+      expect(compiled, c).toContain(c);
   });
 });
 

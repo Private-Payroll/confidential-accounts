@@ -3,8 +3,8 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 import { identityFromSecret, newSecret } from 'midnight-identity';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { BalanceEngine } from '../chain/balance.js';
 import { BalanceEnginesContext } from '../chain/balance-context.js';
+import type { BalanceEngine } from '../chain/balance-state.js';
 import { cleanup, fireEvent, render, screen } from '../testing/render.js';
 
 /* On a network that gives no test money away, the home screen says nothing of a faucet. A network record with none
@@ -37,7 +37,7 @@ describe('the home screen on a network with no faucet', () => {
   it('the unshielded line is titled without the faucet', () => {
     const secret = newSecret();
     const syncs: BalanceEngine = (_identity, _account, tell) => {
-      tell({ name: 'synced', night: 1_000_000n, asOf: Date.now() });
+      tell({ name: 'synced', night: 1_000_000n, asOf: Date.now(), others: {} });
       return () => undefined;
     };
     const inert: BalanceEngine = () => () => undefined;

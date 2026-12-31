@@ -69,7 +69,7 @@ describe('the builder in its worker', () => {
         if (kind === undefined) answers.push(m);
       }
     };
-    const deps = vi.fn(accountBuilderDeps());
+    const deps = vi.fn(accountBuilderDeps({ keysAt: 'http://wallet.test/keys' }));
     startAccountBuilder(scope, deps);
     expect(events).toEqual(['listening', 'account-builder-ready']);
     listener!({ data: { id: 1, ask: 'deploy' } });
@@ -93,7 +93,7 @@ describe('the builder in its worker', () => {
       chain: { accountState: '', parameters: '' },
       opened: { chainId: '00'.repeat(32), digest: '', vault: '', salt: '', summary: '' }
     };
-    const real = await accountBuilderDeps()();
+    const real = await accountBuilderDeps({ keysAt: 'http://wallet.test/keys' })();
     const answer = await answerAccountAsk(async () => ({ ...real, prove }), ask);
     expect(answer).toEqual({ id: 7, ok: false, error: COMPANY_ADDRESS_NOT_VALID, name: 'CompanyAddressNotValid' });
     expect(prove).not.toHaveBeenCalled();
@@ -120,7 +120,7 @@ describe('the builder in its worker', () => {
       FIRST_PAY_KEY_COMMITMENT
     );
     const standingFor = async (key: Uint8Array) => {
-      const answer = await answerAccountAsk(accountBuilderDeps(), {
+      const answer = await answerAccountAsk(accountBuilderDeps({ keysAt: 'http://wallet.test/keys' }), {
         id: 3,
         ask: 'founding-seal-standing',
         key: hex(key),
@@ -146,7 +146,7 @@ describe('the builder in its worker', () => {
     const [founder, b, c] = [privateStateFor(1), privateStateFor(2), privateStateFor(3)];
     const sim = await foundedAndSealed([founder, b, c]);
     await seatLeaves(sim, founder, [b, c]);
-    const answer = await answerAccountAsk(accountBuilderDeps(), {
+    const answer = await answerAccountAsk(accountBuilderDeps({ keysAt: 'http://wallet.test/keys' }), {
       id: 4,
       ask: 'founding-seal-standing',
       key: hex(PAY_RECORD_KEY),

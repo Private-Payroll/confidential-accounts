@@ -1,9 +1,7 @@
 /** A service that gives no answer is gone around on the chain, and a call that may have reached it is looked for there first. */
 import type * as L from '@midnightntwrk/ledger-v9';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
-import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
 import { identityFromWords } from 'midnight-identity';
-import { of } from 'rxjs';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { type CompanyService, OUR_SERVICE } from 'vaults-core/midnight/company-service-record.js';
 import {
@@ -28,8 +26,8 @@ import { holdersAdopting, vaultServiceOver, viewOver } from 'vaults-web-shared/t
 import { describe, expect, it, vi } from 'vitest';
 
 import { fieldOf } from '../chain/fields-read-off-unknown-values.js';
+import { ownWalletOverAFacade, type WalletInATest } from '../chain/own-wallet-over-a-facade.test-support.js';
 import type { ChainAnswer } from '../chain/seen-on-the-chain.js';
-import type { OwnWalletDoors } from '../chain/sent-straight-to-the-chain.js';
 import WORDS from '../locales/en.json';
 import type { StepContext } from './definition.js';
 import { FELL_ORDER, type FellBack, fellBackLine } from './fall-back-line.js';
@@ -120,53 +118,45 @@ const aChain = (log: unknown[], w: World = {}) => {
   let reads = 0;
   let taken = false;
   return {
-    ownWallet: () => ({
-      ledger: ledgerReading(w.read ?? []),
-      signSegment: () => vi.fn<ReturnType<OwnWalletDoors['signSegment']>>(),
-      pace: { lookEveryMs: 5, noAnswerAfterMs: 40 },
-      chain: {
-        newestBlockTime: async () => null,
-        status: async (id: string): Promise<ChainAnswer> => {
-          log.push(`read the chain for ${lookedFor(id)}`);
-          const answers = w.onChain ?? [false];
-          const answer = answers[Math.min(reads, answers.length - 1)];
-          reads += 1;
-          if (answer === 'unreadable') throw new Error('the indexer did not answer');
-          return taken || answer === true ? { found: true, status: 'SUCCESS' } : { found: false };
-        }
-      },
-      facade: async () =>
-        facadeOf({
-          dust: {
-            state: {
-              subscribe: (s: { next: (x: unknown) => void }) => {
-                s.next({ progress: { isConnected: true, isStrictlyComplete: () => true } });
-                return { unsubscribe: () => undefined };
+    ownWallet: () =>
+      ownWalletOverAFacade({
+        ledger: ledgerReading(w.read ?? []),
+        signSegment: () => vi.fn<ReturnType<WalletInATest['signSegment']>>(),
+        pace: { lookEveryMs: 5, noAnswerAfterMs: 40 },
+        chain: {
+          newestBlock: async () => null,
+          status: async (id: string): Promise<ChainAnswer> => {
+            log.push(`read the chain for ${lookedFor(id)}`);
+            const answers = w.onChain ?? [false];
+            const answer = answers[Math.min(reads, answers.length - 1)];
+            reads += 1;
+            if (answer === 'unreadable') throw new Error('the indexer did not answer');
+            return taken || answer === true ? { found: true, status: 'SUCCESS' } : { found: false };
+          }
+        },
+        facade: async () =>
+          facadeOf({
+            adoptTransaction: (bytes: Uint8Array) => finishedFrom(bytes),
+            estimateTransactionFee: async (call: Finished) => dustSpentOn(call),
+            balanceFinalizedTransaction: async (call: Finished) => {
+              if (w.ownDust !== true) throw new Error('no fee is paid from this wallet');
+              log.push('own DUST');
+              return { originalTransaction: call, balancingTransaction: theFeeFor(call) };
+            },
+            signRecipe: async (r: unknown) => r,
+            finalizeRecipe: async (r: { originalTransaction: Finished }) => withItsFeeAdded(r.originalTransaction),
+            submitTransaction: async () => {
+              /* A stand-in for the ledger refusing a second copy of one call, which `one-call-lands-once-on-the-ledger.test.ts` pins on the ledger itself. */
+              if (w.refusesTheSend === true) {
+                log.push('the network refused it');
+                throw new Error('replay protection has been violated: IntentAlreadyExists');
               }
-            }
-          },
-          state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
-          adoptTransaction: (bytes: Uint8Array) => finishedFrom(bytes),
-          estimateTransactionFee: async (call: Finished) => dustSpentOn(call),
-          balanceFinalizedTransaction: async (call: Finished) => {
-            if (w.ownDust !== true) throw new Error('no fee is paid from this wallet');
-            log.push('own DUST');
-            return { originalTransaction: call, balancingTransaction: theFeeFor(call) };
-          },
-          signRecipe: async (r: unknown) => r,
-          finalizeRecipe: async (r: { originalTransaction: Finished }) => withItsFeeAdded(r.originalTransaction),
-          submitTransaction: async () => {
-            /* A stand-in for the ledger refusing a second copy of one call, which `one-call-lands-once-on-the-ledger.test.ts` pins on the ledger itself. */
-            if (w.refusesTheSend === true) {
-              log.push('the network refused it');
-              throw new Error('replay protection has been violated: IntentAlreadyExists');
-            }
-            log.push('sent to the chain');
-            taken = true;
-          },
-          revert: async () => undefined
-        })
-    }),
+              log.push('sent to the chain');
+              taken = true;
+            },
+            revert: async () => undefined
+          })
+      }),
     ownServiceSend: async (input: Parameters<typeof fetch>[0]) => {
       log.push(`handed to ${input instanceof Request ? input.url : String(input)}`);
       if (w.ownService === 'unreached') throw new TypeError('Failed to fetch');
@@ -199,7 +189,7 @@ describe('A CALL GOES FROM THE WALLET UNLESS THE COMPANY HOSTS ITS OWN SERVICE',
     for (const choice of [OUR_SERVICE, NONE]) {
       const log: unknown[] = [];
       const shown: unknown[] = [];
-      const got = await handing(handOverFor(anAct(shown), aChain(log), { choice }, Date.now, sponsorship(log)));
+      const got = await handing(handOverFor(anAct(shown), aChain(log), { choice }, sponsorship(log)));
       expect(got, choice.service).toBe('handed over');
       /* RED WHEN: our service is given a call to send, or the wallet sends one twice. */
       expect(log, choice.service).toEqual(SENT_ONCE);
@@ -214,7 +204,6 @@ describe('A CALL GOES FROM THE WALLET UNLESS THE COMPANY HOSTS ITS OWN SERVICE',
       anAct(shown),
       aChain(log, { ownDust: true }),
       { choice: OUR_SERVICE },
-      Date.now,
       sponsorshipUnreached(log)
     );
     /* RED WHEN: a sponsorship that gave no answer refuses the call instead of the person's own DUST paying for it. */
@@ -233,7 +222,7 @@ describe('A CALL GOES FROM THE WALLET UNLESS THE COMPANY HOSTS ITS OWN SERVICE',
   it('with fee sponsorship giving no answer and no DUST of their own, it is never said as not sent, and no line says it went', async () => {
     const log: unknown[] = [];
     const shown: unknown[] = [];
-    const over = handOverFor(anAct(shown), aChain(log), { choice: OUR_SERVICE }, Date.now, sponsorshipUnreached(log));
+    const over = handOverFor(anAct(shown), aChain(log), { choice: OUR_SERVICE }, sponsorshipUnreached(log));
     /* RED WHEN: a call a fee payer was handed is told as not sent. */
     expect(await handing(over)).toMatchObject({
       refused: expect.stringMatching(/may still go through/u),
@@ -249,7 +238,6 @@ describe('A CALL GOES FROM THE WALLET UNLESS THE COMPANY HOSTS ITS OWN SERVICE',
       anAct([]),
       aChain(log, { onChain: [true], refusesTheSend: true }),
       { choice: OUR_SERVICE },
-      Date.now,
       sponsorship(log)
     );
     /* RED WHEN: a call that landed while the wallet sent it is reported as failed or as not sent. */
@@ -260,13 +248,7 @@ describe('A CALL GOES FROM THE WALLET UNLESS THE COMPANY HOSTS ITS OWN SERVICE',
   it("a company's own service takes the call, paid, and nobody else sends it", async () => {
     const log: unknown[] = [];
     const shown: unknown[] = [];
-    const over = handOverFor(
-      anAct(shown),
-      aChain(log, { ownService: 'takes' }),
-      { choice: OWN },
-      Date.now,
-      sponsorship(log)
-    );
+    const over = handOverFor(anAct(shown), aChain(log, { ownService: 'takes' }), { choice: OWN }, sponsorship(log));
     /* RED WHEN: a company that chose its own service has its call sent anywhere else while that service answers. */
     expect(await handing(over)).toBe('handed over');
     expect(log).toEqual(['sponsored', 'handed to https://relay.example.com/relay', 'read the chain for the call']);
@@ -276,7 +258,7 @@ describe('A CALL GOES FROM THE WALLET UNLESS THE COMPANY HOSTS ITS OWN SERVICE',
   it("the company's own service answering with a failure is never gone around", async () => {
     const log: unknown[] = [];
     const got = await handing(
-      handOverFor(anAct([]), aChain(log, { ownService: 'answers-500' }), { choice: OWN }, Date.now, sponsorship(log))
+      handOverFor(anAct([]), aChain(log, { ownService: 'answers-500' }), { choice: OWN }, sponsorship(log))
     );
     /* RED WHEN: a call the company's own service answered for is sent straight to the chain as well. */
     expect(got).toMatchObject({ refused: expect.stringMatching(/answered 500; the call may have reached it/u) });
@@ -293,7 +275,6 @@ describe("THE COMPANY'S OWN SERVICE GIVES NO ANSWER AT ALL", () => {
         anAct(shown),
         aChain(log, { ownService: 'unreached', onChain: [false] }),
         { choice: OWN },
-        Date.now,
         sponsorship(log)
       )
     );
@@ -316,7 +297,6 @@ describe("THE COMPANY'S OWN SERVICE GIVES NO ANSWER AT ALL", () => {
         anAct([]),
         aChain(log, { ownService: 'unreached', onChain: ['unreadable'] }),
         { choice: OWN },
-        Date.now,
         sponsorship(log)
       )
     );
@@ -333,7 +313,6 @@ describe("THE COMPANY'S OWN SERVICE GIVES NO ANSWER AT ALL", () => {
         anAct(shown),
         aChain(log, { ownService: 'unreached', onChain: [true] }),
         { choice: OWN },
-        Date.now,
         sponsorship(log)
       )
     );
@@ -353,7 +332,7 @@ describe('THE CALL SENT IS THE VERY CALL THAT WAS PROVEN', () => {
   it('the wallet reads the call it built once, and otherwise only that call with its fee added', async () => {
     const log: unknown[] = [];
     const read: string[] = [];
-    const over = handOverFor(anAct([]), aChain(log, { read }), { choice: OUR_SERVICE }, Date.now, sponsorship(log));
+    const over = handOverFor(anAct([]), aChain(log, { read }), { choice: OUR_SERVICE }, sponsorship(log));
     expect(await handing(over)).toBe('handed over');
     /* RED WHEN: the call sent is anything but the one the step built, or is built again. */
     expect(read.filter((x) => x === CALL)).toHaveLength(1);
@@ -426,7 +405,6 @@ describe('THE ONE PLAIN LINE', () => {
       anAct(shown),
       aChain(log, { ownDust: true, ownService: 'unreached' }),
       { choice: OWN },
-      Date.now,
       sponsorshipUnreached(log)
     );
     expect(await handing(over)).toBe('handed over');

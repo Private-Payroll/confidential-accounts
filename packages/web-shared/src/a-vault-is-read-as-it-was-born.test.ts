@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import * as runtime from '@midnight-ntwrk/compact-runtime';
@@ -7,7 +6,6 @@ import * as L from '@midnightntwrk/ledger-v9';
 import * as contracts from '@midnightntwrk/midnight-js-contracts';
 import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
 import * as midnightTypes from '@midnightntwrk/midnight-js-types';
-import { sha256 } from '@noble/hashes/sha2.js';
 import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
 import * as vaultModule from 'vaults-contracts/vault';
 import { contractCallsOf } from 'vaults-core/midnight/contract-call-built.js';
@@ -22,7 +20,6 @@ import { contractStatesOver } from './contract-states-decoded.js';
 import { vaultAsDeployed } from './vault-as-deployed.js';
 import { buildVaultBornHeld, type VaultBuilderDeps } from './vault-builder.js';
 import type { Provable } from './vault-proof-workers.js';
-import { checkedAccountKeys } from './vault-worker-entry.js';
 
 /* A vault built on the device, held by the company's committee from its first transaction, and read on a signer's device. */
 const NET = 'undeployed';
@@ -31,7 +28,6 @@ const MANAGED = join(import.meta.dirname, '../../../contracts/managed-vault');
 const KEYS = provingKeysHere();
 const vk = (n: number) => L.signatureVerifyingKey(L.signingKeyFromBip340(new Uint8Array(32).fill(n)));
 const committee: Committee = { committee: [vk(1), vk(2)].sort((a, b) => (a.value < b.value ? -1 : 1)), threshold: 2 };
-const keyFile = async (c: string) => new Uint8Array(readFileSync(join(MANAGED, 'keys', `${c}.verifier`)));
 const neverAsked: L.ProvingProvider = {
   check: async () => {
     throw new Error('asked to check');
@@ -101,12 +97,7 @@ const chainHolding = (
     chain[ACCOUNT] = [{ kind: 'ContractDeploy', height: MADE_AT, state: deployStateOf(accountThen)! }];
   return statesOver(chain);
 };
-const reader = (fetchKey = keyFile) => ({
-  ledger: L,
-  runtimeState: runtime.ContractState,
-  vault: vaultModule,
-  vaultKeys: checkedAccountKeys(fetchKey, vaultModule.expectedVk, sha256, 'the vault')
-});
+const reader = () => ({ runtimeState: runtime.ContractState, vault: vaultModule });
 
 describe.skipIf(!KEYS)(
   'A VAULT READ AS IT WAS BORN [needs contracts/managed-vault/keys; `npm run compact:vault -- --full` builds them]',
@@ -206,12 +197,14 @@ describe.skipIf(!KEYS)(
       ).rejects.toThrow(/can never be met/);
     });
 
-    it("IS READ AGAINST THIS BUILD'S KEYS ONLY: A SERVED KEY THAT IS NOT THIS BUILD'S STOPS THE READ", async () => {
-      const swapped = async (c: string) => (c === 'payout' ? keyFile('deposit') : keyFile(c));
-      /* RED WHEN: the keys the deploy is compared with are taken as served, unchecked. */
-      await expect(vaultAsDeployed(reader(swapped), ask(), chain())).rejects.toThrow(
-        "the verifying key served for the vault's payout circuit is not this build's"
-      );
+    it("IS READ AGAINST THIS BUILD'S DIGESTS ONLY: A BUILD WITH ANOTHER DIGEST FOR ONE CIRCUIT REFUSES IT BY NAME", async () => {
+      const { payout: _own, ...others } = vaultModule.expectedVk;
+      for (const expectedVk of [{ ...others, payout: vaultModule.expectedVk.deposit! }, others]) {
+        /* RED WHEN: a circuit is passed without the build's own digest of it. */
+        expect(await vaultAsDeployed({ ...reader(), vault: { ...vaultModule, expectedVk } }, ask(), chain())).toMatch(
+          /its 'payout' circuit is not the one this service's build compiled/
+        );
+      }
     });
 
     it('A VAULT ADOPTED AGAIN IS HELD BY THE COMMITTEE THE COMPANY HOLDS NOW, SO A CHANGE OF SUPER ADMINS SINCE ITS DEPLOY STRANDS NOTHING', async () => {

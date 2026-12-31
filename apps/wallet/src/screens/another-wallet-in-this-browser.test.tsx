@@ -15,7 +15,7 @@ import { openWallet } from '../accounts/wallets-held.js';
 import { rememberSignIn, walletSignedInTo, whyNotThisWallet } from '../lib/signed-in-here.js';
 import { messageFrom } from '../testing/a-message.js';
 import { found } from '../testing/found.js';
-import { afterTheSave, detailsOf, keepDetails } from '../testing/open-wallet.js';
+import { aLineKeptFor, aRefusedSave, detailsOf, keepDetails } from '../testing/open-wallet.js';
 import { cleanup, fireEvent, render, screen } from '../testing/render.js';
 import { afterTheAnswer, settled, watchedOpener } from '../testing/settled-channel.js';
 import { aFreshBrowser, allKept, aWalletHere, rowKept, rowPut } from '../testing/wallets-here.js';
@@ -104,7 +104,7 @@ async function asked(wallet: Wallet, kind: 'sign-in' | 'unlock') {
 /** Opens the approval screen for `wallet`, presses the button, and returns what crossed. */
 async function answer(wallet: Wallet, kind: 'sign-in' | 'unlock') {
   const { opener, button } = await asked(wallet, kind);
-  const written = afterTheSave(wallet.secret);
+  const written = aLineKeptFor(wallet.secret, ORIGIN);
   fireEvent.click(button);
   await afterTheAnswer(opener);
   await written();
@@ -220,8 +220,10 @@ describe("a company's key is given only by the wallet that signed in to the page
     const { opener, button } = await asked(first, 'sign-in');
     const said = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     browser.fill('for-good');
+    const refused = aRefusedSave(first.id);
     fireEvent.click(button);
     await afterTheAnswer(opener);
+    await refused();
     await settled(20);
     expect(document.body.textContent).toContain('could not note that it answered this sign-in');
     expect(said).toHaveBeenCalled();

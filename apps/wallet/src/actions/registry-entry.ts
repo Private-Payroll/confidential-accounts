@@ -179,8 +179,7 @@ export function registryWriteThrough(
   if (ctx.keyring === null) return Promise.resolve({ of: 'owed', why: 'the ask carried no saved keys to mark' });
   const handOver = handOverOfAStep(ctx, {
     company: parts.accountId,
-    chain: parts.ownWallet === undefined ? {} : { ownWallet: parts.ownWallet },
-    now: parts.now
+    chain: parts.ownWallet === undefined ? {} : { ownWallet: parts.ownWallet }
   });
   return registryEntryWritten(
     {

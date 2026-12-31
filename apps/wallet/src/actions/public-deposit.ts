@@ -64,7 +64,7 @@ const doorsFor = (
   publicInFlight: kept.publicInFlight,
   shown,
   pay: paidFromThisWallet(ctx, r, wallet, { ...asked, kind: 'public' }, why),
-  handOver: r.handOver,
+  handOver: wallet.watched(r.handOver),
   leaving: mayArriveUntil(ctx.tell),
   addressOf: async () => (await import('@midnightntwrk/ledger-v9')).addressFromKey
 });
@@ -168,7 +168,7 @@ export function publicDepositAction(reach: DepositReach): ActionDefinition {
           } catch (thrown) {
             depositStopped(ctx, thrown);
           } finally {
-            await wallet.stop();
+            wallet.end();
           }
         }
       };

@@ -1,10 +1,8 @@
 /** The company, the vault and the wallet doors the tests of a private and a public deposit stand on. */
-import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import { drawCompanyLabel } from 'midnight-identity/profile/company-label';
 import type { AccountHoldersRead } from 'midnight-identity/profile/records-key';
 import type { ActIntent } from 'midnight-identity/profile/request';
-import { of } from 'rxjs';
 import type { Hex } from 'vaults-core/core/crypto.js';
 import { aCoinPaid, callsIn, type Unproven } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
 import { accountAddressFrom, vaultAddressFrom } from 'vaults-core/testing/branded-ids.js';
@@ -17,6 +15,8 @@ import { vi } from 'vitest';
 
 import { facadeOf } from '../chain/a-facade-for-balancing.test-support.js';
 import type { BalanceDoors } from '../chain/deposit-paid-here.js';
+import type { DepositPayer } from '../chain/own-wallet-here.js';
+import { depositPayerOverAFacade } from '../chain/own-wallet-over-a-facade.test-support.js';
 import type { HeldKeyring } from '../keyring/held-keyring.js';
 import { askedAsTheRunnerAsks } from './asked-as-the-runner-asks.test-support.js';
 import type { CompanyChain, CompanyReach } from './company-reach.js';
@@ -67,36 +67,24 @@ export const builtTx = (value: bigint, token = TOKEN, to: string = VAULT): Unpro
   callsIn([[to, 'deposit']], { guaranteedOffer: aCoinPaid(value, to, 0, token) });
 
 /** The person's own wallet as far as paying a deposit goes, every step of it written in `paid`. */
-export const balance = (tx: Unproven, paid: string[]) => (): BalanceDoors => ({
-  ledger: async () => ({ Transaction: { deserialize: () => tx } }),
-  facade: async () =>
-    facadeOf({
-      shielded: {
-        state: {
-          subscribe: (o: { next: (s: unknown) => void }) => {
-            o.next({ progress: { isConnected: true, isStrictlyComplete: () => true } });
-            return { unsubscribe: () => undefined };
-          }
+export const balance = (tx: Unproven, paid: string[]) => (): DepositPayer =>
+  depositPayerOverAFacade({
+    ledger: async () => ({ Transaction: { deserialize: () => tx } }),
+    facade: async () =>
+      facadeOf({
+        adoptTransaction: (bytes: Uint8Array) => ({ adopted: bytes }),
+        balanceUnboundTransaction: async () => {
+          paid.push('balanced');
+          return { recipe: true };
+        },
+        signRecipe: async (r: unknown) => r,
+        finalizeRecipe: async () => ({ serialize: () => new Uint8Array([1, 2, 3]) }),
+        revert: async () => {
+          paid.push('reverted');
         }
-      },
-      state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
-      adoptTransaction: (bytes: Uint8Array) => ({ adopted: bytes }),
-      balanceUnboundTransaction: async () => {
-        paid.push('balanced');
-        return { recipe: true };
-      },
-      signRecipe: async (r: unknown) => r,
-      finalizeRecipe: async () => ({ serialize: () => new Uint8Array([1, 2, 3]) }),
-      revert: async () => {
-        paid.push('reverted');
-      }
-    }),
-  dustKeys: vi.fn<BalanceDoors['dustKeys']>(),
-  signSegment: vi.fn<BalanceDoors['signSegment']>(),
-  stop: async () => {
-    paid.push('stopped');
-  }
-});
+      }),
+    signSegment: vi.fn<BalanceDoors['signSegment']>()
+  });
 
 const COMPANY_KEY = '11'.repeat(32);
 /** A wallet's store of its own: what is kept in it can be read back as a later press would. */
@@ -147,6 +135,7 @@ export const reachOf = (over: Partial<Pick<CompanyReach, 'builder' | 'handOver' 
       leaf: LEAF,
       companyKey: COMPANY_KEY,
       onDevice: recordsHere(),
+      handOver: Object.freeze({ path: 'chain' as const }),
       api: async (path: string, init?: RequestInit): Promise<unknown> => {
         throw Object.assign(new Error(`no answer for ${init?.method ?? 'GET'} ${path}`), { status: 404 });
       },

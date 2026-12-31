@@ -13,6 +13,7 @@ import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import type { PrivatePaymentOrderOnTheWire } from 'vaults-core/midnight/private-payment-wire.js';
 import { type Vouched, vouchedFreshOf, vouchedRefusal } from 'vaults-core/midnight/record-tree.js';
 import { periodOf, periodWindowOf } from 'vaults-core/midnight/spending-policy-record.js';
+import type { VaultCircuit } from 'vaults-core/midnight/vault-contract.js';
 
 import { handedOver, type HandOver, RECORDED_ALREADY, saysNothingWasSent } from './hand-over.js';
 import {
@@ -76,6 +77,8 @@ export interface ChargeDoors extends BuiltOnHereDoors, Pacing {
   readonly handOver: HandOver;
   /** Where this device keeps a charge it relayed until the chain shows it. A vault under a policy pays nothing without it. */
   readonly chargesInFlight?: ChargesInFlight;
+  /** The proving keys these circuits need that are not served now, by file. */
+  readonly provingKeysMissing: (circuits: readonly VaultCircuit[]) => Promise<readonly string[]>;
 }
 
 /** **THE CHARGE WAS RELAYED, OR MAY HAVE BEEN, AND THE CHAIN THE WALLET READS DOES NOT SHOW IT YET.** Nothing was paid. */
@@ -424,6 +427,17 @@ async function chargeableHere(
   return { order, vault, asset, standing, kept };
 }
 
+/** Refuses a charge while a key its payments are proved with is not served: a charged run can no longer be held. */
+async function refuseWithNoKeyToPayWith(doors: ChargeDoors, form: PrivatePaymentOrderOnTheWire['form']): Promise<void> {
+  const missing = await doors.provingKeysMissing(
+    form === 'unshielded' ? ['payoutUnshielded'] : ['payout', 'mergeNotes']
+  );
+  if (missing.length > 0)
+    throw new RunNotChargedHere(
+      `the wallet's address does not have the keys its payments are proved with (${missing.join(', ')}). Try again later`
+    );
+}
+
 /**
  * Charges an approved run, or a one-off payment as a first payment, to its vault's period from this device, and answers
  * `charged` only once the chain the person's own wallet reads holds it so; a vault with no policy charges nothing.
@@ -455,6 +469,7 @@ export async function chargeTheRunHere(
     return { state: 'already-charged' };
   }
   refuseAnUnvouchedRun(oneOff, run);
+  await refuseWithNoKeyToPayWith(doors, order.form);
   /* The runs that may share the run's period; a run in no single period is refused by the worker, with nothing summed. */
   const period = periodOf(standing.policy, { opensAt, closesAt });
   const window = period === null ? null : periodWindowOf(standing.policy, period);

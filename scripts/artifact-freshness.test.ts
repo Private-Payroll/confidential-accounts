@@ -612,7 +612,6 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     'scripts/contract-version.mjs',
     'scripts/contract-source-map.mjs',
     'scripts/fetch-proving-parameters.ts',
-    'scripts/fetch-proving-parameters-rules.ts',
     'scripts/artifact-freshness.ts',
     'scripts/artifact-freshness.globalSetup.ts',
     'scripts/a-lost-pool-is-rebuilt-from-its-filed-versions.test.ts',
@@ -877,15 +876,12 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
       'packages/web-shared/src/a-public-deposit-is-proved-on-the-device.test.ts',
       'packages/web-shared/src/a-deposit-built-on-the-device.test.ts',
       'packages/web-shared/src/a-vault-is-read-as-it-was-born.test.ts',
-      'packages/web-shared/src/the-device-proves-only-with-this-builds-keys.test.ts',
       'packages/web-shared/src/vault-on-chain-here.test.ts',
-      'packages/web-shared/src/vault-worker-client.test.ts',
-      'packages/web-shared/src/the-worker-builds-an-account-only-with-this-builds-keys.test.ts',
       'packages/web-shared/src/a-private-deposit-is-built-where-there-is-no-buffer.test.ts',
       'src/midnight/a-company-is-created-in-three-steps.test.ts',
       'contracts/test/a-run-under-a-grant-is-proved-at-full-size.test.ts',
       'contracts/test/the-service-can-move-no-companys-money.test.ts',
-      'src/server/proving-parameters.test.ts',
+      'src/server/proving-parameters-needed.test.ts',
       'src/midnight/a-contracts-maintenance-authority-is-read-planned-and-refused.test.ts',
       'src/server/account-creation.test.ts',
       'src/server/the-fee-of-a-companys-creation.test.ts',
@@ -894,6 +890,7 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
       'apps/wallet/src/chain/this-builds-account-keys.test.ts',
       'apps/wallet/src/chain/account-as-constructed.test.ts',
       'apps/wallet/src/chain/the-wallet-proves-the-pay-key.test.ts',
+      'apps/wallet/src/chain/the-wallet-proves-with-its-own-keys.test.ts',
       'apps/wallet/src/chain/the-wallet-builds-a-vault-with-its-own-keys.test.ts',
       'apps/wallet/src/chain/a-company-account-is-read-at-one-block.test.ts',
       'apps/wallet/src/actions/a-company-is-created-from-its-founders-wallet.test.ts',
@@ -933,9 +930,7 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
     expect(gated.length, 'the walk found no gated tests, so nothing below means anything').toBeGreaterThan(0);
     const VAULT_NAMED = [
       'packages/web-shared/src/vault-on-chain-here.test.ts',
-      'packages/web-shared/src/vault-worker-client.test.ts',
       'packages/web-shared/src/a-public-deposit-is-proved-on-the-device.test.ts',
-      'packages/web-shared/src/the-device-proves-only-with-this-builds-keys.test.ts',
       'contracts/test/a-company-vault-from-the-page.test.ts',
       'contracts/test/a-private-payment-from-the-page.test.ts',
       'contracts/test/a-public-payment-from-the-page.test.ts',
@@ -964,20 +959,12 @@ describe('the guard is wired in, and is pointed at the artifacts the tests impor
       'a test named here is still in this tree and is no longer gated on the vault keys'
     ).toEqual([]);
     expect(keysCoverageProblem(WORKFLOW(), gated)).toBeNull();
-    /* RED WHEN: a test is skipped without the network's shielded circuits and this list does not name it, so it can stop running in every job unnoticed. */
-    const NETWORK_NAMED = ['packages/web-shared/src/the-device-proves-only-with-this-builds-keys.test.ts'];
-    const networkGated = gatedOnKeys([NETWORK_KEY_DIR]);
-    expect(
-      networkGated.filter((f) => !NETWORK_NAMED.includes(f)),
-      "a test is gated on the network's shielded circuits and this list does not name it"
-    ).toEqual([]);
-    expect(
-      NETWORK_NAMED.filter((f) => existsSync(join(ROOT, f)) && !networkGated.includes(f)),
-      "a test named here is still in this tree and is no longer gated on the network's shielded circuits"
-    ).toEqual([]);
+    /* RED WHEN: a test is skipped without the network's shielded circuits, so it can stop running in every job unnoticed. */
+    expect(gatedOnKeys([NETWORK_KEY_DIR])).toEqual([]);
     /* RED WHEN: a test is skipped without the account's keys in the wallet and this list does not name it, so it can stop running in every job unnoticed. */
     const WALLET_ACCOUNT_NAMED = [
       'apps/wallet/src/chain/the-wallet-proves-the-pay-key.test.ts',
+      'apps/wallet/src/chain/the-wallet-proves-with-its-own-keys.test.ts',
       'apps/wallet/src/chain/the-wallet-builds-a-vault-with-its-own-keys.test.ts',
       'apps/wallet/src/chain/the-wallet-anchors-with-its-own-keys.test.ts',
       'apps/wallet/src/chain/a-signer-invited-by-address-is-seated-from-the-wallet.test.ts'

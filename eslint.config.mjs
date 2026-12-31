@@ -10,6 +10,7 @@ import code from './lint/code-rules.mjs';
 import comments from './lint/comment-rules.mjs';
 import { NOT_SHIPPED, TESTS } from './lint/shipped.mjs';
 import { TYPED_BY_WALLET_CONFIG } from './lint/typed-by-wallet.mjs';
+import { WALLET_WORKER_SIDE } from './lint/wallet-worker-side.mjs';
 import { SOURCE_CONDITION } from './scripts/package-exports.ts';
 
 const harness = JSON.parse(readFileSync(new URL('./lint/harness-reaches.json', import.meta.url), 'utf8'));
@@ -45,9 +46,10 @@ const NO_ENVIRONMENT_READ = [
 }));
 
 // A store of the browser reached as a property, through any cast, or taken apart.
+const STORES_OF_THE_BROWSER = ['indexedDB', 'localStorage', 'sessionStorage', 'BroadcastChannel'];
 const NO_STORE_OF_THE_BROWSER = [
-  'MemberExpression:matches([property.name=/^(indexedDB|localStorage|sessionStorage|BroadcastChannel)$/], [property.value=/^(indexedDB|localStorage|sessionStorage|BroadcastChannel)$/])',
-  'ObjectPattern > Property[key.name=/^(indexedDB|localStorage|sessionStorage|BroadcastChannel)$/]',
+  'MemberExpression:matches([property.name=/^(indexedDB|localStorage|sessionStorage|BroadcastChannel|caches)$/], [property.value=/^(indexedDB|localStorage|sessionStorage|BroadcastChannel|caches)$/])',
+  'ObjectPattern > Property[key.name=/^(indexedDB|localStorage|sessionStorage|BroadcastChannel|caches)$/]',
   'MemberExpression[property.name="storage"]:matches([object.name="navigator"], [object.property.name="navigator"], [object.expression.name="navigator"], [object.expression.property.name="navigator"])',
   'VariableDeclarator:matches([init.name="navigator"], [init.property.name="navigator"]) > ObjectPattern > Property[key.name="storage"]'
 ].map((selector) => ({
@@ -176,6 +178,12 @@ export default defineConfig(
     rules: { 'boundaries/names-no-test-file': 'error' }
   },
   {
+    // What a screen loads never holds the wallet SDK's wallets: they run in the wallet's worker.
+    files: ['apps/wallet/src/**/*.{ts,tsx}'],
+    ignores: TESTS,
+    rules: { 'boundaries/names-no-wallet-of-the-sdk': ['error', { worker: WALLET_WORKER_SIDE }] }
+  },
+  {
     // The service, what it runs and the scripts that start it take what they share with the browser from packages/core.
     files: ['{src,scripts,contracts,packages/core,packages/identity}/**/*.{ts,mts,mjs}'],
     ignores: TESTS,
@@ -196,16 +204,17 @@ export default defineConfig(
       // Plain choices of how a page looks, read while it is drawn.
       'apps/wallet/src/shell/prefs.ts',
       'apps/web/src/preferences.ts',
-      'apps/web/src/adapters/kept-{folds,skips}.ts',
-      // The proving keys fetched for the chain and for a vault, and the payslips read, each in a place of its own.
-      'apps/wallet/src/chain/key-material.ts',
-      'packages/web-shared/src/vault-worker-deps.ts',
-      'packages/web-shared/src/my-payslips.ts'
+      'apps/web/src/adapters/kept-{folds,skips}.ts'
     ],
     rules: {
-      'no-restricted-globals': ['error', 'indexedDB', 'localStorage', 'sessionStorage', 'BroadcastChannel'],
+      'no-restricted-globals': ['error', ...STORES_OF_THE_BROWSER, 'caches'],
       'no-restricted-syntax': ['error', ...NO_ENVIRONMENT_READ, ...NO_STORE_OF_THE_BROWSER]
     }
+  },
+  {
+    // Public key files alone, which the browser may lose: the wallet's store empties them when it needs the room.
+    files: ['apps/wallet/src/chain/keys-kept-by-the-browser.ts'],
+    rules: { 'no-restricted-globals': ['error', ...STORES_OF_THE_BROWSER] }
   },
   {
     // The toolchain's versions are pinned in this one file, and read from it everywhere else.

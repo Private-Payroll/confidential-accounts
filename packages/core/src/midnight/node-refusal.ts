@@ -3,6 +3,7 @@ import { classifySubmissionFailure, SubmissionFailure } from '@midnightntwrk/wal
 import { Predicate } from 'effect';
 
 import { messageOf } from '../core/what-was-thrown.js';
+import type { PoolRefusal } from './pool-refusal.js';
 import { causesOf, submissionRejectionOf } from './wallet-sdk-failure.js';
 
 /** The node's custom refusal codes by name, from its `From<LedgerApiError> for u8`. */
@@ -49,32 +50,16 @@ export const NODE_ERROR_CODES: Record<string, string> = {
   '195': 'InputNotInUtxos — a public coin it spends is not there, or is already spent',
   '196': 'DustDoubleSpend — the DUST paying the fee is already spent',
   '239': 'NullifierAlreadyPresent — a private coin it spends is already spent',
+  '235': 'InvalidProof of a private coin — the proof of a coin spent or made did not verify',
   '153': 'ContractCallCostError',
   '154': 'BlockLimitExceededError',
   '155': 'FeeCalculationError',
   '156': 'ContractNotPresent — no contract at that address'
 };
 
-/** The node's code for a call that does not run on the contract as it stands now, its gas included. */
-const CALL_NO_LONGER_RUNS = 104;
-/** The node's code for a DUST spend proof that does not verify against the network's DUST state. */
-export const DUST_SPEND_PROOF_REFUSED = 170;
-/** The node's code for a DUST spend whose DUST is spent already. */
-const DUST_DOUBLE_SPEND = 196;
 /** The node's codes for an intent the chain may already hold: such a refusal is never read as nothing sent. */
 const INTENT_ALREADY_ON_CHAIN = 244;
 const INTENT_ALREADY_EXISTS = 230;
-
-/**
- * The network's refusal of a transaction no block holds. `at-the-door`: the node never took it in, so it never
- * travelled. `later`: the node had taken it in, so another node may still hold it and a block may yet carry it.
- */
-export interface PoolRefusal {
-  readonly when: 'at-the-door' | 'later';
-  /** The node's custom code, when it gave one. */
-  readonly custom: number | null;
-  readonly text: string;
-}
 
 /** A JSON-RPC answer from the node: a numeric code and its words. */
 const isNodeAnswer = (x: unknown): x is { code: number; message: string } =>
@@ -122,11 +107,3 @@ export function poolRefusalOf(e: unknown): PoolRefusal | null {
     text: messageOf(answer ?? letGo ?? rejection).slice(0, 240)
   };
 }
-
-/** Whether a refusal says the DUST offered for the fee was spent already, or proved against a view of it now stale. */
-export const dustWasJustUsed = (refusal: Pick<PoolRefusal, 'custom'>): boolean =>
-  refusal.custom === DUST_SPEND_PROOF_REFUSED || refusal.custom === DUST_DOUBLE_SPEND;
-
-/** Whether a refusal says the contract changed after the call was made, so it must be made again. */
-export const callNoLongerRuns = (refusal: Pick<PoolRefusal, 'custom'>): boolean =>
-  refusal.custom === CALL_NO_LONGER_RUNS;

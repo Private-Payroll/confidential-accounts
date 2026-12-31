@@ -1,6 +1,14 @@
 /** What a proof server is asked before it is trusted with a payment, and which keys it can ever be sent. */
 import { createServer, type RequestListener, type Server } from 'node:http';
 
+import { parseContractKeyLocation } from '@midnightntwrk/compact-js/effect/ContractKeyLocation';
+import {
+  createProverKey,
+  createVerifierKey,
+  createZKIR,
+  type ZKConfig,
+  ZKConfigRegistry
+} from '@midnightntwrk/midnight-js-types';
 import { portOf } from 'vaults-core/testing/port-of.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -91,16 +99,35 @@ describe('WHICH KEYS A PROOF SERVER CAN BE SENT', () => {
   const bytes = new Uint8Array([1]);
   const VK = 'ab'.repeat(32);
   const at = (circuit: string) => `contract:${'c1'.repeat(32)}/${circuit}?vk=${VK}`;
-  const reading = () => {
-    const read: string[] = [];
-    const keys = keysOfPayments({
-      lookupKey: async (location) => {
-        read.push(location);
-        return { proverKey: bytes, verifierKey: bytes, ir: bytes };
-      }
-    });
-    return { keys, read };
+  /** The wallet's own files, which hold every circuit asked of them, or none. */
+  class OwnFiles extends ZKConfigRegistry {
+    readonly read: string[] = [];
+    constructor(private readonly holdsAny: boolean) {
+      super([]);
+    }
+    override async resolveKeyLocation(location: string): Promise<ZKConfig<string> | undefined> {
+      this.read.push(location);
+      const circuitId = parseContractKeyLocation(location)?.circuitId;
+      return !this.holdsAny || circuitId === undefined
+        ? undefined
+        : {
+            circuitId,
+            proverKey: createProverKey(bytes),
+            verifierKey: createVerifierKey(bytes),
+            zkir: createZKIR(bytes)
+          };
+    }
+  }
+  const reading = (holdsAny = true) => {
+    const own = new OwnFiles(holdsAny);
+    return { keys: keysOfPayments(own), read: own.read };
   };
+
+  it('none that the wallet itself does not hold', async () => {
+    const { keys } = reading(false);
+    /* RED WHEN: a payment whose key this wallet lacks goes to the server without one. */
+    await expect(keys.resolveKeyLocation(at('payout'))).rejects.toThrow(/is no part of a payment/u);
+  });
 
   it("those of the circuits that pay and of the account's steps they call, from the wallet's own files", async () => {
     const { keys, read } = reading();

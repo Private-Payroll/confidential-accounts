@@ -1,4 +1,5 @@
 /** A fee added to a transaction its owner sends: what a payer must have, how long it is waited for, and until when the paid one lands. */
+import { heldAsItIs } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
 import { deadlineOf } from 'vaults-core/midnight/intent-lifetime.js';
 import type { FeePayer } from 'vaults-core/midnight/ledger.js';
 import { FeeMayBeSetAside, FeeNotPaid, WalletFeeSponsor } from 'vaults-core/midnight/sponsor.js';
@@ -111,8 +112,7 @@ describe("THIS APPLICATION'S OWN PAYER", () => {
       }
     });
     const payer = new WalletFeeSponsor(wallet, { perTransaction: 1_000n }, undefined, undefined, undefined, {
-      next: () => null,
-      recover: () => undefined,
+      ...heldAsItIs,
       ...(save === undefined ? {} : { save })
     });
     return { ledger: aLaneThrough(payer), heard };

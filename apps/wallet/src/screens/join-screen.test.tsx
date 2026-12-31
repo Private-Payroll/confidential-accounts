@@ -15,7 +15,7 @@ import { emptyProfile, selfAssert } from 'midnight-identity/profile/model';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { ownedAddressFor } from '../accounts/owned-address.js';
-import { aBrowserWith, afterTheSave, keepDetails } from '../testing/open-wallet.js';
+import { aBrowserWith, aLineKeptFor, keepDetails } from '../testing/open-wallet.js';
 import { cleanup, fireEvent, render, screen } from '../testing/render.js';
 import type { Posted, WatchedOpener } from '../testing/settled-channel.js';
 import { afterTheAnswer, settled, watchedOpener } from '../testing/settled-channel.js';
@@ -124,9 +124,7 @@ const press = async (channel: Opened): Promise<Posted> => {
       'the invitation screen has no accept button. That is the defect, not a wait that ' + 'needed longer.'
     );
   }
-  /* Second cause -- the history entry is written with `void save(...)`,
-   * which is correct and is not awaited. */
-  const written = afterTheSave(SECRET);
+  const written = aLineKeptFor(SECRET, ORIGIN);
   fireEvent.click(button);
   const answer = await channel.answered();
   await written();

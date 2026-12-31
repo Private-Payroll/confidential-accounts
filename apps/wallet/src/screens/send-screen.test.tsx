@@ -9,10 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { openAccount } from '../accounts/wallet-names.js';
 import { dustAddressFor } from '../chain/dust.js';
-import { type SendRefusal, throwawaySendRecords } from '../chain/pending.js';
-import type { SendDoors, SendFacts, SendPlan, SendState } from '../chain/send.js';
+import type { SendFacts, SendPlan, SendState } from '../chain/send.js';
 import type { SendWiring } from '../chain/send-context.js';
 import { SendContext } from '../chain/send-context.js';
+import type { SendWay } from '../chain/send-from-the-screen.js';
+import type { SendRefusal } from '../chain/send-record.js';
 import { loadTermsSeen, recordTermsSeen } from '../chain/terms.js';
 import { unshieldedKeystoreFor } from '../chain/unshielded.js';
 import { NETWORK } from '../config.js';
@@ -65,13 +66,11 @@ function fakeWiring(
   const detaches: number[] = [];
   const termsFetches: number[] = [];
   let onState: ((s: SendState) => void) | null = null;
-  const doorsFor = (): SendDoors & { stop: () => Promise<void> } => ({
-    facade: () => Promise.reject(new Error('the fake engine never opens doors')),
-    signSegment: () => {
-      throw new Error('the fake engine never signs');
+  const doorsFor = (_: unknown, account: number): SendWay => ({
+    account,
+    worker: () => {
+      throw new Error('the fake engine asks no worker');
     },
-    ownUnshieldedHex: 'unused',
-    pending: throwawaySendRecords(),
     stop: async () => {
       stops.push(stops.length + 1);
     }
@@ -334,9 +333,25 @@ describe('the endings say exactly what is known — and no more', () => {
     const fake = start();
     fake.emit({ name: 'unconfirmed', identifiers: ['00ab'], facts });
     const told = screen.getByRole('alert').textContent ?? '';
-    expect(told).toMatch(/could not confirm that this payment went through.*Ask the person you paid.*private payment/u);
+    expect(told).toMatch(/does not show this payment.*Ask the person you paid.*home screen has a button/u);
     expect(screen.getByText('00ab')).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/Sent\.|did not go through|No money moved/u);
+  });
+
+  it('never gone through: says that the money is here and that it may be paid again', () => {
+    const fake = start();
+    fake.emit({ name: 'never', identifiers: ['00ab'], facts });
+    /* RED WHEN: the screen goes on as if the payment were on its way, with no way back to the form. */
+    expect(screen.getByText(/It never went through\. The money is still in this wallet\./u)).toBeTruthy();
+    expect(screen.getByText('Start again')).toBeTruthy();
+  });
+
+  it('final by the node and not yet seen: never told as sent', () => {
+    const fake = start();
+    fake.emit({ name: 'sent', txId: '00ab', unseen: true, facts });
+    /* RED WHEN: a payment that may have failed inside its block is told as sent. */
+    expect(document.body.textContent).toMatch(/has not yet seen for itself how it ended/u);
+    expect(document.body.textContent).not.toMatch(/Sent\.|accepted the transaction/u);
   });
 
   it('cancelled: nothing moved, coins released', () => {
@@ -351,9 +366,10 @@ describe('the endings say exactly what is known — and no more', () => {
     const codes: readonly (readonly [SendRefusal, RegExp])[] = [
       ['on-its-way', /already sent this payment.*result is not known yet/u],
       ['already-sent', /already sent this payment.*after you started this one/u],
+      ['landed-after-all', /first payment went through.*home screen and press Understood/u],
       ['unread', /Check with the people you paid.*press Understood on the home screen/u],
       ['newer', /Reload this page/u],
-      ['not-confirmed', /could not confirm that it went through.*Ask the person you paid.*press Understood/u],
+      ['not-confirmed', /not known whether it went through.*Ask the person you paid.*let me pay this again/u],
       ['went-wrong', /no money moved.*send us the details below/u],
       ['not-read', /could not look up the payments/u],
       ['not-saved', /could not save a record.*without clearing this site's data/u],

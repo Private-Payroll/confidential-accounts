@@ -3,12 +3,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { ACT_ENDED_SCHEMA, PROGRESS_SCHEMA, READY_PING } from 'midnight-identity/profile/channel';
 import { KitProvider } from 'vaults-ui';
 import { actInTheWallet, type ActOutcome } from 'vaults-web-shared/wallet-act.js';
-import {
-  closeWalletFrame,
-  WALLET_FRAME_ALLOW,
-  walletFrameState,
-  walletInThisPage
-} from 'vaults-web-shared/wallet-frame.js';
+import { closeWalletFrame, walletFrameState, walletInThisPage } from 'vaults-web-shared/wallet-frame.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { LANGUAGES } from '../languages.js';
@@ -57,9 +52,12 @@ async function started() {
       }
     );
   act(run);
+  let from: Window | null = null;
   const says = async (data: unknown) => {
+    /* Once the frame is taken away its window can still have a last word on its way. */
+    from = card().querySelector('iframe')?.contentWindow ?? from;
     act(() => {
-      window.dispatchEvent(new MessageEvent('message', { origin: WALLET, source: inside().contentWindow, data }));
+      window.dispatchEvent(new MessageEvent('message', { origin: WALLET, source: from, data }));
     });
     await settle();
   };
@@ -96,11 +94,11 @@ describe("the wallet's window in the page while an action runs, and once it has 
     ['stopped', STOPPED, 'stopped']
   ])('stays when the action is %s, with a bar that no longer waits', async (_, end, of) => {
     const { seen, says } = await started();
-    const at = inside().src;
+    const at = inside();
     await says(ended(end));
     /* RED WHEN: the window goes with an invitation link, a missing approval or the reason of a stop still unread. */
     expect(card().hidden).toBe(false);
-    expect(inside().src).toBe(at);
+    expect(inside()).toBe(at);
     /* RED WHEN: the bar still says it waits, or offers to stop what is over. */
     expect(bar()).toContain('This action is over');
     expect(card().textContent).not.toMatch(/waiting/iu);
@@ -110,7 +108,7 @@ describe("the wallet's window in the page while an action runs, and once it has 
     fireEvent.click(button());
     await settle();
     expect(card().hidden).toBe(true);
-    expect(inside().src).toBe('about:blank');
+    expect(card().querySelector('iframe')).toBeNull();
     /* RED WHEN: closing the window tells the page of a second end, or turns a done action into a stopped one. */
     expect(seen).toMatchObject({ times: 1, outcome: { of } });
   });
@@ -218,6 +216,26 @@ describe("the wallet's window in the page while an action runs, and once it has 
     expect(card().className).toMatch(/items-center-safe.*overflow-y-auto/u);
     expect(dialog.className).toContain('max-h-full');
     /* RED WHEN: the wallet in the page may no longer use a passkey, or copy a link. */
-    expect(inside().getAttribute('allow')).toBe(WALLET_FRAME_ALLOW);
+    expect(inside().getAttribute('allow')).toBe(
+      'publickey-credentials-get; publickey-credentials-create; clipboard-write'
+    );
+    expect(inside().title).toBe('Your account');
+  });
+
+  it('has its frame named again when the person picks another language', () => {
+    const languages = [...LANGUAGES, { tag: 'es', messages: { 'accountFrame.title': 'Tu cuenta' } }];
+    const shown = (pick: string) => (
+      <KitProvider languages={languages} pick={pick}>
+        <AccountFrame />
+      </KitProvider>
+    );
+    const { rerender } = render(shown('en'));
+    act(() => void walletInThisPage(window).open(`${WALLET}/#/approve`, 'wallet'));
+    const at = inside();
+    expect(at.title).toBe('Your account');
+    rerender(shown('es'));
+    /* RED WHEN: a person who reads with a screen reader hears the frame named in the language they left, or it is loaded again. */
+    expect(at.title).toBe('Tu cuenta');
+    expect(inside()).toBe(at);
   });
 });

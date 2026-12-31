@@ -9,12 +9,10 @@ import { join } from 'node:path';
 import { PAIR_NETWORK } from 'vaults-core/midnight/network.js';
 import { describe, expect, it } from 'vitest';
 
-import { servedCircuits } from '../src/server/proving-parameters-needed.js';
 import {
   PAGES_START_WITHIN_MS,
   type PagesSoFar,
   pagesVerdict,
-  parametersBeforeServing,
   POSTURE_NOT_CARRIED,
   POSTURE_REQUIRED,
   postureFrom,
@@ -193,11 +191,11 @@ describe('the launcher hands the pair over before the server exists', () => {
    */
   it('the launcher reads the fee ceiling before any wallet, and hands it to the pair', () => {
     const ceiling = launcher.indexOf('feeCeilingFrom(settingsFrom()[FEE_CEILING_SETTING])');
-    const bringUp = launcher.indexOf('bringUpWallet(');
+    const bringUp = launcher.indexOf('heldFeePayer(');
     expect(ceiling, 'the launcher does not read the ceiling').toBeGreaterThan(-1);
     expect(ceiling, 'the launcher brings a wallet up before reading the ceiling').toBeLessThan(bringUp);
     expect(launcher, 'the launcher does not pass the ceiling to the fee payer').toMatch(
-      /(feePayerOver|feePayerHeldOver)\([\s\S]*?\bceiling,?\s*\)/
+      /feePayerHeldOver\([\s\S]*?\bceiling,?\s*\)/
     );
   });
 
@@ -218,13 +216,12 @@ describe('the launcher hands the pair over before the server exists', () => {
     );
   });
 
-  /* RED WHEN: the wallet is opened before the indexer is asked, or its long read is not kept before a fee is paid. */
-  it('asks the indexer before it opens the wallet, and keeps what the wallet read', () => {
+  /* RED WHEN: the wallet is opened before the indexer is asked. */
+  it('asks the indexer before it opens the wallet', () => {
     const ask = launcher.indexOf('await refuseAnIndexerThatDoesNotAnswer(');
-    const opened = launcher.indexOf('await bringUpPayer()');
+    const opened = launcher.indexOf('await heldFeePayer(');
     expect(ask).toBeGreaterThan(-1);
     expect(ask).toBeLessThan(opened);
-    expect(launcher.indexOf('await saveWalletState(')).toBeGreaterThan(opened);
   });
 
   /*
@@ -232,104 +229,11 @@ describe('the launcher hands the pair over before the server exists', () => {
    * product a company side that holds keys.
    */
   it('brings up one wallet, the one that pays, and hands in nothing of any company', () => {
-    expect(launcher.match(/bringUpWallet\(/g) ?? []).toHaveLength(1);
+    expect(launcher.match(/heldFeePayer\(/g) ?? []).toHaveLength(1);
+    expect(launcher).not.toMatch(/bringUpWallet/);
     expect(launcher).not.toContain('company.seed');
     expect(launcher).not.toMatch(/customer/);
     expect(launcher.indexOf('handInFundedParties(')).toBeLessThan(launcher.indexOf('await startTheServer(ROOT)'));
-  });
-});
-
-describe("the new application's proving files, before it is served", () => {
-  const none = { present: [], fetched: [], setAside: [], missing: [], unread: [] };
-  const launcher = readFileSync(join(ROOT, 'scripts', 'serve-with-wallets.ts'), 'utf8').replace(
-    /\/\*[\s\S]*?\*\//g,
-    ''
-  );
-
-  /* RED WHEN: a complete outcome is reported as incomplete, or a fetch is not said. */
-  it('says they are in place when they are, and what it fetched', () => {
-    const r = parametersBeforeServing(
-      {
-        ...none,
-        present: ['bls_midnight_2p10'],
-        fetched: [{ name: 'bls_midnight_2p9', from: 'https://srs.midnight.network', bytes: 98692 }],
-        setAside: [{ from: '/p/bls_midnight_2p9', to: '/p/bls_midnight_2p9.not-genuine-1' }]
-      },
-      '/p'
-    );
-    expect(r.inPlace).toBe(true);
-    expect(r.lines).toEqual([
-      'fetched bls_midnight_2p9 (98692 bytes) from https://srs.midnight.network, checked against its published digest',
-      '/p/bls_midnight_2p9 was not the published file; it was renamed to /p/bls_midnight_2p9.not-genuine-1 and replaced',
-      'every circuit the page proves has its proving parameters here, checked'
-    ]);
-  });
-
-  /* RED WHEN: a file that could not be fetched is not said, or not said with what it breaks and what fixes it. */
-  it('says plainly what could not be fetched, what fails, and what fixes it', () => {
-    const r = parametersBeforeServing(
-      {
-        ...none,
-        missing: [
-          {
-            name: 'bls_midnight_2p9',
-            circuits: ['depositUnshielded (vault)'],
-            why: 'https://srs.midnight.network answered 404'
-          }
-        ]
-      },
-      '/p'
-    );
-    expect(r.inPlace).toBe(false);
-    const said = r.lines.join('\n');
-    expect(said).toMatch(/THE PAGE WILL BE SERVED, BUT NOT EVERYTHING IT PROVES WITH IS IN PLACE/);
-    expect(said).toMatch(
-      /bls_midnight_2p9 is not here and could not be fetched: https:\/\/srs.midnight.network answered 404/
-    );
-    expect(said).toMatch(/These will fail when the page proves them: depositUnshielded \(vault\)/);
-    expect(said).toMatch(/MIDNIGHT_PARAM_SOURCE/);
-  });
-
-  /*
-   * RED WHEN: the network's own circuits being absent is reported as a damaged
-   * build, or not reported - every private deposit would fail with nothing said.
-   */
-  it("names the network's own circuits apart, because nothing fetches them", () => {
-    /* The network's label as the server's own list writes it, so a renamed label is caught here and not only there. */
-    const network = servedCircuits({ compiled: '/c', account: '/a', params: '/p' }).filter((c) =>
-      c.label.endsWith('(network)')
-    );
-    expect(network.length).toBeGreaterThan(0);
-    const r = parametersBeforeServing(
-      {
-        ...none,
-        unread: [
-          `${network[0]!.label}: its compiled circuit is not here`,
-          'deposit (vault): its compiled circuit is not here'
-        ]
-      },
-      '/elsewhere/params'
-    );
-    expect(r.inPlace).toBe(false);
-    const said = r.lines.join('\n');
-    expect(said).toMatch(
-      /network's own shielded circuits could not be read from \/elsewhere\/params\/zswap\/9, so every private deposit/
-    );
-    expect(said).toMatch(/deposit \(vault\): its compiled circuit is not here, so the page cannot prove this circuit/);
-    expect(said).not.toContain(`${network[0]!.label}: its compiled circuit is not here, so the page`);
-  });
-
-  // RED WHEN the new application is served before its proving files are in place, or the check runs after a wallet.
-  it('puts them in place for the new application only, before any wallet and before any page', () => {
-    const ensure = launcher.indexOf('await ensureProvingParameters(');
-    expect(ensure).toBeGreaterThan(-1);
-    expect(launcher.slice(launcher.lastIndexOf('if (', ensure), ensure)).toMatch(/if \(chosen\.page === 'web'\) \{/);
-    expect(ensure).toBeLessThan(launcher.indexOf('bringUpWallet('));
-    expect(ensure).toBeLessThan(launcher.indexOf('startThePages('));
-    expect(launcher).toMatch(/if \(!parametersInPlace\)\s*line\(/);
-    /* RED WHEN: the warning's trigger is never set from what was found, so it can never print. */
-    const block = launcher.slice(launcher.indexOf("if (chosen.page === 'web') {"), launcher.indexOf('bringUpWallet('));
-    expect(block).toMatch(/parametersInPlace = said\.inPlace;/);
   });
 });
 

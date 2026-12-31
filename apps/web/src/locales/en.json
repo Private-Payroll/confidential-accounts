@@ -220,6 +220,8 @@
   "act.refused.expired": "The request had expired by the time it reached your account, so nothing was signed or sent for this step. A step before it in the same action may already have gone through. Reload the page to see where things stand, then try again.",
   "act.refused.noWindow": "Your account could not be shown on this page, so nothing was signed or sent for this step. A step before it in the same action may already have gone through. Reload the page to see where things stand, then try again.",
   "act.refused.windowGone": "Your account was closed before it answered, so nothing was signed or sent for this step. A step before it in the same action may already have gone through. Reload the page to see where things stand, then try again.",
+  "act.refused.stillAtWork": "Your account is still working on what you approved before this. Nothing was signed or sent for this step. Wait until that has ended, then try again.",
+  "act.refused.replaced": "Another request took this one's place. Nothing was signed or sent for this step.",
   "act.refused.gaveUp": "You stopped waiting for your account. Nothing was done.",
   "act.refused.silent": "Your account did not answer and handed this page nothing, so nothing was sent for this step. A step before it in the same action may already have gone through. Reload the page to see where things stand, then try again.",
   "act.refused.ranOut": "The request ran out of time while your account was open, and your account handed this page nothing, so nothing was sent for this step. A step before it in the same action may already have gone through. Reload the page to see where things stand, then try again.",

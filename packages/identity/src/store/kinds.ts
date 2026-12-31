@@ -1,9 +1,14 @@
 /** What a kind of record says of itself, and the kinds the wallet itself keeps. */
 
-/** Every kind says all four, so one that leaves its end open does not compile. */
+/** Every kind says all five, so one that leaves its end open does not compile. */
 export interface Kind {
   /** Part of every row's key: renaming a kind loses its rows. A product's own kinds begin with its name and a slash. */
   readonly name: string;
+  /**
+   * What its rows are written as. Raised only when an older wallet must not write over them; an older row is still handed to
+   * whoever reads it, so what was added since is read there as absent.
+   */
+  readonly version: number;
   /** `clear` is readable by anybody holding the device: never a secret, an amount or a payee. */
   readonly kept: 'clear' | 'sealed' | 'sealed-by-its-owner';
   /** Whether it is held in memory for screens to read as they draw. */
@@ -68,23 +73,23 @@ function piecesTogether(here: unknown, coming: unknown): unknown {
 /** The wallet's own kinds. One is never taken out while a browser may still hold a row of it. */
 export const WalletKinds = {
   /** What the person calls the wallet and its subwallets, and which was used last. */
-  names: { name: 'names', kept: 'clear', drawn: true, atForget: 'goes' },
+  names: { name: 'names', version: 1, kept: 'clear', drawn: true, atForget: 'goes' },
   /** What moves at each sign-in of a passkey: its counter, that it has signed, and whether a copy of it exists. */
-  passkeyUse: { name: 'passkey-use', kept: 'clear', drawn: true, atForget: 'goes' },
+  passkeyUse: { name: 'passkey-use', version: 1, kept: 'clear', drawn: true, atForget: 'goes' },
   /** Where the pieces are. */
-  pieces: { name: 'pieces', kept: 'clear', drawn: true, atForget: 'goes', meet: piecesTogether },
+  pieces: { name: 'pieces', version: 1, kept: 'clear', drawn: true, atForget: 'goes', meet: piecesTogether },
   /** The terms this browser's person has seen. */
-  terms: { name: 'terms', kept: 'clear', drawn: true, atForget: 'goes' },
+  terms: { name: 'terms', version: 1, kept: 'clear', drawn: true, atForget: 'goes' },
   /** Which wallet last answered a page's sign-in. */
-  signedInTo: { name: 'signed-in-to', kept: 'clear', drawn: true, atForget: 'goes' },
+  signedInTo: { name: 'signed-in-to', version: 1, kept: 'clear', drawn: true, atForget: 'goes' },
   /** Which wallet the person picked for a page. */
-  pickedFor: { name: 'picked-for', kept: 'clear', drawn: true, atForget: 'goes' },
+  pickedFor: { name: 'picked-for', version: 1, kept: 'clear', drawn: true, atForget: 'goes' },
   /** The wallet that was open last. */
-  openLast: { name: 'open-last', kept: 'clear', drawn: true, atForget: 'goes' },
+  openLast: { name: 'open-last', version: 1, kept: 'clear', drawn: true, atForget: 'goes' },
   /** The person's own details. */
-  profile: { name: 'profile', kept: 'sealed', drawn: false, atForget: 'goes' },
+  profile: { name: 'profile', version: 1, kept: 'sealed', drawn: false, atForget: 'goes' },
   /** Payments on their way. */
-  sends: { name: 'sends', kept: 'sealed', drawn: true, atForget: 'until-its-day' },
+  sends: { name: 'sends', version: 2, kept: 'sealed', drawn: true, atForget: 'until-its-day' },
   /** The newest copy of a person's saved keys this wallet has seen. */
-  marks: { name: 'marks', kept: 'sealed', drawn: true, atForget: 'goes', meet: higherMark }
+  marks: { name: 'marks', version: 1, kept: 'sealed', drawn: true, atForget: 'goes', meet: higherMark }
 } as const satisfies Record<string, Kind>;

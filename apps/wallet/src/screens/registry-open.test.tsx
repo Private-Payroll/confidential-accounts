@@ -13,7 +13,7 @@ import { emptyProfile, recordIssued, selfAssert } from 'midnight-identity/profil
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { disclosureIn, messageFrom } from '../testing/a-message.js';
-import { aBrowserWith, keepDetails } from '../testing/open-wallet.js';
+import { aBrowserWith, aLineKeptFor, keepDetails } from '../testing/open-wallet.js';
 import { Approve } from './approve.js';
 import { ProfileScreen } from './profile.js';
 
@@ -276,11 +276,13 @@ describe('the APPROVAL SCREEN gets it right with no line changed in the approval
     fireEvent.click(option);
     /* The button is written in the OBSERVED origin's words now. The
      * same button, found where it is. */
+    const written = aLineKeptFor(SECRET, 'https://payroll-a.example');
     fireEvent.click(screen.getByText('Send these to https://payroll-a.example'));
 
     await waitFor(() => {
       if (sent.length < 2) throw new Error('nothing answered yet');
     });
+    await written();
     const response = sent[sent.length - 1]!;
     expect(response.target).toBe('https://payroll-a.example');
 

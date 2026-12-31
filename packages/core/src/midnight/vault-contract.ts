@@ -3,7 +3,7 @@ import type { Contract } from '@midnightntwrk/compact-js/effect/Contract';
 import type { Contract as Account } from 'vaults-contracts/account';
 import type { Contract as Vault } from 'vaults-contracts/vault';
 
-import { ACCOUNT_CIRCUITS_A_DEVICE_PROVES, accountCircuitsProvedBy } from './deferral.js';
+import { accountCircuitsProvedBy } from './deferral.js';
 
 /** A vault circuit and an account circuit, each by the name its compiled contract gives it. */
 export type VaultCircuit = Contract.ProvableCircuitId<Vault<object>>;
@@ -57,7 +57,7 @@ export const VAULT_CIRCUITS_A_WALLET_PROVES: readonly VaultCircuit[] = Object.fr
 
 /**
  * Every callee above once, sorted: the only account circuits a device proves beside a vault's. No vault circuit
- * shares a name with one, which lets a prover pick the account's material by the circuit's name alone.
+ * shares a name with one, so a circuit's name says which of the two contracts it is of.
  */
 export const ACCOUNT_CIRCUITS_A_VAULT_CALLS: readonly string[] = Object.freeze(
   [...new Set(Object.values(ACCOUNT_CIRCUITS_EVERY_VAULT_CIRCUIT_CALLS).flat())].sort()
@@ -65,9 +65,3 @@ export const ACCOUNT_CIRCUITS_A_VAULT_CALLS: readonly string[] = Object.freeze(
 
 /** The account circuits a signer's own device builds and proves to govern the company, as the account's table names them. */
 export const ACCOUNT_CIRCUITS_A_DEVICE_GOVERNS: readonly string[] = accountCircuitsProvedBy('governs');
-
-/** Every one of the account's circuits whose proving material is served to a device, for any reason above. */
-export const ACCOUNT_CIRCUITS_SERVED_TO_A_DEVICE: readonly string[] = Object.freeze([
-  ...ACCOUNT_CIRCUITS_A_VAULT_CALLS,
-  ...ACCOUNT_CIRCUITS_A_DEVICE_PROVES
-]);

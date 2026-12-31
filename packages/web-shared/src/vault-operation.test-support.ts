@@ -822,6 +822,7 @@ export const legDoorsServing = (over: Pick<LegDoors, 'me' | 'signers' | 'records
   handOver: theWalletOver({}),
   inFlight: inFlightInMemory<PaymentInFlight>(),
   seatHere: neverSent("this seat's place in the directory"),
+  provingKeysMissing: async () => [],
   ...over
 });
 

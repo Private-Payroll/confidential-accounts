@@ -1,20 +1,16 @@
 import * as Ledger from '@midnightntwrk/ledger-v9';
 import * as accountModule from 'vaults-contracts/account';
-import { provingKeysHere } from 'vaults-contracts/test/keys-on-disk';
 import { RefusedBecause } from 'vaults-core/core/refused-because.js';
 import type { NoteEvents } from 'vaults-core/midnight/note-index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { type ArtefactSource, ProvingMaterialRefused } from './key-material.js';
+import { PROOF_CEILING_MS } from './proof-ceiling.js';
+import { ProofServerFailed, proofServerFailureOf } from './proof-server-failed.js';
 import { SERVICE_READ_BOUND_MS } from './read-bound.js';
 import { workerDepsWith } from './testing/a-worker-built-with-only-what-a-test-hands-it.js';
 import type { VaultChainSource } from './vault-on-chain-here.js';
-import { PROOF_CEILING_MS } from './vault-proof-workers.js';
 import { type VaultAsk, VaultAskFailed, vaultBuilderOnWorkers, vaultBuilderOver } from './vault-worker-client.js';
-import { loadDeps, provingToldOf, startVaultWorker, toldOfEachCall, type WorkerDeps } from './vault-worker-entry.js';
-/* The loader fetches a key only for a circuit this build has digests for: false only in the checks' job that builds no keys. */
-const HAS_KEYS = provingKeysHere();
-
+import { provingToldOf, startVaultWorker, type WorkerDeps } from './vault-worker-entry.js';
 /*
  * The page's side of the vault worker, over a worker that does nothing on its
  * own: each test says what the worker says, and when. Time is the fake clock's.
@@ -24,23 +20,12 @@ type Listener = (event: { data: unknown; message?: string }) => void;
 type AskListener = (event: { readonly data: VaultAsk }) => void;
 type Message = Record<string, unknown>;
 const isMessage = (m: unknown): m is Message => typeof m === 'object' && m !== null;
-/** What a verifying-key provider hands out, as the worker's loader hands back its own. */
-const isKeyProvider = (x: unknown): x is { getVerifierKey(circuitId: string): Promise<unknown> } =>
-  typeof x === 'object' && x !== null && 'getVerifierKey' in x && typeof x.getVerifierKey === 'function';
-const keyProviderOf = (x: unknown) => {
-  if (!isKeyProvider(x)) throw new Error('this piece of the worker does not hand out verifying keys');
-  return x;
-};
 const isAsk = (m: unknown): m is VaultAsk => isMessage(m) && typeof m.id === 'number' && typeof m.ask === 'string';
 /** A transaction nothing has proved yet, for a prover that is handed one. */
 const anUnprovenTx = () => Ledger.Transaction.fromParts(NET);
 /** The failure an ask ended with. @throws unless it is the page's own. */
 const askFailure = (e: unknown): VaultAskFailed => {
   if (!(e instanceof VaultAskFailed)) throw new Error('the ask did not end with a VaultAskFailed');
-  return e;
-};
-const refusalOf = (e: unknown): ProvingMaterialRefused => {
-  if (!(e instanceof ProvingMaterialRefused)) throw new Error('the proof did not end with a ProvingMaterialRefused');
   return e;
 };
 const errorOf = (e: unknown): Error => {
@@ -198,16 +183,6 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     expect(reading.worker.terminated).toBe(false);
   });
 
-  it('a download of proving material nine minutes in restarts the time limit', async () => {
-    /* RED WHEN: the worker's word about a fetch of a key or the parameters is not heard - a slow download fails a proof that is still working. */
-    const c = aClient();
-    const a = await asked(c);
-    await vi.advanceTimersByTimeAsync(9 * MINUTE);
-    a.worker.says({ kind: 'vault-worker-busy' });
-    await vi.advanceTimersByTimeAsync(9 * MINUTE);
-    expect(a.outcome.done).toBe(false);
-  });
-
   it('an ask that is never answered fails at the time limit while other asks keep being answered', async () => {
     /* RED WHEN: an answer to another ask restarts every window - a deposit whose build never finishes waits for as long as the page keeps reading. */
     const c = aClient();
@@ -326,8 +301,8 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     expect(a.outcome.value).toBe('the answer');
   });
 
-  it('a refusal the worker answered with keeps its words, its name and its kind', async () => {
-    /* RED WHEN: the worker's error reaches the page as a bare message - an approval already made reads as a failure, and a key not this build's reads like any other. */
+  it('a refusal the worker answered with keeps its words and its name', async () => {
+    /* RED WHEN: the worker's error reaches the page as a bare message - an approval already made then reads as a failure. */
     const c = aClient();
     const a = await asked(c);
     a.worker.says({
@@ -339,24 +314,11 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
     await settle();
     const e = askFailure(a.outcome.error);
     expect(e).toBeInstanceOf(VaultAskFailed);
-    expect([e.reason, e.name, e.message, e.kind]).toEqual([
+    expect([e.reason, e.name, e.workerName, e.message]).toEqual([
       'answered',
       'CallNotBuilt',
-      'you have already approved this proposal',
-      undefined
-    ]);
-    const b = await asked(c);
-    b.worker.says({
-      id: b.worker.posted[1]!.id,
-      ok: false,
-      error: "the key is not this build's",
-      name: 'ProvingMaterialRefused',
-      kind: 'not-this-builds-circuit'
-    });
-    await settle();
-    expect([askFailure(b.outcome.error).kind, askFailure(b.outcome.error).workerName]).toEqual([
-      'not-this-builds-circuit',
-      'ProvingMaterialRefused'
+      'CallNotBuilt',
+      'you have already approved this proposal'
     ]);
   });
 
@@ -404,7 +366,7 @@ describe('EVERY ASK OF THE VAULT WORKER ANSWERS OR FAILS WITH A REASON', () => {
 });
 
 describe('THE WORKER TELLS THE PAGE WHAT IT IS DOING', () => {
-  it('each proof is told to the page as it starts and ends, under the ask it belongs to', async () => {
+  it('a word is said as each proof starts and as it ends', async () => {
     /* RED WHEN: a proof is not told to the page - the page's time limit stops a proof that is still working. */
     const said: unknown[] = [];
     let finish: (v: { serialize(): Uint8Array }) => void = () => undefined;
@@ -415,116 +377,15 @@ describe('THE WORKER TELLS THE PAGE WHAT IT IS DOING', () => {
             finish = r;
           })
       });
-    const d = await provingToldOf(deps, { id: 7, ask: 'payout' }, (m) => said.push(m))();
+    const d = await provingToldOf(deps, (m) => said.push(m))();
     const proof = d.prove(anUnprovenTx(), 'payout');
-    expect(said).toEqual([{ kind: 'vault-proof', id: 7, ask: 'payout', circuit: 'payout', state: 'started' }]);
+    expect(said).toEqual([{ kind: 'vault-proof' }]);
     finish({ serialize: () => new Uint8Array() });
     await proof;
-    expect(said).toEqual([
-      { kind: 'vault-proof', id: 7, ask: 'payout', circuit: 'payout', state: 'started' },
-      { kind: 'vault-proof', id: 7, ask: 'payout', circuit: 'payout', state: 'ended' }
-    ]);
+    expect(said).toEqual([{ kind: 'vault-proof' }, { kind: 'vault-proof' }]);
   });
 
-  it('each fetch of proving material is told once as it starts and once as it ends, even when it is refused', async () => {
-    /* RED WHEN: a fetch of a key is not told - a slow download on the device reads as a worker that went quiet. */
-    let words = 0;
-    const source: ArtefactSource = {
-      lookupKey: async () => undefined,
-      getParams: async () => {
-        throw new Error('refused');
-      },
-      artefact: async () => new Uint8Array()
-    };
-    const told = toldOfEachCall(source, () => {
-      words += 1;
-    });
-    await told.lookupKey('payout');
-    expect(words).toBe(2);
-    await expect(told.getParams(14)).rejects.toThrow('refused');
-    expect(words).toBe(4);
-    await told.artefact('verifier', 'payout');
-    expect(words).toBe(6);
-  });
-
-  it('a key refused during a proof reaches the page as that refusal, with its kind, though the prover passed it on as text', async () => {
-    /* RED WHEN: a refusal the prover turned into text is answered as plain text - the page cannot tell a key not this build's from any other failure. */
-    const refusal = new ProvingMaterialRefused(
-      'other-bytes-served',
-      'payout',
-      "the proving key served for the vault's payout circuit is not this build's, so nothing was proved or sent."
-    );
-    const told = toldOfEachCall(
-      {
-        lookupKey: async () => {
-          throw refusal;
-        },
-        getParams: async () => new Uint8Array(),
-        artefact: async () => new Uint8Array()
-      },
-      () => undefined
-    );
-    const deps = async () =>
-      workerDepsWith({
-        prove: async () => {
-          try {
-            await told.lookupKey('payout');
-          } catch (e) {
-            throw `'check' returned an error: Error: lookupKey promise resolve to error: ${errorOf(e).message}`;
-          }
-          return { serialize: () => new Uint8Array() };
-        }
-      });
-    const d = await provingToldOf(deps, { id: 3, ask: 'payout' }, () => undefined)();
-    const e = refusalOf(await d.prove(anUnprovenTx(), 'payout').catch((x: unknown) => x));
-    expect(e).toBeInstanceOf(ProvingMaterialRefused);
-    expect([e.name, e.kind, e.keyLocation, e.message]).toEqual([
-      'ProvingMaterialRefused',
-      'other-bytes-served',
-      'payout',
-      refusal.message
-    ]);
-    expect(String((e as { cause?: unknown }).cause)).toMatch(/lookupKey promise resolve to error/);
-    /* The prover's own check passes the refusal on without its final full stop: it is still that refusal. */
-    const unstopped = async () =>
-      workerDepsWith({
-        prove: async () => {
-          try {
-            await told.lookupKey('payout');
-          } catch (x) {
-            throw `'check' returned an error: Error: lookupKey promise resolve to error: ${errorOf(x).message.replace(/\.\s*$/u, '')}`;
-          }
-          return { serialize: () => new Uint8Array() };
-        }
-      });
-    const u = await provingToldOf(unstopped, { id: 5, ask: 'payout' }, () => undefined)();
-    const stopless = refusalOf(await u.prove(anUnprovenTx()).catch((x: unknown) => x));
-    expect(stopless).toBeInstanceOf(ProvingMaterialRefused);
-    expect(stopless.kind).toBe('other-bytes-served');
-    /* A later proof that fails with the same words, and met no refusal of its own, is left as it is. */
-    const echoing = async () =>
-      workerDepsWith({
-        prove: async () => {
-          throw `'check' returned an error: ${refusal.message}`;
-        }
-      });
-    const later = await provingToldOf(echoing, { id: 6, ask: 'payout' }, () => undefined)();
-    const echoed = await later.prove(anUnprovenTx()).catch((x: unknown) => x);
-    expect(echoed).toBe(`'check' returned an error: ${refusal.message}`);
-    /* A failure whose text names only part of a refusal is left as it is. */
-    const partly = async () =>
-      workerDepsWith({
-        prove: async () => {
-          await told.lookupKey('payout').catch(() => undefined);
-          throw "the proving key served for the vault's payout circuit";
-        }
-      });
-    const p = await provingToldOf(partly, { id: 4, ask: 'payout' }, () => undefined)();
-    const left = await p.prove(anUnprovenTx()).catch((x: unknown) => x);
-    expect(left).toBe("the proving key served for the vault's payout circuit");
-  });
-
-  it('an answer the worker cannot send goes back as a failure, and a refusal of proving material says its kind', async () => {
+  it('an answer the worker cannot send goes back as a failure', async () => {
     /* RED WHEN: an answer that cannot be copied to the page is dropped - the ask is never answered. */
     const posted: Message[] = [];
     let onMessage: AskListener = () => undefined;
@@ -544,23 +405,12 @@ describe('THE WORKER TELLS THE PAGE WHAT IT IS DOING', () => {
         posted.push(m);
       }
     };
-    let refuse = false;
-    startVaultWorker(scope, async () => {
-      if (refuse)
-        throw new Error('nothing was proved', {
-          cause: new ProvingMaterialRefused('other-bytes-served', 'payout', "the bytes are not this build's")
-        });
-      return workerDepsWith({ accountPure: { ...accountModule.pureCircuits, companyWide: () => new Uint8Array([1]) } });
-    });
+    startVaultWorker(scope, async () =>
+      workerDepsWith({ accountPure: { ...accountModule.pureCircuits, companyWide: () => new Uint8Array([1]) } })
+    );
     onMessage({ data: { id: 1, ask: 'company-wide', network: NET } });
     await vi.waitFor(() => expect(posted.some((m) => m.id === 1)).toBe(true));
     expect(posted.find((m) => m.id === 1)).toMatchObject({ id: 1, ok: false, name: 'DataCloneError' });
-    refuse = true;
-    onMessage({ data: { id: 2, ask: 'company-wide', network: NET } });
-    await vi.waitFor(() => expect(posted.some((m) => m.id === 2)).toBe(true));
-    const refused = posted.find((m) => m.id === 2);
-    expect(refused).toMatchObject({ id: 2, ok: false, kind: 'other-bytes-served' });
-    expect(refused?.name).toBeUndefined();
   });
 
   it('a refusal crosses with its reason apart from the sentence it ended on, so the page ends on its own', async () => {
@@ -587,41 +437,38 @@ describe('THE WORKER TELLS THE PAGE WHAT IT IS DOING', () => {
       because: 'the pay keys do not open it'
     });
   });
-});
 
-/* The worker's own loader, over an origin that serves nothing: a fetch refused is told to the page all the same. */
-describe("THE WORKER'S OWN LOADER TELLS THE PAGE OF EVERY FETCH", () => {
-  it.skipIf(!HAS_KEYS)(
-    "a verifying key fetched by the worker's loader is told to the page as it starts and ends, even when it is refused [needs contracts/managed-vault/keys and contracts/managed/keys; `npm run compact` then `npm run compact:vault -- --full` build them]",
-    async () => {
-      /* RED WHEN: the loader hands out its sources untold - every download on the device is silent, and a slow one fails at the time limit. */
-      vi.useRealTimers();
-      const posted: unknown[] = [];
-      const fetchImpl = async () => new Response(null, { status: 404 });
-      const noStore = {
-        open: () => {
-          const r: { onerror?: () => void } = {};
-          queueMicrotask(() => r.onerror?.());
-          return r;
+  it('how a proof server failed crosses whole, and no other error is taken for one', async () => {
+    const failing = (thrown: Error) => {
+      const toPage: Listener[] = [];
+      let toWorker: AskListener = () => undefined;
+      startVaultWorker(
+        {
+          addEventListener: (_t: 'message', l: AskListener) => {
+            toWorker = l;
+          },
+          postMessage: (data: unknown) => toPage.forEach((l) => l({ data }))
+        },
+        () => Promise.reject(thrown)
+      );
+      const running = {
+        addEventListener: (_t: 'message', l: Listener) => void toPage.push(l),
+        postMessage: (m: unknown) => {
+          if (isAsk(m)) toWorker({ data: m });
         }
       };
-      const deps = await loadDeps({
-        indexedDB: noStore,
-        fetch: fetchImpl,
-        console: { warn: () => undefined },
-        postMessage: (m: unknown) => posted.push(m)
-      })();
-      const busy = () => posted.filter((m) => isMessage(m) && m.kind === 'vault-worker-busy').length;
-      expect(busy()).toBe(0);
-      await expect(keyProviderOf(deps.zkConfig).getVerifierKey('retire')).rejects.toThrow();
-      expect(busy()).toBe(2);
-      await expect(deps.vaultKeys.getVerifierKey('retire')).rejects.toThrow();
-      expect(busy()).toBe(4);
-      await expect(keyProviderOf(deps.accountZkConfig).getVerifierKey('adopt')).rejects.toThrow();
-      expect(busy()).toBe(6);
-    },
-    60_000
-  );
+      return vaultBuilderOver(running, NET)
+        .companyWide()
+        .then(
+          () => 'answered',
+          (e: unknown) => proofServerFailureOf(e)
+        );
+    };
+    /* RED WHEN: a payment a server may hold is told as an error of this device's, and the person is never asked what to do. */
+    expect(await failing(new ProofServerFailed('no-proof'))).toBe('no-proof');
+    expect(await failing(new ProofServerFailed('not-sent'))).toBe('not-sent');
+    expect(await failing(Object.assign(new Error('other'), { kind: 'no-proof' }))).toBeNull();
+  });
 });
 
 /* The page's client over the worker's own ask handling: what one side posts the other hears a turn later, and the

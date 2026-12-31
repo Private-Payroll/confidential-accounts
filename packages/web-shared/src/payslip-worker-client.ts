@@ -1,21 +1,12 @@
-/**
- * **THE PAGE'S SIDE OF THE PAYSLIP READER.** One question, one answer, matched
- * by id. The page never loads what the worker loads; it sends a company's
- * address, the payments it opened on this device, and the indexer the payee's
- * wallet named, and receives back which of those payments the company's
- * account records as made. The worker builds each payment's leaf from what is
- * sent, with the contract's own circuits; nothing it tests is taken as given.
- *
- * Nothing here talks to this application's service.
- */
-import type { Hex } from 'vaults-core/core/crypto.js';
+/** The page's side of the payslip reader: it asks its worker which of the payments opened on this device the company's
+ * account records as made, at the indexer the payee's wallet named, and asks our service nothing. */
 import type { WalletIndexer } from 'midnight-identity/profile/unlock';
+import type { Hex } from 'vaults-core/core/crypto.js';
 
-/**
- * One payment as the payee's device knows it: the address its wallet
- * confirmed, the slip's ledger token and amount, and the payee's own nonce and
- * blinding. The amount travels as decimal text.
- */
+import { saysKind, startedWorker } from './started-worker.js';
+
+/** One payment as the payee's device knows it: the address its wallet confirmed, the slip's token and amount as decimal
+ * text, and the payee's own nonce and blinding. */
 export interface PayslipPayment {
   paidTo: string;
   token: Hex;
@@ -47,17 +38,21 @@ interface WorkerLike {
   addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
 }
 
+const isAnAnswer = (data: unknown): data is { readonly id: number; readonly recorded?: unknown } =>
+  typeof data === 'object' && data !== null && 'id' in data && typeof data.id === 'number';
+
+const isYesOrNoEach = (recorded: unknown): recorded is boolean[] =>
+  Array.isArray(recorded) && recorded.every((r) => typeof r === 'boolean');
+
 /** A reader over a started worker. Every answer that is not a well-formed list reads as `null`. */
 export function readerOver(worker: WorkerLike): ChainReader {
   let next = 1;
   const waiting = new Map<number, (recorded: boolean[] | null) => void>();
-  worker.addEventListener('message', (event) => {
-    const a = event.data as PayslipAnswer | null;
-    if (typeof a !== 'object' || a === null || typeof a.id !== 'number') return;
-    const resolve = waiting.get(a.id);
-    if (resolve === undefined) return;
-    waiting.delete(a.id);
-    resolve(Array.isArray(a.recorded) && a.recorded.every((r) => typeof r === 'boolean') ? a.recorded : null);
+  worker.addEventListener('message', ({ data }) => {
+    if (!isAnAnswer(data)) return;
+    const answered = waiting.get(data.id);
+    waiting.delete(data.id);
+    answered?.(isYesOrNoEach(data.recorded) ? data.recorded : null);
   });
   return {
     recorded: (indexer, company, payments) => {
@@ -73,11 +68,9 @@ export function readerOver(worker: WorkerLike): ChainReader {
 /** How long a read may take before the page says it cannot tell. */
 const READ_WAIT_MS = 60_000;
 
-/**
- * The reader this page uses, started the first time it is asked for and kept.
- * A worker that does not start, or does not answer in time, answers `null`.
- */
 let started: Promise<ChainReader> | null = null;
+
+/** The reader this page uses, started at the first ask and kept; one that does not start, stops or is late answers `null`. */
 export function payslipReader(): ChainReader {
   return {
     recorded: async (indexer, company, payments) => {
@@ -96,22 +89,23 @@ export function payslipReader(): ChainReader {
   };
 }
 
-function startPayslipReader(): Promise<ChainReader> {
+async function startPayslipReader(): Promise<ChainReader> {
   const worker = new Worker(new URL('./payslip-worker-entry.js', import.meta.url), {
     type: 'module',
     name: 'payslip-reader'
   });
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('the payslip reader did not start.')), 30_000);
-    worker.addEventListener('message', function ready(event: MessageEvent) {
-      if ((event.data as { kind?: unknown } | null)?.kind !== 'payslip-reader-ready') return;
-      clearTimeout(timer);
-      worker.removeEventListener('message', ready);
-      resolve(readerOver(worker as unknown as WorkerLike));
-    });
-    worker.addEventListener('error', () => {
-      clearTimeout(timer);
-      reject(new Error('the payslip reader stopped before it started.'));
-    });
-  });
+  const reader = readerOver(worker);
+  await startedWorker(worker, {
+    isReady: saysKind('payslip-reader-ready'),
+    startsWithinMs: 30_000,
+    heard: () => {
+      /* The reader hears each answer itself. */
+    },
+    failed: () => {
+      /* The next read starts another. */
+      started = null;
+      return new Error('the payslip reader stopped or did not start.');
+    }
+  }).ready;
+  return reader;
 }

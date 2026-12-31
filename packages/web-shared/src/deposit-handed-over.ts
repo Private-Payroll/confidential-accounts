@@ -1,5 +1,12 @@
 /** A finished deposit handed over once, and what its sender may say of it: gone, never left this wallet, or may still land. */
-import { type ChainCall, handedOver, type HandOver, RECORDED_ALREADY, saysNothingWasSent } from './hand-over.js';
+import {
+  type ChainCall,
+  handedOver,
+  type HandOver,
+  proofWasRefused,
+  RECORDED_ALREADY,
+  saysNothingWasSent
+} from './hand-over.js';
 
 /** Whether a failure says the company's own check stopped the call as it was made ready, before it went anywhere. */
 const stoppedAtTheCheck = (e: unknown): boolean =>
@@ -8,13 +15,13 @@ const stoppedAtTheCheck = (e: unknown): boolean =>
 /** How a deposit's one hand-over ended. */
 type DepositHandedOver =
   | { readonly of: 'sent' }
-  /** Nobody was asked for its fee and the network has not taken it in: it can never land. */
+  /** It can never land: nobody was asked for its fee and the network has not taken it in, or its proof does not hold. */
   | { readonly of: 'never-left'; readonly why: unknown }
   | { readonly of: 'may-land'; readonly why: Error };
 
 /**
- * Hands a finished deposit over, its record kept already. Once a fee payer was asked, no answer of anyone says it was
- * not sent: the payer has held a transaction it can send.
+ * Hands a finished deposit over, its record kept already. Once a fee payer was asked, only the network's refusal of its
+ * proof says it is over: the payer has held a transaction it can send.
  */
 export async function depositHandedOver(over: HandOver, tx: string, call: ChainCall): Promise<DepositHandedOver> {
   let payerAsked = false;
@@ -33,7 +40,8 @@ export async function depositHandedOver(over: HandOver, tx: string, call: ChainC
     });
     return { of: 'sent' };
   } catch (e) {
-    if (!payerAsked && (saysNothingWasSent(e) || stoppedAtTheCheck(e))) return { of: 'never-left', why: e };
+    if (proofWasRefused(e) || (!payerAsked && (saysNothingWasSent(e) || stoppedAtTheCheck(e))))
+      return { of: 'never-left', why: e };
     return { of: 'may-land', why: e instanceof Error ? e : new Error(String(e)) };
   }
 }

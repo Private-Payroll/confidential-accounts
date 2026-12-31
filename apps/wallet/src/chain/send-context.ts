@@ -1,70 +1,56 @@
-import type { WalletFacade } from '@midnightntwrk/wallet-sdk';
+/**
+ * What the send screen sends through: the network this wallet is built for, or a rehearsal over a pretend chain. Both are
+ * run by the wallet's worker, and the live one dials the indexer and the network's node, and nothing else.
+ */
 import type { Identity } from 'midnight-identity';
 import { createContext } from 'react';
 
-import { facadeFor, seedsFor } from './facade.js';
-import { makeBrowserProvingService } from './proving.js';
+import { openWalletId } from '../accounts/wallets-held.js';
 import type { RehearsalScenario } from './rehearsal.js';
-import { rehearsalDoors } from './rehearsal.js';
-import type { SendDoors } from './send.js';
-import { startSend } from './send.js';
+import type { SendController, SendPlan, SendState } from './send.js';
+import { type SendWay, startSend } from './send-from-the-screen.js';
+import type { SendRecords } from './send-record.js';
 import { fetchNetworkTerms } from './terms.js';
-import { unshieldedKeystoreFor } from './unshielded.js';
-
-/**
- * What the send screen sends through: the network this wallet is built for, or a rehearsal over a pretend chain. The live
- * doors dial the indexer and the network's node, and nothing else.
- */
-
-/** Doors for one account. Without its payment records: the caller hands those in, and no payment leaves without them. */
-export type LiveDoors = Omit<SendDoors, 'pending'> & { readonly stop?: () => Promise<void> };
+import { theWalletsWorker } from './the-wallets-worker.js';
 
 export interface SendWiring {
   /** The network this wallet is built for; null only where a test shows the rehearsal alone. */
   readonly live: {
-    readonly doorsFor: (identity: Identity, account: number) => LiveDoors;
+    /** Without the payment records: the caller hands those in, and no payment leaves without them. */
+    readonly doorsFor: (identity: Identity, account: number) => SendWay;
     /** The network's terms, asked of the indexer; shown once, and never in the way of a payment. */
     readonly fetchTerms: () => Promise<{ hash: string; url: string }>;
   } | null;
   /** The pretend chain. */
-  readonly rehearsalDoorsFor: (
-    identity: Identity,
-    account: number,
-    scenario: RehearsalScenario
-  ) => SendDoors & { readonly stop?: () => Promise<void> };
+  readonly rehearsalDoorsFor: (identity: Identity, account: number, scenario: RehearsalScenario) => SendWay;
   /** The engine itself, which a screen's test replaces to drive its states. */
-  readonly start: typeof startSend;
+  readonly start: (
+    way: SendWay & { readonly pending?: SendRecords },
+    plan: SendPlan,
+    onState: (state: SendState) => void
+  ) => SendController;
 }
 
-/** Doors to the real chain for one account. The wallet behind them starts at the first press and serves every send. */
-export function liveDoors(identity: Identity, account: number): LiveDoors & { readonly stop: () => Promise<void> } {
-  let running: Promise<WalletFacade> | null = null;
-  const facade = (): Promise<WalletFacade> => {
-    running ??= (async () => {
-      const started = await facadeFor(identity, account, makeBrowserProvingService());
-      await started.start(seedsFor(identity, account));
-      return started;
-    })();
-    return running;
-  };
+/** The way to the real chain for one account, through the wallet that runs for it. */
+export const liveDoors = (identity: Identity, account: number): SendWay => ({
+  account,
+  walletId: openWalletId(),
+  worker: () => theWalletsWorker(identity)
+});
+
+/** The way to a pretend chain of its own, begun at the first press and ended by `stop`. */
+function rehearsalWay(identity: Identity, account: number, scenario: RehearsalScenario): SendWay {
+  const name = crypto.randomUUID();
   return {
-    facade,
-    /* Derived per call, so no signing key is held between payments. */
-    signSegment: () => unshieldedKeystoreFor(identity, account).signDataAsync,
-    ownUnshieldedHex: unshieldedKeystoreFor(identity, account).getAddress(),
-    stop: async () => {
-      if (!running) return;
-      const f = await running.catch(() => null);
-      running = null;
-      await f?.stop().catch(() => {
-        /* already stopping is fine */
-      });
-    }
+    account,
+    pretend: { name, scenario },
+    worker: () => theWalletsWorker(identity),
+    stop: async () => theWalletsWorker(identity).endPretend(name)
   };
 }
 
 export const SendContext = createContext<SendWiring>({
   live: { doorsFor: liveDoors, fetchTerms: fetchNetworkTerms },
-  rehearsalDoorsFor: (identity, account, scenario) => rehearsalDoors(identity, account, scenario),
+  rehearsalDoorsFor: rehearsalWay,
   start: startSend
 });

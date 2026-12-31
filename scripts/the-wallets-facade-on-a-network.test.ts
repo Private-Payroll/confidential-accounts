@@ -3,7 +3,6 @@ import { join } from 'node:path';
 
 import type { BalancingRecipe } from '@midnightntwrk/wallet-sdk-facade';
 import { networkIsReal, networkRecord } from 'vaults-core/core/networks.js';
-import type { facadeFor } from 'vaults-wallet/chain/facade';
 import {
   balancedAndGivenBack,
   type BalancingSeen,
@@ -16,6 +15,7 @@ import {
   verdicts,
   withoutTheToken
 } from 'vaults-wallet/chain/facade-on-a-network';
+import type { OpenedWallet } from 'vaults-wallet/chain/opened-wallet';
 import { describe, expect, it } from 'vitest';
 
 import { aNetworkIsNamed, settingOrProjectToken, theNetwork } from '../src/network-setting.js';
@@ -90,7 +90,7 @@ const canSerialize = (v: unknown): v is { serialize(): Uint8Array } =>
 
 /** The deposit, balanced as asked and the coins given back; what the wallet said either way. */
 async function balancedOnce(
-  facade: Awaited<ReturnType<typeof facadeFor>>,
+  facade: OpenedWallet['facade'],
   ledger: Parameters<typeof depositShaped>[0],
   token: string,
   kinds: readonly ('shielded' | 'dust')[]
@@ -137,12 +137,15 @@ describe.skipIf(!READY)(
         const { identityFromSecret } = await import('midnight-identity');
         const { NETWORK } = await import('vaults-wallet/config');
         expect(NETWORK, 'the wallet is built for the network this run names').toBe(NETWORK_ID);
-        const wallet = await import('vaults-wallet/chain/facade');
+        const wallet = {
+          ...(await import('vaults-wallet/chain/opened-wallet')),
+          ...(await import('vaults-wallet/chain/facade'))
+        };
         const { DefaultForkSchedule } = await import('@midnightntwrk/wallet-sdk');
         const ledger = await import('@midnightntwrk/ledger-v9');
         const identity = identityFromSecret(Uint8Array.from(Buffer.from(hex, 'hex')));
 
-        const facade = await wallet.facadeFor(identity, ACCOUNT, wallet.failingProving);
+        const { facade } = await wallet.openedWallet(identity, ACCOUNT, null, {});
         const since = Date.now();
         const { seen, watch } = watched();
         const subs = PARTS.map((part) => watch(part, facade[part].state, since));

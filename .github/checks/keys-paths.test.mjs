@@ -51,7 +51,6 @@ test('the list is every file a key test loads, this workflow and this list', () 
       'scripts/contract-version.mjs',
       'scripts/contract-source-map.mjs',
       'scripts/fetch-proving-parameters.ts',
-      'scripts/fetch-proving-parameters-rules.ts',
       'scripts/artifact-freshness.ts',
       'scripts/artifact-freshness.globalSetup.ts',
       'scripts/a-lost-pool-is-rebuilt-from-its-filed-versions.test.ts',

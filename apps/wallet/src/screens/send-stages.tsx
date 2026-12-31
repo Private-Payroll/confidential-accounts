@@ -197,44 +197,60 @@ function SentCard({
   readonly engineState: Stage<'sent'>;
   readonly reset: () => void;
 }): ReactNode {
+  const say = useText();
+  const { facts, txId, unseen } = engineState;
+  const paid = `${nightFromStars(facts.stars)} tNIGHT to ${shortUnshieldedOrPayee(facts)}`;
+  const isSeen = unseen !== true;
   return (
     <Ending
-      name="Sent."
-      title={
-        <span className="flex items-center gap-2">
-          <Glyph icon={GLYPH.success} className="size-5 text-good" />
-          Sent.
-        </span>
-      }
+      name={isSeen ? 'Sent.' : say('send.unseen.title')}
+      {...(isSeen && {
+        title: (
+          <span className="flex items-center gap-2">
+            <Glyph icon={GLYPH.success} className="size-5 text-good" />
+            Sent.
+          </span>
+        )
+      })}
       reset={reset}
     >
       <p className="m-0 text-sm text-muted-foreground">
-        The network accepted the transaction: {nightFromStars(engineState.facts.stars)} tNIGHT to{' '}
-        {shortUnshieldedOrPayee(engineState.facts)} — with a fee of {dustFromSpecks(engineState.facts.feeSpecks)} tDUST.
-        DUST grows back on its own; the fee is not gone for ever, only for a while.
+        {isSeen
+          ? `The network accepted the transaction: ${paid}`
+          : `${say('send.unseen.says')} The payment was ${paid}`}
+        , with a fee of {dustFromSpecks(facts.feeSpecks)} tDUST. DUST grows back on its own; the fee is not gone for
+        ever, only for a while.
       </p>
       <div>
         <p className="m-0 text-sm text-muted-foreground">Its identifier, for checking or for records:</p>
-        <Bytes>{engineState.txId}</Bytes>
-        <CopyButton kit text={engineState.txId} label="Copy the transaction identifier" />
+        <Bytes>{txId}</Bytes>
+        <CopyButton kit text={txId} label="Copy the transaction identifier" />
       </div>
     </Ending>
   );
 }
 
-/** A payment nobody could confirm: neither sent nor failed, so the person is told how to find out. */
-function UnconfirmedCard({
+/** A payment the network does not hold past its deadline: it never went through, or nobody can say. */
+function NotShownCard({
   engineState,
   reset
 }: {
-  readonly engineState: Stage<'unconfirmed'>;
+  readonly engineState: Stage<'never' | 'unconfirmed'>;
   readonly reset: () => void;
 }): ReactNode {
   const say = useText();
+  const { name, feeGone, identifiers } = engineState;
   return (
-    <Ending name={say('send.unconfirmed.title')} reset={reset}>
-      <Refusal>{say('send.unconfirmed.says')}</Refusal>
-      {engineState.identifiers.map((id) => (
+    <Ending name={say(`send.${name}.title`)} reset={reset}>
+      {name === 'never' ? (
+        <p className="m-0 text-sm text-muted-foreground">{say('send.never.says')}</p>
+      ) : (
+        <Refusal>
+          {say(feeGone === true ? 'send.unconfirmed.fee-gone' : 'send.unconfirmed.says')}{' '}
+          {say('send.unconfirmed.on-home')}
+        </Refusal>
+      )}
+      {identifiers.map((id) => (
         <Bytes key={id}>{id}</Bytes>
       ))}
     </Ending>
@@ -242,7 +258,6 @@ function UnconfirmedCard({
 }
 
 function UnknownCard({ engineState }: { readonly engineState: Stage<'unknown'> }): ReactNode {
-  const say = useText();
   return (
     <Section
       list={false}
@@ -252,9 +267,7 @@ function UnknownCard({ engineState }: { readonly engineState: Stage<'unknown'> }
     >
       <StatusAlert tone="warning" role="alert">
         <div className="flex flex-col gap-3 text-foreground">
-          <p className="m-0 text-sm">
-            {engineState.code === undefined ? engineState.message : say('send.unknown.final')}
-          </p>
+          <p className="m-0 text-sm">{engineState.message}</p>
           <div>
             <p className="m-0 text-sm">The identifier{engineState.identifiers.length === 1 ? '' : 's'} to check:</p>
             {engineState.identifiers.map((id) => (
@@ -287,7 +300,9 @@ export function SendEnding({
       {engineState?.name === 'refused' && <RefusedCard engineState={engineState} reset={reset} />}
       {engineState?.name === 'failed' && <FailedCard engineState={engineState} reset={reset} />}
       {engineState?.name === 'sent' && <SentCard engineState={engineState} reset={reset} />}
-      {engineState?.name === 'unconfirmed' && <UnconfirmedCard engineState={engineState} reset={reset} />}
+      {(engineState?.name === 'never' || engineState?.name === 'unconfirmed') && (
+        <NotShownCard engineState={engineState} reset={reset} />
+      )}
       {engineState?.name === 'unknown' && <UnknownCard engineState={engineState} />}
     </>
   );

@@ -23,23 +23,13 @@ afterEach(() => {
 
 const rename = (tab: WalletStore, id: string, value: string) =>
   tab.of(id).change([name], () => ({ put: [{ ...name, value }], answer: value }));
-const makeOld = (database: string) =>
-  new Promise<void>((resolve) => {
-    const asked = browser.factory.open(database, 1);
-    asked.onupgradeneeded = () => asked.result.createObjectStore('keys').put('a proving key', 'k');
-    asked.onsuccess = () => {
-      asked.result.close();
-      resolve();
-    };
-  });
 const until = (tab: WalletStore, is: (s: Standing) => boolean) =>
   vi.waitFor(() => {
     expect(is(tab.standing())).toBe(true);
   });
 
 describe('a full browser', () => {
-  it('gives up its caches and the old proving keys, keeps every record, and writes', async () => {
-    await makeOld('midnight-identity-keys');
+  it('gives up its caches, keeps every record, and writes', async () => {
     const tab = browser.tab({ cacheStores: ['made-again'] });
     const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [] });
     await rename(tab, id, 'Before');
@@ -49,16 +39,44 @@ describe('a full browser', () => {
     });
     browser.fill('emptied');
     expect(await rename(tab, id, 'After')).toBe('After');
-    expect(await browser.raw('midnight-identity-keys', 'keys', 'readonly', (s) => s.count())).toBe(0);
     expect(await browser.raw(CACHE, 'made-again', 'readonly', (s) => s.count())).toBe(0);
     expect(await browser.raw(DB, 'wallets', 'readonly', (s) => s.count())).toBe(1);
-    /* RED WHEN: looking for the old databases makes the one that is not there. */
-    expect((await browser.factory.databases()).map((d) => d.name).sort()).toEqual([
-      'midnight-identity-keys',
-      DB,
-      CACHE
-    ]);
   });
+
+  it('gives up the files it can download again, however large, before it refuses a record', async () => {
+    const tab = browser.tab({ cacheStores: ['made-again'] });
+    const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [] });
+    await tab.of(id).cache.step<void>(['made-again'], 'readwrite', ({ rows, done }) => {
+      rows('made-again').put(1, 'x');
+      done();
+    });
+    const kept = new Set(['proving-keys/vault/a', 'proving-keys/account/b']);
+    vi.stubGlobal('caches', { keys: async () => [...kept], delete: async (one: string) => kept.delete(one) });
+    browser.fill('emptied');
+    /* RED WHEN: hundreds of megabytes of public files stand while a payment's record finds no room. */
+    expect(await rename(tab, id, 'After')).toBe('After');
+    expect([...kept]).toEqual([]);
+    vi.unstubAllGlobals();
+  });
+
+  it.each(['keys', 'delete'] as const)(
+    'writes a record though the downloaded files never answer: %s',
+    async (what) => {
+      const tab = browser.tab({ cacheStores: ['made-again'] });
+      const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [] });
+      await tab.of(id).cache.step<void>(['made-again'], 'readwrite', ({ rows, done }) => {
+        rows('made-again').put(1, 'x');
+        done();
+      });
+      const never = () => new Promise(() => undefined);
+      vi.stubGlobal('caches', { keys: async () => ['proving-keys/vault/a'], delete: async () => true, [what]: never });
+      browser.fill('emptied');
+      /* RED WHEN: a payment's record waits for ever on public files being let go. */
+      expect(await rename(tab, id, 'After')).toBe('After');
+      vi.unstubAllGlobals();
+    },
+    15_000
+  );
 
   it('keeps every cache where what was to be written can be done without', async () => {
     const tab = browser.tab({ cacheStores: ['made-again'] });
@@ -255,6 +273,22 @@ describe('data cleared under an open wallet', () => {
       expect(tab.standing()).toMatchObject({ gone: [] });
     }
   );
+
+  it.each(['the site data', 'the rows'])('lets go of a wallet its person had already left: %s', async (what) => {
+    const { tab, id } = await opened();
+    const close = tab.closerOf(id);
+    if (what === 'the site data') await browser.clearSiteData();
+    else {
+      for (const rows of ['wallets', 'records']) await browser.raw(DB, rows, 'readwrite', (s) => s.clear());
+      await expect(tab.of(id).read([name])).rejects.toMatchObject({ code: 'gone' });
+    }
+    await until(tab, (s) => s.gone.includes(id));
+    /* RED WHEN: a wallet locked just before its data went stays open here, with its key, until the page is loaded again. */
+    close();
+    expect(tab.of(id).drawn(sends)).toBeNull();
+    await until(tab, (s) => s.gone.length === 0 && s.state === 'open');
+    expect(tab.wallets()).toEqual([]);
+  });
 
   it('is not brought back by a press that a forget in another tab overtook', async () => {
     const { tab, root, id } = await opened();

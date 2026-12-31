@@ -291,7 +291,7 @@ vi.mock('vaults-web-shared/keyring.js', async (real) => ({
       : null,
   canOpenCompanies: () => kr.canOpen,
   viewingKeyFor: () => VK,
-  openKeysWithWallet: async (_o: unknown, _v: unknown, _a: unknown, _d: unknown, company?: string) => {
+  openKeysWithWallet: async (_o: unknown, _v: unknown, _a: unknown, company?: string) => {
     kr.opened += 1;
     kr.openedWith.push(company);
   }

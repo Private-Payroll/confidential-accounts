@@ -132,6 +132,24 @@ describe('a payment a proving service was given is told at every ending but done
     expect(await told(0, false)).toEqual([1, 1]);
   });
 
+  it('a transaction the network can never take is not counted, and one a service could still send is', async () => {
+    const refusedForGood = (heldNotSent: number | null) =>
+      ranWith(async (c) => {
+        c.heldByAService!(heldNotSent);
+        await c.sendStraight(async (door) => {
+          await door.ready();
+          door.handedOver();
+          door.refusedForGood?.();
+        });
+        throw new StepRefused({ key: 'ask.act.unread' });
+      });
+    const [alone, beside] = [await refusedForGood(null), await refusedForGood(1)];
+    /* RED WHEN: the page or the window says that a transaction with a bad proof may still reach the network. */
+    expect([alone.page.unconfirmed, alone.here.heldByAService, alone.here.notTaken]).toEqual([0, undefined, true]);
+    /* RED WHEN: the warning of the copy a service may send with a good proof goes with it. */
+    expect([beside.page.unconfirmed, beside.here.heldByAService, beside.here.notTaken]).toEqual([1, 1, true]);
+  });
+
   it('another person paid after it does not clear it: the server may still send the first', async () => {
     const { page, here } = await ranWith(async (c, stop) => {
       const proving = paymentsProving({

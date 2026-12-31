@@ -14,22 +14,19 @@ import { fileFeeSink } from 'vaults-core/midnight/sponsored-fees.js';
 
 import { loadEnvFile } from '../src/db/connect.js';
 import { ENDPOINTS, theNetwork } from '../src/network-setting.js';
-import { ensureProvingParameters, parameterSources } from '../src/server/proving-parameters.js';
-import { vaultArtefactPlaces } from '../src/server/vault-artefacts.js';
 import { settingsFrom } from '../src/settings.js';
 import { localDatabaseDir, storeDir } from '../src/wiring/deployment.js';
 import { handInFundedParties } from '../src/wiring/handed-in-wallets.js';
-import { describeDustView, saveWalletState } from './dust-wallet.js';
-import { feePayerHeldFrom } from './fee-payer-held.js';
+import { describeDustView } from './dust-wallet.js';
+import { heldFeePayer } from './fee-payer-held.js';
 import { feePayerHeldOver, paidFeeFrom } from './funded-wallets.js';
 import { refuseAnIndexerThatDoesNotAnswer } from './indexer-answers.js';
 import { type LocalDatabase, startTheLocalDatabase } from './local-database.js';
 import { startThePages, startTheServer, stopChildren, stopEverythingOnExit, stopOnExit } from './serve-product.js';
-import { applicationPageFrom, pageStartsFor, refuseWhatTheServerSaid } from './serve-rules.js';
+import { applicationPageFrom, pageStartsFor, refuseWhatTheServerSaid, servedFrom } from './serve-rules.js';
 import {
-  parametersBeforeServing,
   POSTURE_NOT_CARRIED,
-  postureFrom,
+  postureOfTheDevScript,
   refuseToServe,
   showNoTokenInTheConsole,
   somethingAlreadyServes,
@@ -37,7 +34,7 @@ import {
 } from './serve-with-wallets-rules.js';
 import { proofServerAnswers, QUIET_LOGGER, startEnvironment, testEnvironmentFor } from './test-environment.js';
 import type { LiveWallet } from './wallet-bringup.js';
-import { bringUpWallet, dustViewAtTip } from './wallet-bringup.js';
+import { dustViewAtTip } from './wallet-bringup.js';
 
 const ROOT = join(import.meta.dirname, '..');
 /* Resolved once, here: an unusable network name must be refused before it names a seed file or reaches the screen. */
@@ -73,11 +70,11 @@ async function main() {
   line(`  Serving the product on ${NETWORK}, able to create a company`);
   line('  ------------------------------------------------------------');
 
-  const { posture, ceiling, plan, parametersInPlace } = await checkWhatThisMachineHas();
+  const { posture, ceiling, plan } = await checkWhatThisMachineHas();
   const { payerLive, payer } = await bringUpThePayer();
   await handInTheFeePayer(payer, ceiling);
   await startTheServerWith(posture);
-  await startThePagesAndTheWallet(plan, posture, payerLive, parametersInPlace);
+  await startThePagesAndTheWallet(plan, posture, payerLive);
 }
 
 /** Step 1: refuses everything this machine lacks before any wallet comes up, and starts the local database. */
@@ -87,8 +84,7 @@ async function checkWhatThisMachineHas() {
   /* Before any setting is read, so one written in `.env` is the one used. */
   loadEnvFile();
 
-  const devScript = String((JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).scripts ?? {}).dev ?? '');
-  const posture = postureFrom(devScript);
+  const posture = postureOfTheDevScript(ROOT);
   const refusal = refuseToServe({
     network: NETWORK,
     posture,
@@ -109,24 +105,14 @@ async function checkWhatThisMachineHas() {
   const ceiling = feeCeilingFrom(settingsFrom()[FEE_CEILING_SETTING]);
   const chosen = applicationPageFrom(process.env);
   if ('refusal' in chosen) throw new Error(chosen.refusal);
-  const plan = pageStartsFor(posture, chosen.page);
+  const served = servedFrom(process.env);
+  if ('refusal' in served) throw new Error(served.refusal);
+  const plan = pageStartsFor(posture, chosen.page, undefined, served.from);
   /* Already refused above when it cannot be started; this narrows the type. */
   if ('refusals' in plan) throw new Error(plan.refusals.join('; '));
   good('the contract is compiled, the prover answers,');
   good('and the wallet that pays has a seed on this machine');
-  /* Awaited here, not left to the server's own check at start, so the two never write into one folder at once. */
-  let parametersInPlace = true;
-  if (chosen.page === 'web') {
-    good('putting in place the files the page proves with (the first time, this downloads them)');
-    const places = vaultArtefactPlaces(ROOT, settingsFrom().MIDNIGHT_PARAMS_DIR);
-    const said = parametersBeforeServing(
-      await ensureProvingParameters({ places, sources: parameterSources(settingsFrom().MIDNIGHT_PARAM_SOURCE) }),
-      places.params
-    );
-    parametersInPlace = said.inPlace;
-    for (const l of said.lines) good(l);
-  }
-  return { posture, ceiling, plan, parametersInPlace };
+  return { posture, ceiling, plan };
 }
 
 /** Step 2: the wallet that pays, held so a later fee can bring it up again. */
@@ -142,19 +128,12 @@ async function bringUpThePayer() {
   await refuseAnIndexerThatDoesNotAnswer({ http: cfg.indexer, ws: cfg.indexerWS }, good);
 
   const payerSeed = readFileSync(SPONSOR_SEED_FILE, 'utf8').trim();
-  const bringUpPayer = (): Promise<LiveWallet> =>
-    bringUpWallet(QUIET_LOGGER, cfg, payerSeed, NETWORK, ROOT, {
-      withDust: true,
-      requireDust: true,
-      onNote: (m) => good(m)
-    });
-  const payerLive = await bringUpPayer();
-  /* Kept at once: a run closed before its first fee would otherwise lose the whole read. */
-  await saveWalletState(payerLive.wallet, payerSeed, NETWORK, ROOT);
-  const payer = feePayerHeldFrom(payerLive, bringUpPayer, { seed: payerSeed, network: NETWORK, root: ROOT }, (note) =>
-    good(note)
+  const { live: payerLive, holder: payer } = await heldFeePayer(
+    QUIET_LOGGER,
+    cfg,
+    { seed: payerSeed, network: NETWORK, root: ROOT },
+    good
   );
-  good(`the wallet that pays holds ${payerLive.night()} NIGHT and ${payerLive.dust()} DUST`);
   return { payerLive, payer };
 }
 
@@ -209,8 +188,7 @@ async function startTheServerWith(posture: Awaited<ReturnType<typeof checkWhatTh
 async function startThePagesAndTheWallet(
   plan: Awaited<ReturnType<typeof checkWhatThisMachineHas>>['plan'],
   posture: Awaited<ReturnType<typeof checkWhatThisMachineHas>>['posture'],
-  payerLive: LiveWallet,
-  parametersInPlace: boolean
+  payerLive: LiveWallet
 ) {
   step(5, 5, 'Starting the page and the wallet');
 
@@ -234,8 +212,6 @@ async function startThePagesAndTheWallet(
   good(`the wallet that pays is caught up: ${describeDustView(atReady.applied, atReady.tip)}`);
   line();
   line(`  READY. Open ${posture.APP_ORIGIN}, sign in with your wallet, and create a company.`);
-  if (!parametersInPlace)
-    line('  NOT EVERYTHING THE PAGE PROVES WITH IS IN PLACE: step 1 above says what, and what fixes it.');
   line('  Each company created spends a network fee from the wallet that pays.');
   line('  Closing this window stops the server, the page, the wallet and the local database.');
   line();

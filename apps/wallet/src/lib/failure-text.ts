@@ -1,53 +1,40 @@
-/**
- * ONE FORMATTER FOR EVERY FAILURE THIS WALLET SHOWS A PERSON.
- *
- * The first real send got as far as a real proof and was then refused by the
- * SDK's own pre-submit check, and the report said only:
- *
- *     the act stopped at "pre-flight validation": .
- *
- * Nothing after the colon. `validateTransaction` throws
- * `new WellFormedError({ cause })` — the type is
- * `WellFormedError extends WellFormedError_base<{ cause: unknown }>`,
- * ONE field, NOT optional
- * (`@midnightntwrk/wallet-sdk-capabilities/dist/validation/validationService.d.ts:30-33`),
- * thrown at `validationService.js:47`. Read in Effect's own source rather
- * than assumed: `Data.Error`'s constructor is
- * `super(args?.message, args?.cause ? { cause: args.cause } : undefined)`
- * followed by `Object.assign(this, args)`
- * (`effect/dist/esm/Data.js:269-279`), so an error built with `{ cause }`
- * alone has `message === ''` and carries `cause` twice over — as its own
- * enumerable property and as the native `Error.cause`. `TaggedError` then
- * sets `Base.prototype.name = tag` (`Data.js:302`), so the `_tag` is already
- * sitting in `.name` for a reader who thinks to look.
- *
- * Every error surface in this wallet formatted `e.message` and stopped, so
- * the ledger's complaint was deleted before anybody read it. On a report
- * that is annoying. On the send screen it is a `failed` card carrying no
- * reason at all — a definite negative statement with nothing behind it,
- * which is the same disease.
- *
- * THE RULE THIS FILE EXISTS TO HOLD: **nothing in this wallet may report a
- * failure as a blank.** Not as `''`, and not as `[object Object]` either —
- * a blank wearing a disguise is still a blank.
- */
 import { shownAddressesIn } from 'vaults-core/core/networks.js';
+
+/* One formatter for every failure this wallet shows: none is ever a blank, nor `[object Object]`, though many of the wallet
+   SDK's errors carry a tag and a cause and no message. */
 
 /** How deep the `cause` chain is walked before the text is cut short. */
 const MAX_DEPTH = 8;
 
+/** What is said when a key file served to this wallet is not the one it was built with. */
+export const KEYS_NOT_THIS_BUILDS =
+  'A key this wallet proves with is not the one it was built with, so it was not used and this proof was not made';
+
+/** What is said when no key served to this wallet is the one a call asks for, most often because it is not there. */
+export const KEYS_NOT_HELD = 'This wallet has no key for this call, so this proof was not made';
+
+/** What is said when a key file did not arrive. */
+export const KEYS_NOT_FETCHED = 'This wallet could not fetch a key it proves with, so this proof was not made';
+
+/** The errors of Midnight's key providers, by the last part of their names, with what a person is told before the detail. */
+const KEY_FAILURES: Readonly<Record<string, string>> = {
+  ZkArtifactIntegrityError: KEYS_NOT_THIS_BUILDS,
+  ZKArtifactNotFoundError: KEYS_NOT_HELD,
+  KeyMaterialIntegrityError: KEYS_NOT_THIS_BUILDS,
+  UnknownPublicParametersError: KEYS_NOT_HELD,
+  ZkArtifactFetchError: KEYS_NOT_FETCHED,
+  KeyMaterialFetchError: KEYS_NOT_FETCHED,
+  KeyMaterialTransferError: KEYS_NOT_FETCHED
+};
+
+/** Whether a failure's words say that a key was the cause: another try stops at the same place until the host is mended. */
+export const saysAKeyFailed = (words: string): boolean =>
+  [KEYS_NOT_THIS_BUILDS, KEYS_NOT_HELD, KEYS_NOT_FETCHED].some((key) => words.includes(key));
+
 /** What is said when every other reading of a value came out empty. */
 const LAST_RESORT = 'an unnamed failure (the error carried no message, no tag and no cause)';
 
-/**
- * A value rendered on its own, WITHOUT its cause — one link of the chain.
- *
- * Order matters, and it is the order of how much a person can act on:
- * a real message first; then the `_tag`/`name` an Effect `TaggedError`
- * carries even when it has no message; then the shapes that are not errors
- * at all. `String(value)` is never the last word, because `String({})` is
- * `'[object Object]'` and that tells a person nothing.
- */
+/** One link of the chain, without its cause: its message first, then the tag or name an error with no message still carries. */
 function renderOne(value: unknown): string {
   if (value === null) return 'null';
   if (value === undefined) return 'undefined';
@@ -59,29 +46,19 @@ function renderOne(value: unknown): string {
   if (typeof value === 'symbol' || typeof value === 'function') return String(value);
 
   if (value instanceof Error) {
-    const message = typeof value.message === 'string' ? value.message.trim() : '';
-    if (message !== '') return message;
-    /* NO MESSAGE. An Effect `Data.TaggedError` puts its `_tag` on the
-     * instance AND on `name` (`Data.js:302`); a plain Error has a `name`
-     * too. Either is a great deal more than the empty string. */
-    const tag = tagOf(value);
-    if (tag !== '') return tag;
-    return '';
+    const message = textIn(value, 'message');
+    const ofAKey = KEY_FAILURES[value.name.split('/').at(-1) ?? ''];
+    if (ofAKey !== undefined) return `${ofAKey}. (${message})`;
+    return message || tagOf(value);
   }
 
-  /* Not an Error. It may still be error-shaped — Effect failures logged by
-   * the SDK arrive as `{_tag: 'Fail', error: ...}`, and wasm bindings throw
-   * whatever was in the externref table. Read the shape rather than
-   * stringifying it into nothing. */
+  /* Not an Error, but it may be shaped like one: the SDK logs `{_tag, error}`, and WebAssembly throws whatever it held. */
   if (typeof value === 'object') {
     const tag = tagOf(value);
-    const own = value as Record<string, unknown>;
+    const message = textIn(value, 'message');
+    if (message) return tag ? `${tag}: ${message}` : message;
 
-    const message = typeof own.message === 'string' ? own.message.trim() : '';
-    if (message !== '' && tag !== '') return `${tag}: ${message}`;
-    if (message !== '') return message;
-
-    const nested = own.error;
+    const nested: unknown = Reflect.get(value, 'error');
     if (nested !== undefined && nested !== value) {
       const inner = renderOne(nested);
       if (inner !== '') return tag !== '' ? `${tag}: ${inner}` : inner;
@@ -96,22 +73,20 @@ function renderOne(value: unknown): string {
   return '';
 }
 
+/** What a value holds in one of its fields when that is text, trimmed; nothing otherwise. */
+function textIn(value: object, field: string): string {
+  const held: unknown = Reflect.get(value, field);
+  return typeof held === 'string' ? held.trim() : '';
+}
+
 /** The `_tag` an Effect error carries, or the `name` any Error carries. */
 function tagOf(value: unknown): string {
   if (typeof value !== 'object' || value === null) return '';
-  const record = value as Record<string, unknown>;
-  const tag = record._tag;
-  if (typeof tag === 'string' && tag.trim() !== '') return tag;
-  const name = record.name;
-  if (typeof name === 'string' && name.trim() !== '' && name !== 'Error') return name;
-  return '';
+  const name = textIn(value, 'name');
+  return textIn(value, '_tag') || (name === 'Error' ? '' : name);
 }
 
-/**
- * An object turned into something readable WITHOUT going through
- * `String()`. A custom `toString` is worth having; the inherited one is
- * exactly the `[object Object]` this file exists to refuse.
- */
+/** An object turned into something readable, never through the `toString` every object inherits. */
 function printedForm(value: object): string {
   const own = value as { toString?: unknown };
   if (typeof own.toString === 'function' && own.toString !== Object.prototype.toString) {
@@ -147,30 +122,16 @@ function jsonSafe(): (key: string, value: unknown) => unknown {
   };
 }
 
-/** The next link in the chain: the native `cause`, or an Effect `error` field. */
+/** The next link in the chain: what the failure names as its cause. */
 function causeOf(value: unknown): unknown {
   if (typeof value !== 'object' || value === null) return undefined;
-  const record = value as Record<string, unknown>;
-  if ('cause' in record && record.cause !== undefined && record.cause !== value) return record.cause;
-  return undefined;
+  const cause: unknown = Reflect.get(value, 'cause');
+  return cause === value ? undefined : cause;
 }
 
 /**
- * WHAT A PERSON IS TOLD WENT WRONG. Never empty, never `[object Object]`.
- *
- * A failure is rendered as its own reading, then each link of its `cause`
- * chain, joined by ` <- caused by: `. An error with a message reads exactly
- * as it used to and gains whatever its cause adds; an error with NO message
- * — which is the whole point — reads as its `_tag` followed by the
- * complaint the ledger actually made.
- *
- * An address the text names is shown without its query, which is where a
- * network's project token travels (`shownAddressesIn`).
- *
- * Used at every failure surface in this wallet, and run BEFORE `adviceFor`
- * wherever both are, because a classifier reading an empty string is not
- * declining to classify a reason: it is this defect being handed to the
- * check built to catch it.
+ * What a person is told went wrong, never empty: the failure's own reading, then each link of its `cause` chain. An
+ * address it names is shown without its query, which is where a network's project token travels.
  */
 export function describeFailure(e: unknown): string {
   const parts: string[] = [];
@@ -201,3 +162,6 @@ export function describeFailure(e: unknown): string {
   const text = shownAddressesIn(parts.join(' <- caused by: ').trim());
   return text === '' ? LAST_RESORT : text;
 }
+
+/** An error by its name alone, for the console: its words may quote what the wallet holds. */
+export const nameOf = (cause: unknown): string => (cause instanceof Error ? cause.name : typeof cause);

@@ -1,7 +1,8 @@
-import type { AccountBuilderAnswer, AccountBuilderAsk } from './account-builder.js';
+/** The wallet's way to its own account builder, the worker that builds and proves a company account's calls: a failure it
+ * reports is thrown with its words, and one that never answers is ended. */
+import { type HeardWorker, saysKind, startedWorker, type WorkerFailure } from 'vaults-web-shared/started-worker.js';
 
-/* The wallet's way to its own account builder: one ask at a time to the worker that builds and proves a company account's calls.
- * The worker is this wallet's own code, trusted with only what the action holds; one that reports a failure is thrown with its words, one that never answers is ended. */
+import type { AccountBuilderAnswer, AccountBuilderAsk } from './account-builder.js';
 
 /** Asks of the builder, without the id the client gives each. */
 export type AskOfTheBuilder = AccountBuilderAsk extends infer A
@@ -24,11 +25,8 @@ export type AnswerTo<K> =
 export type AccountBuilding = <A extends AskOfTheBuilder>(ask: A) => Promise<AnswerTo<A['ask']>>;
 
 /** The part of a worker this needs. */
-export interface BuilderWorkerLike {
+export interface BuilderWorkerLike extends HeardWorker {
   postMessage(message: unknown): void;
-  addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
-  addEventListener(type: 'error' | 'messageerror', listener: (event: { message?: string }) => void): void;
-  terminate?(): void;
 }
 
 /** How long the builder has to say it is listening: it loads the contract's code and the ledger first, which takes about a second. */
@@ -47,6 +45,13 @@ const PROVES_NOTHING: ReadonlySet<string> = new Set([
 ]);
 
 const seconds = (ms: number): number => Math.round(ms / 1000);
+
+/** What a person is told happened, for each way the builder fails. */
+const WHAT_HAPPENED: Readonly<Record<WorkerFailure['how'], (said: string, startsWithinMs: number) => string>> = {
+  'did-not-start': (_said, ms) => `did not start within ${seconds(ms)} seconds`,
+  stopped: (said) => `stopped (${said === '' ? 'it failed to load' : said})`,
+  unreadable: () => 'could not read what it was sent'
+};
 
 const isAnAnswer = (data: unknown): data is AccountBuilderAnswer =>
   typeof data === 'object' && data !== null && 'id' in data && typeof data.id === 'number' && 'ok' in data;
@@ -73,20 +78,18 @@ export function accountBuilding(
   interface Started {
     readonly worker: BuilderWorkerLike;
     readonly ready: Promise<void>;
+    readonly end: (why: Error) => void;
   }
   let started: Started | null = null;
   let next = 1;
   const waiting = new Map<number, { resolve: (answer: AccountBuilderAnswer) => void; reject: (e: Error) => void }>();
 
   /* Ends this builder: every ask waiting on it is refused with `why`, and the next ask starts another. */
-  const giveUp = (of: Started | null, why: string): void => {
-    if (of === null || started !== of) return;
+  const giveUp = (of: BuilderWorkerLike, why: string): void => {
+    if (started?.worker !== of) return;
+    const { end } = started;
     started = null;
-    try {
-      of.worker.terminate?.();
-    } catch {
-      /* already gone */
-    }
+    end(new Error(why));
     for (const [id, w] of [...waiting]) {
       waiting.delete(id);
       w.reject(new Error(why));
@@ -96,58 +99,25 @@ export function accountBuilding(
   const theWorker = (): Started => {
     if (started !== null) return started;
     const worker = spawn();
-    let listening!: () => void;
-    let notListening!: (e: Error) => void;
-    const ready = new Promise<void>((resolve, reject) => {
-      listening = resolve;
-      notListening = reject;
-    });
-    ready.catch(() => {
-      /* each ask awaits it and is told */
-    });
-    const self: Started = { worker, ready };
-    const failNow = (why: string): void => {
-      notListening(new Error(why));
-      giveUp(self, why);
-    };
-    const startTimer = setTimeout(
-      () =>
-        failNow(
-          `the wallet's account builder did not start within ${seconds(limits.startsWithinMs)} seconds, ` +
-            'so nothing was built or sent. Close this window and press again.'
-        ),
-      limits.startsWithinMs
-    );
-    const fail = (why: string): void => {
-      clearTimeout(startTimer);
-      failNow(why);
-    };
-    worker.addEventListener('message', ({ data }) => {
-      if (typeof data === 'object' && data !== null && (data as { kind?: unknown }).kind === 'account-builder-ready') {
-        clearTimeout(startTimer);
-        listening();
-        return;
+    const { ready, end } = startedWorker(worker, {
+      isReady: saysKind('account-builder-ready'),
+      startsWithinMs: limits.startsWithinMs,
+      heard: (data) => {
+        if (!isAnAnswer(data)) return;
+        const done = waiting.get(data.id);
+        waiting.delete(data.id);
+        done?.resolve(data);
+      },
+      failed: ({ how, said }) => {
+        const why =
+          `the wallet's account builder ${WHAT_HAPPENED[how](said, limits.startsWithinMs)}, ` +
+          'so nothing was built or sent. Close this window and press again.';
+        giveUp(worker, why);
+        return new Error(why);
       }
-      if (!isAnAnswer(data)) return;
-      const done = waiting.get(data.id);
-      if (done === undefined) return;
-      waiting.delete(data.id);
-      done.resolve(data);
     });
-    worker.addEventListener('error', (event) =>
-      fail(
-        `the wallet's account builder stopped (${event.message || 'it failed to load'}), ` +
-          'so nothing was built or sent. Close this window and press again.'
-      )
-    );
-    worker.addEventListener('messageerror', () =>
-      fail(
-        "the wallet's account builder could not read what it was sent, " +
-          'so nothing was built or sent. Close this window and press again.'
-      )
-    );
-    started = self;
-    return self;
+    started = { worker, ready, end };
+    return started;
   };
 
   const building: AccountBuilding = async (ask) => {
@@ -160,7 +130,7 @@ export function accountBuilding(
         ? setTimeout(
             () =>
               giveUp(
-                builder,
+                builder.worker,
                 `the wallet's account builder did not answer within ${seconds(limits.answersWithinMs)} seconds, ` +
                   'so nothing was built or sent. Close this window and press again.'
               ),
@@ -182,7 +152,7 @@ export function accountBuilding(
       });
       builder.worker.postMessage({ ...ask, id });
     });
-    if (!answer.ok) throw new Error(answer.error);
+    if (answer.ok === false) throw new Error(answer.error);
     if (!isAnswerTo(answer, ask))
       throw new Error("the wallet's account builder answered another ask than the one it was given.");
     return answer;

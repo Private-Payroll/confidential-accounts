@@ -27,8 +27,9 @@ import type {
 import type { VaultBuilderClient } from 'vaults-web-shared/vault-worker-client.js';
 
 import { alwaysPaysOwnFees } from '../accounts/own-fees.js';
-import { FeeRefused } from '../chain/paid-from-own-dust.js';
-import { type Handed, type OwnWalletDoors, sentFromTheOwnWallet } from '../chain/sent-straight-to-the-chain.js';
+import { FeeRefused } from '../chain/fee-refused.js';
+import type { OwnWalletDoors } from '../chain/own-wallet.js';
+import { type Handed, sentFromTheOwnWallet } from '../chain/sent-straight-to-the-chain.js';
 import { companyAnchorsOnChain } from '../chain/view-doors.js';
 import { type CompanyChain, companyKeyOf } from './company-reach.js';
 import { companyReachHead, seatOfThePin } from './company-reach-head.js';
@@ -186,26 +187,20 @@ function doorsFor(
           await ctx.keyring?.noted?.();
           const own = reach.ownWallet(ctx.held.identity, account);
           const fee = feesOf(ctx, r.accountId);
-          try {
-            /* Our service is asked for the fee first; the person said yes to paying it themselves in the window. */
-            await sentFromTheOwnWallet(
-              own,
-              tx,
-              { kind: 'account-call', contract: r.account, circuit },
-              reach.now,
-              () => !ctx.signal.aborted,
-              handed,
-              {
-                handedOver: () => ctx.sentByTheWallet?.(),
-                ...fee,
-                ownWalletChosen: fee.ownWalletChosen === true || fee.sponsor === undefined,
-                offer: async () => true
-              }
-            );
-          } finally {
-            /* The send's outcome stands whatever stopping the wallet answers. */
-            await own.stop?.().catch(() => undefined);
-          }
+          /* Our service is asked for the fee first; the person said yes to paying it themselves in the window. */
+          await sentFromTheOwnWallet(
+            own,
+            tx,
+            { kind: 'account-call', contract: r.account, circuit },
+            () => !ctx.signal.aborted,
+            handed,
+            {
+              handedOver: () => ctx.sentByTheWallet?.(),
+              ...fee,
+              ownWalletChosen: fee.ownWalletChosen === true || fee.sponsor === undefined,
+              offer: async () => true
+            }
+          );
         },
         /* The person chose this in the window, under the passkey: it is never asked again. */
         chosen: async () => true

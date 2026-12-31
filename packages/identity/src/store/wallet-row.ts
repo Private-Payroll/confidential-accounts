@@ -6,7 +6,7 @@ import { fingerprintOf } from '../recovery/pieces.js';
 import { StorageError } from './database.js';
 import { isBytes, type RecordsKey, recordsKeyOf } from './seal-row.js';
 
-/** The version every row of the kept database is written with. */
+/** The version a wallet's own row is written with. A record has the version of its kind. */
 export const ROW_VERSION = 1;
 
 /** How a wallet came to this browser. */
@@ -47,8 +47,9 @@ export const isFields = (x: unknown): x is Fields => typeof x === 'object' && x 
 const isTime = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 const isArrived = (x: unknown): x is Arrived => x === 'made' || x === 'paired' || x === 'recovered';
 
-/** Whether a row was written by a later version than this one, which nothing here may write over. */
-export const isNewer = (row: unknown): boolean => isFields(row) && typeof row.v === 'number' && row.v > ROW_VERSION;
+/** Whether a row was written by a later version than the one known here, which nothing here may write over. */
+export const isNewer = (row: unknown, known: number): boolean =>
+  isFields(row) && typeof row.v === 'number' && row.v > known;
 
 /** The refusal for a row a newer version wrote. */
 export const newerRow = (): StorageError =>
@@ -94,7 +95,7 @@ export function sameSealedRoot(a: unknown, b: unknown): boolean {
  * @throws StorageError `newer`, `damaged`, or `unopenable` when the key is missing or does not open it.
  */
 export async function openedRoot(row: unknown, id: string): Promise<Secret> {
-  if (isNewer(row)) throw newerRow();
+  if (isNewer(row, ROW_VERSION)) throw newerRow();
   const root = sealedRootIn(row);
   if (root === null || !isFields(row))
     throw new StorageError('damaged', 'The wallet kept in this browser is damaged and cannot be read.');
@@ -147,7 +148,7 @@ export function listed(id: string, row: unknown): ListedWallet {
   const passkeys = entries.map(passkeyIn).filter((p) => p !== null);
   return Object.freeze({
     id,
-    state: isNewer(row) ? 'newer' : sealedRootIn(row) === null ? 'damaged' : 'whole',
+    state: isNewer(row, ROW_VERSION) ? 'newer' : sealedRootIn(row) === null ? 'damaged' : 'whole',
     addedAt: isTime(fields.addedAt) ? fields.addedAt : null,
     arrived: isArrived(fields.arrived) ? fields.arrived : null,
     passkeys: Object.freeze(passkeys),

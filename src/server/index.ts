@@ -13,7 +13,6 @@ import { accountRoutes } from './account-routes.js';
 import { authedBy } from './authed.js';
 import { payslipRoutes } from './payslip-routes.js';
 import { personOfTheCompany } from './people-route.js';
-import { parameterSources, startProvingParameters } from './proving-parameters.js';
 import { companyCheck } from './readers-route.js';
 import { mountRecordsAndChainRoutes } from './records-and-chain-routes.js';
 import { refusalLogPath } from './refusal-log.js';
@@ -41,7 +40,6 @@ import {
 } from './service-parts.js';
 import { signInRoutes } from './sign-in-routes.js';
 import type {} from './signed-in-request.js';
-import { vaultArtefactPlaces } from './vault-artefacts.js';
 import { appendWebConsole, webConsoleLogPath } from './web-console-log.js';
 import { databaseFailuresAnswered, wrap } from './what-a-route-threw.js';
 
@@ -85,9 +83,6 @@ const authed: express.RequestHandler = authedBy({
   appOrigin: () => settings.APP_ORIGIN
 });
 
-/* The folders the public proving files are served from, and put in place under when the server starts. */
-const artefactPlaces = vaultArtefactPlaces(process.cwd(), settings.MIDNIGHT_PARAMS_DIR);
-
 /* Every account-scoped route passes this; the same 404 for a missing account and one not yours, so no id is enumerated. */
 const member: express.RequestHandler = companyCheck;
 
@@ -100,7 +95,6 @@ await mountRecordsAndChainRoutes(app, {
   book,
   companyRecords,
   NETWORK,
-  artefactPlaces,
   authed,
   member,
   meteredOfferLookup
@@ -243,10 +237,5 @@ if (settings.SERVE) {
     console.log(`ledger     ${ledger.describe()}`);
     console.log(`data       ${DATABASE}`);
     console.log(`refusals   ${refusalLogPath()}`);
-    /* Fetched when missing, each checked against the digest Midnight publishes; a failed fetch does not hold up the start. */
-    startProvingParameters({
-      places: artefactPlaces,
-      sources: parameterSources(settings.MIDNIGHT_PARAM_SOURCE)
-    });
   });
 }

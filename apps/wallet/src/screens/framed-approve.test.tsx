@@ -24,7 +24,7 @@ import { READY_PING } from 'midnight-identity/profile/channel';
 
 import { DWELL_MS } from '../framing.js';
 import { SessionProvider } from '../session.js';
-import { aBrowserWith } from '../testing/open-wallet.js';
+import { aBrowserWith, aLineKeptFor } from '../testing/open-wallet.js';
 import { settled } from '../testing/settled-channel.js';
 import { Approve } from './approve.js';
 import { ApproveEntry } from './approve-entry.js';
@@ -124,8 +124,10 @@ describe('THE VISIBILITY GUARD HOLDS THE PRESS UNTIL THE APPROVAL COULD BE READ'
     await wait(DWELL_MS + 100);
     expect(button.disabled).toBe(false);
     expect(document.querySelector('[data-consent-refused]')).toBeNull();
+    const written = aLineKeptFor(SECRET, EMBEDDER);
     fireEvent.click(button);
     await settled();
+    await written();
     const answer = posted.find(
       ({ message }) =>
         !(typeof message === 'object' && message !== null && 'schema' in message && message.schema === READY_PING)

@@ -4,8 +4,6 @@ import { openRow, type SavedStateKey, sealRow } from './seal-row.js';
 
 const NAME = 'midnight-wallet-cache';
 const CHECKPOINTS = 'checkpoints';
-/** The two databases of proving keys that stand outside this one: emptied when the browser is full, never deleted. */
-const PROVING_KEYS = ['midnight-identity-keys', 'confidential-accounts-artefacts'];
 
 /** One cache store as one wallet's code sees it: only that wallet's rows. */
 export interface CacheRows {
@@ -30,10 +28,14 @@ export interface CacheOfOne {
     mode: IDBTransactionMode,
     act: (step: CacheStep<T>) => void
   ): Promise<T | undefined>;
-  /** Keeps a saved state, sealed under the one key that opens saved states. */
-  saveState(key: SavedStateKey, name: string, value: unknown): Promise<void>;
+  /** Keeps a saved state, sealed under the one key that opens saved states, and answers whether it was kept. */
+  saveState(key: SavedStateKey, name: string, value: unknown): Promise<boolean>;
   /** The saved state of that name, or `undefined` when there is none that opens. */
   savedState(key: SavedStateKey, name: string): Promise<unknown>;
+  /** Writes what `change` makes of the saved state, in the one transaction that reads it; undefined leaves it. */
+  changeState(key: SavedStateKey, name: string, change: (value: unknown) => unknown): Promise<void>;
+  /** Deletes the saved state of that name. */
+  dropState(name: string): Promise<void>;
 }
 
 const emptied = (db: IDBDatabase): Promise<void> => {
@@ -43,6 +45,11 @@ const emptied = (db: IDBDatabase): Promise<void> => {
     for (const name of stores) store(name).clear();
     done();
   });
+};
+
+/** Lets go of the files this origin can download again. */
+const downloadsGone = async (): Promise<void> => {
+  await Promise.all((await caches.keys()).map((downloaded) => caches.delete(downloaded)));
 };
 
 /** The cache database, opened when it is first used and again when the browser takes it away. */
@@ -76,17 +83,33 @@ export class WalletCache {
     return {
       step,
       saveState: async (key, name, value) => {
-        await step<void>([CHECKPOINTS], 'readwrite', ({ rows, done }) => {
+        const kept = await step<true>([CHECKPOINTS], 'readwrite', ({ rows, done }) => {
           rows(CHECKPOINTS).put(sealRow(key, bound(name), value), name);
-          done();
+          done(true);
         });
+        return kept === true;
       },
       savedState: (key, name) =>
         step<unknown>([CHECKPOINTS], 'readonly', ({ rows, read, done }) => {
           read(rows(CHECKPOINTS).get(name), (row) => {
             done(row === undefined ? undefined : openRow(key, bound(name), row));
           });
-        })
+        }),
+      changeState: async (key, name, change) => {
+        await step<void>([CHECKPOINTS], 'readwrite', ({ rows, read, done }) => {
+          read(rows(CHECKPOINTS).get(name), (row) => {
+            const value = row === undefined ? undefined : change(openRow(key, bound(name), row));
+            if (value !== undefined) rows(CHECKPOINTS).put(sealRow(key, bound(name), value), name);
+            done();
+          });
+        });
+      },
+      dropState: async (name) => {
+        await step<void>([CHECKPOINTS], 'readwrite', ({ rows, done }) => {
+          rows(CHECKPOINTS).delete(name);
+          done();
+        });
+      }
     };
   }
 
@@ -113,24 +136,12 @@ export class WalletCache {
     });
   }
 
-  /** Empties every cache, and the proving keys kept outside this database, so that a record can be written. */
+  /** Empties every cache, and what this origin keeps of files it can download again, so that a record can be written. */
   async makeRoom(): Promise<void> {
-    await this.#attempt(async () => emptied(await withinLimit(this.#connection())));
     await this.#attempt(async () => {
-      const there = await withinLimit(this.#factory().databases());
-      for (const name of PROVING_KEYS) {
-        // Opening a database that is not there would make it.
-        if (!there.some((d) => d.name === name)) continue;
-        await this.#attempt(async () => {
-          const db = await withinLimit(openDatabase(this.#factory, { name }));
-          try {
-            await emptied(db);
-          } finally {
-            db.close();
-          }
-        });
-      }
+      if (typeof caches !== 'undefined') await withinLimit(downloadsGone());
     });
+    await this.#attempt(async () => emptied(await withinLimit(this.#connection())));
   }
 
   /** Lets go of the database, for good. */

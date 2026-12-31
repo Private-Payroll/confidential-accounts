@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { NETWORK } from '../config.js';
 import { disclosureIn, messageFrom } from '../testing/a-message.js';
-import { aBrowserWith, afterTheSave, detailsOf, keepDetails } from '../testing/open-wallet.js';
+import { aBrowserWith, aLineKeptFor, detailsOf, keepDetails } from '../testing/open-wallet.js';
 import { cleanup, fireEvent, render, screen } from '../testing/render.js';
 import { afterTheAnswer, settled, watchedOpener } from '../testing/settled-channel.js';
 import { Approve } from './approve.js';
@@ -76,6 +76,14 @@ const someone = async (): Promise<string[]> => {
 
 /** The button is the observed origin's words, not the asker's. */
 const sendTo = (origin = ORIGIN): string => `Send these to ${origin}`;
+
+/** Presses the send button, and waits for the answer to cross and for its line to be written down. */
+const send = async (answered: () => Promise<unknown>): Promise<void> => {
+  const written = aLineKeptFor(SECRET, ORIGIN);
+  fireEvent.click(screen.getByText(sendTo()));
+  await answered();
+  await written();
+};
 
 /** The option row, once the details have reached the screen: the loop turns a fixed number of times, so no slow
  * machine fails it. */
@@ -195,9 +203,7 @@ describe('approving, per value', () => {
     const { sent, answered } = open();
     const option = await optionFor(GIVEN_NAME);
     fireEvent.click(option);
-    fireEvent.click(screen.getByText(sendTo()));
-
-    await answered();
+    await send(answered);
     const answer = sent[sent.length - 1]!;
     expect(answer.target).toBe(ORIGIN);
     const response = disclosureIn(sent);
@@ -217,8 +223,7 @@ describe('approving, per value', () => {
     const { sent, answered } = open();
     const option = await optionFor(GIVEN_NAME);
     fireEvent.click(option);
-    fireEvent.click(screen.getByText(sendTo()));
-    await answered();
+    await send(answered);
     const response = disclosureIn(sent);
     expect(response.payload.disclosed.map((s) => s.about)).toEqual([GIVEN_NAME]);
     expect(response.payload.declined).toEqual([EMAIL]);
@@ -230,8 +235,7 @@ describe('approving, per value', () => {
     await settled();
     screen.getByText('Who is asking');
     expect(document.querySelector('[data-missing-required]')?.textContent).toContain('First name');
-    fireEvent.click(screen.getByText(sendTo()));
-    await answered();
+    await send(answered);
     const response = disclosureIn(sent);
     expect(response.payload.disclosed).toHaveLength(0);
     expect(response.payload.declined).toEqual([GIVEN_NAME, EMAIL]);
@@ -243,8 +247,7 @@ describe('approving, per value', () => {
     await settled();
     screen.getByText('Who is asking');
     expect(screen.getAllByText('What is sent, is sent')).toHaveLength(1);
-    fireEvent.click(screen.getByText(sendTo()));
-    await answered();
+    await send(answered);
     expect(screen.getByText('Sent')).toBeTruthy();
     expect(document.body.textContent).toContain('Nothing can take back what has gone');
     const controls = [...document.querySelectorAll('button, a')];
@@ -272,10 +275,7 @@ describe('approving, per value', () => {
     const { answered } = open();
     const option = await optionFor(GIVEN_NAME);
     fireEvent.click(option);
-    const written = afterTheSave(SECRET);
-    fireEvent.click(screen.getByText(sendTo()));
-    await answered();
-    await written();
+    await send(answered);
     const opened = await detailsOf(SECRET);
     expect(opened.grants[0]!.disclosures[0]!.sent[0]!.says).toEqual({ of: 'value', value: 'Sarah' });
     expect(opened.grants[0]!.recipient.origin).toBe(ORIGIN);
@@ -290,11 +290,8 @@ describe('what the screen says once it is done', () => {
     const { sent, answered } = open();
     await settled();
     screen.getByText('Who is asking');
-    const written = afterTheSave(SECRET);
-    fireEvent.click(screen.getByText(sendTo()));
-    await answered();
+    await send(answered);
     expect(screen.getByText('Sent')).toBeTruthy();
-    await written();
 
     const said = document.querySelector('[data-details-sent]')?.textContent ?? '';
     expect(said).toContain(ORIGIN);
@@ -312,8 +309,7 @@ describe('the subwallet the disclosure is about', () => {
     await someone();
     const { sent, answered } = open();
     const shown = (await onScreen('[data-address]')).textContent ?? '';
-    fireEvent.click(screen.getByText(sendTo()));
-    await answered();
+    await send(answered);
     const response = disclosureIn(sent);
     expect(response.payload.address).toBe(shown);
     expect(
@@ -332,8 +328,7 @@ describe('the subwallet the disclosure is about', () => {
     const { sent, answered } = open();
     await settled();
     screen.getByText('Who is asking');
-    fireEvent.click(screen.getByText(sendTo()));
-    await answered();
+    await send(answered);
     const response = disclosureIn(sent);
     expect(
       verify(response, {

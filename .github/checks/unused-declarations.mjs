@@ -15,9 +15,6 @@ const COMMANDS = /\.(sh|ya?ml)$/u;
 const NOT_READ = /(^|\/)(node_modules|dist|public|managed[\w-]*|fixtures)\/|^packages\/(core|identity)\/lib\//u;
 const SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
 
-/** Declared by the root for a package that loads it at run time and does not declare it. */
-export const LOADED_BY_ANOTHER = new Map([['rollup', 'vite-plugin-top-level-await']]);
-
 /** Declared by the root and used by no file here. */
 export const DECLARED_UNUSED = new Set([
   '@midnightntwrk/midnight-js-level-private-state-provider',
@@ -91,8 +88,7 @@ export const faultsOf = ({
     named.has(name) ||
     needed.includes(name) ||
     elsewhere.has(name) ||
-    (name.startsWith('@types/') && named.has(name.slice(7))) ||
-    declared.includes(LOADED_BY_ANOTHER.get(name));
+    (name.startsWith('@types/') && named.has(name.slice(7)));
   const running = scripts.filter(([name]) => RUNS_THE_SERVICE.includes(name)).flatMap(([, owners]) => owners);
   const atRunTime = (name) => shipped.has(name) || running.includes(name);
   const run = Object.keys(manifest.dependencies ?? {});

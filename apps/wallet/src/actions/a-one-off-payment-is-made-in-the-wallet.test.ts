@@ -15,7 +15,7 @@ import { acmeAccountOf } from 'vaults-core/testing/acme-account-of-signers.js';
 import { registryWithTestPrivateForms, TEST_TOKEN } from 'vaults-core/testing/assets.js';
 import { payeeFor, unshieldedPayeeFor } from 'vaults-core/testing/payees.js';
 import type * as CompanyProverHereModule from 'vaults-web-shared/company-prover-here.js';
-import type { HandOver } from 'vaults-web-shared/hand-over.js';
+import { type HandOver, refusedBeforeSending, refusedForItsProof } from 'vaults-web-shared/hand-over.js';
 import type * as OneOffHereModule from 'vaults-web-shared/one-off-here.js';
 import type * as OneOffRaisedHereModule from 'vaults-web-shared/one-off-raised-here.js';
 import type * as ProposalApprovedOnDeviceModule from 'vaults-web-shared/proposal-approved-on-device.js';
@@ -741,7 +741,12 @@ describe('every stop has its words, and one after a send never reads as nothing 
     /* RED WHEN: a payment its service may still send is told as one nothing can come of. */
     expect(await stop(4)).toBe('act.one-off-payment.why.not-proved');
     expect(WORDS['act.one-off-payment.why.not-proved']).toBe('{says}');
-    for (const over of [new op.PaymentRefusedOnChain(VAULT, 'r1'), new StepOvertaken(VAULT, 'this payment')]) {
+    const badProof = refusedForItsProof(refusedBeforeSending(new Error('the proof was not valid')));
+    for (const over of [
+      new op.PaymentRefusedOnChain(VAULT, 'r1'),
+      new StepOvertaken(VAULT, 'this payment'),
+      badProof
+    ]) {
       t.payPrivately = async (doors) => {
         await handedToTheChain(doors, 'payPrivately');
         throw over;

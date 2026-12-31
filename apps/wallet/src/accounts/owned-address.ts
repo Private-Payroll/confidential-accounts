@@ -3,7 +3,7 @@ import type { Identity, PayeeAddress } from 'midnight-identity';
 import { addressFor } from 'midnight-identity';
 import type { NetworkName } from 'midnight-identity/network';
 
-import { unshieldedAddressFor } from '../chain/unshielded.js';
+import { unshieldedAddressFor } from '../chain/public-address.js';
 import { assertWalletAccount, defaultNameOf, displayNameOf, MAIN_ACCOUNT } from './subwallets.js';
 
 /* Private to this file, so `ownedAddressFor` is the only way to have one. */

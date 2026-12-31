@@ -1,23 +1,25 @@
 /* The wallet pays a public deposit only as it showed it, and pays nothing else publicly: what it reads, what it
    balances on the press, and the check of what it added before anything is signed, each driven over a transaction's shape. */
-import * as L from '@midnightntwrk/ledger-v9';
-import { DefaultForkSchedule } from '@midnightntwrk/wallet-sdk';
-import { of } from 'rxjs';
 import { toBase64 } from 'vaults-core/core/base64-bytes.js';
 import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { facadeOf } from './a-facade-for-balancing.test-support.js';
-import { whyThePublicBalancingIsNotWhatWasApproved } from './a-public-deposit-read-for-itself.js';
 import { BalanceRefused, NoOneCoinCovers } from './balance-refused.js';
-import type { BalanceDoors, LedgerForBalancing, UnboundTransactionLike } from './deposit-paid-here.js';
+import { heldAlone } from './coins-in-hand.js';
 import {
+  type BalanceDoors,
   payForTheDeposit,
   PRIVATE_DEPOSIT_TOKEN_KINDS,
   PUBLIC_DEPOSIT_TOKEN_KINDS,
-  readTheDeposit,
-  type TakenByTheDeposit
+  whyThePublicBalancingIsNotWhatWasApproved
 } from './deposit-paid-here.js';
+import {
+  type LedgerForBalancing,
+  readTheDeposit,
+  type TakenByTheDeposit,
+  type UnboundTransactionLike
+} from './deposit-read.js';
 
 const VAULT = '54ef954a25aefff8e1675af10a852ef29d5de5c63a51b64b978bf7bd0eaeca4e';
 const TOKEN = 'cd'.repeat(32);
@@ -235,26 +237,14 @@ describe('WHAT THE WALLET READS FROM THE PUBLIC DEPOSIT IT BUILT', () => {
   });
 });
 
-/** A part of the wallet that has read the chain to the end. */
-const aPartThatHasRead = {
-  state: {
-    subscribe: (o: { next: (s: unknown) => void }) => {
-      o.next({ progress: { isConnected: true, isStrictlyComplete: () => true } });
-      return { unsubscribe: () => undefined };
-    }
-  }
-};
-
 describe('THE PRESS, FOR A PUBLIC DEPOSIT', () => {
   const added = (
     outputs: { value: bigint; owner: string; type: string }[],
     inputs = [{ value: 1000n, type: TOKEN }]
   ) => ({ intents: new Map([[5, { guaranteedUnshieldedOffer: { inputs, outputs } }]]), imbalances: () => new Map() });
   const doorsWith = (recipe: unknown, log: string[], own: string | null = ME): BalanceDoors => ({
-    ledger: async () => L,
     facade: async () =>
       facadeOf({
-        state: () => of({ activeProtocolVersion: DefaultForkSchedule.v9 }),
         adoptTransaction: (_bytes: Uint8Array, stage: string) => `${stage} handle`,
         balanceUnboundTransaction: async (
           _t: unknown,
@@ -274,11 +264,10 @@ describe('THE PRESS, FOR A PUBLIC DEPOSIT', () => {
         },
         revert: async () => {
           log.push('revert');
-        },
-        unshielded: aPartThatHasRead,
-        shielded: aPartThatHasRead
+        }
       }),
-    dustKeys: vi.fn<BalanceDoors['dustKeys']>(),
+    untilRead: async () => undefined,
+    inHand: heldAlone,
     signSegment: vi.fn<BalanceDoors['signSegment']>(),
     ...(own === null ? {} : { ownPublicAddress: () => own }),
     now: () => 1_000
@@ -287,7 +276,9 @@ describe('THE PRESS, FOR A PUBLIC DEPOSIT', () => {
   it('BALANCES THE PUBLIC LEG ONLY, CHECKS WHAT IT ADDED, THEN SIGNS AND FINISHES', async () => {
     const log: string[] = [];
     const recipe = { type: 'UNBOUND_TRANSACTION', baseTransaction: added([{ value: 300n, owner: ME, type: TOKEN }]) };
-    expect(await payForTheDeposit(doorsWith(recipe, log), publicDeposit(), TAKES)).toBe(toBase64(new Uint8Array([7])));
+    expect(await payForTheDeposit(doorsWith(recipe, log), publicDeposit(), TAKES)).toMatchObject({
+      finished: toBase64(new Uint8Array([7]))
+    });
     /* RED WHEN: a public deposit is balanced in any kind but the public one, or signed before what was added is checked. */
     expect(log).toEqual(['balance unshielded', 'sign', 'finish']);
     expect([...PUBLIC_DEPOSIT_TOKEN_KINDS]).toEqual(['unshielded']);

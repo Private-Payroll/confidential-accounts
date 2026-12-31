@@ -1,14 +1,15 @@
 /** The network fee of a finished transaction paid from the person's own DUST: DUST is added and nothing else. */
 import type { FinalizedTx, SignSegment, WalletFacade } from '@midnightntwrk/wallet-sdk';
 import { fromBase64 } from 'vaults-core/core/base64-bytes.js';
-import { messageOf } from 'vaults-core/core/what-was-thrown.js';
 import { deadlineOf, FEE_LIFETIME_MS } from 'vaults-core/midnight/intent-lifetime.js';
 
 import { noPublicOffer, noShieldedOffer, readable, txOf } from './a-sponsored-call-held-to-its-fee-only.js';
-import { carriedBy, NOT_ON_THIS_WALLETS_LEDGER, readOnThisWalletsLedger } from './carried.js';
-import { untilItHasReadTheChain } from './chain-read-wait.js';
-import { saysNotEnough } from './deposit-paid-here.js';
+import { saysNotEnough } from './balance-refused.js';
+import { carriedBy } from './carried.js';
+import { type ChoosesCoins, leftBy, type TheDoorOut } from './coins-in-hand.js';
+import { OwnFeeNotPaid, type OwnFeeUnpaid, said } from './fee-refused.js';
 import { fieldOf } from './fields-read-off-unknown-values.js';
+import type { RunningWallet } from './running-wallet.js';
 import { type NightAndDust, tooLittleDustSaid } from './too-little-dust.js';
 
 /** The parts of the wallet's facade that pay a fee and send. */
@@ -29,43 +30,20 @@ export type OwnWalletFacade = Pick<
 
 /** The paying account's wallet, as a fee asks for it. */
 export interface OwnFeeDoors {
-  /** The facade with its DUST part started. */
   readonly facade: () => Promise<OwnWalletFacade>;
+  readonly untilRead: RunningWallet['untilRead'];
   readonly signSegment: () => SignSegment;
-}
-
-/** What a thrown value says, with no full stop, so it can stand inside a sentence. */
-export const said = (e: unknown): string => messageOf(e).replace(/\.\s*$/u, '');
-
-/** Why the person's own DUST paid no fee. `just-used`: the network says this DUST paid the last fee. */
-export type OwnFeeUnpaid = 'declined' | 'too-little-dust' | 'just-used' | 'not-paid';
-
-/** A send the wallet refused before anything was handed to anyone: nothing was paid and nothing was sent. */
-export class FeeRefused extends Error {
-  readonly nothingWasSent = true as const;
-  /** Why, without what it says of what was paid and sent, for a call somebody else holds a copy of. */
-  readonly reason: string;
-  constructor(message: string, reason: string = message) {
-    super(message);
-    this.reason = reason;
-    this.name = 'FeeRefused';
-  }
-}
-
-/** This wallet paid no fee from its own DUST and sent nothing, and why. */
-export class OwnFeeNotPaid extends FeeRefused {
-  constructor(
-    readonly why: OwnFeeUnpaid,
-    message: string,
-    reason: string = message
-  ) {
-    super(message, reason);
-    this.name = 'OwnFeeNotPaid';
-  }
+  /** Chooses the fee's DUST, held under whoever runs the wallet. */
+  readonly inHand: ChoosesCoins;
 }
 
 const refused = (why: OwnFeeUnpaid, what: string): OwnFeeNotPaid =>
   new OwnFeeNotPaid(why, `${what}, so it paid nothing and sent nothing`, what);
+
+/** Refuses a fee whose wallet could not be opened. */
+export const couldNotOpen = (e: unknown): never => {
+  throw refused('not-paid', `this wallet could not open its DUST to pay the fee (${said(e)})`);
+};
 
 /** A failure of the SDK's balancing or estimate, told as too little DUST or in its own words. */
 const notAdded = async (wallet: NightAndDust, e: unknown, doing: string, fee?: bigint): Promise<OwnFeeNotPaid> =>
@@ -114,25 +92,6 @@ export function addedMoreThanTheFeeRefusal(recipe: unknown, original: unknown, s
   return added.fee > shown ? 'the network fee rose above the most you confirmed; try again to see it now' : null;
 }
 
-/**
- * The wallet's DUST read up to date on this wallet's ledger, or the fee refused. A part that crossed the fork while it
- * was read was read at the fork, so it is read again once the facade is on this ledger.
- */
-async function dustReadOnThisLedger(
-  facade: Pick<OwnWalletFacade, 'dust' | 'state'>,
-  stillWanted: () => boolean
-): Promise<void> {
-  const readUp = async (): Promise<void> => {
-    try {
-      await untilItHasReadTheChain([facade.dust], { stillWanted });
-    } catch (e) {
-      throw refused('not-paid', `this wallet could not read its DUST up to date (${said(e)})`);
-    }
-  };
-  await readUp();
-  if (!(await readOnThisWalletsLedger(facade, readUp))) throw new OwnFeeNotPaid('not-paid', NOT_ON_THIS_WALLETS_LEDGER);
-}
-
 const isWithIntents = (tx: unknown): tx is Parameters<typeof deadlineOf>[0] => fieldOf(tx, 'intents') instanceof Map;
 
 /** How long a fee added now holds good: never longer than the transaction it pays for, which must still be alive. */
@@ -147,13 +106,11 @@ function feeDeadline(finished: FinalizedTx, now: number): Date {
 }
 
 /** How one fee is paid: who is asked, and what sends the finished transaction. */
-export interface OwnFeeWay<T> {
+export interface OwnFeeWay<T> extends TheDoorOut {
   readonly now: () => number;
   readonly stillWanted: () => boolean;
   /** Shows the person the most the fee may cost, in SPECKs, and is true only on their yes. Absent, they chose it already. */
   readonly confirm?: (fee: bigint) => Promise<boolean>;
-  /** Told just before the transaction is sent: from then on it may land. */
-  readonly handedOver: () => void;
   readonly send: (facade: OwnWalletFacade, paid: FinalizedTx) => Promise<T>;
 }
 
@@ -193,10 +150,10 @@ async function confirmedFee<T>(
  *   `way.send` throws passes as it is, since the transaction may have been sent.
  */
 export async function paidFromOwnDust<T>(o: OwnFeeDoors, finished: string, way: OwnFeeWay<T>): Promise<T> {
-  const facade = await o.facade().catch((e: unknown) => {
-    throw refused('not-paid', `this wallet could not open its DUST to pay the fee (${said(e)})`);
+  const facade = await o.facade().catch(couldNotOpen);
+  await o.untilRead(['dust'], way.stillWanted).catch((e: unknown) => {
+    throw refused('not-paid', `this wallet could not read its DUST up to date (${said(e)})`);
   });
-  await dustReadOnThisLedger(facade, way.stillWanted);
   let original: FinalizedTx;
   try {
     original = facade.adoptTransaction(fromBase64(finished), 'Finalized');
@@ -206,14 +163,18 @@ export async function paidFromOwnDust<T>(o: OwnFeeDoors, finished: string, way: 
   const shown = await confirmedFee(facade, original, way);
   /* The person may take a while to answer: the deadline is read again from the time they confirmed. */
   const ttl = feeDeadline(original, way.now());
-  const recipe = await facade
-    .balanceFinalizedTransaction(original, { ttl, tokenKindsToBalance: ['dust'] })
+  /* Only the DUST added here is ever given back: the transaction's own coins may still be on their way with it. */
+  const inHand = await o
+    .inHand(
+      () => facade.balanceFinalizedTransaction(original, { ttl, tokenKindsToBalance: ['dust'] }),
+      ({ balancingTransaction }) => facade.revert(balancingTransaction)
+    )
     .catch(async (e: unknown) => {
       throw await notAdded(facade, e, 'add the fee', shown);
     });
-  /* Only the DUST added here goes back: the transaction's own coins may still be on their way with it. */
+  const recipe = inHand.chosen;
   const givenBack = async (refusal: OwnFeeNotPaid): Promise<never> => {
-    await facade.revert(recipe.balancingTransaction).catch(() => {
+    await inHand.giveBack().catch(() => {
       /* The refusal is what is told: a give-back that fails does not change that nothing was sent. */
     });
     throw refusal;
@@ -225,11 +186,18 @@ export async function paidFromOwnDust<T>(o: OwnFeeDoors, finished: string, way: 
   const signed = await facade.signRecipe(recipe, o.signSegment()).catch((e: unknown) => givenBack(unfinished(e)));
   /* A finishing that fails is given back by the wallet SDK itself, so it is not given back here again. */
   const paid = await facade.finalizeRecipe(signed).catch((e: unknown) => {
+    inHand.over();
     throw unfinished(e);
   });
-  if (!way.stillWanted()) {
-    return givenBack(refused('not-paid', 'the window was stopped before the transaction was sent'));
+  const stopped = refused('not-paid', 'the window was stopped before the transaction was sent');
+  if (!way.stillWanted()) return givenBack(stopped);
+  await leftBy(inHand, way).catch((e: unknown) => {
+    console.warn('A fee was made ready and not sent.', e);
+    return givenBack(stopped);
+  });
+  try {
+    return await way.send(facade, paid);
+  } finally {
+    inHand.over();
   }
-  way.handedOver();
-  return way.send(facade, paid);
 }

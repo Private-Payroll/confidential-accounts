@@ -5,6 +5,7 @@ import type * as ActIntentsModule from 'midnight-identity/profile/act-intents';
 import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { thePickKept } from '../testing/open-wallet.js';
 import { cleanup, fireEvent, render, waitFor } from '../testing/render.js';
 
 /* A paying action pays from one account, picked once, in the window before the passkey. */
@@ -281,6 +282,7 @@ describe('a paying action pays from the account picked before the passkey', () =
     press(`[data-pays-from="${work.id}:3"]`);
     passkeyAnswers('cred-b');
     await approveInTheWindow();
+    await thePickKept(ASKER, work.id);
     await until(() => expect(document.querySelector('[data-pays-from-account]')).not.toBeNull());
     /* RED WHEN: the opened window offers a second choice of the account that pays. */
     expect(document.querySelector('#approve-subwallet')).toBeNull();
@@ -308,6 +310,7 @@ describe('an opened wallet that is not the one picked pays nothing', () => {
     mockUsePasskey.mockReturnValueOnce(new Promise<never>(() => undefined));
     await approveInTheWindow();
     await until(() => expect(mockUsePasskey).toHaveBeenCalledTimes(1));
+    await thePickKept(ASKER, everyday.id);
     cleanup();
     /* The wallet that opens is Work. */
     openWallet(work.id);

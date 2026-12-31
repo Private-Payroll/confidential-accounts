@@ -4,11 +4,12 @@ import { passkeysAvailable } from 'midnight-identity/browser';
 import type { Standing, StorageFailure } from 'midnight-identity/store';
 import { StorageError, walletIdOf } from 'midnight-identity/store';
 import type { Dispatch, SetStateAction } from 'react';
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
 import { walletNameOf } from '../accounts/wallet-names.js';
 import { heldWallets, lookOn, openWalletId } from '../accounts/wallets-held.js';
+import { openTheWalletsWorker, theLastHasStopped } from '../chain/the-wallets-worker.js';
 
 /** Why a passkey cannot open the wallet a window named; the window offers its next step from this. */
 export type PasskeyRefused = 'none-here' | 'other-wallet';
@@ -118,15 +119,23 @@ export function phaseAfter(now: Phase, standing: Standing, busy: boolean): Phase
 export const walletOf = (phase: Phase): string =>
   'secret' in phase ? walletIdOf(phase.secret) : phase.name === 'broken' ? phase.walletId : openWalletId();
 
-/** Closes a wallet in the store as soon as the phase carries its root no more, however it was left. */
+/**
+ * Has a wallet's worker run while the wallet is open, and closes both however it is left: the worker as the new screen is
+ * drawn, so that nothing leaves a wallet already seen as closed or gone, and the root once the worker's last answers are kept.
+ */
 export function useClosedWithItsRoot(phase: Phase): void {
   const open = 'secret' in phase ? walletIdOf(phase.secret) : null;
+  const identity = phase.name === 'unlocked' ? phase.identity : null;
   useEffect(() => {
     if (open === null) return undefined;
     return () => {
-      walletStore().closeRoot(open);
+      void theLastHasStopped().then(walletStore().closerOf(open));
     };
   }, [open]);
+  useLayoutEffect(
+    () => (identity === null || open === null ? undefined : openTheWalletsWorker(identity, open)),
+    [identity, open]
+  );
 }
 
 /** Turns a promised `account-no-passkey` into `broken` when the stored wallet cannot be opened. */

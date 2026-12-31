@@ -1,5 +1,4 @@
 /** Every action the wallet runs, and what each is handed. */
-import type { Identity } from 'midnight-identity/keys/derivation';
 import type { ActIntentName } from 'midnight-identity/profile/request';
 import { walletIdOf } from 'midnight-identity/store';
 import { committeeChangeWith } from 'vaults-core/midnight/committee-change-proven.js';
@@ -10,10 +9,8 @@ import { treeKeptHere } from 'vaults-web-shared/tree-kept-in-the-browser.js';
 import { openWalletId } from '../accounts/wallets-held.js';
 import { liveConstruction } from '../chain/account-as-constructed.js';
 import { type AccountBuilding, accountBuilding } from '../chain/account-builder-client.js';
-import { liveBalanceDoors } from '../chain/balance-doors.js';
 import { liveCreationChain } from '../chain/creation-chain.js';
-import { ownWalletFrom } from '../chain/sent-straight-to-the-chain.js';
-import { liveChain } from '../chain/the-live-chain.js';
+import { depositPayer, ownWalletHere } from '../chain/own-wallet-here.js';
 import { builtAccountKeys, builtVerifierKeys } from '../chain/this-builds-account-keys.js';
 import { walletVaultBuilder } from '../chain/vault-builder-client.js';
 import { fromIndexerAt, labelOnAccount, labelReader, liveCompanyChain } from '../chain/view-doors.js';
@@ -95,15 +92,6 @@ export const afterARemoval = (reach: VaultDoorsReach): Pick<RemoveSignerReach, '
     beforeCarried: async (ctx, r, leaving) => refuseAStrandedSecretHere(ctx, r, reach, leaving.leaf)
   });
 
-/**
- * The person's own wallet for an account, as a call sent straight to the chain pays its fee with it, and its own read
- * of whether a call is already on the chain.
- */
-const ownWallet = (identity: Identity, account: number) => ({
-  ...ownWalletFrom(liveBalanceDoors(identity, account)),
-  chain: liveChain
-});
-
 /* The account builder a person's entry in the private registry is built with: started only when one is written. */
 let entryBuilder: AccountBuilding | null = null;
 const entryBuilding = (): AccountBuilding => (entryBuilder ??= accountBuilding());
@@ -118,7 +106,7 @@ const WALLET_INDEXER = Object.freeze({ indexerUri: INDEXER_HTTP_URL, indexerWsUr
 const companyChain = (): CompanyChain =>
   Object.freeze({
     ...liveCompanyChain(WALLET_INDEXER),
-    ownWallet,
+    ownWallet: ownWalletHere,
     registryEntry: { network: NETWORK, build: entryBuilding }
   });
 
@@ -150,7 +138,7 @@ const RECOVERY: RecoveryReach = Object.freeze<RecoveryReach>({
     treeKeptHere(walletStore().of(act === undefined ? openWalletId() : walletIdOf(act.secret)), () =>
       act === undefined ? null : openerFrom(act.companyKey)
     ),
-  ownWallet
+  ownWallet: ownWalletHere
 });
 
 /** What inviting reaches: the chain, the builder, the clock and the account's compiled commitments; changing a role reaches it too. */
@@ -184,9 +172,9 @@ export const reachOf = (name: string): unknown => REACHES[name];
  * and the chain a company is created over (built once; the one finishing a company is given).
  */
 export const SPENDING_DOORS = Object.freeze({
-  ownWallet,
+  ownWallet: ownWalletHere,
   chain: companyChain,
-  balance: liveBalanceDoors,
+  balance: depositPayer,
   creation: liveCreationChain()
 });
 
@@ -199,7 +187,7 @@ export const ACTIONS: Readonly<Record<ActIntentName, ActionDefinition>> = Object
     given('finish-company', {
       build: accountBuilding(),
       chain: SPENDING_DOORS.creation,
-      ownWallet,
+      ownWallet: ownWalletHere,
       ledger: async () => await import('@midnightntwrk/ledger-v9'),
       construction: liveConstruction,
       built: builtAccountKeys,
@@ -220,8 +208,8 @@ export const ACTIONS: Readonly<Record<ActIntentName, ActionDefinition>> = Object
   ),
   'give-vault-keys': giveVaultKeysAction(given('give-vault-keys', VAULTS)),
   'create-vault': createVaultAction(given('create-vault', VAULTS)),
-  'private-deposit': privateDepositAction(given('private-deposit', { ...VAULTS, balance: liveBalanceDoors })),
-  'public-deposit': publicDepositAction(given('public-deposit', { ...VAULTS, balance: liveBalanceDoors })),
+  'private-deposit': privateDepositAction(given('private-deposit', { ...VAULTS, balance: depositPayer })),
+  'public-deposit': publicDepositAction(given('public-deposit', { ...VAULTS, balance: depositPayer })),
   'one-off-payment': oneOffPaymentAction(given('one-off-payment', VAULTS)),
   'claim-by-address': claimByAddressAction(given('claim-by-address', { network: NETWORK })),
   'join-by-code': joinByCodeAction(given('join-by-code', { network: NETWORK })),

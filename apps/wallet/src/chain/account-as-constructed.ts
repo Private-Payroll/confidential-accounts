@@ -8,8 +8,7 @@ import { type AccountDeployExpectations, readAccountDeploy } from 'vaults-core/m
 import { accountConstructorArgs } from 'vaults-core/midnight/account-start.js';
 import { FIRST_STEP_CIRCUITS, PLUGIN_CIRCUITS } from 'vaults-core/midnight/deferral.js';
 import { type HeldStateDeps, heldStateFromTheStart } from 'vaults-core/midnight/held-from-the-start.js';
-import type { ArtefactKind } from 'vaults-web-shared/key-material.js';
-import { runtimeVersionOf, zkConfigOver } from 'vaults-web-shared/zk-config.js';
+import { runtimeVersionOf } from 'vaults-web-shared/zk-config.js';
 
 import { NETWORK } from '../config.js';
 import { contractPieces } from './contract-pieces.js';
@@ -78,16 +77,10 @@ export async function deployAsConstructed(
         return refusal(`${step} key for "${circuit}" is not this build's.`);
     }
   }
-  const zkConfig = zkConfigOver(
-    {
-      artefact: async (kind: ArtefactKind, circuit: string) => {
-        const key = keys.get(circuit) ?? deps.plugins.get(circuit);
-        if (kind !== 'verifier' || key === undefined)
-          throw new Error(`this wallet holds no checked ${kind} for "${circuit}".`);
-        return key;
-      }
-    },
-    (circuit) => circuit,
+  /* Loaded here and not with the screen: it brings Midnight.js and the ledger with it. */
+  const { VerifierKeysInHand } = await import('vaults-web-shared/verifier-keys-in-hand.js');
+  const zkConfig = new VerifierKeysInHand(
+    new Map([...deps.plugins, ...keys]),
     runtimeVersionOf(ACCOUNT_MANIFEST, 'the company account')
   );
   let expected: Uint8Array;

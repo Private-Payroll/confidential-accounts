@@ -80,14 +80,13 @@ logs/
 
 
 # Wallet and library build output and downloads, plus one test fixture.
-# Proving keys are re-downloadable and checked against manifest.json, so only the manifest is committed.
+# Proving keys are fetched again, and checked as they are read, so none is committed.
 /packages/identity/lib/
 /packages/core/lib/
 /packages/identity/dist/
 /packages/identity/.vite-cache/
 /apps/wallet/dist/
-/apps/wallet/public/keys/*
-!/apps/wallet/public/keys/manifest.json
+/apps/wallet/public/keys/
 
 # The stable test wallet's seed. A test fixture, nobody's money - but a seed is
 # a seed, and no seed is ever committed.

@@ -2,7 +2,7 @@
 import { keysUnder, type Step, StorageError } from './database.js';
 import type { Kind } from './kinds.js';
 import { openRow, type RecordsKey, sealedName, sealRow } from './seal-row.js';
-import { isFields, isNewer, newerRow, ROW_VERSION } from './wallet-row.js';
+import { isFields, isNewer, newerRow } from './wallet-row.js';
 
 export const WALLETS = 'wallets';
 export const RECORDS = 'records';
@@ -105,16 +105,18 @@ const subIn = (key: unknown): StoredName => {
   return asStored(Array.isArray(sub) ? sub.filter((part) => typeof part === 'string') : []);
 };
 
+const isVersion = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) >= 1;
+
 function foundRow(owner: Owner, kind: Kind, key: unknown, row: unknown): FoundRow {
   const sub = Object.freeze(subIn(key));
   const until = isFields(row) && typeof row.until === 'number' ? row.until : null;
   try {
-    if (isNewer(row)) throw newerRow();
-    if (!isFields(row) || row.v !== ROW_VERSION || !('value' in row))
+    if (isNewer(row, kind.version)) throw newerRow();
+    if (!isFields(row) || !isVersion(row.v) || !('value' in row))
       throw new StorageError('damaged', `A record of ${kind.name} kept in this browser cannot be read.`);
     const value =
       kind.kept === 'sealed'
-        ? openRow(keyFor(owner, kind), boundOf(owner.id, kind, sub, ROW_VERSION, until), row.value)
+        ? openRow(keyFor(owner, kind), boundOf(owner.id, kind, sub, row.v, until), row.value)
         : row.value;
     return Object.freeze({ whole: true, sub, value, until });
   } catch (why) {
@@ -165,9 +167,9 @@ export function writeRow<T>({ store }: Step<T>, owner: Owner, row: RowToKeep): v
   const sub = storedName(owner, row);
   const kept =
     kind.kept === 'sealed'
-      ? sealRow(keyFor(owner, kind), boundOf(owner.id, kind, sub, ROW_VERSION, until), value)
+      ? sealRow(keyFor(owner, kind), boundOf(owner.id, kind, sub, kind.version, until), value)
       : value;
-  store(RECORDS).put({ v: ROW_VERSION, value: kept, ...(until === null ? {} : { until }) }, [
+  store(RECORDS).put({ v: kind.version, value: kept, ...(until === null ? {} : { until }) }, [
     owner.id,
     kind.name,
     [...sub]

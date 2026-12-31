@@ -1,134 +1,103 @@
-/** Waits until the wallet has read the chain far enough to pay, and gives up when the chain stops or goes quiet. */
+/** Waits until parts of a wallet have read the chain to its end, and gives up when the chain stops or goes quiet. */
+import type { WalletFacade } from '@midnightntwrk/wallet-sdk';
+import {
+  distinctUntilChanged,
+  first,
+  firstValueFrom,
+  forkJoin,
+  map,
+  type Observable,
+  tap,
+  throwError,
+  timeout
+} from 'rxjs';
 
-import { ChainUnread } from './balance-refused.js';
-import type { ReadingProgress, WalletPartForBalancing } from './deposit-paid-here.js';
+import { GIVE_UP_AFTER_MS } from './balance-state.js';
+import { NOT_ON_THIS_WALLETS_LEDGER, readOnThisWalletsLedger } from './carried.js';
+import { type Standing, standingOf, type StateOf, type WalletPart } from './wallet-parts.js';
 
-/**
- * How long the read may go without moving before the wallet gives up; every report that moved restarts it. A first read
- * of a wallet's DUST reports nothing until it ends, and makes one search of the chain for each fee the wallet ever paid.
- */
-export const CHAIN_SILENCE_GIVE_UP_MS = 7 * 60_000;
-
-export const CHAIN_WOULD_NOT_ANSWER =
-  'this wallet could not reach the network to find your coins, so it paid nothing. Check your connection ' +
-  'and try again; if your connection is working, the network may be unavailable, so try again later. ' +
-  'Nothing has been paid.';
-
-const CHAIN_STOPPED =
-  'this wallet stopped reading the network before it had found your coins, so it paid nothing. Check your ' +
-  'connection and try again. Nothing has been paid.';
-
-export const CHAIN_WENT_QUIET =
-  'this wallet stopped hearing from the network part of the way through finding your coins, so it paid ' +
-  'nothing. Check your connection and try again. Nothing has been paid.';
-
-export interface WaitingForTheChain {
-  /** Called once, when the wallet has to wait for the chain before it can pay. */
-  readonly onReading?: () => void;
-  /** Called on every report that shows the read has moved. Never from a clock. */
-  readonly onRead?: () => void;
-  /** Asked after the wait and before anything is booked: false stops here. */
-  readonly stillWanted?: () => boolean;
-  readonly giveUpMs?: number;
-  readonly timers?: {
-    set(run: () => void, ms: number): unknown;
-    clear(handle: unknown): void;
-  };
+/** The chain was not read to its end, so what this wallet holds is not known. Its words stand inside a sentence. */
+export class ChainUnread extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ChainUnread';
+  }
 }
 
-const isTimer = (handle: unknown): handle is ReturnType<typeof setTimeout> =>
-  typeof handle === 'number' || (typeof handle === 'object' && handle !== null);
-
-const realTimers = {
-  set: (run: () => void, ms: number): unknown => setTimeout(run, ms),
-  clear: (handle: unknown): void => {
-    if (isTimer(handle)) clearTimeout(handle);
-  }
+/**
+ * How long each part may go without moving; every report that moved starts it again. A first read of a wallet's DUST reports
+ * nothing until it ends, and makes one search of the chain for each fee the wallet ever paid.
+ */
+export const GIVES_UP_AFTER_MS: Readonly<Record<WalletPart, number>> = {
+  shielded: GIVE_UP_AFTER_MS,
+  unshielded: GIVE_UP_AFTER_MS,
+  dust: 7 * 60_000
 };
 
+export const CHAIN_WOULD_NOT_ANSWER =
+  'this wallet could not reach the network to find your coins. Check your connection and try again; if your connection is ' +
+  'working, the network may be unavailable, so try again later';
+
+export const CHAIN_STOPPED =
+  'this wallet stopped reading the network before it had found your coins. Check your connection and try again';
+
+export const CHAIN_WENT_QUIET =
+  'this wallet stopped hearing from the network part of the way through finding your coins. Check your connection and try again';
+
+/** What is waited for: the wallet's parts and the state of the whole. */
+export type ReadingWallet = Pick<WalletFacade, WalletPart | 'state'>;
+
+const isRead = ({ connected, complete }: Standing): boolean => connected && complete;
+
+/** A report that repeats itself is silence. */
+const isSame = (one: Standing, next: Standing): boolean =>
+  isRead(one) === isRead(next) &&
+  one.connected === next.connected &&
+  one.applied === next.applied &&
+  one.highest === next.highest;
+
+/** Tells once when a part has read to the end of what it was told of, or fails with `ChainUnread`. */
+function readToItsEnd<Part extends WalletPart>(part: Part, states: Observable<StateOf<Part>>): Observable<Standing> {
+  let everConnected = false;
+  return states.pipe(
+    map((state) => standingOf(part, state)),
+    tap(({ connected }) => {
+      everConnected ||= connected;
+    }),
+    distinctUntilChanged(isSame),
+    timeout({
+      each: GIVES_UP_AFTER_MS[part],
+      with: () => throwError(() => new ChainUnread(everConnected ? CHAIN_WENT_QUIET : CHAIN_WOULD_NOT_ANSWER))
+    }),
+    first(isRead)
+  );
+}
+
 /**
- * Resolves once every part that will pay is connected and read to the end; refuses, nothing booked, if the chain stays
- * silent past `giveUpMs` or a part's reports end or fail. Read to the end is only what the indexer has served.
+ * Resolves once each of these parts has read the chain to its end on the ledger this wallet builds for: a part that crossed
+ * the fork while it was read was read at the fork, so it is then read again.
+ *
+ * @param gaveUp Told, and waited for, when a part gave no sign for its time or its reports ended.
+ * @throws ChainUnread
  */
-export function untilItHasReadTheChain(
-  parts: readonly (WalletPartForBalancing | undefined)[],
-  watch: WaitingForTheChain = {}
+export async function untilRead(
+  wallet: ReadingWallet,
+  parts: readonly WalletPart[],
+  gaveUp: () => Promise<void> = async () => undefined
 ): Promise<void> {
-  const timers = watch.timers ?? realTimers;
-  return new Promise<void>((resolve, reject) => {
-    if (parts.length === 0 || parts.some((p) => p === undefined)) {
-      reject(
-        new ChainUnread(
-          'this wallet could not tell whether it is up to date with the network, so it paid nothing. Try again, ' +
-            'and if it happens again this wallet cannot pay this deposit. Nothing has been paid.'
-        )
-      );
-      return;
+  const reads: Readonly<Record<WalletPart, () => Observable<Standing>>> = {
+    shielded: () => readToItsEnd('shielded', wallet.shielded.state),
+    unshielded: () => readToItsEnd('unshielded', wallet.unshielded.state),
+    dust: () => readToItsEnd('dust', wallet.dust.state)
+  };
+  const readUp = async (): Promise<void> => {
+    try {
+      await firstValueFrom(forkJoin(parts.map((part) => reads[part]())));
+    } catch (cause) {
+      await gaveUp();
+      throw cause instanceof ChainUnread ? cause : new ChainUnread(CHAIN_STOPPED);
     }
-    const seen: (ReadingProgress | null)[] = parts.map(() => null);
-    /* What each part last said about how far it had got, to tell a report that moved from one that did not. */
-    const where: (string | null)[] = parts.map(() => null);
-    const subscriptions: { unsubscribe(): void }[] = [];
-    let over = false;
-    let told = false;
-    let silence: unknown = null;
-    let everConnected = false;
-    const finish = (failure?: Error): void => {
-      if (over) return;
-      over = true;
-      if (silence !== null) timers.clear(silence);
-      silence = null;
-      for (const s of subscriptions) s.unsubscribe();
-      if (failure) reject(failure);
-      else resolve();
-    };
-    /* Re-armed on every report that moved, and only on one; never cleared while the read is incomplete. */
-    const armSilence = (): void => {
-      if (silence !== null) timers.clear(silence);
-      silence = timers.set(
-        () => finish(new ChainUnread(everConnected ? CHAIN_WENT_QUIET : CHAIN_WOULD_NOT_ANSWER)),
-        watch.giveUpMs ?? CHAIN_SILENCE_GIVE_UP_MS
-      );
-    };
-    const look = (): void => {
-      if (over) return;
-      if (seen.every((p) => p !== null && p.isConnected && p.isStrictlyComplete())) {
-        finish();
-        return;
-      }
-      if (!told) {
-        told = true;
-        watch.onReading?.();
-      }
-    };
-    const heard = (i: number, progress: ReadingProgress): void => {
-      seen[i] = progress;
-      if (progress.isConnected) everConnected = true;
-      /* Moved means it says something new, in the part's own words: a report that repeats itself is silence. */
-      const at = `${String(progress.isConnected)}|${String(progress.appliedIndex ?? progress.appliedId)}|${String(progress.highestIndex ?? progress.highestTransactionId)}`;
-      const moved = at !== where[i];
-      where[i] = at;
-      if (!moved) {
-        look();
-        return;
-      }
-      armSilence();
-      watch.onRead?.();
-      look();
-    };
-    armSilence();
-    parts.forEach((part, i) => {
-      if (over) return;
-      const subscription = part!.state.subscribe({
-        next: (state) => {
-          heard(i, state.progress);
-        },
-        error: () => finish(new ChainUnread(CHAIN_STOPPED)),
-        complete: () => finish(new ChainUnread(CHAIN_STOPPED))
-      });
-      if (over) subscription.unsubscribe();
-      else subscriptions.push(subscription);
-    });
-    look();
-  });
+  };
+  await readUp();
+  if (!(await readOnThisWalletsLedger(wallet, readUp))) throw new ChainUnread(NOT_ON_THIS_WALLETS_LEDGER);
 }

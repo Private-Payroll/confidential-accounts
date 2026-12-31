@@ -46,6 +46,30 @@ export function applicationPageFrom(
   };
 }
 
+/** The setting that says whether the pages are served built, for whoever only uses them, or from their source. */
+export const SERVE_SETTING = 'PAYROLL_SERVE';
+
+/** From their source, with every change seen at once, or as `scripts/build-pages.ts` last built them. */
+type ServedFrom = 'source' | 'built';
+
+/** What the pages are served from: their source where the setting is empty, or why the value it holds is no answer. */
+export function servedFrom(settings: Record<string, string | undefined>): { from: ServedFrom } | { refusal: string } {
+  const value = settings[SERVE_SETTING];
+  if (value === undefined || value === '' || value === 'source') return { from: 'source' };
+  if (value === 'built') return { from: 'built' };
+  return { refusal: `${SERVE_SETTING} is "${value}". It is "built", or "source", or unset for "source"` };
+}
+
+/** How the bundler is run for the application: `verb` is `build`, `preview` for what was built, or nothing for the source. */
+export const applicationCommand = (page: ApplicationPage, verb: readonly string[]): readonly string[] => [
+  'node_modules/.bin/vite',
+  ...verb,
+  ...APPLICATION_PAGES[page].config
+];
+
+/** The same for the wallet, by its own script, which says what it is built to answer. */
+export const walletCommand = (verb: readonly string[]): readonly string[] => ['npm', 'run', 'wallet', '--', ...verb];
+
 /** Every leading `NAME=VALUE` of a script, including ones assigned nothing. */
 export function leadingAssignments(script: string): { name: string; value: string }[] {
   const lead = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*/.exec(script)?.[0] ?? '';
@@ -99,7 +123,8 @@ export function servableOrigin(
 export function pageStartsFor(
   settings: Record<string, string | undefined>,
   page: ApplicationPage = 'web',
-  walletAnswers: string | null = theWalletsBuiltPageOrigin()
+  walletAnswers: string | null = theWalletsBuiltPageOrigin(),
+  from: ServedFrom = 'source'
 ): { starts: PageStart[] } | { refusals: string[] } {
   const refusals: string[] = [];
   const app = servableOrigin('APP_ORIGIN', settings.APP_ORIGIN);
@@ -133,6 +158,7 @@ export function pageStartsFor(
     );
   }
   if (refusals.length > 0 || !('origin' in app) || !('origin' in wallet)) return { refusals };
+  const verb = from === 'built' ? ['preview'] : [];
   const pinned = (port: string) => ['--host', LOOPBACK_HOST, '--port', port, '--strictPort'];
   return {
     starts: [
@@ -140,13 +166,13 @@ export function pageStartsFor(
         label: APPLICATION_PAGES[page].label,
         setting: 'APP_ORIGIN',
         origin: app.origin,
-        command: ['node_modules/.bin/vite', ...APPLICATION_PAGES[page].config, ...pinned(app.port)]
+        command: [...applicationCommand(page, verb), ...pinned(app.port)]
       },
       {
         label: 'the wallet',
         setting: 'WALLET_ORIGIN',
         origin: wallet.origin,
-        command: ['npm', 'run', 'wallet', '--', ...pinned(wallet.port)]
+        command: [...walletCommand(verb), ...pinned(wallet.port)]
       }
     ]
   };

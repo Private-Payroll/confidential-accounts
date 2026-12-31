@@ -1,11 +1,21 @@
 /** Pay pressed again for a step out of a vault that may still land: the same bytes, one record, and the chain's time alone. */
+import { readFileSync } from 'node:fs';
+
 import * as L from '@midnightntwrk/ledger-v9';
 import { fromBase64, toBase64 } from 'vaults-core/core/base64-bytes.js';
 import { FEE_LIFETIME_MS, INTENT_LIFETIME_MS, LANDS_BY_MARGIN_MS } from 'vaults-core/midnight/intent-lifetime.js';
 import { callsIn } from 'vaults-core/testing/a-transaction-the-ledger-built.test-support.js';
 import { describe, expect, it } from 'vitest';
 
-import { type CallKept, type HandOver, MayStillLand, refusedBeforeSending } from './hand-over.js';
+import {
+  type CallKept,
+  type HandOver,
+  MayStillLand,
+  proofWasRefused,
+  refusedBeforeSending,
+  refusedForItsProof
+} from './hand-over.js';
+import { type PaymentsProving, PROVED_HERE } from './payment-proved-where-chosen.js';
 import { DEPOSIT_TIME_TO_LIVE_MS } from './private-deposit-in-flight.js';
 import { transactionReadAndFinished } from './transaction-read-here.js';
 import {
@@ -32,6 +42,9 @@ import { settlePaymentInFlight } from './vault-payment-settled.js';
 import { MergeNotYetSeen, MergeRefusedOnChain } from './vault-step-out-refused.js';
 
 const { NOTE, CHANGE, TOKEN, PAID_IN, A, B, order, second, setUp, twoNotes, wireNote } = aPrivatePaymentWithMerges();
+const EN: Readonly<Record<string, string>> = JSON.parse(
+  readFileSync(new URL('../../../apps/web/src/locales/common/en.json', import.meta.url), 'utf8')
+);
 type World = Awaited<ReturnType<typeof setUp>>;
 
 const HELD = view({ heldByCommittee: true, started: true, notes: [`h${NOTE.nonce.slice(1)}`] });
@@ -238,6 +251,81 @@ describe('PAY PRESSED AGAIN FOR THE SAME PERSON', () => {
     expect(paying).toBeInstanceOf(PaymentStillInFlight);
     expect(paying).toHaveProperty('message', expect.stringMatching(/^a merge of this vault's notes sent earlier/u));
     expect(log).toHaveLength(2);
+  });
+});
+
+describe('A PROOF THE NETWORK DOES NOT TAKE', () => {
+  const noProof = async (): Promise<never> => {
+    throw refusedForItsProof(refusedBeforeSending(new Error('the proof was not valid')));
+  };
+  const afterAPayer = async (kept: CallKept): Promise<never> => {
+    await kept.feeAdded(null);
+    return noProof();
+  };
+  const buildsIn = (t: World) => t.log.filter((l) => l.startsWith('build ')).length;
+
+  it('lets the payment go though a payer was asked, and the next press makes a new one at once', async () => {
+    const t = await setUp();
+    const e = await ended(payPrivatelyFromCompanyVault(press(t, theWallet(t, [], afterAPayer)), order()));
+    /* RED WHEN: bytes that can never land are said to be on their way. */
+    expect(proofWasRefused(e)).toBe(true);
+    /* RED WHEN: they are kept, so each press for the next minutes sends the same bad proof again. */
+    expect(t.kept.size).toBe(0);
+    const built = buildsIn(t);
+    const log: Handed[] = [];
+    await ended(payPrivatelyFromCompanyVault(press(t, theWallet(t, log, mayStillLand)), order()));
+    expect([buildsIn(t) - built, log[0]?.kept.heldBefore, log[0]?.kept.payerNotAsked]).toEqual([1, false, undefined]);
+  });
+
+  it('lets go the same bytes an earlier press handed over too', async () => {
+    const t = await setUp();
+    await ended(payPrivatelyFromCompanyVault(press(t, theWallet(t, [], payerAsked)), order()));
+    const e = await ended(payPrivatelyFromCompanyVault(press(t, theWallet(t, [], noProof)), order()));
+    expect([proofWasRefused(e), t.kept.size]).toEqual([true, 0]);
+  });
+
+  it('points at the box only where a server proved it', async () => {
+    const said = async (at?: string) => {
+      const t = await setUp();
+      const proving: PaymentsProving = {
+        ...PROVED_HERE,
+        proved: async (p) => ({ ...(await PROVED_HERE.proved(p)), ...(at === undefined ? {} : { provedAt: at }) })
+      };
+      return ended(
+        payPrivatelyFromCompanyVault(press(t, theWallet(t, [], noProof), THE_CHAINS_TIME, { proving }), order())
+      );
+    };
+    /* RED WHEN: a person whose company's server made a bad proof is not told how to pay without it. */
+    expect(await said('https://prover.acme.example')).toMatchObject({
+      message:
+        'the proof was not valid, so the network did not take it and nothing was paid by it. ' +
+        `Tick "${EN['proving.box']!.replace(/\.$/u, '')}" and pay again.`,
+      nothingWasSent: true
+    });
+    /* RED WHEN: a person this device proved for is sent to a box that changes nothing. */
+    expect(await said()).toMatchObject({ message: 'the proof was not valid' });
+  });
+
+  it("puts back a server's payment when this device's own in its place is refused: the first may still land", async () => {
+    const t = await setUp();
+    const at = 'https://prover.acme.example';
+    const there: PaymentsProving = {
+      ...PROVED_HERE,
+      proved: async (p) => ({ ...(await PROVED_HERE.proved(p)), provedAt: at })
+    };
+    await ended(
+      payPrivatelyFromCompanyVault(press(t, theWallet(t, [], payerAsked), THE_CHAINS_TIME, { proving: there }), order())
+    );
+    const { claim: _first, ...before } = theRecord(t);
+    const here: PaymentsProving = { ...PROVED_HERE, onThisDevice: () => true };
+    const e = await ended(
+      payPrivatelyFromCompanyVault(press(t, theWallet(t, [], noProof), THE_CHAINS_TIME, { proving: here }), order())
+    );
+    const { claim: _now, ...after } = theRecord(t);
+    /* RED WHEN: the payment that may land is forgotten, or the bad bytes are kept and sent at every press. */
+    expect(after).toEqual(before);
+    /* RED WHEN: a payment the server's copy may still make is told as one that can no longer be made. */
+    expect(e).toBeInstanceOf(PaymentNotYetSeen);
   });
 });
 

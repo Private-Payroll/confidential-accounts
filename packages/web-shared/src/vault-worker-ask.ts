@@ -2,16 +2,13 @@
  * reason inside its time limit; a worker that stops is replaced on the next ask. */
 import { PROOF_CEILING_MS } from './proof-ceiling.js';
 import { ReadRanOutOfTime, SERVICE_READ_BOUND_MS } from './read-bound.js';
-import { FAILED_BECAUSE, VaultAskFailed, type VaultAskFailure } from './vault-ask-failed.js';
+import { type HeardWorker, saysKind, startedWorker } from './started-worker.js';
+import { FAILED_BECAUSE, VaultAskFailed, type VaultAskFailure, WORKER } from './vault-ask-failed.js';
 import type { VaultAnswer, VaultAsk, VaultRequest } from './vault-worker-wire.js';
 
 /** A worker the page started itself, which it can hear stop and can stop. */
-export interface VaultWorkerLike {
+export interface VaultWorkerLike extends HeardWorker {
   postMessage(message: unknown): void;
-  addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
-  addEventListener(type: 'error' | 'messageerror', listener: (event: { message?: string }) => void): void;
-  removeEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
-  terminate(): void;
 }
 
 const START_MS = 30_000;
@@ -236,43 +233,18 @@ export function askOver(reach: Reach, network: string, now: () => number) {
 /** Starts a worker only when an ask needs one, waiting thirty seconds for it to say it is ready. */
 export const reachOver =
   (start: () => VaultWorkerLike): Reach =>
-  (hear, stopped) =>
-    new Promise<Reached>((resolve, reject) => {
-      const worker = start();
-      let ready = false;
-      const timer = setTimeout(() => {
-        try {
-          worker.terminate();
-        } catch {
-          /* it is not heard again either way */
-        }
-        reject(new Error(FAILED_BECAUSE['did-not-start']));
-      }, START_MS);
-      worker.addEventListener('message', (event) => {
-        if (!ready) {
-          const said: unknown = event.data;
-          if (typeof said !== 'object' || said === null || !('kind' in said) || said.kind !== 'vault-worker-ready')
-            return;
-          ready = true;
-          clearTimeout(timer);
-          resolve({ post: (m) => worker.postMessage(m), stop: () => worker.terminate() });
-          return;
-        }
-        hear(event.data);
-      });
-      const ended = (reason: 'stopped' | 'unreadable-answer') => () => {
-        if (ready) {
-          stopped(reason);
-          return;
-        }
-        clearTimeout(timer);
-        try {
-          worker.terminate();
-        } catch {
-          /* it is not heard again either way */
-        }
-        reject(new Error('the part of this page that builds vault transactions stopped before it started.'));
-      };
-      worker.addEventListener('error', ended('stopped'));
-      worker.addEventListener('messageerror', ended('unreadable-answer'));
+  async (hear, stopped) => {
+    const worker = start();
+    const { ready, end } = startedWorker(worker, {
+      isReady: saysKind('vault-worker-ready'),
+      startsWithinMs: START_MS,
+      heard: hear,
+      failed: ({ how, listened }) => {
+        if (how === 'did-not-start') return new Error(FAILED_BECAUSE['did-not-start']);
+        if (listened) stopped(how === 'stopped' ? 'stopped' : 'unreadable-answer');
+        return new Error(`${WORKER} stopped before it started.`);
+      }
     });
+    await ready;
+    return { post: (m) => worker.postMessage(m), stop: () => end(new Error(FAILED_BECAUSE.stopped)) };
+  };

@@ -166,6 +166,8 @@ export interface RunEnded {
   /** Set on a stop while a proving service holds a payment it could still send itself: how many of `unconfirmed` are of
    * payments this wallet has not sent. */
   readonly heldByAService?: number;
+  /** Set on a stop when the last transaction this wallet sent was one the network can never take. */
+  readonly notTaken?: true;
   /** Its steps, each as it was left. */
   readonly listed: readonly StepShown[];
 }

@@ -29,7 +29,7 @@ vi.mock('../adapters/session.js', async (real) => {
     approvalsNeededFor: async () => names.approvals,
     accountFrame: {
       ...r.accountFrame,
-      mount: () => undefined,
+      mount: (place: HTMLElement | null) => place?.append(document.createElement('iframe')),
       state: () => wallet.state,
       onState: (watch: (state: WalletFrameState) => void) => {
         wallet.watchers.add(watch);

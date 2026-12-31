@@ -207,7 +207,13 @@ const store = { kept: new Map<string, Kept<ChargeInFlight>>() };
 let kept = inFlightInMemory(store.kept);
 /** The filing key each record here is signed by. */
 const ANOTHER_SEAT = 'f1'.repeat(32);
+let keysMissing: string[] = [];
+const looked: string[][] = [];
 const doors = (withKept = true): Parameters<typeof chargeTheRunHere>[0] => ({
+  provingKeysMissing: async (circuits) => {
+    looked.push([...circuits]);
+    return keysMissing;
+  },
   records: recordsHereServing({ proposals: async () => proposalsNow }),
   accountId: 'acc',
   viewingKey: '00'.repeat(32),
@@ -239,6 +245,8 @@ const doors = (withKept = true): Parameters<typeof chargeTheRunHere>[0] => ({
 });
 
 beforeEach(() => {
+  keysMissing = [];
+  looked.length = 0;
   standing = { state: 'set' };
   runs = [theRun()];
   onChain = new Map();
@@ -571,6 +579,32 @@ describe('A CHARGE IS SEEN TO LAND BEFORE THE RUN IS PAID, AND PAYING AGAIN ON A
     expect(store.kept.size).toBe(0);
   });
 
+  it('A RUN WHOSE PROVING KEYS ARE NOT SERVED IS NOT CHARGED, AND IS ONCE THE HOST HAS THEM', async () => {
+    keysMissing = ['vault/keys/payout.prover'];
+    /* RED WHEN: a run is charged to its period though the key its payments are proved with is not there. */
+    await expect(chargeTheRunHere(doors(), run)).rejects.toThrow(RunNotChargedHere);
+    await expect(chargeTheRunHere(doors(), run)).rejects.toThrow(/payout\.prover.*Try again later\. Nothing was sent/u);
+    expect([sent, asked]).toEqual([[], []]);
+    expect(store.kept.size).toBe(0);
+    keysMissing = [];
+    expect(await chargeTheRunHere(doors(), run)).toMatchObject({ state: 'charged' });
+    /* RED WHEN: the look leaves out the merge a private run may need. */
+    expect(looked.at(-1)).toEqual(['payout', 'mergeNotes']);
+  });
+
+  it('A RUN THE CHAIN HOLDS AS CHARGED IS NEVER TOLD THAT IT WAS NOT, WHATEVER KEYS ARE MISSING', async () => {
+    keysMissing = ['vault/keys/payout.prover'];
+    chainHolds.set(run.order.proposal, 'charged');
+    /* RED WHEN: a run charged earlier, and part paid, is told as not charged and nobody paid. */
+    expect(await chargeTheRunHere(doors(), run)).toEqual({ state: 'already-charged' });
+    expect(looked).toEqual([]);
+  });
+
+  it('A PUBLIC RUN IS LOOKED FOR BY THE PUBLIC PAYMENT ALONE', async () => {
+    await chargeTheRunHere(doors(), { ...run, order: { ...run.order, form: 'unshielded' } });
+    expect(looked).toEqual([['payoutUnshielded']]);
+  });
+
   it('a record of an earlier charge that cannot be read holds no run back: the chain takes one charge of a run only', async () => {
     kept = {
       ...kept,
@@ -753,6 +787,13 @@ describe("A ONE-OFF PAYMENT IS CHARGED TO ITS VAULT'S PERIOD, AND COUNTED IN THE
     runs = [];
     oneOffs = [aOneOff(4, { opens: 103n, closes: 104n, proposal: 'prp_oneOffChargA', chainId: '0f'.repeat(32) })];
     proposalsNow = [aTransferProposal(4, 'prp_oneOffChargA', '0f'.repeat(32))];
+    keysMissing = ['vault/keys/payout.prover'];
+    /* RED WHEN: a one-off payment is charged though the key it is proved with is not served. */
+    await expect(
+      chargeTheRunHere(doors(), { order: anOrder(103n, 104n), proposalId: 'prp_oneOffChargA' })
+    ).rejects.toThrow(RunNotChargedHere);
+    expect(asked).toEqual([]);
+    keysMissing = [];
     const r = await chargeTheRunHere(doors(), { order: anOrder(103n, 104n), proposalId: 'prp_oneOffChargA' });
     expect(r).toEqual({ state: 'charged', spentBefore: 700n });
     const { run } = clearAsked();

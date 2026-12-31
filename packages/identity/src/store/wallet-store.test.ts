@@ -8,8 +8,14 @@ import { type Kind, OF_THE_BROWSER, OF_THE_PAGE, WalletKinds, type WalletStore }
 const DB = 'midnight-wallet';
 const DAY = 86_400_000;
 const { names, openLast, profile, sends, terms } = WalletKinds;
-const kept: Kind = { name: 'product/kept', kept: 'sealed', drawn: false, atForget: 'stays' };
-const owned: Kind = { name: 'product/owned', kept: 'sealed-by-its-owner', drawn: false, atForget: 'until-its-day' };
+const kept: Kind = { name: 'product/kept', version: 1, kept: 'sealed', drawn: false, atForget: 'stays' };
+const owned: Kind = {
+  name: 'product/owned',
+  version: 1,
+  kept: 'sealed-by-its-owner',
+  drawn: false,
+  atForget: 'until-its-day'
+};
 const kinds = [kept, owned];
 
 let browser: TestBrowser;
@@ -76,6 +82,50 @@ describe('a change', () => {
     expect(await tab.of(id).change([{ kind: names, under: [] }], () => ({ put: [other], answer: 1 }))).toBe(1);
   });
 
+  it('reads the older rows of a kind that has moved on, and leaves every other kind as it was', async () => {
+    const later: Kind = { ...kept, version: 2 };
+    const [older, newer] = [browser.tab({ kinds }), browser.tab({ kinds: [later, owned] })];
+    const { id, root } = await aWallet(older);
+    await newer.openRoot(id);
+    expect(root).toHaveLength(32);
+    const at = (kind: Kind, sub: string) => ({ kind, sub: [sub] });
+    const put = (tab: WalletStore, row: ReturnType<typeof at>, value: unknown) =>
+      tab.of(id).change([row], () => ({ put: [{ ...row, value }], answer: undefined }));
+    const read = async (tab: WalletStore, row: ReturnType<typeof at>) => (await tab.of(id).read([row]))[0]?.[0];
+    await put(older, at(kept, 'a'), { was: 1 });
+    await rename(older, id, 'mine');
+    /* RED WHEN: a kind's new version makes its own older rows, or another kind's rows, read as damaged. */
+    expect(await read(newer, at(later, 'a'))).toMatchObject({ whole: true, value: { was: 1 } });
+    expect(await newer.of(id).read([name])).toMatchObject([[{ whole: true, value: 'mine' }]]);
+    await put(newer, at(later, 'b'), { was: 2 });
+    await rename(newer, id, 'still mine');
+    expect(await read(older, at(kept, 'b'))).toMatchObject({ whole: false, why: { code: 'newer' } });
+    expect(await older.of(id).read([name])).toMatchObject([[{ whole: true, value: 'still mine' }]]);
+    await expect(older.forgetWallet(id)).rejects.toMatchObject({ code: 'newer' });
+    await newer.forgetWallet(id);
+  });
+
+  it('opens a sealed row only as the version it was sealed as', async () => {
+    const later: Kind = { ...kept, version: 2 };
+    const tab = browser.tab({ kinds: [later, owned] });
+    const { id } = await aWallet(tab);
+    const row = { kind: later, sub: ['a'] };
+    await tab.of(id).change([row], () => ({ put: [{ ...row, value: 'x' }], answer: undefined }));
+    const [key] = (await browser.raw(DB, 'records', 'readonly', (s) => s.getAllKeys())).filter(
+      (k) => Array.isArray(k) && k[1] === later.name
+    );
+    const there = await browser.raw<object>(DB, 'records', 'readonly', (s) => s.get(key ?? ''));
+    /* RED WHEN: the version a row says it has can be changed without breaking its seal, or is not read at all. */
+    for (const [v, code] of [
+      [1, 'unopenable'],
+      [0, 'damaged'],
+      ['2', 'damaged']
+    ]) {
+      await browser.raw(DB, 'records', 'readwrite', (s) => s.put({ ...there, v }, key));
+      expect(await tab.of(id).read([row])).toMatchObject([[{ whole: false, why: { code } }]]);
+    }
+  });
+
   it('is refused whole by one row of a newer version', async () => {
     const tab = browser.tab();
     const { id } = await aWallet(tab);
@@ -103,6 +153,19 @@ describe('a change', () => {
     await expect(tab.of(id).read([{ kind: profile }])).rejects.toMatchObject({ code: 'unopenable' });
     /* RED WHEN: a locked wallet's payments on their way read as none. */
     expect(tab.of(id).drawn(sends)).toBeNull();
+  });
+
+  it('is closed by the closer of its own opening alone', async () => {
+    const tab = browser.tab();
+    const { id } = await aWallet(tab);
+    const first = tab.closerOf(id);
+    await tab.openRoot(id);
+    first();
+    /* RED WHEN: the late end of one opening closes the next, under a person who has just unlocked. */
+    expect(tab.of(id).drawn(sends)).not.toBeNull();
+    tab.closerOf(id)();
+    expect(tab.of(id).drawn(sends)).toBeNull();
+    expect(tab.closerOf('nobody')).not.toThrow();
   });
 });
 

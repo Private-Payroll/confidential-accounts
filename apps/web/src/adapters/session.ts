@@ -6,9 +6,11 @@ import { personAnsweredOnPage } from 'vaults-web-shared/person-on-page.js';
 import { readsAnswered, serviceRead, SIGN_OUT_WAITS_MS } from 'vaults-web-shared/read-bound.js';
 import {
   closeWalletFrame,
+  framesIn,
+  keepAWalletWaiting,
+  keepNoWalletWaiting,
   mountWalletFrame,
   onWalletFrame,
-  WALLET_FRAME_ALLOW,
   walletFrameState,
   walletInThisPage
 } from 'vaults-web-shared/wallet-frame.js';
@@ -198,6 +200,7 @@ export async function whoIsSignedIn(
   if (r === null) return { of: OF.unreachable };
   if (r.status === 401) {
     prepared = null;
+    keepNoWalletWaiting();
     keepSignIn(tabStorage(), null);
     (await keyring()).forgetLocally();
     return { of: OF.nobody };
@@ -206,6 +209,7 @@ export async function whoIsSignedIn(
   const person = r.status === 200 ? personFrom(r.body.user) : null;
   if (person === null) return { of: OF.unreachable };
   prepared = person.id;
+  if (ACCOUNT_ORIGIN !== '') keepAWalletWaiting(ACCOUNT_ORIGIN, window);
   /* The keyring holds keys for one person; a tab now signed in as somebody else drops them. One just loaded holds nobody's. */
   const { currentUser, forgetLocally } = await keyring();
   const held = currentUser();
@@ -542,16 +546,16 @@ export async function signOut(): Promise<SignedOut> {
   await readsAnswered(SIGN_OUT_WAITS_MS);
   const r = await ask(() => asks.signOut());
   prepared = null;
+  keepNoWalletWaiting();
   keepSignIn(tabStorage(), null);
   (await keyring()).forgetLocally();
   return r !== null && (r.status === 200 || r.status === 401) ? { of: OF.signedOut } : { of: OF.notConfirmed };
 }
 
-/** THE FRAME THE PERSON'S ACCOUNT IS SHOWN IN, handed to the shared code once, when it is on the page. */
+/** Where the person's account is shown: the place for its frames, handed to the shared code once, when it is on the page. */
 export const accountFrame = {
-  mount: mountWalletFrame,
+  mount: (place: HTMLElement | null): void => mountWalletFrame(place && framesIn(place)),
   close: closeWalletFrame,
   onState: onWalletFrame,
-  state: walletFrameState,
-  allow: WALLET_FRAME_ALLOW
+  state: walletFrameState
 } as const;

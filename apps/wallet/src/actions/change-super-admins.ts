@@ -120,7 +120,7 @@ const doorsFor = (ctx: StepContext, reach: ChangeSuperAdminsReach, record: strin
     chain: reads.reads(chain.indexer),
     ledger: reads.ledger,
     watch: { ...reach.watch, sleep: (ms) => reach.pause(ms, ctx.signal) },
-    handOver: handOverOfAStep(ctx, { company: record, chain, now: reach.now }),
+    handOver: handOverOfAStep(ctx, { company: record, chain }),
     build: async ({ authority, address, to, signatures }) => {
       const { proven } = await reach.build({
         read: { state: 'read', address, authority: authorityWithItsShape(authority) },

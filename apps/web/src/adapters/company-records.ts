@@ -538,7 +538,7 @@ export async function openWithYourAccount(
   if (ACCOUNT_ORIGIN === '') return { of: ACTED.refused, why: ACT_REFUSAL.notSetUp };
   try {
     if (!(await keyringFor(personId))) return { of: ACTED.refused, why: ACT_REFUSAL.notSignedIn };
-    await openKeysWithWallet(ACCOUNT_ORIGIN, undefined, undefined, undefined, companyId ?? undefined, newerKeysToOpen);
+    await openKeysWithWallet(ACCOUNT_ORIGIN, undefined, undefined, companyId ?? undefined, newerKeysToOpen);
     return { of: ACTED.done };
   } catch (e) {
     return { of: ACTED.refused, why: refusalOf(e) };

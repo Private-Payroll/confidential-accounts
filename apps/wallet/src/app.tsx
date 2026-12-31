@@ -4,8 +4,8 @@ import { useEffect, useRef } from 'react';
 
 import { forgetInbox, openInbox } from './accounts/inbox-live.js';
 import { Shell } from './components/ui.js';
-import { ORIGIN } from './config.js';
 import { FRAMING } from './framing.js';
+import { ORIGIN } from './page-origin.js';
 import { useRoute } from './router.js';
 import type { Route } from './routes.js';
 import { AccountNoPasskey } from './screens/account-no-passkey.js';

@@ -40,6 +40,36 @@ it('keeps a saved state that opens for its own wallet, name and key, and for not
   cache.close();
 });
 
+it('deletes the one saved state it is asked to', async () => {
+  const key = savedStateKeyOf(identityFromSecret(newSecret()));
+  const cache = openWalletCache([], factory);
+  await cache.of('a').saveState(key, '0', 'first');
+  await cache.of('a').saveState(key, '1', 'second');
+  await cache.of('b').saveState(key, '0', 'another');
+  await cache.of('a').dropState('0');
+  /* RED WHEN: a dropped state opens again, or another account's or another wallet's goes with it. */
+  expect(await cache.of('a').savedState(key, '0')).toBeUndefined();
+  expect(await cache.of('a').savedState(key, '1')).toBe('second');
+  expect(await cache.of('b').savedState(key, '0')).toBe('another');
+  cache.close();
+});
+
+it('changes a saved state in the transaction that reads it, so that nothing saved meanwhile is written over', async () => {
+  const key = savedStateKeyOf(identityFromSecret(newSecret()));
+  const cache = openWalletCache([], factory);
+  const one = cache.of('a');
+  await one.changeState(key, '0', () => 'made of nothing');
+  expect(await one.savedState(key, '0')).toBeUndefined();
+  await one.saveState(key, '0', 1);
+  /* RED WHEN: the two are read before either is written, and one change is lost. */
+  const more = (value: unknown) => Number(value) + 1;
+  await Promise.all([one.changeState(key, '0', more), one.changeState(key, '0', more)]);
+  expect(await one.savedState(key, '0')).toBe(3);
+  await one.changeState(key, '0', () => undefined);
+  expect(await one.savedState(key, '0')).toBe(3);
+  cache.close();
+});
+
 it('answers undefined and says why when it cannot be read or kept', async () => {
   const cache = openWalletCache([], () => {
     throw new DOMException('', 'SecurityError');

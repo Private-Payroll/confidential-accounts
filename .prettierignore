@@ -14,7 +14,6 @@ apps/web/src/screens/screen-count-pins.test-support.ts
 # READ AS TEXT BY A TEST. A test reads these files' own text, so their layout is part of what it checks.
 packages/ui/src/components/sidebar.tsx
 packages/ui/src/styles.css
-scripts/deploy-registry.ts
 scripts/read-the-chain-rules.ts
 
 # FEEDS THE CONTRACT VERSION. Its code fingerprint names every compiled contract, so its layout never changes.
@@ -61,13 +60,11 @@ packages/core/src/core/vendor-record.ts
 src/core/what-a-record-pays-is-what-its-address-names.test.ts
 src/db/company-record-kinds.test.ts
 src/midnight/a-coin-a-vault-never-claims-is-refused.test.ts
-packages/core/src/midnight/a-failed-parameter-fetch-reads-as-it-happened.test.ts
 packages/core/src/midnight/already-paid.ts
 packages/core/src/midnight/approvals.ts
 packages/core/src/midnight/contract-history.test.ts
 packages/core/src/midnight/contract-state-at.ts
 packages/core/src/midnight/decoded-state.test.ts
-packages/core/src/midnight/each-circuit-proves-with-the-prover-its-key-names.test.ts
 packages/core/src/midnight/grants-record.ts
 packages/core/src/midnight/no-refusal-names-a-project-token.test.ts
 packages/core/src/midnight/note-index-against-the-chain.test.ts
@@ -76,9 +73,6 @@ packages/core/src/midnight/one-off-record.ts
 packages/core/src/midnight/payment-plan.ts
 src/midnight/payout-tree.test.ts
 packages/core/src/midnight/pool-against-chain.ts
-packages/core/src/midnight/projections-dust-wallet.test.ts
-packages/core/src/midnight/projections-dust-wallet.ts
-packages/core/src/midnight/proving-parameter-digests.ts
 packages/core/src/midnight/record-manifest.test.ts
 packages/core/src/midnight/record-tree-checked-forward.ts
 src/midnight/record-tree.test.ts
@@ -107,7 +101,6 @@ packages/core/src/midnight/vault-record.ts
 packages/core/src/midnight/vault-step-notes.ts
 src/server/a-started-server.test-support.ts
 src/server/a-started-server.test.ts
-src/server/circuit-size-worker.mjs
 src/server/read-at-once.ts
 src/server/session-cookie.ts
 src/testing/a-test-network.ts

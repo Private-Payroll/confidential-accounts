@@ -9,6 +9,7 @@ import { isFields } from '../accounts/record-checks.js';
 import type * as CompanyLabelOnChain from '../chain/company-label-on-chain.js';
 import { messageFrom } from '../testing/a-message.js';
 import { theElement } from '../testing/found.js';
+import { aLineKeptFor } from '../testing/open-wallet.js';
 import { cleanup, fireEvent, render, waitFor } from '../testing/render.js';
 import { verifiedAs } from '../testing/session-probe.js';
 import { assertionFixture } from '../testing/session-probe.js';
@@ -206,7 +207,7 @@ async function pressOpen(): Promise<{ opening: Promise<void>; settled: () => boo
   );
   await keyring.resumeSession(null);
   let settled = false;
-  const opening = keyring.openKeysWithWallet(WALLET, view, PAGE, undefined, COMPANY).finally(() => {
+  const opening = keyring.openKeysWithWallet(WALLET, view, PAGE, COMPANY).finally(() => {
     settled = true;
   });
   opening.catch(() => undefined);
@@ -247,9 +248,12 @@ beforeEach(async () => {
 
 describe('opening a company on its pages', () => {
   it("on the chain, opens the saved keys and the company's vault balances in one window and one passkey", async () => {
-    theService(await aWallet(), ACCOUNT);
+    const secret = await aWallet();
+    theService(secret, ACCOUNT);
     chain.carries.set(ACCOUNT, LABEL);
+    const written = aLineKeptFor(secret, PAGE);
     const { released, alsoSaid } = await openTheCompany();
+    await written();
     /* RED WHEN: the open press asks for the saved keys alone, so reading the vault's private balance needs another window. */
     expect(keyringAsks().map((m) => [m['company'], m['account']])).toEqual([[LABEL, ACCOUNT]]);
     /* RED WHEN: the window does not say, before the passkey, what the company's key lets the page do. */
@@ -296,7 +300,7 @@ describe('opening a company on its pages', () => {
     await keyring.resumeSession(null);
     let settled = false;
     void keyring
-      .openKeysWithWallet(WALLET, view, PAGE, undefined, COMPANY)
+      .openKeysWithWallet(WALLET, view, PAGE, COMPANY)
       .finally(() => {
         settled = true;
       })

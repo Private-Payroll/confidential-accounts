@@ -181,11 +181,14 @@ export function ApproveWindow({
   request,
   channel,
   framing,
+  looking,
   readLabel = liveLabelReader
 }: {
   readonly request: Ask;
   readonly channel: Channel | null;
   readonly framing: Framing;
+  /** Whether it is still being looked at that this page is the wallet being served: nothing is approved before that. */
+  readonly looking: boolean;
   readonly readLabel?: LabelReader;
 }): ReactNode {
   const t = useText();
@@ -219,7 +222,7 @@ export function ApproveWindow({
   /* Kinds pressed once more after the passkey: their choices need the wallet open, and a committee change is signed
    * only after every key it adds and removes has been read from the chain and seen. */
   const choosesAfter = request.kind === 'disclosure' || request.kind === 'join' || request.kind === 'committee';
-  const canApprove = consent.ok && busy === null && channel !== null && onChain && actionRead && !retired;
+  const canApprove = !looking && consent.ok && busy === null && channel !== null && onChain && actionRead && !retired;
 
   const approve = (): void => {
     if (!canApprove) return;

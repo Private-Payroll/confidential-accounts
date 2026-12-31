@@ -15,6 +15,8 @@ export const ACT_REFUSAL = {
   unreadable: 'unreadable',
   noWindow: 'no-window',
   windowGone: 'window-gone',
+  stillAtWork: 'still-at-work',
+  replaced: 'replaced',
   gaveUp: 'gave-up',
   silent: 'silent',
   noKeysHere: 'no-keys-here',

@@ -1,0 +1,6 @@
+{
+  "midnight/zswap/spend": "zswap/10/spend",
+  "midnight/zswap/output": "zswap/10/output",
+  "midnight/zswap/sign": "zswap/10/sign",
+  "midnight/dust/spend": "dust/10/spend"
+}

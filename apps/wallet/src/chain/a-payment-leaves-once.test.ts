@@ -9,12 +9,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NETWORK } from '../config.js';
 import { aBrowserWith } from '../testing/open-wallet.js';
 import { aSecondTab } from '../testing/wallets-here.js';
-import { readSends, resolvePendingSends, sendRecordsFor, understoodSend } from './pending.js';
+import { readSends, sendRecordsFor, understoodSend } from './pending.js';
 import { type Rehearsal, rehearsalDoors, startRehearsal } from './rehearsal.js';
 import type * as SeenOnTheChain from './seen-on-the-chain.js';
 import type { ChainReader } from './seen-on-the-chain.js';
-import { parseRecipient, type SendDoors, type SendState, startSend } from './send.js';
+import { parseRecipient, type SendDoors, type SendState } from './send.js';
+import { runSend } from './send-engine.js';
 import { unshieldedKeystoreFor } from './unshielded.js';
+import { whatBecameOf } from './what-became-of-a-send.js';
 
 /** The wait for the chain to show a final payment, cut short enough for a test and long enough for a third look. */
 vi.mock('./seen-on-the-chain.js', async (importOriginal) => ({
@@ -58,29 +60,27 @@ async function aRehearsal(options: Parameters<typeof startRehearsal>[2] = {}): P
 
 /** Presses Send in one tab and answers how to wait for a state of it, and its controls. */
 function pressed(
-  start: typeof startSend,
+  start: typeof runSend,
   rehearsal: Rehearsal,
   pending: SendDoors['pending'],
-  {
-    plan = PLAN,
-    chain = rehearsal.chain,
-    watchEveryMs
-  }: { plan?: typeof PLAN; chain?: ChainReader; watchEveryMs?: number } = {}
+  { plan = PLAN, chain = rehearsal.chain }: { plan?: typeof PLAN; chain?: ChainReader } = {}
 ) {
   const states: SendState[] = [];
   const doors: SendDoors = {
     ...rehearsalDoors(ours, 0),
     chain,
     facade: async () => rehearsal.facade,
-    pending,
-    watchEveryMs
+    pending
   };
   const sending = start(doors, plan, (state) => states.push(state));
   const reaches = (...names: readonly SendState['name'][]): Promise<SendState> =>
     vi.waitFor(
       () => {
         const state = states.find(({ name }) => names.includes(name));
-        if (state === undefined) throw new Error(`it stands at ${states.at(-1)?.name}`);
+        if (state === undefined)
+          throw new Error(
+            `it stands at ${JSON.stringify(states.at(-1), (_, v: unknown) => (typeof v === 'bigint' ? String(v) : v))}`
+          );
         return state;
       },
       { timeout: 30_000, interval: 10 }
@@ -97,8 +97,8 @@ describe('the same payment confirmed in two tabs', () => {
   it('leaves once: the other gets its coins back and is told it was already sent', async () => {
     const [mine, theirs] = [await aRehearsal(), await aRehearsal()];
     const tab = await aSecondTab(browser, secret);
-    const here = pressed(startSend, mine, sendRecordsFor(secret, 0));
-    const there = pressed(tab.startSend, theirs, tab.sendRecordsFor(secret, 0));
+    const here = pressed(runSend, mine, sendRecordsFor(secret, 0));
+    const there = pressed(tab.runSend, theirs, tab.sendRecordsFor(secret, 0));
     await Promise.all([here.reaches('confirm'), there.reaches('confirm')]);
     const released = vi.spyOn(theirs.facade, 'revert');
     here.sending.confirm();
@@ -116,7 +116,7 @@ describe('the same payment confirmed in two tabs', () => {
   it('stops an old confirm screen after the first one was understood and its hour has passed', async () => {
     const rehearsal = await aRehearsal();
     const records = sendRecordsFor(secret, 0);
-    const old = pressed(startSend, rehearsal, records);
+    const old = pressed(runSend, rehearsal, records);
     await old.reaches('confirm');
     const draft = {
       identifiers: ['first'],
@@ -124,7 +124,10 @@ describe('the same payment confirmed in two tabs', () => {
       recipientBech32: unshieldedKeystoreFor(ours, 2).getBech32Address().asString(),
       stars: PLAN.stars,
       feeSpecks: 1n,
-      ttlAt: Date.now() + HOUR_MS
+      ttlAt: Date.now() + HOUR_MS,
+      parts: [1],
+      feeSpent: ['7'],
+      fromBlock: '1'
     };
     await records.write(draft, new Set());
     await records.settle('first', { name: 'sent', at: Date.now() });
@@ -158,12 +161,12 @@ describe('the same payment confirmed in two tabs', () => {
       await slow;
       return synced(...args);
     });
-    const one = pressed(startSend, rehearsal, pending);
+    const one = pressed(runSend, rehearsal, pending);
     await vi.waitFor(() => expect(looked).toHaveBeenCalled());
     const recipientBech32 = unshieldedKeystoreFor(ours, 2).getBech32Address().asString();
     const ttlAt = Date.now() + HOUR_MS;
     const draft = { identifiers: ['other'], kind: 'unshielded' as const, recipientBech32, stars: PLAN.stars };
-    await records.write({ ...draft, feeSpecks: 1n, ttlAt }, new Set());
+    await records.write({ ...draft, feeSpecks: 1n, ttlAt, parts: [1], feeSpent: ['7'], fromBlock: '1' }, new Set());
     await records.settle('other', { name: 'sent', at: Date.now() });
     meanwhile();
     await one.reaches('confirm');
@@ -180,7 +183,7 @@ describe('a press more than an hour old when its confirm screen would be drawn',
     const released = vi.spyOn(rehearsal.facade, 'revert');
     const pressedAt = Date.now();
     const clock = vi.spyOn(Date, 'now').mockReturnValue(pressedAt);
-    const one = pressed(startSend, rehearsal, sendRecordsFor(secret, 0));
+    const one = pressed(runSend, rehearsal, sendRecordsFor(secret, 0));
     clock.mockReturnValue(pressedAt + HOUR_MS + 1);
     expect(await one.reaches('confirm', 'refused')).toMatchObject({ name: 'refused', code: 'started-long-ago' });
     expect(released).toHaveBeenCalledOnce();
@@ -191,7 +194,7 @@ describe('a press more than an hour old when its confirm screen would be drawn',
 describe('what a record cannot do', () => {
   it('one that is refused for any reason stops the payment, and gives the coins back', async () => {
     const rehearsal = await aRehearsal();
-    const one = pressed(startSend, rehearsal, sendRecordsFor(secret, 0));
+    const one = pressed(runSend, rehearsal, sendRecordsFor(secret, 0));
     await one.reaches('confirm');
     const released = vi.spyOn(rehearsal.facade, 'revert');
     browser.fill('for-good');
@@ -206,7 +209,7 @@ describe('what a record cannot do', () => {
     const rehearsal = await aRehearsal();
     const records = sendRecordsFor(secret, 0);
     const cause = new Error('the disk is full');
-    const one = pressed(startSend, rehearsal, { ...records, settle: () => Promise.reject(cause) });
+    const one = pressed(runSend, rehearsal, { ...records, settle: () => Promise.reject(cause) });
     await one.reaches('confirm');
     one.sending.confirm();
     expect((await one.reaches('sent', 'failed', 'unknown', 'refused')).name).toBe('sent');
@@ -217,42 +220,38 @@ describe('what a record cannot do', () => {
 describe('a payment the node calls final', () => {
   const sentOver = async (status: ChainReader['status']) => {
     const rehearsal = await aRehearsal();
-    const one = pressed(startSend, rehearsal, sendRecordsFor(secret, 0), { chain: { ...rehearsal.chain, status } });
+    const one = pressed(runSend, rehearsal, sendRecordsFor(secret, 0), { chain: { ...rehearsal.chain, status } });
     await one.reaches('confirm');
     one.sending.confirm();
     return one;
   };
 
-  it('is told as not known while the chain says nothing, and settled by what it says later', async () => {
+  it('is told as final and not yet seen while the chain says nothing, and corrected by what it says later', async () => {
     const one = await sentOver(() => Promise.resolve({ found: false }));
-    // RED WHEN: silence is told, or recorded, as sent.
-    expect(await one.reaches('sent', 'failed', 'unknown')).toMatchObject({ name: 'unknown', code: 'final' });
-    expect((await readSends(secret)).records).toMatchObject([{ outcome: null }]);
-    await resolvePendingSends(secret, {
+    /* RED WHEN: silence is told, or recorded, as seen on the chain. */
+    expect(await one.reaches('sent', 'failed', 'unknown')).toMatchObject({ name: 'sent', unseen: true });
+    await vi.waitFor(
+      async () =>
+        expect((await readSends(secret)).records).toMatchObject([{ outcome: { name: 'sent', unseen: true } }]),
+      10_000
+    );
+    const [record] = (await readSends(secret)).records;
+    if (record === undefined) throw new Error('nothing is kept of the payment');
+    const chain: ChainReader = {
       status: () => Promise.resolve({ found: true, status: 'FAILURE' }),
-      newestBlockTime: () => Promise.resolve(null),
-      now: Date.now
-    });
+      newestBlock: () => Promise.resolve(null)
+    };
+    const later = await whatBecameOf(record, chain, true)(null);
+    if (later === null) throw new Error('the chain said nothing');
+    await sendRecordsFor(secret, 0).settle(record.key, later);
+    /* RED WHEN: a payment the network called final and then failed goes on being told as sent. */
     expect((await readSends(secret)).records[0]?.outcome?.name).toBe('failed');
   }, 60_000);
 
   it('is not held on the screen by a chain that never answers', async () => {
     const one = await sentOver(() => new Promise(() => undefined));
     // RED WHEN: the first look is waited for outside the limit.
-    expect((await one.reaches('sent', 'failed', 'unknown')).name).toBe('unknown');
-  }, 60_000);
-
-  it('watched past its deadline in silence ends as not confirmed', async () => {
-    const rehearsal = await aRehearsal();
-    const chain: ChainReader = {
-      status: () => Promise.resolve({ found: false }),
-      newestBlockTime: () => Promise.resolve(Number.MAX_SAFE_INTEGER)
-    };
-    const one = pressed(startSend, rehearsal, sendRecordsFor(secret, 0), { chain, watchEveryMs: 50 });
-    await one.reaches('confirm');
-    one.sending.confirm();
-    expect((await one.reaches('sent', 'failed', 'unconfirmed')).name).toBe('unconfirmed');
-    await vi.waitFor(async () => expect((await readSends(secret)).records[0]?.outcome?.name).toBe('unconfirmed'));
+    expect(await one.reaches('sent', 'failed', 'unknown')).toMatchObject({ name: 'sent', unseen: true });
   }, 60_000);
 });
 
@@ -264,7 +263,7 @@ describe('two different payments open at once', () => {
       ...rehearsal.chain,
       status: () => Promise.resolve(++looks < 3 ? { found: false } : { found: true, status: 'FAILURE' })
     };
-    const one = pressed(startSend, rehearsal, sendRecordsFor(secret, 0), { chain });
+    const one = pressed(runSend, rehearsal, sendRecordsFor(secret, 0), { chain });
     await one.reaches('confirm');
     one.sending.confirm();
     // RED WHEN: the first look, a moment too early, is the only one.
@@ -278,8 +277,8 @@ describe('two different payments open at once', () => {
     const records = sendRecordsFor(secret, 0);
     const other = { ...PLAN, recipient: payeeOf(3) };
     const { chain } = mine;
-    const here = pressed(startSend, mine, records, { chain });
-    const there = pressed(startSend, theirs, records, { plan: other, chain });
+    const here = pressed(runSend, mine, records, { chain });
+    const there = pressed(runSend, theirs, records, { plan: other, chain });
     await Promise.all([here.reaches('confirm'), there.reaches('confirm')]);
     here.sending.confirm();
     await here.reaches('sent');
@@ -290,7 +289,7 @@ describe('two different payments open at once', () => {
     expect(outcomes.sort()).toEqual(['failed', 'sent']);
     // Only the one that landed is gone from what the refused tab may spend, so it can be pressed again.
     expect(await holds(theirs)).toBe(5_000_000_000n - PLAN.stars);
-    const again = pressed(startSend, theirs, records, { plan: other, chain });
+    const again = pressed(runSend, theirs, records, { plan: other, chain });
     await again.reaches('confirm');
     again.sending.confirm();
     await again.reaches('sent');

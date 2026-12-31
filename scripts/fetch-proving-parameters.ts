@@ -1,27 +1,44 @@
-/**
- * Puts Midnight's public proving parameters in place for the circuits compiled here, each checked against Midnight's
- * published digest; exits non-zero when one is missing. `--every-compiled-circuit` also covers circuits no device is served.
- */
-import { ensureProvingParameters, parameterSources } from '../src/server/proving-parameters.js';
-import { everyCompiledCircuit } from '../src/server/proving-parameters-needed.js';
-import { vaultArtefactPlaces } from '../src/server/vault-artefacts.js';
-import { settingsFrom } from '../src/settings.js';
-import { parametersFetched } from './fetch-proving-parameters-rules.js';
+/** Puts Midnight's public proving parameters in place for every circuit compiled here, so that the real prover runs. */
+import { join } from 'node:path';
 
-try {
-  const { MIDNIGHT_PARAMS_DIR, MIDNIGHT_PARAM_SOURCE } = settingsFrom();
-  const places = vaultArtefactPlaces(process.cwd(), MIDNIGHT_PARAMS_DIR);
-  const circuits = process.argv.includes('--every-compiled-circuit') ? everyCompiledCircuit(places) : undefined;
-  const verdict = parametersFetched(
-    await ensureProvingParameters({
-      places,
-      sources: parameterSources(MIDNIGHT_PARAM_SOURCE),
-      ...(circuits ? { circuits } : {})
-    })
+import { CONTRACT_TABLE, type ContractName } from 'vaults-contracts/contract-sources';
+import { vendorParameters } from 'vaults-wallet/scripts/vendor-network-keys.mjs';
+
+import {
+  everyCompiledCircuit,
+  type ParameterNeeds,
+  parametersFolder,
+  parametersNeeded
+} from '../src/server/proving-parameters-needed.js';
+import { settingsFrom } from '../src/settings.js';
+
+/**
+ * Fetches the parameters of every size needed, each checked by the wallet's own provider before it is written.
+ * @returns whether every circuit was read and every file it needs is in place
+ */
+export async function fetchParameters(
+  { needs, unread }: ParameterNeeds,
+  { into, source, log }: { into: string; source: string | undefined; log: (line: string) => void }
+): Promise<boolean> {
+  for (const why of unread) log(`  !! REFUSED ${why}, so the parameters it needs were not looked for.`);
+  if (needs.size === 0) log('  !! REFUSED: no compiled circuit was read. Compile the contracts, then run this again.');
+  const refused = await vendorParameters({ sizes: [...needs.keys()], into, source, log });
+  return refused === 0 && unread.length === 0 && needs.size > 0;
+}
+
+if (import.meta.main) {
+  const root = process.cwd();
+  const { MIDNIGHT_PARAM_SOURCE } = settingsFrom();
+  const compiled = (contract: ContractName): string => join(root, CONTRACT_TABLE[contract].compiled);
+  const needed = await parametersNeeded(
+    everyCompiledCircuit({ compiled: compiled('vault'), account: compiled('account') })
   );
-  for (const line of verdict.lines) console.log(line);
-  if (!verdict.ok) process.exitCode = 1;
-} catch (e) {
-  console.error(`the check of the public parameters stopped part way: ${e instanceof Error ? e.message : String(e)}`);
-  process.exitCode = 1;
+  const into = parametersFolder(root);
+  const ok = await fetchParameters(needed, { into, source: MIDNIGHT_PARAM_SOURCE, log: console.log });
+  console.log(
+    ok
+      ? `  Every compiled circuit has its public parameters in ${into}, checked.`
+      : '  NOT ALL IN PLACE: read the lines above.'
+  );
+  if (!ok) process.exitCode = 1;
 }

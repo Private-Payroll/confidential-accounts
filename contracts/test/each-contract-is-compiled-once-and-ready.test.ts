@@ -1,5 +1,5 @@
 /** The one ready contract of each contract: named by the contract table, holding its own generated module and witnesses. */
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { Predicate } from 'effect';
@@ -13,6 +13,7 @@ import { witnesses } from 'vaults-contracts/witnesses';
 import { describe, expect, it } from 'vitest';
 
 import { CONTRACT_TABLE } from '../contract-sources.mjs';
+import PACKAGE from '../package.json' with { type: 'json' };
 
 /** What compact-js runs a compiled contract from: its generated class and the witnesses it was given. */
 const heldBy = (compiled: object): { ctor: unknown; witnesses: Record<string, unknown> } => {
@@ -42,7 +43,10 @@ describe('each contract is compiled once, ready for every deploy and call', () =
       const opens = (entry: string) => fileURLToPath(import.meta.resolve(`vaults-contracts/${name}${entry}`));
       /* RED WHEN: the package's entry of a contract opens another folder than the one its compile writes. */
       expect(opens('')).toBe(join(root, compiled, 'contract', 'index.js'));
-      for (const file of ['contract-info.json', 'contract-manifest.json'])
+      const described = Object.keys(PACKAGE.exports).filter((e) => e.startsWith(`./${name}/`) && e.endsWith('.json'));
+      /* RED WHEN: a contract's own description leaves the package, and what reads it finds none. */
+      expect(described).toContain(`./${name}/contract-info.json`);
+      for (const file of described.map((entry) => basename(entry)))
         expect(opens(`/${file}`)).toBe(join(root, compiled, 'compiler', file));
     }
   });

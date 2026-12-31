@@ -6,6 +6,7 @@ import { MemorySealedPoolStore, SealedNotePool } from 'vaults-core/midnight/vaul
 import { readerOf } from 'vaults-core/testing/a-seat-that-opens-its-own-copy.js';
 import { describe, expect, it } from 'vitest';
 
+import { refusedBeforeSending, refusedForItsProof } from './hand-over.js';
 import { type Kept } from './in-flight-on-this-device.js';
 import {
   DEPOSIT_TIME_TO_LIVE_MS,
@@ -416,6 +417,21 @@ describe('A DEPOSIT THAT DOES NOT FINISH', () => {
     expect(t.kept.size).toBe(1);
     await expect(depositIntoCompanyVault(t.doors, VAULT, MONEY)).rejects.toBeInstanceOf(DepositStillInFlight);
     expect(t.w.built, 'a second deposit was built').toHaveLength(1);
+  });
+
+  it('A DEPOSIT WHOSE PROOF THE NETWORK DOES NOT TAKE IS LET GO THOUGH A PAYER HELD IT, AND ANOTHER IS MADE AT ONCE', async () => {
+    const t = await setUp();
+    const badProof = async (_tx: string, _call: unknown, kept?: { feeAdded: (until: null) => Promise<void> }) => {
+      await kept?.feeAdded(null);
+      throw refusedForItsProof(refusedBeforeSending(new Error('the proof was not valid')));
+    };
+    const doors = { ...t.doors, handOver: { path: 'chain' as const, toChain: badProof } };
+    const e = await depositIntoCompanyVault(doors, VAULT, MONEY).catch((x: unknown) => x);
+    /* RED WHEN: money that never left is told as on its way, and its coins are held for as long as the deposit lives. */
+    expect(e).not.toBeInstanceOf(DepositNotYetSeen);
+    expect([messageOf(e), t.kept.size]).toEqual([expect.stringMatching(/the proof was not valid/u), 0]);
+    await depositIntoCompanyVault(doors, VAULT, MONEY).catch(() => undefined);
+    expect(t.w.built).toHaveLength(2);
   });
 
   it('A DEPOSIT THE CHAIN REFUSED IS SAID SO AND LET GO, AND ONE STILL KEPT IS LET GO BY THE NEXT LOOK', async () => {

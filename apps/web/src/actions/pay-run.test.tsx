@@ -340,7 +340,9 @@ describe('what comes back', () => {
       ['stopped', 'pay-stopped'],
       ['payment-not-as-built', 'payment-not-as-built'],
       ['stopped-unseen', 'pay-stopped-unseen'],
+      ['stopped-no-key', 'pay-stopped-no-key'],
       ['not-paid', 'not-paid'],
+      ['not-proved', 'not-proved'],
       ['not-payable', 'not-payable'],
       ['not-as-shown', 'not-as-shown'],
       ['may-be-sent', 'may-be-sent'],
@@ -362,6 +364,11 @@ describe('what comes back', () => {
     expect(EN['payRun.why.window-closed']).toMatch(/Raise a retry/u);
     expect(EN['payRun.why.window-closed']).not.toMatch(/Raise the run again/u);
     expect(EN['payRun.why.pay-stopped']).toMatch(/pays only the people still owed/);
+    /* RED WHEN: a stop for a file that did not load says to press again at once, which stops at the same place. */
+    expect(EN['payRun.why.pay-stopped-no-key']).toMatch(/Press Pay again later.*only the people still owed/u);
+    /* RED WHEN: a press that paid nobody denies those an earlier press paid. */
+    for (const why of ['not-paid', 'not-payable'])
+      expect(EN[`payRun.why.${why}`]).toMatch(/now.*Anyone it paid before stays paid/u);
     kr.ended = stopped('act.pay-run.why.stopped', { outcome: { state: 'partly-paid', paid: 1, owed: 1, unseen: 0 } });
     cleanup();
     await draw();

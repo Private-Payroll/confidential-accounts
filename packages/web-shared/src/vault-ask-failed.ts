@@ -6,8 +6,8 @@ import { PROOF_CEILING_MS } from './proof-ceiling.js';
  * start, or a refusal of the worker's own. */
 export type VaultAskFailure = 'took-too-long' | 'stopped' | 'unreadable-answer' | 'did-not-start' | 'answered';
 
-/** Every failed ask of the vault worker; for a refusal of the worker's own, its message, error name, proving-material
- * refusal kind and its own mark that it sent nothing, as the worker gave them. */
+/** Every failed ask of the vault worker; for a refusal of the worker's own, its message, error name, how a proof server
+ * failed and its own mark that it sent nothing, as the worker gave them. */
 export class VaultAskFailed extends Error {
   readonly ask: string;
   readonly reason: VaultAskFailure;
@@ -34,7 +34,8 @@ export class VaultAskFailed extends Error {
 }
 
 const MINUTES = Math.round(PROOF_CEILING_MS / 60_000);
-const WORKER = 'the part of this page that builds and proves vault transactions';
+/** The name a person is given for that worker. */
+export const WORKER = "the part of this page that works with the company's vaults";
 export const FAILED_BECAUSE: Record<Exclude<VaultAskFailure, 'answered'>, string> = {
   'took-too-long':
     `${WORKER} said nothing for ${MINUTES} minutes, so this page stopped it. Try again with this page open ` +
@@ -43,5 +44,5 @@ export const FAILED_BECAUSE: Record<Exclude<VaultAskFailure, 'answered'>, string
   'unreadable-answer':
     `${WORKER} sent an answer this page could not read, so this page stopped it. Try again; if it ` +
     'happens again, reload the page.',
-  'did-not-start': 'the part of this page that builds vault transactions did not start.'
+  'did-not-start': `${WORKER} did not start.`
 };

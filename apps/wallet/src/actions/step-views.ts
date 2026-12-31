@@ -55,6 +55,8 @@ export interface StraightDoor {
   ready(): Promise<void>;
   /** Says the transaction was handed to the chain or to the company's own service. */
   handedOver(): void;
+  /** Says that the transaction handed over can never land, whoever sends it. */
+  refusedForGood?(): void;
   /** Whether an earlier transaction of this action went through. */
   wentBefore?(): boolean;
 }

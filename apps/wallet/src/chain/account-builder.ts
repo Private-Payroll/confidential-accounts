@@ -1,7 +1,6 @@
 import { networkName } from 'midnight-identity/network';
 import type * as AccountModule from 'vaults-contracts/account';
 import ACCOUNT_MANIFEST from 'vaults-contracts/account/contract-manifest.json' with { type: 'json' };
-import REGISTRY_MANIFEST from 'vaults-contracts/registry/contract-manifest.json' with { type: 'json' };
 import type { ContractCalls } from 'vaults-core/midnight/contract-calls.js';
 import { type FoundingSeal, foundingSealIn } from 'vaults-core/midnight/founding-seal.js';
 import type { HeldStateDeps } from 'vaults-core/midnight/held-from-the-start.js';
@@ -22,16 +21,13 @@ import {
   type SignerMaterial
 } from 'vaults-web-shared/governed-call-builder.js';
 import { buildAccountDeploy, creationCarriedAgain, finishedCreation } from 'vaults-web-shared/vault-builder.js';
-import { byCircuitName, runtimeVersionOf, verifierOnlySource, zkConfigOver } from 'vaults-web-shared/zk-config.js';
+import { VerifierKeysInHand } from 'vaults-web-shared/verifier-keys-in-hand.js';
+import { runtimeVersionOf } from 'vaults-web-shared/zk-config.js';
 
 import { describeFailure } from '../lib/failure-text.js';
-import { ACCOUNT_CIRCUITS_THE_WALLET_PROVES, REGISTRY_CIRCUITS_THE_WALLET_PROVES } from './account-circuits.js';
+import { contractKeys, contractKeySources } from './contract-keys.js';
 import { accountTreeOf, contractPieces } from './contract-pieces.js';
-import {
-  makePinnedKeyMaterialProvider,
-  type PinnedKeyMaterial,
-  type PinnedKeyMaterialOptions
-} from './key-material.js';
+import { walletKeyMaterial } from './key-material.js';
 import { builderProving, type keptProvers, type ProofEvent } from './proving.js';
 import { type RegistryParts, registryPutBuilt, registryValuesAt } from './registry-put-built.js';
 
@@ -201,9 +197,11 @@ export type AccountBuilderAnswer =
   | { readonly id: number; readonly ok: false; readonly error: string; readonly name?: string };
 
 /** What the builder tells the thread that started it while it works. */
-export type AccountBuilderWord =
-  | { readonly kind: 'account-proof'; readonly id: number; readonly state: 'started' | 'ended' }
-  | { readonly kind: 'keys-not-kept'; readonly file: string; readonly why: string };
+export type AccountBuilderWord = {
+  readonly kind: 'account-proof';
+  readonly id: number;
+  readonly state: 'started' | 'ended';
+};
 
 const fromBase64 = (text: string): Uint8Array => {
   const binary = atob(text);
@@ -233,18 +231,18 @@ export type AccountBuildingDeps = Omit<GovernedCallDeps, 'network' | 'contracts'
 };
 
 export interface AccountBuilderOptions {
-  /** Where the wallet's own key material is read from, and who is told when it is not kept. */
-  readonly keyMaterial?: Omit<PinnedKeyMaterialOptions, 'accountCircuits' | 'compiledVerifierKeys'>;
+  /** The address the wallet's proving keys are read from; the wallet's own when not given. */
+  readonly keysAt?: string;
   /** The wallet's proving workers; the browser's own when not given. */
   readonly provers?: ReturnType<typeof keptProvers>;
   /** Told as each proof starts and ends. */
   readonly onProof?: (event: ProofEvent) => void;
 }
 
-/** What every call to the company account is built with in this wallet: the contracts' pieces and the pinned account keys. */
+/** What every call to the company account is built with in this wallet: the contracts' pieces and the account's checked keys. */
 export const accountCallsWith = (
   pieces: Awaited<ReturnType<typeof contractPieces>>,
-  keys: Pick<PinnedKeyMaterial, 'accountVerifierKey'>
+  accountZkConfig: GovernedCallDeps['accountZkConfig']
 ) => {
   const { ledger, runtime, account, compiledAccount, contracts } = pieces;
   return {
@@ -253,19 +251,15 @@ export const accountCallsWith = (
     accountTree: accountTreeOf(runtime),
     contracts,
     accountCompiled: compiledAccount,
-    accountZkConfig: zkConfigOver(
-      verifierOnlySource((c) => keys.accountVerifierKey(c), 'the company account'),
-      byCircuitName,
-      runtimeVersionOf(ACCOUNT_MANIFEST, 'the company account')
-    ),
+    accountZkConfig,
     accountPure: account.pureCircuits,
     accountLedger: account.ledger
   };
 };
 
 /**
- * The builder's dependencies, loaded once, with the wallet's prover serving only the account circuits the wallet proves
- * and only keys whose verifier is the one this build's account was compiled with.
+ * The builder's dependencies, loaded once: its calls and its proofs read one set of the wallet's keys, each file checked
+ * against this build.
  */
 export const accountBuilderDeps = (options: AccountBuilderOptions = {}): (() => Promise<AccountBuildingDeps>) =>
   once(async () => {
@@ -273,27 +267,17 @@ export const accountBuilderDeps = (options: AccountBuilderOptions = {}): (() => 
       contractPieces(),
       import('vaults-contracts/registry/compiled')
     ]);
-    const { runtime, account, registry } = pieces;
-    const keyMaterial = makePinnedKeyMaterialProvider({
-      ...options.keyMaterial,
-      accountCircuits: ACCOUNT_CIRCUITS_THE_WALLET_PROVES,
-      compiledVerifierKeys: account.expectedVk,
-      registryCircuits: REGISTRY_CIRCUITS_THE_WALLET_PROVES,
-      compiledRegistryVerifierKeys: registry.expectedVk
-    });
-    const prove = builderProving(keyMaterial, {
+    const { runtime, registry } = pieces;
+    const keys = contractKeySources(options.keysAt);
+    const prove = builderProving(walletKeyMaterial(options.keysAt, contractKeys(keys)), {
       ...(options.provers === undefined ? {} : { provers: options.provers }),
       ...(options.onProof === undefined ? {} : { onProof: options.onProof })
     });
     const deps: AccountBuildingDeps = {
-      ...accountCallsWith(pieces, keyMaterial),
+      ...accountCallsWith(pieces, keys.account),
       registry: {
         compiled: compiledRegistry,
-        zkConfig: zkConfigOver(
-          verifierOnlySource((c) => keyMaterial.registryVerifierKey(c), 'the private registry'),
-          byCircuitName,
-          runtimeVersionOf(REGISTRY_MANIFEST, 'the private registry')
-        ),
+        zkConfig: keys.registry,
         ledger: registry.ledger,
         contractState: runtime.ContractState
       },
@@ -321,18 +305,7 @@ const verifiersOf = (verifiers: readonly (readonly [string, string])[]) => {
   const keys = new Map(verifiers.map(([c, k]) => [c, fromBase64(k)] as [string, Uint8Array]));
   return {
     keys,
-    zkConfig: zkConfigOver(
-      {
-        artefact: async (kind: string, circuit: string) => {
-          const key = keys.get(circuit);
-          if (kind !== 'verifier' || key === undefined)
-            throw new Error(`this wallet holds no ${kind} for "${circuit}" to build the account with.`);
-          return key;
-        }
-      },
-      (circuit) => circuit,
-      runtimeVersionOf(ACCOUNT_MANIFEST, 'the company account')
-    )
+    zkConfig: new VerifierKeysInHand(keys, runtimeVersionOf(ACCOUNT_MANIFEST, 'the company account'))
   };
 };
 
@@ -577,7 +550,6 @@ export const startAccountBuilder = (scope: WorkerScopeLike, deps?: () => Promise
   const loaded =
     deps ??
     accountBuilderDeps({
-      keyMaterial: { onNotKept: (file, why) => say({ kind: 'keys-not-kept', file, why }) },
       onProof: (event) => {
         if (current !== null)
           say({ kind: 'account-proof', id: current, state: event.at === 'start' ? 'started' : 'ended' });

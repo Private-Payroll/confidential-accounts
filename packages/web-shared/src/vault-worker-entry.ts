@@ -1,6 +1,6 @@
 /**
- * The worker a company vault's transactions, and the account's raises and approvals, are built and proved in; it
- * proves only with material that hashes to this build's, and reads the chain only at the indexer the wallet names.
+ * The worker in which a company's vaults and account are read, checked and called. The person's wallet starts it with its
+ * own keys and prover; the company page starts it with neither. It reads the chain only at the indexer the wallet names.
  */
 import { ensureBuffer } from 'midnight-identity/browser';
 import { networkName } from 'midnight-identity/network';
@@ -28,13 +28,12 @@ import { retireAnswered } from './vault-retire-built.js';
 import { ASK_STARTED } from './vault-worker-ask.js';
 import type { VaultAnswer, VaultAsk } from './vault-worker-client.js';
 import { WALLET_VAULT_BUILDER } from './vault-worker-client.js';
-import { loadDeps, type LoaderScope, type WorkerDeps } from './vault-worker-deps.js';
+import { loadDeps, type WorkerDeps } from './vault-worker-deps.js';
 import { setNonceSecretAnswered, startStandingAnswered, writeSecretCopyAnswered } from './vault-worker-start.js';
 import { whyItFailed } from './why-it-failed.js';
 
 export { creatingTransactionOfNote } from './deposits-and-notes-answered.js';
-export { provingToldOf, toldOfEachCall } from './proving-told-to-the-page.js';
-export { checkedAccountKeys, type ThisBuild, thisBuildsSources } from './this-builds-proving-material.js';
+export { provingToldOf } from './proving-told-to-the-page.js';
 export { loadDeps, type WorkerDeps } from './vault-worker-deps.js';
 
 /** Every answerer an ask not answered in this file is handed to, in turn, until one answers it. */
@@ -76,33 +75,28 @@ async function roundsOnChainHere(
   );
 }
 
-/**
- * A failure as it crosses to the page: its whole chain of reasons, its own name if it has one, and how proving
- * material was refused, or a proof server failed, when anything in the chain was such a failure.
- */
+/** A failure as it crosses to the page: its whole chain of reasons, its own name if it has one, and how a proof server failed. */
 const failureFor = (
   id: number,
   e: unknown
 ): { id: number; ok: false; error: string; name?: string; kind?: string; nothingWasSent?: true; because?: string } => {
   const name = typeof e === 'object' && e !== null && 'name' in e ? e.name : undefined;
-  let kind: string | undefined;
+  let kind: ReturnType<typeof proofServerFailureOf> = null;
   const seen = new Set<unknown>();
   for (
     let at: unknown = e;
-    at !== null && typeof at === 'object' && !seen.has(at) && kind === undefined;
+    at !== null && typeof at === 'object' && !seen.has(at) && kind === null;
     at = (at as { cause?: unknown }).cause
   ) {
     seen.add(at);
-    const k = at as { name?: unknown; kind?: unknown };
-    if (k.name === 'ProvingMaterialRefused' && typeof k.kind === 'string') kind = k.kind;
-    kind ??= proofServerFailureOf(at) ?? undefined;
+    kind = proofServerFailureOf(at);
   }
   return {
     id,
     ok: false,
     error: whyItFailed(e),
     ...(typeof name === 'string' && name !== 'Error' ? { name } : {}),
-    ...(kind === undefined ? {} : { kind }),
+    ...(kind === null ? {} : { kind }),
     ...(saysNothingWasSent(e) ? { nothingWasSent: true as const } : {}),
     ...(e instanceof RefusedBecause ? { because: whyItFailed(new Error(e.because, { cause: e.cause })) } : {})
   };
@@ -227,11 +221,7 @@ interface VaultWorkerScope {
  * Starts answering the page, each ask built with `deps` (the worker's own loader unless a test hands another) and told
  * to the page as it starts; a failure goes back as its whole chain of reasons, and an answer that cannot be copied as one.
  */
-export const startVaultWorker = (
-  ...started: [scope: VaultWorkerScope & LoaderScope] | [scope: VaultWorkerScope, deps: () => Promise<WorkerDeps>]
-): void => {
-  const [scope] = started;
-  const deps = started.length === 1 ? loadDeps(started[0]) : started[1];
+export const startVaultWorker = (scope: VaultWorkerScope, deps: () => Promise<WorkerDeps> = loadDeps()): void => {
   const say = (word: unknown) => toldThePage(scope, word);
   scope.addEventListener('message', (event) => {
     const ask = event.data;
@@ -245,7 +235,7 @@ export const startVaultWorker = (
         }
         return d;
       });
-    void answerVaultAsk(provingToldOf(loaded, ask, say), ask).then(
+    void answerVaultAsk(provingToldOf(loaded, say), ask).then(
       (answer) => {
         try {
           scope.postMessage(answer);
@@ -259,7 +249,7 @@ export const startVaultWorker = (
   scope.postMessage({ kind: 'vault-worker-ready' });
 };
 
-/* A worker the person's wallet starts under its own builder's name starts this builder itself, with the wallet's own keys and prover, so it is not also started here with the page's. */
+/* A worker the person's wallet starts under its own builder's name starts this builder itself, with the wallet's own keys and prover, so it is not also started here with none. */
 if (
   typeof self !== 'undefined' &&
   typeof self.postMessage === 'function' &&

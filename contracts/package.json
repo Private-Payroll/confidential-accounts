@@ -19,7 +19,6 @@
     "./registry": "./managed-registry/contract/index.js",
     "./registry/compiled": "./src/compiled-registry.ts",
     "./registry/contract-info.json": "./managed-registry/compiler/contract-info.json",
-    "./registry/contract-manifest.json": "./managed-registry/compiler/contract-manifest.json",
     "./witnesses": "./src/witnesses.ts",
     "./test/a-chain-of-one-transaction-a-block": "./test/a-chain-of-one-transaction-a-block.ts",
     "./test/a-vault-worker-in-this-process": "./test/a-vault-worker-in-this-process.ts",

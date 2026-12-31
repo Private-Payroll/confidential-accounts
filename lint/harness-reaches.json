@@ -14,13 +14,11 @@
     "src/server/company-vaults.ts",
     "src/server/proposal-relays.ts",
     "src/server/proving-parameters-needed.ts",
-    "src/server/proving-parameters.ts",
     "src/server/readers-route.ts",
     "src/server/record-manifest-route.ts",
     "src/server/run-routes.ts",
     "src/server/seat-directory-route.ts",
     "src/server/signed-in-request.ts",
-    "src/server/vault-artefacts.ts",
     "src/server/vault-records-authority.ts",
     "src/server/web-console-log.ts",
     "src/testing/a-governance-proposal-written-down-here.ts",
@@ -152,10 +150,6 @@
       "src/testing/signed-in-here.ts",
       "src/wiring/chain.ts"
     ],
-    "contracts/test/a-run-under-a-grant-is-proved-at-full-size.test.ts": [
-      "src/server/proving-parameters.ts",
-      "src/server/vault-artefacts.ts"
-    ],
     "contracts/test/a-vault-paying-through-the-page.test-support.ts": [
       "src/db/company-at.ts",
       "src/db/postgres-store.ts",
@@ -209,10 +203,6 @@
     "packages/web-shared/src/a-leg-is-paid-from-what-the-device-made.test.ts": [
       "src/testing/a-run-raised-again-here.ts",
       "src/testing/payslips-of-a-run-drawn-here.ts"
-    ],
-    "packages/web-shared/src/a-public-deposit-is-proved-on-the-device.test.ts": [
-      "src/server/proving-parameters.ts",
-      "src/server/vault-artefacts.ts"
     ],
     "packages/web-shared/src/a-read-writes-what-it-got-in-the-console-report.test.ts": [
       "src/server/web-console-log.ts"

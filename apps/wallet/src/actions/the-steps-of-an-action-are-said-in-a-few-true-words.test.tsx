@@ -337,6 +337,24 @@ describe('the window that says how an action ended keeps its steps', () => {
     expect(title()).toBe(WORDS['act.over.more-title']);
   });
 
+  it('a transaction the network can never take is told as refused, never as unsent or as one that may land', () => {
+    const drawn = (e: Partial<EndedHere>, unconfirmed = 0) => {
+      cleanup();
+      const listed = stepsShown(TWO, stateOnceOver(at(3, ['done', 'done']), null));
+      const stopped = { step: 3, why: 'check-failed', ended: 'stopped', unconfirmed } as const;
+      render(<ActOver end={{ ...end(listed, stopped), ...e }} framed />);
+      return document.body.textContent;
+    };
+    const NOT_TAKEN = WORDS['act.over.not-taken']!;
+    /* RED WHEN: the window says it sent nothing, or that a bad proof may still reach the network. */
+    expect(drawn({ notTaken: true })).toContain(NOT_TAKEN);
+    expect(drawn({ notTaken: true })).not.toMatch(/before it sent any transaction|may still reach/u);
+    expect(drawn({})).toContain(WORDS['act.why.check-failed']);
+    /* RED WHEN: the copy a server may send with a good proof is no longer warned of. */
+    expect(drawn({ notTaken: true, heldByAService: 1 }, 1)).toContain(WORDS['act.prove-here.may-still-send']);
+    expect(drawn({ notTaken: true, heldByAService: 1 }, 1)).toContain(NOT_TAKEN);
+  });
+
   it('says under its title what is missing and whether to press again', () => {
     const left = () => [...document.querySelectorAll('[data-act-left-to-do]')].map((p) => p.textContent);
     const done = ends(['done', 'done', 'done']);

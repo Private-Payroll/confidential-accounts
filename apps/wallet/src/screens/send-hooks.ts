@@ -12,7 +12,6 @@ import type { RehearsalScenario } from '../chain/rehearsal.js';
 import type { Recipient } from '../chain/send.js';
 import { AmountError, parseRecipient, starsFromNight } from '../chain/send.js';
 import type { SendWiring } from '../chain/send-context.js';
-import { liveChain } from '../chain/the-live-chain.js';
 import { NETWORK } from '../config.js';
 
 /** The part of the browser's wake lock used here, which the project's types lack. Where it is refused, the person
@@ -98,12 +97,8 @@ export function useSendDoors(
   const doors = useMemo(
     () =>
       mode === 'live' && wiring.live
-        ? /* The live doors take their pending record here, where the secret is, and the chain the send is watched on. */
-          {
-            ...wiring.live.doorsFor(identity, account),
-            pending: sendRecordsFor(secret, account),
-            chain: liveChain
-          }
+        ? /* The payment's records are given here, where the secret is. */
+          { ...wiring.live.doorsFor(identity, account), pending: sendRecordsFor(secret, account) }
         : wiring.rehearsalDoorsFor(identity, account, scenario),
     [wiring, mode, identity, secret, account, scenario]
   );

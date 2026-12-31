@@ -7,7 +7,9 @@ import type {
 import { MemorySealedPoolStore } from 'vaults-core/midnight/vault-pool.js';
 import { describe, expect, it } from 'vitest';
 
+import { refusedBeforeSending, refusedForItsProof } from './hand-over.js';
 import { PersonPaidAlready } from './line-paid-here.js';
+import { type PaymentsProving, PROVED_HERE } from './payment-proved-where-chosen.js';
 import {
   builder,
   type ChainBehind,
@@ -254,6 +256,23 @@ describe('A PUBLIC PAYMENT OUT', () => {
         order()
       )
     ).resolves.toBeUndefined();
+    /* RED WHEN: a proof its company's server made, which can never land, is told as a payment that may, or with no way on. */
+    const badProof = refusedForItsProof(refusedBeforeSending(new Error('the proof was not valid')));
+    const spoiled = doorsFor([], [false], {
+      payoutPublicly: async () => {
+        throw badProof;
+      }
+    });
+    const at = 'https://prover.acme.example';
+    const proving: PaymentsProving = {
+      ...PROVED_HERE,
+      proved: async (p) => ({ ...(await PROVED_HERE.proved(p)), provedAt: at })
+    };
+    await expect(payPubliclyFromCompanyVault(spoiled, order())).rejects.toBe(badProof);
+    await expect(payPubliclyFromCompanyVault({ ...spoiled, proving }, order())).rejects.toMatchObject({
+      nothingWasSent: true,
+      message: expect.stringMatching(/Tick "Prove on this device this time" and pay again\.$/u)
+    });
     const lost = await payPubliclyFromCompanyVault(
       doorsFor([], [false], {
         payoutPublicly: async () => {

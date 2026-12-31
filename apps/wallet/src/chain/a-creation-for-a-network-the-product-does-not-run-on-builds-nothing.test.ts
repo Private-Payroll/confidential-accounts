@@ -6,7 +6,7 @@ import { accountBuilderDeps, answerAccountAsk } from './account-builder.js';
 
 describe("a company's creation for a network this product does not run on", () => {
   it('IS REFUSED BY NAME, AND NOTHING IS BUILT', async () => {
-    const answer = await answerAccountAsk(accountBuilderDeps(), {
+    const answer = await answerAccountAsk(accountBuilderDeps({ keysAt: 'http://wallet.test/keys' }), {
       id: 4,
       ask: 'account-deploy',
       network: 'nowhere',

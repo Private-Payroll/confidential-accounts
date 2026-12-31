@@ -115,8 +115,10 @@ function Said({ phase, result }: { phase: ActPhase; result: PayRunActed | null }
     [PAY_RUN_WHY.notPayable]: t('payRun.why.not-payable'),
     [PAY_RUN_WHY.stopped]: t('payRun.why.pay-stopped'),
     [PAY_RUN_WHY.stoppedUnseen]: t('payRun.why.pay-stopped-unseen'),
+    [PAY_RUN_WHY.stoppedNoKey]: t('payRun.why.pay-stopped-no-key'),
     [PAY_RUN_WHY.notAsBuilt]: t('payRun.why.payment-not-as-built'),
     [PAY_RUN_WHY.notPaid]: t('payRun.why.not-paid'),
+    [PAY_RUN_WHY.notProved]: t('payRun.why.not-proved'),
     [WHY.mayBeSent]: t('payRun.why.may-be-sent'),
     [WHY.stopped]: t('signers.why.stopped')
   };

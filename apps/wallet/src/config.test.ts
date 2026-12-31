@@ -1,21 +1,13 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"http://identity.pp.localhost:5180/"}
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LOCALHOST_FLAG } from 'midnight-identity/profile/origin';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-/**
- * **WHICH NAME THIS WALLET'S PASSKEYS ARE MADE FOR, READ OFF THE CONFIG THE WALLET ACTUALLY LOADS.**
- *
- * The defect this pins was one line - the relying party was this page's host -
- * and it arrived with nothing to notice it. So the case below loads the real
- * `config.ts` on the host the wallet is served from in the product's layout, and
- * refuses unless the passkey's name is the site the wallet shares with the page
- * that frames it. **Put the host back and it goes red.**
- */
+/** Which name the wallet's passkeys are made for, read off the settings it loads on the host it is served from. */
 
 const load = async () => {
   vi.resetModules();
-  return import('./config.js');
+  return { ...(await import('./config.js')), ...(await import('./page-origin.js')) };
 };
 
 afterEach(() => {
@@ -27,6 +19,7 @@ describe('the relying party the wallet makes passkeys for', () => {
     vi.stubEnv(LOCALHOST_FLAG, '1');
     vi.stubEnv('VITE_APP_ORIGIN', 'http://app.pp.localhost:5173');
     const config = await load();
+    /* RED WHEN: a passkey is made for the wallet's own host, which the page that frames it may not use. */
     expect(window.location.hostname).toBe('identity.pp.localhost');
     expect(config.EMBEDDER).toBe('http://app.pp.localhost:5173');
     expect(config.RP_ID).toBe('pp.localhost');

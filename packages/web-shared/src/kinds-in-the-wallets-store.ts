@@ -4,6 +4,7 @@ import type { Kind } from 'midnight-identity/store';
 /** A record that the person's own key for the company seals, since the company's page keeps the same ones. */
 const ownSealed = <const N extends string, const F extends Kind['atForget']>(name: N, atForget: F) => ({
   name: `payroll/${name}` as const,
+  version: 1,
   kept: 'sealed-by-its-owner' as const,
   drawn: false,
   atForget
@@ -26,9 +27,9 @@ export type InFlightKind = keyof typeof VaultMoneyKinds;
 /** What the wallet keeps for payroll beside a vault's money. */
 export const PayrollKinds = {
   /** A vault's secret, under its vault, until the company's records have it. */
-  vaultSecret: { name: 'payroll/vault-secret', kept: 'sealed', drawn: false, atForget: 'stays' },
+  vaultSecret: { name: 'payroll/vault-secret', version: 1, kept: 'sealed', drawn: false, atForget: 'stays' },
   /** The sealed copies each secret was handed out in, under its vault, until they are filed. */
-  vaultSecretRun: { name: 'payroll/vault-secret-run', kept: 'sealed', drawn: false, atForget: 'stays' },
+  vaultSecretRun: { name: 'payroll/vault-secret-run', version: 1, kept: 'sealed', drawn: false, atForget: 'stays' },
   /** A header of a company's records that this device signed or checked, named by a digest: the company is never in the clear. */
   headers: ownSealed('headers', 'goes')
 } as const satisfies Record<string, Kind>;

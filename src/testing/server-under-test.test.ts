@@ -15,7 +15,7 @@ import { productFiles, productRoots } from 'vaults-core/testing/product-files.js
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { aDatabaseForTheWholeFile } from './fresh-store.js';
-import { importTheServer, LOOPBACK, useOnlyTheseSettings } from './server-under-test.js';
+import { aDirectoryToImportFrom, importTheServer, LOOPBACK, useOnlyTheseSettings } from './server-under-test.js';
 
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -109,17 +109,14 @@ describe('§1 - the server under test sees only the settings its file named', ()
     expect(outcome).toBe('EADDRINUSE');
   });
 
-  const VERIFIER = join(REPO, 'contracts', 'managed-vault', 'keys', 'deposit.verifier');
-  it('AND WHAT THE CHECKOUT HAS BUILT IS SERVED AS IT WOULD BE WITHOUT THIS HELPER: A COMPILED VERIFIER KEY, BYTE FOR BYTE', async () => {
-    const r = await fetch(`${base}/artefacts/vault/keys/deposit.verifier`);
-    const served = Buffer.from(await r.arrayBuffer());
-    /* RED WHEN, with the vault's keys built: the server's directory has no links to the compiled contracts. */
-    if (existsSync(VERIFIER)) {
-      expect(r.status).toBe(200);
-      expect(served.equals(readFileSync(VERIFIER))).toBe(true);
-    } else {
-      expect(r.status).toBe(404);
-    }
+  it('AND WHAT THE CHECKOUT HAS BUILT IS READ AS IT WOULD BE WITHOUT THIS HELPER', () => {
+    const from = aDirectoryToImportFrom();
+    for (const built of ['contracts/managed', 'contracts/managed-vault', 'db/migrations'])
+      /* RED WHEN: the server's directory has no link to what it reads the vault's and the account's keys from. */
+      expect(existsSync(join(from, built)) && realpathSync(join(from, built)), built).toBe(
+        existsSync(join(REPO, built)) && realpathSync(join(REPO, built))
+      );
+    expect(existsSync(join(from, '.env'))).toBe(false);
   });
 });
 

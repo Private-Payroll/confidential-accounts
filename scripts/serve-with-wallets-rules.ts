@@ -1,8 +1,10 @@
 /** What the script that serves the product able to write refuses before it brings a wallet up; this file brings nothing up. */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { shownAddressesIn } from 'vaults-core/core/networks.js';
 import { PAIR_NETWORK } from 'vaults-core/midnight/network.js';
 
-import type { ParameterOutcome } from '../src/server/proving-parameters.js';
 import { pageStartsFor } from './serve-rules.js';
 
 /** The one network this script serves: the one both products are compiled for. */
@@ -30,6 +32,12 @@ export function postureFrom(devScript: string): Record<string, string> {
     out[name] = value;
   }
   return out;
+}
+
+/** The same, of the development script of the repository at `root`. */
+export function postureOfTheDevScript(root: string): Record<string, string> {
+  const manifest: { scripts?: Record<string, string> } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  return postureFrom(manifest.scripts?.dev ?? '');
 }
 
 /** What has to be on this machine before anything is served; no company's wallet and no key to any contract is among it. */
@@ -94,43 +102,6 @@ export function refuseToServe(input: {
     reasons.join(';\n\n  ') +
     '.\n\nNothing has been brought up and nothing has been spent.'
   );
-}
-
-/**
- * What the page will prove with, said before it is served: what was put in place, and what is missing with what it breaks.
- * The page is served either way; `inPlace` is false when anything a device proves with is missing.
- */
-export function parametersBeforeServing(o: ParameterOutcome, paramsDir: string): { inPlace: boolean; lines: string[] } {
-  const lines: string[] = [];
-  for (const f of o.fetched)
-    lines.push(`fetched ${f.name} (${f.bytes} bytes) from ${f.from}, checked against its published digest`);
-  for (const a of o.setAside)
-    lines.push(`${a.from} was not the published file; it was renamed to ${a.to} and replaced`);
-  const network = o.unread.filter((u) => u.startsWith('shielded ') && u.includes('(network)'));
-  const other = o.unread.filter((u) => !network.includes(u));
-  const problems: string[] = [];
-  for (const m of o.missing) {
-    problems.push(
-      `${m.name} is not here and could not be fetched: ${m.why}. These will fail when the page proves them: ` +
-        `${m.circuits.join(', ')}. Let this machine reach the source named, or set MIDNIGHT_PARAM_SOURCE to one ` +
-        'that serves it, then close this window and start it again'
-    );
-  }
-  if (network.length > 0) {
-    problems.push(
-      `the network's own shielded circuits could not be read from ${paramsDir}/zswap/9, so every private deposit ` +
-        'and private payment will fail when the page proves it. Run npm run vendor-keys, copy the files in ' +
-        `apps/wallet/public/keys/zswap/9 into ${paramsDir}/zswap/9, then close this window and start it again`
-    );
-  }
-  for (const u of other) problems.push(`${u}, so the page cannot prove this circuit until that is fixed`);
-  if (problems.length === 0) {
-    lines.push('every circuit the page proves has its proving parameters here, checked');
-    return { inPlace: true, lines };
-  }
-  lines.push('THE PAGE WILL BE SERVED, BUT NOT EVERYTHING IT PROVES WITH IS IN PLACE:');
-  for (const p of problems) lines.push(`  - ${p}.`);
-  return { inPlace: false, lines };
 }
 
 /** How long the pages have to start answering before the script gives up and says which did not. */

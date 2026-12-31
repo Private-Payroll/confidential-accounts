@@ -1,17 +1,18 @@
 /** The pair a server is handed pays DUST only, records what it paid, and follows the wallet its holder hands over. */
 import { createServer } from 'node:http';
 
-import { Intent, Transaction } from '@midnightntwrk/ledger-v9';
+import { DustSecretKey, Intent, Transaction } from '@midnightntwrk/ledger-v9';
+import { Option } from 'effect';
 import { of } from 'rxjs';
 import { endpointsOf, NETWORK_IDS, networkRecord } from 'vaults-core/core/networks.js';
 import { dustCannotDate } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
 import type { SponsoredFee } from 'vaults-core/midnight/sponsored-fees.js';
+import { aDustChain } from 'vaults-core/testing/a-dust-chain.test-support.js';
 import { describe, expect, it } from 'vitest';
 
 import type { FeePayerHolder } from './fee-payer-held.js';
 import {
   feePayerHeldOver,
-  feePayerOver,
   feePayerViewOf,
   indexerHttpOf,
   type LiveWalletParts,
@@ -82,11 +83,48 @@ const unheard = () => undefined;
 /** Above what the stand-in estimates, so the cases that are not about the ceiling pass. */
 const CEILING = { perTransaction: 1_000n };
 
+/** A holder over `first` that hands over `next` once rebuilt, and writes down every rebuild asked for. */
+const holderOf = (first: LiveWalletParts, next: LiveWalletParts = first) => {
+  let current = first;
+  let waiting: LiveWalletParts | null = null;
+  const recovered: string[] = [];
+  const doubted: (readonly bigint[])[] = [];
+  const holder: FeePayerHolder<LiveWalletParts> = {
+    current: () => current,
+    recover: (why) => {
+      recovered.push(why);
+    },
+    neverLanded: (_, coins) => {
+      doubted.push(coins);
+    },
+    waits: () => waiting !== null,
+    feeGiven: () => Promise.resolve(),
+    lastFeeEnds: () => null,
+    noFeeBefore: () => null,
+    settle: () => {
+      if (waiting === null) return null;
+      current = waiting;
+      waiting = null;
+      return current;
+    },
+    save: () => Promise.resolve(),
+    watchHeight: () => unheard
+  };
+  return {
+    holder,
+    recovered,
+    doubted,
+    rebuilt: () => {
+      waiting = next;
+    }
+  };
+};
+
 describe('the fee payer handed to the server', () => {
   /* RED WHEN: the fee payer's balancing widens past DUST or leaves the kinds to the default, or touches the company. */
   it('asks the paying wallet to balance dust and nothing else', async () => {
     const calls: Call[] = [];
-    const payer = feePayerOver(live(calls, 'payer'), nothingPaid, sink([]), unheard, CEILING);
+    const payer = feePayerHeldOver(holderOf(live(calls, 'payer')).holder, nothingPaid, sink([]), unheard, CEILING);
     await payer.addFeeToHandBack(companyTx, new Date(Date.now() + 60_000));
     const balance = calls.filter((c) => c.method === 'payer.balanceFinalizedTransaction').map((c) => c.args[1]);
     expect(balance).toMatchObject([{ tokenKindsToBalance: ['dust'] }]);
@@ -97,55 +135,33 @@ describe('the fee payer handed to the server', () => {
   it('refuses to build a fee payer with nowhere to record what it pays', () => {
     const nowhere = { record: undefined };
     expect(() =>
-      feePayerOver(live([], 'payer'), nothingPaid, Object.assign(sink([]), nowhere), unheard, CEILING)
+      feePayerHeldOver(
+        holderOf(live([], 'payer')).holder,
+        nothingPaid,
+        Object.assign(sink([]), nowhere),
+        unheard,
+        CEILING
+      )
     ).toThrow(/nowhere to record what it pays/);
   });
 
   /* RED WHEN: the ceiling is not passed through, so the payer a server is handed pays whatever it is given. */
   it('the fee payer it builds refuses above the ceiling it was given, and is not built without one', async () => {
     const calls: Call[] = [];
-    const payer = feePayerOver(live(calls, 'payer'), nothingPaid, sink([]), unheard, {
+    const payer = feePayerHeldOver(holderOf(live(calls, 'payer')).holder, nothingPaid, sink([]), unheard, {
       perTransaction: 699n
     });
     await expect(payer.addFeeToHandBack(companyTx, new Date(Date.now() + 60_000))).rejects.toThrow(
       /expected to cost 700 SPECKs/
     );
     expect(calls.filter((c) => c.method === 'payer.balanceFinalizedTransaction')).toEqual([]);
-    expect(() => feePayerOver(live([], 'payer'), nothingPaid, sink([]), unheard, { perTransaction: 0n })).toThrow(
-      /no ceiling/
-    );
+    expect(() =>
+      feePayerHeldOver(holderOf(live([], 'payer')).holder, nothingPaid, sink([]), unheard, { perTransaction: 0n })
+    ).toThrow(/no ceiling/);
   });
 });
 
 describe('the fee payer over a held wallet', () => {
-  /** A holder over `first` that hands over `next` once rebuilt, and writes down every rebuild asked for. */
-  const holderOf = (first: LiveWalletParts, next: LiveWalletParts) => {
-    let current = first;
-    let waiting: LiveWalletParts | null = null;
-    const recovered: string[] = [];
-    const holder: FeePayerHolder<LiveWalletParts> = {
-      current: () => current,
-      recover: (why) => {
-        recovered.push(why);
-      },
-      settle: () => {
-        if (waiting === null) return null;
-        current = waiting;
-        waiting = null;
-        return current;
-      },
-      save: () => Promise.resolve(),
-      watchHeight: () => unheard
-    };
-    return {
-      holder,
-      recovered,
-      rebuilt: () => {
-        waiting = next;
-      }
-    };
-  };
-
   /* RED WHEN: the fee payer keeps paying, after a payment, with the wallet the holder has replaced. */
   it('pays with the wallet the holder hands over between two payments', async () => {
     const calls: Call[] = [];
@@ -161,19 +177,27 @@ describe('the fee payer over a held wallet', () => {
   });
 
   /* RED WHEN: the old wallet's lifecycle is not read, so a rebuilt wallet takes over while a fee may still land. */
-  it('keeps paying with the old wallet while its lifecycle still awaits an answer', async () => {
+  it('gives no fee from either wallet while a rebuilt one waits and the old one still awaits an answer', async () => {
     const calls: Call[] = [];
     const awaiting = {
-      records: [{ identifiers: ['h1'], state: { _tag: 'Submitted' }, submittedAt: [], protocolVersion: [] }]
+      records: [
+        {
+          identifiers: ['h1'],
+          state: { _tag: 'Submitted' },
+          tx: Option.none(),
+          submittedAt: Option.none(),
+          protocolVersion: Option.none()
+        }
+      ]
     };
     const old = live(calls, 'old', { transactionLifecycleService: { state: () => of(awaiting) } });
     const { holder, rebuilt } = holderOf(old, live(calls, 'new'));
     const sponsor = feePayerHeldOver(holder, nothingPaid, sink([]), unheard, CEILING);
     rebuilt();
-    await sponsor.addFeeToHandBack(companyTx, new Date(Date.now() + 60_000));
-    expect(calls.filter((c) => c.method.endsWith('.balanceFinalizedTransaction')).map((c) => c.method)).toEqual([
-      'old.balanceFinalizedTransaction'
-    ]);
+    await expect(sponsor.addFeeToHandBack(companyTx, new Date(Date.now() + 60_000))).rejects.toMatchObject({
+      code: 'fee-not-paid'
+    });
+    expect(calls).toEqual([]);
   });
 
   /* RED WHEN: a balancing the wallet cannot date leaves the holder unasked, so nothing builds the wallet again. */
@@ -184,6 +208,35 @@ describe('the fee payer over a held wallet', () => {
     const sponsor = feePayerHeldOver(holder, nothingPaid, sink([]), unheard, CEILING);
     await expect(sponsor.addFeeToHandBack(companyTx, new Date(Date.now() + 60_000))).rejects.toBe(cannotDate);
     expect(recovered).toEqual(['its DUST could not date a spend']);
+  });
+
+  /* RED WHEN: the holder never hears that a coin the payer holds is spent, so no fee it adds with it ever lands. */
+  it('tells the holder which coins of its own were in a fee that never landed', async () => {
+    const chain = aDustChain(DustSecretKey.fromSeed(new Uint8Array(32).fill(7)));
+    chain.grant();
+    chain.empty(100);
+    const past = live([], 'payer', {
+      adoptTransaction: (bytes: Uint8Array) => Transaction.deserialize('signature', 'proof', 'binding', bytes),
+      finalizeRecipe: () => Promise.resolve(chain.feeFrom().mockProve().bind()),
+      state: () => of({ dust: { progress: { highestIndex: 5n, isStrictlyComplete: () => true } } }),
+      queryTxHistoryByHash: () => Promise.resolve(undefined),
+      dust: {
+        constructor: { configuration: { indexerClientConnection: { indexerHttpUrl: 'https://indexer/graphql' } } }
+      }
+    });
+    feePayerViewOf(
+      past.facade,
+      () => Promise.resolve(5n),
+      unheard,
+      () => Promise.resolve(Date.now() + 60_000)
+    );
+    const { holder, doubted } = holderOf(past, live([], 'new'));
+    const sponsor = feePayerHeldOver(holder, nothingPaid, sink([]), unheard, { perTransaction: 10_000_000n });
+    const theirs = () => Transaction.fromParts('undeployed', undefined, undefined, Intent.new(new Date())).mockProve();
+    const [coin] = chain.feeFrom().intents?.get(1)?.dustActions?.spends ?? [];
+    const { finalised } = await sponsor.addFeeToHandBack(theirs().bind(), new Date());
+    expect(await sponsor.landed?.(finalised, new Date())).toBe(false);
+    expect(doubted).toEqual([[coin?.oldNullifier]]);
   });
 });
 

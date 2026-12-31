@@ -5,19 +5,14 @@ import type { BalancingRecipe, CombinedTokenTransfer } from '@midnightntwrk/wall
 import { MidnightBech32m, ShieldedAddress, UnshieldedAddress } from '@midnightntwrk/wallet-sdk-address-format';
 import { Predicate } from 'effect';
 import { firstValueFrom } from 'rxjs';
+import { dustCoinsSpentBy } from 'vaults-core/midnight/fee-ceiling.js';
 import { poolRefusalOf } from 'vaults-core/midnight/node-refusal.js';
 import { withinItsTime } from 'vaults-core/midnight/payer-time.js';
 import { causesOf, submissionRejectionOf } from 'vaults-core/midnight/wallet-sdk-failure.js';
 
 import { describeFailure } from '../lib/failure-text.js';
-import {
-  type AtThePress,
-  lookedAt,
-  outcomeOfAnswer,
-  type PendingOutcome,
-  type SendRefusal,
-  SendRefused
-} from './pending.js';
+import { carriedBy } from './carried.js';
+import type { CoinsInHand } from './coins-in-hand.js';
 import {
   answerFor,
   type ChainReader,
@@ -26,8 +21,23 @@ import {
   watchedOnTheChain
 } from './seen-on-the-chain.js';
 import type { SendDoors, SendFacts, SendPlan, SendStage, SendState } from './send.js';
-import { recipientBech32 } from './send.js';
-import { feeFromRecipe, identifiersOf, unshieldedStarsTo, unsignedUnshieldedInputs } from './send-recipe.js';
+import { notKnownWords, recipientBech32 } from './send.js';
+import {
+  feeFromRecipe,
+  identifiersOf,
+  partsPaying,
+  unshieldedStarsTo,
+  unsignedUnshieldedInputs
+} from './send-recipe.js';
+import {
+  type AtThePress,
+  isFinal,
+  type PendingOutcome,
+  type SendAsked,
+  type SendRefusal,
+  SendRefused
+} from './send-record.js';
+import { endShownBy, whatBecameOf } from './what-became-of-a-send.js';
 
 /*
  * The send engine's steps in order: balance and ask, sign and prove, write down, submit and watch the chain.
@@ -50,12 +60,16 @@ export interface SendRun {
   readonly leaveStages: () => void;
   readonly stopWatching: () => void;
   readonly choice: () => Promise<'confirm' | 'cancel'>;
+  /** What `waited` answers, or null as soon as the person cancels. */
+  readonly unlessCancelled: <T>(waited: Promise<T>) => Promise<T | null>;
   readonly decideAs: (choice: 'confirm' | 'cancel') => void;
   readonly detach: () => void;
   readonly detached: () => boolean;
   readonly watching: () => boolean;
   /** Keeps what ends the watch on the chain, run when the outcome is known or the screen is left. */
   readonly watchUntil: (stop: () => void) => void;
+  /** Resolves once the chain is watched no more. */
+  readonly watched: () => Promise<void>;
 }
 
 /** The state one send keeps while it runs. */
@@ -63,13 +77,17 @@ export function sendRun(onState: (state: SendState) => void): SendRun {
   let detached = false;
   let decided: 'confirm' | 'cancel' | null = null;
   let decide: ((choice: 'confirm' | 'cancel') => void) | null = null;
+  const cancelling = new AbortController();
 
   /* The watch on the chain, from the moment the outcome is not known until an answer or the screen leaving;
    * the stored record keeps the question for the home screen either way. */
   let watcher: (() => void) | null = null;
+  let over: () => void = () => undefined;
+  let watched = Promise.resolve();
   const stopWatching = (): void => {
     watcher?.();
     watcher = null;
+    over();
   };
 
   /* Each working stage re-announces itself every second from this clock, because the wallet SDK does not always
@@ -105,8 +123,17 @@ export function sendRun(onState: (state: SendState) => void): SendRun {
         : new Promise<'confirm' | 'cancel'>((resolve) => {
             decide = resolve;
           }),
+    unlessCancelled: (waited) =>
+      new Promise((resolve, reject) => {
+        waited.then(resolve, reject);
+        if (cancelling.signal.aborted) resolve(null);
+        cancelling.signal.addEventListener('abort', () => resolve(null));
+      }),
     decideAs: (choice) => {
+      /* The first choice stands: a payment on its way is not cancelled by a screen that is left. */
+      if (decided !== null) return;
       decided = choice;
+      if (choice === 'cancel') cancelling.abort();
       decide?.(choice);
     },
     detach: () => {
@@ -118,7 +145,11 @@ export function sendRun(onState: (state: SendState) => void): SendRun {
     watching: () => watcher !== null,
     watchUntil: (stop) => {
       watcher = stop;
-    }
+      watched = new Promise((resolve) => {
+        over = resolve;
+      });
+    },
+    watched: () => watched
   };
 }
 
@@ -126,29 +157,32 @@ export function sendRun(onState: (state: SendState) => void): SendRun {
 export interface Confirmed {
   readonly facade: WalletFacade;
   readonly recipe: BalancingRecipe;
+  /** The payment's coins, held from their choice until its hand-over is answered or they are given back. */
+  readonly inHand: Pick<CoinsInHand<unknown>, 'leaves' | 'giveBack' | 'over'>;
   readonly facts: SendFacts;
   readonly ttl: Date;
   /** The records of this same payment that were here at the press. */
   readonly before: AtThePress;
 }
 
+type Booked = Parameters<WalletFacade['revert']>[0];
+type Held = Pick<Confirmed, 'facade' | 'inHand'>;
+
 /** Gives back the coins a payment set aside. It is best effort: what stopped the payment is told either way. */
-const released = async (facade: WalletFacade, booked: Parameters<WalletFacade['revert']>[0]): Promise<void> => {
-  await facade.revert(booked).catch((cause: unknown) => {
-    console.warn('The coins of a payment that was not sent are given back only when its hour is over.', cause);
-  });
+const released = async ({ facade, inHand }: Held, booked: Booked): Promise<void> => {
+  await inHand
+    .giveBack(() => facade.revert(booked))
+    .catch((cause: unknown) => {
+      console.warn('The coins of a payment that was not sent are given back only when its hour is over.', cause);
+    });
 };
 
 /** Reads the transaction the coins were booked for; a read that throws releases the booking, as nothing was sent. */
-const readOrRelease = async <T>(
-  facade: WalletFacade,
-  booked: Parameters<WalletFacade['revert']>[0],
-  read: () => T
-): Promise<T> => {
+const readOrRelease = async <T>(held: Held, booked: Booked, read: () => T | Promise<T>): Promise<T> => {
   try {
-    return read();
+    return await read();
   } catch (e) {
-    await released(facade, booked);
+    await released(held, booked);
     throw e;
   }
 };
@@ -192,6 +226,13 @@ function toldRefused({ tell, leaveStages }: SendRun, refused: SendRefused): null
   return null;
 }
 
+/** Tells that the person stopped the payment before it was confirmed. */
+function toldCancelled({ tell, leaveStages }: SendRun): null {
+  leaveStages();
+  tell({ name: 'cancelled' });
+  return null;
+}
+
 /** What was thrown, as a refusal: one of ours as it is, and any other as the one named here. */
 const asRefusal = (cause: unknown, code: SendRefusal): SendRefused =>
   cause instanceof SendRefused ? cause : new SendRefused(code, { cause });
@@ -209,8 +250,11 @@ export async function balancedAndConfirmed(run: SendRun, doors: SendDoors, plan:
     return toldRefused(run, asRefusal(e, 'not-read'));
   }
 
-  const facade = await doors.facade();
-  const holds = await facade.waitForSyncedState();
+  const opened = await run.unlessCancelled(
+    doors.facade().then(async (facade) => ({ facade, holds: await facade.waitForSyncedState() }))
+  );
+  if (opened === null) return toldCancelled(run);
+  const { facade, holds } = opened;
   const now = facade.clock.now();
   const nightBefore =
     plan.recipient.kind === 'unshielded'
@@ -223,20 +267,25 @@ export async function balancedAndConfirmed(run: SendRun, doors: SendDoors, plan:
   const output = outputOf(plan);
   /* A transaction not on chain past its TTL can never land, so the watch on it comes to an end. */
   const ttl = new Date(facade.clock.now().getTime() + (doors.ttlMs ?? HOUR_MS));
-  const recipe = await facade.transferTransaction([output], { ttl });
+  const inHand = await doors.inHand(
+    () => facade.transferTransaction([output], { ttl }),
+    (chosen) => facade.revert(chosen)
+  );
+  const recipe = inHand.chosen;
+  const held = { facade, inHand };
 
   /* READ BACK what will actually happen. */
-  const feeSpecks = await readOrRelease(facade, recipe, () => feeFromRecipe(recipe));
+  const feeSpecks = await readOrRelease(held, recipe, () => feeFromRecipe(recipe));
   let stars = plan.stars;
   let readBack: SendFacts['readBack'] = 'builder-input';
   if (plan.recipient.kind === 'unshielded') {
     const to = plan.recipient.hex;
-    stars = await readOrRelease(facade, recipe, () => unshieldedStarsTo(recipe, to));
+    stars = await readOrRelease(held, recipe, () => unshieldedStarsTo(recipe, to));
     readBack = 'transaction';
     /* A transaction that does not pay what the plan said is a defect in this wallet, and no person is asked to
      * approve it. */
     if (stars !== plan.stars) {
-      await released(facade, recipe);
+      await released(held, recipe);
       const cause = `the form said ${plan.stars} STARs and the transaction says ${stars}`;
       return toldRefused(run, new SendRefused('went-wrong', { cause: new Error(cause) }));
     }
@@ -255,7 +304,7 @@ export async function balancedAndConfirmed(run: SendRun, doors: SendDoors, plan:
 
   /* A record lives one day past its payment's hour, so a press this old could outlive the record of its double. */
   if (Date.now() - run.pressedAt > HOUR_MS) {
-    await released(facade, recipe);
+    await released(held, recipe);
     return toldRefused(run, new SendRefused('started-long-ago'));
   }
 
@@ -264,11 +313,10 @@ export async function balancedAndConfirmed(run: SendRun, doors: SendDoors, plan:
   tell({ name: 'confirm', facts });
   const choice = await run.choice();
   if (choice === 'cancel') {
-    await released(facade, recipe);
-    tell({ name: 'cancelled' });
-    return null;
+    await released(held, recipe);
+    return toldCancelled(run);
   }
-  return { facade, recipe, facts, ttl, before };
+  return { facade, inHand, recipe, facts, ttl, before };
 }
 
 /** What the second step hands on: the signed recipe and its proved transaction. */
@@ -281,8 +329,9 @@ export interface Proven {
 export async function authorisedAndProven(
   run: SendRun,
   doors: SendDoors,
-  { facade, recipe }: Confirmed
+  confirmed: Confirmed
 ): Promise<Proven | null> {
+  const { facade, recipe, inHand } = confirmed;
   const { enterStage } = run;
   /* Signed after the person says yes, since a signature is the authorisation, and before proving, since
    * `finalizeRecipe` binds the intent and a bound intent takes no signature. */
@@ -291,7 +340,7 @@ export async function authorisedAndProven(
   try {
     signed = await facade.signRecipe(recipe, doors.signSegment());
   } catch (cause) {
-    await released(facade, recipe);
+    await released(confirmed, recipe);
     return toldRefused(run, new SendRefused('went-wrong', { cause }));
   }
 
@@ -299,7 +348,7 @@ export async function authorisedAndProven(
    * so the wallet checks before spending minutes on a proof. */
   const unsigned = unsignedUnshieldedInputs(signed);
   if (unsigned > 0) {
-    await released(facade, recipe);
+    await released(confirmed, recipe);
     return toldRefused(
       run,
       new SendRefused('went-wrong', { cause: new Error(`${unsigned} of its inputs carry no signature`) })
@@ -312,6 +361,7 @@ export async function authorisedAndProven(
   try {
     finalized = await facade.finalizeRecipe(signed);
   } catch (cause) {
+    inHand.over();
     return toldRefused(run, new SendRefused('went-wrong', { cause }));
   }
 
@@ -322,7 +372,7 @@ export async function authorisedAndProven(
       blockData: signed.blockData ?? recipe.blockData
     });
   } catch (cause) {
-    await released(facade, finalized);
+    await released(confirmed, finalized);
     return toldRefused(run, new SendRefused('went-wrong', { cause }));
   }
   return { signed, finalized };
@@ -332,17 +382,21 @@ export async function authorisedAndProven(
 async function writtenDownFirst(
   run: SendRun,
   doors: SendDoors,
-  { facade, facts, ttl, before }: Confirmed,
+  confirmed: Confirmed,
   finalized: Proven['finalized'],
-  identifiers: readonly string[]
+  asked: Required<SendAsked>
 ): Promise<boolean> {
-  const { kind, recipientBech32: to, stars, feeSpecks } = facts;
-  const draft = { identifiers, kind, recipientBech32: to, stars, feeSpecks, ttlAt: ttl.getTime() };
+  const { facts, before, inHand } = confirmed;
+  const { recipientBech32: to, stars, feeSpecks } = facts;
   try {
-    await doors.pending.write(draft, before);
-    return true;
+    const [key = ''] = asked.identifiers;
+    await doors.pending.write({ ...asked, recipientBech32: to, stars, feeSpecks }, before);
+    /* A wallet that is ending sends nothing more, so the record of this payment is taken back. */
+    if (inHand.leaves()) return true;
+    await doors.pending.takeBack(key);
+    throw new Error('the wallet was closed before the payment left');
   } catch (e) {
-    await released(facade, finalized);
+    await released(confirmed, finalized);
     toldRefused(run, asRefusal(e, 'not-saved'));
     return false;
   }
@@ -356,13 +410,8 @@ function settledOnRecord({ pending }: SendDoors, key: string, outcome: PendingOu
 }
 
 /** Final says a block holds the payment, not that its own part held: the chain shows that a moment later, or null. */
-async function shownOnceFinal(
-  chain: ChainReader | undefined,
-  identifiers: readonly string[]
-): Promise<PendingOutcome | null> {
-  if (chain === undefined) return null;
-  /* No block time is handed over, so only a payment that was found is judged here. */
-  const look = async () => outcomeOfAnswer({ ttlAt: 0 }, await answerFor(identifiers, chain.status), null);
+async function shownOnceFinal(chain: ChainReader, send: SendAsked): Promise<PendingOutcome | null> {
+  const look = async () => endShownBy(await answerFor(send.identifiers, chain.status), send);
   const watch = watchedOnTheChain(look, ONCE_FINAL_LOOK_EVERY_MS);
   const first = look().then((seen) => seen ?? watch.answered);
   const shown = await withinItsTime(first, SHOWN_ONCE_FINAL_MS, () => null);
@@ -378,60 +427,62 @@ export async function submittedAndWatched(
   { finalized }: Proven
 ): Promise<void> {
   const { tell, enterStage, leaveStages, stopWatching } = run;
-  const { facade, facts, ttl } = confirmed;
+  const { facade, facts, ttl, inHand } = confirmed;
   /* From here a transaction can land without this wallet hearing: only a refusal at the node's door is told as failed,
    * any other failure as not known yet. */
   enterStage('submitting');
   const quietMs = doors.submitQuietMs ?? SUBMIT_QUIET_MS;
-  const identifiers = await readOrRelease(facade, finalized, () => identifiersOf(finalized));
-  const ttlAt = ttl.getTime();
+  const { feeSpent, ...asked } = await readOrRelease(confirmed, finalized, async () => {
+    const { progress } = await firstValueFrom(facade.dust.state);
+    return {
+      identifiers: identifiersOf(finalized),
+      kind: facts.kind,
+      parts: partsPaying(finalized),
+      ttlAt: ttl.getTime(),
+      feeSpent: dustCoinsSpentBy(carriedBy(finalized)),
+      fromBlock: String(progress.highestIndex)
+    };
+  });
+  const { identifiers } = asked;
+  const send = { ...asked, feeSpent: feeSpent.map(String) };
   const pendingKey = identifiers[0] ?? '';
-  if (!(await writtenDownFirst(run, doors, confirmed, finalized, identifiers))) return;
+  if (!(await writtenDownFirst(run, doors, confirmed, finalized, send))) return;
+  if ((await doors.saveNow?.()) === false)
+    doors.pending.leftUnsaved(pendingKey).catch((cause: unknown) => {
+      console.warn('That a payment left unsaved could not be written down.', cause);
+    });
 
-  /* Once the outcome is not known, the chain is asked by identifier until it answers or the TTL has passed;
-   * leaving the screen stops only this watcher, and the home screen carries on. */
-  let settled = false;
+  /* Once the outcome is not known, the payment is looked for until it is; leaving the screen stops only this watcher, and the
+   * home screen carries on. */
+  let ended: PendingOutcome | null = null;
   const settleAs = (outcome: PendingOutcome, details?: string): void => {
-    settled = true;
+    ended = outcome;
     stopWatching();
     leaveStages();
     settledOnRecord(doors, pendingKey, outcome);
-    if (outcome.name === 'sent') {
-      tell({ name: 'sent', txId: pendingKey, facts });
-    } else if (outcome.name === 'unconfirmed') {
-      tell({ name: 'unconfirmed', identifiers, facts });
-    } else {
-      tell({
-        name: 'failed',
-        identifiers,
-        facts,
-        message: outcome.reason,
-        ...(details === undefined ? {} : { details })
-      });
-    }
+    tell(toldAs(outcome, identifiers, facts, details));
   };
   const startWatching = (): void => {
-    if (run.watching() || run.detached() || !doors.chain) return;
-    const chain = { ...doors.chain, now: Date.now };
-    const watch = watchedOnTheChain(() => lookedAt({ ttlAt, identifiers }, chain), doors.watchEveryMs ?? LOOK_EVERY_MS);
+    if (run.watching() || run.detached()) return;
+    const lookAt = whatBecameOf(send, doors.chain);
+    const wallet = { facade, dustReadings: doors.dustReadings ?? (() => []) };
+    const watch = watchedOnTheChain(() => lookAt(wallet), doors.watchEveryMs ?? LOOK_EVERY_MS);
     run.watchUntil(watch.stop);
     void watch.answered.then((outcome) => {
       settleAs(outcome);
     });
   };
 
-  const notKnownYet = (told: {
-    readonly message: string;
-    readonly code?: 'final';
-    readonly details?: string;
-  }): void => {
+  const notKnownYet = (told: { readonly message: string; readonly details?: string }): void => {
     /* The stage's clock is stopped first, or its next tick would take these words off the screen. */
     leaveStages();
     tell({ name: 'unknown', identifiers, facts, stillWaiting: true, ...told });
     startWatching();
   };
+  /* What the network showed stands: a later answer of the submission never replaces it. */
+  const isShown = (): boolean => ended !== null && isFinal(ended);
 
-  const submitted = facade.submitTransaction(finalized);
+  const submitted = facade.submitTransaction(finalized).finally(inHand.over);
   const quiet = setTimeout(() => {
     notKnownYet({
       message:
@@ -442,36 +493,61 @@ export async function submittedAndWatched(
   try {
     await submitted;
     clearTimeout(quiet);
-    /* What the chain showed stands: a later answer of the submission never replaces it. */
-    if (settled) return;
-    const shown = await shownOnceFinal(doors.chain, identifiers);
-    if (settled) return;
-    if (shown === null)
-      notKnownYet({ code: 'final', message: 'The node called the payment final and the chain shows none.' });
-    else settleAs(shown);
+    if (isShown()) return;
+    const shown = await shownOnceFinal(doors.chain, send);
+    if (!isShown()) settleAs(shown ?? { name: 'sent', at: Date.now(), unseen: true });
   } catch (e) {
     clearTimeout(quiet);
-    if (settled) return;
+    if (isShown()) return;
     const refusal = poolRefusalOf(e);
+    if (refusal !== null) doors.refused?.(refusal, feeSpent);
     const rejection = submissionRejectionOf(e);
     const back = refusal !== null && e === rejection && (await releasedByTheWallet(facade, identifiers));
     if (refusal?.when === 'at-the-door') {
       settleAs({ name: 'failed', at: Date.now(), reason: notIncludedWords(rejection, back) }, describeFailure(e));
       return;
     }
-    notKnownYet({
-      message:
-        (refusal === null
-          ? 'This payment was handed to the network, but no answer came back. '
-          : 'The network took this payment in and then let go of it, but it may still go through. ') +
-        'Whether the money moved is not known yet. ' +
-        (back
-          ? 'The money shows in this wallet again for now, and leaves it if the payment goes through. '
-          : 'The money for this payment stays held in this wallet until the answer is known, so your balance may ' +
-            'leave it out for now. ') +
-        'Do not send it again. The wallet checks while it is open and shows the result on the home screen.',
-      details: describeFailure(e)
-    });
+    if (ended === null)
+      notKnownYet({
+        message: notKnownWords({ letGo: refusal !== null, back }),
+        details: describeFailure(e)
+      });
+  }
+}
+
+/** How a payment ended, as its own screen tells it. */
+function toldAs(
+  outcome: PendingOutcome,
+  identifiers: readonly string[],
+  facts: SendFacts,
+  details: string | undefined
+): SendState {
+  switch (outcome.name) {
+    case 'sent':
+      return {
+        name: 'sent',
+        txId: identifiers[0] ?? '',
+        facts,
+        ...(outcome.unseen === true && { unseen: true })
+      };
+    case 'failed':
+      return {
+        name: 'failed',
+        identifiers,
+        facts,
+        message: outcome.reason,
+        ...(details !== undefined && { details })
+      };
+    case 'never':
+      return { name: 'never', identifiers, facts };
+    case 'unconfirmed':
+    case 'let-go':
+      return {
+        name: 'unconfirmed',
+        identifiers,
+        facts,
+        ...(outcome.name === 'unconfirmed' && outcome.feeGone === true && { feeGone: true })
+      };
   }
 }
 

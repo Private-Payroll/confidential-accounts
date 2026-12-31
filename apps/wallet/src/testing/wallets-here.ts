@@ -86,11 +86,11 @@ export async function aSecondTab(browser: TestBrowser, secret: Secret) {
   vi.resetModules();
   const theirs = await import('vaults-web-shared/the-wallets-store.js');
   const pending = await import('../chain/pending.js');
-  const { startSend } = await import('../chain/send.js');
+  const { runSend } = await import('../chain/send-engine.js');
   const store = theirs.openTheStore(() => browser.factory);
   await store.ready();
   await store.openRoot(walletIdOf(secret));
-  return { ...pending, startSend, store };
+  return { ...pending, runSend, store };
 }
 
 /** The one row of a kind that keeps a single one for a wallet, or undefined. */

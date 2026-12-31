@@ -7,12 +7,19 @@ import {
   provingServiceNamed
 } from 'vaults-core/midnight/company-prover-record.js';
 
-import { saysNothingWasSent } from './hand-over.js';
+import {
+  PROOF_NOT_TAKEN,
+  proofWasRefused,
+  refusedBeforeSending,
+  refusedForItsProof,
+  saysNothingWasSent
+} from './hand-over.js';
 import { PersonPaidAlready } from './line-paid-here.js';
 import {
   ProofServerFailed,
   type ProofServerFailure,
   proofServerFailureOf,
+  serverNotAsked,
   wasSentNothing
 } from './proof-server-failed.js';
 import { PaymentLandedUnrecorded } from './vault-payment-in-flight.js';
@@ -110,6 +117,16 @@ export const sentHere = async (
     throw e;
   }
 };
+
+/** What stopped a payment's send: where a server had proved it, at `provedAt`, a refused proof points at the page's own box. */
+export const badProofPointedOn = (e: unknown, provedAt: string | undefined): unknown =>
+  provedAt === undefined || !proofWasRefused(e)
+    ? e
+    : refusedForItsProof(
+        refusedBeforeSending(
+          new Error(`${PROOF_NOT_TAKEN}. Tick "Prove on this device this time" and pay again.`, { cause: e })
+        )
+      );
 
 /** What an act decides where its payments are proved with. */
 export interface ProvingDoors {
@@ -218,7 +235,7 @@ export const paymentsProving = (doors: ProvingDoors): PaymentsProving => {
       checked?.(built);
       return { built, provedAt: at };
     } catch (e) {
-      if (wasSentNothing(proofServerFailureOf(e))) nowHeld(leaf, before);
+      if (wasSentNothing(proofServerFailureOf(e)) || serverNotAsked(e)) nowHeld(leaf, before);
       throw e;
     } finally {
       doors.working?.(null);
