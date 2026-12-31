@@ -16,7 +16,9 @@ import type { PendingOutcome } from '../chain/send-record.js';
 import { beingMade } from '../chain/sends-being-made.js';
 import type { FollowsSends } from '../chain/sends-followed-here.js';
 import { NETWORK } from '../config.js';
+import { wordsHref } from '../routes.js';
 import { aBrowserWith } from '../testing/open-wallet.js';
+import { openReceive } from '../testing/receive-opened.js';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
 import { aFreshBrowser, aSecondTab, aWalletHere } from '../testing/wallets-here.js';
 import { Home } from './home.js';
@@ -27,8 +29,8 @@ import { PendingSendsCard } from './home-payments.js';
 /* Under jsdom only the npm `buffer` polyfill, which a browser gets as well, passes the crypto libraries' `Uint8Array` checks. */
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
-const NOTICE = /If you lose this device, the money in this wallet is gone/;
-const TICK = /Account secured/;
+const NOTICE = 'This wallet has no way back yet.';
+const TICK = 'This wallet has recovery pieces';
 
 const PLACEMENTS: readonly Placement[] = [
   { label: 'My Google account', holder: 'google:me' },
@@ -76,11 +78,11 @@ describe('the home screen and the standing notice', () => {
     expect(screen.getByText(TICK)).toBeTruthy();
     expect(screen.queryByText(NOTICE)).toBeNull();
     /* RED WHEN: pieces that cannot be asked and pieces not asked yet are told in the same words, or either reads as fine. */
-    expect(screen.getAllByText(/unknown — can’t be checked/)).toHaveLength(1);
+    expect(screen.getAllByText(/unknown, can’t be checked/)).toHaveLength(1);
     expect(screen.getAllByText(/not yet checked/)).toHaveLength(1);
   });
 
-  it('renders the notice — not a blank page — over a garbage record', () => {
+  it('renders the notice, not a blank page, over a garbage record', () => {
     const secret = newSecret();
     localStorage.setItem(
       'midnight-identity:secured',
@@ -96,10 +98,10 @@ describe('the home screen and the standing notice', () => {
   });
 
   /* The two addresses sit in the receive dialog, which is portalled to `document.body`. */
-  it('shows both ends of BOTH addresses — two kinds', () => {
+  it('shows both ends of both addresses, two kinds', () => {
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
-    fireEvent.click(screen.getByText('Receive'));
+    openReceive();
     const shielded = document.querySelector('[data-addr="shielded"] .address-short');
     expect(shielded?.querySelector('.net')?.textContent).toMatch(new RegExp(`^mn_shield-addr_${NETWORK}1$`));
     expect(shielded?.querySelectorAll('.end')).toHaveLength(2);
@@ -110,16 +112,6 @@ describe('the home screen and the standing notice', () => {
 });
 
 describe('the third state, and the partial map', () => {
-  it('just recovered with no record: says it does not know, never that the money is gone', () => {
-    /* RED WHEN: a person who has just proved their pieces is told that their account exists only in this browser. */
-    const secret = newSecret();
-    render(<Home identity={identityFromSecret(secret)} secret={secret} justRecovered />);
-    expect(screen.queryByText(NOTICE)).toBeNull();
-    expect(screen.queryByText(TICK)).toBeNull();
-    expect(screen.getByText(/just put back from its pieces/)).toBeTruthy();
-    expect(screen.getByText(/cannot tell you whether the account is secured/)).toBeTruthy();
-  });
-
   it('an ARRIVED account: says the answer lives on the other machine, durably', async () => {
     /* RED WHEN: a paired browser says the account exists only here, or ticks pieces it knows nothing of, after a reload as well. */
     const secret = newSecret();
@@ -128,10 +120,10 @@ describe('the third state, and the partial map', () => {
     expect(screen.queryByText(NOTICE)).toBeNull();
     expect(screen.queryByText(TICK)).toBeNull();
     expect(screen.getByText(/arrived from another device on/)).toBeTruthy();
-    expect(screen.getByText(/This browser cannot tell, and does not\s+guess/)).toBeTruthy();
+    expect(screen.getByText(/This browser cannot tell, and does not guess/)).toBeTruthy();
   });
 
-  it("a FOREIGN arrival record borrows nobody's history — the notice stands", async () => {
+  it("a FOREIGN arrival record borrows nobody's history, the notice stands", async () => {
     /* The same discipline on the arrival fact: it names its account by
      * fingerprint and is null for any other. */
     await aWalletHere({ secret: newSecret(), arrived: 'paired' });
@@ -157,8 +149,9 @@ describe('the third state, and the partial map', () => {
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     expect(screen.getByText(TICK)).toBeTruthy();
     expect(screen.queryByText(NOTICE)).toBeNull();
-    expect(screen.getByText(/put back from 3\s+pieces fetched from where they were placed/)).toBeTruthy();
-    expect(screen.getByText(/there may be others this browser does not\s+know about/)).toBeTruthy();
+    expect(
+      screen.getByText(/put back from 3 pieces\. There may be others this browser does not know about/u)
+    ).toBeTruthy();
     /* And a partial map never claims the wizard's evidence. */
     expect(screen.queryByText(/read back from\s+its card/)).toBeNull();
   });
@@ -178,11 +171,11 @@ describe('an older set of pieces', () => {
       paper: null
     });
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
-    expect(screen.getByText(/One earlier set was replaced — its pieces still work/)).toBeTruthy();
+    expect(screen.getByText('An earlier set was replaced, and its pieces still work.')).toBeTruthy();
   });
 });
 
-describe('THE CARRIED QUESTION — a pending send lives on the home screen', () => {
+describe('THE CARRIED QUESTION, a pending send lives on the home screen', () => {
   const secret = newSecret();
   const records = sendRecordsFor(secret, 0);
   const paid = (key = 'idA') =>
@@ -473,11 +466,11 @@ describe('the order Home reads in, and the two rules inside it', () => {
     await placePieces(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION);
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     expect(screen.queryByText(NOTICE)).toBeNull();
-    /* Not merely hidden — gone, so nothing is pushing the balance down. */
+    /* Not merely hidden: gone, so nothing is pushing the balance down. */
     expect(document.querySelector('[data-hero]')).not.toBeNull();
   });
 
-  it('SEND IS A LINK AND NEVER A POPUP — one surface approves anything that moves money', () => {
+  it('SEND IS A LINK AND NEVER A POPUP: one surface approves anything that moves money', () => {
     /* RED WHEN: Send opens a dialog here in place of the send screen, a second way to approve. */
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
@@ -487,16 +480,17 @@ describe('the order Home reads in, and the two rules inside it', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it('Receive IS a popup, and it moves nothing — no form, no approval, no way to spend', () => {
+  it('Receive IS a popup, and it moves nothing: no form, no approval, no way to spend', () => {
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
-    fireEvent.click(screen.getByText('Receive'));
+    openReceive();
     const panel = document.querySelector('[role="dialog"]')!;
     expect(panel).not.toBeNull();
-    /* RED WHEN: the receive panel takes an amount, submits anything or links out of itself. */
+    /* RED WHEN: the receive panel takes an amount, submits anything, or links to more than the wallet's own words. */
     expect(panel.querySelectorAll('form')).toHaveLength(0);
     expect(panel.querySelectorAll('input')).toHaveLength(0);
-    expect(panel.querySelectorAll('a[href]')).toHaveLength(0);
+    const links = [...panel.querySelectorAll('a[href]')].map((link) => link.getAttribute('href'));
+    expect(links).toEqual([wordsHref(walletIdOf(secret))]);
     /* And both payable addresses are in it. */
     expect(panel.querySelector('[data-addr="unshielded"]')).not.toBeNull();
     expect(panel.querySelector('[data-addr="shielded"]')).not.toBeNull();
@@ -523,7 +517,7 @@ describe('the order Home reads in, and the two rules inside it', () => {
     expect(screen.getByText('Contacts').closest('a')?.getAttribute('href')).toBe('#/address-book');
   });
 
-  it('recent activity says it has not ASKED — never that there are no payments', () => {
+  it('recent activity says it has not ASKED, never that there are no payments', () => {
     /* RED WHEN: the screen says there are no payments, when nothing has read them. */
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
@@ -546,7 +540,7 @@ describe('the device card says the one true thing, and never a roster', () => {
     expect(card.textContent).not.toMatch(COUNT);
   });
 
-  it('an account PAIRED here says LINKED — never created, because it was not', async () => {
+  it('an account PAIRED here says LINKED, never created, because it was not', async () => {
     const secret = newSecret();
     await aWalletHere({ secret: secret, arrived: 'paired' });
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
@@ -556,14 +550,14 @@ describe('the device card says the one true thing, and never a roster', () => {
     expect(card.textContent).not.toMatch(COUNT);
   });
 
-  it('a RECOVERED account — no record either way — says NOTHING rather than a wrong date', () => {
+  it('a RECOVERED account, no record either way, says NOTHING rather than a wrong date', () => {
     /* RED WHEN: a recovered browser, which holds no such record, says anything of when it got the account. */
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
     expect(screen.queryByLabelText('When this browser got this account')).toBeNull();
   });
 
-  it("a FOREIGN creation record borrows nobody's history — the same rule as arrival", async () => {
+  it("a FOREIGN creation record borrows nobody's history: the same rule as arrival", async () => {
     await aWalletHere({ secret: newSecret() });
     const mine = newSecret();
     render(<Home identity={identityFromSecret(mine)} secret={mine} />);
@@ -667,7 +661,7 @@ describe('the home screen names its network only through the network record', ()
     expect(recorded.endpoints?.faucet).toBeTruthy();
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
-    fireEvent.click(screen.getByText('Receive'));
+    openReceive();
     const popup = document.querySelector('[role="dialog"]')!;
     /* RED WHEN the sentence writes a network by a literal ("the stagenet
      * faucet") instead of the record's label. */

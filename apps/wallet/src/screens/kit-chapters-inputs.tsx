@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
 import { Button, Card, CardContent, EmptyState, Input, Label, Section } from 'vaults-ui';
 import { Textarea } from 'vaults-ui/components/textarea';
-import { GLYPH, Glyph } from '../glyphs.js';
+
 import { RowItem, RowItems, ShortcutTile, ShortcutTiles } from '../components/rows.js';
 import { StatusAlert, StatusBadge } from '../components/status.js';
-import { ALERT_TONES } from './kit-specimens.js';
+import { GLYPH, Glyph } from '../glyphs.js';
 import { Chapter, Spec } from './kit-parts.js';
+import { ALERT_TONES } from './kit-specimens.js';
 import { NETWORK_LABEL } from './network-words.js';
 
 export function FieldsChapter(): ReactNode {
@@ -15,7 +16,7 @@ export function FieldsChapter(): ReactNode {
         id="fields"
         title="Input, Textarea and Label"
         says="A label is a caption above its field, never beside it. The error state is
-              aria-invalid — the attribute is the fact and the colour follows it."
+              aria-invalid: the attribute is the fact and the colour follows it."
       >
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
           <Spec label="default">
@@ -25,7 +26,7 @@ export function FieldsChapter(): ReactNode {
             <Input id="k-default" placeholder="0.0000" />
           </Spec>
 
-          <Spec label="mono — addresses, identifiers, piece bytes">
+          <Spec label="mono: addresses, identifiers, piece bytes">
             <Label htmlFor="k-mono" className="mb-2">
               Pay to
             </Label>
@@ -36,7 +37,7 @@ export function FieldsChapter(): ReactNode {
             />
           </Spec>
 
-          <Spec label="aria-invalid — with the message beside it">
+          <Spec label="aria-invalid, with the message beside it">
             <Label htmlFor="k-bad" className="mb-2">
               Amount
             </Label>
@@ -51,7 +52,7 @@ export function FieldsChapter(): ReactNode {
               Network
             </Label>
             <Input id="k-dis" disabled defaultValue="Not available yet" />
-            <Input className="mt-2" readOnly defaultValue="Read-only — shown, not editable" />
+            <Input className="mt-2" readOnly defaultValue="Read-only: shown, not editable" />
           </Spec>
 
           <Spec label="textarea" className="md:col-span-2">
@@ -73,13 +74,12 @@ export function AlertsChapter(): ReactNode {
         id="alerts"
         title="Alert"
         says="Four severities. The amber one lives here, and it states what is at risk rather
-              than what is undone — which is why it does not read as a nag and why it has no
+              than what is undone, which is why it does not read as a nag and why it has no
               close button."
       >
         <div className="flex flex-col gap-3">
-          <StatusAlert tone="warning" title="If you lose this device your money is gone" role={null}>
-            Nobody can recover it, including us. Cutting your account into pieces takes about five minutes and a
-            printer.
+          <StatusAlert tone="warning" title="This wallet has no way back yet." role={null}>
+            If you lose your passkey or this device, or clear this browser’s data, you may lose this money for good.
           </StatusAlert>
 
           {ALERT_TONES.map((tone) => (
@@ -89,11 +89,11 @@ export function AlertsChapter(): ReactNode {
           ))}
 
           <StatusAlert tone="danger" title="A payment did not go through" role={null}>
-            <p className="m-0">The reason is printed verbatim and is never blank — that is the rule.</p>
+            <p className="m-0">The reason is printed verbatim and is never blank: that is the rule.</p>
           </StatusAlert>
 
           <StatusAlert tone="info" role={null}>
-            An alert with no title — body only.
+            An alert with no title, body only.
           </StatusAlert>
         </div>
       </Chapter>
@@ -138,7 +138,7 @@ export function ListRowsChapter(): ReactNode {
         id="rows"
         title="ListRow"
         says="A row that navigates is a link, a row that acts is a button, and a row that only
-              displays is neither — so it is not a focus stop that does nothing."
+              displays is neither, so it is not a focus stop that does nothing."
       >
         <Card>
           <CardContent>
@@ -169,8 +169,8 @@ export function ListRowsChapter(): ReactNode {
               />
               <RowItem
                 title="A row that only displays"
-                subtitle="No href and no handler — not in the tab order"
-                trailing="—"
+                subtitle="No href and no handler, so not in the tab order"
+                trailing="-"
               />
               <RowItem title="The current row" subtitle="aria-current" current onClick={() => undefined} />
               <RowItem title="A disabled row" subtitle="Not pressable" disabled onClick={() => undefined} />
@@ -190,7 +190,7 @@ export function SectionChapter(): ReactNode {
         title="Section"
         says="A titled region of a page. It is a real <section> with a real <h2> and
               aria-labelledby, so a screen reader's landmark list is a way to skip to the
-              part you want — which a div with a bold paragraph on top is not."
+              part you want, which a div with a bold paragraph on top is not."
       >
         <div className="grid gap-6 md:grid-cols-2">
           <Spec label="tone: default" badge={<StatusBadge>no box</StatusBadge>}>
@@ -249,7 +249,7 @@ export function ActionTilesChapter(): ReactNode {
         id="action-tiles"
         title="ActionTile"
         says="An entry point into something, as a tile. One that NAVIGATES is a link; one that
-              ACTS is a button — and on Home that distinction is load-bearing, because Send is
+              ACTS is a button, and on Home that distinction is load-bearing, because Send is
               a link and one surface approves anything that moves money."
       >
         <ShortcutTiles>
@@ -258,20 +258,16 @@ export function ActionTilesChapter(): ReactNode {
             glyph={GLYPH.send}
             tone="accent"
             label="A tile that navigates"
-            says="An anchor — openable in a new tab"
+            says="An anchor, openable in a new tab"
           />
           <ShortcutTile
             onClick={() => undefined}
             glyph={GLYPH.receive}
             tone="accent"
             label="A tile that acts"
-            says="A button — Space and Enter both work"
+            says="A button: Space and Enter both work"
           />
-          {/* THE SPECIMEN CARRIES THE PHRASE THE WALLET USES, because the
-           * gallery is what the next screen is copied from. `Coming soon` is
-           * what a planned feature is called — `screens/explore.tsx` carries
-           * the decision — and a specimen still reading `Not built yet` is
-           * how the losing phrase gets copied back in. */}
+          {/* The words every planned feature is called by, since the next screen is copied from here. */}
           <ShortcutTile onClick={() => undefined} glyph={GLYPH.earn} label="A quiet tile" says="Coming soon" />
           <ShortcutTile
             href="#/kit"

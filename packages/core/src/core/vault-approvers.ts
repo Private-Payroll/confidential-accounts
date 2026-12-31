@@ -95,10 +95,14 @@ export const approversOf = (roster: ApproverRoster, vault: Hex): number =>
   [...roster.seats.values()].filter((r) => mayApproveOn(r, vault)).length;
 
 /** How many approvals a vault's own bar asks for: its threshold where it has one, the company's where it does not. */
-const thresholdOf = (roster: ApproverRoster, vault: Hex): number => {
-  for (const [v, n] of roster.vaultThresholds) if (same(v, vault)) return n;
-  return roster.threshold;
-};
+export const thresholdOf = (held: Pick<BarsHeld, 'approvals' | 'vaultThresholds'>, vault: string): number =>
+  held.vaultThresholds.find((own) => same(own.vault as Hex, vault as Hex))?.threshold ?? held.approvals;
+
+/** The same bars, out of a roster. */
+const barsIn = (roster: ApproverRoster): Pick<BarsHeld, 'approvals' | 'vaultThresholds'> => ({
+  approvals: roster.threshold,
+  vaultThresholds: [...roster.vaultThresholds].map(([vault, threshold]) => ({ vault, threshold }))
+});
 
 /** How many approvals a vault's runs need at least: the higher of its bar and its policy's top band, plus one for each
  * signer removed while one of its runs is open. */
@@ -106,7 +110,7 @@ export const barOf = (roster: ApproverRoster, vault: Hex): number => {
   let band = 0;
   for (const [v, n] of roster.bands ?? []) if (same(v, vault)) band = Math.max(band, n);
   const open = [...(roster.openRuns ?? [])].some((v) => same(v, vault));
-  return Math.max(thresholdOf(roster, vault), band) + (open ? (roster.removals ?? 0) : 0);
+  return Math.max(thresholdOf(barsIn(roster), vault), band) + (open ? (roster.removals ?? 0) : 0);
 };
 
 /** The key the seat an invitation adds is counted under: not a leaf, so it is never one the chain holds. */
@@ -455,9 +459,8 @@ export interface BarsHeld {
  * for a vault raised past the policy bar or lowered (`setVaultThreshold`). */
 export const thresholdCarryBar = (change: ThresholdChange, held: BarsHeld): number => {
   if (change.kind === 'threshold') return held.approvals;
-  const row = held.vaultThresholds.find((v) => same(v.vault as Hex, change.vault));
   const policyBar = held.policyBar ?? held.approvals;
-  const vaultBar = row === undefined ? held.approvals : row.threshold;
+  const vaultBar = thresholdOf(held, change.vault);
   return change.threshold > policyBar || change.threshold < vaultBar
     ? Math.max(held.approvals, held.seatBar)
     : held.approvals;

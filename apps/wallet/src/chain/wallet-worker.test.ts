@@ -3,6 +3,7 @@
 import { WalletFacade } from '@midnightntwrk/wallet-sdk';
 import { DustWalletState } from '@midnightntwrk/wallet-sdk-dust-wallet';
 import { UnshieldedWalletState } from '@midnightntwrk/wallet-sdk-unshielded-wallet';
+import { testPasskey } from 'midnight-identity/store/browser-store.test-support';
 import { BehaviorSubject } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -120,7 +121,9 @@ describe('the balances of an account', () => {
     again.letGo();
     await again.answer;
     /* RED WHEN: a wallet saved half read shows, the next time, what it had counted as if it were the figure of then. */
-    expect(await worker.ask('saved', { account: 0, keys: publicKeysOf(here.open, 0) }).answer).toBeNull();
+    expect(await worker.ask('saved', { account: 0, keys: publicKeysOf(here.open, 0) }).answer).toMatchObject({
+      shielded: null
+    });
     expect((await here.saved())?.asOf).toMatchObject({ shielded: null, unshielded: expect.any(Number) });
   });
 
@@ -182,7 +185,11 @@ describe('the figures the list shows', () => {
     const asked = here.indexer.asked.length;
     const init = vi.spyOn(WalletFacade, 'init');
     const figure = await worker.ask('saved', { account: 0, keys: publicKeysOf(here.open, 0) }).answer;
-    expect(figure).toEqual({ balances: {}, asOf: expect.any(Number) });
+    /* RED WHEN: the public money of an account that is not open is left out of the list. */
+    expect(figure).toEqual({
+      shielded: { balances: {}, asOf: expect.any(Number) },
+      unshielded: { balances: { [NIGHT_UNSHIELDED_RAW]: 12_000n }, asOf: expect.any(Number) }
+    });
     /* RED WHEN: opening the list reads the chain for every account, or starts a wallet for each. */
     expect(here.indexer.asked).toHaveLength(asked);
     expect(init).not.toHaveBeenCalled();
@@ -502,7 +509,7 @@ describe('the end of a worker', () => {
 
 it('a wallet forgotten in another tab ends here, and leaves no row however long this tab stays', async () => {
   const tab = here.browser.tab();
-  const id = await tab.landWallet({ root: here.secret, arrived: 'made', passkeys: [], seen: [] });
+  const id = await tab.landWallet({ root: here.secret, arrived: 'made', passkeys: [testPasskey('first')], seen: [] });
   expect(id).toBe(here.open.walletId);
   const worker = theWorker();
   const told = balances(worker);

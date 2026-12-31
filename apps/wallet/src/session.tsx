@@ -1,17 +1,27 @@
 // What this browser holds, and the passkey ceremonies that change it, for every screen.
-import type { ChallengeStore, RecoverySession, Secret } from 'midnight-identity';
+import type { ChallengeStore, RecoverySession } from 'midnight-identity';
 import { MemoryChallengeStore } from 'midnight-identity';
 import type { ReactNode } from 'react';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useText } from 'vaults-ui';
 
 import { openWalletId } from './accounts/wallets-held.js';
+import { useAnotherPasskey } from './session/another-passkey.js';
+import type { ArrivingRoot } from './session/arriving.js';
+import type { AskAgain } from './session/ask-again.js';
+import { isInUse, useAskAgain } from './session/ask-again.js';
 import type { Hand } from './session/hand.js';
+import type { IdleLock } from './session/idle-clock.js';
+import { useIdleClock } from './session/idle-clock.js';
 import { useKeptAgain } from './session/kept-again.js';
-import { useAdoptPasskey, useCreateAccount } from './session/landing.js';
+import { useCreateAccount } from './session/landing.js';
+import { phaseLocked, useLetGoOnceKept } from './session/locking.js';
+import type { OpenFor } from './session/open-for.js';
+import { useOpenFor } from './session/open-for.js';
 import type { HeldWalletView, PasskeyRefused, Phase } from './session/phase.js';
-import { derivePhase, useClosedWithItsRoot, useStoredAccountCheck } from './session/phase.js';
-import { useFinishPairing, useFinishRecovery, useGatheredPieces } from './session/recovering.js';
+import { derivePhase, useClosedWithItsRoot } from './session/phase.js';
+import type { Arriving, CameBack } from './session/recovering.js';
+import { useArriving, useGatheredPieces } from './session/recovering.js';
 import { useStoreFollowed } from './session/store-followed.js';
 import { useSwitching } from './session/switching.js';
 import { useUnlock } from './session/unlocking.js';
@@ -24,14 +34,22 @@ export interface Session {
   readonly busy: string | null;
   /** The last failure, cleared when a ceremony starts. */
   readonly error: string | null;
-  /** Why the last passkey opened nothing for a wallet the window named, else null. */
+  /** Why the last passkey opened nothing, else null. */
   readonly passkeyRefused: PasskeyRefused | null;
-  /** The name is taken before the call because a passkey cannot be renamed afterwards. */
-  createAccount(walletName?: string): Promise<void>;
+  /** Makes a wallet and answers which, or null. Its name is taken before, since a passkey cannot be renamed afterwards. */
+  createAccount(walletName?: string): Promise<string | null>;
+  /** The wallet that was made in this page, until its owner has been offered its words. */
+  readonly justMade: string | null;
+  wordsOffered(): void;
   /** `onlyTheOpenWallet` offers only its passkeys; `onlyThatWallet` also refuses any other wallet's. */
   unlock(options?: { onlyTheOpenWallet?: boolean; onlyThatWallet?: boolean }): Promise<void>;
-  /** Registers a new passkey for the stored wallet and opens it, keeping the wallet's name. */
-  adoptPasskey(): Promise<void>;
+  /** Asks for a passkey the open wallet has, before another is made; false when it was not used. */
+  allowAnotherPasskey(): Promise<boolean>;
+  readonly mayMakeAnother: boolean;
+  /** Takes that back; it goes by itself with the tab, and a minute after it was given. */
+  dropAnotherPasskey(): void;
+  /** Makes another passkey for the open wallet, once allowed; false when it was not made. */
+  makeAnotherPasskey(): Promise<boolean>;
   /** Lives across navigation but not a reload: enough pieces are the whole secret. */
   readonly recovery: RecoverySession | null;
   /** A second piece from one holder replaces the first; `replaced` names that holder. */
@@ -43,18 +61,26 @@ export interface Session {
     readonly replaced: string | null;
   };
   withdrawRecoveryPiece(holder: string): void;
-  /** Seals the rebuilt secret, then registers a passkey. A name typed here wins over one on record. */
-  finishRecovery(walletName?: string): Promise<void>;
-  /** Cancels and drops the gathered pieces. */
-  abandonRecovery(): void;
-  /** Returns to a clean start after a finished recovery. */
-  resetRecovery(): void;
-  /** True once the secret is sealed here, even if the passkey ceremony then failed. */
-  finishPairing(secret: Secret, walletName?: string): Promise<boolean>;
-  /** True once a pairing has landed a wallet. */
-  readonly paired: boolean;
-  /** Drops the keys from memory; the sealed copy stays. */
+  /** Drops the gathered pieces. */
+  dropPieces(): void;
+  /** A root that has come to this page and is not kept yet. It is kept, with a passkey, by `finishArriving` alone. */
+  readonly arriving: Arriving | null;
+  arrives(root: ArrivingRoot): void;
+  /** Makes its passkey, then keeps the wallet and opens it. A name typed here wins over one on record. */
+  finishArriving(walletName?: string): Promise<void>;
+  /** Drops the root; nothing in this browser has changed. */
+  stopArriving(): void;
+  /** The wallet that was brought here in this page, until its last screen is left. */
+  readonly cameBack: CameBack | null;
+  doneComingBack(): void;
+  /** Covers the wallet, and drops its keys from memory once the copy kept here is seen to open. */
   lock(): void;
+  /** Asks for the open wallet's passkey again; null when it was not used, and nothing has changed. */
+  readonly askAgain: AskAgain;
+  /** Opens a locked wallet for one thing, with one passkey for both; null when it was not used. */
+  readonly openFor: OpenFor;
+  /** The five minutes after which an open wallet locks itself. */
+  readonly idle: IdleLock;
   /** Forgets the open wallet; offered only where recovery cannot help. */
   startOver(): void;
 
@@ -74,7 +100,8 @@ export interface Session {
   tryAgain(): void;
 }
 
-const SessionContext = createContext<Session | null>(null);
+/** Exported for a screen's own test; every screen reads it through `useSession`. */
+export const SessionContext = createContext<Session | null>(null);
 
 // Every ceremony runs as: issue a challenge, prompt, take it once, verify, and only then write.
 export function SessionProvider({
@@ -100,31 +127,38 @@ export function SessionProvider({
     () => ({ challenges, sayNow, setPhase, setBusy, setError, setPasskeyRefused }),
     [challenges]
   );
-  const createAccount = useCreateAccount(hand);
+  const making = useCreateAccount(hand);
   const unlock = useUnlock(hand);
-  const adoptPasskey = useAdoptPasskey(hand);
-  const { setRecovery, ...pieces } = useGatheredPieces(hand);
-  const finishRecovery = useFinishRecovery(hand, pieces.recovery, setRecovery);
-  const pairing = useFinishPairing(hand);
+  const pieces = useGatheredPieces(hand);
+  const arriving = useArriving(hand, phase);
   const switching = useSwitching(hand, phase);
   const keptAgain = useKeptAgain(hand, phase);
   const tryAgain = useStoreFollowed(hand, phase, busy);
+  const askAgain = useAskAgain(hand, phase);
+  const openFor = useOpenFor(hand, phase);
+  const anotherPasskey = useAnotherPasskey(hand, phase, askAgain);
+  const idle = useIdleClock(isInUse(phase) ? phase.secret : null, () => {
+    setError(null);
+    setPhase((now) => phaseLocked(now, true));
+  });
+  useLetGoOnceKept(phase, setPhase);
   useClosedWithItsRoot(phase);
-  useStoredAccountCheck(phase, setPhase);
 
   const session: Session = {
     phase,
     busy,
     error,
     passkeyRefused,
-    createAccount,
+    ...making,
     unlock,
-    adoptPasskey,
-    finishRecovery,
     ...pieces,
-    ...pairing,
+    ...arriving,
+    ...anotherPasskey,
     ...switching,
     ...keptAgain,
+    askAgain,
+    openFor,
+    idle,
     tryAgain,
     walletId: openWalletId()
   };
@@ -134,6 +168,6 @@ export function SessionProvider({
 
 export function useSession(): Session {
   const session = useContext(SessionContext);
-  if (!session) throw new Error('useSession outside SessionProvider — a bug in the shell.');
+  if (!session) throw new Error('useSession outside SessionProvider: a bug in the shell.');
   return session;
 }

@@ -34,6 +34,7 @@ import {
   TableHeader,
   TableRow
 } from 'vaults-ui/components/table';
+
 import { GLYPH, Glyph } from '../glyphs.js';
 import { Chapter, Spec } from './kit-parts.js';
 
@@ -47,7 +48,7 @@ export function TableChapter(): ReactNode {
               page never scrolls sideways."
       >
         <Table>
-          <TableCaption>Where this account’s pieces are — an invented example.</TableCaption>
+          <TableCaption>Where this account’s pieces are: an invented example.</TableCaption>
           <TableHeader>
             <TableRow>
               <TableHead>Piece</TableHead>
@@ -60,7 +61,7 @@ export function TableChapter(): ReactNode {
             <TableRow>
               <TableCell>1</TableCell>
               <TableCell>A printed copy</TableCell>
-              <TableCell className="text-muted-foreground">Nothing — the paper is the lock</TableCell>
+              <TableCell className="text-muted-foreground">Nothing: the paper is the lock</TableCell>
               <TableCell className="text-right">21 Aug 2026</TableCell>
             </TableRow>
             <TableRow>
@@ -89,10 +90,10 @@ export function SkeletonChapter(): ReactNode {
         id="skeleton"
         title="Skeleton and Separator"
         says="A skeleton says something is arriving. When nothing is arriving, the honest failure
-              state has words — a skeleton must never be what a person is left looking at."
+              state has words: a skeleton must never be what a person is left looking at."
       >
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-          <Spec label="Skeleton — a balance card that has not answered yet">
+          <Spec label="Skeleton: a balance card that has not answered yet">
             <Card>
               <CardContent aria-busy="true">
                 <Skeleton className="h-3 w-24" />
@@ -102,7 +103,7 @@ export function SkeletonChapter(): ReactNode {
               </CardContent>
             </Card>
           </Spec>
-          <Spec label="Separator — horizontal and vertical">
+          <Spec label="Separator: horizontal and vertical">
             <div className="rounded-xl border border-border bg-card p-4">
               <p className="m-0 text-sm text-muted-foreground">Above the rule</p>
               <Separator className="my-3" />
@@ -158,7 +159,7 @@ export function TooltipChapter(): ReactNode {
           Restyled onto this repo’s tokens and nothing else: <code>bg-ink</code>/<code>text-bg</code> for shadcn’s{' '}
           <code>bg-foreground</code>/<code>text-background</code>; <code>rounded-tight</code> for{' '}
           <code>rounded-md</code>; and the shell’s own <code>shell-fade</code> for a set of animation utilities this
-          repo does not install. Every Radix part is as fetched — the original payload was printed in full before it was
+          repo does not install. Every Radix part is as fetched: the original payload was printed in full before it was
           written.
         </p>
       </Chapter>
@@ -172,7 +173,7 @@ export function DialogChapter(): ReactNode {
       <Chapter
         id="dialog"
         title="Dialog"
-        says="The component FETCHED — shadcn's dialog, on Radix. It is a BOTTOM
+        says="The component FETCHED: shadcn's dialog, on Radix. It is a BOTTOM
               SHEET below 900px and a centred panel above, which is the shape
               shell/account.tsx has shipped all along rather than a second one."
       >
@@ -192,7 +193,7 @@ export function DialogChapter(): ReactNode {
                 </DialogDescription>
               </DialogHeader>
               <p className="m-0 text-sm text-muted-foreground">
-                Nothing on this page does anything — this dialog holds text and a way out, and the way out is the
+                Nothing on this page does anything: this dialog holds text and a way out, and the way out is the
                 specimen.
               </p>
               <DialogFooter showCloseButton />
@@ -225,7 +226,7 @@ export function DialogChapter(): ReactNode {
         </div>
         <p className="muted small" style={{ marginTop: '1rem' }}>
           Eleven substitutions, all named in <code>kit/dialog.tsx</code> and measured against the installed Tailwind.{' '}
-          The one that matters: <code>data-[state=open]:bg-accent</code> EMITS A RULE here and it is the WRONG one —
+          The one that matters: <code>data-[state=open]:bg-accent</code> EMITS A RULE here and it is the WRONG one:
           shadcn means a neutral hover surface by <code>accent</code> and this repo means the indigo. Eleven of the
           payload’s class names emit nothing at all, six of them animation utilities from a package this repo does not
           install; the shell’s own <code>shell-fade</code> and <code>shell-rise</code>
@@ -242,7 +243,7 @@ export function SidebarChapter(): ReactNode {
       <Chapter
         id="sidebar"
         title="Sidebar"
-        says="The block FETCHED — shadcn's sidebar-07. What is drawn below is
+        says="The block FETCHED: shadcn's sidebar-07. What is drawn below is
               static: the live one is the app's frame, and it is looked at by opening the
               app rather than by visiting a workshop page."
       >
@@ -250,11 +251,8 @@ export function SidebarChapter(): ReactNode {
           {([false, true] as const).map((collapsed) => (
             <div
               key={String(collapsed)}
-              /* The block's own contract, set by hand rather than by the
-               * provider: `group` plus `data-collapsible` is what every
-               * `group-data-[collapsible=icon]` variant inside reacts to. That
-               * is the whole mechanism, and showing both states side by side is
-               * only possible because it is an ATTRIBUTE and not a hook. */
+              /* Folded by attribute, as every `group-data-[collapsible=icon]` rule inside reads it, so both states
+               * can be drawn side by side. */
               className="group rounded-xl border bg-sidebar text-sidebar-foreground"
               data-state={collapsed ? 'collapsed' : 'expanded'}
               data-collapsible={collapsed ? 'icon' : ''}
@@ -293,8 +291,8 @@ export function SidebarChapter(): ReactNode {
         <p className="muted small" style={{ marginTop: '1rem' }}>
           Every specimen here is a <code>&lt;span&gt;</code>, not a link or a button: nothing on this page navigates,
           and the live sidebar’s rows are anchors. The eight <code>--sidebar-*</code> colour roles the payload declares
-          were never admitted — the fetch’s own guard caught the write and restored <code>app.css</code> by hash. What
-          is above is this repository’s own tokens, and <code>kit/sidebar.tsx</code> lists all nine substitutions.
+          were never admitted: the fetch’s own guard caught the write and restored <code>app.css</code> by hash. What is
+          above is this repository’s own tokens, and <code>kit/sidebar.tsx</code> lists all nine substitutions.
         </p>
       </Chapter>
     </>

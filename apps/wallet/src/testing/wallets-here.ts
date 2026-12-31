@@ -20,10 +20,14 @@ import { vi } from 'vitest';
 import { namedAs } from '../accounts/wallet-names.js';
 import { openWallet } from '../accounts/wallets-held.js';
 
+/** The browser of the test that runs. */
+let current: TestBrowser | null = null;
+
 /** A new browser with nothing in it, its store open and read. Call it before each test. */
 export async function aFreshBrowser(): Promise<TestBrowser> {
   localStorage.clear();
   const browser = testBrowser();
+  current = browser;
   await openTheStore(() => browser.factory).ready();
   return browser;
 }
@@ -44,7 +48,7 @@ export interface WalletKept {
   readonly arrived?: Arrived;
 }
 
-/** Keeps a wallet, locked, and answers its id. Without passkeys said, it opens with `cred-1`. */
+/** Keeps a wallet, locked, and answers its id. Without passkeys said, it opens with `cred-1`; one with none has lost them since. */
 export async function aWalletHere({
   secret = newSecret(),
   passkeys = [testPasskey('cred-1')],
@@ -53,9 +57,11 @@ export async function aWalletHere({
 }: WalletKept = {}): Promise<string> {
   const store = walletStore();
   const seen = store.wallets().map((w) => w.id);
-  const id = await store.landWallet({ root: secret, arrived, passkeys, records: namedAs(name), seen });
+  const made = passkeys.length > 0 ? passkeys : [testPasskey('cred-gone')];
+  const id = await store.landWallet({ root: secret, arrived, passkeys: made, records: namedAs(name), seen });
   store.closeRoot(id);
   openWallet(id);
+  if (passkeys.length === 0 && current !== null) await rowEdited(current, id, { passkeys: [] });
   return id;
 }
 

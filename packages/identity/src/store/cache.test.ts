@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { identityFromSecret, newSecret } from '../keys/derivation.js';
-import { type TestBrowser, testBrowser } from './browser-store.test-support.js';
+import { type TestBrowser, testBrowser, testPasskey } from './browser-store.test-support.js';
 import { openWalletCache, savedStateKeyOf } from './index.js';
 import { openRow, recordsKeyOf, sealRow } from './seal-row.js';
 
@@ -105,7 +105,7 @@ it('gains a store that a later build names, and keeps what it had', async () => 
 it('is cleared of a wallet that is forgotten, and at the next opening of one saved after that', async () => {
   const tab = browser.tab({ cacheStores: ['tree'] });
   const root = newSecret();
-  const id = await tab.landWallet({ root, arrived: 'made', passkeys: [], seen: [] });
+  const id = await tab.landWallet({ root, arrived: 'made', passkeys: [testPasskey('first')], seen: [] });
   const key = savedStateKeyOf(identityFromSecret(root));
   const count = () => browser.raw(CACHE, 'checkpoints', 'readonly', (s) => s.count());
   await tab.of(id).cache.saveState(key, '0', 1);

@@ -4,7 +4,16 @@ import { shortPayee } from 'midnight-identity';
 import { walletIdOf } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
 import { useMemo, useState } from 'react';
-import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from 'vaults-ui';
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+  useText
+} from 'vaults-ui';
 import { Item } from 'vaults-ui/components/item';
 
 import type { OwnedAddress } from '../accounts/owned-address.js';
@@ -93,16 +102,19 @@ function WalletRow({
  * network nothing; checking every wallet is a press of its own. */
 function WalletList({
   identity,
+  secret,
   names,
   account,
   onSwitch
 }: {
   readonly identity: Identity;
+  readonly secret: Secret;
   readonly names: Readonly<Record<string, string>>;
   readonly account: number;
   readonly onSwitch: (next: number) => void;
 }): ReactNode {
-  const { rows, sweeping, sweep } = useWalletBalances(identity);
+  const say = useText();
+  const { rows, isLooking, lookAtAll } = useWalletBalances({ identity, secret });
   const [showAll, setShowAll] = useState(
     () => !SUBWALLET_ACCOUNTS.slice(0, OFFERED_UP_FRONT).concat(MAIN_ACCOUNT).includes(account)
   );
@@ -131,22 +143,18 @@ function WalletList({
         </Button>
       )}
 
-      <p className="m-0 mt-3 text-xs text-muted-foreground">
-        Checking asks the indexer about each wallet in turn, one at a time — nothing syncs in the background unasked.
-        These rows read the SHIELDED balance only; the open wallet&rsquo;s card reads both kinds. A sweep that reads
-        unshielded NIGHT too is coming soon — said here rather than implied.
-      </p>
+      <p className="m-0 mt-3 text-xs text-muted-foreground">{say('money.check-how')}</p>
       <Button
         type="button"
         variant="outline"
         className="mt-2 self-start"
-        disabled={sweeping}
+        disabled={isLooking}
         onClick={() => {
           setShowAll(true);
-          sweep();
+          lookAtAll();
         }}
       >
-        {sweeping ? 'Checking every wallet…' : `Check all ${WALLET_ACCOUNTS.length} wallets`}
+        {isLooking ? 'Checking every wallet…' : `Check all ${WALLET_ACCOUNTS.length} wallets`}
       </Button>
     </div>
   );
@@ -188,7 +196,7 @@ export function WalletSwitcher({
             Every slot exists whether or not it has been used, and each one has its own address and its own money.
           </DialogDescription>
         </DialogHeader>
-        <WalletList identity={identity} names={names} account={account} onSwitch={switchTo} />
+        <WalletList identity={identity} secret={secret} names={names} account={account} onSwitch={switchTo} />
       </DialogContent>
     </Dialog>
   );

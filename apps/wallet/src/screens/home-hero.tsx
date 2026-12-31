@@ -38,12 +38,12 @@ const TOKEN_LINES: readonly {
     kind: 'unshielded',
     title:
       FAUCET_NAME === null
-        ? 'Unshielded NIGHT — ordinary transfers'
-        : 'Unshielded NIGHT — ordinary transfers, the faucet',
+        ? 'Unshielded NIGHT: ordinary transfers'
+        : 'Unshielded NIGHT: ordinary transfers, the faucet',
     hero: true
   },
-  { kind: 'shielded', title: 'Shielded — private payments', hero: false },
-  { kind: 'dust', title: 'DUST — pays transaction fees', hero: false }
+  { kind: 'shielded', title: 'Shielded: private payments', hero: false },
+  { kind: 'dust', title: 'DUST: pays transaction fees', hero: false }
 ];
 
 /** The open wallet: its name, its balances, and what changes either. `Home` keys it by account, so a switch starts it afresh. */
@@ -132,7 +132,7 @@ export function HeroCard({
               setRenaming(false);
             }}
           >
-            Naming a wallet is what makes it yours to find again. Names live in this browser only — after a recovery
+            Naming a wallet is what makes it yours to find again. Names live in this browser only: after a recovery
             every wallet comes back and the names are the part you re-type. Leave it empty to go back to the
             slot&rsquo;s own name.
           </RenameForm>
@@ -202,8 +202,8 @@ function HeroHeader({
         </div>
         <CardDescription>
           {account === MAIN_ACCOUNT
-            ? 'The main wallet — what any Midnight wallet opens from these words.'
-            : 'Its own address and its own money, under the same passkey and the same ' + 'recovery pieces.'}
+            ? 'The main wallet: what any Midnight wallet opens from these words.'
+            : 'Its own address and its own money, under the same passkey, the same 24 words and the same recovery pieces.'}
         </CardDescription>
       </CardHeader>
     </>
@@ -231,9 +231,9 @@ function HeroBalances({
       {!asked ? (
         <div>
           <p className="m-0 text-sm text-muted-foreground">
-            Not asked yet. Checking reads all three balances — unshielded NIGHT, shielded, and DUST, which pays fees —
-            and asks the indexer at {INDEXER_HOST}, which learns this wallet&rsquo;s addresses. Nothing is sent until
-            you press.
+            Not asked yet. Checking reads all three balances (unshielded NIGHT, shielded, and DUST, which pays fees) and
+            asks the indexer at {INDEXER_HOST}, which learns this wallet&rsquo;s addresses. Nothing is sent until you
+            press.
           </p>
           <Button type="button" variant="default" className="mt-3" onClick={check}>
             Check the balance
@@ -255,7 +255,7 @@ function HeroBalances({
           ))}
           {anySynced && (
             <p className="m-0 text-xs text-muted-foreground">
-              1 NIGHT = 1,000,000 STARs and 1 DUST = 10^15 SPECKs — the Foundation&rsquo;s own figures.
+              1 NIGHT = 1,000,000 STARs and 1 DUST = 10^15 SPECKs, by the Foundation&rsquo;s own figures.
             </p>
           )}
           {anyFailed && (
@@ -306,18 +306,18 @@ function BalanceLine({
       {state?.name === 'connecting' &&
         (state.quietMs === undefined ? (
           <p className="m-0 mt-2 text-sm text-muted-foreground" role="status">
-            Asking {INDEXER_HOST}… nothing is known yet — this is a wait, not a zero.
+            Asking {INDEXER_HOST}… Nothing is known yet: this is a wait, not a zero.
           </p>
         ) : (
           <p className="m-0 mt-2 text-sm text-warn-text" role="status">
-            Nothing has answered in {Math.round(state.quietMs / 1000)} seconds. Still trying — still a wait, not a zero
-            — and the wallet will stop waiting on its own if the silence keeps.
+            Nothing has answered in {Math.round(state.quietMs / 1000)} seconds. Still trying. This is still a wait, not
+            a zero, and the wallet will stop waiting on its own if the silence keeps.
           </p>
         ))}
 
       {state?.name === 'syncing' && (
         <p className="m-0 mt-2 text-sm text-muted-foreground" role="status">
-          Reading {owner}&rsquo;s coins — {state.applied.toLocaleString()}{' '}
+          Reading {owner}&rsquo;s coins: {state.applied.toLocaleString()}{' '}
           {kind === 'unshielded' ? 'transactions' : 'events'} applied; the newest the indexer has reported is{' '}
           {state.highest === 0n ? 'not known yet' : state.highest.toLocaleString()}. No number until the wallet has seen
           them all.
@@ -332,7 +332,7 @@ function BalanceLine({
             The indexer could not be reached: {state.message}
           </div>
           <p className="m-0 mt-1 text-sm text-warn-text">
-            This says nothing about the money — it is <strong>not a zero</strong>. The coins are on the chain; only the
+            This says nothing about the money: it is <strong>not a zero</strong>. The coins are on the chain; only the
             reading failed.
           </p>
         </>

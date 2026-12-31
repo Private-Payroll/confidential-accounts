@@ -64,15 +64,15 @@ export function WorkingCard({
               {/* A proof reports no progress, so the screen gives the usual time and no percentage. */}
               <p className="m-0 text-sm text-muted-foreground">
                 On a laptop this usually finishes in around {asClock(PROVING_USUALLY_MS)}. A phone has never been
-                measured and may be several times that. There is no percentage to show you — a proof does not report its
-                own progress — so the clock above is the honest one.
+                measured and may be several times that. There is no percentage to show you, since a proof does not
+                report its own progress, so the clock above is the honest one.
               </p>
               <WakeNote wake={wake} />
               {/* Nothing is submitted while the proof is built, so a closed tab means the payment never happened. */}
               <StatusAlert tone="warning" role={null} title="Stay on this screen.">
                 <p className="m-0">
                   Nothing has been sent yet. If this tab closes, or the browser is put to sleep or switched away from on
-                  a phone, the proof stops and this payment simply does not happen — no money moves, nothing is left
+                  a phone, the proof stops and this payment simply does not happen: no money moves, nothing is left
                   pending, and there is nothing to come back to. You would begin again from the form.
                 </p>
               </StatusAlert>
@@ -98,7 +98,7 @@ function WakeNote({ wake }: { readonly wake: WakeState }): ReactNode {
     return (
       <p className="m-0 flex items-start gap-2 text-sm text-muted-foreground">
         <Glyph icon={GLYPH.warning} className="size-5 mt-0.5 text-warn" />
-        This browser will not keep the screen awake — keep it awake yourself, and do not let the device lock while this
+        This browser will not keep the screen awake. Keep it awake yourself, and do not let the device lock while this
         runs.
       </p>
     );

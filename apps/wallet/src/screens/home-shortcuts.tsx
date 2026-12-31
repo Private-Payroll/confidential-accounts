@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import type { OwnedAddress } from '../accounts/owned-address.js';
 import { splitShortAddress } from '../accounts/short-address.js';
 import { shortUnshielded } from '../chain/public-address.js';
+import { BeforeReceiving, StillNoWayBack, useReceiveFirst } from '../components/before-receiving.js';
 import { QrPanel } from '../components/qr.js';
 import { ShortcutTile, ShortcutTiles } from '../components/rows.js';
 import { CopyButton } from '../components/ui.js';
@@ -15,7 +16,13 @@ import { Mark } from '../shell/mark.js';
 import { FAUCET_NAME } from './network-words.js';
 
 /** The home screen's shortcuts. Send is a link and never a popup, so that one screen alone approves a payment. */
-export function QuickActions({ owned }: { readonly owned: OwnedAddress }): ReactNode {
+export function QuickActions({
+  owned,
+  walletId
+}: {
+  readonly owned: OwnedAddress;
+  readonly walletId: string;
+}): ReactNode {
   return (
     <ShortcutTiles aria-label="Shortcuts">
       <ShortcutTile
@@ -25,7 +32,7 @@ export function QuickActions({ owned }: { readonly owned: OwnedAddress }): React
         label="Send"
         says="Pay somebody from this wallet"
       />
-      <ReceiveRow owned={owned} />
+      <ReceiveRow owned={owned} walletId={walletId} />
       <EarnRow />
       <ShortcutTile
         href={hrefOf('address-book')}
@@ -43,11 +50,11 @@ export function QuickActions({ owned }: { readonly owned: OwnedAddress }): React
   );
 }
 
-/** Both payable addresses, each with its own code and copy control: with one alone, money is sent where the person does not look. */
-function ReceiveRow({ owned }: { readonly owned: OwnedAddress }): ReactNode {
-  const { address, unshieldedBech32, name, slot, owner } = owned;
+/** Both addresses in one panel, behind what a wallet with no way back is told the first time. */
+function ReceiveRow({ owned, walletId }: { readonly owned: OwnedAddress; readonly walletId: string }): ReactNode {
   /* Held here, since a tile takes no props from a `DialogTrigger`. */
   const [open, setOpen] = useState(false);
+  const first = useReceiveFirst(walletId);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <ShortcutTile
@@ -59,46 +66,65 @@ function ReceiveRow({ owned }: { readonly owned: OwnedAddress }): ReactNode {
       />
       <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Receive into {name}</DialogTitle>
-          <DialogDescription>
-            Nothing here moves money. Both addresses below are real and payable on {address.network}; when comparing
-            either, check <strong>both ends</strong>: every address on this network starts with the same run of
-            characters.
-          </DialogDescription>
+          <DialogTitle>Receive into {owned.name}</DialogTitle>
+          {!first.asks && (
+            <DialogDescription>
+              Nothing here moves money. Both addresses below are real and payable on {owned.address.network}; when
+              comparing either, check <strong>both ends</strong>: every address on this network starts with the same run
+              of characters.
+            </DialogDescription>
+          )}
         </DialogHeader>
-        <p className="wallet-owner m-0 flex items-center gap-2">
-          <Mark address={address.bech32} account={owned.account} size={22} />
-          <strong className="text-sm font-semibold text-foreground">{name}</strong>
-          {owner !== name && <span className="text-xs text-muted-foreground">{slot}</span>}
-        </p>
-        <AddressBlock
-          kind="unshielded"
-          title="Unshielded NIGHT"
-          says={
-            <>
-              Ordinary NIGHT transfers pay here
-              {FAUCET_NAME !== null && (
-                <>
-                  {', '}and the {FAUCET_NAME} pays <strong>only</strong> here: it rejects shielded and DUST addresses
-                </>
-              )}
-              .
-            </>
-          }
-          bech32={unshieldedBech32}
-          short={shortUnshielded(unshieldedBech32)}
-          owner={owner}
-        />
-        <AddressBlock
-          kind="shielded"
-          title="Shielded"
-          says="Private payments, what this product’s payroll pays. A private payment to this address hides its amount on the chain. A public mint to it shows its amount."
-          bech32={address.bech32}
-          short={shortPayee(address)}
-          owner={owner}
-        />
+        {first.asks ? (
+          <BeforeReceiving walletId={walletId} showAnyway={first.showAnyway} back={() => setOpen(false)} />
+        ) : (
+          <>
+            {first.line && <StillNoWayBack walletId={walletId} />}
+            <BothAddresses owned={owned} />
+          </>
+        )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Both payable addresses, each with its own code and copy control: with one alone, money is sent where the person does not look. */
+function BothAddresses({ owned }: { readonly owned: OwnedAddress }): ReactNode {
+  const { address, unshieldedBech32, name, slot, owner } = owned;
+  return (
+    <>
+      <p className="wallet-owner m-0 flex items-center gap-2">
+        <Mark address={address.bech32} account={owned.account} size={22} />
+        <strong className="text-sm font-semibold text-foreground">{name}</strong>
+        {owner !== name && <span className="text-xs text-muted-foreground">{slot}</span>}
+      </p>
+      <AddressBlock
+        kind="unshielded"
+        title="Unshielded NIGHT"
+        says={
+          <>
+            Ordinary NIGHT transfers pay here
+            {FAUCET_NAME !== null && (
+              <>
+                {', '}and the {FAUCET_NAME} pays <strong>only</strong> here: it rejects shielded and DUST addresses
+              </>
+            )}
+            .
+          </>
+        }
+        bech32={unshieldedBech32}
+        short={shortUnshielded(unshieldedBech32)}
+        owner={owner}
+      />
+      <AddressBlock
+        kind="shielded"
+        title="Shielded"
+        says="Private payments, what this product’s payroll pays. A private payment to this address hides its amount on the chain. A public mint to it shows its amount."
+        bech32={address.bech32}
+        short={shortPayee(address)}
+        owner={owner}
+      />
+    </>
   );
 }
 

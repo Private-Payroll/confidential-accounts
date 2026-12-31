@@ -15,12 +15,13 @@ export function WalletGone({ proved }: { readonly proved: boolean }): ReactNode 
   const say = useText();
   const { phase, proveItIsYou, keepHereAgain, busy, error } = useSession();
   const hasPasskey = phase.name === 'gone' && walletStore().passkeysOf(walletIdOf(phase.secret)).length > 0;
+  const wontOpen = phase.name === 'gone' && phase.wontOpen === true;
   return (
     <>
       <div className="hero" data-wallet-gone={proved ? 'proved' : ''}>
         <Moon large />
-        <h1>{say('gone.title')}</h1>
-        <p className="lede">{say('gone.what-happened')}</p>
+        <h1>{say(wontOpen ? 'gone.title-wont-open' : 'gone.title')}</h1>
+        <p className="lede">{say(wontOpen ? 'gone.wont-open' : 'gone.what-happened')}</p>
         <p>{say(proved ? 'gone.proved' : hasPasskey ? 'gone.prove-first' : 'gone.no-passkey')}</p>
         <div className="actions">
           {!proved && hasPasskey && (

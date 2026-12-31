@@ -1,5 +1,6 @@
 /** A payment as the screen starts it: made in the wallet's worker, with its records and its yes kept on this side. */
 import { describeFailure } from '../lib/failure-text.js';
+import type { Proved } from '../session/proved.js';
 import type { RehearsalScenario } from './rehearsal.js';
 import {
   notKnownWords,
@@ -19,12 +20,24 @@ export interface SendWay {
   readonly account: number;
   /** The worker of the open wallet, asked for at the press. */
   readonly worker: () => WalletWorker;
-  /** Which wallet pays, for the notes this page keeps of it; none for a pretend payment. */
-  readonly walletId?: string;
-  /** On a pretend chain of this name, which keeps its own records. */
+  /** Which wallet pays. */
+  readonly walletId: string;
+  /** On a pretend chain of this name, which keeps its own records, and of which this page keeps no notes. */
   readonly pretend?: { readonly name: string; readonly scenario: RehearsalScenario };
   /** Ends what only this way uses. */
   readonly stop?: () => Promise<void>;
+}
+
+/** The handle the screen holds on its payment. */
+export interface SendOnScreen extends Omit<SendController, 'confirm'> {
+  /**
+   * Says yes, with the passkey asked for this payment.
+   *
+   * @throws Error, with nothing sent, for a passkey that was not asked for this.
+   */
+  readonly confirm: (proved: Proved<'send'>) => void;
+  /** Resolves once the payment has ended, or is told as not known yet, whether or not the screen was left. */
+  readonly ended: Promise<void>;
 }
 
 const isOver = ({ name }: SendState): boolean => name !== 'working' && name !== 'confirm' && name !== 'unknown';
@@ -70,7 +83,7 @@ export function startSend(
   way: SendWay & { readonly pending?: SendRecords },
   plan: SendPlan,
   onState: (state: SendState) => void
-): SendController {
+): SendOnScreen {
   const { account, walletId, pretend } = way;
   const payment = { recipientBech32: recipientBech32(plan.recipient), stars: plan.stars };
   const record = onRecord(way.pending);
@@ -80,6 +93,10 @@ export function startSend(
   let facts: SendFacts | null = null;
   let note: ReturnType<typeof beingMade> | null = null;
   let asked: Asked<'send'> | null = null;
+  let nowEnded = (): void => undefined;
+  const ended = new Promise<void>((resolve) => {
+    nowEnded = resolve;
+  });
 
   const told = (state: SendState): void => {
     last = state;
@@ -87,6 +104,7 @@ export function startSend(
     if (!left) onState(state);
     if (left && state.name === 'refused') note?.stopped(state);
     else if (isOver(state) || state.name === 'unknown') note?.over();
+    if (isOver(state) || state.name === 'unknown') nowEnded();
     /* The home screen asks the chain from here on. */
     if (left && state.name === 'unknown') asked?.letGo();
   };
@@ -113,7 +131,7 @@ export function startSend(
         stillWanted: () => confirmed,
         questions: {
           'at-the-press': async (same) => {
-            if (walletId !== undefined) refusedBesideItsLike(walletId, same);
+            if (pretend === undefined) refusedBesideItsLike(walletId, same);
             return record.atThePress(same);
           },
           leave: record.write,
@@ -128,10 +146,12 @@ export function startSend(
     .then(() => undefined, gone);
 
   return {
-    confirm: () => {
+    ended,
+    confirm: (proved) => {
       if (left || confirmed || last?.name !== 'confirm') return;
+      proved.use('send', walletId);
       confirmed = true;
-      if (walletId !== undefined) note = beingMade(walletId, payment);
+      if (pretend === undefined) note = beingMade(walletId, payment);
       asked?.say('confirm');
     },
     cancel: () => {

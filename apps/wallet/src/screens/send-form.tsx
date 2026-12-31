@@ -69,7 +69,7 @@ export function SendForm({
           {amountInfo?.ok === true && (
             <p className="m-0 mt-2 text-sm text-muted-foreground" role="status">
               {/* The exact figure that will move, shown before anything is agreed to. */}
-              Exactly {exactStars(amountInfo.value)} — the chain counts STARs, and this is the figure the transaction
+              Exactly {exactStars(amountInfo.value)}. The chain counts STARs, and this is the figure the transaction
               will carry.
             </p>
           )}
@@ -81,7 +81,7 @@ export function SendForm({
             </Button>
           </div>
           <p className="m-0 mt-3 text-xs text-muted-foreground">
-            Checking builds and balances the transaction so you can see what would actually happen — the fee, and the
+            Checking builds and balances the transaction so you can see what would actually happen: the fee, and the
             balance after. Nothing is sent until you agree on the next screen.
           </p>
         </CardContent>

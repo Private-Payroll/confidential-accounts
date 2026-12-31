@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { hrefOf, parseRoute } from './routes.js';
+
+import { hrefOf, parseRoute, wordsHref } from './routes.js';
 
 describe('the route table', () => {
   it('treats an empty hash, # and #/ all as home', () => {
@@ -13,18 +14,21 @@ describe('the route table', () => {
     expect(parseRoute('#/secure').name).toBe('secure');
     expect(parseRoute('#/recover').name).toBe('recover');
     expect(parseRoute('#/add-device').name).toBe('add-device');
-    expect(parseRoute('#/advanced').name).toBe('advanced');
+  });
+
+  it('says which wallet the page of the words is for, and no other page takes more than its name', () => {
+    expect(parseRoute(wordsHref('a-wallet_1'))).toMatchObject({ name: 'words', walletId: 'a-wallet_1' });
+    expect(parseRoute('#/words')).toMatchObject({ name: 'words', walletId: null, waiting: false });
+    expect(parseRoute('#/words/a-wallet/waiting')).toMatchObject({ walletId: 'a-wallet', waiting: true });
+    expect(parseRoute('#/words/a/b').name).toBe('not-found');
+    expect(parseRoute('#/secure/a').name).toBe('not-found');
   });
 
   it('ignores a trailing slash', () => {
     expect(parseRoute('#/secure/').name).toBe('secure');
   });
 
-  /*
-   * A typo is a screen that says so, never a silent fall-through to home —
-   * somebody following a stale link should learn the link is stale, not be
-   * shown a wallet as though nothing happened.
-   */
+  /* RED WHEN: a person who follows a stale link is shown a wallet as though nothing happened. */
   it('sends anything unknown to not-found, keeping the path for the message', () => {
     const route = parseRoute('#/secrue');
     expect(route.name).toBe('not-found');

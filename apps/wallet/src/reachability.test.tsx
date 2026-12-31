@@ -38,8 +38,7 @@ import { aFreshBrowser, aWalletHere } from './testing/wallets-here.js';
  * so a specimen can never stand in for a real link. */
 const UNLINKED_BY_DECISION: readonly RouteName[] = ['kit'];
 
-/* `recover` replaces the wallet on this machine, so an unlocked wallet has no door to it; its doors are on the screens
- * of a browser with nothing open. */
+/* `recover` does not open over an open wallet, so its doors are on the screens of a browser with nothing open. */
 const DOOR_IS_ELSEWHERE: readonly RouteName[] = ['recover'];
 
 const passkeyFixture = (credentialId: string): Passkey => ({
@@ -243,11 +242,11 @@ describe('the walk is a WALK', () => {
     const chain: Readonly<Record<string, readonly string[]>> = {
       home: ['settings'],
       settings: ['address-book'],
-      'address-book': ['advanced'],
-      advanced: []
+      'address-book': ['explore'],
+      explore: []
     };
     const found = reachableFrom('home', (room) => chain[room] ?? []);
-    expect([...found].sort()).toEqual(['address-book', 'advanced', 'home', 'settings']);
+    expect([...found].sort()).toEqual(['address-book', 'explore', 'home', 'settings']);
   });
 
   it('enters an exempt room and does not take its word for anything further on', () => {

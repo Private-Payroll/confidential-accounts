@@ -1,7 +1,7 @@
 // Opening a stored wallet with its passkey.
-import type { Passkey } from 'midnight-identity';
-import { identityFromSecret } from 'midnight-identity';
-import { passkeyParted, StorageError, WalletKinds } from 'midnight-identity/store';
+import type { Passkey, Secret } from 'midnight-identity';
+import { identityFromSecret, PasskeyError } from 'midnight-identity';
+import { passkeyParted, WalletKinds } from 'midnight-identity/store';
 import { useCallback } from 'react';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
@@ -11,7 +11,7 @@ import type { Hand } from './hand.js';
 import { ceremony } from './hand.js';
 import { askToBeKept } from './kept-by-the-browser.js';
 import { provePasskey } from './passkey-asked.js';
-import type { PasskeyRefused } from './phase.js';
+import type { PasskeyRefused, Phase } from './phase.js';
 import { brokenBy, derivePhase, describeWhatIsHeld } from './phase.js';
 
 // A passkey refused for the wallet a window named.
@@ -35,10 +35,10 @@ function ownerOf(credentialId: string): { readonly walletId: string; readonly pa
     'that passkey does not open any wallet in this browser. ' +
       describeWhatIsHeld() +
       (store.wallets().some((wallet) => wallet.passkeysDamaged > 0)
-        ? ' One of them has a passkey entry here that cannot be read, so it may be that one: make a new passkey for it.'
+        ? ' One of them has a passkey entry here that cannot be read, so it may be that one: open it with its words or pieces.'
         : '') +
       ' If the wallet was made or kept somewhere else, this machine needs it ' +
-      'moved onto it first — from your recovery pieces, or from the device ' +
+      'moved onto it first, from your 24 words, your recovery pieces, or the device ' +
       'that has it.'
   );
 }
@@ -55,6 +55,32 @@ export function saveSignIn(walletId: string, passkey: Passkey): void {
     });
 }
 
+/**
+ * What follows a passkey that was proved for a closed wallet, whatever it is opened for: this tab turns to that wallet, its
+ * root is opened, and the sign-in is saved.
+ * @throws StorageError when the root cannot be opened; the phase then says so.
+ */
+export async function openProved(
+  setPhase: Hand['setPhase'],
+  walletId: string,
+  passkey: Passkey
+): Promise<Extract<Phase, { readonly name: 'unlocked' }>> {
+  // Turned to first: if this wallet will not open, the screen that offers to forget it must mean this one.
+  openWallet(walletId);
+  let secret: Secret;
+  try {
+    secret = await walletStore().openRoot(walletId);
+  } catch (cause) {
+    setPhase(brokenBy(cause, walletId) ?? derivePhase());
+    throw cause;
+  }
+  saveSignIn(walletId, passkey);
+  askToBeKept();
+  const opened = { name: 'unlocked', identity: identityFromSecret(secret), secret } as const;
+  setPhase(opened);
+  return opened;
+}
+
 /** Opens the wallet the chosen passkey belongs to. */
 export function useUnlock(hand: Hand) {
   const { challenges, sayNow, setPasskeyRefused, setPhase } = hand;
@@ -67,16 +93,16 @@ export function useUnlock(hand: Hand) {
       const store = walletStore();
       const failed = (cause: unknown): void => {
         if (cause instanceof NotThatWallet) setPasskeyRefused(cause.why);
-        if (cause instanceof StorageError) setPhase(brokenBy(cause, openWalletId()) ?? derivePhase());
+        if (cause instanceof PasskeyError && cause.code === 'cancelled') setPasskeyRefused('not-used');
       };
       await ceremony(
         hand,
         async () => {
-          const allow = options?.onlyTheOpenWallet ? store.passkeysOf(opening).map((p) => p.credentialId) : undefined;
+          const allow = options?.onlyTheOpenWallet ? store.passkeysOf(opening) : undefined;
           const wallet = walletNameOf(opening) ?? sayNow.current('ask.wallet.this-one');
           const named = options?.onlyThatWallet === true && allow !== undefined;
-          // An empty list offers any passkey for this site, so it is never sent for a named wallet.
-          if (named && allow.length === 0)
+          // An empty list offers any passkey for this site, so it is never sent.
+          if (allow?.length === 0)
             throw new NotThatWallet('none-here', sayNow.current('ask.passkey.none-here', { wallet }));
           const { found, passkey } = await provePasskey(challenges, allow, (credentialId) => {
             const owner = ownerOf(credentialId);
@@ -85,12 +111,7 @@ export function useUnlock(hand: Hand) {
               throw new NotThatWallet('other-wallet', sayNow.current('ask.passkey.other-wallet', { wallet }));
             return owner;
           });
-          // Turned to first: if this wallet will not open, the screen that offers to forget it must mean this one.
-          openWallet(found.walletId);
-          const secret = await store.openRoot(found.walletId);
-          saveSignIn(found.walletId, passkey);
-          askToBeKept();
-          setPhase({ name: 'unlocked', identity: identityFromSecret(secret), secret });
+          await openProved(setPhase, found.walletId, passkey);
         },
         failed
       );

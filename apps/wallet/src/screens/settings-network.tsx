@@ -3,10 +3,10 @@ import type { ReactNode } from 'react';
 import { Card, CardContent, Section } from 'vaults-ui';
 
 import { loadTermsSeen } from '../chain/terms.js';
-import { day } from '../components/piece-map.js';
 import { RowItem, RowItems } from '../components/rows.js';
 import { INDEXER_HOST, NETWORK, NODE_RPC_URL } from '../config.js';
 import { GLYPH, Glyph } from '../glyphs.js';
+import { day } from '../lib/day.js';
 import { ORIGIN, RP_ID } from '../page-origin.js';
 
 /** Read-only: a changeable network or indexer would put money or addresses at risk. */
@@ -109,7 +109,7 @@ function NetworkNotes(): ReactNode {
         Nothing above is asked anything until you ask for something. Reading a balance tells the indexer this
         wallet&rsquo;s address, which is why it happens on a press and not on a page load. Sending dials the node. The
         proof of a private payment is built in this browser out of key material served by this wallet&rsquo;s own origin
-        and checked against pinned fingerprints first — no third party is asked to prove anything.
+        and checked against pinned fingerprints first: no third party is asked to prove anything.
       </p>
       <p className="mt-2 mb-0">
         There is no network switcher and no indexer field you can edit, and the reasons are different. The network name

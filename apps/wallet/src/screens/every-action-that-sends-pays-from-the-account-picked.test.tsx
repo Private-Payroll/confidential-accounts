@@ -208,7 +208,7 @@ describe('an action that can send, opened in the wallet picked, goes on from the
   it.each(PAYS_FROM_THE_PICK)('%s runs from the account picked, not the account open last', (name) => {
     const request = askFor(name);
     keepPayingPick(request, { walletId: PICKED, account: PICKED_ACCOUNT });
-    render(<SessionProvider>{screenFor(request, PICKED)}</SessionProvider>);
+    render(<SessionProvider>{screenFor(request, PICKED, emptyProfile(Date.now()))}</SessionProvider>);
     /* RED WHEN: the run is handed the account open last, or no account, rather than the one picked. */
     expect(ran.accounts).toEqual([PICKED_ACCOUNT]);
     expect(shown(`[data-action-runs="${PICKED_ACCOUNT}"]`)).not.toBeNull();
@@ -347,6 +347,37 @@ describe('a fee-only action left on the account offered to the site says what th
     /* RED WHEN: an act runs at once from an account whose other sites could not be known. */
     expect(ran.pressOnceOpen).toEqual([true]);
     expect(shown('[data-pays-from-record-unread]')).not.toBeNull();
+  });
+});
+
+describe('a fee-only action whose account was picked by hand before the passkey', () => {
+  const pickedByHand = (): ActRequest => {
+    const request = askFor('pay-run');
+    keepPayingPick(request, { walletId: PICKED, account: PICKED_ACCOUNT });
+    return request;
+  };
+
+  it("runs nothing until this wallet's record has been read", () => {
+    render(<SessionProvider>{screenFor(pickedByHand(), PICKED, null)}</SessionProvider>);
+    /* RED WHEN: an act starts from an account before it is known which other sites have its address. */
+    expect(ran.accounts).toEqual([]);
+    expect(shown('[data-reading-record]')).not.toBeNull();
+  });
+
+  it('waits for a press where that record could not be read, and says why', () => {
+    render(
+      <SessionProvider>{screenFor(pickedByHand(), PICKED, emptyProfile(Date.now()), 'unopenable')}</SessionProvider>
+    );
+    /* RED WHEN: an act runs at once from an account whose other sites could not be known. */
+    expect(ran.pressOnceOpen).toEqual([true]);
+    expect(shown('[data-pays-from-record-unread]')).not.toBeNull();
+  });
+
+  it('starts on that press where the record is read', () => {
+    render(<SessionProvider>{screenFor(pickedByHand(), PICKED, profileWithTheSite())}</SessionProvider>);
+    /* RED WHEN: an account picked by hand costs a second press though nothing is unknown. */
+    expect(ran.pressOnceOpen).toEqual([false]);
+    expect(ran.accounts).toEqual([PICKED_ACCOUNT]);
   });
 });
 

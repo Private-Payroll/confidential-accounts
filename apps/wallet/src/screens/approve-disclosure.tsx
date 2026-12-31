@@ -1,17 +1,16 @@
-/*
- * The sign-in screen and the screen for details or an invitation.
- * The first asks one question and sends nothing about the person; the second lists each detail asked for, what the wallet holds for it, the key an invitation is sealed to, and what the person declined.
- */
-import type { ReactNode } from 'react';
+/* The sign-in screen, which asks one question and sends nothing about the person, and the screen for details or an
+ * invitation, which lists each detail asked for. */
 import { RECEIVING_ADDRESS } from 'midnight-identity/profile/attributes';
-import { Button, Section } from 'vaults-ui';
-import { StatusAlert } from '../components/status.js';
-import { FACT_TEXT } from './approve-text.js';
-import type { Row } from './approve-rows.js';
-import { ConsentRefused } from './approve-consent-refused.js';
-import type { AskedScreen } from './approve-shape.js';
-import { rowView } from './approve-rows-view.js';
 import type { DisclosureRequest, JoinRequest, SignInRequest } from 'midnight-identity/profile/request';
+import type { ReactNode } from 'react';
+import { Button, Section } from 'vaults-ui';
+
+import { StatusAlert } from '../components/status.js';
+import { ConsentRefused } from './approve-consent-refused.js';
+import type { Row } from './approve-rows.js';
+import { rowView } from './approve-rows-view.js';
+import type { AskedScreen } from './approve-shape.js';
+import { FACT_TEXT } from './approve-text.js';
 
 function joinSealedTo(v: { readonly join: JoinRequest }): ReactNode {
   const { join } = v;
@@ -128,11 +127,8 @@ function disclosureButtons(
 }
 
 /**
- * A sign-in is not the disclosure screen with an empty list: a screen listing nothing is one a person cannot read an
- * answer off. It asks one question, whether this site may know it is the person, and names the site and the wallet
- * that answers. There is nothing to tick, so a remembered grant pre-ticks nothing, and the answer still waits for a
- * press, here or in the locked wallet's window: a site that could sign a person in without one could act as them,
- * which is a larger power than reading one attribute.
+ * Its own screen, since a list with nothing in it asks nothing a person could answer. It always waits for a
+ * press: a site that signs a person in without one could act as them.
  */
 export function signInView(v: AskedScreen<SignInRequest>): ReactNode {
   const { setChannelState, channel, request, consent, approve, whoIsAsking, whichWallet } = v;
@@ -145,7 +141,7 @@ export function signInView(v: AskedScreen<SignInRequest>): ReactNode {
       {whichWallet(
         'Which wallet answers',
         'Signing in tells them this wallet’s address and proves you hold it. It is ' +
-          'the same address they would pay, which is the point — but it is a fact about ' +
+          'the same address they would pay, which is the point, but it is a fact about ' +
           'you and it does not come back.'
       )}
 
@@ -156,16 +152,8 @@ export function signInView(v: AskedScreen<SignInRequest>): ReactNode {
         title="What you are agreeing to"
         description="Nothing about you is sent. This is one question and one answer."
       >
-        {/*
-         * **THE QUESTION IS BUILT FROM THE OBSERVED ORIGIN.** This change
-         * does to this screen what was done to unlock. It used to be built
-         * from `request.requester.name` — the one field on the whole ask
-         * that the ASKER chose — so a page served from `payroll-b.example`
-         * calling itself *Payroll A* was asked about in the wallet's own
-         * voice as *"Do you want Payroll A to know it is you?"*. The name is
-         * still shown, in the card above, labelled as what they call
-         * themselves.
-         */}
+        {/* The question names the origin the browser saw. The name the page gives itself stands in the card above,
+         * as its own word. */}
         <p className="m-0 text-base text-foreground" data-sign-in-question>
           {`Do you want ${request.requester.origin} to know it is you?`}
         </p>
@@ -175,7 +163,7 @@ export function signInView(v: AskedScreen<SignInRequest>): ReactNode {
         </p>
       </Section>
 
-      {/* §6 — NO REVOCATION LANGUAGE, ANYWHERE. */}
+      {/* No word here may suggest that this can be taken back. */}
       <StatusAlert tone="warning" role={null} title="What they learn, they keep">
         <p className="m-0">
           {`${request.requester.origin} will keep a signed statement that you were here, `}
@@ -185,9 +173,8 @@ export function signInView(v: AskedScreen<SignInRequest>): ReactNode {
       </StatusAlert>
 
       <div className="flex flex-wrap gap-2">
-        {/* THE BUTTON IS THE QUESTION'S RULE AGAIN. The rule names the button
-         * as well as the headline: a person who skims reads those and
-         * nothing else, so neither may be written in the asker's own words. */}
+        {/* The button names the origin too: a person in a hurry reads the headline and the button, and nothing
+         * else. */}
         <Button
           size="lg"
           type="button"
@@ -217,34 +204,16 @@ export function signInView(v: AskedScreen<SignInRequest>): ReactNode {
   );
 }
 
-/**
- * One screen for a disclosure and for an invitation. A join's rows are a disclosure's rows: the same wants, the same
- * item-by-item approval, the same `rowsFor` and the same rows, so the heading, the wallet sentence, the closing
- * warning and the buttons each come as a pair and are drawn once, and the one section a join adds names the key its
- * answer is sealed to. Two copies of this screen would be two places for the observed origin to stop being shown.
- * What makes a join its own kind is the door its answer leaves by: a disclosure is answered in the clear to the page
- * that asked, an acceptance is sealed (`sealToInbox`, in `midnight-identity/profile/inbox`) to a key the ask carries
- * and is readable by whoever holds it, who need not be that page. A join answered in the clear would leak the
- * receiving address while looking finished.
- */
+/** One screen for details and for an invitation. An invitation's answer is sealed to a key in the ask, whose holder need
+ * not be the page: answered in the clear it would give the address away. */
 export function disclosureView(v: AskedScreen<DisclosureRequest | JoinRequest>): ReactNode {
   const { problem, request, rows, missingRequired, whoIsAsking, whichWallet } = v;
-  /*
-   * **THE JOIN, NARROWED ONCE, HERE.** Everything below renders for both
-   * kinds; this is the only handle on the field a join has and the disclosure
-   * does not, and it exists so that the render reads `join !== null` rather
-   * than re-testing `request.kind` in four places that could drift apart.
-   */
+  /* The invitation, or null for an ask for details. */
   const join = request.kind === 'join' ? request : null;
 
   return (
     <>
-      {/* OBSERVED, NOT CLAIMED, ON THE HEADING AS ON THE BUTTON. A
-       * person who skims reads these two and nothing else, so neither may be
-       * written in the asker's own words. The disclosure's heading names no
-       * origin because it names no party at all; the join's does, because an
-       * invitation is FROM somebody and the only party this wallet observed
-       * is the page. */}
+      {/* An invitation is from somebody, so its heading names the one party this wallet saw: the page. */}
       {join === null ? (
         <h1>Share your details</h1>
       ) : (
@@ -256,26 +225,8 @@ export function disclosureView(v: AskedScreen<DisclosureRequest | JoinRequest>):
 
       {whoIsAsking}
 
-      {/*
-       * **THE SEAL, SAID BEFORE THE LIST RATHER THAN AFTER IT.**
-       *
-       * It is not a reassurance and it is not decoration: it is the one fact
-       * that makes the rows below different from the same rows on a
-       * disclosure. What is approved here does not travel to the page that
-       * asked; it travels THROUGH it, readable only by whoever holds this
-       * key. **And this wallet cannot check whose key it is** -- the same
-       * unchecked-claim shape once accepted for `company` on an unlock, and
-       * said out loud there for the same reason.
-       *
-       * **THE KEY IS SHOWN WHOLE AND NOT AS A FINGERPRINT.** The twenty
-       * characters exist so a person can COMPARE a value against one they
-       * were told out of band, and nobody is told an inbox key out of band --
-       * it is published by the company's software, not read down a phone. A
-       * fingerprint here would be a comparison ritual with nothing to compare
-       * against, which teaches that checking is theatre. The full value is
-       * shown because it is what decides who can read the address, and a
-       * thing that decides that is not the protocol's private business.
-       */}
+      {/* Said before the list, because it changes who can read the rows below. The key is shown whole: nobody was
+       * told one to compare a short form with, and this wallet cannot check whose it is. */}
       {join !== null && joinSealedTo({ join })}
 
       {whichWallet(
@@ -308,38 +259,12 @@ export function disclosureView(v: AskedScreen<DisclosureRequest | JoinRequest>):
         </ul>
       </Section>
 
-      {/* SAID ONCE, BEFORE, AND IT IS NOT DECORATION. §6.
-       *
-       * **THE JOIN'S SENTENCE IS THE SAME WARNING AND A DIFFERENT
-       * PARTY.** On a disclosure the keeper is the page. On a join it is
-       * whoever holds the inbox key, who may not be the page, and naming the
-       * page would be this wallet telling somebody the wrong thing about who
-       * ends up holding their address. **Sealing is not a smaller warning** --
-       * it decides who can read on the way and nothing about what a reader
-       * keeps -- so the second half of the sentence does not soften. */}
+      {/* Whoever ends up holding the details is named: the page, or for an invitation the holder of its key.
+       * Sealing decides who can read on the way, not what a reader keeps. */}
       {sentWarning({ ...v, join })}
 
-      {/*
-       * **A DECLINED ADDRESS ON AN INVITATION IS A CONSEQUENCE, NOT A
-       * HINT, AND THE TWO HALVES OF THAT ARE CHOSEN TOGETHER.**
-       *
-       * `profile/request.ts` refuses an invitation that never ASKS for
-       * `receiving-address`, required. This screen still lets the person
-       * DECLINE it, because every row here is refusable and a surface with one
-       * row that cannot be refused is a surface with a coerced answer (§6).
-       * **Those are not in tension: the refusal is about a message this wallet
-       * cannot answer, and the decline is about an answer a person is entitled
-       * to give.**
-       *
-       * What that costs is that a person can accept an invitation and send
-       * nowhere to be paid, which is honest and is useless to the receiver.
-       * **So it is SAID, in the consequence's own words, rather than left to
-       * the ordinary muted line** -- which reads *you can send anyway, and
-       * they are told what you declined* and is true of a first name and
-       * badly wrong here. The alternative was making this one row
-       * unrefusable, and that would be the first coerced answer on this
-       * surface.
-       */}
+      {/* Every row can be refused, the address on an invitation too. What that costs is said in its own words: the
+       * company would have nowhere to pay. */}
       {missingRequired.length > 0 && missingNotice({ join, missingRequired })}
 
       {disclosureButtons({ ...v, join })}

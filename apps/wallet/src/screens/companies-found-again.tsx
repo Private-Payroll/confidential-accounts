@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
-import { useText } from 'vaults-ui';
+/** The companies a wallet that came back finds in its own registry entries. It says what was checked, never that a company is
+ * genuine: the person compares its fingerprint. Nothing is kept here; the first act for a company keeps its account. */
 import type { Identity } from 'midnight-identity/keys/derivation';
-import { INDEXER_HTTP_URL, NETWORK } from '../config.js';
+import type { ReactNode } from 'react';
+import { useEffect, useState } from 'react';
+import { useText } from 'vaults-ui';
+
 import { accountBuilding } from '../chain/account-builder-client.js';
 import {
   liveRegistryReads,
@@ -10,14 +12,7 @@ import {
   type RegistryFind,
   type RegistryFinder
 } from '../chain/private-registry-on-chain.js';
-
-/**
- * **THE COMPANIES A RECOVERED WALLET FINDS AGAIN IN ITS OWN REGISTRY ENTRIES**, listed once the recovery has opened the
- * wallet. Each company shows its fingerprint and what was checked on the chain, never that it is genuine; two
- * accounts under one company's label are shown with both fingerprints, for the person to compare with the one their
- * company shows them, and neither is held to. Nothing is kept here: this screen holds no saved keys, so the first
- * action for a company found here keeps its account then.
- */
+import { INDEXER_HTTP_URL, NETWORK } from '../config.js';
 
 /** The find on this wallet's own network, through its own indexer and builder. */
 export const liveFind: RegistryFinder = (identity) =>
@@ -27,23 +22,23 @@ type Finding = { readonly of: 'reading' } | { readonly of: 'failed' } | Registry
 
 /** The find, run once for `identity`. */
 function useFound(identity: Identity, find: RegistryFinder): Finding {
-  const [found, setFound] = useState<Finding>({ of: 'reading' });
+  const [read, setRead] = useState<{ readonly identity: Identity; readonly found: Finding } | null>(null);
   useEffect(() => {
     let live = true;
-    setFound({ of: 'reading' });
     find(identity).then(
-      (f) => {
-        if (live) setFound(f);
+      (found) => {
+        if (live) setRead({ identity, found });
       },
       () => {
-        if (live) setFound({ of: 'failed' });
+        if (live) setRead({ identity, found: { of: 'failed' } });
       }
     );
     return () => {
       live = false;
     };
   }, [identity, find]);
-  return found;
+  // What was found for another wallet is not this one's.
+  return read?.identity === identity ? read.found : { of: 'reading' };
 }
 
 /** What the recovered wallet found in its registry entries, as the person reads it. */
@@ -77,7 +72,7 @@ export function CompaniesFoundAgain({
   return (
     <section className="card" aria-label={t('recover.found.title')} data-found-again="read">
       <h2>{t('recover.found.title')}</h2>
-      {found.companies.length === 0 && found.clashes.length === 0 && (
+      {found.companies.length === 0 && found.clashes.length === 0 && found.passedOver.length === 0 && (
         <p className="muted small">{t('recover.found.none')}</p>
       )}
       {found.companies.map((c) => (
@@ -99,9 +94,7 @@ export function CompaniesFoundAgain({
           ))}
         </div>
       ))}
-      {found.passedOver.length > 0 && (
-        <p className="faint small">{t('recover.found.passed-over', { count: found.passedOver.length })}</p>
-      )}
+      {found.passedOver.length > 0 && <p className="muted small">{t('recover.found.passed-over')}</p>}
     </section>
   );
 }

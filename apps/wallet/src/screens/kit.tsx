@@ -1,39 +1,21 @@
 import type { ReactNode } from 'react';
 import { Button } from 'vaults-ui';
+
 import { THEME_ENTRIES, useTheme } from '../shell/theme.js';
-import { TokensChapter, ButtonsChapter, BadgesChapter, CardsChapter } from './kit-chapters-basics.js';
+import { BadgesChapter, ButtonsChapter, CardsChapter, TokensChapter } from './kit-chapters-basics.js';
+import { DialogChapter, SidebarChapter, SkeletonChapter, TableChapter, TooltipChapter } from './kit-chapters-data.js';
 import {
-  FieldsChapter,
+  ActionTilesChapter,
   AlertsChapter,
   EmptyStatesChapter,
+  FieldsChapter,
   ListRowsChapter,
-  SectionChapter,
-  ActionTilesChapter
+  SectionChapter
 } from './kit-chapters-inputs.js';
-import { TableChapter, SkeletonChapter, TooltipChapter, DialogChapter, SidebarChapter } from './kit-chapters-data.js';
 
 /**
- * THE GALLERY — every component, every variant, every state, one page.
- *
- * WHY THIS EXISTS: *"the point is one look and
- * one round of feedback instead of one argument per screen. A component argued
- * about on the Activity screen gets argued about again on Settings; a
- * component agreed on the gallery is inherited by every screen after it."*
- *
- * IT IS NOT A SCREEN. Nothing here reads a wallet, a secret, storage or the
- * network; every value on this page is a literal written in these files, except
- * the name of the network this wallet is built for, which comes from that
- * network's own record. That is deliberate — a gallery that needed an
- * unlocked wallet could not be opened on the machine somebody wants to look at
- * it on, and a gallery that showed real balances would be a place, with a
- * place's obligations.
- *
- * WHAT TO REACT TO. Not padding — that is what adopting a made design system
- * is for. React to: does this look like serious financial software; is the
- * accent right; is the difference between a quiet button and a dangerous one
- * obvious enough; do the payment statuses read at a glance; does the light
- * theme hold up. Everything on this page is a token change away from being
- * different, and every screen built after it inherits the answer.
+ * Every component, variant and state on one page. It reads no wallet, no store and no network: every value is
+ * written here but the name of the network this wallet is built for, so it opens on any machine.
  */
 export function Kit(): ReactNode {
   const { choice, theme, setChoice } = useTheme();
@@ -42,7 +24,7 @@ export function Kit(): ReactNode {
     <>
       <h1>The kit</h1>
       <p className="lede">
-        Every component, every variant, every state. Nothing on this page is real — no wallet is read and no number is a
+        Every component, every variant, every state. Nothing on this page is real: no wallet is read and no number is a
         balance.
       </p>
       <p className="muted small">

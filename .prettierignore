@@ -22,7 +22,6 @@ contracts/src/witnesses.ts
 # NOT FORMATTED YET. Format a file when you change it, and take its line off.
 apps/wallet/src/actions/a-page-that-files-past-256-records-anchors-them.test.ts
 apps/wallet/src/actions/seats-the-words-make.test-support.ts
-packages/identity/src/index.ts
 packages/core/src/core/a-one-off-proposal-is-sealed-at-one-size.test.ts
 src/core/a-payee-is-paid-within-their-dates-and-by-their-salary-history.test.ts
 packages/core/src/core/a-run-is-filed-only-whole-and-signed.test.ts
@@ -42,7 +41,6 @@ packages/core/src/core/invitation-filing.ts
 src/core/ledger-token.test.ts
 packages/core/src/core/payable-days.ts
 packages/core/src/core/payee-keys.ts
-src/core/principal.test.ts
 packages/core/src/core/redact-secrets.test.ts
 packages/core/src/core/redact-secrets.ts
 packages/core/src/core/retry-cover.ts

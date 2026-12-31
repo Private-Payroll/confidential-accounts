@@ -17,13 +17,17 @@ import { addressFor, identityFromWords, newSecret } from 'midnight-identity';
 import { HEX64 } from 'vaults-core/core/crypto.js';
 import { letGoLater, neverReached, refusedAtTheDoor } from 'vaults-core/midnight/fee-payer-stand-ins.test-support.js';
 import { LANDS_BY_MARGIN_MS } from 'vaults-core/midnight/intent-lifetime.js';
+import { PROOF_CEILING_MS } from 'vaults-web-shared/proof-ceiling.js';
+import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { NETWORK } from '../config.js';
 import { aBrowserWith } from '../testing/open-wallet.js';
 import { carriedBy } from './carried.js';
 import { dustAddressFor } from './dust.js';
+import type { FacadeProving } from './facade.js';
 import { readSends, sendRecordsFor } from './pending.js';
+import { keptProvers, makeBrowserProvingService } from './proving.js';
 import type { Rehearsal } from './rehearsal.js';
 import { rehearsalDoors, startRehearsal } from './rehearsal.js';
 import type { SendDoors, SendFacts, SendPlan, SendState } from './send.js';
@@ -496,6 +500,45 @@ describe('refusals happen while "nothing moved" is still true', () => {
       },
       60_000
     );
+
+    it('when its prover never answers, at the ceiling of one proof, and its coins come back', async () => {
+      /* The ceiling's own ten minutes pass at once; every other wait runs as it is. */
+      const wait = globalThis.setTimeout;
+      let ceilings = 0;
+      const waits = vi.spyOn(globalThis, 'setTimeout').mockImplementation(
+        Object.assign(
+          (run: () => void, ms?: number) => {
+            if (ms !== PROOF_CEILING_MS) return wait(run, ms);
+            ceilings += 1;
+            return wait(run, 50);
+          },
+          { __promisify__: wait.__promisify__ }
+        )
+      );
+      const ended = vi.fn();
+      const silent = { postMessage: () => undefined, addEventListener: () => undefined, terminate: ended };
+      const provers = keptProvers(() => silent);
+      const noKeys = (): Promise<never> => Promise.reject(new Error('a silent prover asks for no key'));
+      const provingService = standIn<FacadeProving>(
+        makeBrowserProvingService({ lookupKey: noKeys, getParams: noKeys }, { provers })
+      );
+      const rehearsal = await startRehearsal(ours, 0, { provingService });
+      const handedOver = vi.spyOn(rehearsal.facade, 'submitTransaction');
+      const doors = { ...rehearsalDoors(ours, 0), facade: async () => rehearsal.facade, chain: rehearsal.chain };
+      try {
+        const last = (await statesOf(doors, { recipient: recipient(), stars: 1_000_000n })).at(-1);
+        /* RED WHEN: a proof that stalls holds the wallet open for ever, or is told as anything but not sent. */
+        expect(last).toMatchObject({ name: 'refused', code: 'went-wrong' });
+        expect(ceilings).toBeGreaterThan(0);
+        expect(ended).toHaveBeenCalled();
+        expect(handedOver).not.toHaveBeenCalled();
+        const { unshielded } = await rehearsal.facade.waitForSyncedState();
+        expect(Object.values(unshielded.balances)).toEqual([5_000_000_000n]);
+      } finally {
+        waits.mockRestore();
+        await rehearsal.stop();
+      }
+    }, 60_000);
   });
 });
 

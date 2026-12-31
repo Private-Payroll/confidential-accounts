@@ -1,4 +1,4 @@
-/** The screen for a wallet that nobody can open. */
+/** The screen for a wallet that nobody can open here, which no retry changes. */
 import type { StorageFailure } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
 import { useState } from 'react';
@@ -11,8 +11,6 @@ import { hrefOf } from '../routes.js';
 import { useSession } from '../session.js';
 import { WalletsHere } from './wallets-here.js';
 
-/** A wallet here that nobody can open, which no retry changes: what was found, where its pieces are, and the ways
- * out. */
 export function Broken({ walletId, code }: { readonly walletId: string; readonly code: StorageFailure }): ReactNode {
   const setup = piecesOf(walletId);
   const say = useText();
@@ -20,12 +18,11 @@ export function Broken({ walletId, code }: { readonly walletId: string; readonly
     <>
       <div className="hero">
         <Moon large />
-        <h1>This wallet can&rsquo;t be opened here any&nbsp;more.</h1>
+        <h1>{say('broken.title')}</h1>
       </div>
       <ErrorNote message={say(`store.${code}.says`)} />
       <p className="muted" style={{ marginTop: '1rem' }}>
-        Nothing here can open this copy, and trying again will not help. Your money is still on the network. To reach
-        it, use your recovery pieces or another device that has this wallet.
+        {say('broken.what-now')}
       </p>
 
       {/* One damaged wallet never hides the others that are here. */}
@@ -35,22 +32,19 @@ export function Broken({ walletId, code }: { readonly walletId: string; readonly
 
       <section className="card">
         <h2>
-          <a href={hrefOf('recover')}>Recover from your pieces</a>
+          <a href={hrefOf('recover')}>{say('bring.back')}</a>
         </h2>
         <p className="muted small" style={{ marginBottom: 0 }}>
-          {setup
-            ? 'Enough of the pieces above put this wallet back, on this machine or any other.'
-            : 'If you placed recovery pieces from another machine, they put this wallet back, here or there.'}
+          {say(setup === null ? 'bring.back-with' : 'broken.with-these')}
         </p>
       </section>
 
       <section className="card">
         <h2>
-          <a href={hrefOf('add-device')}>Bring it over from another device</a>
+          <a href={hrefOf('add-device')}>{say('bring.device')}</a>
         </h2>
         <p className="muted small" style={{ marginBottom: 0 }}>
-          If another device still opens this wallet, you can copy it back here. You compare a two digit number on both
-          screens.
+          {say('broken.device-how')}
         </p>
       </section>
 
@@ -62,43 +56,35 @@ export function Broken({ walletId, code }: { readonly walletId: string; readonly
 /** This may erase the only note of where the pieces are, so where there is one the button comes after a copy of it
  * was taken. */
 function StartOver({ setup }: { readonly setup: SecuredSetup | null }): ReactNode {
+  const say = useText();
   const { startOver } = useSession();
   const [tookTheMap, setTookTheMap] = useState(setup === null);
   const [confirming, setConfirming] = useState(false);
   return (
     <section className="card">
-      <h2>Start over</h2>
-      <p className="muted small">
-        Removes this copy of the wallet, with its passkeys and its record of where your pieces are. Other wallets in
-        this browser stay.
-      </p>
-      {setup !== null && !tookTheMap && (
+      <h2>{say('broken.over')}</h2>
+      <p className="muted small">{say('broken.over-what')}</p>
+      {!tookTheMap && (
         <>
-          <p className="warn-text small">
-            Copy or download the piece list above first. This browser is the only place it is written, and starting over
-            erases it.
-          </p>
+          <p className="warn-text small">{say('broken.copy-first')}</p>
           <button type="button" onClick={() => setTookTheMap(true)}>
-            I have taken a copy of the list
+            {say('broken.copied')}
           </button>
         </>
       )}
       {tookTheMap && !confirming && (
         <button type="button" onClick={() => setConfirming(true)}>
-          Start over…
+          {say('broken.over-start')}
         </button>
       )}
       {tookTheMap && confirming && (
         <>
-          <p className="warn-text small">
-            Do this only if you have recovery pieces or another device that opens this wallet. Without one of them the
-            money is lost for good.
-          </p>
+          <p className="warn-text small">{say('broken.over-only-if')}</p>
           <button type="button" className="danger" onClick={startOver}>
-            Forget this wallet
+            {say('broken.forget')}
           </button>{' '}
           <button type="button" className="quiet" onClick={() => setConfirming(false)}>
-            Keep it
+            {say('broken.keep')}
           </button>
         </>
       )}

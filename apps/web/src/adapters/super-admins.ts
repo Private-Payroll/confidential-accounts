@@ -2,9 +2,8 @@ import { whyNotInstallable } from 'midnight-identity/profile/request';
 import { sameCommittee, sameCommitteeKey } from 'vaults-core/midnight/vault-committee.js';
 import {
   authorityHere,
+  type CommitteeWarning,
   committeeWarning,
-  EVERY_SUPER_ADMIN_NEEDED,
-  ONE_SUPER_ADMIN_LEFT,
   type SuperAdminsHere,
   superAdminsSeenHere
 } from 'vaults-web-shared/committee-here.js';
@@ -62,20 +61,13 @@ export type SuperAdminActed =
   | { readonly of: typeof ACTED.refused; readonly why: SuperAdminWhy; readonly act?: undefined }
   | { readonly of: typeof ACTED.refused; readonly act: ActRefusal; readonly why?: undefined };
 
-/** The one-key and every-key warnings, by name, for the screen's own words. */
-export const SUPER_ADMIN_WARNING = { oneLeft: 'one-left', everyNeeded: 'every-needed' } as const;
-export type SuperAdminWarning = (typeof SUPER_ADMIN_WARNING)[keyof typeof SUPER_ADMIN_WARNING];
-const warningOf = (c: {
-  readonly committee: readonly unknown[];
-  readonly threshold: number;
-}): SuperAdminWarning | null => {
-  const w = committeeWarning(c);
-  return w === ONE_SUPER_ADMIN_LEFT
-    ? SUPER_ADMIN_WARNING.oneLeft
-    : w === EVERY_SUPER_ADMIN_NEEDED
-      ? SUPER_ADMIN_WARNING.everyNeeded
-      : null;
-};
+/** The last-key, one-is-enough and every-key warnings, by name, for the screen's own words. */
+export const SUPER_ADMIN_WARNING = {
+  oneLeft: 'one-left',
+  oneEnough: 'one-enough',
+  everyNeeded: 'every-needed'
+} as const satisfies Readonly<Record<string, CommitteeWarning>>;
+export type SuperAdminWarning = CommitteeWarning;
 
 /** A change kept on the service, as this page shows it: what it installs, and which joining keys have signed it. */
 export interface ChangeShown {
@@ -181,7 +173,7 @@ export async function readSuperAdmins(reach: SuperAdminReach): Promise<SuperAdmi
         raisedByMine: mine !== null && sameCommitteeKey(mine, c.raisedBy.key),
         committee: c.change.committee,
         threshold: c.change.threshold,
-        warning: warningOf(c.change),
+        warning: committeeWarning(c.change),
         joining: joiningKeys(c.change.committee, behind).map((k) => ({
           key: k,
           signed: c.joined.some((j) => sameCommitteeKey(j.key, k)),
@@ -194,7 +186,7 @@ export async function readSuperAdmins(reach: SuperAdminReach): Promise<SuperAdmi
       mine,
       iAmOne: seen.iAmOne,
       threshold: seen.superAdmins.threshold,
-      warning: warningOf(seen.superAdmins),
+      warning: seen.warning,
       committee: seen.shown.map((s) => ({ key: s.key, mine: s.mine })),
       changes: kept.map(shown),
       contracts: seen.contracts.map((c) => c.address.toLowerCase())

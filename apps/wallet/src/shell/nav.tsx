@@ -1,3 +1,4 @@
+import type { Identity, Secret } from 'midnight-identity';
 import type { ReactNode } from 'react';
 import {
   Button,
@@ -18,37 +19,18 @@ import {
   TooltipTrigger,
   useSidebar
 } from 'vaults-ui';
-import { GLYPH, Glyph } from '../glyphs.js';
+
 import type { IconSvgElement } from '../glyphs.js';
-import { hrefOf } from '../routes.js';
+import { GLYPH, Glyph } from '../glyphs.js';
 import type { RouteName } from '../routes.js';
-import type { Identity, Secret } from 'midnight-identity';
+import { hrefOf } from '../routes.js';
 import { AccountChip } from './account.js';
 import { ThemePicker } from './theme.js';
 import type { Theme, ThemeChoice } from './themes.js';
 
 /**
- * THE NAVIGATION - four places and one action.
- *
- *     Home  ·  Activity  ·  ( + )  ·  Explore  ·  Settings
- *
- * FOUR PLACES IS THE CEILING: a phone's bar has room for four and a centre
- * action, and growth goes into Explore rather than into the bar.
- *
- * THE ORDER IS DATA. It is the array below and nothing else reads it in a
- * fixed order; reordering the places is editing a list.
- *
- * THE `+` IS NOT A PLACE. In the sidebar it sits above the list as a filled
- * button, because an action that looks like a destination gets pressed as one;
- * on a phone it is the centre of the bar.
- *
- * THE SIDEBAR IS THE KIT'S, in its inset layout: the menu on the frame, the
- * page an inset panel beside it, folding to icons. It is the same sidebar the
- * payroll application uses, so the two read as one product. The control that
- * folds it is in the page's header, outside the column it folds.
- *
- * ON A PHONE THERE IS NO SIDEBAR. The places are a bar along the bottom
- * instead, and the switcher, theme and lock move into the page's header.
+ * The navigation: four places and one action, in the order of the list below. The places are the kit's sidebar,
+ * or on a phone a bar along the bottom with the action in its centre.
  */
 
 interface Place {
@@ -107,7 +89,8 @@ function ActionMenu({ side, trigger }: { readonly side: 'top' | 'right'; readonl
   );
 }
 
-const NEW_ACTION_LABEL = 'New action — send';
+const { lock } = GLYPH;
+const NEW_ACTION_LABEL = 'New action: send';
 
 function RailAction({ collapsed }: { readonly collapsed: boolean }): ReactNode {
   return (
@@ -141,10 +124,7 @@ function BarAction(): ReactNode {
   );
 }
 
-/**
- * A place in the sidebar. Folded, it keeps its name as the link's own label
- * and shows it beside the icon on hover and focus.
- */
+/** A place in the sidebar. Folded, its name is the link's label and shows beside the icon on hover and focus. */
 function SidebarPlace({
   place,
   current,
@@ -192,10 +172,7 @@ function BarPlace({ place, current }: { readonly place: Place; readonly current:
   );
 }
 
-/**
- * The sidebar. Its fold state is the wallet's own remembered preference,
- * handed to the kit's sidebar by the shell.
- */
+/** The sidebar. Whether it is folded is the wallet's own remembered preference, handed to the kit by the shell. */
 export function Rail({
   current,
   identity,
@@ -220,7 +197,7 @@ export function Rail({
       <SidebarHeader>
         <a
           href={hrefOf('home')}
-          aria-label="Midnight Identity — home"
+          aria-label="Midnight Identity, home"
           className={['wordmark py-1', collapsed ? 'justify-center px-0' : 'px-2'].join(' ')}
         >
           <span className="moon" aria-hidden="true" />
@@ -262,7 +239,7 @@ function LockControl({ collapsed, onLock }: { readonly collapsed: boolean; reado
       aria-label="Lock the wallet"
       className={collapsed ? 'self-center text-muted-foreground' : 'flex-1 justify-start text-muted-foreground'}
     >
-      <Glyph icon={GLYPH.lock} />
+      <Glyph icon={lock} />
       {!collapsed && <span className="truncate">Lock</span>}
     </Button>
   );

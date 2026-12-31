@@ -3,15 +3,15 @@ import type { Ask } from 'midnight-identity/profile/request';
 import { OF_THE_BROWSER } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
 import { useState } from 'react';
-import { Section, useText } from 'vaults-ui';
+import { Button, Section, useText } from 'vaults-ui';
 
 import { useDrawn } from '../accounts/drawn.js';
 import { MAIN_ACCOUNT } from '../accounts/subwallets.js';
 import { accountNamesOf, walletNameOf } from '../accounts/wallet-names.js';
 import { StatusAlert } from '../components/status.js';
-import { pickedHere, signedInWalletHere } from '../lib/signed-in-here.js';
+import { pickedHere, rememberPick, signedInWalletHere } from '../lib/signed-in-here.js';
 import { useSession } from '../session.js';
-import { AccountChoices, paidWords } from './approve-pays-from.js';
+import { AccountChoice, AccountChoices, paidWords } from './approve-pays-from.js';
 import { isPayingAsk, paysCoins } from './approve-slot.js';
 import type { PayingPick, PickedAccount } from './paying-pick.js';
 import { OFFERED } from './paying-pick.js';
@@ -22,7 +22,7 @@ export const firstPickOf = (request: Ask): PickedAccount => (paysCoins(request) 
 
 /** Which wallet the window's Approve opens, and the list to pick from when none is kept for the page. Where the ask
  * pays, the wallet and its account are picked together. */
-export function useWalletThatOpens(request: Ask, cannotOpen: string | null) {
+export function useWalletThatOpens(request: Ask, choosesAnother: boolean) {
   const t = useText();
   const { wallets, walletId, passkeyRefused } = useSession();
   const origin = request.requester.origin;
@@ -33,7 +33,7 @@ export function useWalletThatOpens(request: Ask, cannotOpen: string | null) {
   const pick = pickedHere(origin);
   const kept = remembered.of === 'here' ? remembered.walletId : pick;
   /* A passkey refused because it cannot open the named wallet is not pressed again: the list is the way on. */
-  const refused = passkeyRefused !== null || cannotOpen !== null;
+  const refused = (passkeyRefused !== null && passkeyRefused !== 'not-used') || choosesAnother;
   const fixed = request.kind !== 'sign-in' && !refused ? kept : null;
   const offerList = fixed === null && (wallets.length > 1 || remembered.of === 'gone' || refused);
   const [picked, setPicked] = useState<string>(() =>
@@ -47,7 +47,7 @@ export function useWalletThatOpens(request: Ask, cannotOpen: string | null) {
   const [account, setAccount] = useState<PickedAccount>(() => firstPickOf(request));
   const payingWallets = fixed !== null ? [fixed] : offerList ? wallets.map((wallet) => wallet.id) : [walletId];
   const payingPick = (): PayingPick => ({ walletId: opens, account });
-  const pickToPay = (id: string, picking: number): void => {
+  const pickToPay = (id: string, picking: PickedAccount): void => {
     setPicked(id);
     setAccount(picking);
   };
@@ -72,11 +72,14 @@ export type WalletThatOpens = ReturnType<typeof useWalletThatOpens>;
 export function WhichWalletOpens({
   request,
   which,
-  busy
+  busy,
+  looking
 }: {
   readonly request: Ask;
   readonly which: WalletThatOpens;
   readonly busy: string | null;
+  /** Whether it is still being looked at that this page is the wallet being served: no wallet is made before that. */
+  readonly looking: boolean;
 }): ReactNode {
   const t = useText();
   const { wallets } = useSession();
@@ -117,9 +120,30 @@ export function WhichWalletOpens({
               </li>
             ))}
           </ul>
+          <MakeAnother origin={origin} disabled={looking || busy !== null} />
         </Section>
       )}
     </>
+  );
+}
+
+/** A new wallet for this page, which then answers what it asks. Only beside the list: any other ask is one wallet's own. */
+function MakeAnother({ origin, disabled }: { readonly origin: string; readonly disabled: boolean }): ReactNode {
+  const say = useText();
+  const { createAccount } = useSession();
+  const make = async (): Promise<void> => {
+    const made = await createAccount();
+    if (made === null) return;
+    await rememberPick(origin, made).catch((cause: unknown) => {
+      console.warn('Which wallet was made for this page was not noted, so the list is offered again.', cause);
+    });
+  };
+  return (
+    <div>
+      <Button type="button" variant="ghost" disabled={disabled} onClick={() => void make()}>
+        {say('ask.wallet.make-another')}
+      </Button>
+    </div>
   );
 }
 
@@ -172,6 +196,18 @@ function PayingAccounts({
                 {nameOf(id)}
               </p>
               <ul className="plain ps-4">
+                {!paysCoins(request) && (
+                  <AccountChoice
+                    group="paying-account"
+                    value={`${id}:${OFFERED}`}
+                    picked={opens === id && account === OFFERED}
+                    disabled={busy !== null}
+                    onPick={() => pickToPay(id, OFFERED)}
+                    marked={{ 'data-pays-from': `${id}:${OFFERED}` }}
+                  >
+                    {t('ask.pays.offered-choice')}
+                  </AccountChoice>
+                )}
                 <AccountChoices
                   names={names}
                   group="paying-account"

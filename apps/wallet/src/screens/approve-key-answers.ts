@@ -7,9 +7,10 @@ import { unshieldedAddressFor } from '../chain/public-address.js';
 import { giveKeyring, giveUnlockKey } from './approve-answer-keys.js';
 import type { ApproveInputs } from './approve-inputs.js';
 import type { ApproveState, WhatIsAsked } from './approve-state.js';
+import type { Answering } from './approve-written-first.js';
 
-export function useUnlockAnswer(a: ApproveInputs & ApproveState & WhatIsAsked) {
-  const { identity, now, channel, profile, keepProfile, setProblem, setSentAt, request, companyOnChain } = a;
+export function useUnlockAnswer(a: ApproveInputs & ApproveState & WhatIsAsked & Answering) {
+  const { identity, now, channel, profile, giving, request, companyOnChain } = a;
   const release = useCallback((): void => {
     giveUnlockKey({
       request,
@@ -18,11 +19,9 @@ export function useUnlockAnswer(a: ApproveInputs & ApproveState & WhatIsAsked) {
       identity,
       now,
       companyOnChain,
-      setProblem,
-      keepProfile,
-      setSentAt
+      giving
     });
-  }, [request, profile, channel, identity, now, companyOnChain, setProblem, keepProfile, setSentAt]);
+  }, [request, profile, channel, identity, now, companyOnChain, giving]);
   return { release };
 }
 export type UnlockAnswer = ReturnType<typeof useUnlockAnswer>;
@@ -46,16 +45,14 @@ export function useHeldAddresses(a: ApproveInputs & ApproveState & WhatIsAsked) 
 }
 export type HeldAddresses = ReturnType<typeof useHeldAddresses>;
 
-export function useKeyringAnswer(a: ApproveInputs & ApproveState & WhatIsAsked & HeldAddresses) {
+export function useKeyringAnswer(a: ApproveInputs & ApproveState & WhatIsAsked & HeldAddresses & Answering) {
   const {
     identity,
     secret,
     now,
     channel,
     profile,
-    keepProfile,
-    setProblem,
-    setSentAt,
+    giving,
     setGivenCompany,
     thisWallet,
     request,
@@ -79,9 +76,7 @@ export function useKeyringAnswer(a: ApproveInputs & ApproveState & WhatIsAsked &
       companyOnChain,
       openedCompanyRead,
       releasing,
-      setProblem,
-      keepProfile,
-      setSentAt,
+      giving,
       setGivenCompany,
       say
     });
@@ -96,9 +91,7 @@ export function useKeyringAnswer(a: ApproveInputs & ApproveState & WhatIsAsked &
     thisWallet,
     companyOnChain,
     openedCompanyRead,
-    setProblem,
-    keepProfile,
-    setSentAt,
+    giving,
     setGivenCompany,
     say
   ]);

@@ -5,8 +5,12 @@ import { createPasskey } from 'midnight-identity/browser';
 
 import { RP_NAME } from '../config.js';
 import { ORIGIN, RP_ID } from '../page-origin.js';
+import type { AnyRootNotKept } from './arriving.js';
+import type { Proved } from './proved.js';
 
 export interface PasskeyAsked {
+  /** The wallet it is for, by its id. */
+  readonly walletId: string;
   readonly walletName: string | null;
   /** Tells a later passkey from a wallet's first one: a passkey's name cannot be changed once it is made. */
   readonly what?: string;
@@ -18,11 +22,21 @@ export interface PasskeyAsked {
 
 const labelOf = ({ walletName, what }: PasskeyAsked): string => {
   const wallet = walletName !== null && walletName.trim() !== '' ? walletName.trim() : 'Midnight wallet';
-  return what === undefined ? wallet : `${wallet} — ${what} ${new Date().toISOString().slice(0, 10)}`;
+  return what === undefined ? wallet : `${wallet} - ${what} ${new Date().toISOString().slice(0, 10)}`;
 };
 
-/** Asks the person to make a passkey, and answers it once verified. Nothing is stored. */
-export async function makePasskey(challenges: ChallengeStore, asked: PasskeyAsked): Promise<Passkey> {
+/**
+ * Asks the person to make a passkey, and answers it once verified. Nothing is stored.
+ *
+ * @param by what allows it: a passkey of the open wallet asked again for this, or a root that is not kept yet. A locked wallet has
+ *   neither.
+ */
+export async function makePasskey(
+  challenges: ChallengeStore,
+  by: Proved<'make-passkey'> | AnyRootNotKept,
+  asked: PasskeyAsked
+): Promise<Passkey> {
+  if ('use' in by) by.use('make-passkey', asked.walletId);
   const challenge = await challenges.issue('register');
   const label = labelOf(asked);
   const registration = await createPasskey({

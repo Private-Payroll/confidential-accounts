@@ -46,7 +46,7 @@ export function YourDetailsRow(): ReactNode {
       box={false}
       aria-label="My profile"
       title="My profile"
-      description="Facts about you — your name, your email — that you can hand to a company that needs them."
+      description="Facts about you, such as your name and your email, that you can hand to a company that needs them."
     >
       <Card>
         <CardContent>
@@ -65,7 +65,7 @@ export function YourDetailsRow(): ReactNode {
             />
           </RowItems>
           <p className="m-0 mt-3 text-xs text-muted-foreground">
-            Nothing leaves this wallet without you approving it, one detail at a time — and what is sent, is sent. This
+            Nothing leaves this wallet without you approving it, one detail at a time, and what is sent, is sent. This
             wallet can stop sending a company anything new. It cannot reach into their records and take anything back.
           </p>
         </CardContent>
@@ -95,37 +95,11 @@ export function AgentRow(): ReactNode {
             />
           </RowItems>
           <p className="m-0 mt-3 text-xs text-muted-foreground">
-            Two things are already settled about it. The key you paste is a bearer credential — whoever reads it can
-            spend your inference budget — so it goes through this wallet&rsquo;s sealed storage rather than into the
+            Two things are already settled about it. The key you paste is a bearer credential (whoever reads it can
+            spend your inference budget), so it goes through this wallet&rsquo;s sealed storage rather than into the
             browser&rsquo;s ordinary storage. And the agent <strong>constructs</strong> payments; it never approves one.
             Everything it builds arrives at the same approval screen, with the same rows, as everything else.
           </p>
-        </CardContent>
-      </Card>
-    </Section>
-  );
-}
-
-export function AdvancedRow(): ReactNode {
-  return (
-    <Section
-      list={false}
-      box={false}
-      aria-label="Advanced"
-      title="Advanced"
-      description="The two things that are dangerous to look at, behind their own door."
-    >
-      <Card>
-        <CardContent>
-          <RowItems>
-            <RowItem
-              href={hrefOf('advanced')}
-              leading={<Glyph icon={GLYPH.settings} className="size-5 text-muted-foreground" />}
-              title="The recovery phrase, and your recovery key"
-              subtitle="Anyone who reads the phrase owns the account"
-              trailing={<StatusBadge>Coming soon</StatusBadge>}
-            />
-          </RowItems>
         </CardContent>
       </Card>
     </Section>

@@ -55,7 +55,9 @@ describe('landing a wallet', () => {
     const [one, two] = [browser.tab(), browser.tab()];
     await Promise.all([one.ready(), two.ready()]);
     const landings = await Promise.allSettled(
-      [one, two].map((tab) => tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [] }))
+      [one, two].map((tab) =>
+        tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [testPasskey('first')], seen: [] })
+      )
     );
     /* RED WHEN: the look for a wallet the screen did not know of is made before the transaction. */
     expect(landings.map((l) => l.status).sort()).toEqual(['fulfilled', 'rejected']);
@@ -69,7 +71,7 @@ describe('landing a wallet', () => {
     const root = newSecret();
     const [one, two] = [browser.tab(), browser.tab()];
     const ids = await Promise.all(
-      [one, two].map((tab) => tab.landWallet({ root, arrived: 'made', passkeys: [], seen: [] }))
+      [one, two].map((tab) => tab.landWallet({ root, arrived: 'made', passkeys: [testPasskey('first')], seen: [] }))
     );
     /* RED WHEN: a root and a key of two different landings meet in one row. */
     expect(new Set(ids)).toEqual(new Set([walletIdOf(root)]));
@@ -86,10 +88,10 @@ describe('landing a wallet', () => {
     await expect(later.openRoot(id)).rejects.toMatchObject({ code: 'unopenable' });
     /* RED WHEN: a read that finds no key makes one, and what the old one sealed is lost for good. */
     expect(await rowOf(id)).not.toHaveProperty('key');
-    await later.landWallet({ root, arrived: 'recovered', passkeys: [], seen: [] });
+    await later.landWallet({ root, arrived: 'recovered', passkeys: [testPasskey('new')], seen: [] });
     expect(await later.openRoot(id)).toEqual(root);
-    /* RED WHEN: a passkey is still offered after a landing that said outright it has none. */
-    expect(later.passkeysOf(id)).toEqual([]);
+    /* RED WHEN: a wallet brought back is given a new passkey in the place of those that still open it. */
+    expect(later.passkeysOf(id).map((p) => p.credentialId)).toEqual(['old', 'new']);
     expect(later.wallets()).toMatchObject([{ arrived: 'made' }]);
     expect(values(later.of(id).drawn(names))).toEqual(['Mine']);
   });
@@ -97,7 +99,7 @@ describe('landing a wallet', () => {
   it('refuses to land over a row that holds another root, and changes nothing', async () => {
     const tab = browser.tab();
     const [mine, theirs] = [newSecret(), newSecret()];
-    const id = await tab.landWallet({ root: mine, arrived: 'made', passkeys: [], seen: [] });
+    const id = await tab.landWallet({ root: mine, arrived: 'made', passkeys: [testPasskey('first')], seen: [] });
     /* The other root, sealed as this wallet's own row would be. */
     await editRow(id, await newlySealed(theirs, id));
     const before = await rowOf(id);
@@ -112,7 +114,7 @@ describe('landing a wallet', () => {
   it('writes over no row of a newer version', async () => {
     const tab = browser.tab();
     const root = newSecret();
-    const id = await tab.landWallet({ root, arrived: 'made', passkeys: [], seen: [] });
+    const id = await tab.landWallet({ root, arrived: 'made', passkeys: [testPasskey('first')], seen: [] });
     await editRow(id, { v: 2 });
     await expect(tab.landWallet({ root, arrived: 'made', seen: [id] })).rejects.toMatchObject({ code: 'newer' });
     await expect(tab.openRoot(id)).rejects.toMatchObject({ code: 'newer' });
@@ -132,7 +134,13 @@ describe('landing a wallet', () => {
     const mark = (counter: number) => ({ kind: marks, sub: ['me'], value: { counter, digest: String(counter) } });
     const name = (value: string) => ({ kind: names, sub: ['wallet'], value });
     const bring = (seen: readonly string[], records: Parameters<typeof tab.landWallet>[0]['records']) =>
-      tab.landWallet({ root, arrived: 'made', passkeys: [], seen, ...(records === undefined ? {} : { records }) });
+      tab.landWallet({
+        root,
+        arrived: 'made',
+        passkeys: [testPasskey('first')],
+        seen,
+        ...(records === undefined ? {} : { records })
+      });
     const id = await bring([], [mark(5), name('Here'), { kind: pieces, value: plan(10, 'paper') }]);
     await bring([id], [mark(3), name('Coming'), { kind: pieces, value: plan(20, 'drive') }]);
     /* RED WHEN: a bundle lowers a mark, renames a wallet, or loses the pieces that still work. */
@@ -149,14 +157,20 @@ describe('landing a wallet', () => {
     const tab = browser.tab();
     const root = newSecret();
     const mark = { kind: marks, sub: ['me'], value: { counter: 5, digest: '5' } };
-    const id = await tab.landWallet({ root, arrived: 'made', passkeys: [], records: [mark], seen: [] });
+    const id = await tab.landWallet({
+      root,
+      arrived: 'made',
+      passkeys: [testPasskey('first')],
+      records: [mark],
+      seen: []
+    });
     const [found = []] = await tab.of(id).read([{ kind: marks, under: [] }]);
     const records = found.flatMap((row) =>
       row.whole ? [{ kind: marks, stored: row.sub, value: row.value, until: row.until }] : []
     );
     const elsewhere = testBrowser();
     const there = elsewhere.tab();
-    await there.landWallet({ root, arrived: 'paired', passkeys: [], records, seen: [] });
+    await there.landWallet({ root, arrived: 'paired', passkeys: [testPasskey('again')], records, seen: [] });
     /* RED WHEN: the row lands under the digest of a digest, and the person's mark is made a second time beside it. */
     expect(await there.of(id).read([mark])).toEqual([found]);
     /* One that does not open can still be let go, by the only name it has. */
@@ -181,7 +195,7 @@ describe('landing a wallet', () => {
     const [one, two] = [browser.tab(), browser.tab()];
     const root = newSecret();
     const id = await one.landWallet({ root, arrived: 'made', passkeys: [testPasskey('a')], seen: [] });
-    await two.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [id] });
+    await two.landWallet({ root: newSecret(), arrived: 'made', passkeys: [testPasskey('first')], seen: [id] });
     await two.openRoot(id);
     /* The forget falls after the row was read and before the transaction that writes it. */
     const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
@@ -194,7 +208,9 @@ describe('landing a wallet', () => {
       return plain;
     });
     /* RED WHEN: a landing takes what the tab held before the forget, and with it skips the look at the other wallets. */
-    await expect(two.landWallet({ root, arrived: 'made', passkeys: [], seen: [id] })).rejects.toMatchObject({
+    await expect(
+      two.landWallet({ root, arrived: 'made', passkeys: [testPasskey('first')], seen: [id] })
+    ).rejects.toMatchObject({
       code: 'unseen'
     });
     expect(await rowOf(id)).toBeUndefined();
@@ -202,8 +218,19 @@ describe('landing a wallet', () => {
 
   it('marks the wallet it takes the place of', async () => {
     const tab = browser.tab();
-    const old = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [] });
-    const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [old], replaces: old });
+    const old = await tab.landWallet({
+      root: newSecret(),
+      arrived: 'made',
+      passkeys: [testPasskey('first')],
+      seen: []
+    });
+    const id = await tab.landWallet({
+      root: newSecret(),
+      arrived: 'made',
+      passkeys: [testPasskey('first')],
+      seen: [old],
+      replaces: old
+    });
     expect(tab.wallets().find((w) => w.id === old)?.replacedBy).toBe(id);
     await expect(tab.openRoot(old)).resolves.toHaveLength(32);
   });
@@ -227,10 +254,66 @@ it('writes nothing over a row that is no longer the one that was compared', asyn
   expect((await rowOf(id)).passkeys).toHaveLength(1);
 });
 
+describe('a wallet open in a tab whose row was spoiled', () => {
+  const SPOILED: readonly (readonly [string, Record<string, unknown>])[] = [
+    ['with nothing left in it', { v: 1 }],
+    ['with an empty list of passkeys', { v: 1, passkeys: [] }],
+    ['with only its list of passkeys unreadable', { passkeys: [{ credentialId: 5 }] }],
+    ['with only its list of passkeys emptied', { passkeys: [] }]
+  ];
+  it.each(SPOILED)('%s, is still known by its passkeys, and is kept again with them', async (_, spoiled) => {
+    const tab = browser.tab();
+    const root = newSecret();
+    const id = await tab.landWallet({ root, arrived: 'made', passkeys: [testPasskey('a')], seen: [] });
+    const row = 'v' in spoiled ? spoiled : { ...(await rowOf(id)), ...spoiled };
+    await browser.raw(DB, 'wallets', 'readwrite', (s) => s.put(row, id));
+    const name = { kind: names, sub: ['wallet'] };
+    await tab.of(id).change([name], () => ({ put: [{ ...name, value: 'Rent' }], answer: undefined }));
+    /* RED WHEN: the tab that holds the last copy forgets the passkey that may keep it. */
+    expect(tab.passkeysOf(id)).toMatchObject([{ credentialId: 'a' }]);
+    await tab.landWallet({ root, arrived: 'made', seen: [] });
+    const later = browser.tab();
+    expect(await later.openRoot(id)).toEqual(root);
+    /* RED WHEN: a wallet is kept again as its spoiled row says, with no passkey that opens it. */
+    expect(later.passkeysOf(id)).toMatchObject([{ credentialId: 'a' }]);
+  });
+});
+
+describe('a wallet that no passkey would open', () => {
+  it('is not kept, and nothing is written', async () => {
+    const tab = browser.tab();
+    /* RED WHEN: a person is told that their wallet is kept, and nothing opens it. */
+    await expect(tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [] })).rejects.toMatchObject({
+      code: 'no-passkey'
+    });
+    expect(tab.wallets()).toEqual([]);
+  });
+
+  it('is not kept again over a spoiled row by a tab that knows none', async () => {
+    const root = newSecret();
+    const id = await browser.tab().landWallet({ root, arrived: 'made', passkeys: [testPasskey('a')], seen: [] });
+    await browser.raw(DB, 'wallets', 'readwrite', (s) => s.put({ v: 1 }, id));
+    const other = browser.tab();
+    await expect(other.landWallet({ root, arrived: 'recovered', seen: [id] })).rejects.toMatchObject({
+      code: 'no-passkey'
+    });
+    expect(await rowOf(id)).toEqual({ v: 1 });
+  });
+
+  it.each(['recovered', 'paired'] as const)('is not kept when it is %s either', async (arrived) => {
+    const tab = browser.tab();
+    /* RED WHEN: a wallet comes back first and its passkey after, and a tab closed between leaves one that nothing opens. */
+    await expect(tab.landWallet({ root: newSecret(), arrived, passkeys: [], seen: [] })).rejects.toMatchObject({
+      code: 'no-passkey'
+    });
+    expect(tab.wallets()).toEqual([]);
+  });
+});
+
 describe('adding a passkey', () => {
   it('keeps both when two tabs each add one', async () => {
     const [one, two] = [browser.tab(), browser.tab()];
-    const id = await one.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [] });
+    const id = await one.landWallet({ root: newSecret(), arrived: 'made', passkeys: [testPasskey('first')], seen: [] });
     await Promise.all([one.keepPasskey(id, testPasskey('a')), two.keepPasskey(id, testPasskey('b'))]);
     const last = browser.tab();
     await last.ready();
@@ -239,13 +322,13 @@ describe('adding a passkey', () => {
         .passkeysOf(id)
         .map((p) => p.credentialId)
         .sort()
-    ).toEqual(['a', 'b']);
+    ).toEqual(['a', 'b', 'first']);
   });
 
   it('leaves the root and key of a landing made meanwhile', async () => {
     const [one, two] = [browser.tab(), browser.tab()];
     const root = newSecret();
-    const id = await one.landWallet({ root, arrived: 'made', passkeys: [], seen: [] });
+    const id = await one.landWallet({ root, arrived: 'made', passkeys: [testPasskey('first')], seen: [] });
     await Promise.all([
       two.landWallet({ root, arrived: 'recovered', seen: [id] }),
       one.keepPasskey(id, testPasskey('a'))
@@ -253,7 +336,7 @@ describe('adding a passkey', () => {
     /* RED WHEN: a passkey is added by writing back a whole row read earlier. */
     await one.keepPasskey(id, testPasskey('a', { signCount: 4 }));
     expect(await browser.tab().openRoot(id)).toEqual(root);
-    expect(one.passkeysOf(id)).toMatchObject([{ credentialId: 'a', signCount: 4 }]);
+    expect(one.passkeysOf(id)).toMatchObject([{ credentialId: 'first' }, { credentialId: 'a', signCount: 4 }]);
   });
 
   it('is refused for a wallet that is not here', async () => {

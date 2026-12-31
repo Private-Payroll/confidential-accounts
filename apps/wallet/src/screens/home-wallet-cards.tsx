@@ -7,8 +7,9 @@ import { displayNameOf, hueOf, WALLET_ACCOUNTS } from '../accounts/subwallets.js
 import { RowItem, RowItems } from '../components/rows.js';
 import { GLYPH, Glyph } from '../glyphs.js';
 import { hrefOf } from '../routes.js';
+import { holdsMoney } from '../shell/money-walk.js';
 import { WalletSwitcher } from '../shell/switcher.js';
-import { anyNeverChecked, holdsMoney, rowFor, useWalletBalances, WalletBalanceCell } from '../shell/wallet-balances.js';
+import { anyNeverChecked, rowFor, useWalletBalances, WalletBalanceCell } from '../shell/wallet-balances.js';
 
 /* --------------------------------------------------------- recent activity */
 
@@ -30,8 +31,8 @@ export function RecentActivity(): ReactNode {
       </CardHeader>
       <CardContent>
         <EmptyState icon={GLYPH.inbox} title="Payment history is not read on this screen yet">
-          The wallet SDK already answers for it — this is a screen to build, not a capability to invent. Nothing above
-          is a statement that no payments exist.
+          The wallet SDK already answers for it: this is a screen to build, not a capability to invent. Nothing above is
+          a statement that no payments exist.
         </EmptyState>
       </CardContent>
     </Card>
@@ -60,7 +61,7 @@ export function AllWalletsCard({
   readonly names: Readonly<Record<string, string>>;
   readonly changed: number;
 }): ReactNode {
-  const { rows } = useWalletBalances(identity, changed);
+  const { rows } = useWalletBalances({ identity, secret }, changed);
 
   const funded = WALLET_ACCOUNTS.filter((account) => holdsMoney(rowFor(rows, account)));
   const rest = WALLET_ACCOUNTS.filter((account) => !holdsMoney(rowFor(rows, account)));
@@ -74,7 +75,7 @@ export function AllWalletsCard({
           Every wallet
         </CardTitle>
         <CardDescription>
-          Live checking follows the wallet that is open. The others show the last time anyone looked — and how long ago
+          Live checking follows the wallet that is open. The others show the last time anyone looked, and how long ago
           that was.
         </CardDescription>
         <CardAction>
@@ -105,7 +106,7 @@ export function AllWalletsCard({
         )}
         {anyNeverChecked(rows) && (
           <p className="m-0 mt-3 text-sm text-warn-text">
-            A wallet never checked can be holding money nobody was told about — its address exists whether or not anyone
+            A wallet never checked can be holding money nobody was told about: its address exists whether or not anyone
             looks.
           </p>
         )}

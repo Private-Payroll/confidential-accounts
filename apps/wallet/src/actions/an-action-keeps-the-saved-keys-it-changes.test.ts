@@ -143,6 +143,28 @@ describe('an action keeps the saved keys it changes', () => {
     expect(m.count('usr_a')).toBe(2);
   });
 
+  it.each([
+    ['refuses to keep them', 'refused', false],
+    ['does not say whether it kept them', 'unanswered', false],
+    ['was never handed them', 'gone', true]
+  ] as const)(
+    'where the page %s, its end names saved keys only if what the page holds is known',
+    async (_, outcome, named) => {
+      const page = aPage(() => outcome);
+      await runAction({
+        definition: actionOf([seatThenSend(page.order)]),
+        request: request(2),
+        channel: page.channel,
+        held,
+        stop: new AbortController().signal,
+        marks: marks()
+      });
+      /* RED WHEN: a page that may hold a newer copy is told what the older one held, and lists seats from it. */
+      expect(page.ended).toHaveLength(1);
+      expect(page.ended[0]?.keys !== undefined).toBe(named);
+    }
+  );
+
   it('stops when the page does not say whether they were kept', async () => {
     const page = aPage(() => 'unanswered');
     const end = await runAction({

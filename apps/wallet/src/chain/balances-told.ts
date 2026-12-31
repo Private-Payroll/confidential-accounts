@@ -1,4 +1,5 @@
 /** An account's balances and progress, told from the wallet that runs for it, or as it was last saved. */
+import type { Observable } from 'rxjs';
 import { combineLatest, firstValueFrom, map, throttleTime } from 'rxjs';
 
 import { nameOf } from '../lib/failure-text.js';
@@ -6,7 +7,8 @@ import { walletRestoredFrom } from './balance.js';
 import type { PartKnown } from './parts-read.js';
 import type { OpenWallet, RunningWallet, WalletEnd } from './running-wallet.js';
 import { readSaved } from './saved-wallet-state.js';
-import type { PartRead, SavedFigure, WalletAsks } from './wallet-asks.js';
+import { UNSHIELDED_CONFIG, unshieldedRestoredFrom } from './unshielded.js';
+import type { PartRead, SavedFigure, SavedFigures, WalletAsks } from './wallet-asks.js';
 import { standingOf, type StateOf, type WalletPart } from './wallet-parts.js';
 
 /** A screen is told no oftener than this. */
@@ -96,21 +98,39 @@ export async function balancesTold(
   }
 }
 
-/** What an account's private part was last saved with, opened and never started, so that nothing is asked of any network. */
-export async function savedFigure(
+/** What one part was saved with, opened and never started, so that nothing is asked of any network. */
+async function heldBy(
+  wallet: {
+    readonly state: Observable<{ readonly balances: PartRead['balances'] }>;
+    readonly stop: () => Promise<void>;
+  },
+  asOf: number
+): Promise<SavedFigure> {
+  const { balances } = await firstValueFrom(wallet.state);
+  await wallet.stop();
+  return { balances, asOf };
+}
+
+/** What an account's money was last saved with, of both kinds. */
+export async function savedFigures(
   identity: Pick<OpenWallet, 'cache' | 'savedStateKey'>,
   { account, keys }: WalletAsks['saved']['ask']
-): Promise<SavedFigure | null> {
+): Promise<SavedFigures | null> {
   const place = { cache: identity.cache, key: identity.savedStateKey, account };
   const saved = await readSaved(place, keys, null);
-  if (saved === null || saved === 'dropped' || saved.asOf.shielded === null) return null;
-  try {
-    const wallet = walletRestoredFrom(saved.shielded);
-    const { balances } = await firstValueFrom(wallet.state);
-    await wallet.stop();
-    return { balances, asOf: saved.asOf.shielded };
-  } catch (cause) {
-    console.warn('A saved balance could not be shown.', nameOf(cause));
-    return null;
-  }
+  if (saved === null || saved === 'dropped') return null;
+  const { shielded, unshielded } = saved.asOf;
+  const read = async (asOf: number | null, open: () => Parameters<typeof heldBy>[0]): Promise<SavedFigure | null> => {
+    if (asOf === null) return null;
+    try {
+      return await heldBy(open(), asOf);
+    } catch (cause) {
+      console.warn('A saved balance could not be shown.', nameOf(cause));
+      return null;
+    }
+  };
+  return {
+    shielded: await read(shielded, () => walletRestoredFrom(saved.shielded)),
+    unshielded: await read(unshielded, () => unshieldedRestoredFrom(saved.unshielded, UNSHIELDED_CONFIG))
+  };
 }

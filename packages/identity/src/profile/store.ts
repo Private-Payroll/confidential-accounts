@@ -19,6 +19,17 @@ export async function loadProfile(records: RecordsOfOne): Promise<Opened> {
 }
 
 /**
+ * Removes a profile that cannot be read, so the next change begins an empty one. One that reads after all is left as it is.
+ *
+ * @throws StorageError with nothing removed, also `newer` for one that a later version wrote.
+ */
+export const startProfileAfresh = (records: RecordsOfOne): Promise<void> =>
+  records.change([row], ([found = []]) => ({
+    drop: openedFrom(found[0]).of === 'unopenable' ? [row] : [],
+    answer: undefined
+  }));
+
+/**
  * Changes the profile as it is in the store, so two tabs that change it both keep their change, and answers it.
  *
  * @param change may be asked twice, and answers from what it is given alone.
@@ -33,6 +44,8 @@ export const changeProfile = (
     const here = openedFrom(found[0]);
     if (here.of === 'unopenable')
       throw new StorageError(here.code, 'The details kept cannot be read. Nothing was changed.');
-    const profile = change(here.of === 'profile' ? here.profile : emptyProfile(at));
-    return { put: [{ ...row, value: profile }], answer: profile };
+    const now = here.of === 'profile' ? here.profile : emptyProfile(at);
+    const profile = change(now);
+    // Nothing new is no write, so a full disk is no reason to say that something was not kept.
+    return { put: profile === now ? [] : [{ ...row, value: profile }], answer: profile };
   });

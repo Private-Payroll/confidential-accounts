@@ -8,6 +8,7 @@ import { alwaysPaysOwnFees } from '../accounts/own-fees.js';
 import { feesOf, feesShownAs } from '../actions/hand-over-in-the-wallet.js';
 import { NightIntoDustContext } from '../chain/balance-context.js';
 import type { NightTurned } from '../chain/night-into-dust.js';
+import { InASession } from '../testing/in-a-session.js';
 import { cleanup, fireEvent, render, screen } from '../testing/render.js';
 import { DustActions } from './home-dust.js';
 
@@ -68,6 +69,30 @@ describe('turning NIGHT into DUST from the home screen', () => {
     fireEvent.click(drawn(() => Promise.reject(new Error('the node is away'))).button());
     /* RED WHEN: a failed press looks like nothing happened. */
     expect(await screen.findByText(/the node is away/)).toBeTruthy();
+  });
+
+  it('holds the wallet open from the press until it has ended', async () => {
+    let end = (_: NightTurned): void => undefined;
+    const ends = new Promise<NightTurned>((resolve) => {
+      end = resolve;
+    });
+    const held: Promise<unknown>[] = [];
+    const whileWorking = <T,>(work: Promise<T>): Promise<T> => {
+      held.push(work);
+      return work;
+    };
+    render(
+      <InASession idle={{ soon: false, stayOpen: () => undefined, whileWorking }}>
+        <NightIntoDustContext.Provider value={() => ends}>
+          <DustActions identity={person} account={3} />
+        </NightIntoDustContext.Provider>
+      </InASession>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Turn NIGHT into DUST' }));
+    /* RED WHEN: the wallet locks itself while the registration is being made. */
+    expect(held).toHaveLength(1);
+    end({ name: 'already' });
+    await expect(held[0]).resolves.toEqual({ name: 'already' });
   });
 
   it('a second press waits for the first, and a page that is left is no longer wanted', () => {

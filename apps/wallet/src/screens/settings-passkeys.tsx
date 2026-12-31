@@ -1,31 +1,19 @@
-// The settings section about passkeys.
+/** The settings section about passkeys. None can be removed here: removing the last one locks its owner out. */
 import type { Passkey } from 'midnight-identity/passkey/verify';
 import { WalletKinds } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
-import { useSyncExternalStore } from 'react';
-import { Card, CardContent, Section, useText } from 'vaults-ui';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { Button, Card, CardContent, Section, useText } from 'vaults-ui';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
+import { PasskeyNotUsed } from '../components/passkey-not-used.js';
 import { RowItem, RowItems } from '../components/rows.js';
-import { StatusAlert, StatusBadge } from '../components/status.js';
+import { StatusAlert } from '../components/status.js';
+import { ErrorNote, StatusNote } from '../components/ui.js';
 import { GLYPH, Glyph } from '../glyphs.js';
+import { whyIn } from '../lib/storage-words.js';
 import { useSession } from '../session.js';
 
-const shortCredential = (id: string): string => (id.length > 16 ? `${id.slice(0, 7)}…${id.slice(-6)}` : id);
-
-interface CloudState {
-  readonly words: string;
-  readonly tone: 'sent' | 'warning' | 'failed';
-}
-
-/** Whether a passkey could be copied to a cloud account, and whether it has been. */
-export function cloudStateOf(passkey: Passkey): CloudState {
-  if (!passkey.syncsToACloud) return { words: 'this device only', tone: 'failed' };
-  if (!passkey.backedUpNow) return { words: 'no cloud copy yet', tone: 'warning' };
-  return { words: 'copied to your cloud account', tone: 'sent' };
-}
-
-/** The passkeys of the open wallet. None can be removed here: removing the last one locks it out. */
 export function Passkeys(): ReactNode {
   const say = useText();
   const { walletId } = useSession();
@@ -33,116 +21,104 @@ export function Passkeys(): ReactNode {
   useSyncExternalStore(store.subscribe, () => store.of(walletId).drawn(WalletKinds.passkeyUse));
   const passkeys = store.passkeysOf(walletId);
   const damaged = store.wallets().find((wallet) => wallet.id === walletId)?.passkeysDamaged ?? 0;
-
   return (
     <Section
       list={false}
       box={false}
-      aria-label="Passkeys"
-      title="Passkeys"
-      description="What opens this wallet on this device, and what happens to each one if the device disappears."
+      aria-label={say('settings.passkeys.title')}
+      title={say('settings.passkeys.title')}
+      description={say('settings.passkeys.what')}
     >
       {damaged > 0 && (
         <StatusAlert tone="danger" title={say('settings.passkeys.unread', { count: damaged })}>
           {say('settings.passkeys.unread-why')}
         </StatusAlert>
       )}
-      {damaged === 0 && passkeys.length === 0 && (
-        <Card>
-          <CardContent>
-            <p className="m-0 text-sm text-muted-foreground">No passkeys are recorded in this browser.</p>
-          </CardContent>
-        </Card>
-      )}
-
-      {passkeys.length > 0 && <PasskeyList passkeys={passkeys} />}
-
-      <PasskeyWarnings passkeys={passkeys} />
-
-      <p className="m-0 text-xs text-muted-foreground">
-        There is deliberately no way to remove a passkey here yet. Removing the last one locks this account out of this
-        browser, and that guard is worth designing rather than passing.
-      </p>
+      <Card>
+        <CardContent className="flex flex-col gap-4">
+          <RowItems>
+            {passkeys.map((passkey) => (
+              <PasskeyRow key={passkey.credentialId} passkey={passkey} />
+            ))}
+          </RowItems>
+          <AnotherPasskey walletId={walletId} />
+          <p className="m-0 text-sm text-muted-foreground">{say('settings.passkeys.another-why')}</p>
+        </CardContent>
+      </Card>
     </Section>
   );
 }
 
-function PasskeyList({ passkeys }: { readonly passkeys: readonly Passkey[] }): ReactNode {
+const shortId = (id: string): string => (id.length > 16 ? `${id.slice(0, 7)}…${id.slice(-6)}` : id);
+
+/** Where a passkey is, by what its authenticator said when it was made. */
+function placeOf({ transports }: Passkey): 'here' | 'elsewhere' | 'unsaid' {
+  if (transports.length === 0) return 'unsaid';
+  return transports.includes('internal') ? 'here' : 'elsewhere';
+}
+const cloudOf = ({ syncsToACloud, backedUpNow }: Passkey): 'none' | 'not-yet' | 'copied' => {
+  if (!syncsToACloud) return 'none';
+  return backedUpNow ? 'copied' : 'not-yet';
+};
+
+function PasskeyRow({ passkey }: { readonly passkey: Passkey }): ReactNode {
+  const say = useText();
   return (
-    <Card>
-      <CardContent>
-        <RowItems>
-          {passkeys.map((passkey) => {
-            const cloud = cloudStateOf(passkey);
-            return (
-              <RowItem
-                // Keyed on `credentialId`, so a row keeps its identity if a control is added beside it.
-                key={passkey.credentialId}
-                leading={<Glyph icon={GLYPH.passkey} className="size-5 text-muted-foreground" />}
-                title={<span className="font-mono">{shortCredential(passkey.credentialId)}</span>}
-                subtitle={`Bound to ${passkey.rpId}`}
-                trailing={<StatusBadge tone={cloud.tone}>{cloud.words}</StatusBadge>}
-                meta={
-                  passkey.provenBySignIn
-                    ? // Zero means the authenticator does not count, not that nothing has signed in.
-                      passkey.signCount > 0
-                      ? `has signed in · counter at ${passkey.signCount}`
-                      : 'has signed in'
-                    : 'never signed in'
-                }
-              />
-            );
-          })}
-        </RowItems>
-        <p className="mt-4 mb-0 text-sm text-muted-foreground">
-          The name your password manager shows for each of these was fixed when the credential was made — a browser
-          writes it then, and nothing in this wallet can change it afterwards. Some carry this wallet&rsquo;s name and
-          some say only <span className="font-mono">Midnight wallet</span>, depending on when they were made.
-        </p>
-        <p className="mt-2 mb-0 text-sm text-muted-foreground">
-          What makes this wallet survive losing one of them is not its name.{' '}
-          <strong>Cutting recovery pieces is what does that</strong> — pieces put this wallet back on another machine
-          whatever becomes of the credentials above.
-        </p>
-      </CardContent>
-    </Card>
+    <RowItem
+      leading={<Glyph icon={GLYPH.passkey} className="size-5 text-muted-foreground" />}
+      title={say(`settings.passkeys.place.${placeOf(passkey)}`)}
+      subtitle={
+        <>
+          <span className="block font-mono">{shortId(passkey.credentialId)}</span>
+          {say(passkey.provenBySignIn ? 'settings.passkeys.has-opened' : 'settings.passkeys.not-yet')}
+        </>
+      }
+      trailing={say(`settings.passkeys.cloud.${cloudOf(passkey)}`)}
+    />
   );
 }
 
-function PasskeyWarnings({ passkeys }: { readonly passkeys: readonly Passkey[] }): ReactNode {
-  const strandable = passkeys.filter((passkey) => !passkey.syncsToACloud);
-  const unproven = passkeys.filter((passkey) => !passkey.provenBySignIn);
-  return (
-    <>
-      {strandable.length > 0 && (
-        <StatusAlert
-          tone="warning"
-          role={null}
-          title={
-            strandable.length === passkeys.length
-              ? 'If this device disappears, nothing above comes back with it.'
-              : 'If this device disappears, one of these does not come back with it.'
-          }
-        >
-          <p className="m-0">
-            A passkey marked <strong>this device only</strong> lives in this machine and nowhere else — it is not the
-            kind that can be copied into an Apple or Google account. A new phone signed into the same account will not
-            find it, because there is nothing there to find.
-          </p>
-          <p className="mt-2 mb-0">
-            That is not a reason to worry if your account is secured: pieces put the account back on any machine, and a
-            new passkey is made there. It <em>is</em> the reason the pieces matter.
-          </p>
-        </StatusAlert>
-      )}
+function AnotherPasskey({ walletId }: { readonly walletId: string }): ReactNode {
+  const say = useText();
+  const { allowAnotherPasskey, dropAnotherPasskey, makeAnotherPasskey, mayMakeAnother, busy, error } = useSession();
+  const [ended, setEnded] = useState<'not-used' | 'made' | 'failed' | null>(null);
+  const [why, setWhy] = useState<string | null>(null);
 
-      {unproven.length > 0 && (
-        <StatusAlert tone="info" role={null} title="“Never signed in” means something specific.">
-          Making a passkey proves nothing about it. Nothing is signed at registration, so a credential recorded wrongly
-          registers perfectly happily and then can never open anything again. A passkey that has signed in once has
-          demonstrated that somebody holds its private half; one that has not, has not.
-        </StatusAlert>
-      )}
-    </>
+  // Whoever comes back to this page is asked for the wallet's passkey again.
+  useEffect(() => dropAnotherPasskey, [dropAnotherPasskey]);
+
+  const ask = async (): Promise<void> => {
+    setEnded(null);
+    setWhy(null);
+    try {
+      if (!(await allowAnotherPasskey())) setEnded('not-used');
+    } catch (cause) {
+      setWhy(whyIn(say, cause));
+    }
+  };
+  const make = async (): Promise<void> => {
+    setEnded((await makeAnotherPasskey()) ? 'made' : 'failed');
+  };
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="m-0" role="status">
+        {mayMakeAnother ? say('settings.passkeys.now-new') : null}
+      </p>
+      <div>
+        {mayMakeAnother ? (
+          <Button type="button" onClick={() => void make()}>
+            {say('settings.passkeys.make-now')}
+          </Button>
+        ) : (
+          <Button type="button" variant="outline" disabled={busy !== null} onClick={() => void ask()}>
+            {say('settings.passkeys.another')}
+          </Button>
+        )}
+      </div>
+      <StatusNote message={busy} />
+      {ended === 'not-used' && <PasskeyNotUsed nothingWas="made" walletId={walletId} />}
+      {ended === 'made' && <StatusAlert tone="success" role="status" title={say('settings.passkeys.made')} />}
+      <ErrorNote message={why ?? (ended === 'failed' ? error : null)} />
+    </div>
   );
 }

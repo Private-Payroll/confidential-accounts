@@ -8,8 +8,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, useText } from 'vaults-ui';
 
 import { StopBar } from '../components/ask-bar.js';
+import { bringsMoney, useBeforeMoney, useDepositCheck } from '../components/before-money.js';
 import { type Consent, FRAMING } from '../framing.js';
 import { ConsentRefused } from '../screens/approve-consent-refused.js';
+import { liveLabelReader } from '../screens/company-on-chain.js';
+import { JustMadeHere } from '../screens/just-made-here.js';
 import { useSession } from '../session.js';
 import { ActWhatItDoes, type ShownState, useShown } from './act-said-in-its-window.js';
 import type { Asks } from './action-run-shapes.js';
@@ -49,7 +52,10 @@ function useActionRun(
   { request, action, channel, identity, secret, now, wallet, account }: ActionToRun,
   go: boolean
 ): { readonly state: RunState | null; readonly asked: Asked | null; readonly halt: () => void } {
-  const { lock } = useSession();
+  const {
+    lock,
+    idle: { whileWorking }
+  } = useSession();
   const [state, setState] = useState<RunState | null>(null);
   const [asked, setAsked] = useState<Asked | null>(null);
   const stop = useRef<AbortController | null>(null);
@@ -72,7 +78,7 @@ function useActionRun(
     started.current = true;
     const halt = new AbortController();
     stop.current = halt;
-    void runAction({
+    const ran = runAction({
       definition: action,
       request,
       channel,
@@ -100,7 +106,9 @@ function useActionRun(
           if (cut.aborted || !mounted.current) answer(false);
           else setAsked({ lines, asks, answer });
         })
-    }).then(
+    });
+    /* However long it takes, its own questions included: the runner alone ends an action. */
+    void whileWorking(ran).then(
       (end) => {
         keepTheEnd(end);
         lock();
@@ -110,7 +118,7 @@ function useActionRun(
         lock();
       }
     );
-  }, [go, channel, action, request, identity, secret, now, lock, wallet, account]);
+  }, [go, channel, action, request, identity, secret, now, lock, whileWorking, wallet, account]);
 
   return { state, asked, halt: () => stop.current?.abort() };
 }
@@ -187,6 +195,7 @@ function ApproveHere({
   action,
   shown,
   payingFrom,
+  tells,
   consent,
   ready,
   onApprove,
@@ -196,30 +205,39 @@ function ApproveHere({
   readonly action: ActionDefinition;
   readonly shown: ShownState;
   readonly payingFrom: ReactNode;
+  /** Whether what stands before money is said here: an Approve before the passkey has said it already. */
+  readonly tells: boolean;
   readonly consent: Consent;
   readonly ready: boolean;
   readonly onApprove: () => void;
   readonly onDecline: () => void;
 }): ReactNode {
   const t = useText();
+  const { walletId } = useSession();
+  const check = useDepositCheck(request, tells, liveLabelReader);
+  const before = useBeforeMoney(request, walletId, check);
+  const goOn = tells ? before.goOn : null;
   return (
     <>
+      {goOn === null && bringsMoney(request) && <JustMadeHere />}
       <h1 data-ask-window="act" data-headline>
         <HeadlineWithItsSite site={request.requester.origin}>
           {t(action.headline, { origin: request.requester.origin })}
         </HeadlineWithItsSite>
       </h1>
+      {tells && before.notice}
       <ActWhatItDoes request={request} action={action} shown={shown} />
       {payingFrom}
       <div className="flex flex-wrap gap-2" data-ask-actions>
         <Button
           size="lg"
           type="button"
+          variant={goOn === null ? 'default' : 'outline'}
           onClick={onApprove}
           data-approve
           disabled={!consent.ok || !ready || shown.of !== 'read'}
         >
-          {t('ask.approve')}
+          {goOn ?? t('ask.approve')}
         </Button>
         <Button size="lg" type="button" variant="ghost" onClick={onDecline} data-decline>
           {t('ask.decline')}
@@ -267,6 +285,7 @@ export function ActionRunner({
         action={action}
         shown={shown}
         payingFrom={payingFrom}
+        tells={!atOnce}
         consent={consent}
         ready={channel !== null}
         onApprove={() => setPressed(true)}

@@ -1,4 +1,3 @@
-import QRCode from 'qrcode';
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 
@@ -25,7 +24,9 @@ export function QrPanel({
   const [svg, setSvg] = useState<string | null>(null);
   useEffect(() => {
     let stale = false;
-    QRCode.toString(payload, { type: 'svg', errorCorrectionLevel: 'M', margin: 1 })
+    /* What draws a code loads with the first one shown; should it not come, the text form stands alone. */
+    import('qrcode')
+      .then(({ default: codes }) => codes.toString(payload, { type: 'svg', errorCorrectionLevel: 'M', margin: 1 }))
       .then((drawn) => {
         if (!stale) setSvg(drawn);
       })

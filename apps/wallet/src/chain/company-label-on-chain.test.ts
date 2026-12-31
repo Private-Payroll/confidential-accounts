@@ -134,7 +134,8 @@ describe('THE LABEL, READ OFF THE ACCOUNT', () => {
     expect(await labelOnAccount(ACCOUNT, async () => state)).toEqual({
       of: 'carries',
       label,
-      seats: seatsInAccountState(Buffer.from(state, 'hex'), await accountFieldsIn(Buffer.from(state, 'hex')))
+      seats: seatsInAccountState(Buffer.from(state, 'hex'), await accountFieldsIn(Buffer.from(state, 'hex'))),
+      governance: { approvals: 1, policyBar: null, seatBar: 1, vaultThresholds: [] }
     });
     expect(accountCarries(await labelOnAccount(ACCOUNT, async () => state), label)).toBe(true);
     /* RED WHEN: a different label is taken as the one asked about. */
@@ -199,6 +200,18 @@ describe('WHO HOLDS THE ACCOUNT, READ OFF IT IN THE SAME ANSWER AS ITS LABEL', (
     const seated = [...leaves].map((l: Uint8Array) => Buffer.from(l).toString('hex'));
     expect(seated).toEqual([Buffer.from(leafOfDevice(founder)).toString('hex')]);
     expect(seatsInAccountState(...(await bytesAndFields(heldBy([key(1)], 1)))).seats).toEqual(seated);
+  });
+
+  it('what the account asks for that cannot be read is said to be so, and holds back neither its label nor its seats', async () => {
+    const state = Buffer.from(await heldBy([key(3)], 1)).toString('hex');
+    const read = await labelOnAccount(
+      ACCOUNT,
+      async () => state,
+      async () => 'no key'
+    );
+    /* RED WHEN: a company nobody can approve for, since one number of its account did not read. */
+    expect(accountCarries(read, companyLabelOf(LABEL_BYTES))).toBe(true);
+    expect(read).toMatchObject({ seats: { threshold: 1 }, governance: null });
   });
 
   it('a read of the account carries who holds it, and a state laid out otherwise is no answer', async () => {

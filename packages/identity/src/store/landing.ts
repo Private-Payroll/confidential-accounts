@@ -21,20 +21,22 @@ import {
   isNewer,
   listed,
   type ListedWallet,
+  namesItsPasskeys,
   newerRow,
   noWallet,
   openedRoot,
   passkeyParted,
   ROW_VERSION,
   sameSealedRoot,
-  type WalletRow
+  type WalletRow,
+  withPasskey
 } from './wallet-row.js';
 
 /** A wallet to keep in this browser. */
 export interface Landing {
   readonly root: Secret;
   readonly arrived: Arrived;
-  /** The passkeys that open it, in the place of any it had; `[]` says it has none. Left out, it keeps those it has here. */
+  /** The passkeys made for it, beside those it has here already. Left out, it is one kept again, which must not be new here. */
   readonly passkeys?: readonly Passkey[];
   /** Rows of any kind that come with it; one that is here already is met by its kind's own rule. */
   readonly records?: readonly RowToKeep[];
@@ -87,7 +89,8 @@ const rowOf = (
   here: unknown,
   passkeys: readonly unknown[]
 ): WalletRow => {
-  const was = here === undefined ? still?.wallet : listed(owner.id, here);
+  const read = here === undefined ? undefined : listed(owner.id, here);
+  const was = read?.state === 'whole' ? read : (still?.wallet ?? read);
   return {
     v: ROW_VERSION,
     addedAt: was?.addedAt ?? Date.now(),
@@ -98,9 +101,23 @@ const rowOf = (
   };
 };
 
-/** The passkey entries of a row as they were written, or null when there is no row, or no list in it. */
-const entriesIn = (row: unknown): readonly unknown[] | null =>
-  isFields(row) && Array.isArray(row.passkeys) ? row.passkeys : null;
+/**
+ * The passkey entries that a wallet landed without any keeps: its row's own, as they were written, where the whole row reads;
+ * otherwise those this tab holds, beside whatever the row still has.
+ */
+function entriesKept(id: string, row: unknown, still: StillHeld | null): readonly unknown[] {
+  const read = listed(id, row);
+  const own: readonly unknown[] = isFields(row) && Array.isArray(row.passkeys) ? row.passkeys : [];
+  const held = still?.wallet.passkeys ?? [];
+  if (namesItsPasskeys(read)) return own;
+  return held.reduce<readonly unknown[]>(withPasskey, read.state === 'whole' || held.length === 0 ? own : []);
+}
+
+/** Refuses a wallet that nothing would open. */
+function refuseWithoutPasskey(id: string, entries: readonly unknown[]): void {
+  if (listed(id, { passkeys: entries }).passkeys.length === 0)
+    throw new StorageError('no-passkey', 'No passkey would open this wallet, so it was not kept.');
+}
 
 /** Marks the wallet that this one takes the place of; one no longer here needs no mark. */
 function markReplaced<T>({ store, read }: Step<T>, old: string, by: string): void {
@@ -124,7 +141,7 @@ export function meetAll<T>(step: Step<T>, owner: Owner, [row, ...rest]: readonly
  * Writes the wallet, its records and that it was open last. `then` is told `false`, with nothing written, when the row is no
  * longer the one that was compared.
  *
- * @throws StorageError `unseen` beside a wallet its screen did not know of; `gone` for one kept again after a forget.
+ * @throws StorageError `unseen` beside a wallet its screen did not know of; `gone` when kept again after a forget; or `no-passkey`.
  */
 export function land<T>(step: Step<T>, ready: ReadyToLand, then: (landed: boolean) => void): void {
   const { landing, owner, before } = ready;
@@ -145,7 +162,11 @@ export function land<T>(step: Step<T>, ready: ReadyToLand, then: (landed: boolea
       throw new StorageError('unseen', 'Another wallet was added to this browser meanwhile. This one was not saved.');
 
     const parted = landing.passkeys?.map(passkeyParted);
-    const passkeys = parted?.map(({ kept }) => kept) ?? entriesIn(here) ?? ready.still?.wallet.passkeys ?? [];
+    const passkeys = (parted ?? []).reduce<readonly unknown[]>(
+      (entries, { kept }) => withPasskey(entries, kept),
+      entriesKept(owner.id, here, ready.still)
+    );
+    refuseWithoutPasskey(owner.id, passkeys);
     step.store(WALLETS).put(rowOf(ready, here, passkeys), owner.id);
     if (landing.replaces !== undefined) markReplaced(step, landing.replaces, owner.id);
     const uses = (parted ?? []).map(({ kept, use }) => ({

@@ -1,153 +1,175 @@
-// The settings section about the recovery pieces.
+/** The settings section about losing the passkey or this device: what would bring the wallet back, and what would not. */
+import { enoughLeft, pieceIsLost, piecesLeft } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
-import { Button, Card, CardContent, Section } from 'vaults-ui';
+import { useState } from 'react';
+import { Button, Card, CardContent, Section, useText } from 'vaults-ui';
 
-import type { SecuredSetup } from '../accounts/pieces.js';
-import { day, PieceRows } from '../components/piece-map.js';
+import { canComeBack, useWaysBack } from '../accounts/can-come-back.js';
+import type { PlacedPiece, SecuredSetup } from '../accounts/pieces.js';
+import { markPiece, usedPiecesAreGone } from '../accounts/pieces.js';
+import { beganAs } from '../accounts/wallets-held.js';
+import { OldSets, PieceRows } from '../components/piece-map.js';
 import { RowItem, RowItems } from '../components/rows.js';
 import { StatusAlert } from '../components/status.js';
+import { ErrorNote } from '../components/ui.js';
+import { NoWayBack, WaysBackRows } from '../components/ways-back.js';
 import { GLYPH, Glyph } from '../glyphs.js';
+import { day } from '../lib/day.js';
+import { whyIn } from '../lib/storage-words.js';
 import { hrefOf } from '../routes.js';
 
-function Security({ children }: { readonly children: ReactNode }): ReactNode {
+/** Whether this wallet comes back, each way that would bring it, and where its pieces are. */
+export function IfYouLoseIt({ walletId }: { readonly walletId: string }): ReactNode {
+  const say = useText();
+  const ways = useWaysBack(walletId);
   return (
-    <Section
-      list={false}
-      box={false}
-      aria-label="Security"
-      title="Security"
-      description="Where the pieces that rebuild this account are, and when they were last proved."
-    >
+    <Section list={false} box={false} aria-label={say('way-back.title')} title={say('way-back.title')}>
+      <WhetherItComesBack walletId={walletId} ways={ways} />
       <Card>
-        <CardContent>{children}</CardContent>
+        <CardContent>
+          <WaysBackRows walletId={walletId} ways={ways} leads />
+          {ways.words !== null && (
+            <p className="m-0 mt-3 text-sm text-muted-foreground">{say('way-back.words-again')}</p>
+          )}
+          {ways.piecesUsed !== null && <PiecesThatBroughtIt walletId={walletId} at={ways.piecesUsed} />}
+          <p className="m-0 mt-3 text-sm text-muted-foreground">{say('way-back.device-not')}</p>
+        </CardContent>
       </Card>
+      {ways.pieces !== null && <Pieces walletId={walletId} setup={ways.pieces} />}
     </Section>
   );
 }
 
-/** The full record of the recovery pieces. "Last proved" is a past fact, never a claim about today. */
-export function Backup({
-  setup,
-  arrivedAt
+function WhetherItComesBack({
+  walletId,
+  ways
 }: {
-  readonly setup: SecuredSetup | null;
-  readonly arrivedAt: number | null;
+  readonly walletId: string;
+  readonly ways: ReturnType<typeof useWaysBack>;
 }): ReactNode {
-  if (setup === null) return <NoPieces arrivedAt={arrivedAt} />;
-
-  return (
-    <Security>
-      <RowItems>
-        <RowItem
-          leading={<Glyph icon={GLYPH.secured} className="size-5 text-muted-foreground" />}
-          title="How many pieces put it back"
-          subtitle="The quorum, taken off the pieces themselves"
-          trailing={
-            <span className="font-medium">
-              Any {setup.threshold} of {setup.pieces.length}
-            </span>
-          }
-        />
-        <RowItem
-          leading={<Glyph icon={GLYPH.success} className="size-5 text-muted-foreground" />}
-          title="Last proved"
-          subtitle="The last time it was actually rebuilt from real pieces"
-          trailing={<span className="font-medium">{day(setup.rebuiltAt)}</span>}
-        />
-      </RowItems>
-
-      <p className="m-0 mt-3 text-xs text-muted-foreground">
-        That is a dated past fact and nothing more. It is not a statement about today, and it is not the day the pieces
-        were placed — it is the day the account was put back together from them and the result matched.
-      </p>
-
-      {setup.partial && (
-        <StatusAlert
-          tone="warning"
-          role={null}
-          className="mt-4"
-          title="This list names only the pieces this browser has seen."
-        >
-          The record was written by a recovery, from the pieces that were actually fetched and used. There may be others
-          placed elsewhere that this browser has never heard of, and their absence below says nothing about them.
-        </StatusAlert>
-      )}
-
-      <PieceList setup={setup} />
-
-      <OldSets older={setup.superseded} />
-
-      <p className="m-0 mt-5">
-        <Button asChild variant="outline">
-          <a href={hrefOf('secure')}>Re-verify or cut a fresh set</a>
-        </Button>
-      </p>
-    </Security>
-  );
-}
-
-function NoPieces({ arrivedAt }: { readonly arrivedAt: number | null }): ReactNode {
-  return (
-    <Security>
-      <p className="m-0 text-sm text-muted-foreground">
-        {arrivedAt !== null
-          ? 'This browser holds no record of any pieces. This account arrived here from ' +
-            `another device on ${day(arrivedAt)}, and whether it is secured is written ` +
-            'there rather than here — this browser cannot tell, and does not guess.'
-          : 'This browser holds no record of any pieces. If nobody has cut this account ' +
-            'into pieces and placed them, then losing this device loses the money in it, ' +
-            'and nobody can put it back — including us.'}
-      </p>
-      <p className="m-0 mt-4">
-        <Button asChild variant="default">
-          <a href={hrefOf('secure')}>Cut this account into pieces</a>
-        </Button>
-      </p>
-    </Security>
-  );
-}
-
-function PieceList({ setup }: { readonly setup: SecuredSetup }): ReactNode {
+  const say = useText();
+  const back = canComeBack(ways);
+  if (back === 'no') return <NoWayBack />;
+  if (back === 'not-known')
+    return (
+      <StatusAlert role={null} title={say('way-back.not-known', { day: day(beganAs(walletId, 'paired')?.at ?? 0) })}>
+        {say('way-back.not-known-why')}
+      </StatusAlert>
+    );
+  const { words, pieces } = ways;
+  const by = [
+    ...(words === null ? [] : [say('way-back.yes-words')]),
+    ...(pieces === null || !enoughLeft(pieces)
+      ? []
+      : [
+          say(piecesLeft(pieces) < pieces.pieces.length ? 'way-back.yes-pieces-left' : 'way-back.yes-pieces', {
+            need: pieces.threshold,
+            all: pieces.pieces.length,
+            left: piecesLeft(pieces)
+          })
+        ])
+  ];
   return (
     <>
-      <h3 className="mt-5 mb-2 text-sm font-semibold text-foreground">Where the pieces are</h3>
-      <PieceRows pieces={setup.pieces} />
-      <p className="m-0 mt-3 text-xs text-muted-foreground">
-        A piece that <em>cannot be checked</em> is not a piece that failed a check — paper cannot answer, ever, and that
-        is its honest permanent answer. A piece that has <em>not yet been checked</em> is one that could be asked and
-        has not been.
-      </p>
+      {(by.length === 0 ? [say('way-back.yes-used')] : by).map((title) => (
+        <StatusAlert key={title} tone="success" role={null} title={title} />
+      ))}
     </>
   );
 }
 
-function OldSets({ older }: { readonly older: SecuredSetup['superseded'] }): ReactNode {
+/** Pieces brought the wallet here and are where the person left them, as far as anyone here can know. */
+function PiecesThatBroughtIt({ walletId, at }: { readonly walletId: string; readonly at: number }): ReactNode {
+  const say = useText();
+  const [why, setWhy] = useState<string | null>(null);
+  const gone = async (): Promise<void> => {
+    try {
+      await usedPiecesAreGone(walletId);
+    } catch (cause) {
+      setWhy(whyIn(say, cause));
+    }
+  };
+  return (
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+      <p className="m-0 text-sm">{say('way-back.pieces-used', { day: day(at) })}</p>
+      <Button type="button" size="sm" variant="ghost" onClick={() => void gone()}>
+        {say('way-back.pieces-gone')}
+      </Button>
+      <ErrorNote message={why} />
+    </div>
+  );
+}
+
+/** The full record of the recovery pieces, and what the person says of each. "Last proved" is a past fact, never a claim about today. */
+function Pieces({ walletId, setup }: { readonly walletId: string; readonly setup: SecuredSetup }): ReactNode {
+  const say = useText();
+  return (
+    <Card>
+      <CardContent>
+        <RowItems>
+          <RowItem
+            leading={<Glyph icon={GLYPH.secured} className="size-5 text-muted-foreground" />}
+            title={say('way-back.need-title')}
+            subtitle={say('way-back.need-what')}
+            trailing={
+              <span className="font-medium">
+                {say('way-back.need', { need: setup.threshold, all: setup.pieces.length })}
+              </span>
+            }
+          />
+          <RowItem
+            leading={<Glyph icon={GLYPH.success} className="size-5 text-muted-foreground" />}
+            title={say('way-back.proved')}
+            subtitle={say('way-back.proved-what')}
+            trailing={<span className="font-medium">{day(setup.rebuiltAt)}</span>}
+          />
+        </RowItems>
+        <p className="m-0 mt-3 text-xs text-muted-foreground">{say('way-back.proved-why')}</p>
+        {setup.partial && (
+          <StatusAlert tone="warning" role={null} className="mt-4" title={say('way-back.partial')}>
+            {say('way-back.partial-why')}
+          </StatusAlert>
+        )}
+        <EachPiece walletId={walletId} setup={setup} />
+        <OldSets older={setup.superseded} />
+        <p className="m-0 mt-5">
+          <Button asChild variant="outline">
+            <a href={hrefOf('secure')}>{say('way-back.cut-again')}</a>
+          </Button>
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Each piece with the one thing to say of it. No passkey is asked: it changes nothing but what this browser warns of. */
+function EachPiece({ walletId, setup }: { readonly walletId: string; readonly setup: SecuredSetup }): ReactNode {
+  const say = useText();
+  const [why, setWhy] = useState<string | null>(null);
+  const turn = async (piece: PlacedPiece): Promise<void> => {
+    setWhy(null);
+    try {
+      await markPiece(walletId, piece, !pieceIsLost(piece));
+    } catch (cause) {
+      setWhy(whyIn(say, cause));
+    }
+  };
   return (
     <>
-      {/* Cutting a fresh set adds a way in and never removes one. */}
-      {older.length > 0 && (
-        <StatusAlert
-          tone="warning"
-          role={null}
-          className="mt-4"
-          title={
-            older.length === 1
-              ? 'An earlier set was replaced, and its pieces still work.'
-              : `${older.length} earlier sets were replaced, and their pieces still work.`
-          }
-        >
-          <p className="m-0">
-            Cutting a fresh set <strong>adds</strong> a way in and never removes one. The pieces below rebuild this
-            account for as long as they exist, and nothing can switch them off.
-          </p>
-          {older.map((old) => (
-            <p className="mt-2 mb-0 text-xs text-muted-foreground" key={old.supersededAt}>
-              Replaced {day(old.supersededAt)} (any {old.threshold} of {old.pieces.length}):{' '}
-              {old.pieces.map((piece) => piece.label).join('; ')}
-            </p>
-          ))}
-        </StatusAlert>
-      )}
+      <h3 className="mt-5 mb-2 text-sm font-semibold text-foreground">{say('way-back.where')}</h3>
+      <PieceRows
+        pieces={setup.pieces}
+        action={(piece) => (
+          <Button type="button" size="sm" variant="ghost" onClick={() => void turn(piece)}>
+            {say(pieceIsLost(piece) ? 'way-back.piece-found' : 'way-back.piece-lost')}
+          </Button>
+        )}
+      />
+      <ErrorNote message={why} />
+      <p className="m-0 mt-3 text-sm text-muted-foreground">
+        {say('way-back.lost-still-works', { need: setup.threshold })}
+      </p>
+      <p className="m-0 mt-3 text-xs text-muted-foreground">{say('way-back.states')}</p>
     </>
   );
 }

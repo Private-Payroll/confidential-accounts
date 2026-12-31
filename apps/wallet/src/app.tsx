@@ -1,21 +1,24 @@
 /** Which screen the wallet draws for what this browser holds and the address. */
+import { walletIdOf } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
-import { useEffect, useRef } from 'react';
+import { lazy, Suspense, useContext, useEffect, useRef } from 'react';
 
 import { forgetInbox, openInbox } from './accounts/inbox-live.js';
+import { BalanceEnginesContext } from './chain/balance-context.js';
+import { LockingSoon } from './components/locking-soon.js';
 import { Shell } from './components/ui.js';
 import { FRAMING } from './framing.js';
 import { ORIGIN } from './page-origin.js';
 import { useRoute } from './router.js';
 import type { Route } from './routes.js';
-import { AccountNoPasskey } from './screens/account-no-passkey.js';
 import { OfferDevice } from './screens/add-device.js';
 import { Approve } from './screens/approve.js';
 import { ApproveEntry } from './screens/approve-entry.js';
 import { Broken } from './screens/broken.js';
 import { Explore } from './screens/explore.js';
 import { Home } from './screens/home.js';
-import { Kit } from './screens/kit.js';
+import { JustMadeHere } from './screens/just-made-here.js';
+import { Locking } from './screens/locking.js';
 import { NotBuilt } from './screens/notbuilt.js';
 import { NotFound } from './screens/notfound.js';
 import { ProfileScreen } from './screens/profile.js';
@@ -29,11 +32,27 @@ import { Unlock } from './screens/unlock.js';
 import { Unsupported } from './screens/unsupported.js';
 import { WalletGone } from './screens/wallet-gone.js';
 import { Welcome } from './screens/welcome.js';
+import { WordsPage } from './screens/words.js';
+import { NoSuchWallet, OpenThisOne } from './screens/words-closed.js';
 import type { Phase } from './session.js';
 import { useSession } from './session.js';
+import { wordsOfTheWallet } from './session/asked-first.js';
+import type { CameBack } from './session/recovering.js';
+import { goOnLooking, lookFor, restFromLooking } from './shell/money-walk.js';
+
+/** The gallery of parts is no place of a person's, so it loads only where its address is typed. */
+const Kit = lazy(() => import('./screens/kit.js').then((gallery) => ({ default: gallery.Kit })));
 
 /** The phases an approval passes through: being read, nothing to make yet, locked, open, and why it cannot go on. */
-const FRAMED_PHASES: ReadonlySet<string> = new Set(['opening', 'closed', 'welcome', 'locked', 'unlocked', 'gone']);
+const FRAMED_PHASES: ReadonlySet<string> = new Set([
+  'opening',
+  'closed',
+  'welcome',
+  'locked',
+  'locking',
+  'unlocked',
+  'gone'
+]);
 
 const FRAMED_ELSEWHERE =
   'only an approval opens inside another page. Everything else in your wallet opens in a tab of ' +
@@ -67,12 +86,12 @@ function entryFor(phase: Phase): ReactNode | null {
       return <Welcome />;
     case 'locked':
       return <Unlock />;
-    case 'account-no-passkey':
-      return <AccountNoPasskey recordDamaged={phase.recordDamaged} />;
     case 'opening':
       return <StoreOpening />;
     case 'closed':
       return <StoreClosed code={phase.code} />;
+    case 'locking':
+      return <Locking />;
     case 'gone':
       return <WalletGone proved={phase.proved} />;
     case 'broken':
@@ -112,7 +131,9 @@ function insteadOfARoute(phase: Phase, { name }: Route): ReactNode | null {
   if (name === 'kit')
     return (
       <Shell widePage>
-        <Kit />
+        <Suspense>
+          <Kit />
+        </Suspense>
       </Shell>
     );
   if (phase.name === 'unsupported')
@@ -121,6 +142,8 @@ function insteadOfARoute(phase: Phase, { name }: Route): ReactNode | null {
         <Unsupported />
       </Shell>
     );
+  // Its root is still here, so nothing is drawn beside the cover but an ask, which goes on when the wallet is locked.
+  if (phase.name === 'locking' && name !== 'approve') return <Shell narrow>{entryFor(phase)}</Shell>;
   // An ask is answered as far as it needs no wallet; every other screen waits for the wallets.
   if ((phase.name === 'opening' || phase.name === 'closed') && name !== 'approve')
     return <Shell narrow>{entryFor(phase)}</Shell>;
@@ -170,12 +193,11 @@ function withNoWalletOpen(phase: Phase, route: Route): ReactNode {
 type Unlocked = Extract<Phase, { readonly name: 'unlocked' }>;
 
 /** The screen a route draws over an open wallet: the four places, and the acts reached from them. */
-function drawnFor({ identity, secret }: Unlocked, route: Route, justRecovered: boolean): ReactNode {
+function drawnFor({ identity, secret }: Unlocked, route: Route): ReactNode {
   switch (route.name) {
     case 'settings':
       return <Settings secret={secret} />;
     case 'activity':
-    case 'advanced':
     case 'address-book':
       return <NotBuilt route={route.name} />;
     case 'explore':
@@ -195,19 +217,18 @@ function drawnFor({ identity, secret }: Unlocked, route: Route, justRecovered: b
     case 'approve':
       return (
         <Stacked>
-          <Approve identity={identity} secret={secret} />
+          <Approve identity={identity} secret={secret} above={<JustMadeHere />} />
         </Stacked>
       );
     default:
-      // A wallet that just came back from its pieces is never told that money is gone.
-      return <Home identity={identity} secret={secret} justRecovered={justRecovered} />;
+      return <Home identity={identity} secret={secret} />;
   }
 }
 
 /** A route's screen over an open wallet, in the frame that route has. */
-function overAnOpenWallet(phase: Unlocked, route: Route, justRecovered: boolean): ReactNode {
+function overAnOpenWallet(phase: Unlocked, route: Route): ReactNode {
   const { identity, secret } = phase;
-  const drawn = drawnFor(phase, route, justRecovered);
+  const drawn = drawnFor(phase, route);
   switch (route.name) {
     case 'secure':
     case 'add-device':
@@ -222,7 +243,6 @@ function overAnOpenWallet(phase: Unlocked, route: Route, justRecovered: boolean)
       return <Shell>{drawn}</Shell>;
     case 'approve':
       return <Shell bare={FRAMING.of === 'framed'}>{drawn}</Shell>;
-    case 'advanced':
     case 'address-book':
       return <Shell narrow>{drawn}</Shell>;
     case 'settings':
@@ -250,6 +270,26 @@ function useInbox(phase: Phase): void {
   }, [identity]);
 }
 
+/** Looks for the money of a wallet that was brought back, whichever screen is shown: it rests with a lock and goes on after it. */
+function useMoneyLookedFor(phase: Phase, cameBack: CameBack | null): void {
+  const engines = useContext(BalanceEnginesContext);
+  const open = phase.name === 'unlocked' ? phase : null;
+  const begun = useRef<CameBack | null>(null);
+  useEffect(() => {
+    if (open === null) return undefined;
+    const walletId = walletIdOf(open.secret);
+    goOnLooking(walletId, open, engines);
+    return () => {
+      restFromLooking(walletId);
+    };
+  }, [open, engines]);
+  useEffect(() => {
+    if (open === null || cameBack === null || begun.current === cameBack) return;
+    begun.current = cameBack;
+    if (cameBack.walletId === walletIdOf(open.secret)) lookFor(cameBack.walletId, open, engines);
+  }, [open, cameBack, engines]);
+}
+
 /** Moves the focus to a screen that is turned to, for the keyboard and a screen reader. The first drawing is no move. */
 function useFocusOnTheScreen(name: Route['name']): void {
   const navigated = useRef(false);
@@ -262,19 +302,62 @@ function useFocusOnTheScreen(name: Route['name']): void {
   }, [name]);
 }
 
+/** The words of a wallet this browser holds: of the open one, or of one that the same passkey opens here. */
+function WordsOf({
+  walletId,
+  ...page
+}: {
+  readonly walletId: string;
+  readonly waiting?: boolean;
+  readonly onLater?: () => void;
+}): ReactNode {
+  const { phase, askAgain, openFor, lock, wallets } = useSession();
+  const open = phase.name === 'unlocked' ? phase : null;
+  const isIt = open !== null && walletIdOf(open.secret) === walletId;
+  const reveal = async (): Promise<readonly string[] | null> => {
+    if (isIt) {
+      const proved = await askAgain('show-words');
+      return proved && wordsOfTheWallet(proved, open.secret);
+    }
+    const opened = await openFor('show-words', walletId);
+    return opened && wordsOfTheWallet(opened.proved, opened.secret);
+  };
+  const isHere = wallets.some(({ id }) => id === walletId);
+  if (!isHere || (open !== null && !isIt))
+    return <Shell narrow>{isHere ? <OpenThisOne walletId={walletId} lock={lock} /> : <NoSuchWallet />}</Shell>;
+  return <WordsPage {...page} walletId={walletId} reveal={reveal} open={isIt ? open : null} />;
+}
+
 /** One decision, made in one place: the screen that this browser's state and the address add up to. */
-export function App(): ReactNode {
-  const { phase, recovery, paired } = useSession();
+function TheScreen(): ReactNode {
+  const { phase, recovery, arriving, cameBack, justMade, wordsOffered, walletId } = useSession();
   const route = useRoute();
   useInbox(phase);
+  useMoneyLookedFor(phase, cameBack);
   useFocusOnTheScreen(route.name);
 
   const instead = insteadOfARoute(phase, route);
   if (instead !== null) return instead;
+  // One place for both, since the passkey that shows the words may be the one that opens the wallet.
+  if (route.name === 'words' && (phase.name === 'unlocked' || phase.name === 'locked')) {
+    const whose = route.walletId ?? walletId;
+    return <WordsOf key={whose} walletId={whose} waiting={route.waiting} />;
+  }
   if (phase.name !== 'unlocked') return withNoWalletOpen(phase, route);
+  if (route.name === 'home' && justMade === walletId) return <WordsOf walletId={walletId} onLater={wordsOffered} />;
   if (route.name === 'not-found') return NOT_FOUND(route.path);
-  // Each of these lands a wallet and so opens it: its last screen stays, to say how it ended.
-  if (route.name === 'recover' && recovery !== null) return RECOVERING;
-  if (route.name === 'add-device' && paired) return RECEIVING;
-  return overAnOpenWallet(phase, route, route.name === 'home' && recovery?.state === 'completed');
+  // Each of these opens a wallet: its last screen stays, to say how it ended, but never over another wallet.
+  const isComing = arriving !== null || cameBack?.walletId === walletIdOf(phase.secret);
+  if (route.name === 'recover' && (recovery !== null || isComing)) return RECOVERING;
+  if (route.name === 'add-device' && isComing) return RECEIVING;
+  return overAnOpenWallet(phase, route);
+}
+
+export function App(): ReactNode {
+  return (
+    <>
+      <LockingSoon />
+      <TheScreen />
+    </>
+  );
 }

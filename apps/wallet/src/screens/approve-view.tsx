@@ -3,8 +3,8 @@
  * It reads what the screen holds and draws nothing of its own.
  */
 import type { ReactNode } from 'react';
-import { AskOver } from './ask-over.js';
-import type { Screen } from './approve-shape.js';
+
+import { askedView } from './approve-asked.js';
 import { noRequestView, refusedView, swappedView, unopenableView } from './approve-early-views.js';
 import {
   detailsSentView,
@@ -13,16 +13,17 @@ import {
   signInSentView,
   unlockSentView
 } from './approve-sent-views.js';
-import { askedView } from './approve-asked.js';
+import type { Screen } from './approve-shape.js';
+import { AskOver } from './ask-over.js';
 
 export function approveView(v: Screen): ReactNode {
-  const { framing, channelState, channel, opened, sentAt, request, swapped } = v;
+  const { framing, channelState, channel, opened, startAfresh, sentAt, request, swapped } = v;
   if (swapped && request !== null) {
     return swappedView({ ...v, request });
   }
 
   if (opened?.of === 'unopenable') {
-    return unopenableView({ opened });
+    return unopenableView({ opened, startAfresh });
   }
 
   if (channelState.of === 'refused') {

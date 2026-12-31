@@ -1,17 +1,24 @@
 // Adding a device, on the machine that wants the wallet; the other machine's side is `add-device.tsx`.
 import type { PairingRequest } from 'midnight-identity';
-import { acceptKeys, answerCommitment, askToPair, checkAndShow } from 'midnight-identity';
+import { answerCommitment, askToPair, checkAndShow } from 'midnight-identity';
 import { walletIdOf } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
 import { useMemo, useState } from 'react';
+import { useText } from 'vaults-ui';
 
 import { heldWallets } from '../accounts/wallets-held.js';
-import { AlreadyHere, KeptHere, NothingHere } from '../components/already-here.js';
+import { AlreadyHere, NothingHere } from '../components/already-here.js';
 import { QrPanel, ScanInput } from '../components/qr.js';
 import { ErrorNote, Moon, StatusNote, WalletNameField } from '../components/ui.js';
 import { describeFailure } from '../lib/failure-text.js';
 import { hrefOf } from '../routes.js';
 import { useSession } from '../session.js';
+import type { ArrivingRoot } from '../session/arriving.js';
+import { arrivingFromDevice } from '../session/arriving.js';
+import { useIdleClock } from '../session/idle-clock.js';
+import { ArrivingHere } from './arriving-here.js';
+import { CameBackHere } from './came-back.js';
+import { liveFind } from './companies-found-again.js';
 
 type ReceiveStep = 'intro' | 'code' | 'nonce' | 'digits' | 'stopped';
 
@@ -34,7 +41,7 @@ function comesBack(
   if (request === null || revealedKey === null || sealed === null || digits.trim().length < 2 || held.length === 0)
     return null;
   try {
-    const id = walletIdOf(acceptKeys(request, revealedKey, { sealed }, digits, Date.now()).secret);
+    const id = walletIdOf(arrivingFromDevice(request, revealedKey, { sealed }, digits).secret);
     return held.some((wallet) => wallet.id === id);
   } catch {
     return null; // it does not open yet, and the step that takes it says why
@@ -42,7 +49,8 @@ function comesBack(
 }
 
 function useReceiving() {
-  const { finishPairing, paired, phase, busy, error: sessionError, wallets } = useSession();
+  const { arrives, finishArriving, busy, error: sessionError, wallets } = useSession();
+  const say = useText();
   const [step, setStep] = useState<ReceiveStep>('intro');
   const [error, setError] = useState<string | null>(null);
   const [request, setRequest] = useState<PairingRequest | null>(null);
@@ -72,10 +80,19 @@ function useReceiving() {
     setError(null);
     setStep('intro');
   };
+  // The sealed wallet and the numbers beside it open it, so they wait no longer than an open wallet does.
+  useIdleClock(sealedText, () => {
+    startAgain();
+    setError(say('arriving.dropped'));
+  });
+  /** The wallet has come: its passkey is asked for with the same press, and nothing of the pairing is needed again. */
+  const opens = (root: ArrivingRoot): void => {
+    startAgain();
+    arrives(root);
+    void finishArriving(walletName);
+  };
   return {
-    finishPairing,
-    paired,
-    phase,
+    opens,
     busy,
     sessionError,
     wallets,
@@ -105,19 +122,6 @@ function useReceiving() {
 }
 
 type Receiving = ReturnType<typeof useReceiving>;
-
-function receivePaired(r: Receiving): ReactNode {
-  const { phase, sessionError } = r;
-  return (
-    <KeptHere
-      title="The wallet is on this machine"
-      how="Sealed here from the pairing you just confirmed. The other machine keeps its own copy; nothing changed there."
-      what="wallet"
-      opened={phase.name === 'unlocked'}
-      error={sessionError}
-    />
-  );
-}
 
 function receiveStopped(r: Receiving): ReactNode {
   const { startAgain } = r;
@@ -152,7 +156,7 @@ function typeTheirDigits(r: Receiving): ReactNode {
     <>
       <h1>Type the other machine&rsquo;s number.</h1>
       <p className="lede">
-        The other machine now shows a two-digit number. Type it here — from
+        The other machine now shows a two-digit number. Type it here, from
         <em> its</em> screen. This machine reveals its own number only after you type, so the comparison means
         something.
       </p>
@@ -178,7 +182,7 @@ function typeTheirDigits(r: Receiving): ReactNode {
           disabled={typedDigits.trim().length < 2}
           onClick={() => setDigitsRevealed(true)}
         >
-          I typed it — show this machine&rsquo;s number
+          I typed it: show this machine&rsquo;s number
         </button>
       </div>
       <ErrorNote message={error} />
@@ -199,7 +203,7 @@ function sealedWallet(r: Receiving): ReactNode {
       <section className="card">
         <h2>Then the other machine sends the wallet</h2>
         <p className="muted small">
-          After you confirm the numbers match there, it shows one last code — the sealed wallet. Read it here.
+          After you confirm the numbers match there, it shows one last code: the sealed wallet. Read it here.
         </p>
         {sealedText === null ? (
           <ScanInput
@@ -236,20 +240,13 @@ function sealedWallet(r: Receiving): ReactNode {
   );
 }
 
-function landingActions(r: Receiving, landing: Landing, open: () => Promise<void>): ReactNode {
+function landingActions(r: Receiving, landing: Landing, open: () => void): ReactNode {
   const { wallets, busy, sealedText, typedDigits } = r;
   const ready = sealedText !== null && typedDigits.trim().length > 0;
 
   const press = (
-    <button
-      type="button"
-      className="primary big"
-      disabled={!ready || busy !== null}
-      onClick={() => {
-        void open();
-      }}
-    >
-      {landing === 'same-wallet' ? 'Re-seal' : 'Open'} the wallet on this machine
+    <button type="button" className="primary big" disabled={!ready || busy !== null} onClick={open}>
+      Open the wallet on this machine
     </button>
   );
 
@@ -264,8 +261,8 @@ function landingActions(r: Receiving, landing: Landing, open: () => Promise<void
       {landing === 'same-wallet' && (
         <div className="actions">
           <p className="muted small">
-            <strong>This wallet is already here.</strong> Finishing makes a new passkey for it, and the old passkeys
-            will no longer open it. Your money does not change.
+            <strong>This wallet is already here.</strong> It keeps the passkeys it has and gets a new one beside them.
+            Your money does not change.
           </p>
           {press}
         </div>
@@ -283,7 +280,7 @@ function landingActions(r: Receiving, landing: Landing, open: () => Promise<void
   );
 }
 
-function compareDigits(r: Receiving, got: Arrived, open: () => Promise<void>, landing: Landing): ReactNode {
+function compareDigits(r: Receiving, got: Arrived, open: () => void, landing: Landing): ReactNode {
   const { error, sessionError, busy, typedDigits, setTypedDigits, setDigitsRevealed, setRequest, setStep } = r;
   const { myDigits } = got;
 
@@ -291,7 +288,7 @@ function compareDigits(r: Receiving, got: Arrived, open: () => Promise<void>, la
     <>
       <h1>Do they match?</h1>
       <p className="lede">
-        This machine computed the number below — never sent, never received. You typed{' '}
+        This machine computed the number below. It was never sent and never received. You typed{' '}
         <strong>{typedDigits.trim()}</strong> from the other screen.
       </p>
       <div className="digits-big" data-testid="receive-digits" aria-label="This machine's number">
@@ -306,7 +303,7 @@ function compareDigits(r: Receiving, got: Arrived, open: () => Promise<void>, la
             setStep('stopped');
           }}
         >
-          They do NOT match — stop
+          They do NOT match: stop
         </button>
         <button
           type="button"
@@ -316,7 +313,7 @@ function compareDigits(r: Receiving, got: Arrived, open: () => Promise<void>, la
             setDigitsRevealed(false);
           }}
         >
-          I mistyped — enter it again
+          I mistyped: enter it again
         </button>
       </div>
 
@@ -332,29 +329,16 @@ function compareDigits(r: Receiving, got: Arrived, open: () => Promise<void>, la
 
 function receiveDigits(r: Receiving, got: Arrived): ReactNode {
   const { request, revealedKey } = got;
-  const {
-    finishPairing,
-    wallets,
-    sameAccount,
-    sealedText,
-    typedDigits,
-    walletName,
-    digitsRevealed,
-    setError,
-    setRequest
-  } = r;
+  const { opens, wallets, sameAccount, sealedText, typedDigits, digitsRevealed, setError } = r;
 
   // An incoming wallet is added beside those here, or re-seals the same one.
   const landing: 'clean' | 'same-wallet' | 'beside' =
     wallets.length === 0 ? 'clean' : sameAccount === true ? 'same-wallet' : 'beside';
 
-  const open = async (): Promise<void> => {
+  const open = (): void => {
     setError(null);
     try {
-      const accepted = acceptKeys(request, revealedKey, { sealed: sealedText ?? '' }, typedDigits, Date.now());
-      // The one-use request is spent only once the secret is stored, so a failed press can be tried again.
-      const landed = await finishPairing(accepted.secret, walletName);
-      if (landed) setRequest(accepted.request);
+      opens(arrivingFromDevice(request, revealedKey, { sealed: sealedText ?? '' }, typedDigits));
     } catch (e) {
       setError(describeFailure(e));
     }
@@ -437,18 +421,18 @@ function receiveCode(r: Receiving, request: PairingRequest): ReactNode {
 }
 
 function receiveIntro(r: Receiving): ReactNode {
-  const { setError, setRequest, setStep } = r;
+  const { error, setError, setRequest, setStep } = r;
 
   return (
     <>
       <h1>Move a wallet onto this machine.</h1>
       <p className="lede">
         A device that already has the wallet approves this machine: you scan a code, compare a two-digit number on both
-        screens, and only then does the wallet cross — sealed so that only this machine can open it.
+        screens, and only then does the wallet cross, sealed so that only this machine can open it.
       </p>
       <p className="muted small">
-        The number is computed by each machine and never sent. If the two screens ever disagree, stop — that is the
-        whole point of the check.
+        The number is computed by each machine and never sent. If the two screens ever disagree, stop: that is the whole
+        point of the check.
       </p>
       <div className="actions">
         <button
@@ -463,12 +447,14 @@ function receiveIntro(r: Receiving): ReactNode {
           Show a code to scan
         </button>
       </div>
+      <ErrorNote message={error} />
       <section className="card">
         <h2>
-          <a href={hrefOf('recover')}>No other device? Recover from your pieces</a>
+          <a href={hrefOf('recover')}>No other device? Use your words or pieces</a>
         </h2>
         <p className="muted small" style={{ marginBottom: 0 }}>
-          If the other machine is lost or broken, enough of your placed pieces put the account back here without it.
+          If the other machine is lost or broken, your 24 words or enough of your recovery pieces bring the wallet back
+          here without it.
         </p>
       </section>
     </>
@@ -478,10 +464,11 @@ function receiveIntro(r: Receiving): ReactNode {
 /** The screen on the machine that wants the wallet; only a person carries the number between the two. */
 export function ReceiveDevice(): ReactNode {
   const receiving = useReceiving();
-  const { paired, step, request, revealedKey, myDigits, nonce } = receiving;
+  const { arriving, cameBack } = useSession();
+  const { step, request, revealedKey, myDigits, nonce } = receiving;
 
-  // Stated apart from `paired`: the wallet can be sealed here while the passkey ceremony failed.
-  if (paired) return receivePaired(receiving);
+  if (arriving !== null) return <ArrivingHere arriving={arriving} />;
+  if (cameBack !== null) return <CameBackHere cameBack={cameBack} find={liveFind} />;
   if (step === 'stopped') return receiveStopped(receiving);
   if (step === 'digits' && request !== null && revealedKey !== null && myDigits !== null) {
     return receiveDigits(receiving, { request, revealedKey, myDigits });

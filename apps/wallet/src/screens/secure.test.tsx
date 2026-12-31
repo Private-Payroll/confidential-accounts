@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { newSecret } from 'midnight-identity/keys/derivation';
+import { splitSecret } from 'midnight-identity/recovery/pieces';
 import { walletIdOf } from 'midnight-identity/store';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { piecesOf } from '../accounts/pieces.js';
+import { piecesOf, placePieces } from '../accounts/pieces.js';
 import { nameAccount } from '../accounts/wallet-names.js';
+import { InASession } from '../testing/in-a-session.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
 import { aFreshBrowser, aWalletHere } from '../testing/wallets-here.js';
 import { Secure } from './secure.js';
@@ -22,20 +24,24 @@ beforeEach(async () => {
 /** Walk: plan → cut → tick all cards → continue → read the chosen piece's
  * bytes off the cards view we captured before leaving it → type → finish. */
 async function driveToDone(): Promise<void> {
-  fireEvent.click(screen.getByText('Cut the account into pieces'));
+  fireEvent.click(screen.getByText('Cut the wallet into pieces'));
   await waitFor(() => expect(screen.getByTestId('piece-bytes-0')).toBeTruthy());
+  await placesAndProves();
+}
+/** From the cards to the end. */
+async function placesAndProves(): Promise<void> {
   const bytesByIndex = [0, 1, 2].map((i) =>
     (screen.getByTestId(`piece-bytes-${i}`).textContent ?? '').replace(/\s+/g, '')
   );
   for (const box of screen.getAllByRole('checkbox')) fireEvent.click(box);
-  fireEvent.click(screen.getByText(/are placed — continue/));
+  fireEvent.click(screen.getByText(/are placed, continue/));
   /* The prove step names which piece it wants; no bytes are on screen. */
   const prompt = await screen.findByText(/Read one piece back from its card/);
   expect(prompt).toBeTruthy();
-  const which = Number((screen.getByText(/^piece \d+ — /).textContent?.match(/piece (\d+)/) ?? [])[1]) - 1;
+  const which = Number((screen.getByText(/^piece \d+: /).textContent?.match(/piece (\d+)/) ?? [])[1]) - 1;
   fireEvent.change(screen.getByRole('textbox'), { target: { value: bytesByIndex[which] } });
-  fireEvent.click(screen.getByText(/— finish$/));
-  await waitFor(() => expect(screen.getByText(/Account secured\./)).toBeTruthy());
+  fireEvent.click(screen.getByText(/, finish$/));
+  await waitFor(() => expect(screen.getByText('Recovery pieces made.')).toBeTruthy());
 }
 
 describe('the suggested plan, reorder-proof', () => {
@@ -44,7 +50,7 @@ describe('the suggested plan, reorder-proof', () => {
     expect(screen.getByTestId('threshold').textContent).toContain('2');
     expect(screen.getByTestId('threshold').textContent).toContain('of 3');
     expect(screen.queryByDisplayValue(/this browser/)).toBeNull();
-    expect(screen.getByText(/never includes the machine you are standing at/)).toBeTruthy();
+    expect(screen.getByText(/never includes the device you are using/)).toBeTruthy();
   });
 
   it('drops the this-device candidate WHEREVER it sits in the list', () => {
@@ -69,7 +75,7 @@ describe('the rules, live, in the library’s own words', () => {
     mount(newSecret());
     fireEvent.click(screen.getByLabelText('More pieces needed'));
     expect(screen.getByText(/Lose any one of them/)).toBeTruthy();
-    expect((screen.getByText('Cut the account into pieces') as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByText('Cut the wallet into pieces') as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('the SAME place under two different kinds is ONE holder', () => {
@@ -82,7 +88,7 @@ describe('the rules, live, in the library’s own words', () => {
     fireEvent.change(kinds[1]!, { target: { value: 'file' } });
     fireEvent.change(details[1]!, { target: { value: 'My  google DRIVE' } });
     expect(screen.getByText(/Two pieces in one place are one piece/)).toBeTruthy();
-    expect((screen.getByText('Cut the account into pieces') as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByText('Cut the wallet into pieces') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('other direction: different places under one kind do NOT collide', () => {
@@ -99,10 +105,64 @@ describe('the rules, live, in the library’s own words', () => {
   });
 });
 
+describe('the passkey before the pieces', () => {
+  it('and what follows it hold the wallet open: the cut, and again the writing down', async () => {
+    const secret = newSecret();
+    await aWalletHere({ secret });
+    const held: Promise<unknown>[] = [];
+    const whileWorking = <T,>(work: Promise<T>): Promise<T> => {
+      held.push(work);
+      return work;
+    };
+    render(
+      <InASession idle={{ soon: false, stayOpen: () => undefined, whileWorking }}>
+        <Secure secret={secret} />
+      </InASession>
+    );
+    fireEvent.click(screen.getByText('Cut the wallet into pieces'));
+    /* RED WHEN: a wallet locks itself between the passkey and the pieces, or before where they are is kept. */
+    expect(held).toHaveLength(1);
+    await waitFor(() => expect(screen.getByTestId('piece-bytes-0')).toBeTruthy());
+    await placesAndProves();
+    expect(held).toHaveLength(2);
+  });
+
+  it('that is not used cuts nothing and says so, and leaves the plan as it was', async () => {
+    render(
+      <InASession askAgain={() => Promise.resolve(null)}>
+        <Secure secret={newSecret()} />
+      </InASession>
+    );
+    fireEvent.click(screen.getByLabelText('More pieces needed'));
+    fireEvent.click(screen.getByText('Cut the wallet into pieces'));
+    /* RED WHEN: whoever sits down at an open wallet cuts it into pieces and takes them away. */
+    expect(await screen.findByText('Your passkey was not used, so nothing was made.')).toBeTruthy();
+    expect(screen.queryByTestId('piece-bytes-0')).toBeNull();
+    expect(screen.getByTestId('threshold').textContent).toContain('any 3 of 3');
+  });
+
+  it('covers the pieces on the screen while the tab is hidden, and never on paper', async () => {
+    mount(newSecret());
+    fireEvent.click(screen.getByText('Cut the wallet into pieces'));
+    const piece = await screen.findByTestId('piece-bytes-0');
+    const covered = () => piece.closest('[data-covered]');
+    expect(covered()).toBeNull();
+    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    fireEvent(document, new Event('visibilitychange'));
+    /* RED WHEN: a phone's list of open apps shows the pieces, or a card printed as the page is hidden comes out empty. */
+    await waitFor(() => expect(covered()?.className).toContain('[@media_screen]:invisible'));
+    expect(piece.textContent).not.toBe('');
+    state.mockReturnValue('visible');
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(covered()).toBeNull());
+    state.mockRestore();
+  });
+});
+
 describe('cards and printing', () => {
   it('every card has its OWN print button and there is no print-the-set button', async () => {
     mount(newSecret());
-    fireEvent.click(screen.getByText('Cut the account into pieces'));
+    fireEvent.click(screen.getByText('Cut the wallet into pieces'));
     await waitFor(() => expect(screen.getByTestId('piece-bytes-0')).toBeTruthy());
     expect(screen.getAllByText('Print this card')).toHaveLength(3);
     expect(screen.queryByText('Print the cards')).toBeNull();
@@ -124,11 +184,11 @@ describe('cards and printing', () => {
       );
     });
     mount(newSecret());
-    fireEvent.click(screen.getByText('Cut the account into pieces'));
+    fireEvent.click(screen.getByText('Cut the wallet into pieces'));
     await waitFor(() => expect(screen.getByTestId('piece-bytes-0')).toBeTruthy());
     fireEvent.click(screen.getAllByText('Print this card')[1]!);
     await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
-    /* One job ran, and at that moment exactly ONE card was the target — the
+    /* One job ran, and at that moment exactly ONE card was the target: the
      * card whose own button was pressed. */
     expect(targetsAtPrintTime).toEqual([['piece-bytes-1']]);
     /* And the flag does not linger to leak into the NEXT print job. */
@@ -142,7 +202,7 @@ describe('the finish consumes evidence', () => {
     const secret = newSecret();
     await aWalletHere({ secret });
     mount(secret);
-    fireEvent.click(screen.getByText('Cut the account into pieces'));
+    fireEvent.click(screen.getByText('Cut the wallet into pieces'));
     await waitFor(() => expect(screen.getByTestId('piece-bytes-0')).toBeTruthy());
     expect(piecesOf(walletIdOf(secret))).toBeNull();
 
@@ -150,7 +210,7 @@ describe('the finish consumes evidence', () => {
       (screen.getByTestId(`piece-bytes-${i}`).textContent ?? '').replace(/\s+/g, '')
     );
     for (const box of screen.getAllByRole('checkbox')) fireEvent.click(box);
-    fireEvent.click(screen.getByText(/are placed — continue/));
+    fireEvent.click(screen.getByText(/are placed, continue/));
     await screen.findByText(/Read one piece back from its card/);
 
     /* No piece bytes are on screen at the proof step. */
@@ -158,17 +218,27 @@ describe('the finish consumes evidence', () => {
     /* Still nothing recorded. */
     expect(piecesOf(walletIdOf(secret))).toBeNull();
 
+    /* RED WHEN: a browser sends a piece to its spelling check, or offers it to whoever types next. */
+    const marks = ['spellcheck', 'autocomplete', 'autocapitalize', 'autocorrect', 'translate'];
+    expect(marks.map((mark) => screen.getByRole('textbox').getAttribute(mark))).toEqual([
+      'false',
+      'off',
+      'none',
+      'off',
+      'no'
+    ]);
+
     /* Wrong bytes: refused, still nothing recorded. */
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'AAAA BBBB CCCC' } });
-    fireEvent.click(screen.getByText(/— finish$/));
+    fireEvent.click(screen.getByText(/, finish$/));
     expect(await screen.findByText(/does not match piece/)).toBeTruthy();
     expect(piecesOf(walletIdOf(secret))).toBeNull();
 
     /* The right bytes, read back from the card we captured. */
-    const which = Number((screen.getByText(/^piece \d+ — /).textContent?.match(/piece (\d+)/) ?? [])[1]) - 1;
+    const which = Number((screen.getByText(/^piece \d+: /).textContent?.match(/piece (\d+)/) ?? [])[1]) - 1;
     fireEvent.change(screen.getByRole('textbox'), { target: { value: bytesByIndex[which] } });
-    fireEvent.click(screen.getByText(/— finish$/));
-    await waitFor(() => expect(screen.getByText(/Account secured\./)).toBeTruthy());
+    fireEvent.click(screen.getByText(/, finish$/));
+    await waitFor(() => expect(screen.getByText('Recovery pieces made.')).toBeTruthy());
 
     const record = piecesOf(walletIdOf(secret));
     expect(record).not.toBeNull();
@@ -196,6 +266,17 @@ it('asks the browser to keep the wallet once its pieces are placed, and is done 
   said.mockRestore();
 });
 
+it('says of pieces that brought the wallet back that they did, never that they were cut and read back here', async () => {
+  const secret = newSecret();
+  await aWalletHere({ secret });
+  const places = ['drive', 'safe'].map((holder) => ({ label: holder, holder }));
+  await placePieces(secret, await splitSecret(secret, places, 2), { drive: 1, safe: 1 }, { partial: true });
+  mount(secret);
+  /* RED WHEN: a person who used two of their pieces is told that two are all there are, and that this wallet proved them. */
+  expect(screen.getByText(/put back from 2 pieces\. There may be others/u)).toBeTruthy();
+  expect(screen.queryByText(/read back from its card/u)).toBeNull();
+});
+
 describe('re-cutting', async () => {
   it('states the fact, names the old pieces, and keeps them on the record', async () => {
     const secret = newSecret();
@@ -205,13 +286,13 @@ describe('re-cutting', async () => {
 
     cleanup();
     mount(secret);
-    expect(screen.getByText('This account is secured.')).toBeTruthy();
-    /* The fact, not an instruction — and the old holders by label. */
-    expect(screen.getByText(/adds a way in — it never removes one/)).toBeTruthy();
-    expect(screen.getByText(/A cloud account of mine — my own cloud drive/)).toBeTruthy();
+    expect(screen.getByText('This wallet has recovery pieces.')).toBeTruthy();
+    /* The fact, not an instruction, and the old holders by label. */
+    expect(screen.getByText(/adds a way in and never removes one/)).toBeTruthy();
+    expect(screen.getByText(/A cloud account of mine: my own cloud drive/)).toBeTruthy();
     expect(screen.queryByText(/collect and destroy/i)).toBeNull();
 
-    fireEvent.click(screen.getByText('Choose a new plan…'));
+    fireEvent.click(screen.getByRole('button', { name: 'Make a new set' }));
     await driveToDone();
     const record = piecesOf(walletIdOf(secret));
     expect(record?.superseded).toHaveLength(1);
@@ -219,7 +300,7 @@ describe('re-cutting', async () => {
   });
 });
 
-describe('the sheet — names ride with the map, and printing it prints it alone', async () => {
+describe('the sheet: names ride with the map, and printing it prints it alone', async () => {
   it('the secured screen offers the sheet; the sheet carries the checked names and the caveat', async () => {
     const secret = newSecret();
     await nameAccount(await aWalletHere({ secret }), 1, 'Client money');

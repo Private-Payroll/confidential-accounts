@@ -70,7 +70,7 @@ export function actionSavedKeys(doors: ActionSavedKeysDoors): ActionSavedKeys {
   };
   let ownCompany: string | null = null;
   let toLetGo: SeatsLookedFor = new Map();
-  /* Set while a copy without those seats is with the page and not said to be kept: the page may have written it or not. */
+  /* Set once a copy is with the page and not said to be kept: the page may hold it, or a newer one, or neither. */
   let unsure = false;
   const openSavedKeys = (): HeldHere => {
     const h = doors.keys();
@@ -122,6 +122,7 @@ export function actionSavedKeys(doors: ActionSavedKeysDoors): ActionSavedKeys {
     let answered: Promise<KeptOver>;
     try {
       answered = doors.sending(() => doors.keep(at, again.sealed, again.ifVersion));
+      unsure = true;
     } catch (e) {
       again.notKept();
       throw e;
@@ -133,10 +134,14 @@ export function actionSavedKeys(doors: ActionSavedKeysDoors): ActionSavedKeys {
     );
     if (typeof outcome === 'object') {
       again.kept(outcome.version);
+      unsure = false;
       return;
     }
     again.notKept();
-    if (outcome === 'gone') throw new ActionStopped('stopped');
+    if (outcome === 'gone') {
+      unsure = false;
+      throw new ActionStopped('stopped');
+    }
     /* Handed over and not said to be kept: the page may still write them, and this wallet does not count them as newest. */
     const why = outcome === 'refused' ? 'keep-refused' : 'no-keep-answer';
     doors.latch(why);
@@ -144,14 +149,6 @@ export function actionSavedKeys(doors: ActionSavedKeysDoors): ActionSavedKeys {
   };
   const keepInTurn = (at: StepAt, seal: (held: HeldHere) => SealedAgain): Promise<void> =>
     doors.inTurn(() => keepOne(at, seal));
-  const lettingGo = async (at: StepAt): Promise<void> => {
-    await keepInTurn(at, (held) => {
-      const again = held.letSeatsGo(toLetGo);
-      unsure = true;
-      return again;
-    });
-    unsure = false;
-  };
   return {
     savedKeysAt: (at: StepAt): ActKeyring | null =>
       request.keyring === undefined
@@ -173,9 +170,13 @@ export function actionSavedKeys(doors: ActionSavedKeysDoors): ActionSavedKeys {
         throw new ActionStopped(why);
       });
       try {
-        await withinItsTime(Promise.race([lettingGo(at), cut]), LETTING_GO_MS, () => {
-          throw new Error('the page did not say in time that it kept them');
-        });
+        await withinItsTime(
+          Promise.race([keepInTurn(at, (held) => held.letSeatsGo(toLetGo)), cut]),
+          LETTING_GO_MS,
+          () => {
+            throw new Error('the page did not say in time that it kept them');
+          }
+        );
       } catch (cause) {
         console.warn('A seat that was never taken stays in your saved keys until your next action here.', cause);
       }

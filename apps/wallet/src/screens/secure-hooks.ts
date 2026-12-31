@@ -1,7 +1,7 @@
 // The steps of cutting a wallet into pieces: the plan, the cards, and one piece read back before anything is written down.
 import type { PieceSet, Secret } from 'midnight-identity';
-import { checkPlan, splitSecret, toBase64Url, warningsFor } from 'midnight-identity';
-import { walletIdOf } from 'midnight-identity/store';
+import { checkPlan, toBase64Url, warningsFor } from 'midnight-identity';
+import { enoughLeft, walletIdOf } from 'midnight-identity/store';
 import { useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useText } from 'vaults-ui';
@@ -9,6 +9,8 @@ import { useText } from 'vaults-ui';
 import { piecesOf, placePieces } from '../accounts/pieces.js';
 import { describeFailure } from '../lib/failure-text.js';
 import { whyIn } from '../lib/storage-words.js';
+import { useSession } from '../session.js';
+import { piecesOfTheWallet } from '../session/asked-first.js';
 import { askToBeKept } from '../session/kept-by-the-browser.js';
 import type { Row } from './secure-plan.js';
 import { DEFAULT_CANDIDATES, holderOf, normalise, planFromCandidates, toPlacement } from './secure-plan.js';
@@ -63,12 +65,17 @@ export type SecuringView = 'existing' | 'plan' | 'cards' | 'prove' | 'done' | 's
 
 /** Cutting, printing and reading back; the pieces live here alone and go with the screen. */
 export function useSecuring(secret: Secret) {
-  const start = (): SecuringView => (piecesOf(walletIdOf(secret)) ? 'existing' : 'plan');
+  const start = (): SecuringView => (enoughLeft(piecesOf(walletIdOf(secret))) ? 'existing' : 'plan');
   const say = useText();
+  const {
+    askAgain,
+    idle: { whileWorking }
+  } = useSession();
   const [view, setView] = useState<SecuringView>(start);
   const plan = usePlan();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notUsed, setNotUsed] = useState(false);
   const [set, setSet] = useState<PieceSet | null>(null);
   const [placed, setPlaced] = useState<ReadonlySet<number>>(new Set());
   const [printing, setPrinting] = useState<number | null>(null);
@@ -92,11 +99,22 @@ export function useSecuring(secret: Secret) {
     setPlaced(next);
   };
 
+  /** The pieces, once the passkey was used; null when it was not. */
+  const cutOnceAsked = async (): Promise<PieceSet | null> => {
+    const proved = await askAgain('make-pieces');
+    return proved === null ? null : piecesOfTheWallet(proved, secret, plan.placements, plan.threshold);
+  };
+
   const cut = async (): Promise<void> => {
     setBusy(true);
     setError(null);
+    setNotUsed(false);
     try {
-      const fresh = await splitSecret(secret, plan.placements, plan.threshold);
+      const fresh = await whileWorking(cutOnceAsked());
+      if (fresh === null) {
+        setNotUsed(true);
+        return;
+      }
       setSet(fresh);
       setCutRows(plan.rows);
       setPlaced(new Set());
@@ -110,8 +128,7 @@ export function useSecuring(secret: Secret) {
 
   const startProof = (): void => {
     if (!set) return;
-    /* One piece, chosen by the wallet, not the person — reading it back from
-     * its card is what proves a card exists away from this screen. */
+    /* Chosen by the wallet and not the person: read back from its card, it proves that a card exists away from this screen. */
     const pick = new Uint32Array(1);
     crypto.getRandomValues(pick);
     setProveIndex((pick[0] ?? 0) % set.pieces.length);
@@ -124,17 +141,13 @@ export function useSecuring(secret: Secret) {
     if (!set) return;
     const expected = toBase64Url(set.pieces[proveIndex]?.bytes ?? new Uint8Array());
     if (normalise(typed) !== expected) {
-      setError(
-        `that does not match piece ${proveIndex + 1}. Read it from the card itself — ` +
-          'letter for letter — not from memory. If the card is not to hand, that is ' +
-          'exactly what this step exists to find out.'
-      );
+      setError(say('secure.prove.wrong', { n: proveIndex + 1 }));
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      await placePieces(secret, set, notYetAsked(cutRows));
+      await whileWorking(placePieces(secret, set, notYetAsked(cutRows)));
       askToBeKept();
       setView('done');
     } catch (e) {
@@ -151,6 +164,7 @@ export function useSecuring(secret: Secret) {
     plan,
     busy,
     error,
+    notUsed,
     set,
     placed,
     togglePlaced,

@@ -20,7 +20,9 @@ export type StorageFailure =
   /** The browser refused to open or keep its records. */
   | 'refused'
   /** A wallet the screen did not know of is here, so no new one was kept. */
-  | 'unseen';
+  | 'unseen'
+  /** No passkey would open the wallet, so it was not kept. */
+  | 'no-passkey';
 
 /** Why a stored record could not be read or kept. Read `code`, never the message, which is for a person. */
 export class StorageError extends Error {

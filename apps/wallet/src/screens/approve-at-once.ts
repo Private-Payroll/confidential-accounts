@@ -21,6 +21,7 @@ export function useAtOnce(a: ApproveInputs & ApproveState & WhatIsAsked & Answer
     channel,
     profile,
     opened,
+    startedAfresh,
     subwallet,
     thisWallet,
     request,
@@ -37,7 +38,8 @@ export function useAtOnce(a: ApproveInputs & ApproveState & WhatIsAsked & Answer
   const say = useText();
   // The first approval taken stands, whatever the page sends after it.
   const [taken, take] = useReducer((was: Taken, now: Taken): Taken => (was === 'none' ? now : was), 'none');
-  const [atOnce, swapped] = [taken === 'approved', taken === 'other'];
+  // With this wallet's record just deleted, no warning can be known to be missing: the ask waits here for a press.
+  const [atOnce, swapped] = [taken === 'approved' && !startedAfresh, taken === 'other'];
   const channelNow = useRef(channel);
   useLayoutEffect(() => {
     channelNow.current = channel;

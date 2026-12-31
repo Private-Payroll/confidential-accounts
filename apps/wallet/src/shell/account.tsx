@@ -1,63 +1,32 @@
-import { useMemo } from 'react';
-import type { ReactNode } from 'react';
-import { Button, SidebarMenuButton, useSidebar } from 'vaults-ui';
-import { GLYPH, Glyph } from '../glyphs.js';
-import { shortPayee } from 'midnight-identity';
 import type { Identity, Secret } from 'midnight-identity';
-import { NETWORK } from '../config.js';
-import { ownedAddressFor } from '../accounts/owned-address.js';
+import { shortPayee } from 'midnight-identity';
+import type { ReactNode } from 'react';
+import { useMemo } from 'react';
+import { Button, SidebarMenuButton, useSidebar } from 'vaults-ui';
+
 import type { OwnedAddress } from '../accounts/owned-address.js';
+import { ownedAddressFor } from '../accounts/owned-address.js';
+import { NETWORK } from '../config.js';
+import { GLYPH, Glyph } from '../glyphs.js';
 import { Mark } from './mark.js';
-import { AddressEnds, WalletSwitcher, endsOf } from './switcher.js';
+import { AddressEnds, endsOf, WalletSwitcher } from './switcher.js';
 import { useWallets } from './wallets.js';
 
 /**
- * THE ACCOUNT CHIP — chrome on every place, and the switcher behind it.
- *
- * WHICH WALLET IS OPEN IS ALREADY DECIDED, AND NOT BY THIS FILE. The rule
- * `screens/home.tsx` has always stated still stands: the selection lives in
- * STORAGE, every switch writes `lastUsed`, and both surfaces read that record.
- * So this chip is a READER — never a second source of truth for a fact the rule
- * says two surfaces must never disagree about.
- *
- * §3 RETIRED THE WORKAROUND THAT MADE THAT WORK. The old shell had no way to hear about
- * a switch made on the home screen's own bar — `storage.ts` is frozen and emits
- * no change event — so the chip re-read the record after ANY CLICK ANYWHERE IN
- * THE DOCUMENT. `shell/wallets.ts` is the change event instead: one
- * subscription, notified by the two writers, read by the chip and the screen
- * alike.
- *
- * THE SWITCHER MOVED OUT OF THIS FILE. It was the only dialog in the
- * repository and it reached past the kit into Radix directly; the kit now has
- * `dialog`, and the design asks for *"one switcher, two doors"* because
- * Home needs the same list beside its balance. The list, the addresses and the
- * refusal are in `shell/switcher.tsx`; what is left here is the CHIP — the face
- * and its accessible name — handed to that switcher as its trigger.
- *
- * `AddressEnds` and `endsOf` moved with it, and are re-exported nowhere: this
- * file imports them like any other caller, so there is one definition of *how
- * an address fragment is drawn* rather than two that could drift.
+ * The chip that names the open account on every place, and the switcher behind it. It only reads which wallet is
+ * open, from the record every switch writes.
  */
 
 /**
- * THE FACE OF THE CHIP — mark, name, address ends — with no opinion about
- * whether it can be pressed.
- *
- * IT IS ONE FUNCTION BECAUSE THERE ARE TWO CHIPS. A place gets the tappable
- * one; a flow gets a static one (below). If those two ever drew the account
- * differently, the wallet would be naming an account one way on the screen a
- * person switches from and another way inside the ceremony they switched into —
- * which is that failure with the disagreement moved into the chrome, and
- * exactly what `shell.test.tsx` claim 2 exists to catch.
+ * The mark, the name and the ends of the address. The chip that can be pressed and the one that cannot draw the
+ * same face, so an account is never named two ways.
  */
 function ChipFace({
   owned,
   wallet
 }: {
   readonly owned: OwnedAddress;
-  /** The name of the WHOLE wallet, or null. Above the account's own
-   * name because it is the larger fact: which wallet, then which account in
-   * it. A wallet with no name draws exactly what this chip drew before. */
+  /** The name of the whole wallet, or null for one without a name. */
   readonly wallet: string | null;
 }): ReactNode {
   return (
@@ -69,14 +38,9 @@ function ChipFace({
             {wallet}
           </span>
         )}
-        {/* Was `text-[0.82rem]`. `text-sm` is 0.875rem: the nearest
-         * step up, and the chip's name is the line that may truncate, so a
-         * slightly larger one costs nothing the layout was protecting. */}
+
         <span className="block truncate text-sm font-semibold text-foreground">{owned.name}</span>
-        {/* The address is NOT allowed to truncate. A name is a label and a
-         * clipped one is still recognisable; a clipped address fragment loses
-         * the end, which is the half worth comparing. So the name
-         * gives way first. */}
+        {/* The name gives way first: the end of an address is the half worth comparing, so it is never cut. */}
         <span className="block">
           <AddressEnds short={shortPayee(owned.address)} />
         </span>
@@ -88,22 +52,8 @@ function ChipFace({
 const CHIP_BOX = 'flex min-w-0 items-center gap-2 rounded-lg border bg-card px-2 py-1 text-start text-sm';
 
 /**
- * THE CHIP DURING A FLOW — SHOWN, NOT TAPPABLE. The design,
- * correcting an earlier reading of the change's "flows get no navigation" as "flows get
- * no chip".
- *
- * **THE CHIP IS IDENTITY, NOT NAVIGATION**, and the two are not the same thing.
- * Trouble is what happens when a ceremony does not name the account it is about —
- * *"the secured record names no account, so it outlives the account it
- * describes"* — so somebody cutting an account into pieces has to be able to
- * see WHICH account, on the screen, while they do it.
- *
- * NOT TAPPABLE, and that half is a security property rather than a tidiness
- * one: switching wallets in the middle of a ceremony is an ordering fault — a
- * flow that began about one account finishing about another. So this is a
- * `<div>` with no handler, no dialog, and no place in the tab order. A disabled
- * `<button>` would be wrong twice: it would still be a control, and it would
- * invite the press it exists to refuse.
+ * The chip during a flow: it says which account the flow is about. It is no control and takes no focus, because a
+ * change of wallet half way would finish the flow on another account.
  */
 export function FlowAccountChip({
   identity,
@@ -131,19 +81,8 @@ export function FlowAccountChip({
 }
 
 /**
- * THE CHIP, AND THE SWITCHER BEHIND IT — in two places, because there are two
- * layouts and only one of them has a sidebar.
- *
- * `variant="sidebar"` is the design's *"the wallet switcher moves into
- * the footer, where `sidebar-07` puts its user menu"*. It is drawn with the
- * block's own `SidebarMenuButton size="lg"`, which is exactly what
- * `sidebar-07`'s `NavUser` uses, so it collapses to the mark alone by the same
- * `group-data-[collapsible=icon]` rule as every other row.
- *
- * `variant="bar"` is the phone, where there is no sidebar to put it in and the
- * place header carries it — the same split the theme and lock controls have had
- * from the start. Both are the same component reading the same record, because two
- * surfaces naming the wallet differently is a disagreement moved into the chrome.
+ * The chip with the switcher behind it: in the sidebar's footer, where it folds with the other rows, and in the
+ * page's header on a phone, which has no sidebar.
  */
 export function AccountChip({
   identity,
@@ -162,7 +101,7 @@ export function AccountChip({
   const label =
     `${owned.owner}, ${endsOf(shortPayee(owned.address))}` +
     (wallet !== null ? `, in ${wallet}` : '') +
-    ' — change wallet';
+    ' - change wallet';
 
   const trigger =
     variant === 'sidebar' ? (

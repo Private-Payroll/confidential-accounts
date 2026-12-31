@@ -1,5 +1,6 @@
 import type { Identity } from 'midnight-identity/keys/derivation';
 import {
+  type AddressesAndBalances,
   addressesAndBalancesAnswerFor,
   AddressesAndBalancesRefused,
   type AddressesAndBalancesShown,
@@ -7,6 +8,7 @@ import {
   type Visibility
 } from 'midnight-identity/profile/addresses-and-balances';
 import type { Channel } from 'midnight-identity/profile/channel';
+import { type Profile, recordAddressShown } from 'midnight-identity/profile/model';
 import type { AddressesAndBalancesRequest } from 'midnight-identity/profile/request';
 import type { ReactNode } from 'react';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -21,7 +23,9 @@ import { otherTokenLines, shortColour, smallestUnits } from '../chain/shielded-t
 import { StatusAlert } from '../components/status.js';
 import type { Consent } from '../framing.js';
 import { useAnswerAtOnce } from '../framing.js';
+import { refuseIfItCarriesASecret } from '../keyring/nothing-secret-crosses.js';
 import { hrefOf } from '../routes.js';
+import { type Giving, handOver, lineKept } from './approve-written-first.js';
 
 /** What one side of the wallet is doing while the screen reads it. */
 type Side =
@@ -191,7 +195,9 @@ function SideShown({
 }
 
 type Stage =
-  { of: 'ready' } | { of: 'refused'; says: string } | { of: 'sent'; at: number; shown: AddressesAndBalancesShown };
+  | { of: 'ready' }
+  | { of: 'refused'; says: string }
+  | { of: 'sent'; at: number; shown: AddressesAndBalancesShown; written: boolean };
 
 /** One side as it was handed over, for the screen that says what went. */
 const sideSent = (shown: AddressesAndBalancesShown, visibility: Visibility): Side => {
@@ -205,12 +211,16 @@ const sideSent = (shown: AddressesAndBalancesShown, visibility: Visibility): Sid
 function Sent({
   origin,
   at,
-  shown
+  shown,
+  written
 }: {
   readonly origin: string;
   readonly at: number;
   readonly shown: AddressesAndBalancesShown;
+  /** Whether the wallet's history says so too. */
+  readonly written: boolean;
 }): ReactNode {
+  const t = useText();
   /* Focus follows the press to what it did, so a keyboard or screen-reader user is told. */
   const heading = useRef<HTMLHeadingElement | null>(null);
   useEffect(() => {
@@ -233,6 +243,13 @@ function Sent({
         shown={shown}
       />
       <SideShown visibility="public" address={null} side={sideSent(shown, 'public')} shown={shown} />
+      {!written && (
+        <StatusAlert tone="warning" title={t('ask.addresses.not-written-title')}>
+          <p className="m-0" data-not-written-down>
+            {t('ask.addresses.not-written')}
+          </p>
+        </StatusAlert>
+      )}
       <p style={{ marginTop: '1.5rem' }}>
         <a href={hrefOf('home')}>&larr; Your wallet</a>
       </p>
@@ -253,6 +270,7 @@ export function ApproveAddressesAndBalances({
   whoIsAsking,
   whichWallet,
   onDecline,
+  giving,
   onBusy,
   now = Date.now,
   answerAtOnce = false
@@ -266,6 +284,8 @@ export function ApproveAddressesAndBalances({
   readonly whoIsAsking: ReactNode;
   readonly whichWallet: ReactNode;
   readonly onDecline: () => void;
+  /** How the answer is written down and handed over. */
+  readonly giving: Giving;
   /** Told when the wallet may no longer be changed: once the page has its answer. */
   readonly onBusy?: (locked: boolean) => void;
   readonly now?: () => number;
@@ -278,18 +298,11 @@ export function ApproveAddressesAndBalances({
   /* The press hands over `shown` - the value this render listed - and nothing else. */
   const show = useCallback((): void => {
     if (!consent.ok || stage.of !== 'ready' || channel === null || shown === null) return;
+    const at = now();
+    let answer: AddressesAndBalances;
     try {
-      const at = now();
-      const sent = channel.answer(addressesAndBalancesAnswerFor(request, shown, at));
-      if (sent === false) {
-        setStage({
-          of: 'refused',
-          says: 'This page had already been answered, so nothing more was shown to it. Close this window and ask again from the page.'
-        });
-        return;
-      }
-      onBusy?.(true);
-      setStage({ of: 'sent', at, shown });
+      answer = addressesAndBalancesAnswerFor(request, shown, at);
+      refuseIfItCarriesASecret(answer);
     } catch (e) {
       setStage({
         of: 'refused',
@@ -298,11 +311,24 @@ export function ApproveAddressesAndBalances({
             ? 'This wallet could not finish reading your balances, so nothing has been shown to the page. Close this window and ask again from the page.'
             : 'Nothing has been shown to the page. Close this window and ask again from the page.'
       });
+      return;
     }
-  }, [consent, stage, channel, shown, now, request, onBusy]);
+    const { origin, name, rdns } = request.requester;
+    const line = (held: Profile): Profile =>
+      recordAddressShown(held, { origin, name, rdns }, owned.account, shown.addresses.private, at);
+    giving.answerOnce(async () => {
+      const written = channel.over() || (await lineKept(giving, line));
+      const setSentAt = (): void => {
+        onBusy?.(true);
+        setStage({ of: 'sent', at, shown, written });
+      };
+      handOver({ setSentAt, setChannelState: giving.setChannelState }, channel, answer, at);
+    });
+  }, [consent, stage, channel, shown, now, request, owned, giving, onBusy]);
   useAnswerAtOnce(answerAtOnce, consent.ok && stage.of === 'ready' && channel !== null && shown !== null, show);
 
-  if (stage.of === 'sent') return <Sent origin={request.requester.origin} at={stage.at} shown={stage.shown} />;
+  if (stage.of === 'sent')
+    return <Sent origin={request.requester.origin} at={stage.at} shown={stage.shown} written={stage.written} />;
 
   return (
     <>

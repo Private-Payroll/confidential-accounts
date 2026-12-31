@@ -6,7 +6,7 @@ import { joinedBy, SUPER_ADMIN_CHANGE_TAG, superAdminChangeBytes } from 'midnigh
 import type { SuperAdminChangeOnTheWire } from 'midnight-identity/profile/request';
 import { describe, expect, it } from 'vitest';
 
-import { EVERY_SUPER_ADMIN_NEEDED, ONE_SUPER_ADMIN_LEFT, type SuperAdminShown } from './committee-here.js';
+import { type SuperAdminShown } from './committee-here.js';
 import {
   approveFromAFile,
   fileCheckedAgainstTheChain,
@@ -363,7 +363,7 @@ describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED AND APPROVED FROM THE CHA
     await expect(raise(w, { ...ADD_CAROL, threshold: 4 })).rejects.toThrow(/can never be met/);
     const lone = await raise(w, { kind: 'super-admins', committee: [A], threshold: 1 });
     /* RED WHEN: one key left is refused, or passes without a word. */
-    expect(lone.warnings).toContain(ONE_SUPER_ADMIN_LEFT);
+    expect(lone.warnings).toContain('one-left');
     /* RED WHEN: a key every contract these super admins hold has already is asked to join, for the sake of a vault other keys hold. */
     expect(lone.joining).toEqual([]);
     /* RED WHEN: a device shows a lone super admin's key without the warning. */
@@ -372,11 +372,13 @@ describe('A CHANGE OF THE SUPER ADMINS, RAISED, JOINED AND APPROVED FROM THE CHA
       [ACCOUNT]: { ...companyOnChain()[ACCOUNT]!, committee: [A], threshold: 1 }
     });
     const seen = await superAdminChangeStands(doorsOf(w1, alice), (await raise(w1)).file);
-    expect(seen.seen.warning).toBe(ONE_SUPER_ADMIN_LEFT);
+    expect(seen.seen.warning).toBe('one-left');
     /* RED WHEN: a committee that needs every one of its keys is shown or raised without the warning, or is refused. */
     const all = await raise(w, { ...ADD_CAROL, threshold: 3 });
-    expect(all.warnings).toContain(EVERY_SUPER_ADMIN_NEEDED);
-    expect((await superAdminChangeStands(doorsOf(w, alice), all.file)).seen.warning).toBe(EVERY_SUPER_ADMIN_NEEDED);
+    expect(all.warnings).toContain('every-needed');
+    expect((await superAdminChangeStands(doorsOf(w, alice), all.file)).seen.warning).toBe('every-needed');
+    /* RED WHEN: a change that lets one of several super admins act alone passes without a word, or is refused. */
+    expect((await raise(w, { ...ADD_CAROL, threshold: 1 })).warnings).toContain('one-enough');
     expect((await raise(w)).warnings).toEqual([]);
   });
 

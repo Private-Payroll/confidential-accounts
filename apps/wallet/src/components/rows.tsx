@@ -1,20 +1,10 @@
+/** The wallet's rows and tiles, each one of the kit's items: a link where it goes somewhere, a button where it does something. */
 import type { ReactNode } from 'react';
-import { cn } from 'vaults-ui/lib/utils';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from 'vaults-ui/components/item';
-import { Glyph } from '../glyphs.js';
-import type { IconSvgElement } from '../glyphs.js';
+import { cn } from 'vaults-ui/lib/utils';
 
-/**
- * THE WALLET'S ROWS AND TILES, EACH ONE OF THE KIT'S ITEMS.
- *
- * A row is one thing in a list: a wallet, a device, a setting that leads
- * somewhere. A tile is one of Home's shortcuts. Both are the kit's `item`,
- * given the wallet's own shape - what leads, what it is called, what it says,
- * what trails - so every list and every shortcut draws the same way.
- *
- * A row that goes somewhere is a link, one that does something is a button,
- * and one that is only read is neither; the item takes the element it is.
- */
+import type { IconSvgElement } from '../glyphs.js';
+import { Glyph } from '../glyphs.js';
 
 export interface RowItemProps {
   readonly leading?: ReactNode;
@@ -30,6 +20,7 @@ export interface RowItemProps {
   readonly className?: string;
 }
 
+/** One thing in a list. Its words are always whole: they wrap, and what trails goes under them where there is no room beside. */
 export function RowItem({
   leading,
   title,
@@ -44,7 +35,7 @@ export function RowItem({
 }: RowItemProps): ReactNode {
   const interactive = (href !== undefined || onClick !== undefined) && disabled !== true;
   const look = cn(
-    'flex-nowrap text-start',
+    'text-start',
     current === true && 'bg-muted',
     interactive && 'cursor-pointer hover:bg-muted',
     disabled === true && 'pointer-events-none opacity-50',
@@ -54,12 +45,14 @@ export function RowItem({
   const body = (
     <>
       {leading !== undefined && <ItemMedia>{leading}</ItemMedia>}
-      <ItemContent className="min-w-0 gap-0.5">
-        <ItemTitle className="block w-full truncate">{title}</ItemTitle>
-        {subtitle !== undefined && <ItemDescription className="block truncate text-xs">{subtitle}</ItemDescription>}
+      <ItemContent className="min-w-0 basis-40 gap-0.5">
+        <ItemTitle className="line-clamp-none w-full wrap-anywhere">{title}</ItemTitle>
+        {subtitle !== undefined && (
+          <ItemDescription className="line-clamp-none text-xs text-pretty wrap-anywhere">{subtitle}</ItemDescription>
+        )}
       </ItemContent>
       {(trailing !== undefined || meta !== undefined) && (
-        <ItemActions className="shrink-0 flex-col items-end gap-0.5 text-end">
+        <ItemActions className="ms-auto max-w-full flex-col items-end gap-0.5 text-end">
           {trailing !== undefined && <span className="block text-sm font-medium">{trailing}</span>}
           {meta !== undefined && <span className="block text-xs text-muted-foreground">{meta}</span>}
         </ItemActions>
@@ -113,8 +106,6 @@ export interface ShortcutTileProps {
   readonly glyph: IconSvgElement;
   readonly label: string;
   readonly says?: string;
-  /** Whether what it says may wrap, where a short line would lose its sense. */
-  readonly saysWraps?: boolean;
   readonly href?: string;
   readonly onClick?: () => void;
   /** The one tile in a row that is the thing most people came for. */
@@ -128,7 +119,6 @@ export function ShortcutTile({
   glyph,
   label,
   says,
-  saysWraps = false,
   href,
   onClick,
   tone = 'quiet',
@@ -150,9 +140,7 @@ export function ShortcutTile({
       </span>
       <span className="w-full min-w-0">
         <span className="block truncate text-sm font-medium">{label}</span>
-        {says !== undefined && (
-          <span className={cn('block text-xs text-muted-foreground', !saysWraps && 'truncate')}>{says}</span>
-        )}
+        {says !== undefined && <span className="block text-xs text-pretty text-muted-foreground">{says}</span>}
       </span>
     </>
   );

@@ -7,11 +7,11 @@ import { Button, Card, CardContent, Section, useText } from 'vaults-ui';
 
 import { nameWallet } from '../accounts/wallet-names.js';
 import { beganAs } from '../accounts/wallets-held.js';
-import { day } from '../components/piece-map.js';
 import { RenameForm } from '../components/rename-form.js';
 import { RowItem, RowItems } from '../components/rows.js';
 import { StatusAlert } from '../components/status.js';
 import { GLYPH, Glyph } from '../glyphs.js';
+import { day } from '../lib/day.js';
 import { hrefOf } from '../routes.js';
 import { useKeptByTheBrowser } from '../session/kept-by-the-browser.js';
 import { ThemePicker, useTheme } from '../shell/theme.js';
@@ -86,7 +86,7 @@ export function ThisWallet({
       <StatusAlert tone="info" role={null} title="There is no way to throw a device off.">
         <p className="m-0">
           A device that has this account keeps it. Pairing hands the account to another machine and the two are then
-          strangers — there is no register of them, no channel between them, and nothing in this wallet can take an
+          strangers: there is no register of them, no channel between them, and nothing in this wallet can take an
           account back off a machine that already holds it.
         </p>
         <p className="mt-2 mb-0">
@@ -143,7 +143,7 @@ function WalletNameRow({ secret, wallet }: { readonly secret: Secret; readonly w
           }}
         >
           This changes the name inside the wallet only.{' '}
-          <strong>Your browser&rsquo;s passkey list keeps the name it already has</strong> — a passkey&rsquo;s label is
+          <strong>Your browser&rsquo;s passkey list keeps the name it already has</strong>: a passkey&rsquo;s label is
           fixed when it is made and nothing here can change it; only your browser or password manager can rename a saved
           passkey. A name given to a passkey made from now on will be this one. Leave it empty to have no name.
         </RenameForm>

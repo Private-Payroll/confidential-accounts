@@ -37,8 +37,8 @@ export const WASM_PACKAGES = [
 /** The most bytes the wallet's first download may be, its stylesheets counted. Lower it when the download falls. */
 export const FIRST_DOWNLOAD_BUDGET = 4_210_000;
 
-/** What workers load and never the page, the library's wallets, the ledger before this one and the provers; and the reader of
- * QR codes, which is loaded with the camera. */
+/** What workers load and never the page, the library's wallets, the ledger before this one and the provers; and what reads and
+ * draws QR codes, which load with the camera and with the first code shown. */
 const KEPT_OUT = [
   ...['facade', 'dust-wallet', 'shielded', 'unshielded-wallet', 'runtime', 'capabilities', 'prover-client'].map(
     (part) => `@midnightntwrk/wallet-sdk-${part}`
@@ -47,7 +47,8 @@ const KEPT_OUT = [
   '@midnightntwrk/ledger-v8',
   '@midnightntwrk/zkir-v2',
   '@midnightntwrk/zkir-v3',
-  'jsqr'
+  'jsqr',
+  'qrcode'
 ] as const;
 
 export default defineConfig(({ mode }) => ({

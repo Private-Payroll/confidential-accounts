@@ -124,16 +124,13 @@ describe('the cover over a wallet that is gone from this browser', () => {
   });
 
   it('OFFERS THE OTHER WAYS BACK ALONE WHERE THIS TAB HOLDS NO PASSKEY', async () => {
-    const id = await opened();
-    /* A recovery in another tab takes the passkeys away before the data is cleared. */
-    const other = browser.tab();
-    await other.landWallet({ root: await other.openRoot(id), arrived: 'recovered', passkeys: [], seen: [id] });
-    await waitFor(() => expect(walletStore().passkeysOf(id)).toEqual([]));
+    await opened();
+    vi.spyOn(walletStore(), 'passkeysOf').mockReturnValue([]);
     await browser.clearSiteData();
     await screen.findByText(/This tab holds no passkey for the wallet/);
     // RED WHEN: a wallet whose passkey this tab cannot prove is offered all the same
     expect(buttons()).toEqual([]);
-    expect(screen.getByText('From your recovery pieces').getAttribute('href')).toMatch(/#\/recover$/);
+    expect(screen.getByText('With your 24 words or recovery pieces').getAttribute('href')).toMatch(/#\/recover$/);
     expect(screen.getByText('From another device that has it').getAttribute('href')).toMatch(/#\/add-device$/);
   });
 });
@@ -148,7 +145,7 @@ describe('a browser that gives no wallet to read', () => {
     });
     mount();
     // RED WHEN: a person whose wallets are still being read is offered a first wallet
-    expect(screen.getByRole('status').textContent).toBe('Reading your wallets…');
+    expect(screen.getAllByRole('status').map((said) => said.textContent)).toContain('Reading your wallets…');
     expect(buttons()).toEqual([]);
     await screen.findByText('This browser will not open your wallet');
     expect(buttons()).toEqual(['Try again']);

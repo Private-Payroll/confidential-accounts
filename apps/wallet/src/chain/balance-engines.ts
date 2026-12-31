@@ -33,15 +33,23 @@ export function syncedFrom(
   return { name: 'synced', asOf, ...splitShielded(balances, OWN_TOKEN[part]) };
 }
 
-/** What an account's private part was last saved with, asked of this browser alone; null when nothing is saved. */
-export async function savedPrivateFigure(identity: Identity, account: number): Promise<Synced | null> {
+/** What an account's money was last saved with, of both kinds, asked of this browser alone; null when nothing is saved. */
+export async function savedMoney(
+  identity: Identity,
+  account: number
+): Promise<{ readonly shielded: Synced | null; readonly unshielded: Synced | null } | null> {
   const keys = publicKeysOf(identity, account);
-  const figure = await theWalletsWorker(identity).ask('saved', { account, keys }).answer;
-  return figure === null ? null : syncedFrom('shielded', figure);
+  const saved = await theWalletsWorker(identity).ask('saved', { account, keys }).answer;
+  if (saved === null) return null;
+  const { shielded, unshielded } = saved;
+  return {
+    shielded: shielded === null ? null : syncedFrom('shielded', shielded),
+    unshielded: unshielded === null ? null : syncedFrom('unshielded', unshielded)
+  };
 }
 
 const GAVE_UP =
-  `nothing answered in ${GIVE_UP_AFTER_MS / 1000} seconds — the wallet stopped waiting. The indexer never spoke; the ` +
+  `nothing answered in ${GIVE_UP_AFTER_MS / 1000} seconds, so the wallet stopped waiting. The indexer never spoke; the ` +
   'connection is the thing that failed.';
 
 /**

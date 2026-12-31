@@ -1,22 +1,10 @@
 import type { ReactNode } from 'react';
+
 import type { Recipient, SendFacts } from '../chain/send.js';
 
 /**
- * HOW LONG A PROOF USUALLY TAKES — ONE CONSTANT, AND IT IS COPY RATHER THAN
- * DESIGN.
- *
- * THE RULE: *"Where a duration is stated, it comes from one named
- * constant with a comment saying it is a laptop measurement and phones are
- * unmeasured. When the number lands it is one edit."*
- *
- * **74 SECONDS IS A MEASUREMENT AND IT IS A LAPTOP'S** — a real
- * plain-transfer proof in a real browser, on a laptop. **A PHONE HAS NEVER
- * BEEN MEASURED.** The SDK's prover is single-threaded WASM and a phone is
- * plausibly three to five times this, which is why the decision was to build
- * this screen for the WORST CASE and let the number arrive later.
- * The design below is the same design at fifteen
- * seconds and at six minutes; when somebody finally points the probe at a
- * phone, this line is the edit.
+ * How long a proof usually takes, measured for a plain transfer in a browser on a laptop. A phone was never
+ * measured, and every sentence that uses this says so.
  */
 export const PROVING_USUALLY_MS = 74_000;
 
@@ -28,18 +16,12 @@ export const asClock = (forMs: number): string => {
 
 export const kindWords = (recipient: Recipient): string =>
   recipient.kind === 'shielded'
-    ? 'a SHIELDED address — a private payment; the amount and the parties stay ' + 'hidden on the chain'
-    : 'an UNSHIELDED address — an ordinary NIGHT transfer, visible on the chain';
+    ? 'a SHIELDED address: a private payment; the amount and the parties stay ' + 'hidden on the chain'
+    : 'an UNSHIELDED address: an ordinary NIGHT transfer, visible on the chain';
 
 /**
- * A REFUSAL, VERBATIM. `role="alert"` is the fact and the colour follows it —
- * the same discipline the kit's fields follow for `aria-invalid`.
- *
- * IT IS WRITTEN HERE RATHER THAN TAKEN FROM `StatusAlert`, FOR ONE REASON
- * WORTH NAMING: the engine's refusal message is asserted CHARACTER FOR
- * CHARACTER by `send-screen.test.tsx`, so the element carrying `role="alert"`
- * has to contain that message and nothing else — no icon, no title, nothing
- * decorative with a text node in it.
+ * A refusal, word for word: the element with `role="alert"` holds the message and nothing else, neither icon nor
+ * title.
  */
 export function Refusal({ children }: { readonly children: ReactNode }): ReactNode {
   return (
@@ -55,11 +37,7 @@ export function Refusal({ children }: { readonly children: ReactNode }): ReactNo
   );
 }
 
-/**
- * BYTES SOMEBODY MAY HAVE TO COMPARE OR PASTE — an address, a transaction
- * identifier. `select-all` so one click takes the whole thing rather than a
- * word out of the middle of it.
- */
+/** Bytes somebody may have to compare or paste. One click selects the whole. */
 export function Bytes({ children }: { readonly children: ReactNode }): ReactNode {
   return (
     <div

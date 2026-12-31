@@ -8,7 +8,7 @@ import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { Button, Card, CardContent, Input, Label, Section, Separator } from 'vaults-ui';
 
-import { dateOf } from './profile-words.js';
+import { day } from '../lib/day.js';
 
 // A label is asked for only where two values cannot be told apart by looking, as the registry says.
 const labelTellsThemApart = (definition: AttributeDefinition): boolean => definition.render.abbreviate === 'middle';
@@ -183,8 +183,8 @@ function Provenance({ held }: { readonly held: Held }): ReactNode {
       {/* Typed and checked never look alike, and a checked one never appears without its date. */}
       {held.asserted.by === 'issuer' ? (
         <span data-provenance="issuer" className="text-sm text-good">
-          {`Checked by ${held.asserted.issuer} on ${dateOf(held.asserted.issuedAt)}`}
-          {held.asserted.expiresAt !== null && ` · good until ${dateOf(held.asserted.expiresAt)}`}
+          {`Checked by ${held.asserted.issuer} on ${day(held.asserted.issuedAt)}`}
+          {held.asserted.expiresAt !== null && ` · good until ${day(held.asserted.expiresAt)}`}
         </span>
       ) : (
         <span data-provenance="self" className="text-sm text-muted-foreground">
@@ -192,7 +192,7 @@ function Provenance({ held }: { readonly held: Held }): ReactNode {
           {held.asserted.by === 'self' &&
             held.asserted.formerly !== null &&
             ` It was checked by ${held.asserted.formerly.issuer} on ` +
-              `${dateOf(held.asserted.formerly.issuedAt)} until you changed it.`}
+              `${day(held.asserted.formerly.issuedAt)} until you changed it.`}
         </span>
       )}
     </>
@@ -261,14 +261,14 @@ function ChangeControls({
         {issued && (
           <p className="m-0 basis-full text-sm text-warn" data-warn="drops-to-self">
             Changing this removes the check. The signature is over what they said, so edited text is no longer something
-            they vouched for — it becomes something you typed. You can ask them again afterwards.
+            they vouched for: it becomes something you typed. You can ask them again afterwards.
           </p>
         )}
       </>
     )
   ) : (
     <span className="text-sm text-muted-foreground">
-      This was proved about you. There is no text in it to change — it can only be proved again.
+      This was proved about you. There is no text in it to change: it can only be proved again.
     </span>
   );
 }

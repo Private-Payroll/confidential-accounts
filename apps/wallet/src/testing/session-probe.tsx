@@ -20,7 +20,6 @@ function Probe(): ReactNode {
   const presses: Readonly<Record<string, () => unknown>> = {
     create: () => held.createAccount(),
     unlock: () => held.unlock(),
-    adopt: () => held.adoptPasskey(),
     lock,
     forget: () => {
       held.startOver();

@@ -1,18 +1,16 @@
-/*
- * One line per detail a page asks for: one this wallet does not know, one the wallet works out itself from the chosen wallet, and one the person holds, with the choice to send it or not.
- * It shows who vouched for each held detail and lets a missing one be added once.
- */
-import type { ReactNode } from 'react';
-import { abbreviate } from 'midnight-identity/profile/definition';
+/* One line for each detail a page asks for: one this wallet does not know, one it works out itself, and one the
+ * person holds. Each says who vouches for it. */
 import type { AttributeDefinition } from 'midnight-identity/profile/definition';
-import type { Derived } from '../accounts/derived.js';
+import { abbreviate } from 'midnight-identity/profile/definition';
+import type { ReactNode } from 'react';
 import { Button, Input } from 'vaults-ui';
-/* The code is COPIED, never transcribed. By design, nobody
- * reads anything down a phone line in this design. */
+
+import type { Derived } from '../accounts/derived.js';
 import { CopyButton } from '../components/ui.js';
-import { FINGERPRINT_TEXT, dateOf } from './approve-text.js';
+import { day } from '../lib/day.js';
 import type { Row } from './approve-rows.js';
 import type { Screen } from './approve-shape.js';
+import { FINGERPRINT_TEXT } from './approve-text.js';
 
 type RowShape = Pick<
   Screen,
@@ -62,30 +60,13 @@ function derivedOptions(
           {derived.value}
         </span>
       </label>
-      {/* §3.1's rule, extended by the arm it needed: self and
-       * issued never look alike, and neither of them looks
-       * like a value nobody stated at all. */}
+      {/* A typed value, an issued one and one that nobody stated never look alike. */}
       <p className="m-0 text-sm text-muted-foreground" data-provenance="wallet">
         {`This wallet worked it out from ${owned.owner}. Nobody typed it, `}
         and choosing a different wallet above changes it.
       </p>
-      {/*
-       * **THE CODE FOR THE ADDRESS ABOVE.**
-       *
-       * The address itself is sealed on this device and the
-       * page that asked never sees it, which is the property
-       * it bought — so the person on the other end has no
-       * way to tell that the address they received is the one
-       * this wallet showed. **This is that way.** It is a
-       * rendering of the value on the line above and of
-       * nothing else, so their machine computes the same
-       * twenty characters from what arrives.
-       *
-       * It moves when the wallet picker moves, because it is
-       * computed from `derived.value` — the same object the
-       * radio above sends. There is no path where the code
-       * says one wallet and the disclosure carries another.
-       */}
+      {/* The code of the address above, worked out from the same value the row sends. The company's machine makes
+       * the same twenty characters from what arrives, so the two can be compared. */}
       {row.code !== null && refused[row.attribute] !== true && (
         <div className="mt-1 rounded-md border border-border p-3" data-confirmation>
           <p className="m-0 text-sm text-muted-foreground">The code for this address</p>
@@ -127,7 +108,7 @@ function derivedRow(
     >
       <p className="m-0 text-base text-foreground">
         {definition.render.label}
-        <span className="text-sm text-muted-foreground">{row.required ? ' — they require this' : ' — optional'}</span>
+        <span className="text-sm text-muted-foreground">{row.required ? ' (they require this)' : ' (optional)'}</span>
       </p>
       {row.reason !== undefined && (
         <p className="m-0 text-sm text-muted-foreground" data-reason>
@@ -165,12 +146,11 @@ function heldOptions(
               : `${held.says.predicate}: ${held.says.result ? 'yes' : 'no'}`}
             {held.label !== '' && ` (${held.label})`}
           </span>
-          {/* §3.1 — self and issued NEVER look alike, and an
-           * issued record never appears without its date. */}
+          {/* A typed value and an issued one never look alike, and an issued one always shows its date. */}
           {held.asserted.by === 'issuer' ? (
             <span className="text-good" data-provenance="issuer">
               {`checked by ${held.asserted.issuer} on `}
-              {dateOf(held.asserted.issuedAt)}
+              {day(held.asserted.issuedAt)}
             </span>
           ) : (
             <span className="text-muted-foreground" data-provenance="self">
@@ -212,7 +192,7 @@ function heldRow(
     >
       <p className="m-0 text-base text-foreground">
         {definition.render.label}
-        <span className="text-sm text-muted-foreground">{row.required ? ' — they require this' : ' — optional'}</span>
+        <span className="text-sm text-muted-foreground">{row.required ? ' (they require this)' : ' (optional)'}</span>
       </p>
       {row.reason !== undefined && (
         <p className="m-0 text-sm text-muted-foreground" data-reason>
@@ -257,28 +237,14 @@ function heldRow(
 export function rowView(v: RowShape & { readonly row: Row }): ReactNode {
   const { picked, row } = v;
   const chosen = picked[row.attribute];
-  /* An attribute this vocabulary does not know is SHOWN as unknown.
-   * Dropping it would be a screen lying about what was asked; turning
-   * it into an attribute would let a requester define one (§3.4). */
+  /* An attribute this wallet does not know is shown as unknown: left out, the person would not know what was
+   * asked. */
   if (row.definition === null) {
     return unknownRow({ row });
   }
   const definition = row.definition;
-  /*
-   * **A DERIVED ROW: NO LIST, NO BOX, AND THE VALUE IN FULL.**
-   *
-   * There is nothing to pick between, because nothing is held, and
-   * nothing to type into, because nothing anybody typed would change
-   * the answer. What a person can do is see it, see which wallet it
-   * came from, and say no — which is a normal answer here as it is
-   * anywhere else on this screen.
-   *
-   * **IT IS SHOWN WHOLE.** `render.abbreviate` exists for a list of
-   * held values with no room; this is one value, it is where money
-   * will arrive, and a shortened address is one a person cannot
-   * check. That rule is about what to do when there is no room, and
-   * here there is.
-   */
+  /* Nothing to pick or type: a person can see the value, see which wallet it came from, and say no. It is shown
+   * whole, since money will arrive there and a short address cannot be checked. */
   if (row.derived !== null) {
     const derived = row.derived;
     return derivedRow({ ...v, definition, derived });

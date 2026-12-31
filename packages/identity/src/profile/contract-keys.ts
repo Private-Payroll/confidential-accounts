@@ -47,8 +47,8 @@ export function verifierKeyRefusals(writes: readonly VerifierKeyWrite[]): Verifi
         code: 'empty-verifier-key',
         why:
           `verifier-key write [${i}] ("${String(w?.operation)}") carries no key bytes. This ` +
-          'must be the `.verifier` artefact EXACTLY as it sits on disk, header and all — ' +
-          'measured: that is what the chain hands back, not the header-stripped form the ' +
+          'must be the `.verifier` artefact EXACTLY as it sits on disk, header and all. ' +
+          'Measured: that is what the chain hands back, not the header-stripped form the ' +
           'runtime constructor is handed.'
       });
     }
@@ -58,7 +58,7 @@ export function verifierKeyRefusals(writes: readonly VerifierKeyWrite[]): Verifi
         why:
           `verifier-key write [${i}] ("${String(w?.operation)}") names version ` +
           `"${String(w?.version)}", and the runtime has exactly two: "v3" and "v4". They are ` +
-          'not labels — each one requires its own header tag on the bytes and the constructor ' +
+          'not labels: each one requires its own header tag on the bytes and the constructor ' +
           'throws on a mismatch.'
       });
     }
@@ -292,7 +292,7 @@ export function verifierKeysMatch(
       verdict: 'unknown',
       address: read.address,
       why:
-        `this contract's verifier keys could not be read — ${read.why}. NOTHING may be ` +
+        `this contract's verifier keys could not be read: ${read.why}. NOTHING may be ` +
         'concluded: an unreadable state is not a clean one.'
     };
   }
@@ -332,7 +332,7 @@ export function verifierKeysMatch(
       verdict: 'unknown',
       why:
         'there was nothing to compare: the chain carries no entry points this build knows ' +
-        'about and this build named none. NOTHING may be concluded — a pass over an empty set ' +
+        'about and this build named none. NOTHING may be concluded: a pass over an empty set ' +
         'is an absence where evidence should be, not evidence of absence.'
     };
   }

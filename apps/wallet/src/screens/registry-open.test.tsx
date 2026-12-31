@@ -136,7 +136,7 @@ describe('the ISSUER path, exercised before any issuer exists', () => {
     /* an issued record NEVER appears without its date. */
     const mark = document.querySelector('[data-about="sanctions-status"] [data-provenance="issuer"]');
     expect(mark?.textContent).toContain('a-checking-service');
-    expect(mark?.textContent).toContain('2025-08-11');
+    expect(mark?.textContent).toContain('August 11, 2025');
     /* where to ask again, so decision 4 does not mean losing it for good. */
     expect(screen.getByText('https://a-checking-service.example/again')).toBeTruthy();
   });

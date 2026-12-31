@@ -7,6 +7,7 @@ import type {
   VersionedProvingService
 } from '@midnightntwrk/wallet-sdk/capabilities/proving';
 import type { KeyMaterialProvider } from '@midnightntwrk/zkir-v2';
+import { PROOF_CEILING_MS } from 'vaults-web-shared/proof-ceiling.js';
 import { type Provable, provedTransaction } from 'vaults-web-shared/vault-proof-workers.js';
 
 import { describeFailure } from '../lib/failure-text.js';
@@ -16,9 +17,6 @@ import { walletKeyMaterial } from './key-material.js';
  * The wallet's prover: each proof in a web worker of its own (proving-worker.ts), with key files read by the thread that
  * owns the workers and moved, never copied, to the one that asked, so a key leaves memory with its proof.
  */
-
-/** How long one proof may run before it is refused: the SDK's own ceiling. */
-export const PROVING_CEILING_MS = 10 * 60 * 1000;
 
 type FromWorker =
   | { readonly op: 'ready' }
@@ -190,8 +188,12 @@ export function keptProvers(
           kept.job = null;
           kept.dead = true;
           kept.worker.terminate();
-          reject(new Error(`the ${op} did not finish within ten minutes, the SDK's own ceiling for a single proof`));
-        }, PROVING_CEILING_MS);
+          reject(
+            new Error(
+              `the ${op} did not finish within ${PROOF_CEILING_MS / 60_000} minutes, the SDK's own ceiling for a single proof`
+            )
+          );
+        }, PROOF_CEILING_MS);
         kept.job = {
           op,
           keyLocation,

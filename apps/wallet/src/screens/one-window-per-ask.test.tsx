@@ -30,7 +30,7 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 
 import type * as midnightIdentityModule from 'midnight-identity';
 import { verifyAssertion } from 'midnight-identity';
-import { usePasskey } from 'midnight-identity/browser';
+import { createPasskey, usePasskey } from 'midnight-identity/browser';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
 import type { Passkey } from 'midnight-identity/passkey/verify';
 import type { ChannelWindow } from 'midnight-identity/profile/channel';
@@ -312,7 +312,7 @@ describe('an ask that reaches a locked wallet is one window', () => {
     press('[data-open]');
     /* RED WHEN: a wallet with no passkey on record offers the browser an empty list, which any passkey answers. */
     await waitFor(() =>
-      expect(document.querySelector('[data-error]')?.textContent).toContain('has no passkey kept in this browser')
+      expect(document.querySelector('[data-error]')?.textContent).toContain('This browser has no passkey for')
     );
     expect(mockUsePasskey).not.toHaveBeenCalled();
   });
@@ -429,13 +429,27 @@ describe('a wallet picked from the list is kept for the page', () => {
     openWallet(first.id);
     await loadedAgain(browser);
     mount(ask('keyring'));
-    const approve = await theWindow('keyring');
+    await theWindow('keyring');
+    const broughtIntoView: Element[] = [];
+    const scrolls = Element.prototype as { scrollIntoView?: unknown };
+    scrolls.scrollIntoView = function scrolled(this: Element) {
+      broughtIntoView.push(this);
+    };
     press(`[data-wallet-choice="${second.id}"]`);
-    fireEvent.click(approve);
+    delete scrolls.scrollIntoView;
+    /* RED WHEN: the notice appears above what the person sees, who chose from the list further down. */
+    expect(broughtIntoView.some((seen) => seen.querySelector('[data-no-passkey-here]') !== null)).toBe(true);
     /* RED WHEN: choosing a wallet that cannot be asked for a passkey replaces the window or fails without a word. */
-    await waitFor(() => expect(document.body.textContent).toContain('Work has no passkey kept in this browser'));
+    expect(document.body.textContent).toContain('This browser has no passkey for “Work”, so it cannot answer.');
+    /* RED WHEN: what it says lies in the bar at the bottom, over the choice of a wallet that could answer. */
+    expect(document.querySelector('[data-no-passkey-here]')?.closest('[data-ask-bar]')).toBeNull();
+    expect(document.querySelector('[data-headline]')?.nextElementSibling?.textContent).toContain(
+      'no passkey for “Work”'
+    );
     expect(document.querySelector('[data-ask-window="keyring"]')).not.toBeNull();
-    expect(document.querySelector('[data-passkey-again]')).toBeNull();
+    expect(document.querySelector('[data-approve-window]')).toBeNull();
+    press(`[data-wallet-choice="${first.id}"]`);
+    expect(document.querySelector('[data-approve-window]')).not.toBeNull();
     expect(mockUsePasskey).not.toHaveBeenCalled();
   });
 
@@ -624,5 +638,60 @@ describe('a sign-in approved in the window waits when the address it would give 
     });
     /* RED WHEN: a sign-in is answered at once with an address another site already has, before the person has seen that. */
     expect(received.filter((m) => fieldOf(m, 'schema') !== READY_PING)).toEqual([]);
+  });
+});
+
+describe('a wallet this browser knows no passkey for', () => {
+  const NOTHING = 'Nothing was opened and nothing was sent.';
+  const link = (): HTMLAnchorElement | null => document.querySelector('[data-open-in-a-tab]');
+
+  it('is said to be so at once, with its own tab as the way on, and nothing here makes a passkey', async () => {
+    await putWallet('Company', null);
+    mount(ask('sign-in'));
+    await theWindow('sign-in');
+    expect(document.body.textContent).toContain('This browser has no passkey for “Company”, so it cannot answer.');
+    expect(document.body.textContent).toContain(NOTHING);
+    expect(document.querySelector('[data-approve-window]')).toBeNull();
+    expect(document.querySelector('[data-choose-another]')).toBeNull();
+    /* RED WHEN: the link goes inside the frame, or takes the waiting ask away with it. */
+    expect(link()?.href).toMatch(/^https:\/\/identity\.payroll\.example\/#\//u);
+    expect([link()?.target, link()?.rel]).toEqual(['_blank', 'noopener noreferrer']);
+    /* RED WHEN: whoever sits at the browser makes a passkey for a wallet they do not own. */
+    expect(vi.mocked(createPasskey)).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toMatch(/make a new passkey for/iu);
+    press('[data-decline]');
+    expect(answers(REFUSED)).toHaveLength(1);
+  });
+
+  it('leads to the others here, and answers with the one chosen', async () => {
+    const lost = await putWallet('Company', null);
+    const other = await putWallet('Everyday', 'cred-b');
+    await rememberSignIn(ASKER, lost.id);
+    openWallet(lost.id);
+    await loadedAgain(browser);
+    mount(ask('keyring'));
+    await theWindow('keyring');
+    expect(document.querySelector('[data-wallets-to-choose]')).toBeNull();
+    press('[data-choose-another]');
+    press(`[data-wallet-choice="${other.id}"]`);
+    passkeyAnswers('cred-b');
+    press('[data-approve-window]');
+    await waitFor(() => expect(mockUsePasskey.mock.lastCall?.[0]).toMatchObject({ allow: ['cred-b'] }));
+  });
+
+  it('answers after all once its own tab has given it one', async () => {
+    const lost = await putWallet('Company', null);
+    mount(ask('sign-in'));
+    await theWindow('sign-in');
+    expect(document.querySelector('[data-approve-window]')).toBeNull();
+    const own = browser.tab();
+    await own.landWallet({
+      root: lost.secret,
+      arrived: 'recovered',
+      passkeys: [passkeyFixture('cred-new')],
+      seen: [lost.id]
+    });
+    /* RED WHEN: the person comes back as they were told to, and the window still says that it cannot answer. */
+    await waitFor(() => expect(document.querySelector('[data-approve-window]')).not.toBeNull());
   });
 });

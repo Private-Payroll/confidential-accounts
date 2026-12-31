@@ -90,18 +90,17 @@ describe('the words and the secret are the same thing in two formats', () => {
   it('reaches the same wallet from the secret as from the words', () => {
     const secret = secretFromWords(TEST_MNEMONIC);
     const fromSecret = identityFromSecret(secret);
-    expect(fromSecret.words.join(' ')).toBe(TEST_MNEMONIC);
     expect(hex(fromSecret.money.zswap)).toBe(hex(ours.money.zswap));
   });
 
   it('gives back twenty-four words', () => {
-    expect(wordsFromSecret(newSecret())).toHaveLength(24);
+    expect(wordsFromSecret(newSecret()).length).toBe(24);
   });
 
   it('recovers the words after a round trip, which is why the SMALL number is split', () => {
     /* Pieces are cut from the 32-byte secret, not the 64-byte seed, so somebody who recovers can be shown their words. */
     const secret = secretFromWords(TEST_MNEMONIC);
-    expect(wordsFromSecret(secret).join(' ')).toBe(TEST_MNEMONIC);
+    expect(wordsFromSecret(secret).join(' ') === TEST_MNEMONIC).toBe(true);
   });
 });
 
@@ -126,8 +125,7 @@ describe('the failures are loud, because the silent ones are the dangerous ones'
   it('refuses a valid TWELVE-word phrase, because its recovery is already dead', () => {
     /* A wallet of twelve words is real and portable, and its recovery pieces could never be put together again. */
     const twelve = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
-    expect(secretFromWords(twelve)).toHaveLength(16);
-    expect(() => identityFromWords(twelve)).toThrow(refusedAs('not-a-recovery-phrase'));
+    expect(() => identityFromWords(twelve)).toThrow(refusedAs('wrong-word-count'));
     expect(() => identityFromWords(twelve)).toThrow(/24/u);
   });
 
@@ -333,6 +331,6 @@ describe('a different phrase is a different wallet', () => {
     const a = identityFromSecret(newSecret());
     const b = identityFromSecret(newSecret());
     expect(hex(a.money.zswap)).not.toBe(hex(b.money.zswap));
-    expect(a.words.join(' ')).not.toBe(b.words.join(' '));
+    expect(hex(a.money.dust)).not.toBe(hex(b.money.dust));
   });
 });

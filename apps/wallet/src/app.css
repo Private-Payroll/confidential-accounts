@@ -36,7 +36,6 @@
 @theme inline {
   --color-good: var(--good);
   --color-good-dim: var(--good-dim);
-  --color-warn: var(--warn);
   --color-warn-text: var(--warn-text);
   --color-warn-dim: var(--warn-dim);
   --color-warn-border: var(--warn-border);
@@ -49,7 +48,6 @@
   color-scheme: light;
   --good: #12704a;
   --good-dim: rgba(18, 112, 74, 0.1);
-  --warn: #8a5b00;
   --warn-text: #7a5200;
   --warn-dim: rgba(180, 122, 0, 0.1);
   --warn-border: rgba(180, 122, 0, 0.4);
@@ -62,7 +60,6 @@
   color-scheme: dark;
   --good: #57d99a;
   --good-dim: rgba(87, 217, 154, 0.12);
-  --warn: #f5c451;
   --warn-text: #e8c15a;
   --warn-dim: rgba(245, 196, 81, 0.1);
   --warn-border: rgba(245, 196, 81, 0.35);
@@ -489,32 +486,6 @@
 
   /* ---------- piece rows on the secured card ---------- */
 
-  .piece-row {
-    display: flex;
-    align-items: baseline;
-    gap: 0.6rem;
-    padding: 0.45rem 0;
-    border-top: 1px solid var(--border);
-    font-size: 0.9rem;
-  }
-  .piece-row:first-of-type {
-    border-top: 0;
-  }
-  /* The label gets a real column before the other spans take theirs — long
- * labels ("A cloud account of mine — …") were wrapping one word per line on
- * the printable sheet. */
-  .piece-row .who {
-    flex: 1 1 11rem;
-  }
-  .piece-row .verified {
-    color: var(--muted-foreground);
-    font-size: 0.82rem;
-    text-align: right;
-  }
-  .piece-row .verified.never {
-    color: var(--warn);
-  }
-
   /* ---------- the wallet's own colour ----------
  *
  * Each wallet carries its own fixed hue (`subwallets.ts`, hueOf) on the
@@ -617,15 +588,17 @@
 
   .place-edit {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.5rem;
     align-items: center;
     margin-bottom: 0.6rem;
   }
   .place-edit select {
-    flex: 0 0 15rem;
+    flex: 1 1 100%;
   }
   .place-edit input {
-    flex: 1;
+    flex: 1 1 10rem;
+    min-width: 0;
   }
 
   .stepper {
@@ -898,12 +871,6 @@
     }
     .qr-panel {
       width: 100%;
-    }
-    .place-edit {
-      flex-wrap: wrap;
-    }
-    .place-edit select {
-      flex: 1 1 100%;
     }
     .actions button.big,
     button.primary.big {

@@ -19,6 +19,7 @@ import {
 import { ActRefused } from '../act-refused.js';
 import { ChangeWent } from '../actions/change-went.js';
 import { CommitteeChange } from '../actions/committee-change.js';
+import { SUPER_ADMINS_ARE_HELD_TO_THEIR_NUMBER } from '../adapters/one-key.js';
 import { READ } from '../adapters/reads.js';
 import { ACTED } from '../adapters/refusals.js';
 import type { SuperAdminReach } from '../adapters/super-admin-doors.js';
@@ -42,6 +43,7 @@ import {
 import { CountInput } from '../fields/form-fields.js';
 import { PAGE } from '../pages.js';
 import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
+import { WarningNote } from '../records/warning-note.js';
 import { addressOf, useCurrentPage } from '../router.js';
 
 type Words = ReturnType<typeof useText>;
@@ -63,10 +65,6 @@ const WHY_SAYS = (t: Words): Record<SuperAdminWhy, string> => ({
   [SUPER_ADMIN_WHY.noChange]: t('superAdmins.why.no-change'),
   [SUPER_ADMIN_WHY.notInstallable]: t('superAdmins.why.not-installable'),
   [SUPER_ADMIN_WHY.sameAsNow]: t('superAdmins.why.same-as-now')
-});
-const WARNING_SAYS = (t: Words): Record<SuperAdminWarning, string> => ({
-  [SUPER_ADMIN_WARNING.oneLeft]: t('superAdmins.warning.one-left'),
-  [SUPER_ADMIN_WARNING.everyNeeded]: t('superAdmins.warning.every-needed')
 });
 
 function Acted({ acted }: { acted: SuperAdminActed | null }) {
@@ -96,10 +94,18 @@ function Acted({ acted }: { acted: SuperAdminActed | null }) {
 
 function Warning({ warning }: { warning: SuperAdminWarning | null }) {
   const t = useText();
-  return warning === null ? null : (
-    <Alert data-super-admins-warning={warning}>
-      <AlertDescription>{WARNING_SAYS(t)[warning]}</AlertDescription>
-    </Alert>
+  if (warning === null) return null;
+  const alone = warning !== SUPER_ADMIN_WARNING.everyNeeded;
+  return (
+    <WarningNote
+      title={alone ? t('superAdmins.warning.one-enough') : t('superAdmins.warning.every-title')}
+      data-super-admins-warning={warning}
+    >
+      {alone && <p>{t('superAdmins.warning.one-takes')}</p>}
+      {warning === SUPER_ADMIN_WARNING.oneLeft && <p>{t('superAdmins.warning.one-left')}</p>}
+      {warning === SUPER_ADMIN_WARNING.everyNeeded && <p>{t('superAdmins.warning.every-needed')}</p>}
+      {alone && <p>{t('superAdmins.warning.three')}</p>}
+    </WarningNote>
   );
 }
 
@@ -237,9 +243,11 @@ function RaiseForm({
       <p className="text-sm" data-every-key-lost>
         {t('superAdmins.lastKey')}
       </p>
-      <p className="text-sm" data-any-one-can>
-        {t('superAdmins.raise.anyOne')}
-      </p>
+      {!SUPER_ADMINS_ARE_HELD_TO_THEIR_NUMBER && (
+        <p className="text-sm" data-any-one-can>
+          {t('superAdmins.raise.anyOne')}
+        </p>
+      )}
       <div>
         <Button disabled={busy || unreadable.length > 0 || chosen === null} onClick={raise} data-action="raise">
           {t('superAdmins.raise.press')}
@@ -335,7 +343,12 @@ function SuperAdminsOf({ from, member, reopen }: { from: SuperAdminReach; member
     <div className="flex flex-col gap-6" data-super-admins="read">
       <Section
         title={t('superAdmins.held.title')}
-        description={t('superAdmins.held.count', { count: read.committee.length, threshold: read.threshold })}
+        description={
+          <>
+            {t('superAdmins.held.count', { count: read.committee.length, threshold: read.threshold })}
+            {!SUPER_ADMINS_ARE_HELD_TO_THEIR_NUMBER && <> {t('superAdmins.held.any-one')}</>}
+          </>
+        }
         empty={null}
         data-held
       >

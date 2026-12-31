@@ -43,6 +43,7 @@ import {
   retiredBy
 } from '../adapters/company-records.js';
 import { type VaultRow } from '../adapters/company-rows.js';
+import { oneIsEnough } from '../adapters/one-key.js';
 import { READ } from '../adapters/reads.js';
 import { PRIVATE_MONEY } from '../adapters/vault-private-money.js';
 import { PAGE } from '../pages.js';
@@ -61,6 +62,7 @@ import {
 } from '../records/vault-money.js';
 import { VaultName } from '../records/vault-names.js';
 import { isPending, PendingPill, useStandingSays, useVaultActions } from '../records/vault-pending.js';
+import { WarningNote } from '../records/warning-note.js';
 import { PageLink, useCurrentPage } from '../router.js';
 
 /** The company's record of the newest retire of `vault` the records hold carried out, by its name; null when there is none. */
@@ -221,6 +223,12 @@ function Approvals({ vault }: { vault: VaultRow }) {
       >
         {t('vault.approvals.change')}
       </Button>
+      {count !== undefined && oneIsEnough(count) && (
+        <WarningNote title={t('vault.one-key.title')} data-one-key="vault">
+          <p>{t('vault.one-key.why')}</p>
+          <p>{t('vault.one-key.three')}</p>
+        </WarningNote>
+      )}
     </div>
   );
 }

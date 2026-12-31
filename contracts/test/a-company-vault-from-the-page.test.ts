@@ -1125,12 +1125,7 @@ describe.skipIf(!KEYS_ON_DISK)(
       expect(loaded.notes[0]!.value).toBe(1_000n);
 
       /* ---- nothing the service received carried a key a wallet or this device keeps ---- */
-      for (const secret of [
-        hex(me.companyKey),
-        wrapping.secret,
-        signing.secret,
-        identityFromWords(words).words.join(' ')
-      ]) {
+      for (const secret of [hex(me.companyKey), wrapping.secret, signing.secret, words]) {
         expect(sent.some((b) => b.includes(secret))).toBe(false);
       }
     });

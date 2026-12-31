@@ -4,23 +4,10 @@ import { useCallback } from 'react';
 import { answerDisclosure } from './approve-answer-disclosure.js';
 import type { ApproveInputs } from './approve-inputs.js';
 import type { ApproveState, WhatIsAsked } from './approve-state.js';
+import type { Answering } from './approve-written-first.js';
 
-export function useAnswers(a: ApproveInputs & ApproveState & WhatIsAsked) {
-  const {
-    identity,
-    now,
-    channel,
-    profile,
-    keepProfile,
-    subwallet,
-    picked,
-    refused,
-    setProblem,
-    setSentAt,
-    thisWallet,
-    request,
-    rows
-  } = a;
+export function useAnswers(a: ApproveInputs & ApproveState & WhatIsAsked & Answering) {
+  const { identity, now, channel, profile, subwallet, picked, refused, giving, thisWallet, request, rows } = a;
   const approve = useCallback((): void => {
     answerDisclosure({
       request,
@@ -33,25 +20,9 @@ export function useAnswers(a: ApproveInputs & ApproveState & WhatIsAsked) {
       identity,
       now,
       thisWallet,
-      setProblem,
-      keepProfile,
-      setSentAt
+      giving
     });
-  }, [
-    request,
-    profile,
-    channel,
-    rows,
-    picked,
-    refused,
-    subwallet,
-    identity,
-    now,
-    thisWallet,
-    setProblem,
-    keepProfile,
-    setSentAt
-  ]);
+  }, [request, profile, channel, rows, picked, refused, subwallet, identity, now, thisWallet, giving]);
   return { approve };
 }
 export type Answers = ReturnType<typeof useAnswers>;

@@ -41,10 +41,7 @@ async function linesKept(secret: Secret, origin: string): Promise<number> {
   return shown.length + releasesOf(opened.profile).filter((r) => r.recipient.origin === origin).length;
 }
 
-/**
- * Call before the press, and what it answers after. The screen answers the page first and writes its line later, waited
- * for by nothing, so a test that ends without this can leave the write to finish after its page has gone.
- */
+/** Call before the press, and what it answers after: it waits until a line more is kept of what this site was shown or given. */
 export function aLineKeptFor(secret: Secret, origin: string): () => Promise<void> {
   // Asked for before the press, so the store reads it before it takes the press's own change.
   const before = linesKept(secret, origin);

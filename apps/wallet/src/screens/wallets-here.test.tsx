@@ -142,8 +142,8 @@ describe('pressing a wallet in the list OPENS it, in one press', () => {
     expect(screen.getByTestId('secret-fp').textContent).toBe(toBase64Url(fingerprintOf(employee.secret)));
   });
 
-  /** A wallet with no passkey has a screen of its own, and a prompt there could not be answered. */
-  it('a wallet with no credential on record is SWITCHED to and NOT prompted for', async () => {
+  /** Its locked screen says what opens it; a prompt there could only be answered by another wallet's passkey. */
+  it('a wallet with no passkey on record is turned to and not asked for one', async () => {
     const stranded = await putWallet('Old laptop wallet', 'unused', false);
     await putWallet('Employee', 'cred-employee');
 
@@ -151,9 +151,9 @@ describe('pressing a wallet in the list OPENS it, in one press', () => {
     fireEvent.click(within(list()).getByText('Old laptop wallet'));
 
     expect(openWalletId()).toBe(stranded.id);
-    expect(phase()).toBe('account-no-passkey');
+    expect(phase()).toBe('locked');
     /* Awaited long enough for a ceremony to have begun, and counted, so a late one shows. */
-    await waitFor(() => expect(phase()).toBe('account-no-passkey'));
+    await waitFor(() => expect(phase()).toBe('locked'));
     expect(mockUsePasskey).not.toHaveBeenCalled();
   });
 

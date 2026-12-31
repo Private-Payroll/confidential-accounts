@@ -93,6 +93,17 @@ describe('a window opened for a request, with no wallet in it', () => {
     expect(screen.getByText(/still open behind this window/)).toBeTruthy();
   });
 
+  it('BRINGS ONE HERE IN A TAB OF ITS OWN, SO THE ASK IS STILL WAITING', () => {
+    mount();
+    const links = ['Get it back', 'Add it from another device'].map((name) => screen.getByRole('link', { name }));
+    /* RED WHEN: the way back takes the ask away, or is refused inside the page's frame. */
+    expect(links.map((link) => [link.getAttribute('href'), link.getAttribute('target')])).toEqual([
+      ['https://identity.payroll.example/#/recover', '_blank'],
+      ['https://identity.payroll.example/#/add-device', '_blank']
+    ]);
+    expect(links.map((link) => link.getAttribute('rel'))).toEqual(['noopener noreferrer', 'noopener noreferrer']);
+  });
+
   it('TELLS IT THE SAME WHERE THE WALLETS CANNOT BE READ, SINCE AN ASK MAY NEED NONE', async () => {
     openTheStore(() => {
       throw new DOMException('', 'SecurityError');

@@ -10,7 +10,7 @@ import { wordlist } from '@scure/bip39/wordlists/english.js';
 /** 32 bytes of entropy — 256 bits, which is what BIP-39 spells as 24 words. */
 export const SECRET_BYTES = 32;
 
-/** The only phrase length this library accepts. See `identityFromWords`. */
+/** The only phrase length this library accepts. */
 export const WORD_COUNT = 24;
 
 /** What recovery cuts into pieces: the entropy, not the 64-byte seed stretched from it, which cannot be turned back into words. */
@@ -73,8 +73,10 @@ export type Purpose = (typeof Purposes)[keyof typeof Purposes];
 export type DerivationFailure =
   /** The entropy handed in was not 32 bytes. */
   | 'secret-wrong-length'
-  /** Not a valid BIP-39 phrase, or not twenty-four words. */
+  /** Not words of BIP-39's list, or words whose checksum does not hold. */
   | 'not-a-recovery-phrase'
+  /** Not twenty-four of them. */
+  | 'wrong-word-count'
   /** `HDWallet.fromSeed` refused the seed. */
   | 'seed-rejected'
   /** The SDK returned `keyOutOfBounds`, or an index we will not derive at. */
@@ -106,8 +108,6 @@ const MAX_INDEX = 2 ** 31;
 
 /** A person's keys, all of them produced on demand from one secret. */
 export interface Identity {
-  /** The twenty-four words. Shown only if somebody asks to export. */
-  readonly words: readonly string[];
   /** Account 0: the main wallet, here and in any other Midnight wallet given the same words. */
   readonly money: MoneyKeys;
   /** The money keys of a numbered account, each a separate wallet: 0 is `money`, and every other is the account of the same
@@ -141,10 +141,52 @@ export function wordsFromSecret(secret: Secret): string[] {
   return entropyToMnemonic(secret, wordlist).split(' ');
 }
 
-/** The secret behind a phrase, its checksum checked: `mnemonicToSeedSync` checks nothing, and one mistyped word would open a
- * different wallet in silence. */
+/** How many letters must change to turn one word into the other. */
+function lettersApart(one: string, other: string): number {
+  let row = Array.from({ length: other.length + 1 }, (_, i) => i);
+  for (const [i, letter] of [...one].entries()) {
+    const next = [i + 1];
+    for (const [j, theirs] of [...other].entries()) {
+      const [above = 0, before = 0] = [row[j + 1], row[j]];
+      next.push(Math.min(above + 1, (next[j] ?? 0) + 1, before + (letter === theirs ? 0 : 1)));
+    }
+    row = next;
+  }
+  return row[other.length] ?? 0;
+}
+
+/**
+ * The first typed word that is on no list, by its place from 1, or null. The nearest word is named only where it is close
+ * enough to be what was meant.
+ */
+export function firstUnknownWord(
+  words: readonly string[] | string
+): { readonly at: number; readonly typed: string; readonly nearest: string | null } | null {
+  const typed = phraseOf(words)
+    .split(' ')
+    .filter((word) => word !== '');
+  const at = typed.findIndex((word) => !wordlist.includes(word));
+  const word = typed[at];
+  if (word === undefined) return null;
+  const beginsAlike = (known: string): number => [...known].findIndex((letter, i) => letter !== word[i]) >>> 0;
+  const [nearest] = wordlist
+    .map((known) => ({ known, apart: lettersApart(word, known) }))
+    .filter(({ apart }) => apart <= 2)
+    .sort((a, b) => a.apart - b.apart || beginsAlike(b.known) - beginsAlike(a.known));
+  return { at: at + 1, typed: word, nearest: nearest?.known ?? null };
+}
+
+/**
+ * The secret behind a wallet's words, its checksum checked: one mistyped word would otherwise open a different wallet in silence.
+ *
+ * @throws DerivationError `wrong-word-count` for any number but 24, though BIP-39 allows shorter ones: a shorter secret could not
+ *   be rebuilt from its own recovery pieces later; `not-a-recovery-phrase` for words that do not belong together
+ */
 export function secretFromWords(words: readonly string[] | string): Secret {
   const phrase = phraseOf(words);
+  const count = phrase === '' ? 0 : phrase.split(' ').length;
+  if (count !== WORD_COUNT)
+    throw new DerivationError('wrong-word-count', `a wallet has ${WORD_COUNT} words, and this has ${count}.`);
   if (!validateMnemonic(phrase)) {
     throw new DerivationError(
       'not-a-recovery-phrase',
@@ -167,26 +209,9 @@ export function seedFromWords(words: readonly string[] | string): Uint8Array {
   return mnemonicToSeedSync(phrase);
 }
 
-/**
- * A person, from their words.
- *
- * @throws for a shorter phrase, though BIP-39 allows it: it carries a shorter secret, which its own recovery pieces could not
- *   rebuild into an identity later
- */
-export function identityFromWords(words: readonly string[] | string): Identity {
-  const phrase = phraseOf(words);
-  const secret = secretFromWords(phrase);
-  if (secret.length !== SECRET_BYTES) {
-    throw new DerivationError(
-      'not-a-recovery-phrase',
-      `this library uses ${WORD_COUNT}-word recovery phrases and that one has ` +
-        `${phrase.split(' ').length}. It is a valid phrase, and a wallet built from it here ` +
-        'could not be recovered from its own pieces later — so it is refused now rather ' +
-        'than when it matters.'
-    );
-  }
-  return build(phrase);
-}
+/** A person, from their words. @throws DerivationError as `secretFromWords` does. */
+export const identityFromWords = (words: readonly string[] | string): Identity =>
+  identityFromSecret(secretFromWords(words));
 
 /** A person, from their secret. The path a new sign-up takes. */
 export function identityFromSecret(secret: Secret): Identity {
@@ -269,7 +294,6 @@ function build(phrase: string): Identity {
 
   /* `hd.clear()` must not be called here: it wipes the root key in place, and with it every handle already issued. */
   return Object.freeze({
-    words: Object.freeze(phrase.split(' ')),
     money: keys,
     moneyAt,
     authority

@@ -157,6 +157,24 @@ export function listed(id: string, row: unknown): ListedWallet {
   });
 }
 
+/** Whether a row still says every passkey it was written with. None at all is damage too: no wallet is kept without one. */
+export const namesItsPasskeys = ({ state, passkeys, passkeysDamaged }: ListedWallet): boolean =>
+  state === 'whole' && passkeysDamaged === 0 && passkeys.length > 0;
+
+/**
+ * A wallet open in this tab, as its row now says. What the row can no longer say stays as the tab held it, since this may be
+ * the last place that knows the wallet's passkeys.
+ */
+export function heldStill(was: ListedWallet, now: ListedWallet): ListedWallet {
+  if (now.state !== 'whole') return was;
+  if (namesItsPasskeys(now)) return now;
+  const known = (id: string) => now.passkeys.some(({ credentialId }) => credentialId === id);
+  return Object.freeze({
+    ...now,
+    passkeys: Object.freeze([...now.passkeys, ...was.passkeys.filter(({ credentialId }) => !known(credentialId))])
+  });
+}
+
 /** A passkey parted into what its wallet's row keeps and what a record beside it keeps. */
 export function passkeyParted(passkey: Passkey): { readonly kept: PasskeyKept; readonly use: PasskeyUse } {
   const { signCount, provenBySignIn, backedUpNow, ...kept } = passkey;

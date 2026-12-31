@@ -30,7 +30,6 @@ import { usePasskey } from 'midnight-identity/browser';
 
 import type { Passkey } from 'midnight-identity/passkey/verify';
 import { walletIdOf } from 'midnight-identity/store';
-import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
 import { placePieces } from '../accounts/pieces.js';
@@ -39,10 +38,8 @@ import { App } from '../app.js';
 import { recordTermsSeen } from '../chain/terms.js';
 import { INDEXER_HOST, NETWORK, NODE_RPC_URL } from '../config.js';
 import { SessionProvider } from '../session.js';
-import { aFreshBrowser, aWalletHere, rowEdited } from '../testing/wallets-here.js';
+import { aFreshBrowser, aWalletHere } from '../testing/wallets-here.js';
 import { Settings } from './settings.js';
-
-let browser: TestBrowser;
 
 const PLACEMENTS: readonly Placement[] = [
   { label: 'My Google account', holder: 'google:me' },
@@ -94,7 +91,7 @@ async function unlockedOnSettings(secret: Secret): Promise<void> {
   await screen.findByText('Every wallet');
   act(() => {
     window.location.hash = '#/settings';
-    /* jsdom does not fire `hashchange` on assignment — the measurement is in
+    /* jsdom does not fire `hashchange` on assignment: the measurement is in
      * `reachability.test.tsx`. */
     window.dispatchEvent(new HashChangeEvent('hashchange'));
   });
@@ -112,13 +109,13 @@ beforeEach(async () => {
   cleanup();
   vi.clearAllMocks();
   window.location.hash = '#/';
-  browser = await aFreshBrowser();
+  await aFreshBrowser();
 });
 
 describe('this wallet, this device', () => {
   it.each([
     [true, 'It agreed not to clear your wallet by itself. Clearing this site’s data still deletes it.'],
-    [false, 'It may clear your wallet when space runs low, so keep recovery pieces'],
+    [false, 'It may clear your wallet when space runs low, so keep your 24 words or recovery pieces'],
     [null, 'This browser does not say']
   ])('says whether the browser agreed to keep the wallet: %s', async (agreed, words) => {
     const persisted = () => (agreed === null ? Promise.reject(new Error('not here')) : Promise.resolve(agreed));
@@ -155,7 +152,7 @@ describe('this wallet, this device', () => {
   });
 
   /** A wallet put back from pieces is older than this browser, so no date is better than a wrong one. */
-  it('says NEITHER when there is no record — a recovery stamps nothing', () => {
+  it('says NEITHER when there is no record: a recovery stamps nothing', () => {
     const secret = newSecret();
     settings(secret);
     expect(screen.getByText(/No record of when it arrived/)).toBeTruthy();
@@ -180,7 +177,7 @@ describe('this wallet, this device', () => {
     expect(answer.closest('a')?.getAttribute('href')).toBe('#/send');
   });
 
-  it('never counts devices — there is no roster and no number to build one from', async () => {
+  it('never counts devices: there is no roster and no number to build one from', async () => {
     const secret = newSecret();
     await aWalletHere({ secret: secret, arrived: 'paired' });
     settings(secret);
@@ -198,14 +195,14 @@ describe('the theme is one control behind two doors', () => {
     expect(pickers().length).toBeGreaterThanOrEqual(2);
     for (const picker of pickers()) expect(picker.getAttribute('data-theme-choice')).toBe('system');
 
-    /* Through Settings' own picker — the one inside the section. */
+    /* Through Settings' own picker: the one inside the section. */
     const inSettings = within(sectionNamed('This wallet, this device')).getByRole('button', { name: /^Theme:/ });
     /* Radix opens on `pointerdown`, which is what `rail.test.tsx` does too. */
     fireEvent.pointerDown(inSettings, { button: 0, ctrlKey: false });
     fireEvent.click(inSettings);
     await screen.findByText('Follow this machine');
     /* A CLOSED menu renders no content, so the only options in the document
-     * are the open one's — Settings' own. */
+     * are the open one's, Settings' own. */
     const light = document.querySelector('[data-theme-option="light"]');
     expect(light).not.toBeNull();
     fireEvent.click(found(light));
@@ -228,7 +225,7 @@ describe('the backup, in full', () => {
     const secret = newSecret();
     await secure(secret);
     settings(secret);
-    expect(within(sectionNamed('Security')).getByText('Any 2 of 3')).toBeTruthy();
+    expect(within(sectionNamed('If you lose your passkey or this device')).getByText('Any 2 of 3')).toBeTruthy();
   });
 
   /** The day the pieces were last proved is a past fact, and is never said as being safe now. */
@@ -236,11 +233,11 @@ describe('the backup, in full', () => {
     const secret = newSecret();
     await secure(secret);
     settings(secret);
-    const section = sectionNamed('Security');
+    const section = sectionNamed('If you lose your passkey or this device');
     expect(within(section).getByText('Last proved')).toBeTruthy();
     expect(within(section).getByText(/actually rebuilt from real pieces/)).toBeTruthy();
-    expect(within(section).getByText(/dated past fact and nothing more/)).toBeTruthy();
-    expect(within(section).getByText(/not a statement about today/)).toBeTruthy();
+    expect(within(section).getByText(/the day the pieces last rebuilt the wallet/)).toBeTruthy();
+    expect(within(section).getByText(/says nothing about where they are today/)).toBeTruthy();
     expect(section.textContent).not.toMatch(/you are safe/i);
   });
 
@@ -249,8 +246,8 @@ describe('the backup, in full', () => {
     const secret = newSecret();
     await secure(secret);
     settings(secret);
-    const section = sectionNamed('Security');
-    expect(within(section).getAllByText(/unknown — can’t be checked/)).toHaveLength(1);
+    const section = sectionNamed('If you lose your passkey or this device');
+    expect(within(section).getAllByText(/unknown, can’t be checked/)).toHaveLength(1);
     expect(within(section).getAllByText(/not yet checked/)).toHaveLength(1);
     expect(within(section).getAllByText(/^checked /)).toHaveLength(1);
   });
@@ -292,17 +289,10 @@ describe('the backup, in full', () => {
     expect(screen.getByText(/its pieces still work/)).toBeTruthy();
     /* The sentence is broken across elements by its own emphasis, so it is
      * read off the section rather than matched as one text node. */
-    expect(sectionNamed('Security').textContent).toMatch(/adds a way in and never removes one/);
+    expect(sectionNamed('If you lose your passkey or this device').textContent).toMatch(
+      /adds a way in and never removes one/
+    );
     expect(screen.getByText(/A new card/)).toBeTruthy();
-  });
-
-  it('with nothing on record it says so and offers the ceremony, not a tick', () => {
-    const secret = newSecret();
-    settings(secret);
-    const section = sectionNamed('Security');
-    expect(within(section).getByText(/holds no record of any pieces/)).toBeTruthy();
-    expect(within(section).queryByText(/Last proved/)).toBeNull();
-    expect(within(section).getByText('Cut this account into pieces').getAttribute('href')).toBe('#/secure');
   });
 
   it('refuses a record cut from a DIFFERENT secret', async () => {
@@ -311,149 +301,9 @@ describe('the backup, in full', () => {
     await aWalletHere({ secret: other });
     await placePieces(other, await splitSecret(other, PLACEMENTS, 2), VERIFICATION);
     settings(mine);
-    expect(within(sectionNamed('Security')).getByText(/holds no record of any pieces/)).toBeTruthy();
-  });
-});
-
-describe('the passkeys', () => {
-  it('says THIS DEVICE ONLY for a credential that cannot sync, and why it matters', async () => {
-    const secret = newSecret();
-    await aWalletHere({ secret, passkeys: [passkeyFixture({ syncsToACloud: false, backedUpNow: false })] });
-    settings(secret);
-    const section = sectionNamed('Passkeys');
-    /* Twice on purpose: the row's own state, and the sentence beneath that
-     * explains what that state means. */
-    expect(within(section).getAllByText('this device only')).toHaveLength(2);
-    expect(within(section).getByText(/If this device disappears, nothing above comes back with it/)).toBeTruthy();
-    /* In those terms, not WebAuthn's. */
-    expect(section.textContent).not.toMatch(/backup eligib|\bBE\b flag|\bBS\b flag/i);
-  });
-
-  it('says a cloud-backed credential is copied, and drops the warning', async () => {
-    const secret = newSecret();
-    await aWalletHere({ secret, passkeys: [passkeyFixture({ syncsToACloud: true, backedUpNow: true })] });
-    settings(secret);
-    const section = sectionNamed('Passkeys');
-    expect(within(section).getByText('copied to your cloud account')).toBeTruthy();
-    expect(within(section).queryByText(/If this device disappears/)).toBeNull();
-  });
-
-  /** The middle state is its own sentence: it COULD sync and has not yet. */
-  it('distinguishes “can sync” from “is synced”', async () => {
-    const secret = newSecret();
-    await aWalletHere({ secret, passkeys: [passkeyFixture({ syncsToACloud: true, backedUpNow: false })] });
-    settings(secret);
-    const section = sectionNamed('Passkeys');
-    expect(within(section).getByText('no cloud copy yet')).toBeTruthy();
-    expect(within(section).queryByText('this device only')).toBeNull();
-    expect(within(section).queryByText('copied to your cloud account')).toBeNull();
-  });
-
-  /** A passkey that never signed in has never shown that anybody holds it. */
-  it('shows the difference between a credential that has signed in and one that has not yet', async () => {
-    const secret = newSecret();
-    await aWalletHere({
-      secret,
-      passkeys: [
-        passkeyFixture({ credentialId: 'cred-never-signed-in' }),
-        passkeyFixture({
-          credentialId: 'cred-has-signed-in',
-          provenBySignIn: true,
-          signCount: 7
-        })
-      ]
-    });
-    settings(secret);
-    const section = sectionNamed('Passkeys');
-    expect(within(section).getByText('never signed in')).toBeTruthy();
-    expect(within(section).getByText(/has signed in · counter at 7/)).toBeTruthy();
-    expect(within(section).getByText(/Making a passkey proves nothing about it/)).toBeTruthy();
-  });
-
-  /** Zero means the authenticator does not count — so it is not printed. */
-  it('never prints a sign-in counter of zero over a credential that HAS signed in', async () => {
-    const secret = newSecret();
-    await aWalletHere({ secret, passkeys: [passkeyFixture({ provenBySignIn: true, signCount: 0 })] });
-    settings(secret);
-    const section = sectionNamed('Passkeys');
-    expect(within(section).getByText('has signed in')).toBeTruthy();
-    expect(section.textContent).not.toMatch(/counter at 0/);
-  });
-
-  it('gives every credential its own row, and each row its own identity', async () => {
-    const secret = newSecret();
-    await aWalletHere({
-      secret,
-      passkeys: [
-        passkeyFixture({ credentialId: 'cred-aaaaaaaaaaaaaaaa' }),
-        passkeyFixture({ credentialId: 'cred-bbbbbbbbbbbbbbbb' })
-      ]
-    });
-    settings(secret);
-    const section = sectionNamed('Passkeys');
-    expect(within(section).getByText('cred-aa…aaaaaa')).toBeTruthy();
-    expect(within(section).getByText('cred-bb…bbbbbb')).toBeTruthy();
-  });
-
-  it('says there is no way to remove one yet, rather than leaving a tester hunting', async () => {
-    const secret = newSecret();
-    await aWalletHere({ secret, passkeys: [passkeyFixture()] });
-    settings(secret);
-    const section = sectionNamed('Passkeys');
-    expect(within(section).getByText(/no way to remove a passkey here yet/)).toBeTruthy();
-    /* SHOW, DO NOT REMOVE — there is no control, in any row. */
-    expect(within(section).queryByRole('button', { name: /remove|forget|delete/i })).toBeNull();
-  });
-
-  /** An entry that cannot be read is counted: left out, a person would think they had no passkey. */
-  it('shows the storage’s own sentence over a damaged record, never an empty list', async () => {
-    const secret = newSecret();
-    await rowEdited(browser, await aWalletHere({ secret }), { passkeys: ['nonsense'] });
-    settings(secret);
-    const section = sectionNamed('Passkeys');
-    expect(within(section).getByText(/One passkey entry here cannot be read/)).toBeTruthy();
-    expect(within(section).queryByText(/No passkeys are recorded/)).toBeNull();
-  });
-
-  it('says plainly when there are none, which is a different sentence again', () => {
-    const secret = newSecret();
-    settings(secret);
-    expect(within(sectionNamed('Passkeys')).getByText(/No passkeys are recorded in this browser/)).toBeTruthy();
-  });
-
-  /* The browser fixes a passkey's label when it is made, so one without a name can be deleted by mistake. The
-   * screen says so. */
-  it('says the label is fixed by the browser, and names pieces as the remedy', async () => {
-    const secret = newSecret();
-    await aWalletHere({ secret, passkeys: [passkeyFixture()] });
-    settings(secret);
-    const section = sectionNamed('Passkeys');
-    expect(within(section).getByText(/was fixed when the\s+credential was made/)).toBeTruthy();
-    expect(within(section).getByText(/nothing in this wallet\s+can change it afterwards/)).toBeTruthy();
-    /* The remedy, as its own assertion. */
-    expect(within(section).getByText(/Cutting recovery pieces is what does that/)).toBeTruthy();
-  });
-
-  /** No wallet page can rename a passkey, so nothing offers to. */
-  it('makes no offer to rename a credential', async () => {
-    const secret = newSecret();
-    await aWalletHere({ secret, passkeys: [passkeyFixture()] });
-    settings(secret);
-    const section = sectionNamed('Passkeys');
-    expect(within(section).queryByRole('button', { name: /rename|name|edit|change/i })).toBeNull();
-    expect(within(section).queryByRole('textbox')).toBeNull();
-  });
-
-  /** Said only where there is a passkey to see: elsewhere the person has a different problem. */
-  it('is not said over an empty list or a damaged record', async () => {
-    const secret = newSecret();
-    settings(secret);
-    expect(sectionNamed('Passkeys').textContent).not.toMatch(/Cutting recovery pieces is what does that/);
-    cleanup();
-
-    await rowEdited(browser, await aWalletHere({ secret }), { passkeys: ['nonsense'] });
-    settings(secret);
-    expect(sectionNamed('Passkeys').textContent).not.toMatch(/Cutting recovery pieces is what does that/);
+    expect(
+      within(sectionNamed('If you lose your passkey or this device')).getByText('This wallet has no way back yet.')
+    ).toBeTruthy();
   });
 });
 
@@ -519,20 +369,7 @@ describe('the rooms that are not built', () => {
     expect(within(section).getByText(/never stand in place of one/)).toBeTruthy();
   });
 
-  it('advanced is a door, and says what is behind it', () => {
-    const secret = newSecret();
-    settings(secret);
-    const section = sectionNamed('Advanced');
-    expect(
-      within(section)
-        .getByText(/recovery phrase/)
-        .closest('a')
-        ?.getAttribute('href')
-    ).toBe('#/advanced');
-    expect(within(section).getByText(/Anyone who reads the phrase owns the account/)).toBeTruthy();
-  });
-
-  /** There is no route behind the agent, so there is no link — a dead one
+  /** There is no route behind the agent, so there is no link: a dead one
    * would be worse than a row that says what is coming. */
   it('the agent is a row with no door, and names the property that is expensive to retrofit', () => {
     const secret = newSecret();
@@ -573,27 +410,6 @@ describe('the danger section', () => {
     expect(forgetButton().disabled).toBe(false);
   });
 
-  /** A wallet with no pieces has no way back, and its warning must not hint at one. */
-  it('warns an UNSECURED wallet that there is nothing to put it back with', () => {
-    const secret = newSecret();
-    settings(secret);
-    const section = sectionNamed('Forget this wallet');
-    expect(within(section).getByText(/no record of recovery pieces/)).toBeTruthy();
-    expect(within(section).getByText(/loses the money in every account/)).toBeTruthy();
-    /* And it must NOT offer the secured wallet's reassurance. */
-    expect(section.textContent).not.toMatch(/Your recovery pieces put this wallet back/);
-  });
-
-  it('tells a SECURED wallet the truth instead — the pieces are not in this browser', async () => {
-    const secret = newSecret();
-    await aWalletHere({ secret });
-    await placePieces(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION);
-    settings(secret);
-    const section = sectionNamed('Forget this wallet');
-    expect(within(section).getByText(/Your recovery pieces put this wallet back/)).toBeTruthy();
-    expect(section.textContent).not.toMatch(/no record of recovery pieces/);
-  });
-
   /** Forgetting a wallet leaves the theme alone, and the screen says so. */
   it('says what it clears AND what it does not, including the theme', () => {
     const secret = newSecret();
@@ -621,7 +437,7 @@ describe('the danger section', () => {
       expect(walletStore().wallets()).toEqual([]);
     });
     /* And the browser lands where a browser with nothing in it lands. */
-    expect(await screen.findAllByText(/Move it onto this machine/)).not.toHaveLength(0);
+    expect(await screen.findAllByText(/Add it from another device/)).not.toHaveLength(0);
   });
 
   /** The name typed is the whole wallet's, because all of it goes, never that of the account that is open. */
@@ -655,7 +471,7 @@ describe('the danger section', () => {
 
   /** And when nobody has renamed anything, the string still exists:
    * `displayNameOf` falls back to the slot's own fixed name. */
-  it('an unrenamed account is still askable — the fallback name is a real string', () => {
+  it('an unrenamed account is still askable: the fallback name is a real string', () => {
     const secret = newSecret();
     openAccount(walletIdOf(secret), 4);
     settings(secret);

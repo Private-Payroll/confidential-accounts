@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { newSecret } from '../keys/derivation.js';
-import { type TestBrowser, testBrowser } from './browser-store.test-support.js';
+import { type TestBrowser, testBrowser, testPasskey } from './browser-store.test-support.js';
 import { type Kind, OF_THE_BROWSER, OF_THE_PAGE, WalletKinds, type WalletStore } from './index.js';
 
 const DB = 'midnight-wallet';
@@ -29,7 +29,7 @@ afterEach(() => {
 const aWallet = async (tab: WalletStore) => {
   const root = newSecret();
   const seen = tab.wallets().map((w) => w.id);
-  return { root, id: await tab.landWallet({ root, arrived: 'made', passkeys: [], seen }) };
+  return { root, id: await tab.landWallet({ root, arrived: 'made', passkeys: [testPasskey('first')], seen }) };
 };
 const name = { kind: names, sub: ['wallet'] };
 const rename = (tab: WalletStore, id: string, value: string) =>
@@ -322,7 +322,7 @@ describe('forgetting a wallet', () => {
     const left = await browser.raw(DB, 'records', 'readonly', (s) => s.getAllKeys());
     expect(left.map((key) => (Array.isArray(key) ? key[1] : key))).toEqual([kept.name, 'sends']);
 
-    await one.landWallet({ root, arrived: 'recovered', passkeys: [], seen: [] });
+    await one.landWallet({ root, arrived: 'recovered', passkeys: [testPasskey('again')], seen: [] });
     expect(await one.of(id).read([{ kind: kept, sub: ['secret'] }])).toMatchObject([[{ value: 3 }]]);
     expect(one.of(id).drawn(sends)).toMatchObject([{ value: 1 }]);
   });
