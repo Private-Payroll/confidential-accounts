@@ -1,7 +1,9 @@
 /** The open wallet's own details, changed as they are in the store, for a screen that shows them. */
-import type { Profile } from 'midnight-identity/profile/model';
-import { changeProfile } from 'midnight-identity/profile/store';
+import { emptyProfile, type Profile } from 'midnight-identity/profile/model';
+import type { Opened } from 'midnight-identity/profile/seal';
+import { changeProfile, loadProfile, startProfileAfresh } from 'midnight-identity/profile/store';
 import { StorageError } from 'midnight-identity/store';
+import { useCallback, useEffect, useState } from 'react';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
 /** The details after a change, and why they could not be saved, or null when they were. */
@@ -27,4 +29,36 @@ export async function profileChanged(
     if (failed instanceof StorageError) return { profile: change(shown), failed };
     throw failed;
   }
+}
+
+/** The details of the open wallet as a screen shows them, empty where they cannot be read; `opened` says which it is. */
+export function useProfileHere(walletId: string, now: () => number) {
+  const [opened, setOpened] = useState<Opened | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [startedAfresh, setStartedAfresh] = useState(false);
+  const show = useCallback(
+    (found: Opened): void => {
+      setOpened(found);
+      setProfile(found.of === 'profile' ? found.profile : emptyProfile(now()));
+    },
+    [now]
+  );
+  useEffect(() => {
+    let alive = true;
+    void loadProfile(walletStore().of(walletId)).then((found) => {
+      if (alive) show(found);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [walletId, show]);
+  /** Deletes details that cannot be read, on the person's yes. @throws StorageError with nothing deleted */
+  const startAfresh = useCallback(async (): Promise<void> => {
+    const records = walletStore().of(walletId);
+    await startProfileAfresh(records);
+    const found = await loadProfile(records);
+    setStartedAfresh(true);
+    show(found);
+  }, [walletId, show]);
+  return { opened, profile, setProfile, startedAfresh, startAfresh };
 }

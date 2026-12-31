@@ -578,6 +578,40 @@ describe('the approvals the company asks for, and a change waiting', () => {
     await draw();
     expect(q('[data-threshold-now]')).toBeNull();
     expect(q('[data-threshold-unread]')!.textContent).toBe(en('signers.threshold.unread'));
+    /* RED WHEN: a number nobody read is taken for one that is safe, or for one that is not. */
+    expect(q('[data-one-key]')).toBeNull();
+  });
+
+  const asks = (count: number, seated: number) =>
+    records({
+      approvalsNeeded: read(count),
+      approvalsForSigners: read({ count, raisedAboveTheAccount: false, vaultsAtThatNumber: [], seated })
+    });
+
+  /* RED WHEN: a company where one approval is enough does not say who could take its money, or a stricter one is warned too. */
+  it('says when one approval is enough, and what two of two would cost', async () => {
+    kr.company = asks(1, 2);
+    await draw();
+    const notice = q('[data-one-key=company]')!.textContent;
+    for (const key of ['title', 'why', 'two', 'three']) expect(notice).toContain(en(`signers.one-key.${key}`));
+    expect(q('[data-one-key=company] button')!.textContent).toBe(en('signers.one-key.change'));
+    /* RED WHEN: it stands under the list, where whoever came to add or remove somebody has left the page before it. */
+    const list = q('[data-signers]')!;
+    expect(q('[data-one-key=company]')!.compareDocumentPosition(list)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    cleanup();
+    kr.company = asks(2, 3);
+    await draw();
+    expect(q('[data-one-key]')).toBeNull();
+  });
+
+  /* RED WHEN: a lone signer is sent to ask for approvals nobody else could give. */
+  it('leads a company of one signer to adding another, and does nothing by itself', async () => {
+    kr.company = asks(1, 1);
+    await draw();
+    const leads = q('[data-one-key=company] button')!;
+    expect(leads.textContent).toBe(en('signers.one-key.add'));
+    fireEvent.click(leads);
+    expect(q('[data-signers-add]')!.contains(document.activeElement)).toBe(true);
   });
 
   /* RED WHEN: an open change of the approvals is not shown beside the number now, or shows another number than the proposal holds. */

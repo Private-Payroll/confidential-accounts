@@ -4,6 +4,7 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 import type { Identity, Secret } from 'midnight-identity';
 import { addressFor, identityFromWords, newSecret, secretFromWords } from 'midnight-identity';
 import { walletIdOf } from 'midnight-identity/store';
+import type { ReactNode } from 'react';
 import { NETWORK_IDS, networkRecord } from 'vaults-core/core/networks.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,6 +18,11 @@ import type { SendRefusal } from '../chain/send-record.js';
 import { loadTermsSeen, recordTermsSeen } from '../chain/terms.js';
 import { unshieldedKeystoreFor } from '../chain/unshielded.js';
 import { NETWORK } from '../config.js';
+import type { Session } from '../session.js';
+import { useSession } from '../session.js';
+import type { AskWhy } from '../session/proved.js';
+import { asksWith, InASession, usedPasskey } from '../testing/in-a-session.js';
+import { anOpenSession, reachesPhase } from '../testing/open-session.js';
 import { act, cleanup, fireEvent, render, screen } from '../testing/render.js';
 import { aFreshBrowser } from '../testing/wallets-here.js';
 import { Send } from './send.js';
@@ -42,11 +48,14 @@ interface FakeWiring {
   readonly wiring: SendWiring;
   readonly plans: SendPlan[];
   readonly stops: number[];
-  readonly confirms: number[];
+  /** The passkey each yes came with. */
+  readonly confirms: unknown[];
   readonly cancels: number[];
   readonly detaches: number[];
   readonly termsFetches: number[];
   emit(state: SendState): void;
+  /** The payment has ended, or is told as not known yet. */
+  over(): void;
 }
 
 /**
@@ -61,13 +70,18 @@ function fakeWiring(
 ): FakeWiring {
   const plans: SendPlan[] = [];
   const stops: number[] = [];
-  const confirms: number[] = [];
+  const confirms: unknown[] = [];
   const cancels: number[] = [];
   const detaches: number[] = [];
   const termsFetches: number[] = [];
   let onState: ((s: SendState) => void) | null = null;
+  let over = (): void => undefined;
+  const ended = new Promise<void>((resolve) => {
+    over = resolve;
+  });
   const doorsFor = (_: unknown, account: number): SendWay => ({
     account,
+    walletId: 'the wallet that pays',
     worker: () => {
       throw new Error('the fake engine asks no worker');
     },
@@ -82,6 +96,7 @@ function fakeWiring(
     cancels,
     detaches,
     termsFetches,
+    over: () => over(),
     emit: (state) => {
       act(() => {
         onState?.(state);
@@ -106,21 +121,23 @@ function fakeWiring(
         plans.push(plan);
         onState = tell;
         return {
-          confirm: () => confirms.push(confirms.length + 1),
+          confirm: (proved) => void confirms.push(proved),
           cancel: () => cancels.push(cancels.length + 1),
-          detach: () => detaches.push(detaches.length + 1)
+          detach: () => detaches.push(detaches.length + 1),
+          ended
         };
       }
     }
   };
 }
 
-const renderSend = (wiring: SendWiring, secret: Secret = newSecret()): ReturnType<typeof render> =>
-  render(
-    <SendContext.Provider value={wiring}>
-      <Send identity={identityFromWords(TEST_MNEMONIC)} secret={secret} />
-    </SendContext.Provider>
-  );
+const sendScreen = (wiring: SendWiring, secret: Secret = newSecret()): ReactNode => (
+  <SendContext.Provider value={wiring}>
+    <Send identity={identityFromWords(TEST_MNEMONIC)} secret={secret} />
+  </SendContext.Provider>
+);
+const renderSend = (wiring: SendWiring, secret?: Secret): ReturnType<typeof render> =>
+  render(sendScreen(wiring, secret));
 
 const typeRecipient = (value: string): void => {
   fireEvent.change(screen.getByLabelText(/The recipient/u), { target: { value } });
@@ -298,13 +315,102 @@ describe('the confirmation shows what WILL happen, read back', () => {
     expect(screen.getByText(/the privacy working/u)).toBeTruthy();
   });
 
-  it('"Send it" confirms and "Don\'t send" cancels — through the send it started', () => {
+  it('Cancel cancels the send it started', () => {
     const fake = toConfirm();
-    fireEvent.click(screen.getByText('Send it'));
-    expect(fake.confirms).toHaveLength(1);
-    fake.emit({ name: 'confirm', facts });
-    fireEvent.click(screen.getByText('Don’t send'));
+    fireEvent.click(screen.getByText('Cancel'));
     expect(fake.cancels).toHaveLength(1);
+  });
+});
+
+describe('the passkey before a send', () => {
+  const press = (): void => {
+    fireEvent.click(screen.getByText('Send with your passkey'));
+  };
+  const atConfirm = (askAgain: Session['askAgain']) => {
+    const fake = fakeWiring();
+    const held: Promise<unknown>[] = [];
+    render(
+      <InASession
+        askAgain={askAgain}
+        idle={{
+          soon: false,
+          stayOpen: () => undefined,
+          whileWorking: (work) => {
+            held.push(work);
+            return work;
+          }
+        }}
+      >
+        {sendScreen(fake.wiring)}
+      </InASession>
+    );
+    typeRecipient(unshieldedRecipient);
+    typeAmount('250');
+    fireEvent.click(checkButton());
+    fake.emit({ name: 'confirm', facts });
+    return { fake, held };
+  };
+
+  it('that is not used sends nothing, says so on the same card, and may be tried again', async () => {
+    const answer = vi.fn<(why: AskWhy) => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const { fake } = atConfirm(asksWith(answer));
+    press();
+    /* RED WHEN: Send pressed with the passkey refused sends all the same. */
+    expect(await screen.findByText('Your passkey was not used, so nothing was sent.')).toBeTruthy();
+    expect(fake.confirms).toEqual([]);
+    press();
+    await vi.waitFor(() => expect(fake.confirms).toHaveLength(1));
+    expect(answer.mock.calls).toEqual([['send'], ['send']]);
+    expect(screen.queryByText('Your passkey was not used, so nothing was sent.')).toBeNull();
+  });
+
+  it.each([
+    ['locks itself', 'by the clock'],
+    ['is locked', 'by the press']
+  ])('is not pressed: a payment left at its card is put away as the wallet %s', async (_, how) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      const fake = fakeWiring();
+      const OnlyWhileOpen = (): ReactNode => (useSession().phase.name === 'unlocked' ? sendScreen(fake.wiring) : null);
+      const { now } = await anOpenSession({ screens: <OnlyWhileOpen /> });
+      typeRecipient(unshieldedRecipient);
+      typeAmount('250');
+      fireEvent.click(checkButton());
+      fake.emit({ name: 'confirm', facts });
+      expect(fake.detaches).toEqual([]);
+      if (how === 'by the clock') act(() => void vi.advanceTimersByTime(5 * 60_000));
+      else act(() => now().lock());
+      /* RED WHEN: a payment nobody confirmed keeps its coins set aside behind a locked wallet. */
+      expect(fake.detaches).toHaveLength(1);
+      expect(fake.confirms).toEqual([]);
+      await reachesPhase(now, 'locked');
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('that fails is told in its own words, and sends nothing', async () => {
+    const { fake } = atConfirm(() => Promise.reject(new Error('that passkey is not this wallet’s')));
+    press();
+    expect(await screen.findByText(/that passkey is not this wallet’s/u)).toBeTruthy();
+    expect(fake.confirms).toEqual([]);
+  });
+
+  it('holds the wallet open with the payment, from the press until it has ended', async () => {
+    const { fake, held } = atConfirm(() => Promise.resolve(usedPasskey()));
+    press();
+    expect(held).toHaveLength(1);
+    let isOver = false;
+    void held[0]?.then(() => {
+      isOver = true;
+    });
+    await vi.waitFor(() => expect(fake.confirms).toHaveLength(1));
+    fake.emit({ name: 'working', stage: 'proving', forMs: 0 });
+    /* RED WHEN: the wallet locks itself, and its worker stops, while a payment is being proved. */
+    expect(isOver).toBe(false);
+    fake.over();
+    await vi.waitFor(() => expect(isOver).toBe(true));
   });
 });
 
@@ -423,7 +529,7 @@ describe('the endings say exactly what is known — and no more', () => {
         'passed and it never appeared on the chain as far as this wallet could see, ' +
         'so it can no longer be included and this payment is over. Whether it went ' +
         'through BEFORE the deadline and was simply never visible from here is NOT ' +
-        'known — the only thing that said no was a silence. Check this payment on a ' +
+        'known. The only thing that said no was a silence. Check this payment on a ' +
         'block explorer before sending it again.'
     });
     expect(screen.getByText(/This payment did not go through\./u)).toBeTruthy();
@@ -695,7 +801,7 @@ describe('the waiting behaviour: stay on this screen, awake', () => {
     expect(undo.textContent).not.toMatch(/stay open/u);
     expect(wait.textContent).not.toMatch(/cannot be undone/u);
     /* Both BEFORE the button, in document order. */
-    const send = screen.getByText('Send it');
+    const send = screen.getByText('Send with your passkey');
     expect(wait.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(undo.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -792,7 +898,7 @@ describe('the waiting behaviour: stay on this screen, awake', () => {
     fake.emit({ name: 'working', stage: 'proving', forMs: 0 });
     await settle();
     expect(screen.getByText(/will not keep the screen awake/u)).toBeTruthy();
-    expect(screen.getByText(/keep it awake yourself/u)).toBeTruthy();
+    expect(screen.getByText(/Keep it awake yourself/u)).toBeTruthy();
     expect(screen.queryByText(/is keeping the screen awake/u)).toBeNull();
     /* The refusal never reaches the engine: the clock is still moving and the
      * send still ends the way it would have. */
@@ -862,7 +968,7 @@ describe('the order of things, pinned', () => {
       /cannot be undone/u,
       /this screen has to stay open the whole time/u
     );
-    const send = [...document.querySelectorAll('*')].indexOf(screen.getByText('Send it'));
+    const send = [...document.querySelectorAll('*')].indexOf(screen.getByText('Send with your passkey'));
     expect(after).toBeLessThan(undo);
     expect(undo).toBeLessThan(wait);
     expect(wait).toBeLessThan(send);

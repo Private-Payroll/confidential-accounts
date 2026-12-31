@@ -25,13 +25,19 @@ beforeEach(async () => {
   window.location.hash = '#/kit';
 });
 
+/** Draws the wallet at the gallery's address, and waits for the gallery, which loads by itself. */
+async function theGallery(): Promise<void> {
+  render(
+    <SessionProvider>
+      <App />
+    </SessionProvider>
+  );
+  await screen.findByText(/End of the kit/);
+}
+
 describe('the component gallery', () => {
-  it('renders with no account, no unlock and no storage', () => {
-    render(
-      <SessionProvider>
-        <App />
-      </SessionProvider>
-    );
+  it('renders with no account, no unlock and no storage', async () => {
+    await theGallery();
     expect(screen.getByText('The kit')).toBeTruthy();
     /* Every section by its heading, and the last line, so a gallery that stops half way is red. */
     for (const heading of [
@@ -60,12 +66,8 @@ describe('the component gallery', () => {
   });
 
   /* The slot in a card's header takes a word or a chevron, so both are on the page. */
-  it('shows the card-header action slot, filled two ways', () => {
-    render(
-      <SessionProvider>
-        <App />
-      </SessionProvider>
-    );
+  it('shows the card-header action slot, filled two ways', async () => {
+    await theGallery();
     const slots = [...document.querySelectorAll('[data-slot="card-action"]')];
     expect(slots.length).toBeGreaterThanOrEqual(2);
     /* One NAVIGATES and one ACTS — the two kinds of thing the slot exists to
@@ -80,43 +82,27 @@ describe('the component gallery', () => {
     }
   });
 
-  it('is not a place — no rail, no bottom bar, and one main', () => {
-    render(
-      <SessionProvider>
-        <App />
-      </SessionProvider>
-    );
+  it('is not a place — no rail, no bottom bar, and one main', async () => {
+    await theGallery();
     expect(document.querySelectorAll('nav[aria-label="Places"]')).toHaveLength(0);
     expect(document.querySelectorAll('main')).toHaveLength(1);
   });
 
-  it('is linked from nowhere — every href on the page is the gallery itself', () => {
-    render(
-      <SessionProvider>
-        <App />
-      </SessionProvider>
-    );
+  it('is linked from nowhere — every href on the page is the gallery itself', async () => {
+    await theGallery();
     const strays = [...document.querySelectorAll('main a[href]')]
       .map((a) => a.getAttribute('href'))
       .filter((href) => href !== '#/kit');
     expect(strays).toEqual([]);
   });
 
-  it('carries the amber alert’s sentence verbatim — what is at risk, not what is undone', () => {
-    render(
-      <SessionProvider>
-        <App />
-      </SessionProvider>
-    );
-    expect(screen.getByText('If you lose this device your money is gone')).toBeTruthy();
-    expect(screen.getByText(/Nobody can recover it, including us/)).toBeTruthy();
+  it('carries the amber alert’s sentence verbatim — what is at risk, not what is undone', async () => {
+    await theGallery();
+    expect(screen.getByText('This wallet has no way back yet.')).toBeTruthy();
+    expect(screen.getByText(/you may lose this money for good/)).toBeTruthy();
   });
-  it('names the network by its record, and writes no network name of its own', () => {
-    render(
-      <SessionProvider>
-        <App />
-      </SessionProvider>
-    );
+  it('names the network by its record, and writes no network name of its own', async () => {
+    await theGallery();
     /* RED WHEN the Network row is a literal name again: the row then shows
      * the bare id and not the record's label ('Midnight Stagenet' today). */
     const shown = screen.getAllByText(networkRecord(NETWORK).label).find((el) => el.closest('main') !== null);

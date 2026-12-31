@@ -6,8 +6,9 @@ import { walletNameOf } from '../accounts/wallet-names.js';
 import { openWallet, openWalletId } from '../accounts/wallets-held.js';
 import { whyIn } from '../lib/storage-words.js';
 import type { Hand } from './hand.js';
+import { phaseLocked } from './locking.js';
 import type { HeldWalletView, Phase } from './phase.js';
-import { derivePhase, phaseAfter, walletOf } from './phase.js';
+import { derivePhase, walletOf } from './phase.js';
 
 /** The wallets held, and locking, switching and forgetting them. */
 export function useSwitching({ sayNow, setError, setPhase }: Hand, phase: Phase) {
@@ -16,11 +17,7 @@ export function useSwitching({ sayNow, setError, setPhase }: Hand, phase: Phase)
 
   const lock = useCallback(() => {
     setError(null);
-    // A wallet this browser no longer holds is not locked away: its cover stays.
-    setPhase((now) => {
-      const after = phaseAfter(now, walletStore().standing(), false);
-      return after.name === 'gone' ? after : derivePhase();
-    });
+    setPhase((now) => phaseLocked(now, false));
   }, [setError, setPhase]);
 
   const removeWallet = useCallback(

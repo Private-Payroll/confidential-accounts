@@ -1,7 +1,8 @@
+import type { Identity } from 'midnight-identity';
 import { createContext } from 'react';
 
-import { savedPrivateFigure, startBalance, startDustBalance, startUnshieldedBalance } from './balance-engines.js';
-import type { BalanceEngine } from './balance-state.js';
+import { savedMoney, startBalance, startDustBalance, startUnshieldedBalance } from './balance-engines.js';
+import type { BalanceEngine, Side } from './balance-state.js';
 import { turnNightIntoDust } from './night-into-dust.js';
 
 /** What reads each of a wallet's three balances. Nothing runs until a person presses "Check the balance". */
@@ -17,8 +18,14 @@ export const BalanceEnginesContext = createContext<BalanceEngines>({
   dust: startDustBalance
 });
 
-/** What reads the figure an account's private balance was saved with. */
-export const SavedFigureContext = createContext(savedPrivateFigure);
+/** What reads the figures an account's money was saved with, of both kinds. */
+export const SavedFigureContext =
+  createContext<
+    (
+      identity: Identity,
+      account: number
+    ) => Promise<{ readonly shielded: Side | null; readonly unshielded: Side | null } | null>
+  >(savedMoney);
 
 /** What turns a wallet's NIGHT into a source of DUST, on the person's press. */
 export const NightIntoDustContext = createContext(turnNightIntoDust);

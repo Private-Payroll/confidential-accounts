@@ -1,7 +1,7 @@
 /** Payroll's kinds, as the wallet's store takes them. */
 import { newSecret } from 'midnight-identity/keys/derivation';
 import { WalletKinds } from 'midnight-identity/store';
-import { testBrowser } from 'midnight-identity/store/browser-store.test-support';
+import { testBrowser, testPasskey } from 'midnight-identity/store/browser-store.test-support';
 import { expect, it } from 'vitest';
 
 import { PAYROLL_CACHES, PAYROLL_KINDS } from './kinds-in-the-wallets-store.js';
@@ -24,10 +24,13 @@ const EVER_KEPT = [
   'payroll/vault-secret-run',
   'picked-for',
   'pieces',
+  'pieces-used',
   'profile',
   'sends',
   'signed-in-to',
-  'terms'
+  'terms',
+  'told-no-way-back',
+  'words'
 ];
 
 it('declares every kind that a browser may hold a row of', () => {
@@ -43,7 +46,7 @@ it('keeps nothing of payroll in the clear, where a row would name a company', ()
 it('keeps, when a wallet is forgotten, only what its money still hangs on', async () => {
   const browser = testBrowser();
   const tab = browser.tab({ kinds: PAYROLL_KINDS, cacheStores: Object.values(PAYROLL_CACHES) });
-  const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [] });
+  const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [testPasskey('first')], seen: [] });
   const until = Date.now() + 1;
   const put = PAYROLL_KINDS.map((kind) => ({
     kind,

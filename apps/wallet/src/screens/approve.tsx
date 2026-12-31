@@ -6,6 +6,7 @@ import { REGISTRY } from 'midnight-identity/profile/attributes';
 import type { ChannelWindow } from 'midnight-identity/profile/channel';
 import type { ReactNode } from 'react';
 
+import { bringsMoney } from '../components/before-money.js';
 import { EMBEDDER } from '../config.js';
 import { useAnswers } from './approve-answers.js';
 import { useAtOnce } from './approve-at-once.js';
@@ -14,6 +15,7 @@ import type { ApproveInputs } from './approve-inputs.js';
 import { useHeldAddresses, useKeyringAnswer, useUnlockAnswer } from './approve-key-answers.js';
 import { useApproveState, useRowEntry, useWalletRecord, useWhatIsAsked } from './approve-state.js';
 import { approveView } from './approve-view.js';
+import { useGiving } from './approve-written-first.js';
 import type { LabelReader } from './company-on-chain.js';
 import { liveLabelReader } from './company-on-chain.js';
 
@@ -25,7 +27,8 @@ export function Approve({
   now = Date.now,
   embedder = EMBEDDER,
   readLabel = liveLabelReader,
-  readChain
+  readChain,
+  above
 }: {
   readonly identity: Identity;
   readonly secret: Secret;
@@ -39,18 +42,21 @@ export function Approve({
   readonly readLabel?: LabelReader;
   /** How a committee change's contracts are read off the chain. Replaceable so a test can answer. */
   readonly readChain?: ChainReader;
+  /** What stands above any ask but one that money comes by, which has its own notice there. */
+  readonly above?: ReactNode;
 }): ReactNode {
   const inputs: ApproveInputs = { identity, secret, registry, view, now, embedder, readLabel, readChain };
   const state = useApproveState(inputs);
   const asked = useWhatIsAsked({ ...inputs, ...state });
   const entry = useRowEntry({ ...inputs, ...state, ...asked });
-  const answers = useAnswers({ ...inputs, ...state, ...asked });
-  const unlockAnswer = useUnlockAnswer({ ...inputs, ...state, ...asked });
+  const answering = useGiving(state);
+  const answers = useAnswers({ ...inputs, ...state, ...asked, ...answering });
+  const unlockAnswer = useUnlockAnswer({ ...inputs, ...state, ...asked, ...answering });
   const held = useHeldAddresses({ ...inputs, ...state, ...asked });
   const kept = useWalletRecord({ ...inputs, ...state });
-  const keyringAnswer = useKeyringAnswer({ ...inputs, ...state, ...asked, ...held });
+  const keyringAnswer = useKeyringAnswer({ ...inputs, ...state, ...asked, ...held, ...answering });
   const standing = useAtOnce({ ...inputs, ...state, ...asked, ...answers, ...unlockAnswer, ...held, ...keyringAnswer });
-  return approveView({
+  const drawn = approveView({
     ...inputs,
     ...state,
     ...asked,
@@ -60,6 +66,13 @@ export function Approve({
     ...held,
     ...kept,
     ...keyringAnswer,
-    ...standing
+    ...standing,
+    giving: answering.giving
   });
+  return (
+    <fieldset disabled={answering.answering} className="contents">
+      {(asked.request === null || !bringsMoney(asked.request)) && above}
+      {drawn}
+    </fieldset>
+  );
 }

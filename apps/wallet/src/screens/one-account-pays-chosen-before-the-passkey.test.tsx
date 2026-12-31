@@ -78,6 +78,7 @@ import type { Ask } from 'midnight-identity/profile/request';
 import { parseAsk } from 'midnight-identity/profile/request';
 import { walletIdOf } from 'midnight-identity/store';
 import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
+import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
 import { nameAccount, nameWallet, openAccount } from '../accounts/wallet-names.js';
 import { openWallet } from '../accounts/wallets-held.js';
@@ -233,8 +234,8 @@ describe('the window before the passkey of a paying action', () => {
 });
 
 describe('the window before the passkey says what the account picked pays', () => {
-  it('a fee-only action says the fee, starts on the account kept for the site, and checks no account', async () => {
-    await twoWallets();
+  it('a fee-only action says the fee, starts on the account kept for the site, and can be put back on it', async () => {
+    const { everyday, work } = await twoWallets();
     asking = { ...depositAsk(), intent: { name: 'give-vault-keys', vault: VAULT } };
     render(
       <SessionProvider>
@@ -250,7 +251,18 @@ describe('the window before the passkey says what the account picked pays', () =
     expect(said).not.toContain('Balances are shown once the wallet is open');
     /* RED WHEN: a fee-only action's pick starts on a fixed account rather than the one kept for the site. */
     expect(document.querySelector('[data-pays-from-offered]')).not.toBeNull();
-    expect([...document.querySelectorAll<HTMLInputElement>('[data-pays-from]')].filter((r) => r.checked)).toEqual([]);
+    const checked = (): (string | undefined)[] =>
+      [...document.querySelectorAll<HTMLInputElement>('[data-pays-from]')]
+        .filter((r) => r.checked)
+        .map((r) => r.dataset['paysFrom']);
+    expect(checked()).toEqual([`${everyday.id}:offered-to-the-site`]);
+    press(`[data-pays-from="${work.id}:3"]`);
+    expect(checked()).toEqual([`${work.id}:3`]);
+    expect(document.querySelector('[data-pays-from-offered]')).toBeNull();
+    /* RED WHEN: a person who picked an account cannot go back to the one offered to the site. */
+    press(`[data-pays-from="${work.id}:offered-to-the-site"]`);
+    expect(checked()).toEqual([`${work.id}:offered-to-the-site`]);
+    expect(document.querySelector('[data-pays-from-offered]')).not.toBeNull();
   });
 
   it('a deposit says the coins, and starts on the main account of the wallet that opens', async () => {
@@ -266,6 +278,8 @@ describe('the window before the passkey says what the account picked pays', () =
     expect(document.body.textContent).toContain('The coins come from the account you pick here');
     expect(document.querySelector('[data-pays-from-offered]')).toBeNull();
     expect(document.querySelector<HTMLInputElement>(`[data-pays-from="${everyday.id}:0"]`)?.checked).toBe(true);
+    /* RED WHEN: coins may be paid from an account that the person has not seen named. */
+    expect(document.querySelector(`[data-pays-from="${everyday.id}:offered-to-the-site"]`)).toBeNull();
   });
 });
 
@@ -333,6 +347,7 @@ describe('an opened wallet that is not the one picked pays nothing', () => {
     const { work } = await twoWallets();
     asking = depositAsk();
     openWallet(work.id);
+    await walletStore().openRoot(work.id);
     render(
       <SessionProvider>
         <Approve identity={identityFromSecret(work.secret)} secret={work.secret} />
@@ -385,6 +400,7 @@ describe('every ask that pays is picked once, before the passkey', () => {
       account: 3
     });
     openWallet(work.id);
+    await walletStore().openRoot(work.id);
     render(
       <SessionProvider>
         <Approve identity={identityFromSecret(work.secret)} secret={work.secret} />
@@ -415,7 +431,7 @@ describe('every ask that pays is picked once, before the passkey', () => {
           thisWallet={work.id}
           secret={work.secret}
           onDecline={() => undefined}
-          offered={null}
+          offered={0}
           render={(n) => <p data-runs-from={n} />}
         />
       </SessionProvider>

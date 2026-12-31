@@ -13,11 +13,8 @@ import type { Profile } from 'midnight-identity/profile/model';
 import { emptyProfile, selfAssert } from 'midnight-identity/profile/model';
 import { drewTheLabelFor } from 'midnight-identity/profile/model';
 import type { Ask, Wanting } from 'midnight-identity/profile/request';
-import type { Opened } from 'midnight-identity/profile/seal';
-import { loadProfile } from 'midnight-identity/profile/store';
 import { walletIdOf } from 'midnight-identity/store';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
 import { ownedAddressFor } from '../accounts/owned-address.js';
 /* Which wallet a company is OFFERED, which is a rule and a default
@@ -27,7 +24,7 @@ import { accountNamesOf, openAccountOf } from '../accounts/wallet-names.js';
 import type { WalletRecord } from '../actions/definition.js';
 import { useConsent } from '../framing.js';
 import { checkedChannel } from '../keyring/nothing-secret-crosses.js';
-import { profileChanged, type ProfileKept } from '../lib/profile-here.js';
+import { profileChanged, type ProfileKept, useProfileHere } from '../lib/profile-here.js';
 import type { ApproveInputs } from './approve-inputs.js';
 import { rowsFor } from './approve-rows.js';
 import { isPayingAsk } from './approve-slot.js';
@@ -42,8 +39,7 @@ export function useApproveState(a: ApproveInputs) {
   const framing = useMemo(() => framingOf(view ?? thisWindow(), embedder), [view, embedder]);
   const [channelState, setChannelState] = useState<ChannelState>({ of: 'waiting' });
   const [channel, setChannel] = useState<ActingChannel | null>(null);
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [opened, setOpened] = useState<Opened | null>(null);
+  const { opened, profile, setProfile, startedAfresh, startAfresh } = useProfileHere(thisWallet, now);
   const [subwallet, setSubwallet] = useState<number>(() => openAccountOf(thisWallet));
   /**
    * Whether the person has touched the picker. The offered wallet is a DEFAULT, and a default that overwrites a
@@ -76,7 +72,7 @@ export function useApproveState(a: ApproveInputs) {
       setProfile(kept.profile);
       return kept;
     },
-    [now, thisWallet]
+    [now, setProfile, thisWallet]
   );
 
   useEffect(() => {
@@ -98,17 +94,6 @@ export function useApproveState(a: ApproveInputs) {
   /* A request to pay holds the wallet it is being paid from while a press runs and once it is answered. */
   const [walletLocked, setWalletLocked] = useState(false);
 
-  useEffect(() => {
-    let alive = true;
-    void loadProfile(walletStore().of(thisWallet)).then((state) => {
-      if (!alive) return;
-      setOpened(state);
-      setProfile(state.of === 'profile' ? state.profile : emptyProfile(now()));
-    });
-    return () => {
-      alive = false;
-    };
-  }, [now, thisWallet]);
   return {
     framing,
     channelState,
@@ -117,6 +102,8 @@ export function useApproveState(a: ApproveInputs) {
     profile,
     keepProfile,
     opened,
+    startedAfresh,
+    startAfresh,
     subwallet,
     setSubwallet,
     choseWallet,

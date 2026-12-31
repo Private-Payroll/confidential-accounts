@@ -43,7 +43,7 @@ export function askingParts(v: ScreenAsking<Ask>) {
           <strong className="font-mono" data-requester-origin>
             {request.requester.origin}
           </strong>
-          {'. Your browser told this wallet that, not the request — anything that could '}
+          {'. Your browser told this wallet that, not the request: anything that could '}
           name its own address could name somebody else&rsquo;s.
         </p>
         <p className="m-0 text-sm text-muted-foreground" data-purpose>
@@ -93,7 +93,7 @@ export function askingParts(v: ScreenAsking<Ask>) {
           </option>
         ))}
       </select>
-      <p className="m-0 font-mono text-sm text-muted-foreground" data-address>
+      <p className="m-0 font-mono text-sm break-all text-muted-foreground" data-address>
         {unshieldedAddressFor(identity, subwallet)}
       </p>
       {whyThisWallet() !== '' && (
@@ -115,7 +115,7 @@ export function askingParts(v: ScreenAsking<Ask>) {
           <p className="m-0">
             If you use this wallet here too, both of them are paying the same address, and they could learn you work for
             both by comparing notes. That is sometimes exactly what you want. Choosing a different wallet above is what
-            keeps them apart — and it keeps them apart from each other, not from us: it is one wallet signing in either
+            keeps them apart, and it keeps them apart from each other, not from us: it is one wallet signing in either
             way.
           </p>
         </StatusAlert>

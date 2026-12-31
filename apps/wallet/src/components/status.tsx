@@ -5,7 +5,7 @@ import { cn } from 'vaults-ui/lib/utils';
 import type { IconSvgElement } from '../glyphs.js';
 import { GLYPH, Glyph } from '../glyphs.js';
 
-/** The kit's alert and badge in the wallet's own statuses, which the kit does not carry; danger is its `destructive`. */
+/** The kit's alert and badge in the wallet's own statuses, which the kit carries in part: its `warning`, and `destructive` for danger. */
 
 export type AlertTone = 'info' | 'success' | 'warning' | 'danger';
 
@@ -15,9 +15,11 @@ const READ_ON_A_TINT = 'text-foreground *:data-[slot=alert-description]:text-for
 const TONE: Record<AlertTone, string> = {
   info: '*:[svg]:text-primary',
   success: `border-good/45 bg-good-dim *:[svg]:text-good ${READ_ON_A_TINT}`,
-  warning: `border-warn-border bg-warn-dim *:[svg]:text-warn ${READ_ON_A_TINT}`,
+  warning: '*:data-[slot=alert-title]:text-foreground *:data-[slot=alert-description]:text-foreground',
   danger: `border-destructive/40 bg-destructive/10 *:[svg]:text-destructive ${READ_ON_A_TINT}`
 };
+
+const VARIANT = { info: 'default', success: 'default', warning: 'warning', danger: 'destructive' } as const;
 
 const SEVERITY_GLYPH: Record<AlertTone, IconSvgElement> = {
   info: GLYPH.info,
@@ -49,7 +51,7 @@ export function StatusAlert({
 }): ReactNode {
   return (
     <Alert
-      variant={tone === 'danger' ? 'destructive' : 'default'}
+      variant={VARIANT[tone]}
       role={role === undefined ? DEFAULT_ROLE[tone] : (role ?? undefined)}
       data-tone={tone}
       className={cn(TONE[tone], className)}

@@ -141,7 +141,7 @@ describe('self-asserted and issued never look alike', () => {
     await screen.findByText('Sarah Jones');
 
     const issuedMark = document.querySelector('[data-about="a-checked-name"] [data-provenance="issuer"]');
-    expect(issuedMark?.textContent).toContain('2026-07-04');
+    expect(issuedMark?.textContent).toContain('July 4, 2026');
     expect(document.querySelector('[data-about="given-name"] [data-provenance="self"]')?.textContent).toContain(
       'Nobody has checked it'
     );

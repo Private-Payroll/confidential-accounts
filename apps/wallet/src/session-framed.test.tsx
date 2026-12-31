@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://identity.payroll.example/"}
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import type * as Identity from 'midnight-identity';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -78,14 +81,6 @@ function Probe(): ReactNode {
       >
         unlock
       </button>
-      <button
-        type="button"
-        onClick={() => {
-          void session.adoptPasskey();
-        }}
-      >
-        adopt
-      </button>
     </div>
   );
 }
@@ -139,17 +134,10 @@ describe("passkey ceremonies inside the application's frame", () => {
     expect(framedBy(vi.mocked(verifyAssertion).mock.calls)).toEqual([EMBEDDER]);
   });
 
-  it('A NEW PASSKEY FOR A STORED WALLET accepts no page around it', async () => {
-    await aWalletHere({ secret: newSecret(), passkeys: [passkey('cred-1')] });
-    vi.mocked(createPasskey).mockResolvedValue(registration);
-    vi.mocked(verifyRegistration).mockResolvedValue(passkey('cred-2'));
-    render(
-      <SessionProvider>
-        <Probe />
-      </SessionProvider>
-    );
-    fireEvent.click(screen.getByText('adopt'));
-    await waitFor(() => expect(vi.mocked(verifyRegistration)).toHaveBeenCalled());
-    expect(framedBy(vi.mocked(verifyRegistration).mock.calls) ?? []).toEqual([]);
+  it('ANOTHER PASSKEY FOR AN OPEN WALLET accepts no page around it', () => {
+    const made = readFileSync(join(import.meta.dirname, 'session', 'another-passkey.ts'), 'utf8');
+    /* RED WHEN: the application's page can have another passkey made for a wallet it frames. */
+    expect(made).toMatch(/makePasskey\(/u);
+    expect(made).not.toMatch(/allowFramedBy/u);
   });
 });

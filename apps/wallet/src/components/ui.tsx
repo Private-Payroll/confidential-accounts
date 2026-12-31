@@ -104,11 +104,14 @@ export function WalletNameField({
   value,
   onChange,
   label,
-  hint
+  hint,
+  atStart = false
 }: {
   readonly value: string;
   readonly onChange: (next: string) => void;
   readonly label: string;
+  /** In line with a column that begins at the left, and not in the middle of a centred screen. */
+  readonly atStart?: boolean;
   /** The sentence under the box, where the one for a new wallet does not fit. */
   readonly hint?: ReactNode;
 }): ReactNode {
@@ -119,7 +122,7 @@ export function WalletNameField({
       style={{
         maxWidth: '22rem',
         marginTop: '1rem',
-        marginInline: 'auto',
+        marginInline: atStart ? undefined : 'auto',
         textAlign: 'left'
       }}
     >
@@ -152,8 +155,8 @@ export function WalletNameField({
 function Foot(): ReactNode {
   return (
     <footer className="border-t px-6 pt-4 pb-5 text-center text-xs text-muted-foreground">
-      Test build — keys and ceremonies run entirely in this browser; the passkey proves you to this browser only.
-      Balances are read from {INDEXER_HOST}, which learns this wallet&rsquo;s address — and only when you ask.
+      Test build: keys and ceremonies run entirely in this browser; the passkey proves you to this browser only.
+      Balances are read from {INDEXER_HOST}, which learns this wallet&rsquo;s address, and only when you ask.
     </footer>
   );
 }
@@ -368,7 +371,7 @@ function PlaceHead({
   return (
     <header
       className={[
-        'sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 rounded-t-xl border-b',
+        'sticky top-0 z-20 flex min-h-12 shrink-0 items-center gap-2 rounded-t-xl border-b py-1',
         'bg-background/95 px-3 backdrop-blur-sm',
         'print:hidden'
       ].join(' ')}

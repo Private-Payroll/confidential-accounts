@@ -5,22 +5,22 @@ import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { Button, Input, Label, Section, useText } from 'vaults-ui';
 
-import { hrefOf } from '../routes.js';
+import { canComeBack, useWaysBack } from '../accounts/can-come-back.js';
+import { wordsHref } from '../routes.js';
 import { useSession } from '../session.js';
 
 /** Forgets the open wallet. The person types the account's name, not the open wallet's. */
 export function DangerSection({
   secret,
-  account,
-  secured
+  account
 }: {
   readonly secret: Secret;
   /** The main account's name, which names the whole account. */
   readonly account: string;
-  readonly secured: boolean;
 }): ReactNode {
   const { startOver, wallets } = useSession();
-  const others = wallets.filter(({ id }) => id !== walletIdOf(secret));
+  const walletId = walletIdOf(secret);
+  const others = wallets.filter(({ id }) => id !== walletId);
   const [typed, setTyped] = useState('');
   const armed = typed.trim() === account;
 
@@ -41,7 +41,7 @@ export function DangerSection({
         }
       >
         {others.length > 0 && <OthersStay others={others} />}
-        <NoWayBackNote secured={secured} />
+        <NoWayBackNote walletId={walletId} />
 
         <ClearsAndKeeps />
 
@@ -81,20 +81,23 @@ function OthersStay({ others }: { readonly others: ReturnType<typeof useSession>
   );
 }
 
-function NoWayBackNote({ secured }: { readonly secured: boolean }): ReactNode {
-  return secured ? (
+/** Whether the wallet can be brought back once it is forgotten here. */
+export function NoWayBackNote({ walletId }: { readonly walletId: string }): ReactNode {
+  const say = useText();
+  const ways = useWaysBack(walletId);
+  const back = canComeBack(ways);
+  if (back === 'yes')
+    return (
+      <p className="m-0 max-w-prose text-sm text-foreground">
+        {say(ways.words === null ? 'forget.back-by-pieces' : 'forget.back-by-words')}
+      </p>
+    );
+  return (
     <p className="m-0 max-w-prose text-sm text-foreground">
-      Your recovery pieces put this wallet back, with every account in it. They are not in this browser: they are where
-      you placed them. Forgetting here does not touch them, or any money at your addresses.
-    </p>
-  ) : (
-    <p className="m-0 max-w-prose text-sm text-foreground">
-      <strong>This browser has no record of recovery pieces for this wallet.</strong> If it is not on another device
-      either, forgetting it loses the money in every account, and nobody can get it back.{' '}
-      <a className="text-primary underline-offset-4 hover:underline" href={hrefOf('secure')}>
-        Make recovery pieces first
+      <strong>{say(back === 'no' ? 'forget.no-way-back' : 'forget.not-known')}</strong> {say('forget.lost-for-good')}{' '}
+      <a className="text-primary underline-offset-4 hover:underline" href={wordsHref(walletId)}>
+        {say('forget.words-first')}
       </a>
-      .
     </p>
   );
 }
@@ -108,7 +111,7 @@ function ClearsAndKeeps(): ReactNode {
         <ul className="m-0 list-disc pl-5 text-sm text-muted-foreground">
           <li>this wallet, with every account in it</li>
           <li>the record of this browser&rsquo;s passkeys</li>
-          <li>the record of where your pieces are</li>
+          <li>{say('forget.clears-ways-back')}</li>
           <li>when this browser got the wallet</li>
           <li>the name of this wallet and its accounts</li>
           <li>the saved balances</li>

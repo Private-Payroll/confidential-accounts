@@ -44,21 +44,17 @@ export const COLOUR_ROLES: readonly { readonly token: string; readonly note: str
 ];
 
 export const TYPE_STEPS: readonly { readonly cls: string; readonly name: string }[] = [
-  { cls: 'text-xs', name: 'text-xs — 0.75rem' },
-  { cls: 'text-sm', name: 'text-sm — 0.875rem' },
-  { cls: 'text-base', name: 'text-base — 1rem' },
-  { cls: 'text-lg', name: 'text-lg — 1.125rem' },
-  { cls: 'text-xl', name: 'text-xl — 1.25rem' },
-  { cls: 'text-2xl', name: 'text-2xl — 1.5rem' },
-  { cls: 'text-[2.75rem]', name: 'text-display — 2.75rem' }
+  { cls: 'text-xs', name: 'text-xs: 0.75rem' },
+  { cls: 'text-sm', name: 'text-sm: 0.875rem' },
+  { cls: 'text-base', name: 'text-base: 1rem' },
+  { cls: 'text-lg', name: 'text-lg: 1.125rem' },
+  { cls: 'text-xl', name: 'text-xl: 1.25rem' },
+  { cls: 'text-2xl', name: 'text-2xl: 1.5rem' },
+  { cls: 'text-[2.75rem]', name: 'text-display: 2.75rem' }
 ];
 
-/* The five chart colours. They are a PALETTE entry and not a chart
- * component: shadcn's charts arrive later through `add chart`, and what had to
- * be settled now was whether the ramp agrees with the rest of the palette. */
+/* The five chart colours, as a palette and not a chart. */
 export const CHART_STEPS = ['1', '2', '3', '4', '5'] as const;
 
-/* Six variants stay, four are the default, and **the label
- * on this page is the enforcement** — because this page is what a person
- * building a screen reads first. */
+/* The two variants a screen may use only when it was asked for. */
 export const BY_REQUEST_ONLY: readonly ButtonVariant[] = ['outline', 'link'];

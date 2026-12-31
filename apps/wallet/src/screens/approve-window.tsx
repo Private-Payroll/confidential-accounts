@@ -12,15 +12,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button, Section, useText } from 'vaults-ui';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
+import { openWallet } from '../accounts/wallets-held.js';
 import { useShown } from '../actions/act-said-in-its-window.js';
 import { actionFor } from '../actions/registry.js';
 import { HeadlineWithItsSite } from '../actions/window-lines.js';
 import { AskBar } from '../components/ask-bar.js';
+import { useBeforeMoney } from '../components/before-money.js';
 import { ErrorNote, StatusNote } from '../components/ui.js';
 import { approveBeforeThePasskey, type Consent, forgetApprovalBeforeThePasskey, useConsent } from '../framing.js';
 import { rememberPick } from '../lib/signed-in-here.js';
 import { type Session, useSession } from '../session.js';
 import { ConsentRefused } from './approve-consent-refused.js';
+import { NoPasskeySaid, NoPasskeyToAnswer } from './approve-no-passkey.js';
 import { isPayingAsk } from './approve-slot.js';
 import { headlineFor, Warnings, WhatItDoes } from './approve-window-says.js';
 import { useWalletThatOpens, WhichWalletOpens } from './approve-window-wallets.js';
@@ -110,25 +113,26 @@ function AskDetails({ request }: { readonly request: Ask }): ReactNode {
 function ApproveActions({
   request,
   choosesAfter,
+  goOn,
   canApprove,
   approve,
   decline,
   consent,
   busy,
   error,
-  cannotOpen,
   tried,
   refused
 }: {
   readonly request: Ask;
   readonly choosesAfter: boolean;
+  /** The words of the press where it goes on without a way back. */
+  readonly goOn: string | null;
   readonly canApprove: boolean;
   readonly approve: () => void;
   readonly decline: () => void;
   readonly consent: Consent;
   readonly busy: Session['busy'];
   readonly error: Session['error'];
-  readonly cannotOpen: string | null;
   readonly tried: boolean;
   readonly refused: boolean;
 }): ReactNode {
@@ -146,17 +150,20 @@ function ApproveActions({
             <Button
               size="lg"
               type="button"
-              variant="default"
+              variant={goOn === null ? 'default' : 'outline'}
               onClick={approve}
               disabled={!canApprove}
               data-approve
               data-approve-window
             >
-              {request.kind === 'committee'
-                ? t('ask.committee.approve')
-                : choosesAfter
-                  ? t('ask.disclosure.approve')
-                  : t('ask.approve')}
+              {goOn ??
+                t(
+                  request.kind === 'committee'
+                    ? 'ask.committee.approve'
+                    : choosesAfter
+                      ? 'ask.disclosure.approve'
+                      : 'ask.approve'
+                )}
             </Button>
             <Button size="lg" type="button" variant="ghost" onClick={decline} disabled={busy !== null} data-decline>
               {t('ask.decline')}
@@ -166,7 +173,7 @@ function ApproveActions({
         }
       >
         <StatusNote message={busy === null ? null : t('ask.waiting-for-passkey')} />
-        <ErrorNote message={cannotOpen ?? error} />
+        <ErrorNote message={error} />
         {tried && error !== null && busy === null && !refused && (
           <p className="m-0 text-sm text-muted-foreground" data-passkey-again>
             {t('ask.passkey-again')}
@@ -192,14 +199,13 @@ export function ApproveWindow({
   readonly readLabel?: LabelReader;
 }): ReactNode {
   const t = useText();
-  const { walletId, switchTo, unlock, busy, error } = useSession();
+  const { walletId, wallets, switchTo, unlock, busy, error } = useSession();
   const consent = useConsent(framing, request);
   const origin = request.requester.origin;
   const { company, check, onChain } = useCompanyOnChain(request, readLabel);
   const [declined, setDeclined] = useState(false);
   const [tried, setTried] = useState(false);
-  /* Said here when the wallet chosen cannot be asked for a passkey at all, before anything is switched or asked. */
-  const [cannotOpen, setCannotOpen] = useState<string | null>(null);
+  const [choosesAnother, setChoosesAnother] = useState(false);
 
   /* An action's definition and what it shows before the passkey; an action this wallet does not run is refused at once. */
   const acting = request.kind === 'act' ? request : null;
@@ -211,8 +217,12 @@ export function ApproveWindow({
   useEffect(() => {
     if (notRun || retired) channel?.refuse('unreadable');
   }, [notRun, retired, channel]);
-  const which = useWalletThatOpens(request, cannotOpen);
+  const which = useWalletThatOpens(request, choosesAnother);
   const { refused, offerList, opens, nameOf } = which;
+
+  const before = useBeforeMoney(request, opens, check);
+
+  const hasPasskey = walletStore().passkeysOf(opens).length > 0;
 
   if (declined) {
     return <AskOver framed={framing.of === 'framed'} />;
@@ -226,15 +236,8 @@ export function ApproveWindow({
 
   const approve = (): void => {
     if (!canApprove) return;
-    setCannotOpen(null);
-    /* A wallet with no passkey kept here cannot be asked for one; said here rather than switched to, which would
-     * replace this window with that wallet's own screen. */
-    if (walletStore().passkeysOf(opens).length === 0) {
-      setCannotOpen(t('ask.passkey.none-here', { wallet: nameOf(opens) }));
-      return;
-    }
     approveBeforeThePasskey(request);
-    /* An ask that pays pays from the account picked here, and from no other: kept for this ask, checked once open. */
+    /* Kept for this ask and checked once open: the account picked here, or that the opened wallet offers this site one. */
     if (isPayingAsk(request)) keepPayingPick(request, which.payingPick());
     setTried(true);
     /* A wallet picked from the list for an ask that is not a sign-in is kept for this page, so the list is not
@@ -261,27 +264,36 @@ export function ApproveWindow({
       <h1 data-ask-window={request.kind} data-headline>
         <HeadlineWithItsSite site={origin}>{headline}</HeadlineWithItsSite>
       </h1>
+      {hasPasskey ? onChain && before.notice : <NoPasskeySaid wallet={nameOf(opens)} />}
       <WhatItDoes request={request} action={action} shown={shown} />
       <Warnings request={request} />
       {company !== null && <CompanySection request={request} company={company} check={check} />}
 
-      <WhichWalletOpens request={request} which={which} busy={busy} />
+      <WhichWalletOpens request={request} which={which} busy={busy} looking={looking} />
 
       <AskDetails request={request} />
 
-      <ApproveActions
-        request={request}
-        choosesAfter={choosesAfter}
-        canApprove={canApprove}
-        approve={approve}
-        decline={decline}
-        consent={consent}
-        busy={busy}
-        error={error}
-        cannotOpen={cannotOpen}
-        tried={tried}
-        refused={refused}
-      />
+      {hasPasskey ? (
+        <ApproveActions
+          request={request}
+          choosesAfter={choosesAfter}
+          goOn={onChain ? before.goOn : null}
+          canApprove={canApprove}
+          approve={approve}
+          decline={decline}
+          consent={consent}
+          busy={busy}
+          error={error}
+          tried={tried}
+          refused={refused}
+        />
+      ) : (
+        <NoPasskeyToAnswer
+          turnToIt={() => openWallet(opens)}
+          chooseAnother={wallets.length > 1 && !offerList ? () => setChoosesAnother(true) : null}
+          decline={decline}
+        />
+      )}
     </>
   );
 }

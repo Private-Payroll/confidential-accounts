@@ -31,7 +31,7 @@ const until = (tab: WalletStore, is: (s: Standing) => boolean) =>
 describe('a full browser', () => {
   it('gives up its caches, keeps every record, and writes', async () => {
     const tab = browser.tab({ cacheStores: ['made-again'] });
-    const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [] });
+    const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [testPasskey('first')], seen: [] });
     await rename(tab, id, 'Before');
     await tab.of(id).cache.step<void>(['made-again'], 'readwrite', ({ rows, done }) => {
       rows('made-again').put(1, 'x');
@@ -45,7 +45,7 @@ describe('a full browser', () => {
 
   it('gives up the files it can download again, however large, before it refuses a record', async () => {
     const tab = browser.tab({ cacheStores: ['made-again'] });
-    const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [] });
+    const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [testPasskey('first')], seen: [] });
     await tab.of(id).cache.step<void>(['made-again'], 'readwrite', ({ rows, done }) => {
       rows('made-again').put(1, 'x');
       done();
@@ -63,7 +63,12 @@ describe('a full browser', () => {
     'writes a record though the downloaded files never answer: %s',
     async (what) => {
       const tab = browser.tab({ cacheStores: ['made-again'] });
-      const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [] });
+      const id = await tab.landWallet({
+        root: newSecret(),
+        arrived: 'made',
+        passkeys: [testPasskey('first')],
+        seen: []
+      });
       await tab.of(id).cache.step<void>(['made-again'], 'readwrite', ({ rows, done }) => {
         rows('made-again').put(1, 'x');
         done();
@@ -80,7 +85,7 @@ describe('a full browser', () => {
 
   it('keeps every cache where what was to be written can be done without', async () => {
     const tab = browser.tab({ cacheStores: ['made-again'] });
-    const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [] });
+    const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [testPasskey('first')], seen: [] });
     await tab.of(id).cache.step<void>(['made-again'], 'readwrite', ({ rows, done }) => {
       rows('made-again').put(1, 'x');
       done();
@@ -95,7 +100,7 @@ describe('a full browser', () => {
 
   it('still tries again where the browser will not list its databases', async () => {
     const tab = browser.tab();
-    const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [] });
+    const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [testPasskey('first')], seen: [] });
     await tab.of(id).cache.step<void>(['checkpoints'], 'readwrite', ({ rows, done }) => {
       rows('checkpoints').put(1, 'x');
       done();
@@ -110,7 +115,9 @@ describe('a full browser', () => {
     await tab.ready();
     browser.fill('for-good');
     const root = newSecret();
-    await expect(tab.landWallet({ root, arrived: 'made', passkeys: [], seen: [] })).rejects.toMatchObject({
+    await expect(
+      tab.landWallet({ root, arrived: 'made', passkeys: [testPasskey('first')], seen: [] })
+    ).rejects.toMatchObject({
       code: 'full'
     });
     expect(tab.wallets()).toEqual([]);
@@ -121,7 +128,7 @@ describe('a full browser', () => {
 describe('a tab stopped inside a write', () => {
   it('is said after five seconds, and what was refused is never written later', async () => {
     const tab = browser.tab();
-    const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [] });
+    const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [testPasskey('first')], seen: [] });
     const letGo = await browser.stopATab(DB, ['wallets', 'records']);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const refused = expect(rename(tab, id, 'Late')).rejects.toMatchObject({ code: 'held-up' });
@@ -187,7 +194,7 @@ describe('a store that cannot be opened', () => {
 
   it('says to reload when a newer version opens beside it, and does not open again', async () => {
     const tab = browser.tab();
-    const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [] });
+    const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [testPasskey('first')], seen: [] });
     const asked = browser.factory.open(DB, 2);
     await new Promise<void>((resolve) => {
       asked.onsuccess = () => {
@@ -490,7 +497,7 @@ describe('data cleared under an open wallet', () => {
 
 it('forgets a wallet at once, though another tab holds the cache', async () => {
   const tab = browser.tab();
-  const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen: [] });
+  const id = await tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [testPasskey('first')], seen: [] });
   await tab.of(id).cache.step(['checkpoints'], 'readwrite', ({ done }) => {
     done(0);
   });

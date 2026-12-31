@@ -34,6 +34,7 @@ import {
 import type { RecordsKey } from './seal-row.js';
 import { forgot, forgottenIn, openWalletChannel } from './wallet-channel.js';
 import {
+  heldStill,
   isFields,
   isNewer,
   listed,
@@ -283,12 +284,18 @@ export class WalletStore {
       if (found === undefined) throw noWallet();
       return found;
     });
-    const root = await openedRoot(row, id);
+    const root = await openedRoot(row, id).catch(async (cause: unknown) => {
+      // The row is not what it was listed as, so the list is read again for the screen that says why.
+      await this.#refresh([]).catch(this.#report);
+      throw cause;
+    });
     if (walletIdOf(root) !== id)
       throw new StorageError('damaged', 'The wallet kept in this browser is not the one its record names.');
     const key = recordsKeyFrom(root);
     if (this.#standing.forgotten.includes(id)) throw noWallet();
-    this.#held.set(id, { key, wallet: listed(id, row) });
+    const was = this.#held.get(id)?.wallet;
+    const now = listed(id, row);
+    this.#held.set(id, { key, wallet: was === undefined ? now : heldStill(was, now) });
     try {
       await this.#refresh(this.#drawnOf(id));
     } catch (cause) {
@@ -628,7 +635,7 @@ export class WalletStore {
     const back = this.#standing.gone.filter((id) => wallets.has(id)).map((id) => [id, this.#stillHeld(id)] as const);
     const gone = [...this.#held.keys()].filter((id) => !wallets.has(id));
     for (const [id, held] of this.#held)
-      if (wallets.has(id)) this.#held.set(id, { ...held, wallet: listed(id, wallets.get(id)) });
+      if (wallets.has(id)) this.#held.set(id, { ...held, wallet: heldStill(held.wallet, listed(id, wallets.get(id))) });
     for (const { id, kind, found } of rows) {
       if (gone.includes(id) || (cutOff && !this.#held.has(id))) continue;
       const here = wallets.has(id) || id === OF_THE_BROWSER || id === OF_THE_PAGE;

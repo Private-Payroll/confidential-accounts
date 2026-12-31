@@ -590,6 +590,20 @@ describe('an action runs whole in one window, on one passkey', () => {
     await until(() => expect(phaseNow).toBe('locked'));
   });
 
+  it('holds the wallet open for as long as it runs, its own question included', async () => {
+    await runFromTheWindow('read-then-sign');
+    await until(() => expect(document.querySelector('[data-act-confirm]')).not.toBeNull());
+    const later = Date.now() + 60 * 60_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+    fireEvent.focus(window);
+    /* RED WHEN: a wallet locks itself, and stops its worker, under a company's action that takes long. */
+    expect(phaseNow).toBe('unlocked');
+    clock.mockRestore();
+    fireEvent.click(document.querySelector<HTMLElement>('[data-act-confirm-button]')!);
+    await until(() => expect(phaseNow).toBe('locked'));
+    expect(of(ACT_ENDED_SCHEMA)[0]).toMatchObject({ ended: 'done' });
+  });
+
   it('the fee question after a hand-over is shown as that, not as a read before anything was sent', async () => {
     await runFromTheWindow('fee-after-a-send');
     await until(() => expect(document.querySelector('[data-act-confirm]')).not.toBeNull());

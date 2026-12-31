@@ -33,7 +33,7 @@ export function Secure({ secret }: { readonly secret: Secret }): ReactNode {
         }}
       />
     );
-  if (view === 'plan' || set === null) return <PlanForm securing={securing} />;
+  if (view === 'plan' || set === null) return <PlanForm securing={securing} walletId={walletId} />;
   if (view === 'done') return <Done set={set} onSheet={onSheet} />;
   if (view === 'prove') return <Prove securing={securing} set={set} />;
   return <Cards securing={securing} set={set} />;

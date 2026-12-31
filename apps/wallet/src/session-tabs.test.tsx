@@ -59,10 +59,6 @@ const says = (what: RegExp): Promise<void> =>
   waitFor(() => {
     expect(shown('error')).toMatch(what);
   });
-const passkeysOf = (id: string) =>
-  walletStore()
-    .passkeysOf(id)
-    .map((p) => p.credentialId);
 
 let browser: TestBrowser;
 beforeEach(async () => {
@@ -183,23 +179,9 @@ describe('an open wallet that is no longer in the browser', () => {
   });
 
   it('offers no passkey where the tab holds none', async () => {
-    makes('cred-1');
-    await aWalletHere({ passkeys: [] });
-    mountTheSession();
-    press('adopt');
-    await reaches('unlocked');
-    const id = shown('open-id');
-    /* Another tab's recovery takes the passkeys away before the data is cleared. */
-    const other = anotherTab();
-    await other.landWallet({
-      root: await other.openRoot(id),
-      arrived: 'recovered',
-      passkeys: [],
-      seen: [id]
-    });
-    await waitFor(() => {
-      expect(passkeysOf(id)).toEqual([]);
-    });
+    await unlockedHere();
+    mockUsePasskey.mockClear();
+    vi.spyOn(walletStore(), 'passkeysOf').mockReturnValue([]);
     await browser.clearSiteData();
     await reaches('gone');
     press('prove');

@@ -97,7 +97,7 @@ describe('a place is framed; a flow and a condition are not', () => {
   it('the securing flow gets no navigation — a ceremony has no way out of itself', async () => {
     await unlocked();
     window.location.hash = '#/secure';
-    await screen.findByText('Cut the account into pieces');
+    await screen.findByText('Cut the wallet into pieces');
     expect(navs()).toHaveLength(0);
     expect(document.querySelectorAll('main')).toHaveLength(1);
   });
@@ -106,7 +106,7 @@ describe('a place is framed; a flow and a condition are not', () => {
   it('the securing flow SHOWS the account chip — the ceremony names what it is about', async () => {
     await unlocked();
     window.location.hash = '#/secure';
-    await screen.findByText('Cut the account into pieces');
+    await screen.findByText('Cut the wallet into pieces');
     const shown = chip();
     expect(shown).not.toBeNull();
     expect(shown?.getAttribute('data-account')).toBe('0');
@@ -116,7 +116,7 @@ describe('a place is framed; a flow and a condition are not', () => {
   it('and it cannot be pressed — switching wallet mid-ceremony is an ordering fault', async () => {
     await unlocked();
     window.location.hash = '#/secure';
-    await screen.findByText('Cut the account into pieces');
+    await screen.findByText('Cut the wallet into pieces');
     const shown = chip()!;
     /* A disabled button would still be a control, and would invite the press. */
     expect(shown.tagName).toBe('DIV');

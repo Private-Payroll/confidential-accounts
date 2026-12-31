@@ -27,6 +27,13 @@ export type BalanceState =
   /** The indexer could not be reached or the sync died. NOT a zero. */
   | { readonly name: 'failed'; readonly message: string };
 
+/** What one kind of money of an account came to, and when that was true. */
+export interface Side {
+  readonly night: bigint;
+  readonly others: OtherTokens;
+  readonly asOf: number;
+}
+
 export type StopBalance = () => void;
 
 /** Starts reading one wallet's balance, reports every change, and returns the way to stop. A screen that leaves or switches must

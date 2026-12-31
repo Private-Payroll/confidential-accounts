@@ -357,6 +357,20 @@ describe('A SUPER ADMIN WITH NO SEAT, FROM A LINK', () => {
     expect(q('[data-super-admins-refused="raiser-leaves"]')!.textContent).toMatch(/Another super admin raises it/);
   });
 
+  it.each([
+    ['one-left', 1],
+    ['one-enough', 2]
+  ])('says what one super admin alone can take: %s', async (warning, count) => {
+    const committee = [A, B].slice(0, count).map((key) => ({ key, mine: key === A }));
+    st.read = readOf({ committee, threshold: 1, warning });
+    await byLink();
+    /* RED WHEN: a company one super admin can empty is not told so, or is told that another number is enough by itself. */
+    const said = q(`[data-super-admins-warning="${warning}"]`)!.textContent;
+    expect(said).toMatch(/One super admin can change this company's rules alone/u);
+    expect(said).toMatch(/take money out of every vault, whatever the number of approvals/u);
+    expect(said).toMatch(/A rule that needs 2 of 3 super admins is not available yet/u);
+  });
+
   it('warns where the last key is shown, and says what losing every key costs where the role is given', async () => {
     st.read = readOf({ committee: [{ key: A, mine: true }], threshold: 1, warning: 'one-left' });
     await byLink();

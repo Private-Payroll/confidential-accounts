@@ -1,41 +1,9 @@
+import { isFields } from '../profile/answer-reads.js';
 import { fromBase64Url, sameBytes, toBase64Url } from './bytes.js';
 
 /**
- * WHAT A PASSKEY IS FOR HERE, AND WHAT IT IS NOT. §3.
- *
- * It **authenticates**. It never holds, wraps or produces key material, so
- * there is no PRF call anywhere in this file, no check for whether a credential
- * supports one, and no branch that behaves differently if it does not. That
- * decision is the reason this file is short: the whole class of "the mechanism
- * quietly did not work and nobody found out" is absent, because there is no
- * mechanism to quietly fail.
- *
- * WHY THIS IS PURE AND HAS NO BROWSER IN IT. `ARCHITECTURE.md`: the core does
- * no I/O. The ceremony — `navigator.credentials.create` and `.get` — lives in
- * `browser/passkey.ts` and hands plain bytes here. A server verifying an
- * assertion runs exactly this code, and so does a standalone wallet with no
- * server at all.
- *
- * WHAT IT REFUSES, AND WHY EACH ONE MATTERS:
- *
- *   the wrong ceremony     an assertion replayed as a registration, or the
- *                          reverse. `type` is inside the signed data.
- *   the wrong challenge    a replay. The challenge is one-use and short-lived,
- *                          and enforcing that is the host's `ChallengeStore`.
- *   the wrong origin       a phishing page. This is the check that makes a
- *                          passkey unphishable, and it is ours to perform —
- *                          the authenticator does not do it for us.
- *   the wrong rpId         a credential from another site's ceremony.
- *   user not present       a signature nobody touched anything for.
- *   user not verified      no face, no fingerprint, no PIN. Refused by default.
- *   a sign count going backwards   the one hint a credential has been cloned.
- *
- * THE ORIGIN CHECK IS THE ONE THAT IS EASY TO GET SUBTLY WRONG. `clientDataJSON`
- * is JSON and MUST be parsed rather than matched against a template — Chrome
- * inserts an extra field into it on purpose, containing the sentence "do not
- * compare clientDataJSON against a template", precisely to break code that
- * does. The fixtures this file is tested against are real browser output and
- * contain that field.
+ * Checks what a passkey ceremony answered. A passkey says who is there and never holds or makes a key.
+ * `clientDataJSON` is parsed and never matched against a template: browsers add a field to it on purpose.
  */
 
 export type PasskeyFailure =
@@ -78,24 +46,14 @@ export const Algorithms = {
 } as const;
 
 /**
- * A registered passkey, as the host should store it.
- *
- * `syncsToACloud` and `backedUpNow` are the WebAuthn backup flags in plain
- * English, and they are kept because §7.5 needs them: they are how
- * we know a passkey lives in iCloud or a Google account, which is what makes
- * "this recovery piece sits behind the account you sign in with" a thing we can
- * say rather than guess.
+ * A registered passkey, as a host keeps it. The two backup flags say whether it lives in a cloud account, which
+ * is what tells a person that a piece sits behind the same account.
  */
 export interface Passkey {
   readonly credentialId: string;
   /**
-   * WHOSE THIS IS — base64url of the `user.id` the ceremony was run with, and
-   * the value the authenticator hands back at every sign-in.
-   *
-   * It exists because `verifyAssertion` would otherwise verify a credential and
-   * say nothing about a person, leaving the host to supply that from the
-   * request — which is a sign-in as anybody, with a perfectly good signature.
-   * **This is a positive check, not the absence of one.**
+   * Whose this is: the `user.id` of the ceremony, in base64url, which the authenticator gives back at each sign-
+   * in. Without it a good signature would say nothing of who signed.
    */
   readonly personHandle: string;
   readonly publicKeySpki: Uint8Array;
@@ -103,13 +61,8 @@ export interface Passkey {
   /** What the authenticator last reported. Zero means it does not count. */
   readonly signCount: number;
   /**
-   * FALSE UNTIL THIS CREDENTIAL HAS ACTUALLY SIGNED SOMETHING.
-   *
-   * A registration carries no signature — `attestation: 'none'` — so nothing in
-   * it proves anybody holds the private half. A credential recorded with the
-   * wrong public key registers happily and can never sign in again. **A host
-   * must not count an unproven credential toward any rule about what an account
-   * may do**; one completed sign-in is what turns this true.
+   * False until this passkey has signed something: a registration carries no signature, so one kept with a wrong
+   * key would never sign in. A host counts no unproven passkey toward any rule.
    */
   readonly provenBySignIn: boolean;
   readonly rpId: string;
@@ -129,14 +82,8 @@ export interface Expectations {
   /** Default true. Setting it false accepts a touch with no face or PIN. */
   readonly requireUserVerification?: boolean;
   /**
-   * Top-level origins this ceremony may be FRAMED by. Empty by default, which
-   * means a framed ceremony is refused.
-   *
-   * The origin check proves the ceremony happened ON our origin. It does not
-   * prove our origin was the page the person was looking at — a cross-origin
-   * iframe of our page carries our origin in `clientData` and passes. What
-   * reveals it is `crossOrigin`, which is why it is read. **Framing protection
-   * itself is the host's response headers; this is the second half of it.**
+   * The top pages this may be framed by; with none, a framed ceremony is refused. The origin check alone would
+   * pass a page of ours inside somebody else's.
    */
   readonly allowFramedBy?: readonly string[];
 }
@@ -147,15 +94,7 @@ export interface RegistrationInput {
   readonly personHandle: string;
   readonly clientDataJSON: Uint8Array;
   readonly authenticatorData: Uint8Array;
-  /**
-   * `AuthenticatorAttestationResponse.getPublicKey()`, which is SPKI DER.
-   *
-   * It is allowed to be null because the specification allows it, and when it
-   * is null **we refuse rather than falling back to parsing the attestation
-   * object ourselves.** Decoding CBOR and COSE by hand to recover a key is
-   * exactly the kind of code that is wrong in a way nothing notices, and every
-   * authenticator we intend to support returns a key here.
-   */
+  /** The public key, as SPKI. Null is refused: this library does not read the attestation by itself. */
   readonly publicKeySpki: Uint8Array | null;
   readonly publicKeyAlgorithm: number;
   readonly transports?: readonly string[];
@@ -166,11 +105,7 @@ export interface AssertionInput {
   readonly clientDataJSON: Uint8Array;
   readonly authenticatorData: Uint8Array;
   readonly signature: Uint8Array;
-  /**
-   * `AuthenticatorAssertionResponse.userHandle`, base64url — who the
-   * authenticator says this is. Null when it did not say, which for a
-   * discoverable credential should not happen and is refused.
-   */
+  /** Who the authenticator says this is, in base64url. Null is refused. */
   readonly userHandle: string | null;
 }
 
@@ -180,23 +115,11 @@ export interface AssertionResult {
   readonly signCount: number;
   readonly userVerified: boolean;
   readonly backedUpNow: boolean;
-  /**
-   * THE RECORD TO SAVE, ALREADY UPDATED. Hand this straight to
-   * `PasskeyStore.save`.
-   *
-   * It exists so a host cannot assemble it by hand and forget a field: the
-   * counter moves at every sign-in, `provenBySignIn` becomes true at the first,
-   * and `backedUpNow` changes the day somebody switches iCloud Keychain on.
-   * Every one of those is something §7.5 or the clone detector reads later.
-   */
+  /** The passkey to save as it now stands: the counter, whether it has signed, and whether a copy of it exists. */
   readonly passkey: Passkey;
 }
 
-/*
- * WebCrypto wants an `ArrayBuffer`, and a `Uint8Array` is a view that may sit
- * on a shared or larger one. Copying into a fresh buffer is a few bytes and
- * removes a cast; every value passed through here is under a kilobyte.
- */
+/* A copy in a buffer of its own, since a view may sit on a larger or a shared one. */
 function asBuffer(bytes: Uint8Array): ArrayBuffer {
   const copy = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(copy).set(bytes);
@@ -223,8 +146,8 @@ function readAuthenticatorData(bytes: Uint8Array): AuthenticatorData {
   if (bytes.length < 37) {
     throw new PasskeyError('malformed', `authenticator data is at least 37 bytes; got ${bytes.length}`);
   }
-  const flags = bytes[32] as number;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const flags = view.getUint8(32);
   return {
     rpIdHash: bytes.slice(0, 32),
     userPresent: (flags & FLAG_USER_PRESENT) !== 0,
@@ -253,8 +176,8 @@ function readClientData(bytes: Uint8Array): ClientData {
   } catch {
     throw new PasskeyError('malformed', 'clientDataJSON is not JSON');
   }
-  const data = parsed as Partial<ClientData>;
-  if (typeof data?.type !== 'string' || typeof data?.challenge !== 'string' || typeof data?.origin !== 'string') {
+  const data = isFields(parsed) ? parsed : {};
+  if (typeof data.type !== 'string' || typeof data.challenge !== 'string' || typeof data.origin !== 'string') {
     throw new PasskeyError('malformed', 'clientDataJSON is missing type, challenge or origin');
   }
   return {
@@ -321,7 +244,7 @@ async function checkCommon(
   if ((expected.requireUserVerification ?? true) && !auth.userVerified) {
     throw new PasskeyError(
       'user-not-verified',
-      'the authenticator did not check who was holding it — no face, fingerprint or PIN.'
+      'the authenticator did not check who was holding it: no face, fingerprint or PIN.'
     );
   }
 
@@ -329,12 +252,9 @@ async function checkCommon(
 }
 
 /**
- * A registration, checked. What comes back is what the host stores.
- *
- * Nothing about attestation is examined. We do not ask an authenticator to
- * prove what make and model it is, because we are not making a decision that
- * depends on the answer — and asking for it means parsing CBOR from an
- * untrusted source to learn something we would not act on.
+ * Checks a registration and answers the passkey to keep. The make of the authenticator is not asked for, since
+ * nothing depends on it.
+ * @throws PasskeyError
  */
 export async function verifyRegistration(input: RegistrationInput, expected: Expectations): Promise<Passkey> {
   const auth = await checkCommon(input.clientDataJSON, input.authenticatorData, expected, 'webauthn.create');
@@ -374,15 +294,9 @@ export async function verifyRegistration(input: RegistrationInput, expected: Exp
 }
 
 /**
- * A sign-in, checked against a stored passkey.
- *
- * THE SIGN COUNT IS A CLONE DETECTOR AND IT IS OFF FOR MOST PEOPLE, which is
- * worth stating rather than discovering. A synced passkey — iCloud Keychain,
- * Google Password Manager — reports zero every time, because it genuinely
- * exists on several devices and a counter would be meaningless. So the rule is:
- * zero on both sides means the credential does not count and nothing is
- * checked; anything else must increase. **A passkey that has never counted
- * cannot be caught this way and we do not pretend otherwise.**
+ * Checks a sign-in against a kept passkey. The counter shows a copied passkey only where it counts: one that lives
+ * in a cloud account always says zero, and cannot be caught this way.
+ * @throws PasskeyError
  */
 export async function verifyAssertion(
   input: AssertionInput,
@@ -414,20 +328,8 @@ export async function verifyAssertion(
     throw new PasskeyError('bad-signature', 'the signature does not match this credential.');
   }
 
-  /*
-   * WHOSE SIGN-IN IS THIS.
-   *
-   * THE ORDER OF THE THREE CHECKS BELOW IS DELIBERATE AND IS PINNED BY TESTS,
-   * because each pair of them can be told apart by what comes back:
-   *
-   *   1. the SIGNATURE, first, so a wrong-person answer cannot be used to
-   *      discover which handles exist without holding a key;
-   *   2. WHO IT IS, second, because identity is a stronger objection than
-   *      staleness — telling somebody their sign-in is out of date, when the
-   *      real problem is that it is not their account, sends them to fix the
-   *      wrong thing;
-   *   3. the COUNTER, last.
-   */
+  /* The signature first, so nobody without a key learns which handles exist; then who it is; then the counter, so
+   * a wrong person is not told that their sign-in is out of date. */
   if (!input.userHandle) {
     throw new PasskeyError(
       'no-user-handle',
@@ -464,36 +366,12 @@ export async function verifyAssertion(
 }
 
 /**
- * The sign-counter rule, on its own, because it is the one piece of judgement
- * in this file that cannot be exercised with a recorded fixture.
- *
- * No authenticator we can drive reports a zero counter — Chromium's virtual one
- * increments regardless of what it is asked for — so the zero-on-both-sides
- * case has no real bytes behind it. Rather than let a test re-state the rule
- * beside the code and call that a check, the rule is a function and the test
- * calls **this**.
- *
- * `true` means refuse.
+ * Whether a counter says that a passkey was copied. By itself, so a test can hold the case no recorded sign-in
+ * shows.
  */
 export function signCountLooksCloned(stored: number, reported: number): boolean {
-  /*
-   * A REPORTED ZERO MEANS THE COUNTER IS SWITCHED OFF, NOT THAT IT WENT
-   * BACKWARDS.
-   *
-   * The first version refused any counter that did not advance, which was right
-   * about a replay and wrong about a credential that legitimately stops
-   * counting — the ordinary cause being a device-bound passkey migrating into
-   * iCloud Keychain or Google Password Manager, where a counter is meaningless
-   * and the platform reports zero from then on. Stored N, reported 0 was then
-   * refused for ever, and getting back in required re-registering, which
-   * required being signed in, which required the credential being refused.
-   * §1 is "passkey and nothing else", so that was a locked door with
-   * the keys behind it.
-   *
-   * So zero is accepted and recorded, which puts the credential in exactly the
-   * state a synced passkey is already in and already accepted. What is refused
-   * is a counter that is running and repeats or goes back.
-   */
+  /* Zero means that it does not count, or has stopped: a passkey moved into a cloud account does. Refusing it
+   * would lock its owner out. */
   if (reported === 0) return false;
   return reported <= stored;
 }
@@ -533,18 +411,17 @@ async function importVerificationKey(spki: Uint8Array, algorithm: number): Promi
   try {
     return await crypto.subtle.importKey('spki', asBuffer(spki), params, false, ['verify']);
   } catch (e) {
-    throw new PasskeyError('no-public-key', `this credential's public key could not be read: ${(e as Error).message}`);
+    throw new PasskeyError(
+      'no-public-key',
+      `this credential's public key could not be read: ${e instanceof Error ? e.message : String(e)}`
+    );
   }
 }
 
 /**
- * WebAuthn's ECDSA signatures are DER and WebCrypto wants raw `r || s`. Nothing
- * else needs converting.
- *
- * This is the one piece of parsing in the file and it is deliberately strict:
- * a DER integer may carry a leading zero byte to keep it positive, and it may
- * not be longer than 33 bytes for P-256. Anything that does not fit that shape
- * is refused rather than trimmed into something that verifies.
+ * Turns a DER signature into the raw form WebCrypto takes. Anything of another shape is refused, never trimmed to
+ * fit.
+ * @throws PasskeyError
  */
 export function derToRawEcdsa(der: Uint8Array): Uint8Array {
   const fail = (why: string): never => {
@@ -555,7 +432,7 @@ export function derToRawEcdsa(der: Uint8Array): Uint8Array {
 
   const readInt = (at: number): { value: Uint8Array; next: number } => {
     if (der[at] !== 0x02) fail('an INTEGER was expected');
-    const length = der[at + 1] as number;
+    const length = der[at + 1] ?? 0;
     if (length === 0 || length > 33) fail(`an INTEGER of ${length} bytes cannot be a P-256 scalar`);
     let value = der.slice(at + 2, at + 2 + length);
     if (value.length !== length) fail('it ends in the middle of an INTEGER');

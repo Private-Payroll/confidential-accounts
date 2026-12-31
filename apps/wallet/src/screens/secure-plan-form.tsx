@@ -1,26 +1,26 @@
 // Choosing where the pieces go and how many put the wallet back.
 import { MAX_PIECES } from 'midnight-identity';
 import type { ReactNode } from 'react';
+import { useText } from 'vaults-ui';
 
+import { PasskeyNotUsed } from '../components/passkey-not-used.js';
 import { ErrorNote } from '../components/ui.js';
 import { hrefOf } from '../routes.js';
 import type { Plan, Securing } from './secure-hooks.js';
 import { isPlaceKind, KINDS, labelOf, PLACE_KINDS } from './secure-plan.js';
 
 function Places({ plan }: { readonly plan: Plan }): ReactNode {
+  const say = useText();
   const { rows, addPlace, changePlace, removePlace } = plan;
   return (
     <section className="card">
-      <h2>Where the pieces will live</h2>
-      <p className="muted small">
-        Name who controls each place — the account, the person, the spot — not the gadget. Two pieces reachable through
-        the same account are one piece, and the plan below is checked for exactly that.
-      </p>
+      <h2>{say('secure.places.title')}</h2>
+      <p className="muted small">{say('secure.places.why')}</p>
       <div>
         {rows.map((row) => (
           <div className="place-edit" key={row.id}>
             <select
-              aria-label="Kind of place"
+              aria-label={say('secure.places.kind')}
               value={row.kind}
               onChange={({ target }) => {
                 if (isPlaceKind(target.value)) changePlace(row.id, { kind: target.value });
@@ -34,7 +34,7 @@ function Places({ plan }: { readonly plan: Plan }): ReactNode {
             </select>
             <input
               type="text"
-              aria-label="Who controls it"
+              aria-label={say('secure.places.who')}
               placeholder={KINDS[row.kind].hint}
               value={row.detail}
               onChange={(event) => {
@@ -44,32 +44,33 @@ function Places({ plan }: { readonly plan: Plan }): ReactNode {
             <button
               type="button"
               className="quiet"
-              aria-label={`Remove ${labelOf(row)}`}
+              aria-label={say('secure.places.remove-one', { place: labelOf(row) })}
               onClick={() => {
                 removePlace(row.id);
               }}
             >
-              Remove
+              {say('secure.places.remove')}
             </button>
           </div>
         ))}
       </div>
       <button type="button" disabled={rows.length >= MAX_PIECES} onClick={addPlace}>
-        Add a place
+        {say('secure.places.add')}
       </button>
     </section>
   );
 }
 
 function HowMany({ plan }: { readonly plan: Plan }): ReactNode {
+  const say = useText();
   const { rows, threshold, setThreshold } = plan;
   return (
     <section className="card">
-      <h2>How many put it back</h2>
+      <h2>{say('secure.many.title')}</h2>
       <div className="stepper">
         <button
           type="button"
-          aria-label="Fewer pieces needed"
+          aria-label={say('secure.many.fewer')}
           onClick={() => {
             setThreshold(Math.max(2, threshold - 1));
           }}
@@ -78,11 +79,11 @@ function HowMany({ plan }: { readonly plan: Plan }): ReactNode {
           −
         </button>
         <span className="stepper-value" data-testid="threshold">
-          any <strong>{threshold}</strong> of {rows.length}
+          {say('secure.many.any-of', { needed: threshold, count: rows.length })}
         </span>
         <button
           type="button"
-          aria-label="More pieces needed"
+          aria-label={say('secure.many.more')}
           onClick={() => {
             setThreshold(Math.min(rows.length, threshold + 1));
           }}
@@ -92,26 +93,28 @@ function HowMany({ plan }: { readonly plan: Plan }): ReactNode {
         </button>
       </div>
       <p className="muted small" style={{ marginBottom: 0 }}>
-        Losing pieces is normal. A plan with a spare — needing fewer than all of them — survives a lost one.
+        {say('secure.many.why')}
       </p>
     </section>
   );
 }
 
-export function PlanForm({ securing }: { readonly securing: Securing }): ReactNode {
-  const { plan, busy, error, cut } = securing;
+export function PlanForm({
+  securing,
+  walletId
+}: {
+  readonly securing: Securing;
+  readonly walletId: string;
+}): ReactNode {
+  const say = useText();
+  const { plan, busy, error, notUsed, cut } = securing;
   const { initial, planProblem, warnings } = plan;
   return (
     <>
-      <h1>Secure your account.</h1>
-      <p className="lede">
-        Your account is cut into pieces you place. You choose how many exist and how many put it back; anything fewer
-        than that tells whoever holds it nothing.
-      </p>
+      <h1>{say('secure.plan.title')}</h1>
+      <p className="lede">{say('secure.plan.lede')}</p>
       <p className="muted small">
-        The suggested plan is {initial.threshold} of {initial.rows.length} — and it never includes the machine you are
-        standing at, because a lost or broken device is the usual reason people are recovering. When this one goes, its
-        piece would go with it.
+        {say('secure.plan.suggested', { needed: initial.threshold, count: initial.rows.length })}
       </p>
 
       <Places plan={plan} />
@@ -128,6 +131,7 @@ export function PlanForm({ securing }: { readonly securing: Securing }): ReactNo
         </div>
       ))}
       <ErrorNote message={error} />
+      {notUsed && <PasskeyNotUsed nothingWas="made" walletId={walletId} />}
 
       <div className="actions" style={{ marginTop: '1.25rem' }}>
         <button
@@ -138,11 +142,11 @@ export function PlanForm({ securing }: { readonly securing: Securing }): ReactNo
             void cut();
           }}
         >
-          {busy ? 'Cutting, and proving it can be put back…' : 'Cut the account into pieces'}
+          {say(busy ? 'secure.plan.cutting' : 'secure.plan.cut')}
         </button>
       </div>
       <p style={{ marginTop: '1.5rem' }}>
-        <a href={hrefOf('home')}>← Back to your wallet</a>
+        <a href={hrefOf('home')}>{say('secure.back-to-wallet')}</a>
       </p>
     </>
   );

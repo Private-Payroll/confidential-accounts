@@ -6,12 +6,12 @@ export type PlaceKind = 'cloud' | 'paper' | 'device' | 'key' | 'person' | 'file'
 
 export const KINDS: Record<PlaceKind, { readonly label: string; readonly hint: string }> = {
   /* The hints ask who controls the place, never what it is: one login used in two ways is one holder. */
-  cloud: { label: 'A cloud account of mine', hint: 'which account — e.g. “you@example.com”' },
-  paper: { label: 'Printed on paper', hint: 'where it will live — e.g. “the safe at home”' },
-  device: { label: 'Another device of mine', hint: 'which machine — e.g. “the old laptop”' },
-  key: { label: 'A hardware key', hint: 'which key — e.g. “yubikey in the drawer”' },
-  person: { label: 'Somebody I trust', hint: 'who — e.g. “my sister”' },
-  file: { label: 'A file I keep', hint: 'which account or disk holds it — e.g. “you@example.com”' }
+  cloud: { label: 'A cloud account of mine', hint: 'which account, such as “you@example.com”' },
+  paper: { label: 'Printed on paper', hint: 'where it will live, such as “the safe at home”' },
+  device: { label: 'Another device of mine', hint: 'which machine, such as “the old laptop”' },
+  key: { label: 'A hardware key', hint: 'which key, such as “yubikey in the drawer”' },
+  person: { label: 'Somebody I trust', hint: 'who, such as “my sister”' },
+  file: { label: 'A file I keep', hint: 'which account or disk holds it, such as “you@example.com”' }
 };
 
 export interface Candidate {
@@ -29,12 +29,11 @@ export const holderOf = (row: { kind: PlaceKind; detail: string }): string =>
   row.detail.trim().toLowerCase().replace(/\s+/g, ' ');
 
 export const labelOf = (row: { kind: PlaceKind; detail: string }): string =>
-  row.detail.trim() ? `${KINDS[row.kind].label} — ${row.detail.trim()}` : KINDS[row.kind].label;
+  row.detail.trim() ? `${KINDS[row.kind].label}: ${row.detail.trim()}` : KINDS[row.kind].label;
 
 export const toPlacement = (row: Row): Placement => ({ label: labelOf(row), holder: holderOf(row) });
 
-/** The candidates the default is chosen FROM — including the machine the
- * person is standing at, so `suggestDefault` can be seen dropping it. */
+/** What the default is chosen from, this machine included, so that `suggestDefault` can be seen dropping it. */
 export const DEFAULT_CANDIDATES: readonly Candidate[] = [
   { id: 1, kind: 'cloud', detail: 'my own cloud drive' },
   { id: 2, kind: 'paper', detail: 'a safe place at home' },

@@ -25,8 +25,6 @@ import { isPayingAsk, paysCoins } from './approve-slot.js';
 import { FINGERPRINT_TEXT } from './approve-text.js';
 import { ownJoinKeysOf } from './join-code-reader-key.js';
 
-/** For an ask that pays: the account picked before the passkey, checked against the wallet open now. Null for any other ask. */
-
 /** The other sites that already hold the paying account's address, read from this wallet's record once it is open. */
 const sharedWith = (profile: Profile | null, account: number, request: Ask): readonly string[] =>
   profile === null ? [] : alsoUsedBy(profile, account, request.requester.origin);
@@ -47,6 +45,7 @@ export function actView(v: AskedScreen<Extract<Ask, { kind: 'act' }>>): ReactNod
     thisWallet,
     profile,
     opened,
+    startedAfresh,
     request,
     consent,
     walletRecord,
@@ -69,12 +68,12 @@ export function actView(v: AskedScreen<Extract<Ask, { kind: 'act' }>>): ReactNod
   };
   /* The account this wallet offers the site, as an ask that pays only a fee paid from before it was picked here. */
   const choice = profile === null ? null : chooseSlot(profile, request.requester.origin);
-  const recordUnread = opened !== null && opened.of === 'unopenable';
-  /* Left on that account, the act waits for a press beside the account when the account is one other sites were
-   * given, or when this wallet's record could not be read to know. */
-  const offeredAsks = choice !== null && (choice.because === 'every-slot-used' || recordUnread);
+  const recordUnread = startedAfresh || (opened !== null && opened.of === 'unopenable');
+  /* The act waits for a press beside its account when this wallet's record could not say which sites were given it, and
+   * when it was left on an offered account that others were given. */
+  const offeredAsks = choice !== null && choice.because === 'every-slot-used';
   const runner = (account: number, how: PickedHow | null): ReactNode => {
-    const pressOnceOpen = how !== null && (paysCoins(request) || (how === 'offered' && offeredAsks));
+    const pressOnceOpen = how !== null && (paysCoins(request) || recordUnread || (how === 'offered' && offeredAsks));
     return (
       <ActionRunner
         request={request}
@@ -99,7 +98,7 @@ export function actView(v: AskedScreen<Extract<Ask, { kind: 'act' }>>): ReactNod
                   secret={secret}
                   account={account}
                   shared={sharedWith(profile, account, request)}
-                  recordUnread={recordUnread && pressOnceOpen}
+                  recordUnread={recordUnread}
                 />
               )
             })}
@@ -201,6 +200,7 @@ export function addressesView(v: AskedScreen<Extract<Ask, { kind: 'addresses-and
     channel,
     walletLocked,
     setWalletLocked,
+    giving,
     request,
     consent,
     owned,
@@ -227,6 +227,7 @@ export function addressesView(v: AskedScreen<Extract<Ask, { kind: 'addresses-and
         setChannelState({ of: 'waiting' });
       }}
       onBusy={setWalletLocked}
+      giving={giving}
       now={now}
       answerAtOnce={atOnce && slotQuiet}
     />

@@ -8,7 +8,7 @@ export const isNetworkName = (value: string): value is NetworkName => (NETWORKS 
 export function networkName(value: string): NetworkName {
   if (!isNetworkName(value)) {
     throw new Error(
-      `"${value}" is not a network this product runs on. It must be one of ${NETWORKS.join(', ')} — ` +
+      `"${value}" is not a network this product runs on. It must be one of ${NETWORKS.join(', ')}, ` +
         'and it is not a label, it is part of every address, so a wrong one produces ' +
         'addresses nothing on the real network can decode.'
     );

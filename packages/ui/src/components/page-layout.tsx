@@ -1,19 +1,10 @@
 import type { HTMLAttributes, ReactNode } from 'react';
-import { Skeleton } from 'vaults-ui/components/skeleton';
 import { SectionLoading } from 'vaults-ui/components/section';
+import { Skeleton } from 'vaults-ui/components/skeleton';
 
-/*
- * THE TWO LAYOUTS A PAGE IS DRAWN IN, and the only places a page's width is
- * set. A page never chooses its own width, background or outer spacing: the
- * application puts every page in one of these, and they take no class from
- * it.
- */
+/* The two layouts that every page is put in by the application: a page never sets its own width, background or outer spacing. */
 
-/**
- * THE PAGE: what sits in the inset panel beside the menu. At most a readable
- * width (80rem), centred, so a page on a 27-inch monitor does not run edge to
- * edge; the full width of the panel below that, down to a phone.
- */
+/** The page beside the menu, at most a readable width (80rem) and centred on a wide screen. */
 export function PageLayout({ children }: { children?: ReactNode }) {
   return (
     <div data-slot="page-layout" className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 md:px-6 md:py-8">
@@ -57,16 +48,11 @@ export interface FocusedLayoutProps {
   children?: ReactNode;
 }
 
-/**
- * ONE FOCUSED FULL PAGE, WITH NO MENU: for a task done from start to end,
- * such as setting a company up. The frame's shade all round, the task's name
- * and its way out across the top, and the page as one inset panel, its
- * content narrower than a page's so the task reads as one column.
- */
+/** One full page with no menu, for a task done from start to end: its name and its way out across the top, one column below. */
 export function FocusedLayout({ title, exit, children }: FocusedLayoutProps) {
   return (
     <div data-slot="focused-layout" className="flex min-h-svh flex-col bg-sidebar text-sidebar-foreground">
-      <header className="flex h-12 shrink-0 items-center gap-3 px-4">
+      <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-3 px-4 py-1">
         <span className="truncate text-sm font-medium" data-slot="focused-title">
           {title}
         </span>
@@ -81,12 +67,7 @@ export function FocusedLayout({ title, exit, children }: FocusedLayoutProps) {
   );
 }
 
-/**
- * A PAGE WHILE ITS SCREEN OR ITS DATA LOADS: a bar where the heading will
- * be, and two sections loading, in the page's own width, so the page keeps
- * a page's shape rather than a few loose lines, and nothing on it can be
- * read as an answer.
- */
+/** A page while its screen or its data loads, in a page's own shape, so that nothing on it can be read as an answer. */
 export function PageLoading(marks: Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'className' | 'style'>) {
   return (
     <div data-slot="page-loading" aria-busy={true} className="flex flex-col gap-6" {...marks}>

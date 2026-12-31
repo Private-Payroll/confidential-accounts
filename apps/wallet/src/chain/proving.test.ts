@@ -228,7 +228,7 @@ describe("THE WALLET'S PROVERS, KEPT BETWEEN PROOFS", () => {
     await vi.advanceTimersByTimeAsync(1);
     const refusal = await outcome;
 
-    expect(refusal).toMatchObject({ message: expect.stringMatching(/did not finish within ten minutes/u) });
+    expect(refusal).toMatchObject({ message: expect.stringMatching(/did not finish within 10 minutes/u) });
     expect(stuck.terminated).toBe(true);
     expect(provers.idle).toBe(0);
     stuck.says({ op: 'result', value: 'too late' });

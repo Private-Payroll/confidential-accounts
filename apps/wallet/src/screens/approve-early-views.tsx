@@ -25,13 +25,18 @@ export function swappedView(v: ScreenAsking<Ask>): ReactNode {
   );
 }
 
-/* **ONLY THIS WALLET'S OWN RECORD REACHES THIS.** Another wallet's details in
- * this browser are kept under their own name and never stop this one answering. */
-export function unopenableView(v: { readonly opened: Extract<Opened, { of: 'unopenable' }> }): ReactNode {
+/* Only this wallet's own record reaches this: another wallet's details in this browser are kept under their own name and
+ * never stop this one answering. */
+export function unopenableView(v: {
+  readonly opened: Extract<Opened, { of: 'unopenable' }>;
+  readonly startAfresh: () => Promise<void>;
+}): ReactNode {
   return (
     <>
       <h1>Nothing has been shared</h1>
-      <UnopenableDetails code={v.opened.code}>Nothing has been sent and nothing has been changed.</UnopenableDetails>
+      <UnopenableDetails code={v.opened.code} startAfresh={v.startAfresh}>
+        Nothing has been sent and nothing has been changed.
+      </UnopenableDetails>
     </>
   );
 }
@@ -67,7 +72,7 @@ export function noRequestView(v: Pick<Screen, 'view' | 'framing'>): ReactNode {
           nothing has been signed.
         </p>
         <p className="m-0 text-sm text-muted-foreground">
-          When it arrives, this wallet will tell you where the page actually came from — and nothing leaves here until
+          When it arrives, this wallet will tell you where the page actually came from, and nothing leaves here until
           you press something.
         </p>
         <p style={{ marginTop: '1.5rem' }}>
@@ -81,7 +86,7 @@ export function noRequestView(v: Pick<Screen, 'view' | 'framing'>): ReactNode {
       <h1>Nothing is asking</h1>
       <p className="lede">
         Nothing is asking for anything. This screen appears when an application opens your wallet to sign you in, or to
-        ask for details about you — it will name itself, and this wallet will tell you where it actually came from.
+        ask for details about you. It will name itself, and this wallet will tell you where it actually came from.
       </p>
       <p style={{ marginTop: '1.5rem' }}>
         <a href={hrefOf('home')}>← Your wallet</a>

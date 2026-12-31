@@ -192,7 +192,7 @@ describe('a folded link is still a named link', () => {
     await unlocked();
     fireEvent.click(foldButton());
     await waitFor(() => expect(rail()?.getAttribute('data-collapsed')).toBe('true'));
-    expect(screen.getAllByLabelText('New action — send').length).toBeGreaterThan(0);
+    expect(screen.getAllByLabelText('New action: send').length).toBeGreaterThan(0);
   });
 });
 
@@ -210,7 +210,7 @@ describe('the fold is a desktop fact and reaches nothing else', () => {
     fireEvent.click(foldButton());
     await waitFor(() => expect(rail()?.getAttribute('data-collapsed')).toBe('true'));
     window.location.hash = '#/secure';
-    await screen.findByText('Cut the account into pieces');
+    await screen.findByText('Cut the wallet into pieces');
     expect(document.querySelectorAll('nav[aria-label="Places"]')).toHaveLength(0);
   });
 });

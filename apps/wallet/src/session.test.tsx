@@ -228,68 +228,6 @@ describe('unlocking', () => {
   });
 });
 
-describe('a wallet with no usable passkey', () => {
-  it('is given one, and is the same wallet', async () => {
-    const id = await aWalletHere({ passkeys: [] });
-    makes('cred-new');
-    mountTheSession();
-    expect(shown('phase')).toBe('account-no-passkey');
-    press('adopt');
-    await reaches('unlocked');
-    expect(shown('open-id')).toBe(id);
-    expect(passkeysOf(id)).toEqual(['cred-new']);
-    expect(mockCreatePasskey.mock.calls[0]?.[0].person.name).toMatch(/new passkey \d{4}-\d{2}-\d{2}$/u);
-  });
-
-  it('is told from one whose passkey entry is damaged, and gains one beside it', async () => {
-    const id = await aWalletHere();
-    await rowEdited(browser, id, { passkeys: ['nonsense'] });
-    makes('cred-new');
-    mountTheSession();
-    expect(shown('phase')).toBe('account-no-passkey');
-    press('adopt');
-    await reaches('unlocked');
-    expect(passkeysOf(id)).toEqual(['cred-new']);
-  });
-
-  it('gains one from the locked screen too, where its passkey is no longer offered', async () => {
-    const id = await aWalletHere({ passkeys: [testPasskey('cred-gone')] });
-    makes('cred-new');
-    mountTheSession();
-    press('adopt');
-    await reaches('unlocked');
-    expect(passkeysOf(id)).toEqual(['cred-gone', 'cred-new']);
-    expect(mockCreatePasskey.mock.calls[0]?.[0].existing).toEqual(['cred-gone']);
-  });
-
-  it('stays as it was when the prompt is cancelled or the challenge is spent', async () => {
-    const id = await aWalletHere({ passkeys: [] });
-    mockCreatePasskey.mockRejectedValue(new Error('it was cancelled, or it timed out.'));
-    mountTheSession();
-    press('adopt');
-    await says(/cancelled/u);
-    expect(shown('phase')).toBe('account-no-passkey');
-    cleanup();
-    makes('cred-new');
-    mountTheSession(spent);
-    press('adopt');
-    await says(/challenge expired/u);
-    expect(passkeysOf(id)).toEqual([]);
-  });
-
-  it('that cannot be opened is said to be so, and no passkey is made for it', async () => {
-    const id = await aWalletHere({ passkeys: [] });
-    await rowEdited(browser, id, { key: undefined });
-    mountTheSession();
-    await reaches('broken');
-    press('adopt');
-    await waitFor(() => {
-      expect(shown('error')).not.toBe('');
-    });
-    expect(mockCreatePasskey).not.toHaveBeenCalled();
-  });
-});
-
 describe('a browser that holds several wallets', () => {
   const madeHere = async (name: string, credentialId: string): Promise<string> => {
     makes(credentialId);

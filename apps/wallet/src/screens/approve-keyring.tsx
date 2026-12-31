@@ -203,8 +203,8 @@ function keyringWhichKeys(): ReactNode {
     >
       <p className="m-0 text-sm text-muted-foreground" data-keyring-whose>
         It reads whatever is saved under that account name by this wallet, wherever that is kept - which is why the page
-        asking matters as much as the name. It reads the same on every device and again if you rebuild this wallet from
-        its recovery pieces. Another wallet opens nothing this one saved.
+        asking matters as much as the name. It reads the same on every device and again if you bring this wallet back
+        with its 24 words or its recovery pieces. Another wallet opens nothing this one saved.
       </p>
     </Section>
   );

@@ -1,5 +1,5 @@
 /*
- * Answers a disclosure, a sign-in or a join: it sorts what the person ticked into what is sent and what is declined, signs the answer, seals it to the inviting company's key for a join, hands it to the page and writes down what went.
+ * Answers a disclosure, a sign-in or a join: it sorts what the person ticked into what is sent and what is declined, signs the answer, seals it to the inviting company's key for a join, writes down what goes and hands it to the page.
  * It sends nothing when the answer cannot be sealed.
  */
 import type { AttributeName } from 'midnight-identity/profile/definition';
@@ -14,9 +14,10 @@ import { unshieldedAddressFor } from '../chain/public-address.js';
 import { rememberSignIn } from '../lib/signed-in-here.js';
 import type { ApproveInputs } from './approve-inputs.js';
 import type { ApproveState, WhatIsAsked } from './approve-state.js';
+import { type Answering, handOver, keptInTime, lineKept } from './approve-written-first.js';
 
 export type DisclosureAnswer = Pick<
-  ApproveInputs & ApproveState & WhatIsAsked,
+  ApproveInputs & ApproveState & WhatIsAsked & Answering,
   | 'request'
   | 'profile'
   | 'channel'
@@ -27,9 +28,7 @@ export type DisclosureAnswer = Pick<
   | 'identity'
   | 'now'
   | 'thisWallet'
-  | 'setProblem'
-  | 'keepProfile'
-  | 'setSentAt'
+  | 'giving'
 >;
 
 export function disclosedAndDeclined(
@@ -127,7 +126,7 @@ function writtenDown(a: {
 }
 
 export function answerDisclosure(a: DisclosureAnswer): void {
-  const { identity, now, channel, profile, subwallet, picked, refused, setProblem, request, rows } = a;
+  const { identity, now, channel, profile, subwallet, picked, refused, giving, request, rows } = a;
   if (request === null || profile === null || channel === null) return;
   /* An unlock never comes here, as the type says: it signs nothing, so it has no payload to mint and no entry to write. */
   if (request.kind === 'unlock') return;
@@ -171,12 +170,12 @@ export function answerDisclosure(a: DisclosureAnswer): void {
   try {
     outgoing = request.kind === 'join' ? sealToInbox(JSON.stringify(response), request.inboxPublicKey) : response;
   } catch (e) {
-    setProblem(
+    giving.setProblem(
       e instanceof Error ? `${e.message} Nothing has been sent.` : 'That could not be sealed, so nothing has been sent.'
     );
     return;
   }
-  void sentAndWrittenDown({ ...a, request, channel, outgoing, at, change });
+  giving.answerOnce(() => writtenDownThenSent({ ...a, request, channel, outgoing, at, change }));
 }
 
 const NOT_NOTED =
@@ -185,9 +184,9 @@ const NOT_NOTED =
   "out of date: another wallet here may be let give that page a company's key, and this one " +
   'may be refused.';
 
-/** Sends the answer, a sign-in only after this browser has tried to note it, then writes down that it went. */
-async function sentAndWrittenDown(
-  a: Pick<DisclosureAnswer, 'keepProfile' | 'setProblem' | 'setSentAt' | 'thisWallet'> & {
+/** Writes down what goes, and for a sign-in which wallet answers it, then sends the answer whether or not that was kept. */
+async function writtenDownThenSent(
+  a: Pick<DisclosureAnswer, 'giving' | 'thisWallet'> & {
     readonly request: { readonly kind: string; readonly requester: { readonly origin: string } };
     readonly channel: NonNullable<DisclosureAnswer['channel']>;
     readonly outgoing: Parameters<NonNullable<DisclosureAnswer['channel']>['answer']>[0];
@@ -195,21 +194,15 @@ async function sentAndWrittenDown(
     readonly change: (now: Profile) => Profile;
   }
 ): Promise<void> {
-  const { keepProfile, setProblem, setSentAt, thisWallet, request, channel, outgoing, at, change } = a;
-  /* Noted before the answer goes, since the page may close this window as it arrives. A company's key that the page asks
-   * for next is then given by this wallet and by no other held here. */
-  let noted = true;
-  if (request.kind === 'sign-in') {
-    try {
-      await rememberSignIn(request.requester.origin, thisWallet);
-    } catch (cause) {
-      console.warn('Which wallet answered this sign-in was not noted.', cause);
-      noted = false;
-    }
-  }
-  channel.answer(outgoing);
-  setSentAt(at);
-  if (!noted) setProblem(NOT_NOTED);
-  const { failed } = await keepProfile(change);
-  if (failed !== null && noted) setProblem('It was sent, and this wallet could not write down that it was.');
+  const { giving, request, channel, outgoing, at } = a;
+  /* A company's key that the page asks for next is given by the wallet noted here, and by no other held in this browser. */
+  const [noted, written] = channel.over()
+    ? [true, true]
+    : await Promise.all([
+        request.kind !== 'sign-in' || keptInTime(rememberSignIn(request.requester.origin, a.thisWallet)),
+        lineKept(giving, a.change)
+      ]);
+  if (!handOver(giving, channel, outgoing, at)) return;
+  if (!noted) giving.setProblem(NOT_NOTED);
+  else if (!written) giving.setProblem('It was sent, and this wallet could not write down that it was.');
 }

@@ -1,16 +1,16 @@
-// Making a wallet in this browser, or giving a stored one a new passkey.
-import { identityFromSecret, newSecret } from 'midnight-identity';
-import { StorageError } from 'midnight-identity/store';
-import { useCallback } from 'react';
+// Making a wallet in this browser.
+import { identityFromSecret } from 'midnight-identity';
+import { walletIdOf } from 'midnight-identity/store';
+import { useCallback, useState } from 'react';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
 import { namedAs, nameWallet, walletNameOf } from '../accounts/wallet-names.js';
-import { heldWallets, openWallet, openWalletId } from '../accounts/wallets-held.js';
+import { heldWallets, openWallet } from '../accounts/wallets-held.js';
+import { newRoot } from './arriving.js';
 import { FRAMED_BY } from './framed-by.js';
 import type { Hand } from './hand.js';
 import { ceremony } from './hand.js';
 import { makePasskey } from './passkey-made.js';
-import { brokenBy, derivePhase } from './phase.js';
 
 /**
  * Settles the name of a wallet that has just landed, and answers it: the one typed, or the one it had. A new wallet lands
@@ -28,52 +28,40 @@ export async function settleWalletName(walletId: string, given: string | undefin
   return asked;
 }
 
-/** Makes a new wallet and its first passkey. */
+/** Makes a new wallet and its first passkey, and holds which was made until its owner has been offered its words. */
 export function useCreateAccount(hand: Hand) {
-  return useCallback(
-    async (walletName?: string) => {
+  const [justMade, setJustMade] = useState<string | null>(null);
+  const wordsOffered = useCallback(() => {
+    setJustMade(null);
+  }, []);
+  const createAccount = useCallback(
+    async (walletName?: string): Promise<string | null> => {
+      let made: string | null = null;
       const seen = heldWallets().map(({ id }) => id);
       await ceremony(hand, async () => {
-        const passkey = await makePasskey(hand.challenges, {
+        const root = newRoot();
+        const { secret } = root;
+        const passkey = await makePasskey(hand.challenges, root, {
+          walletId: walletIdOf(secret),
           walletName: walletName ?? null,
           allowFramedBy: FRAMED_BY
         });
-        const secret = newSecret();
         const records = namedAs(walletName);
-        openWallet(
-          await walletStore().landWallet({ root: secret, arrived: 'made', passkeys: [passkey], records, seen })
-        );
+        const walletId = await walletStore().landWallet({
+          root: secret,
+          arrived: 'made',
+          passkeys: [passkey],
+          records,
+          seen
+        });
+        openWallet(walletId);
+        setJustMade(walletId);
+        made = walletId;
         hand.setPhase({ name: 'unlocked', identity: identityFromSecret(secret), secret });
       });
+      return made;
     },
     [hand]
   );
-}
-
-/** Makes a new passkey for the stored wallet and opens it. */
-export function useAdoptPasskey(hand: Hand) {
-  const { challenges, setPhase } = hand;
-  return useCallback(async () => {
-    // Read before the first await: another window may turn to another wallet.
-    const here = openWalletId();
-    const store = walletStore();
-    await ceremony(hand, async () => {
-      try {
-        // Opened before the prompt, so a wallet that cannot open gets no passkey, and again once there is one.
-        await store.openRoot(here);
-        store.closeRoot(here);
-        const passkey = await makePasskey(challenges, {
-          walletName: walletNameOf(here),
-          what: 'new passkey',
-          existing: store.passkeysOf(here).map((p) => p.credentialId)
-        });
-        await store.keepPasskey(here, passkey);
-        const secret = await store.openRoot(here);
-        setPhase({ name: 'unlocked', identity: identityFromSecret(secret), secret });
-      } catch (cause) {
-        if (cause instanceof StorageError) setPhase(brokenBy(cause, here) ?? derivePhase());
-        throw cause;
-      }
-    });
-  }, [challenges, hand, setPhase]);
+  return { createAccount, justMade, wordsOffered };
 }

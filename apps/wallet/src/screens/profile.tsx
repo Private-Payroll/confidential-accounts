@@ -3,17 +3,18 @@ import type { Secret } from 'midnight-identity/keys/derivation';
 import type { Registry } from 'midnight-identity/profile/attributes';
 import { REGISTRY } from 'midnight-identity/profile/attributes';
 import type { Profile } from 'midnight-identity/profile/model';
-import { changed, emptyProfile, ProfileError } from 'midnight-identity/profile/model';
+import { changed, ProfileError } from 'midnight-identity/profile/model';
 import type { Opened } from 'midnight-identity/profile/seal';
-import { changeProfile, loadProfile } from 'midnight-identity/profile/store';
+import { changeProfile } from 'midnight-identity/profile/store';
 import { StorageError, walletIdOf } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Button, useText } from 'vaults-ui';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
 import { StatusAlert } from '../components/status.js';
 import { UnopenableDetails } from '../components/unopenable-details.js';
+import { useProfileHere } from '../lib/profile-here.js';
 import { whyIn } from '../lib/storage-words.js';
 import { hrefOf } from '../routes.js';
 import { AttributeSection } from './profile-fields.js';
@@ -32,21 +33,8 @@ function BackToWallet(): ReactNode {
 
 function useProfile(walletId: string) {
   const say = useText();
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [state, setState] = useState<Opened | null>(null);
+  const { opened: state, profile, setProfile, startAfresh } = useProfileHere(walletId, Date.now);
   const [problem, setProblem] = useState<string | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    void loadProfile(walletStore().of(walletId)).then((opened) => {
-      if (!alive) return;
-      setState(opened);
-      setProfile(opened.of === 'profile' ? opened.profile : emptyProfile(Date.now()));
-    });
-    return () => {
-      alive = false;
-    };
-  }, [walletId]);
 
   /** Makes a change on the details as they are kept now, and answers what refuses it, or null. */
   const guarded = useCallback(
@@ -59,20 +47,28 @@ function useProfile(walletId: string) {
         return e instanceof StorageError ? whyIn(say, e) : 'That could not be done.';
       }
     },
-    [say, walletId]
+    [say, setProfile, walletId]
   );
 
   const stale = useMemo(() => (profile === null ? [] : changed(profile)), [profile]);
 
-  return { profile, state, problem, setProblem, guarded, stale };
+  return { profile, state, startAfresh, problem, setProblem, guarded, stale };
 }
 
-function Unopenable({ state }: { readonly state: Extract<Opened, { readonly of: 'unopenable' }> }): ReactNode {
+function Unopenable({
+  state,
+  startAfresh
+}: {
+  readonly state: Extract<Opened, { readonly of: 'unopenable' }>;
+  readonly startAfresh: () => Promise<void>;
+}): ReactNode {
   return (
     <>
       <BackToWallet />
       <h1>My profile</h1>
-      <UnopenableDetails code={state.code}>Nothing has been changed or deleted.</UnopenableDetails>
+      <UnopenableDetails code={state.code} startAfresh={startAfresh}>
+        Nothing has been changed or deleted.
+      </UnopenableDetails>
       <p style={{ marginTop: '1.5rem' }}>
         <a href={hrefOf('home')}>← Back to your wallet</a>
       </p>
@@ -89,7 +85,7 @@ export function ProfileScreen({
   /** Replaceable, so a test can drive the screen with one more entry. */
   readonly registry?: Registry;
 }): ReactNode {
-  const { profile, state, problem, setProblem, guarded, stale } = useProfile(walletIdOf(secret));
+  const { profile, state, startAfresh, problem, setProblem, guarded, stale } = useProfile(walletIdOf(secret));
 
   if (profile === null || state === null) {
     return (
@@ -101,7 +97,7 @@ export function ProfileScreen({
   }
 
   // A store that could not be opened is shown, never replaced by an empty profile.
-  if (state.of === 'unopenable') return <Unopenable state={state} />;
+  if (state.of === 'unopenable') return <Unopenable state={state} startAfresh={startAfresh} />;
 
   return (
     <>

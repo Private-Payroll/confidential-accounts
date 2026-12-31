@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   AlertDescription,
   Badge,
@@ -40,8 +40,9 @@ import {
   WHY,
   withdrawWaitingSigner
 } from '../adapters/signer-acts.js';
-import { rightsAreOverEveryVault, type SignerInvited, thresholdChangesWaiting } from '../adapters/signers.js';
+import { rightsAreOverEveryVault, type SignerInvited } from '../adapters/signers.js';
 import { OWED_ON_THE_CHAIN, type VaultSecretsOwed, vaultSecretsOwed } from '../adapters/vault-secrets-owed.js';
+import { OneApproval, ThresholdNow } from '../records/approvals-asked.js';
 import { useCompanyRecords, useCompanyView } from '../records/company-records.js';
 import { useListSaid } from '../records/list-said.js';
 import { WithRecords } from '../records/parts.js';
@@ -219,6 +220,8 @@ export function Signers({ leadTo, onChanged }: Partial<StepProps>) {
   const [phase, setPhase] = useState<Phase>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [approvedHere, setApprovedHere] = useState<ReadonlySet<string>>(new Set());
+  const addForm = useRef<HTMLDivElement>(null);
+  const changeForm = useRef<HTMLDivElement>(null);
   const [repairOffered, setRepairOffered] = useState(false);
   const [owed, setOwed] = useState<VaultSecretsOwed | null>(null);
   const [looked, setLooked] = useState(0);
@@ -270,6 +273,7 @@ export function Signers({ leadTo, onChanged }: Partial<StepProps>) {
       <WithRecords>
         {(records) => (
           <>
+            <OneApproval records={records} add={addForm} change={changeForm} />
             <StandingList
               records={records}
               busy={busy}
@@ -333,7 +337,9 @@ export function Signers({ leadTo, onChanged }: Partial<StepProps>) {
               box={false}
               data-signers-change-threshold
             >
-              <ChangeThreshold {...(onChanged === undefined ? {} : { onChanged })} />
+              <div ref={changeForm}>
+                <ChangeThreshold {...(onChanged === undefined ? {} : { onChanged })} />
+              </div>
             </Section>
             <WaitingList
               records={records}
@@ -357,7 +363,7 @@ export function Signers({ leadTo, onChanged }: Partial<StepProps>) {
         box={false}
         data-signers-add
       >
-        <div>
+        <div ref={addForm}>
           <InvitePeople
             kind={INVITE_KIND.signer}
             {...(leadTo === undefined ? {} : { leadTo })}
@@ -620,44 +626,6 @@ function StandingList({
           </SectionRow>
         );
       })}
-    </Section>
-  );
-}
-
-/**
- * The approvals the company asks for now, and beside it each change of that number that waits: an open proposal to set it, with the
- * number it holds, and an open invitation that sets it once its seat is taken. A change shows only while the chain holds it open.
- */
-function ThresholdNow({ records }: { records: Records }) {
-  const t = useText();
-  const now = records.approvalsNeeded;
-  const changes = thresholdChangesWaiting(records.proposals.of === READ.read ? records.proposals.value : []);
-  const invites = (records.signersInvited?.of === READ.read ? records.signersInvited.value : []).flatMap((i) =>
-    (i.status === OPEN || i.status === 'approved') && typeof i.threshold === 'string'
-      ? [{ id: i.proposal, name: i.name, threshold: i.threshold }]
-      : []
-  );
-  return (
-    <Section title={t('signers.threshold.title')} list={false} data-threshold>
-      <div className="flex flex-col gap-2 text-sm">
-        {now.of === READ.read ? (
-          <p data-threshold-now>{t('signers.threshold.now', { count: now.value })}</p>
-        ) : (
-          <p className="text-muted-foreground" data-threshold-unread>
-            {t('signers.threshold.unread')}
-          </p>
-        )}
-        {changes.map((c) => (
-          <p key={c.id} className="text-muted-foreground" data-threshold-pending="change">
-            {t('signers.threshold.pending.change', { count: c.count })}
-          </p>
-        ))}
-        {invites.map((i) => (
-          <p key={i.id} className="text-muted-foreground" data-threshold-pending="invite">
-            {t('signers.threshold.pending.invite', { name: i.name, threshold: i.threshold })}
-          </p>
-        ))}
-      </div>
     </Section>
   );
 }

@@ -1,10 +1,11 @@
 // What this wallet has sent to others, and which of it has changed since.
-import type { Disclosure, Profile, Stale } from 'midnight-identity/profile/model';
+import type { AddressShown, Disclosure, Profile, Stale } from 'midnight-identity/profile/model';
 import type { ReactNode } from 'react';
-import { Card, CardContent, CardHeader, CardTitle, Section } from 'vaults-ui';
+import { Card, CardContent, CardHeader, CardTitle, Section, useText } from 'vaults-ui';
 
 import { StatusAlert, StatusBadge } from '../components/status.js';
-import { dateOf, saysText } from './profile-words.js';
+import { day } from '../lib/day.js';
+import { saysText } from './profile-words.js';
 
 /** The detail holders were sent that has since changed. */
 // What was sent cannot be updated or taken back, and no wording here may suggest it can.
@@ -19,7 +20,7 @@ export function StaleList({ stale }: { readonly stale: readonly Stale[] }): Reac
             <span className="break-all">{row.recipient.origin}</span>
             {') holds '}
             <strong className="break-all">{saysText(row.theyHold)}</strong>
-            {` from ${dateOf(row.sentAt)}. `}
+            {` from ${day(row.sentAt)}. `}
             {row.itNowSays === null ? (
               'You no longer hold that detail.'
             ) : (
@@ -85,7 +86,7 @@ function KindMark({ row }: { readonly row: Disclosure }): ReactNode {
 }
 
 function EventLine({ row }: { readonly row: Disclosure }): ReactNode {
-  const on = dateOf(row.at);
+  const on = day(row.at);
   const line = sentenceOf([row], on, on);
   return (
     <>
@@ -114,7 +115,7 @@ function RunEntry({ run }: { readonly run: Run }): ReactNode {
   }
   // The span does not depend on the order the entries were added in.
   const times = run.rows.map((row) => row.at);
-  const line = sentenceOf(run.rows, dateOf(Math.min(...times)), dateOf(Math.max(...times)));
+  const line = sentenceOf(run.rows, day(Math.min(...times)), day(Math.max(...times)));
   return (
     <li data-entries={run.rows.length}>
       <details className="reveal">
@@ -136,6 +137,18 @@ function RunEntry({ run }: { readonly run: Run }): ReactNode {
   );
 }
 
+/** An address a site was shown: the one line there is of it, however often the site asked. */
+function ShownLine({ line }: { readonly line: AddressShown }): ReactNode {
+  const say = useText();
+  const [first, last] = [day(line.first), day(line.last)];
+  return (
+    <li className="min-w-0 text-sm" data-address-shown>
+      {say(first === last ? 'details.history.shown-once' : 'details.history.shown-again', { first, last })}{' '}
+      <span className="font-mono break-all">{line.address}</span>
+    </li>
+  );
+}
+
 /** The record of what left this wallet. */
 export function SentRecord({ profile }: { readonly profile: Profile }): ReactNode {
   return (
@@ -144,7 +157,7 @@ export function SentRecord({ profile }: { readonly profile: Profile }): ReactNod
       box={false}
       aria-label="What you have sent, and to whom"
       title="What you have sent, and to whom"
-      description="What is sent, is sent. This is a record of what left this wallet — not a list of what anyone still holds, and not something this wallet can take back."
+      description="What is sent, is sent. This is a record of what left this wallet, not a list of what anyone still holds, and not something this wallet can take back."
     >
       {profile.grants.length === 0 ? (
         <p className="m-0 text-sm text-muted-foreground" data-empty="grants">
@@ -163,9 +176,12 @@ export function SentRecord({ profile }: { readonly profile: Profile }): ReactNod
                 {`${grant.recipient.origin} · wallet ${grant.subwallet}`}
               </p>
               <ul className="m-0 mt-2 flex list-none flex-col gap-2 p-0" data-disclosures>
-                {grant.disclosures.length === 0 && (
+                {grant.disclosures.length === 0 && grant.shown === undefined && (
                   <li className="text-sm text-muted-foreground">Agreed, but nothing has been sent yet.</li>
                 )}
+                {grant.shown?.map((line) => (
+                  <ShownLine key={line.address} line={line} />
+                ))}
                 {runsOf(grant.disclosures).map((run) => (
                   <RunEntry key={run.key} run={run} />
                 ))}
@@ -183,8 +199,8 @@ export function SentRecord({ profile }: { readonly profile: Profile }): ReactNod
         <CardContent>
           <p className="m-0 text-sm text-muted-foreground">
             You cannot un-tell a company something. Anything above has already been given to them and they keep their
-            own copy — which is normally what you want, because it is how they pay you. This wallet can stop sending
-            them anything new; it cannot reach into their records.
+            own copy, which is normally what you want, because it is how they pay you. This wallet can stop sending them
+            anything new; it cannot reach into their records.
           </p>
         </CardContent>
       </Card>

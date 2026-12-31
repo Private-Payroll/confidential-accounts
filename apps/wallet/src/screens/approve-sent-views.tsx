@@ -10,9 +10,9 @@ import type { ReactNode } from 'react';
 import { displayNameOf } from '../accounts/subwallets.js';
 import { accountNamesOf } from '../accounts/wallet-names.js';
 import { StatusAlert } from '../components/status.js';
+import { day } from '../lib/day.js';
 import { hrefOf } from '../routes.js';
 import type { ScreenAnswered } from './approve-shape.js';
-import { dateOf } from './approve-text.js';
 
 export function unlockSentView(v: ScreenAnswered<UnlockRequest>): ReactNode {
   const { problem, sentAt, request } = v;
@@ -23,7 +23,7 @@ export function unlockSentView(v: ScreenAnswered<UnlockRequest>): ReactNode {
        * line of its own. */}
       <div data-key-given>
         <p className="lede m-0">
-          {`On ${dateOf(sentAt)} you gave `}
+          {`On ${day(sentAt)} you gave `}
           <span className="font-mono break-all">{request.requester.origin}</span>
           {' the key to the records company '}
           <span className="font-mono tracking-wide" data-given-fingerprint>
@@ -67,7 +67,7 @@ export function keyringSentView(v: ScreenAnswered<KeyringRequest>): ReactNode {
       <h1>They have the key</h1>
       <div data-keyring-given>
         <p className="lede m-0">
-          {`On ${dateOf(sentAt)} you gave `}
+          {`On ${day(sentAt)} you gave `}
           <span className="font-mono break-all">{request.requester.origin}</span>
           {' the key to the keys this wallet saved under the account name it gave'}
           {request.company !== null
@@ -132,7 +132,7 @@ export function signInSentView(v: ScreenAnswered<SignInRequest>): ReactNode {
       </h1>
       {/* It names the origin that was seen, never the name that the page chose for itself. */}
       <p className="lede" data-signed-in>
-        {`On ${dateOf(sentAt)} you signed in to `}
+        {`On ${day(sentAt)} you signed in to `}
         <span className="font-mono break-all">{request.requester.origin}</span>
         {` as ${displayNameOf(subwallet, accountNamesOf(walletIdOf(secret)))}.`}
       </p>
@@ -166,7 +166,7 @@ export function joinSentView(v: ScreenAnswered<JoinRequest>): ReactNode {
         <span className="font-mono break-all">{request.requester.origin}</span>
       </h1>
       <p className="lede" data-accepted>
-        {`On ${dateOf(sentAt)} you sent what you approved to `}
+        {`On ${day(sentAt)} you sent what you approved to `}
         <span className="font-mono break-all">{request.requester.origin}</span>
         {', sealed so that only whoever holds the key below can read it.'}
       </p>
@@ -180,9 +180,9 @@ export function joinSentView(v: ScreenAnswered<JoinRequest>): ReactNode {
        * does next. */}
       <StatusAlert tone="info" role={null} title="What is sent, is sent">
         <p className="m-0">
-          Whoever holds that key keeps their own copy of what you just sent, which is normally what you want &mdash; it
-          is how they pay you. Sealing it decided who could read it on the way, and nothing more. You can stop sending
-          them anything new. Nothing can take back what has gone.
+          Whoever holds that key keeps their own copy of what you just sent, which is normally what you want: it is how
+          they pay you. Sealing it decided who could read it on the way, and nothing more. You can stop sending them
+          anything new. Nothing can take back what has gone.
         </p>
       </StatusAlert>
       {problem !== null && (
@@ -204,14 +204,14 @@ export function detailsSentView(v: ScreenAnswered<Ask>): ReactNode {
       <h1>Sent</h1>
       {/* Observed, not claimed. */}
       <p className="lede" data-details-sent>
-        {`On ${dateOf(sentAt)} you sent details to `}
+        {`On ${day(sentAt)} you sent details to `}
         <span className="font-mono break-all">{request.requester.origin}</span>
         {'.'}
       </p>
       {/* No word here may suggest that this can be taken back. */}
       <StatusAlert tone="info" role={null} title="What is sent, is sent">
         <p className="m-0">
-          {request.requester.origin} keeps their own copy of what you just sent, which is normally what you want — it is
+          {request.requester.origin} keeps their own copy of what you just sent, which is normally what you want: it is
           how they pay you. You can stop sending them anything new. Nothing can take back what has gone.
         </p>
       </StatusAlert>

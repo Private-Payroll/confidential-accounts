@@ -373,3 +373,13 @@ describe('a vault retired and adopted again from its page', () => {
     }
   });
 });
+
+/* RED WHEN: a vault where one approval is enough says nothing of it, or one that asks for two is warned of too. */
+it('says when one approval is enough for this vault', async () => {
+  state.company = company({ adopted: true, approvals: 1 });
+  const one = q(await draw(), '[data-one-key=vault]')!.textContent;
+  for (const key of ['title', 'why', 'three']) expect(one).toContain(EN[`vault.one-key.${key}`]);
+  cleanup();
+  state.company = company({ adopted: true, approvals: 2 });
+  expect(q(await draw(), '[data-one-key]')).toBeNull();
+});

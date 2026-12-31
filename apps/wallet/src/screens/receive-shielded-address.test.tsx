@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { MAIN_ACCOUNT } from '../accounts/subwallets.js';
 import { NETWORK } from '../config.js';
+import { openReceive } from '../testing/receive-opened.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
 import { aFreshBrowser, loadedAgain } from '../testing/wallets-here.js';
 import { Home } from './home.js';
@@ -46,7 +47,7 @@ describe('the shielded receiving address a wallet shows and copies', () => {
     const secret = newSecret();
     const identity = identityFromSecret(secret);
     render(<Home identity={identity} secret={secret} />);
-    fireEvent.click(screen.getByText('Receive'));
+    openReceive();
 
     const shielded = await copied('shielded');
     const unshielded = await copied('unshielded');
@@ -76,7 +77,7 @@ describe('the shielded receiving address a wallet shows and copies', () => {
     /* RED WHEN: it no longer says what a private payment hides, or that a public mint to the address shows its amount. */
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
-    fireEvent.click(screen.getByText('Receive'));
+    openReceive();
     const says = document.querySelector('[data-addr="shielded"]')?.textContent ?? '';
     expect(says).toMatch(/A private payment to this address hides its amount on the chain/u);
     expect(says).toMatch(/A public mint to it shows its amount/u);
@@ -94,7 +95,7 @@ describe('the shielded receiving address a wallet shows and copies', () => {
     );
     expect(row).toBeTruthy();
     fireEvent.click(row!);
-    fireEvent.click(screen.getByText('Receive'));
+    openReceive();
     const shielded = await copied('shielded');
     const decoded = MidnightBech32m.parse(shielded).decode(ShieldedAddress, NETWORK);
     const slot = ZswapSecretKeys.fromSeed(identity.moneyAt(1).zswap);
@@ -107,14 +108,14 @@ describe('the shielded receiving address a wallet shows and copies', () => {
     /* RED WHEN: two wallets show one address. */
     const first = newSecret();
     render(<Home identity={identityFromSecret(first)} secret={first} />);
-    fireEvent.click(screen.getByText('Receive'));
+    openReceive();
     const a = await copied('shielded');
     cleanup();
     await loadedAgain(browser);
 
     const second = newSecret();
     render(<Home identity={identityFromSecret(second)} secret={second} />);
-    fireEvent.click(screen.getByText('Receive'));
+    openReceive();
     const b = await copied('shielded');
 
     expect(a).not.toBe(b);

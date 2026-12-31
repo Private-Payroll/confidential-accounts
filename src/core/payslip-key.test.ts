@@ -106,9 +106,8 @@ describe('§1b — A FIXED MNEMONIC AND A FIXED COMPANY GIVE A FIXED KEY, RECORD
     const identity = identityFromWords(TEST_MNEMONIC);
 
     // Upper-cased, double-spaced and padded, so the phrase's own normalisation is exercised, not skipped.
-    expect(identityFromWords(`  ${TEST_MNEMONIC.toUpperCase().split(' ').join('  ')} \n`).words.join(' ')).toBe(
-      TEST_MNEMONIC
-    );
+    const untidy = identityFromWords(`  ${TEST_MNEMONIC.toUpperCase().split(' ').join('  ')} \n`);
+    expect(toHex(untidy.money.zswap)).toBe(toHex(identity.money.zswap));
 
     expect({
       zswap: toHex(identity.money.zswap),

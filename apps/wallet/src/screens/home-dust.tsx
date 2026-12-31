@@ -11,6 +11,7 @@ import { TURN_NIGHT_INTO_DUST } from '../chain/dust-words.js';
 import type { NightTurned } from '../chain/night-into-dust.js';
 import { StatusAlert } from '../components/status.js';
 import { describeFailure } from '../lib/failure-text.js';
+import { useSession } from '../session.js';
 
 type Turning = NightTurned | { readonly name: 'working' } | { readonly name: 'failed'; readonly message: string };
 
@@ -98,6 +99,7 @@ export function DustActions({
   readonly account: number;
 }): ReactNode {
   const turnNight = useContext(NightIntoDustContext);
+  const { whileWorking } = useSession().idle;
   const [turning, setTurning] = useState<Turning | null>(null);
   const here = useRef(true);
   useEffect(() => {
@@ -112,7 +114,7 @@ export function DustActions({
     const tell = (next: Turning): void => {
       if (here.current) setTurning(next);
     };
-    void turnNight(identity, account, () => here.current).then(tell, (e: unknown) =>
+    void whileWorking(turnNight(identity, account, () => here.current)).then(tell, (e: unknown) =>
       tell({ name: 'failed', message: describeFailure(e) })
     );
   };

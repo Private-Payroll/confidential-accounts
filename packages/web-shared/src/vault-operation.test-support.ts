@@ -32,6 +32,7 @@ import type { Kept, KeptOnThisDevice } from './in-flight-on-this-device.js';
 import type { LegDoors } from './leg-paid-here.js';
 import { aWorkerAnswering } from './testing/a-worker-that-answers-only-what-a-test-hands-it.js';
 import { seatOpenedFor } from './testing/directory-seats.js';
+import { standIn } from './testing/stand-in.js';
 import { theWalletSends } from './testing/the-persons-wallet-sends.js';
 import { makingInMemory } from './testing/vaults-made-in-memory.js';
 import { confirmPayment, type EventOnTheWire, notesForPayment, poolAfterPayment } from './vault-builder.js';
@@ -43,18 +44,7 @@ import type { VaultService } from './vault-service.js';
 import type { VaultBuilderClient, VaultOnChainOnTheWire } from './vault-worker-client.js';
 import { creatingTransactionOfNote } from './vault-worker-entry.js';
 
-/** `T` with every field optional, a function or a byte string left as it is. */
-type Given<T> = T extends
-  ((...args: never[]) => unknown) | Uint8Array | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown>
-  ? T
-  : T extends object
-    ? { [K in keyof T]?: Given<T[K]> }
-    : T;
-
-/** A stand-in for `T` giving only what the path under test reads; each field it gives is checked against `T`'s own. */
-export const standIn = <T>(given: Given<T>): T =>
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the one place a partial stand-in is read as the whole type
-  given as T;
+export { standIn };
 
 /** A coin as the worker answers it: every number as decimal digits. */
 export const wireOfCoin = (c: { nonce: string; token: string; value: bigint }) => ({

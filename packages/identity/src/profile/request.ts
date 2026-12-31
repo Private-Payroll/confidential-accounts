@@ -131,7 +131,7 @@ export function parseAsk(raw: unknown, observedOrigin: string, now: number): Ask
     throw new RequestError(
       'proposes-an-address',
       'this request names an address. A wallet works out where its owner is paid from ' +
-        'their own keys and from the wallet they choose on this screen — a request that ' +
+        'their own keys and from the wallet they choose on this screen: a request that ' +
         'brought one along is telling somebody where their own money goes, so it is refused ' +
         'rather than ignored. Nothing has been shown to them.'
     );
@@ -462,7 +462,7 @@ function signInAskOf(body: Record<string, unknown>, asking: Asking): SignInReque
     throw new RequestError(
       'attributes-on-a-sign-in',
       'this is a sign-in and it carries a list of details to hand over. A sign-in asks ' +
-        'one question and asks for nothing, so the list is refused rather than ignored — ' +
+        'one question and asks for nothing, so the list is refused rather than ignored: ' +
         'ignoring it would leave whoever sent it believing it had been honoured. Nothing ' +
         'has been shown to them.'
     );

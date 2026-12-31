@@ -1,17 +1,54 @@
 /** The send screen. */
 import type { Identity, Secret } from 'midnight-identity';
+import { walletIdOf } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
 import { useContext, useEffect, useRef, useState } from 'react';
 
 import type { RehearsalScenario } from '../chain/rehearsal.js';
-import type { SendController, SendState } from '../chain/send.js';
+import type { SendState } from '../chain/send.js';
 import { SendContext } from '../chain/send-context.js';
+import type { SendOnScreen } from '../chain/send-from-the-screen.js';
+import { describeFailure } from '../lib/failure-text.js';
+import { useSession } from '../session.js';
+import type { PressToSend } from './send-confirm.js';
 import { ConfirmCard } from './send-confirm.js';
 import { SendForm } from './send-form.js';
 import { usePayingWallet, useSendDoors, useSendForm, useWakeLock } from './send-hooks.js';
 import { LiveNotice, PayingWalletCard, RehearsalNotice } from './send-notices.js';
 import { SendEnding, WorkingCard } from './send-stages.js';
 import { TermsCard } from './send-terms.js';
+
+const NOT_PRESSED: PressToSend = { asking: false, notUsed: false, problem: null };
+
+/** The press that sends: the passkey first, then the yes, and the wallet kept open until the payment has ended. */
+function usePressToSend(): {
+  readonly press: PressToSend;
+  readonly send: (paying: SendOnScreen) => void;
+  readonly notPressed: () => void;
+} {
+  const {
+    askAgain,
+    idle: { whileWorking }
+  } = useSession();
+  const [press, setPress] = useState(NOT_PRESSED);
+  const askedAndSent = async (paying: SendOnScreen): Promise<void> => {
+    setPress({ ...NOT_PRESSED, asking: true });
+    try {
+      const proved = await askAgain('send');
+      setPress({ ...NOT_PRESSED, notUsed: proved === null });
+      if (proved === null) return;
+      paying.confirm(proved);
+      await paying.ended;
+    } catch (e) {
+      setPress({ ...NOT_PRESSED, problem: describeFailure(e) });
+    }
+  };
+  return {
+    press,
+    send: (paying) => void whileWorking(askedAndSent(paying)),
+    notPressed: () => setPress(NOT_PRESSED)
+  };
+}
 
 /**
  * The send screen: who pays, which chain, the form, the work, the confirmation, the ending. Warning: that order is part of
@@ -25,7 +62,8 @@ export function Send({ identity, secret }: { readonly identity: Identity; readon
   const [mode, setMode] = useState<'live' | 'rehearsal'>(wiring.live ? 'live' : 'rehearsal');
   const [scenario, setScenario] = useState<RehearsalScenario>('ordinary');
   const [engineState, setEngineState] = useState<SendState | null>(null);
-  const engine = useRef<SendController | null>(null);
+  const engine = useRef<SendOnScreen | null>(null);
+  const { press, send, notPressed } = usePressToSend();
   const doors = useSendDoors(wiring, mode, identity, secret, account, scenario);
   /* Leaving the screen stops the listening, never a payment on its way, and ends a rehearsal chain. */
   useEffect(
@@ -41,6 +79,7 @@ export function Send({ identity, secret }: { readonly identity: Identity; readon
 
   const begin = (): void => {
     if (!recipientInfo?.ok || !amountInfo?.ok) return;
+    notPressed();
     engine.current = wiring.start(doors, { recipient: recipientInfo.value, stars: amountInfo.value }, setEngineState);
   };
 
@@ -103,9 +142,13 @@ export function Send({ identity, secret }: { readonly identity: Identity; readon
       {/* --------------------------------------------------- the confirmation */}
       {engineState?.name === 'confirm' && (
         <ConfirmCard
+          walletId={walletIdOf(secret)}
           facts={engineState.facts}
           owner={owned.owner}
-          onSend={() => engine.current?.confirm()}
+          press={press}
+          onSend={() => {
+            if (engine.current !== null) send(engine.current);
+          }}
           onCancel={() => engine.current?.cancel()}
         />
       )}

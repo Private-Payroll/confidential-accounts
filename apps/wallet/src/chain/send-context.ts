@@ -7,8 +7,8 @@ import { createContext } from 'react';
 
 import { openWalletId } from '../accounts/wallets-held.js';
 import type { RehearsalScenario } from './rehearsal.js';
-import type { SendController, SendPlan, SendState } from './send.js';
-import { type SendWay, startSend } from './send-from-the-screen.js';
+import type { SendPlan, SendState } from './send.js';
+import { type SendOnScreen, type SendWay, startSend } from './send-from-the-screen.js';
 import type { SendRecords } from './send-record.js';
 import { fetchNetworkTerms } from './terms.js';
 import { theWalletsWorker } from './the-wallets-worker.js';
@@ -28,7 +28,7 @@ export interface SendWiring {
     way: SendWay & { readonly pending?: SendRecords },
     plan: SendPlan,
     onState: (state: SendState) => void
-  ) => SendController;
+  ) => SendOnScreen;
 }
 
 /** The way to the real chain for one account, through the wallet that runs for it. */
@@ -43,6 +43,7 @@ function rehearsalWay(identity: Identity, account: number, scenario: RehearsalSc
   const name = crypto.randomUUID();
   return {
     account,
+    walletId: openWalletId(),
     pretend: { name, scenario },
     worker: () => theWalletsWorker(identity),
     stop: async () => theWalletsWorker(identity).endPretend(name)

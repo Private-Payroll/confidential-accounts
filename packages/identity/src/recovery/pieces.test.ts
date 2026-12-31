@@ -1,32 +1,29 @@
-import { describe, expect, it } from 'vitest';
 import { TEST_MNEMONIC } from '@midnightntwrk/testkit-js';
+import { describe, expect, it } from 'vitest';
+
+import { identityFromSecret, newSecret, secretFromWords, wordsFromSecret } from '../keys/derivation.js';
+import type { Placement } from './pieces.js';
 import {
-  MAX_PIECES,
-  RecoveryError,
   checkPlan,
   combinePieces,
   fingerprintOf,
   hasNoMargin,
+  MAX_PIECES,
   proveRecoverable,
+  RecoveryError,
   splitSecret,
   suggestDefault,
   warningsFor
 } from './pieces.js';
-import type { Placement } from './pieces.js';
-import { identityFromSecret, newSecret, secretFromWords, wordsFromSecret } from '../keys/derivation.js';
 
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
-/**
- * ASSERTS BOTH HALVES: that it threw, and that it threw the right thing.
- *
- * This exists because three tests in this file were written as a bare
- * `try { ... } catch (e) { expect(code) }`, and **a bare try/catch passes when
- * nothing is thrown at all** — the catch simply never runs. Removing the
- * unreachable-threshold guard left the whole file green. A helper, so the shape
- * cannot come back.
- */
-/** The same helper for something asynchronous. */
+/** That it threw, and threw the right thing: a bare try and catch also passes when nothing is thrown. */
+const isRefusal = (thrown: unknown, code: string): void => {
+  expect(thrown, 'expected this to be refused, and it was not').toBeInstanceOf(RecoveryError);
+  expect(thrown).toMatchObject({ code });
+};
+
 const refusesAsync = async (what: () => Promise<unknown>, code: string): Promise<void> => {
   let thrown: unknown;
   try {
@@ -34,8 +31,7 @@ const refusesAsync = async (what: () => Promise<unknown>, code: string): Promise
   } catch (e) {
     thrown = e;
   }
-  expect(thrown, 'expected this to be refused, and it was not').toBeInstanceOf(RecoveryError);
-  expect((thrown as RecoveryError).code).toBe(code);
+  isRefusal(thrown, code);
 };
 
 /** A byte inside the SHARE, past the header, so the header stays honest. */
@@ -49,8 +45,7 @@ const refuses = (what: () => unknown, code: string): void => {
   } catch (e) {
     thrown = e;
   }
-  expect(thrown, 'expected this to be refused, and it was not').toBeInstanceOf(RecoveryError);
-  expect((thrown as RecoveryError).code).toBe(code);
+  isRefusal(thrown, code);
 };
 
 const place = (label: string, holder: string, isThisDevice = false): Placement => ({
@@ -76,17 +71,17 @@ describe('cutting a secret into pieces and putting it back', () => {
     expect(identityFromSecret(rebuilt).money.zswap).toEqual(identityFromSecret(secret).money.zswap);
   });
 
-  it('gives back the WORDS, which is the whole reason the small number is split — §7.4', async () => {
+  it('gives back the WORDS, which is the whole reason the small number is split', async () => {
     const secret = secretFromWords(TEST_MNEMONIC);
     const set = await splitSecret(secret, THREE, 2);
     const rebuilt = await combinePieces([set.pieces[1]!.bytes, set.pieces[2]!.bytes]);
-    expect(wordsFromSecret(rebuilt).join(' ')).toBe(TEST_MNEMONIC);
+    expect(wordsFromSecret(rebuilt).join(' ') === TEST_MNEMONIC).toBe(true);
   });
 
   it('works from EVERY minimum-sized combination, not just the one somebody tried', async () => {
     const secret = newSecret();
     const set = await splitSecret(secret, THREE, 2);
-    const [a, b, c] = set.pieces.map((p) => p.bytes) as [Uint8Array, Uint8Array, Uint8Array];
+    const [a, b, c] = [set.pieces[0]!.bytes, set.pieces[1]!.bytes, set.pieces[2]!.bytes];
     for (const subset of [
       [a, b],
       [a, c],
@@ -98,13 +93,7 @@ describe('cutting a secret into pieces and putting it back', () => {
   });
 
   it('REFUSES BELOW THE THRESHOLD rather than returning a wrong answer', async () => {
-    /*
-     * The threshold travels on the pieces, so this does not depend on anybody
-     * remembering it. Before that, two pieces of a three-of-three set combined
-     * happily into thirty-two well-formed bytes that were not the secret — a
-     * valid wallet at a place nobody had ever paid into, presented as a
-     * successful recovery.
-     */
+    /* The number needed travels on each piece: too few would otherwise combine into another, well-formed wallet. */
     const secret = newSecret();
     const set = await splitSecret(secret, THREE, 3);
     await refusesAsync(() => combinePieces([set.pieces[0]!.bytes]), 'not-enough-pieces');
@@ -114,16 +103,7 @@ describe('cutting a secret into pieces and putting it back', () => {
   });
 
   it('REFUSES PIECES FROM TWO DIFFERENT SETS', async () => {
-    /*
-     * The ordinary door: anybody who has re-cut their pieces has an older set
-     * sitting in the same folder under the same name. Mixed with the right
-     * count, Shamir returns an answer rather than an error.
-     *
-     * The previous version of this test was named for this refusal and asserted
-     * nothing that could fail — it compared a 32-byte secret against a 33-byte
-     * share. A green test named for a refusal that does not happen is worse
-     * than no test.
-     */
+    /* Pieces of an older set often lie in the same folder; mixed, the maths gives an answer and no error. */
     const one = await splitSecret(newSecret(), THREE, 2);
     const two = await splitSecret(newSecret(), THREE, 2);
     await refusesAsync(() => combinePieces([one.pieces[0]!.bytes, two.pieces[1]!.bytes]), 'pieces-from-different-sets');
@@ -138,28 +118,13 @@ describe('cutting a secret into pieces and putting it back', () => {
   });
 
   it('REFUSES A REBUILT ANSWER THAT IS NOT THE ACCOUNT, the silent one', async () => {
-    /*
-     * The last line of defence, and the one the earlier version of this file
-     * said was impossible: *"it cannot, because there is nothing here to check
-     * it against."* There is. The fingerprint is a one-way function of the
-     * secret and it rides on every piece.
-     *
-     * Here the header is left intact and the SHARE is damaged, so every
-     * cheaper check passes — same set, same threshold, right count — and only
-     * the fingerprint catches it.
-     */
+    /* The header is whole and the share is damaged, so only the fingerprint can catch it. */
     const set = await splitSecret(newSecret(), THREE, 2);
     await refusesAsync(() => combinePieces([damageShare(set.pieces[0]!.bytes), set.pieces[1]!.bytes]), 'wrong-secret');
   });
 
   it('RECOVERS FROM ANY WORKING SUBSET, not just the first pieces offered', async () => {
-    /*
-     * Four pieces, two needed, one of them damaged. Taking the first two
-     * refused and a different two would have worked — so whether somebody got
-     * their account back depended on the ORDER they happened to fetch things
-     * in, and the message told them a piece had been altered rather than to try
-     * again. On the day somebody is recovering, that difference is the product.
-     */
+    /* Which pieces come first must not decide whether the wallet opens. */
     const secret = newSecret();
     const four = [...THREE, place('A hardware key', 'yubikey:1')];
     const set = await splitSecret(secret, four, 2);
@@ -171,22 +136,12 @@ describe('cutting a secret into pieces and putting it back', () => {
     expect(hex(await combinePieces([...damaged].reverse()))).toBe(hex(secret));
     expect(hex(await combinePieces([damaged[3]!, damaged[1]!]))).toBe(hex(secret));
 
-    /*
-     * And the damaged piece is still refused when it is the ONLY way to reach
-     * the threshold — the search is exhaustive, not lenient. Two pieces, one of
-     * them altered, is a set that genuinely cannot be rebuilt.
-     */
+    /* The search tries every pair, yet two pieces with one altered can never make the secret. */
     await refusesAsync(() => combinePieces([damaged[0]!, damaged[1]!]), 'wrong-secret');
   });
 
   it('REFUSES TWO SETS CUT FROM THE SAME ACCOUNT — which is the ordinary case', async () => {
-    /*
-     * The fingerprint identifies the SECRET, so re-cutting the same secret — the
-     * ordinary reason anybody has two sets, and exactly what this file
-     * describes — produced two sets that agreed on every header field. The gate
-     * credited with catching it did no work in the one scenario it was written
-     * for. A random id per cut fixes that.
-     */
+    /* Both sets carry the same fingerprint, for it names the secret; the id made for each set tells them apart. */
     const secret = newSecret();
     const first = await splitSecret(secret, THREE, 2);
     const second = await splitSecret(secret, THREE, 2);
@@ -199,13 +154,7 @@ describe('cutting a secret into pieces and putting it back', () => {
   });
 
   it('REFUSES MORE PIECES THAN IT EVER CUTS, because the search is C(n,k)', async () => {
-    /*
-     * A piece's header is cleartext, so extra structurally-valid pieces can be
-     * forged and offered under invented names. The subset search is bounded
-     * only by this cap: sixteen pieces is about a fifth of a second and twenty
-     * is six seconds — a way to hang somebody's recovery screen while they are
-     * already frightened.
-     */
+    /* A header can be forged and the search grows with every piece, so this number is what keeps it short. */
     const set = await splitSecret(newSecret(), THREE, 2);
     const many = Array.from({ length: MAX_PIECES + 1 }, () => set.pieces[0]!.bytes);
     await refusesAsync(() => combinePieces(many), 'too-many-pieces');
@@ -267,11 +216,7 @@ describe('the rules, all of which refuse rather than warn', () => {
   });
 
   it('REFUSES TWO PIECES BEHIND THE SAME HOLDER, however differently they are labelled', () => {
-    /*
-     * The failure this closes is invisible to the person: two entries called
-     * "My Google Drive" and "Backup folder" look like two places and are one.
-     * Whoever opens that account opens both.
-     */
+    /* Two entries may look like two places and be one: who opens that account opens both. */
     const collide = [
       place('My Google Drive', 'google:person@example.com'),
       place('Backup folder', 'GOOGLE:Person@Example.com'),
@@ -300,25 +245,15 @@ describe('the rules, all of which refuse rather than warn', () => {
   });
 
   it('WARNS about N-of-N, rather than that being a sentence in a document', () => {
-    /*
-     * `hasNoMargin` existed and nothing outside its own test called it, so
-     * §1's "N-of-N warned about loudly" was held by nothing. This is the
-     * function a screen actually asks.
-     */
+    /* This is the function a screen asks. */
     expect(warningsFor(THREE, 2)).toHaveLength(0);
     const warned = warningsFor(THREE, 3);
     expect(warned.map((w) => w.kind)).toEqual(['no-margin']);
     expect(warned[0]!.says).toMatch(/gone|spare/u);
   });
 
-  it('WARNS when a piece a HOST holds is one nobody could do without — §7.2', () => {
-    /*
-     * §7.9 lets the payroll product supply a home of its own. §7.2's second
-     * rule is that whatever a host holds must never be necessary — and a piece
-     * is necessary exactly when the set is N-of-N. Getting the account back
-     * would then depend on us, which is the thing the whole design exists to
-     * avoid.
-     */
+  it('WARNS when a piece a HOST holds is one nobody could do without', () => {
+    /* A piece is necessary when all are needed; the wallet would then hang on the host that holds it. */
     const withHost = [place('A password I remember', 'host:payroll'), place('Printed', 'paper')];
     const kinds = warningsFor(withHost, 2, 'host:payroll').map((w) => w.kind);
     expect(kinds).toContain('host-holds-a-necessary-piece');
@@ -333,12 +268,8 @@ describe('the rules, all of which refuse rather than warn', () => {
 });
 
 describe('the suggested default', () => {
-  it('never counts the device it is being created on — §7.3', () => {
-    /*
-     * "Your cloud account, a printed copy, and this device" reads as
-     * two-of-three and behaves as two-of-two, because the device going is the
-     * most likely reason somebody is recovering at all.
-     */
+  it('never counts the device it is being created on', () => {
+    /* The device in hand is the likeliest thing to be lost, so counting it leaves no spare. */
     const available = [place('This laptop', 'device:laptop-1', true), ...THREE];
     const suggested = suggestDefault(available);
     expect(suggested.threshold).toBe(2);
@@ -369,15 +300,7 @@ describe('proving it works before saying it does', () => {
   });
 
   it('IS RUN BY `splitSecret` ITSELF, not by whoever remembers to ask', async () => {
-    /*
-     * `proveRecoverable` was listed under "the rules this file enforces" and was
-     * called by nothing, which is a known shape for the third time. Forty lines
-     * above it, `splitSecret` calls `checkPlan` and says why: *a screen is one
-     * caller and this is the only door.*
-     *
-     * Proved by making the split itself produce a set that cannot be rebuilt —
-     * a broken scheme — and asserting the door refuses rather than the caller.
-     */
+    /* What `splitSecret` gives has been proved, and the same proof refuses a set with a damaged piece. */
     const secret = newSecret();
     const set = await splitSecret(secret, THREE, 2);
     /* Everything that comes out of the door has already been proved. */
@@ -392,11 +315,7 @@ describe('proving it works before saying it does', () => {
   });
 
   it('REFUSES a set where one piece has been corrupted', async () => {
-    /*
-     * The point of proving rather than assuming. One bad piece in a
-     * two-of-three set still leaves one working pair, so a check that tried a
-     * single combination would pass and the person would be told they are safe.
-     */
+    /* One bad piece of three still leaves a pair that works, so trying one pair would call the set safe. */
     const secret = newSecret();
     const set = await splitSecret(secret, THREE, 2);
     const damaged = {
@@ -412,12 +331,7 @@ describe('proving it works before saying it does', () => {
   });
 
   it('checks every combination, which is what a single-subset check would miss', async () => {
-    /*
-     * Five pieces, threshold three: ten combinations. Corrupting ONE piece
-     * leaves four working ones — so four of the ten still rebuild the secret,
-     * and a check that stopped at the first success would report the set as
-     * proven.
-     */
+    /* Four of the ten combinations still work here, so a check that stopped at the first would pass. */
     const five: Placement[] = Array.from({ length: 5 }, (_, i) => place(`p${i}`, `holder-${i}`));
     const secret = newSecret();
     const set = await splitSecret(secret, five, 3);

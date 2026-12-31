@@ -42,7 +42,7 @@ export function TokensChapter(): ReactNode {
         </div>
 
         <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
-          <Spec label="radius — three steps, derived from one anchor">
+          <Spec label="radius: three steps, derived from one anchor">
             <div className="flex items-end gap-3">
               <span className="flex size-16 items-center justify-center rounded-md border border-input bg-card text-xs text-muted-foreground">
                 tight
@@ -61,7 +61,7 @@ export function TokensChapter(): ReactNode {
             </p>
           </Spec>
 
-          <Spec label="type — the scale, and no arbitrary values">
+          <Spec label="type: the scale, and no arbitrary values">
             <div className="flex flex-col gap-1">
               {TYPE_STEPS.map((step) => (
                 <p key={step.cls} className={`m-0 ${step.cls} text-foreground`}>
@@ -76,7 +76,7 @@ export function TokensChapter(): ReactNode {
             </p>
           </Spec>
 
-          <Spec label="chart ramp — five categorical colours, and no chart">
+          <Spec label="chart ramp: five categorical colours, and no chart">
             <div className="flex items-end gap-2">
               {CHART_STEPS.map((n) => (
                 <span
@@ -93,7 +93,7 @@ export function TokensChapter(): ReactNode {
             </p>
           </Spec>
 
-          <Spec label="the smallest touch target — 44px">
+          <Spec label="the smallest touch target: 44px">
             <div className="flex items-center gap-3">
               <span className="size-11 rounded-md border border-dashed border-primary" aria-hidden="true" />
               <span className="text-sm text-muted-foreground">
@@ -115,7 +115,7 @@ export function ButtonsChapter(): ReactNode {
         id="buttons"
         title="Button"
         says="Six variants, four sizes. Four of them are what screens use; two are marked
-              below and are not. Danger is outlined rather than filled — a filled red button
+              below and are not. Danger is outlined rather than filled: a filled red button
               is the easiest thing on a screen to press by accident."
       >
         <div className="mb-6 flex flex-col gap-4">
@@ -146,7 +146,7 @@ export function ButtonsChapter(): ReactNode {
 
         <StatusAlert tone="info" title="Four variants, not six" role={null} className="mt-2">
           <strong>primary</strong>, <strong>secondary</strong>, <strong>ghost</strong> and <strong>danger</strong> are
-          what a screen reaches for. <strong>outline</strong> and <strong>link</strong> are <em>by request only</em> —
+          what a screen reaches for. <strong>outline</strong> and <strong>link</strong> are <em>by request only</em>:
           they exist because shadcn’s shapes have them and a screen that wants one is asking for a decision, not picking
           a class. This label is the enforcement: this page is what a person building a screen reads first.
         </StatusAlert>
@@ -154,7 +154,7 @@ export function ButtonsChapter(): ReactNode {
         <Separator className="my-6" decorative />
 
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-          <Spec label="with an icon — the ordinary case">
+          <Spec label="with an icon: the ordinary case">
             <div className="flex flex-wrap gap-3">
               <Button type="button" variant="default">
                 <Glyph icon={GLYPH.send} className="size-5" />
@@ -170,7 +170,7 @@ export function ButtonsChapter(): ReactNode {
               </Button>
             </div>
           </Spec>
-          <Spec label="ButtonLink — an anchor, because href means navigation">
+          <Spec label="ButtonLink: an anchor, because href means navigation">
             <div className="flex flex-wrap gap-3">
               <Button asChild variant="default">
                 <a href="#/kit">A link that looks like a button</a>
@@ -281,18 +281,18 @@ function CardActionSlots(): ReactNode {
        * at the gallery itself, which nothing else in the wallet links to. */}
       <p className="m-0 mt-8 mb-4 text-sm text-muted-foreground">
         The header can carry <strong>one</strong> control on its right edge. It is a slot, not a button: the kit fixes
-        the position — right edge, aligned to the title and not to the block beneath it — and the screen decides what
-        sits there. More than one control is a footer.
+        the position (right edge, aligned to the title and not to the block beneath it) and the screen decides what sits
+        there. More than one control is a footer.
       </p>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Spec label="CardHeader action — a chevron to the place this card previews">
+        <Spec label="CardHeader action: a chevron to the place this card previews">
           <Card>
             <CardHeader>
               <CardTitle role="heading" aria-level={3}>
                 A preview of somewhere
               </CardTitle>
               <CardDescription>
-                A card showing the first few of something says where the rest is, and the chevron is a LINK — never a
+                A card showing the first few of something says where the rest is, and the chevron is a LINK, never a
                 drawer.
               </CardDescription>
               <CardAction>
@@ -309,7 +309,7 @@ function CardActionSlots(): ReactNode {
           </Card>
         </Spec>
 
-        <Spec label="CardHeader action — an icon button that acts">
+        <Spec label="CardHeader action: an icon button that acts">
           <Card>
             <CardHeader>
               <CardTitle role="heading" aria-level={3}>
@@ -337,7 +337,7 @@ function CardActionSlots(): ReactNode {
 function CardLongTitle(): ReactNode {
   return (
     <>
-      <Spec label="CardHeader with a long title and a control — the alignment claim" className="mt-6">
+      <Spec label="CardHeader with a long title and a control: the alignment claim" className="mt-6">
         <Card>
           <CardHeader>
             <CardTitle role="heading" aria-level={3}>

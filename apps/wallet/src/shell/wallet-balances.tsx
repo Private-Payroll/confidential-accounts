@@ -1,85 +1,26 @@
-/** What each account of the wallet was last known to hold. */
-import type { Identity } from 'midnight-identity';
+/** What each account of the wallet was last known to hold: one reading, for the list at home, the switcher and what came back. */
+import { walletIdOf } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useState, useSyncExternalStore } from 'react';
+import { useText } from 'vaults-ui';
 
 import { WALLET_ACCOUNTS } from '../accounts/subwallets.js';
 import { nightFromStars } from '../chain/amount.js';
 import { BalanceEnginesContext, SavedFigureContext } from '../chain/balance-context.js';
-import type { BalanceState, StopBalance } from '../chain/balance-state.js';
-import { GIVE_UP_AFTER_MS } from '../chain/balance-state.js';
+import type { Side } from '../chain/balance-state.js';
 import type { OtherTokens } from '../chain/shielded-tokens.js';
-import { holdsAnyOther, otherTokenLines, shortColour, smallestUnits } from '../chain/shielded-tokens.js';
+import { otherTokenLines, shortColour, smallestUnits } from '../chain/shielded-tokens.js';
+import type { Looked, OpenedWallet, WalletBalanceRow, WalletBalanceRows } from './money-walk.js';
+import { lookedAt, lookFor, whenLooked } from './money-walk.js';
 
-/** What each account of the wallet was last known to hold: one reading, shown in the switcher and in the short list
- * at home. */
-
-/** Moved out of `screens/home.tsx` unchanged — the money card never called it;
- * it formats the AGE on an every-wallet row, and it moves with the rows. */
-export const asMoment = (ms: number): string =>
+const asMoment = (ms: number): string =>
   new Date(ms).toLocaleString(undefined, {
     day: 'numeric',
     month: 'short',
+    year: 'numeric',
     hour: '2-digit',
     minute: '2-digit'
   });
-
-/** Zero and unknown are different facts: only `known` carries a number, with the moment it was true. */
-export type WalletBalanceRow =
-  | { readonly kind: 'unknown' }
-  | { readonly kind: 'checking' }
-  /* `others` is every other private token the slot held at `asOf`. */
-  | {
-      readonly kind: 'known';
-      readonly night: bigint;
-      readonly asOf: number;
-      readonly others: OtherTokens;
-    }
-  | { readonly kind: 'failed' };
-
-export type WalletBalanceRows = Readonly<Record<number, WalletBalanceRow>>;
-
-/** How long the check waits on one account for a live figure. The engine stops its own clock once a saved figure is
- * on screen. */
-export const SWEEP_SLOT_GIVE_UP_MS = GIVE_UP_AFTER_MS;
-
-/** Whether an account holds more than nothing, of any token. One that was never checked is unknown, and is not
- * counted. */
-export const holdsMoney = (row: WalletBalanceRow): boolean =>
-  row.kind === 'known' && (row.night > 0n || holdsAnyOther(row.others));
-
-/** Tells every list on the page what a check has just found, so that none goes on saying an account was never
- * checked. */
-type Answer = (answers: Readonly<Record<number, WalletBalanceRow>>) => void;
-
-const listeners = new Set<Answer>();
-
-function announce(answers: Readonly<Record<number, WalletBalanceRow>>): void {
-  for (const listener of [...listeners]) listener(answers);
-}
-
-/** What is saved wins where there is any. A row being checked, or found here for an account with nothing saved, is
- * kept. */
-function mergeStored(
-  now: WalletBalanceRows,
-  loaded: Record<number, WalletBalanceRow>
-): Record<number, WalletBalanceRow> {
-  const next = { ...loaded };
-  for (const [key, mine] of Object.entries(now)) {
-    const account = Number(key);
-    if (mine.kind === 'checking' || (next[account] ?? { kind: 'unknown' }).kind === 'unknown') {
-      next[account] = mine;
-    }
-  }
-  return next;
-}
-
-const knownRow = ({ night, asOf, others }: Extract<BalanceState, { name: 'synced' }>): WalletBalanceRow => ({
-  kind: 'known',
-  night,
-  asOf,
-  others
-});
 
 export const rowFor = (rows: WalletBalanceRows, account: number): WalletBalanceRow =>
   rows[account] ?? { kind: 'unknown' };
@@ -87,145 +28,121 @@ export const rowFor = (rows: WalletBalanceRows, account: number): WalletBalanceR
 export const anyNeverChecked = (rows: WalletBalanceRows): boolean =>
   WALLET_ACCOUNTS.some((account) => rowFor(rows, account).kind === 'unknown');
 
-/** The saved figures, read again whenever `changed` moves, and the check of every account, one at a time on the
- * same engine. */
+/** How far the looking through this wallet's accounts has come. */
+export const useLooked = (walletId: string): Looked => useSyncExternalStore(whenLooked, () => lookedAt(walletId));
+
+const newer = (a: Side | null, b: Side | null): Side | null => {
+  if (a === null || b === null) return a ?? b;
+  return a.asOf >= b.asOf ? a : b;
+};
+
+/** What was read and what was saved, as one: the newer figure of each side, whichever it came from. */
+function together(read: WalletBalanceRow, saved: WalletBalanceRow): WalletBalanceRow {
+  if (read.kind === 'checking' || saved.kind !== 'known') return read;
+  if (read.kind !== 'known') return saved;
+  const shielded = newer(read.shielded, saved.shielded);
+  const unshielded = newer(read.unshielded, saved.unshielded);
+  return { kind: 'known', shielded, unshielded, isWhole: shielded !== null && unshielded !== null };
+}
+
+/** The saved figures, read again whenever `changed` moves, and what was found since; and the way to look at every account. */
 export function useWalletBalances(
-  identity: Identity,
+  open: OpenedWallet,
   changed = 0
 ): {
   readonly rows: WalletBalanceRows;
-  readonly sweeping: boolean;
-  readonly sweep: () => void;
+  readonly isLooking: boolean;
+  readonly lookAtAll: () => void;
 } {
+  const { identity, secret } = open;
+  const walletId = walletIdOf(secret);
   const engines = useContext(BalanceEnginesContext);
   const savedFigure = useContext(SavedFigureContext);
-  const [rows, setRows] = useState<WalletBalanceRows>({});
-  const [sweeping, setSweeping] = useState(false);
-  /* Bumped by the change event above, so every reader re-reads the stored
-   * summaries when a sweep has written new ones. */
-  const [announced, setAnnounced] = useState(0);
-  useEffect(() => {
-    const listener: Answer = (answers) => {
-      setRows((now) => ({ ...now, ...answers }));
-      /* The engine saved a figure for every account that answered, so they are read again. */
-      setAnnounced((n) => n + 1);
-    };
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
-  }, []);
-  const cancelled = useRef(false);
-  const stopCurrent = useRef<StopBalance | null>(null);
-  useEffect(
-    () => () => {
-      cancelled.current = true;
-      stopCurrent.current?.();
-    },
-    []
-  );
+  const { rows: read, isLooking } = useLooked(walletId);
+  const [saved, setSaved] = useState<WalletBalanceRows>({});
 
   useEffect(() => {
-    let stale = false;
+    let isGone = false;
     void (async (): Promise<void> => {
       const loaded: Record<number, WalletBalanceRow> = {};
       try {
         for (const account of WALLET_ACCOUNTS) {
-          /* Nothing is asked for once the list is gone from the screen. */
-          if (stale) return;
-          const saved = await savedFigure(identity, account);
-          loaded[account] = saved === null ? { kind: 'unknown' } : knownRow(saved);
+          if (isGone) return;
+          const figure = await savedFigure(identity, account);
+          if (figure !== null && (figure.shielded ?? figure.unshielded) !== null)
+            loaded[account] = {
+              kind: 'known',
+              ...figure,
+              isWhole: figure.shielded !== null && figure.unshielded !== null
+            };
         }
       } catch (cause) {
         console.warn('The saved balances could not all be read; the rest are shown as never checked.', cause);
       }
-      if (!stale) setRows((now) => mergeStored(now, loaded));
+      if (!isGone) setSaved(loaded);
     })();
     return () => {
-      stale = true;
+      isGone = true;
     };
-  }, [savedFigure, identity, changed, announced]);
+  }, [savedFigure, identity, changed]);
 
-  /* Reads one account live. An engine first replays its saved figure, so only one established after the check began
-   * ends it. The stop handle is this account's own: a shared one would stop the next. */
-  const checkOne = (account: number): Promise<WalletBalanceRow> =>
-    new Promise((resolve) => {
-      const startedAt = Date.now();
-      let finished = false;
-      let stop: StopBalance | null = null;
-      let replayed: WalletBalanceRow | null = null;
-      let deadline: ReturnType<typeof setTimeout> | null = null;
-      const finish = (row: WalletBalanceRow): void => {
-        if (finished) return;
-        finished = true;
-        if (deadline !== null) clearTimeout(deadline);
-        resolve(row);
-        if (stop !== null) {
-          stop();
-          if (stopCurrent.current === stop) stopCurrent.current = null;
-        }
-      };
-      const handle = engines.shielded(identity, account, (state) => {
-        if (state.name === 'synced') {
-          const row = knownRow(state);
-          if (state.asOf >= startedAt) finish(row);
-          else replayed = row;
-        } else if (state.name === 'failed') {
-          finish(replayed ?? { kind: 'failed' });
-        }
-      });
-      stop = handle;
-      if (finished) {
-        /* It answered before its handle was returned. */
-        handle();
-        return;
-      }
-      stopCurrent.current = handle;
-      deadline = setTimeout(() => finish(replayed ?? { kind: 'failed' }), SWEEP_SLOT_GIVE_UP_MS);
-    });
-
-  const runSweep = async (): Promise<void> => {
-    setSweeping(true);
-    for (const account of WALLET_ACCOUNTS) {
-      if (cancelled.current) break;
-      announce({ [account]: { kind: 'checking' } });
-      const outcome = await checkOne(account);
-      if (cancelled.current) break;
-      /* Told to every list, this one too, through the subscription above. */
-      announce({ [account]: outcome });
-    }
-    if (!cancelled.current) setSweeping(false);
-  };
-
-  return {
-    rows,
-    sweeping,
-    sweep: () => {
-      void runSweep();
-    }
-  };
+  const rows = Object.fromEntries(
+    WALLET_ACCOUNTS.map((account) => [account, together(rowFor(read, account), rowFor(saved, account))])
+  );
+  return { rows, isLooking, lookAtAll: () => lookFor(walletId, open, engines) };
 }
 
-/** One row's words. A failure is said not to be a zero, and a figure names the kind of money that was read. */
-export function WalletBalanceCell({ row }: { readonly row: WalletBalanceRow }): ReactNode {
+/** Both sides' tokens, one figure for each. */
+function tokensOf(sides: readonly Side[]): OtherTokens {
+  const all: Record<string, bigint> = {};
+  for (const { others } of sides)
+    for (const [colour, amount] of Object.entries(others)) all[colour] = (all[colour] ?? 0n) + amount;
+  return all;
+}
+
+/** An account's money, each kind named. */
+export function MoneyWords({ row }: { readonly row: Extract<WalletBalanceRow, { kind: 'known' }> }): ReactNode {
+  const say = useText();
+  const { shielded, unshielded } = row;
+  const sides = [shielded, unshielded].filter((side) => side !== null);
+  const isPrivate = (shielded?.night ?? 0n) > 0n;
+  const isPublic = (unshielded?.night ?? 0n) > 0n;
+  const kinds = isPrivate && isPublic ? 'both' : isPrivate ? 'private' : isPublic ? 'public' : 'none';
   return (
     <>
-      {row.kind === 'unknown' && <span className="text-xs text-warn-text">never checked</span>}
-      {row.kind === 'checking' && <span className="text-xs text-muted-foreground">checking…</span>}
-      {row.kind === 'failed' && <span className="text-xs text-warn-text">couldn&rsquo;t check — not a zero</span>}
-      {/* The line has no fixed length, so it may break anywhere: one that could not would push the switcher wider
-       * than the screen. */}
-      {row.kind === 'known' && (
-        <span className="text-xs break-words text-muted-foreground">
-          {nightFromStars(row.night)} tNIGHT shielded &middot; {asMoment(row.asOf)}
-          {otherTokenLines(row.others).map(([colour, amount]) => (
-            <span key={colour} data-token={colour}>
-              {' '}
-              &middot; {smallestUnits(amount)} of token <span title={colour}>{shortColour(colour)}</span>
-            </span>
-          ))}
+      {say(`money.night.${kinds}`, {
+        amount: nightFromStars(sides.reduce((sum, { night }) => sum + night, 0n))
+      })}
+      {otherTokenLines(tokensOf(sides)).map(([colour, amount]) => (
+        <span key={colour} data-token={colour}>
+          {' '}
+          &middot;{' '}
+          <span title={colour}>
+            {say('money.token', { amount: smallestUnits(amount), token: shortColour(colour) })}
+          </span>
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** One row's words. A failure is said not to be a zero, and so is a side that was not read. */
+export function WalletBalanceCell({ row }: { readonly row: WalletBalanceRow }): ReactNode {
+  const say = useText();
+  if (row.kind === 'checking') return <span className="text-xs text-muted-foreground">{say('money.checking')}</span>;
+  if (row.kind !== 'known') return <span className="text-xs text-warn-text">{say(`money.${row.kind}`)}</span>;
+  const { shielded, unshielded } = row;
+  const asOf = Math.min(shielded?.asOf ?? Infinity, unshielded?.asOf ?? Infinity);
+  return (
+    // It may break anywhere: a line that could not would push the switcher wider than the screen.
+    <span className="text-xs break-words text-muted-foreground">
+      <MoneyWords row={row} /> &middot; {asMoment(asOf)}
+      {(shielded === null || unshielded === null) && (
+        <span className="text-warn-text">
+          {' '}
+          &middot; {say(shielded === null ? 'money.private-unread' : 'money.public-unread')}
         </span>
       )}
-    </>
+    </span>
   );
 }

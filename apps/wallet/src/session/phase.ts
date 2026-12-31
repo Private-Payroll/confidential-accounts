@@ -3,7 +3,6 @@ import type { Identity, Secret } from 'midnight-identity';
 import { passkeysAvailable } from 'midnight-identity/browser';
 import type { Standing, StorageFailure } from 'midnight-identity/store';
 import { StorageError, walletIdOf } from 'midnight-identity/store';
-import type { Dispatch, SetStateAction } from 'react';
 import { useEffect, useLayoutEffect } from 'react';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 
@@ -11,8 +10,8 @@ import { walletNameOf } from '../accounts/wallet-names.js';
 import { heldWallets, lookOn, openWalletId } from '../accounts/wallets-held.js';
 import { openTheWalletsWorker, theLastHasStopped } from '../chain/the-wallets-worker.js';
 
-/** Why a passkey cannot open the wallet a window named; the window offers its next step from this. */
-export type PasskeyRefused = 'none-here' | 'other-wallet';
+/** Why the last passkey opened nothing: the person did not use it, or it cannot open the wallet a window named. */
+export type PasskeyRefused = 'not-used' | 'none-here' | 'other-wallet';
 
 /** The open wallet's keys, held in memory alone. */
 interface Open {
@@ -28,13 +27,13 @@ export type Phase =
   /* The browser cannot use passkeys. */
   | { readonly name: 'unsupported' }
   | { readonly name: 'welcome' }
-  /* A wallet is stored; its keys stay sealed until a passkey opens it. */
-  | { readonly name: 'locked' }
-  /* A wallet with no usable passkey; `adoptPasskey` makes one. */
-  | { readonly name: 'account-no-passkey'; readonly recordDamaged: boolean }
+  /* A wallet is stored, and only a passkey it has, its words or its pieces open it; `itself` when nobody used it and it locked itself. */
+  | { readonly name: 'locked'; readonly itself?: true }
   | ({ readonly name: 'unlocked' } & Open)
-  /* The open wallet is no longer in this browser, and this tab may hold the last copy. */
-  | ({ readonly name: 'gone'; readonly proved: boolean } & Open)
+  /* Covered, while it is looked at whether the wallet is kept in this browser; only then does its root go. */
+  | ({ readonly name: 'locking'; readonly itself: boolean } & Open)
+  /* The open wallet is no longer in this browser, or its row `wontOpen`, and this tab may hold the last copy. */
+  | ({ readonly name: 'gone'; readonly proved: boolean; readonly wontOpen?: true } & Open)
   /* A stored wallet nothing can open, which one, and why. */
   | { readonly name: 'broken'; readonly walletId: string; readonly code: StorageFailure };
 
@@ -51,7 +50,6 @@ export function derivePhase(): Phase {
   if (wallet === undefined) return { name: 'welcome' };
   if (wallet.state === 'newer') return { name: 'closed', code: 'newer' };
   if (wallet.state === 'damaged') return { name: 'broken', walletId: here, code: 'damaged' };
-  if (wallet.passkeys.length === 0) return { name: 'account-no-passkey', recordDamaged: wallet.passkeysDamaged > 0 };
   return { name: 'locked' };
 }
 
@@ -83,8 +81,7 @@ export interface HeldWalletView {
 const sameEntry = (a: Phase, b: Phase): boolean =>
   a.name === b.name &&
   (a.name !== 'closed' || (b.name === 'closed' && a.code === b.code)) &&
-  (a.name !== 'broken' || (b.name === 'broken' && a.walletId === b.walletId && a.code === b.code)) &&
-  (a.name !== 'account-no-passkey' || (b.name === 'account-no-passkey' && a.recordDamaged === b.recordDamaged));
+  (a.name !== 'broken' || (b.name === 'broken' && a.walletId === b.walletId && a.code === b.code));
 
 /**
  * The phase after the store changed. A wallet that was forgotten, here or in another tab, is let go at once; one found gone
@@ -94,11 +91,13 @@ const sameEntry = (a: Phase, b: Phase): boolean =>
  * @param busy whether a ceremony is running here, which sets the phase itself when it ends.
  */
 export function phaseAfter(now: Phase, standing: Standing, busy: boolean): Phase {
-  if (now.name === 'unlocked' || now.name === 'gone') {
+  if ('secret' in now) {
     const id = walletIdOf(now.secret);
     if (standing.forgotten.includes(id) || !heldWallets().some((held) => held.id === id)) return derivePhase();
     if (standing.gone.includes(id))
       return now.name === 'gone' ? now : { name: 'gone', identity: now.identity, secret: now.secret, proved: false };
+    // Its row is there and does not open, so nothing the store says of it gives the root back.
+    if (now.name === 'gone' && now.wontOpen === true) return now;
     if (standing.state === 'closed') return derivePhase();
     return now.name === 'gone' && !busy ? derivePhase() : now;
   }
@@ -106,12 +105,7 @@ export function phaseAfter(now: Phase, standing: Standing, busy: boolean): Phase
   const next = derivePhase();
   // A wallet that would not open stays said until something is done about it, for its row alone looks whole; but never once
   // this window looks at another wallet.
-  if (
-    now.name === 'broken' &&
-    now.walletId === openWalletId() &&
-    (next.name === 'locked' || next.name === 'account-no-passkey')
-  )
-    return now;
+  if (now.name === 'broken' && now.walletId === openWalletId() && next.name === 'locked') return now;
   return sameEntry(now, next) ? now : next;
 }
 
@@ -136,28 +130,4 @@ export function useClosedWithItsRoot(phase: Phase): void {
     () => (identity === null || open === null ? undefined : openTheWalletsWorker(identity, open)),
     [identity, open]
   );
-}
-
-/** Turns a promised `account-no-passkey` into `broken` when the stored wallet cannot be opened. */
-export function useStoredAccountCheck(phase: Phase, setPhase: Dispatch<SetStateAction<Phase>>): void {
-  // A row that reads whole does not prove its key opens it; only opening it can.
-  useEffect(() => {
-    if (phase.name !== 'account-no-passkey') return undefined;
-    let stale = false;
-    const here = openWalletId();
-    walletStore()
-      .openRoot(here)
-      .then(
-        () => {
-          walletStore().closeRoot(here);
-        },
-        (e: unknown) => {
-          const broken = brokenBy(e, here);
-          if (!stale && broken !== null) setPhase(broken);
-        }
-      );
-    return () => {
-      stale = true;
-    };
-  }, [phase, setPhase]);
 }

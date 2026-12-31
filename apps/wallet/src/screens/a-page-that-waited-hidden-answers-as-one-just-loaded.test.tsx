@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { messageFrom } from '../testing/a-message.js';
-import { act, cleanup, render, screen, waitFor } from '../testing/render.js';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
 
 /* The payroll page keeps a page of the wallet loaded, locked and hidden. Here it waits, the browser changes under it, and
  * then its ask comes. */
@@ -22,6 +22,7 @@ import { Buffer as PolyfillBuffer } from 'buffer/';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
+import type * as Browser from 'midnight-identity/browser';
 import { createPasskey, usePasskey } from 'midnight-identity/browser';
 import type { ChannelWindow } from 'midnight-identity/profile/channel';
 import { READY_PING } from 'midnight-identity/profile/channel';
@@ -30,6 +31,7 @@ import { standIn } from 'vaults-web-shared/vault-operation.test-support.js';
 
 import { DWELL_MS } from '../framing.js';
 import { SessionProvider, useSession } from '../session.js';
+import { aPasskeyThatAnswers, type PasskeyThatAnswers } from '../testing/a-passkey-that-answers.js';
 import { aFreshBrowser, anotherTab, aWalletHere } from '../testing/wallets-here.js';
 import { ApproveEntry } from './approve-entry.js';
 
@@ -157,6 +159,55 @@ describe('a page of the wallet that waits, hidden, for its ask', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('the five minutes of a page that waited', () => {
+  const MINUTE = 60_000;
+  const passes = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.stubGlobal('PublicKeyCredential', class {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  /** One turn at a time of the machine's own, since the clock is the test's. */
+  const phaseTurns = async (name: string): Promise<void> => {
+    for (let turn = 0; document.querySelector(`[data-phase="${name}"]`) === null; turn += 1) {
+      if (turn === 400) throw new Error(`the page never came to be ${name}`);
+      await act(() => new Promise<void>((resolve) => void setTimeout(resolve, 10)));
+    }
+  };
+  /** Approve, answered by a passkey that signs. */
+  const opened = async (passkey: PasskeyThatAnswers): Promise<void> => {
+    const { usePasskey: real } = await vi.importActual<typeof Browser>('midnight-identity/browser');
+    vi.mocked(usePasskey).mockImplementation(real);
+    expect(passkey.prompt).not.toHaveBeenCalled();
+    drawnAt(400, 600);
+    await act(() => new Promise<void>((resolve) => void setTimeout(resolve, DWELL_MS * 2)));
+    act(() => approve().click());
+    await phaseTurns('unlocked');
+  };
+
+  it('begin when a passkey opens a wallet in it, and never run, hold or count a touch before', async () => {
+    const passkey = await aPasskeyThatAnswers();
+    await aWalletHere({ passkeys: [passkey.passkey] });
+    await waits();
+    const listened = vi.spyOn(window, 'addEventListener');
+    passes(60 * MINUTE);
+    fireEvent.pointerDown(document.body);
+    /* RED WHEN: a page nobody opened a wallet in runs a clock, or says that it locked itself. */
+    expect(listened).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(document.querySelector('[data-phase="locked"]')).not.toBeNull();
+    asks({ ...SIGN_IN, expiresAt: Date.now() + 60 * MINUTE });
+    await opened(passkey);
+    passes(5 * MINUTE - 10_000);
+    /* RED WHEN: the time it waited is taken from the person's five minutes. */
+    expect(document.querySelector('[data-phase="unlocked"]')).not.toBeNull();
+    passes(10_000);
+    await phaseTurns('locked');
   });
 });
 

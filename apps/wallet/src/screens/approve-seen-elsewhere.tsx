@@ -1,13 +1,11 @@
-/*
- * The warning that a company's key has already gone to a different page: which company, where its key went before, and
- * which page is asking now. An unlock gives the fingerprint a mark of its own and ends with an explanation that a move
- * of host can be ordinary; a keyring ask shows the lines alone. It only informs, and an empty list is no refusal.
- */
-import type { ReactNode } from 'react';
+/* The warning that a company's key already went to another page: which company, where the key went, and who asks
+ * now. It only informs, and an empty list refuses nothing. */
+import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
 /* A RENDERING of the company's label and its account together. It is not, and must never
  * become, an input to anything derived; `midnight-identity/profile/fingerprint` says why. */
 import { companyFingerprint } from 'midnight-identity/profile/fingerprint';
-import type { AccountAddress, CompanyLabel } from 'midnight-identity/profile/company-label';
+import type { ReactNode } from 'react';
+
 import { StatusAlert } from '../components/status.js';
 
 interface SeenElsewhere {
@@ -23,14 +21,9 @@ export function seenElsewhere(v: SeenElsewhere): ReactNode {
   const { company, account, asking, elsewhere, companyOnChain, withExplanation } = v;
   return (
     <StatusAlert tone="warning" title="You have given this company’s key to a different page before">
-      {/* **EACH ADDRESS ON ITS OWN LINE.** Found by looking at the first
-       * picture of this screen: inline, the previous host wrapped as
-       * `https://payroll-a.exampl` / `e.` — a fact a person is being
-       * asked to COMPARE, broken in the middle of itself. */}
+      {/* Each address on a line of its own: one that a person has to compare must not break in the middle. */}
       <div data-seen-elsewhere>
-        {/* WHICH company, said in the form a person was told it
-         * in. The warning named two origins and left the company itself
-         * to be inferred from the section above. */}
+        {/* Which company, in the form the person was told it in. */}
         <p className="m-0">The company is</p>
         <p
           className="m-0 font-mono tracking-wide text-foreground"
@@ -55,8 +48,8 @@ export function seenElsewhere(v: SeenElsewhere): ReactNode {
       </div>
       {withExplanation && (
         <p className="m-0">
-          That can be perfectly ordinary — a company can move, or run its own copy of the same thing. It is shown
-          because you are the only one who can tell the difference between that and somebody standing in the way.
+          That can be perfectly ordinary: a company can move, or run its own copy of the same thing. It is shown because
+          you are the only one who can tell the difference between that and somebody standing in the way.
         </p>
       )}
     </StatusAlert>

@@ -3,12 +3,12 @@
 import { newSecret, type Secret } from 'midnight-identity/keys/derivation';
 import { toBase64Url } from 'midnight-identity/passkey/bytes';
 import type { PieceSet, Placement } from 'midnight-identity/recovery/pieces';
-import { splitSecret } from 'midnight-identity/recovery/pieces';
-import { WalletKinds } from 'midnight-identity/store';
+import { readPieceHeader, splitSecret } from 'midnight-identity/recovery/pieces';
+import { enoughLeft, WalletKinds } from 'midnight-identity/store';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { aFreshBrowser, aWalletHere, rowKept, rowPut } from '../testing/wallets-here.js';
-import { piecesOf, placePieces } from './pieces.js';
+import { markPiece, piecesOf, placePieces, usedPiecesAreGone } from './pieces.js';
 
 beforeEach(async () => {
   await aFreshBrowser();
@@ -73,7 +73,6 @@ describe('placing the pieces', () => {
   it('never writes the pieces themselves', async () => {
     const { set, row } = await aSecuredWallet();
     const kept = JSON.stringify(row);
-    expect(kept).not.toContain(set.setId);
     for (const { bytes } of set.pieces) {
       for (const form of [
         toBase64Url(bytes),
@@ -97,7 +96,20 @@ describe('placing the pieces', () => {
     ]);
     await placePieces(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION, { partial: true });
     expect(piecesOf(id)?.superseded).toHaveLength(2);
-    expect(piecesOf(id)?.partial).toBe(true);
+    expect(piecesOf(id)).toMatchObject({ partial: false, pieces: [{ holder: 'cloud-two' }, { holder: 'paper-two' }] });
+  });
+
+  it('keeps which cut it is and which piece each one is, and says so of none that was kept without', async () => {
+    const { id, set, row } = await aSecuredWallet();
+    const plan = piecesOf(id);
+    expect(plan?.setId).toBe(set.setId);
+    expect(new Set(plan?.pieces.map(({ which }) => which)).size).toBe(3);
+    const { setId: _, ...before } = { setId: '', ...row, pieces: plan?.pieces.map(({ which: _w, ...rest }) => rest) };
+    const read = await afterDamage(id, before);
+    /* RED WHEN: a wallet secured before pieces could be marked is said to have no way back. */
+    expect(read?.pieces).toHaveLength(3);
+    expect(read?.setId).toBeUndefined();
+    expect(enoughLeft(read)).toBe(true);
   });
 
   it('is of one wallet alone', async () => {
@@ -105,6 +117,60 @@ describe('placing the pieces', () => {
     const { id } = await aSecuredWallet();
     // RED WHEN: one wallet's plan says that another is secured.
     expect([piecesOf(other), piecesOf(id)?.threshold]).toEqual([null, 2]);
+  });
+});
+
+describe('a piece that is lost', () => {
+  it('is marked with its day, counts for nothing, and may be found again', async () => {
+    const { id } = await aSecuredWallet();
+    const [drive, paper] = piecesOf(id)?.pieces ?? [];
+    if (drive === undefined || paper === undefined) throw new Error('no pieces were written down');
+    await markPiece(id, drive, true);
+    expect(piecesOf(id)?.pieces[0]?.mark).toEqual({ lost: true, at: expect.any(Number) });
+    expect(enoughLeft(piecesOf(id))).toBe(true);
+    await markPiece(id, paper, true);
+    /* RED WHEN: a set with one piece left is still said to bring the wallet back. */
+    expect(enoughLeft(piecesOf(id))).toBe(false);
+    await markPiece(id, paper, false);
+    expect(piecesOf(id)?.pieces[1]?.mark).toEqual({ lost: false, at: expect.any(Number) });
+    expect(enoughLeft(piecesOf(id))).toBe(true);
+  });
+
+  it('lets an older set that can rebuild the wallet take the place of one that no longer can, whichever way that is said', async () => {
+    const { id, secret } = await aSecuredWallet();
+    const older = piecesOf(id);
+    const fresh = await splitSecret(secret, PLACEMENTS.slice(0, 2), 2);
+    const which = fresh.pieces.map(({ bytes }) => readPieceHeader(bytes).which);
+    const cutsAgain = (): Promise<void> => placePieces(secret, fresh, VERIFICATION);
+    await cutsAgain();
+    expect(piecesOf(id)?.setId).toBe(fresh.setId);
+    for (const piece of piecesOf(id)?.pieces ?? []) await markPiece(id, piece, true);
+    /* RED WHEN: pieces marked lost one by one leave the wallet with no way back, though an older set still brings it back. */
+    expect(piecesOf(id)).toMatchObject({ setId: older?.setId, superseded: [{ setId: fresh.setId }] });
+    expect(enoughLeft(piecesOf(id))).toBe(true);
+    const kept = await rowOf(id);
+    /* RED WHEN: the same plan, met again in a file or from a device, puts the set with too few left back in force. */
+    for (const [here, coming] of [
+      [older, kept],
+      [kept, older],
+      [kept, kept]
+    ] as const)
+      expect(WalletKinds.pieces.meet(here, coming)).toMatchObject({ setId: older?.setId });
+    await rowPut(id, WalletKinds.pieces, older);
+    await cutsAgain();
+    await rowPut(id, WalletKinds.piecesUsed, { at: 1, setId: fresh.setId, which });
+    await usedPiecesAreGone(id);
+    expect(piecesOf(id)).toMatchObject({ setId: older?.setId, superseded: [{ setId: fresh.setId }] });
+  });
+
+  it('is marked also in a plan kept without the names of its pieces', async () => {
+    const { id, row } = await aSecuredWallet();
+    const kept = piecesOf(id);
+    const { setId: _, ...old } = { setId: '', ...row, pieces: kept?.pieces.map(({ which: _w, ...rest }) => rest) };
+    const [first] = (await afterDamage(id, old))?.pieces ?? [];
+    if (first === undefined) throw new Error('the older plan was not read');
+    await markPiece(id, first, true);
+    expect(piecesOf(id)?.pieces.map((p) => p.mark?.lost)).toEqual([true, undefined, undefined]);
   });
 });
 
@@ -134,6 +200,7 @@ describe('a plan that cannot be trusted never says that a wallet is secured', ()
     [[{ label: 'x' }]],
     [[piece('  ', 'paper'), piece('b', 'b')]],
     [[piece('a', 'a', 'soon'), piece('b', 'b')]],
+    [[{ label: 'a', holder: 'a', lastVerified: null, mark: 'lost' }, piece('b', 'b')]],
     [[piece('Drive A', 'google:me'), piece('Drive B', 'google:me')]],
     [[piece('Drive A', 'google:me'), piece('Drive B', 'google:me'), piece('Paper', 'paper')]]
   ])('refuses the pieces %j', async (pieces) => {

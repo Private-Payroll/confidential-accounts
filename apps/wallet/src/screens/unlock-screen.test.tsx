@@ -202,7 +202,7 @@ const isWrittenDown = (message: unknown): boolean =>
 const press = async (channel: Opened, origin = ORIGIN) => {
   await saying('Who is asking');
   await settle();
-  /* Counted before the click: the write is not waited for by the answer, since a key that has gone cannot be un-given. */
+  /* Counted before the click, so the line that this press writes is the one waited for. */
   const written = aLineKeptFor(SECRET, origin);
   /* The keyring's button says what the page is let do with what it reads; an unlock's says it gives the key. */
   const keyringButton = document.querySelector('[data-approve][data-keyring]');
@@ -442,7 +442,7 @@ describe('THE SCREEN SAYS WHAT THEY WILL BE ABLE TO DO, NOT THAT A KEY MOVES', (
     expect(document.querySelectorAll('select')).toHaveLength(0);
     expect(document.querySelector('[data-address]')).toBeNull();
     const said = document.querySelector('[data-not-per-wallet]')?.textContent ?? '';
-    expect(said).toContain('the same key again if you ever have to rebuild this wallet');
+    expect(said).toContain('the same key again if you ever have to bring this wallet back with your 24 words');
     expect(said).toContain('somewhere that is not this website');
   });
 

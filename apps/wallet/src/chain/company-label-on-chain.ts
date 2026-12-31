@@ -3,6 +3,7 @@
 import { ContractState } from '@midnightntwrk/ledger-v9';
 import { countIn } from 'midnight-identity/profile/account-count';
 import {
+  governanceInAccountState,
   holdersInAccountState,
   seatsInAccountState,
   vaultsInAccountState
@@ -18,6 +19,7 @@ import {
 import type { ContractAuthority } from 'midnight-identity/profile/contract-authority';
 import { authorityIn } from 'midnight-identity/profile/contract-authority';
 import type {
+  AccountGovernance,
   AccountHolders,
   AccountPaymentFacts,
   AccountRoleEntry,
@@ -68,8 +70,13 @@ export async function vaultFieldsIn(serialized: Uint8Array): Promise<VaultLedger
 export type SeatsOnChain = AccountSeats;
 
 export type LabelOnAccount =
-  /** The account exists and carries this label; `seats` is who holds it, read in the same answer. */
-  | { readonly of: 'carries'; readonly label: CompanyLabel; readonly seats?: SeatsOnChain }
+  /** The account carries this label. In the same answer: who holds it, and what it asks for, null where that did not read. */
+  | {
+      readonly of: 'carries';
+      readonly label: CompanyLabel;
+      readonly seats?: SeatsOnChain;
+      readonly governance?: AccountGovernance | null;
+    }
   /** The indexer knows no contract at that address. */
   | { readonly of: 'no-account' }
   /** A contract is there and carries no label: not a company's account as this product deploys one. */
@@ -326,8 +333,34 @@ export async function labelReader(): Promise<(serialized: Uint8Array) => Company
   return (serialized) => labelInAccountState(fieldsOf(serialized));
 }
 
+/** The key the account keeps a policy change's approvals under, as the account's own `policyBarKey` makes it. */
+export type PolicyBarKeyRead = () => Promise<string>;
+
+/** The account's own `policyBarKey`, run in this wallet from the compiled contract it already loads. */
+export const barKeyOfTheContract: PolicyBarKeyRead = async () => {
+  const account = await import('vaults-contracts/account');
+  return hexOf32(account.pureCircuits.policyBarKey());
+};
+
+/** What the account asks for, or null: a number that does not read holds back neither the label nor who holds it. */
+async function governanceIn(
+  fields: Pick<Ledger, 'threshold' | 'thresholds'>,
+  barKey: PolicyBarKeyRead
+): Promise<AccountGovernance | null> {
+  try {
+    return governanceInAccountState(fields, await barKey());
+  } catch {
+    // Not known is an answer here: a deposit says it could not be read.
+    return null;
+  }
+}
+
 /** Reads the label the account at `account` carries. Never throws: a failed read is `unreadable`. */
-export async function labelOnAccount(account: AccountAddress, read: ContractStateHex): Promise<LabelOnAccount> {
+export async function labelOnAccount(
+  account: AccountAddress,
+  read: ContractStateHex,
+  barKey: PolicyBarKeyRead = barKeyOfTheContract
+): Promise<LabelOnAccount> {
   if (readAccountAddress(account) === null) return { of: 'unreadable', why: "that is not an account's address." };
   let hex: string | null;
   try {
@@ -340,7 +373,9 @@ export async function labelOnAccount(account: AccountAddress, read: ContractStat
     const bytes = bytesOf(hex);
     const fields = await accountFieldsIn(bytes);
     const label = labelInAccountState(fields);
-    return label === null ? { of: 'no-label' } : { of: 'carries', label, seats: seatsInAccountState(bytes, fields) };
+    if (label === null) return { of: 'no-label' };
+    const seats = seatsInAccountState(bytes, fields);
+    return { of: 'carries', label, seats, governance: await governanceIn(fields, barKey) };
   } catch (e) {
     return { of: 'unreadable', why: e instanceof Error ? e.message : 'the state did not read.' };
   }
@@ -366,15 +401,6 @@ export type HoldersOnChain =
   /** A contract is there and does not carry this label: not this company's account. */
   | { readonly of: 'other-label' }
   | { readonly of: 'unreadable'; readonly why: string };
-
-/** The key the account keeps a policy change's approvals under, as the account's own `policyBarKey` makes it. */
-export type PolicyBarKeyRead = () => Promise<string>;
-
-/** The account's own `policyBarKey`, run in this wallet from the compiled contract it already loads. */
-export const barKeyOfTheContract: PolicyBarKeyRead = async () => {
-  const account = await import('vaults-contracts/account');
-  return hexOf32(account.pureCircuits.policyBarKey());
-};
 
 /** Reads who holds the account at `account`, which must carry `label`, with the seat its deploy seated. Never throws. */
 export async function holdersOnChain(

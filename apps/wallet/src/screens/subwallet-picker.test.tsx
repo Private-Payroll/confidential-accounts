@@ -7,15 +7,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { piecesOf, placePieces } from '../accounts/pieces.js';
 import { nameAccount, namesOf, openAccount } from '../accounts/wallet-names.js';
-import { mapAsText } from '../components/piece-map.js';
+import { PieceMap } from '../components/piece-map.js';
 import { NETWORK } from '../config.js';
+import { openReceive } from '../testing/receive-opened.js';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '../testing/render.js';
 import { aFreshBrowser, aWalletHere, rowPut } from '../testing/wallets-here.js';
 import { Home } from './home.js';
 
 (globalThis as { Buffer?: unknown }).Buffer = PolyfillBuffer;
 
-const NOTICE = /If you lose this device, the money in this wallet is gone/;
+const NOTICE = 'This wallet has no way back yet.';
 
 const barName = (container: HTMLElement): string | null =>
   container.querySelector('[data-wallet-name]')?.textContent ?? null;
@@ -23,13 +24,10 @@ const ownerName = (container: HTMLElement): string | null =>
   container.querySelector('.wallet-owner strong')?.textContent ?? null;
 const hero = (container: HTMLElement): HTMLElement => container.querySelector<HTMLElement>('[data-hero]')!;
 
-function openReceive(): void {
-  fireEvent.click(screen.getByText('Receive'));
-}
 function closeReceive(): void {
   fireEvent.click(document.querySelector<HTMLElement>('[data-slot="dialog-close"]')!);
 }
-/** Open Receive, read, close — for the assertions that only need the value. */
+/** Open Receive, read, close, for the assertions that only need the value. */
 function inReceive<T>(read: () => T): T {
   openReceive();
   const value = read();
@@ -37,7 +35,7 @@ function inReceive<T>(read: () => T): T {
   return value;
 }
 
-/* The SHIELDED short form — the popup shows two addresses, so the
+/* The SHIELDED short form, the popup shows two addresses, so the
  * helpers say which one they read rather than trusting document order. */
 const shortAddress = (): string =>
   inReceive(() => document.querySelector('[data-addr="shielded"] .address-short')?.textContent ?? '');
@@ -101,7 +99,7 @@ describe('the picker after unlock, and instant switching', () => {
     expect(hero(container).getAttribute('data-account')).toBe('1');
     expect(hero(container).style.getPropertyValue('--wallet-hue')).not.toBe(hueBefore);
     expect(shortAddress()).not.toBe(before);
-    /* BOTH addresses become the other wallet's — an unshielded string left
+    /* BOTH addresses become the other wallet's, an unshielded string left
      * behind on a switch is the pay-into-the-wrong-wallet failure. */
     expect(shortNightAddress()).not.toBe(beforeNight);
     /* And the switch is announced for a screen reader. */
@@ -127,7 +125,7 @@ describe('the picker after unlock, and instant switching', () => {
 describe('the slots always exist and are always offered', () => {
   it('offers five up front and every one of the ten behind “Show more”, named or not', async () => {
     /* The recovery story: a fresh browser, the secret just rebuilt, NO names
-     * anywhere — and subwallet 7 with money in it must be reachable. */
+     * anywhere, and subwallet 7 with money in it must be reachable. */
     const secret = newSecret();
     await aWalletHere({ secret });
     renderHome(secret);
@@ -167,7 +165,7 @@ describe('the slots always exist and are always offered', () => {
 });
 
 describe('names are decoration, and they travel with the address', () => {
-  it('renaming shows on the bar, the picker, the address card — and empties back to the slot', async () => {
+  it('renaming shows on the bar, the picker, the address card, and empties back to the slot', async () => {
     const secret = newSecret();
     await aWalletHere({ secret });
     const { container } = renderHome(secret);
@@ -220,7 +218,7 @@ describe('names are decoration, and they travel with the address', () => {
     fireEvent.click(document.querySelector('[data-addr="shielded"] details summary')!);
     expect(screen.getByText(/The full shielded address of Rent \(subwallet 2\):/)).toBeTruthy();
     /* And what went to the clipboard is the full address shown in the
-     * reveal — the name decorates, the address is the value. */
+     * reveal: the name decorates, the address is the value. */
     const full = document.querySelector('[data-addr="shielded"] .address-full')?.textContent;
     expect(writeText).toHaveBeenCalledWith(full);
     expect(full).toMatch(new RegExp(`^mn_shield-addr_${NETWORK}1`));
@@ -259,7 +257,7 @@ describe('another account’s record is not this one’s', () => {
     expect(rows().some((r) => r.textContent?.includes('Savings'))).toBe(false);
   });
 
-  it('a damaged record is an absence, never a dead end — names are losable by design', async () => {
+  it('a damaged record is an absence, never a dead end: names are losable by design', async () => {
     const secret = newSecret();
     await rowPut(await aWalletHere({ secret }), WalletKinds.names, 'not names');
     const { container } = renderHome(secret);
@@ -283,15 +281,7 @@ describe('securing is about the secret, and the screen says so', () => {
     { label: 'Old laptop', holder: 'device:old' }
   ];
 
-  it('the standing notice says one set of pieces covers every subwallet', async () => {
-    const secret = newSecret();
-    await aWalletHere({ secret });
-    renderHome(secret);
-    expect(screen.getByText(NOTICE)).toBeTruthy();
-    expect(screen.getByText(/One set of pieces covers every subwallet/)).toBeTruthy();
-  });
-
-  it('the tick stays one tick — per secret, never per subwallet — and says it covers them all', async () => {
+  it('the tick stays one tick, per secret, never per subwallet, and says it covers them all', async () => {
     const secret = newSecret();
     await aWalletHere({ secret });
     await placePieces(secret, await splitSecret(secret, PLACEMENTS, 2), {
@@ -303,7 +293,7 @@ describe('securing is about the secret, and the screen says so', () => {
     switchTo('Subwallet 1');
     /* On a subwallet, the SAME record shows: the tick is a fact about the
      * secret, and switching wallets must not flicker it. */
-    expect(screen.getByText(/Account secured/)).toBeTruthy();
+    expect(screen.getByText('This wallet has recovery pieces')).toBeTruthy();
     expect(screen.getByText(/These pieces cover every subwallet too/)).toBeTruthy();
     expect(screen.queryByText(NOTICE)).toBeNull();
   });
@@ -351,7 +341,7 @@ describe('two wallets, one name, on the screen', () => {
   });
 });
 
-describe('the sheet is a snapshot, and renaming says so — the honest half (a)', () => {
+describe('the sheet is a snapshot, and renaming says so, the honest half (a)', () => {
   const PLACEMENTS: readonly Placement[] = [
     { label: 'My Google account', holder: 'google:me' },
     { label: 'Printed card', holder: 'paper' },
@@ -391,15 +381,25 @@ describe('the sheet is a snapshot, and renaming says so — the honest half (a)'
     expect(screen.queryByText(/out of date/)).toBeNull();
   });
 
-  it('mapAsText carries the names, their fixed slots, and the snapshot caveat', async () => {
+  /** The list as its button copies it. */
+  const copied = async (id: string, names = {}): Promise<string> => {
+    const plan = piecesOf(id);
+    if (plan === null) throw new Error('no plan was written down');
+    const written = vi.fn(async (_text: string) => undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: written } });
+    render(<PieceMap setup={plan} names={names} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy this list' }));
+    await waitFor(() => expect(written).toHaveBeenCalledOnce());
+    return written.mock.calls[0]?.[0] ?? '';
+  };
+
+  it('the copied list carries the names, their fixed slots, and that it is a snapshot', async () => {
     const secret = newSecret();
     await aWalletHere({ secret });
     await placePieces(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION);
     await nameAccount(walletIdOf(secret), 1, 'Client money');
     await nameAccount(walletIdOf(secret), 0, 'Everything');
-    const record = piecesOf(walletIdOf(secret));
-    expect(record).not.toBeNull();
-    const sheet = mapAsText(record!, namesOf(walletIdOf(secret)).accounts);
+    const sheet = await copied(walletIdOf(secret), namesOf(walletIdOf(secret)).accounts);
     expect(sheet).toContain('Wallet names on this account');
     expect(sheet).toContain('- Main wallet: “Everything”');
     expect(sheet).toContain('- Subwallet 1: “Client money”');
@@ -409,12 +409,11 @@ describe('the sheet is a snapshot, and renaming says so — the honest half (a)'
     expect(sheet).not.toMatch(/[A-Za-z0-9_-]{40,}/);
   });
 
-  it('mapAsText without names says nothing about names — no empty ceremony', async () => {
+  it('the copied list says nothing about names where none were given', async () => {
     const secret = newSecret();
     await aWalletHere({ secret });
     await placePieces(secret, await splitSecret(secret, PLACEMENTS, 2), VERIFICATION);
-    const record = piecesOf(walletIdOf(secret));
-    expect(mapAsText(record!)).not.toContain('Wallet names');
+    expect(await copied(walletIdOf(secret))).not.toContain('Wallet names');
   });
 });
 

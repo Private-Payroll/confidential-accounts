@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { newSecret } from '../keys/derivation.js';
-import { type TestBrowser, testBrowser } from './browser-store.test-support.js';
+import { type TestBrowser, testBrowser, testPasskey } from './browser-store.test-support.js';
 import { whenForgotten } from './index.js';
 
 let browser: TestBrowser;
@@ -18,7 +18,7 @@ it('hears the id of a wallet that a tab forgets, nothing else, and nothing after
   const stop = whenForgotten((id) => heard.push(id));
   const tab = browser.tab();
   const landed = (seen: readonly string[]) =>
-    tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [], seen });
+    tab.landWallet({ root: newSecret(), arrived: 'made', passkeys: [testPasskey('first')], seen });
   const first = await landed([]);
   const second = await landed([first]);
   await tab.forgetWallet(first);

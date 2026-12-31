@@ -12,6 +12,7 @@ import { cleanup, fireEvent, render, screen } from '../testing/render.js';
 
 vi.mock('./network-words.js', () => ({ NETWORK_LABEL: 'Midnight Preprod', FAUCET_NAME: null }));
 
+import { openReceive } from '../testing/receive-opened.js';
 import { aFreshBrowser } from '../testing/wallets-here.js';
 import { Home } from './home.js';
 
@@ -27,7 +28,7 @@ describe('the home screen on a network with no faucet', () => {
   it('the Receive popup tells where ordinary transfers pay, and names no faucet', () => {
     const secret = newSecret();
     render(<Home identity={identityFromSecret(secret)} secret={secret} />);
-    fireEvent.click(screen.getByText('Receive'));
+    openReceive();
     const popup = document.querySelector('[role="dialog"]')!;
     /* RED WHEN the faucet sentence is shown whatever the record says. */
     expect(popup.textContent).toMatch(/Ordinary NIGHT transfers pay here\./);
@@ -48,7 +49,7 @@ describe('the home screen on a network with no faucet', () => {
     );
     fireEvent.click(screen.getByText('Check the balance'));
     /* RED WHEN the title names the faucet whatever the record says. */
-    expect(screen.getByText('Unshielded NIGHT — ordinary transfers')).toBeTruthy();
+    expect(screen.getByText('Unshielded NIGHT: ordinary transfers')).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/faucet/i);
   });
 });

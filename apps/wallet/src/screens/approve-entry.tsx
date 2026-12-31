@@ -1,16 +1,17 @@
 /** What a window opened for a request shows while no wallet is open. */
 import type { Channel, ChannelState, ChannelWindow, NotAskedWhy } from 'midnight-identity/profile/channel';
 import { framingOf, listen } from 'midnight-identity/profile/channel';
+import { RequestError } from 'midnight-identity/profile/request';
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Button } from 'vaults-ui';
+import { Button, useText } from 'vaults-ui';
 
 import { forgetTheEnd, theEndHere } from '../actions/ended-here.js';
+import { AlreadyHaveAWallet } from '../components/bring-a-wallet.js';
 import { StatusAlert } from '../components/status.js';
 import { ErrorNote, Moon, StatusNote } from '../components/ui.js';
 import { EMBEDDER } from '../config.js';
 import { quietConsentFor } from '../framing.js';
-import { hrefOf } from '../routes.js';
 import type { Phase } from '../session.js';
 import { useSession } from '../session.js';
 import { AnswerHolders, type HoldersReader } from './answer-holders.js';
@@ -59,6 +60,9 @@ export interface ApproveEntryProps {
 const reloadThisPage = (): void => {
   window.location.reload();
 };
+
+/** Whether an ask was refused because its time had passed. */
+const ranOut = (why: Error): boolean => why instanceof RequestError && why.code === 'expired';
 
 /** Listens for the page's ask while the window is open: what has come of it, and the way to answer. */
 function useChannel(
@@ -137,6 +141,8 @@ export function ApproveEntry({
   if (end !== null && (channelState.of !== 'request' || channelState.request.nonce === end.ended.nonce)) {
     return <ActOver end={end} framed={framed} />;
   }
+  /* Out of time, perhaps while this wallet locked itself with the ask on the screen: said for what it is. */
+  if (channelState.of === 'refused' && ranOut(channelState.error)) return <AskRanOut />;
   /* A request this wallet refused on arrival has been answered already: it is said, never waited for. */
   if (framed && channelState.of === 'refused') return <RefusedOnArrival says={channelState.error.message} />;
   /* An ask this window has already answered is finished; it is not waited for again. */
@@ -168,6 +174,16 @@ function DidNotAsk({ why }: { readonly why: NotAskedWhy | null }): ReactNode {
         {why === null ? NOT_ASKED_UNNAMED : NOT_ASKED_SAYS[why]} Nothing has been sent and nothing has been signed. The
         page says what to do next.
       </p>
+    </>
+  );
+}
+
+function AskRanOut(): ReactNode {
+  const say = useText();
+  return (
+    <>
+      <h1 data-ask-ran-out>{say('ask.expired.title')}</h1>
+      <p className="lede">{say('ask.expired.says')}</p>
     </>
   );
 }
@@ -216,8 +232,8 @@ function NoWalletYet({
             : framed
               ? `${askedBy} is asking you for something, and there is `
               : `${askedBy} opened this window to ask you for something, and there is `}
-          nothing in this browser to answer with. Make one here — it takes one touch — and the question is still waiting
-          when you come back to it.
+          nothing in this browser to answer with. Make one here, with one touch, and the question is still waiting when
+          you come back to it.
         </p>
         <p className="muted small">
           {framed
@@ -241,37 +257,7 @@ function NoWalletYet({
         </div>
       </div>
 
-      <section className="card">
-        <h2>Already have a wallet?</h2>
-        <p className="muted small">
-          It is in the browser you made it in. A wallet made in another browser, or on another machine, is not in this
-          one — these are the two ways it gets here.
-        </p>
-        <div className="step">
-          <div className="dot" aria-hidden="true">
-            →
-          </div>
-          <div className="body">
-            <h2>
-              <a href={hrefOf('add-device')}>Move it onto this machine</a>
-            </h2>
-            <p className="muted small">Scan a code shown by a device that already has it, then compare two digits.</p>
-          </div>
-        </div>
-        <div className="step">
-          <div className="dot" aria-hidden="true">
-            →
-          </div>
-          <div className="body">
-            <h2>
-              <a href={hrefOf('recover')}>Recover it from pieces</a>
-            </h2>
-            <p className="muted small">
-              Gather enough of the pieces you placed, and the account comes back — even on a machine that never had it.
-            </p>
-          </div>
-        </div>
-      </section>
+      <AlreadyHaveAWallet inATab />
     </>
   );
 }

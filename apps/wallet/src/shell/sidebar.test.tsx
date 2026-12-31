@@ -135,7 +135,7 @@ describe('a ceremony has no way out of itself', () => {
   it('a flow gets no sidebar and no fold control', async () => {
     await unlocked();
     window.location.hash = '#/secure';
-    await screen.findByText('Cut the account into pieces');
+    await screen.findByText('Cut the wallet into pieces');
     expect(sidebar()).toBeNull();
     expect(trigger()).toBeNull();
   });
@@ -148,7 +148,7 @@ describe('a ceremony has no way out of itself', () => {
     await waitFor(() => expect(localStorage.getItem('identity-ui:rail')).toBe('collapsed'));
 
     window.location.hash = '#/secure';
-    await screen.findByText('Cut the account into pieces');
+    await screen.findByText('Cut the wallet into pieces');
 
     /* Nothing that listens for the key is on the page. */
     expect(document.querySelector('[data-slot="sidebar-wrapper"]')).toBeNull();
@@ -160,7 +160,7 @@ describe('a ceremony has no way out of itself', () => {
     expect(localStorage.getItem('identity-ui:rail')).toBe('collapsed');
     expect(sidebar()).toBeNull();
     expect(document.querySelectorAll('nav[aria-label="Places"]')).toHaveLength(0);
-    expect(screen.getByText('Cut the account into pieces')).toBeTruthy();
+    expect(screen.getByText('Cut the wallet into pieces')).toBeTruthy();
   });
 });
 

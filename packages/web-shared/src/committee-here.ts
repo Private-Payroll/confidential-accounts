@@ -9,6 +9,7 @@ import type { DirectorySeat } from 'vaults-core/midnight/seat-directory.js';
 import { sameCommittee, sameCommitteeKey } from 'vaults-core/midnight/vault-committee.js';
 
 import type { CommitteeReads } from './committee-reads.js';
+import { oneIsEnough } from './one-key.js';
 
 /** A change of the super admins in progress, as their own signed proposal names it: the committee, its threshold, and each
  * contract it moves with the counter it moves from. */
@@ -154,31 +155,25 @@ export function superAdminsShown(
   return { shown, iAmOne: shown.some((x) => x.mine) };
 }
 
-/** Said on every device while the account's committee holds one key: never a refusal, the company's own choice. */
-export const ONE_SUPER_ADMIN_LEFT =
-  "only one super admin's key holds the company's contracts. If that key is lost, " +
-  'nobody can ever change who holds them again. Add another super admin while you can.';
+/** Which of a committee's dangers holds: one lost key strands it, one of several can act alone, or every one is needed. */
+export type CommitteeWarning = 'one-left' | 'one-enough' | 'every-needed';
 
-/** Said on every device while the account's committee needs every one of its keys: never a refusal, the company's own choice. */
-export const EVERY_SUPER_ADMIN_NEEDED =
-  "every super admin's key is needed to change who holds the company's contracts. If any one " +
-  'of them is lost, nobody can ever change who holds them again. Add another super admin, or need fewer of them, while you can.';
-
-/** The warning for a committee one lost key would strand (a lone key, or a threshold of its size), or null; never a refusal. */
+/** The warning for a committee, by a name that each screen has its own words for, or null; never a refusal. */
 export function committeeWarning(c: {
   readonly committee: readonly unknown[];
   readonly threshold: number;
-}): string | null {
-  if (c.committee.length === 1) return ONE_SUPER_ADMIN_LEFT;
-  return c.committee.length > 1 && c.threshold >= c.committee.length ? EVERY_SUPER_ADMIN_NEEDED : null;
+}): CommitteeWarning | null {
+  if (c.committee.length === 1) return 'one-left';
+  if (c.committee.length > 1 && oneIsEnough(c.threshold)) return 'one-enough';
+  return c.committee.length > 1 && c.threshold >= c.committee.length ? 'every-needed' : null;
 }
 
 /** The super admins and the company's contracts as a device shows them: `superAdminsHere`, each key shown, and the warning. */
 export interface SuperAdminsSeen extends SuperAdminsHere {
   readonly shown: readonly SuperAdminShown[];
   readonly iAmOne: boolean;
-  /** `committeeWarning` of the account's committee: one key left, or every key needed; or null. */
-  readonly warning: string | null;
+  /** `committeeWarning` of the account's committee. */
+  readonly warning: CommitteeWarning | null;
 }
 
 /** What every device shows of the super admins: `superAdminsHere`, each key shown, and `committeeWarning`; it refuses

@@ -6,7 +6,7 @@ import { withinItsTime } from 'vaults-core/midnight/payer-time.js';
 
 import { NETWORK } from '../config.js';
 import { nameOf } from '../lib/failure-text.js';
-import { balancesTold, savedFigure } from './balances-told.js';
+import { balancesTold, savedFigures } from './balances-told.js';
 import { acrossAs, madeAgain } from './errors-across.js';
 import { finishedCallSent } from './finished-call-sent.js';
 import type { WalletDoors } from './opened-wallet.js';
@@ -138,7 +138,7 @@ export function startWalletWorker(
   } = {
     balances: ({ account, part }, { tell, hear, wallet }) =>
       balancesTold(() => wallet(account), part, tell, new Promise((resolve) => hear(resolve))),
-    saved: (what, { identity }) => savedFigure(identity, what),
+    saved: (what, { identity }) => savedFigures(identity, what),
     send: async (what, by) => paymentMade(what, by, pretend),
     'sends-followed': followsSends(liveChain),
     'look-once-more': (send) => lookedAtOnceMore(send, liveChain),

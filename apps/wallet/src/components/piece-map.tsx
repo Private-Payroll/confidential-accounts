@@ -1,18 +1,14 @@
-// Where a wallet's pieces are, for the screens where the wallet itself may not open. It says nothing of being safe.
+/** Where a wallet's pieces are, for the screens where the wallet itself may not open. It says nothing of being safe. */
+import { pieceIsLost, piecesLeft } from 'midnight-identity/store';
 import type { ReactNode } from 'react';
+import { useText } from 'vaults-ui';
 
-import type { PlacedPiece, SecuredSetup } from '../accounts/pieces.js';
+import type { PlacedPiece, PlacedSet, SecuredSetup } from '../accounts/pieces.js';
 import { defaultNameOf } from '../accounts/subwallets.js';
+import { day } from '../lib/day.js';
+import { RowItem, RowItems } from './rows.js';
+import { StatusAlert } from './status.js';
 import { CopyButton } from './ui.js';
-
-export const day = (ms: number): string =>
-  new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-
-export const verifiedWords = (lastVerified: number | 'never' | null): string => {
-  if (lastVerified === null) return 'unknown — can\u2019t be checked';
-  if (lastVerified === 'never') return 'not yet checked';
-  return `checked ${day(lastVerified)}`;
-};
 
 /** The accounts somebody named; the others need no sheet to come back. */
 const namedWallets = (
@@ -24,43 +20,78 @@ const namedWallets = (
     .sort((a, b) => a.account - b.account);
 
 const FILE_NAME = 'where-my-pieces-are';
-const SNAPSHOT_CAVEAT =
-  'This sheet is a snapshot: names given or changed after it was made are not on ' +
-  'it. After renaming a wallet, print it again.';
 
-export const mapAsText = (setup: SecuredSetup, names: Readonly<Record<string, string>> = {}): string =>
-  [
-    `Where the pieces of this account are (any ${setup.threshold} of ${setup.pieces.length} recover it):`,
-    ...(setup.partial ? ['  (a partial list — these are the pieces used to recover; there may be others)'] : []),
-    ...setup.pieces.map((p) => `  - ${p.label} (${p.holder})`),
-    ...setup.superseded.flatMap((old, i) => [
-      `Earlier set ${i + 1} — replaced, but its pieces still work (any ${old.threshold} of ${old.pieces.length}):`,
-      ...old.pieces.map((p) => `  - ${p.label} (${p.holder})`)
-    ]),
-    ...(namedWallets(names).length > 0
-      ? [
-          `Wallet names on this account, as of ${day(Date.now())} (the wallets themselves ` +
-            'always come back with the account; only these labels live nowhere else):',
-          ...namedWallets(names).map((entry) => `  - ${defaultNameOf(entry.account)}: “${entry.name}”`),
-          SNAPSHOT_CAVEAT
-        ]
-      : [])
+type Say = ReturnType<typeof useText>;
+
+/** What the person last said of a piece, or when its place was last asked for it. */
+function markWords(say: Say, piece: PlacedPiece): string {
+  const { mark, lastVerified } = piece;
+  if (mark !== undefined && pieceIsLost(piece)) return say('way-back.lost-on', { day: day(mark.at) });
+  if (mark !== undefined && !mark.lost) return say('way-back.found-on', { day: day(mark.at) });
+  if (lastVerified === null) return say('piece.unknown');
+  return lastVerified === 'never' ? say('piece.not-yet') : say('piece.checked', { day: day(lastVerified) });
+}
+
+/** What a person is told of a plan: how many bring the wallet back, and how many are left once some are lost. */
+export const planWords = (say: Say, set: PlacedSet): string => {
+  const [need, all, left] = [set.threshold, set.pieces.length, piecesLeft(set)];
+  return left < all ? say('way-back.pieces-left', { need, all, left }) : say('way-back.pieces-some', { need, all });
+};
+
+/** The list as text, for a copy that outlives this browser. */
+const mapAsText = (say: Say, setup: SecuredSetup, names: Readonly<Record<string, string>>): string => {
+  const line = (piece: PlacedPiece): string =>
+    `  - ${piece.label} (${piece.holder})${pieceIsLost(piece) ? `, ${markWords(say, piece)}` : ''}`;
+  const named = namedWallets(names);
+  return [
+    `${say('map.title')}. ${planWords(say, setup)}`,
+    ...(setup.partial ? [`  ${say('way-back.partial')}`] : []),
+    ...setup.pieces.map(line),
+    ...setup.superseded.flatMap((old) => [planWords(say, old), ...old.pieces.map(line)]),
+    ...(named.length === 0
+      ? []
+      : [
+          `${say('map.names')}, ${day(Date.now())}. ${say('map.names-why')}`,
+          ...named.map((entry) => `  - ${defaultNameOf(entry.account)}: “${entry.name}”`),
+          say('map.snapshot')
+        ])
   ].join('\n');
+};
 
-/** Each piece: where it is, and when its place was last asked for it. */
-export function PieceRows({ pieces }: { readonly pieces: readonly PlacedPiece[] }): ReactNode {
+/** Whether the name of the place says who keeps it, so that it is not said twice. */
+const namesItsHolder = ({ label, holder }: PlacedPiece): boolean => label.toLowerCase().includes(holder.toLowerCase());
+
+/** Each piece: where it is, and what is known of it. @param action what may be done about one, where anything may. */
+export function PieceRows({
+  pieces,
+  action
+}: {
+  readonly pieces: readonly PlacedPiece[];
+  readonly action?: (piece: PlacedPiece) => ReactNode;
+}): ReactNode {
+  const say = useText();
   return (
-    <div>
+    <RowItems>
       {pieces.map((piece) => (
-        <div className="piece-row" key={`${piece.holder}:${piece.label}`}>
-          <span className="who">{piece.label}</span>
-          {piece.holder !== piece.label && <span className="faint small">{piece.holder}</span>}
-          <span className={typeof piece.lastVerified === 'number' ? 'verified' : 'verified never'}>
-            {verifiedWords(piece.lastVerified)}
-          </span>
+        <div key={piece.which ?? `${piece.holder}:${piece.label}`} data-piece>
+          <RowItem
+            className="px-0"
+            title={piece.label}
+            subtitle={
+              <>
+                {!namesItsHolder(piece) && <span className="block">{piece.holder}</span>}
+                <span
+                  className={typeof piece.lastVerified === 'number' && !pieceIsLost(piece) ? undefined : 'text-warn'}
+                >
+                  {markWords(say, piece)}
+                </span>
+              </>
+            }
+            trailing={action?.(piece)}
+          />
         </div>
       ))}
-    </div>
+    </RowItems>
   );
 }
 
@@ -72,49 +103,47 @@ export function PieceMap({
   /** The accounts' names, for the sheet that is printed: they live nowhere else. */
   readonly names?: Readonly<Record<string, string>>;
 }): ReactNode {
+  const say = useText();
+  const older = setup.superseded.flatMap((old) => old.pieces.map((p) => p.label)).join('; ');
+  const text = mapAsText(say, setup, names);
   return (
-    <section className="card" aria-label="Where your pieces are">
-      <h2>Where your pieces are</h2>
+    <section className="card" aria-label={say('map.title')}>
+      <h2>{say('map.title')}</h2>
       <p className="muted small">
-        {setup.partial
-          ? `This account was put back from these ${setup.pieces.length} pieces, and any ` +
-            `${setup.threshold} of them do it again. It is a partial list — these are ` +
-            'the pieces that were used; there may be others this browser does not know ' +
-            'about. Take a copy — this browser is the only place it is written.'
-          : `This account was secured. Any ${setup.threshold} of these ${setup.pieces.length} pieces ` +
-            'put it back. Take a copy of this list — this browser is the only place it is written.'}
+        {piecesLeft(setup) < setup.pieces.length
+          ? planWords(say, setup)
+          : say(setup.partial ? 'map.partial' : 'map.whole', { need: setup.threshold, all: setup.pieces.length })}
       </p>
       <PieceRows pieces={setup.pieces} />
       {setup.superseded.length > 0 && (
         <p className="warn-text small" style={{ marginTop: '0.75rem' }}>
-          {setup.superseded.length === 1
-            ? 'An earlier, replaced set also still works: '
-            : 'Earlier, replaced sets also still work, including: '}
-          {setup.superseded.flatMap((old) => old.pieces.map((p) => p.label)).join('; ')}. Replaced pieces cannot be
-          switched off.
+          {say('map.older', { count: setup.superseded.length, places: older })}
         </p>
       )}
       {namedWallets(names).length > 0 && (
         <div style={{ marginTop: '0.75rem' }}>
-          <h2 style={{ fontSize: '0.95rem' }}>Wallet names on this account</h2>
+          <h2 style={{ fontSize: '0.95rem' }}>{say('map.names')}</h2>
           <p className="faint small" style={{ margin: '0.15rem 0 0.35rem' }}>
-            The wallets themselves always come back with the account; only these labels live nowhere else.{' '}
-            {SNAPSHOT_CAVEAT}
+            {say('map.names-why')} {say('map.snapshot')}
           </p>
-          {namedWallets(names).map((entry) => (
-            <div className="piece-row" key={entry.account}>
-              <span className="who">{defaultNameOf(entry.account)}</span>
-              <span className="faint small">“{entry.name}”</span>
-            </div>
-          ))}
+          <RowItems>
+            {namedWallets(names).map((entry) => (
+              <RowItem
+                key={entry.account}
+                className="px-0"
+                title={defaultNameOf(entry.account)}
+                subtitle={`“${entry.name}”`}
+              />
+            ))}
+          </RowItems>
         </div>
       )}
       <div style={{ marginTop: '0.75rem' }}>
-        <CopyButton text={mapAsText(setup, names)} label="Copy this list" />{' '}
+        <CopyButton text={text} label={say('map.copy')} />{' '}
         <button
           type="button"
           onClick={() => {
-            const url = URL.createObjectURL(new Blob([mapAsText(setup, names)], { type: 'text/plain' }));
+            const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
             const a = document.createElement('a');
             a.href = url;
             a.download = `${FILE_NAME}.txt`;
@@ -122,9 +151,33 @@ export function PieceMap({
             URL.revokeObjectURL(url);
           }}
         >
-          Download it
+          {say('map.download')}
         </button>
       </div>
     </section>
+  );
+}
+
+/** The sets put away: cutting a fresh one adds a way in and never removes one. */
+export function OldSets({ older }: { readonly older: SecuredSetup['superseded'] }): ReactNode {
+  const say = useText();
+  if (older.length === 0) return null;
+  return (
+    <StatusAlert tone="warning" role={null} className="mt-4" title={say('way-back.older', { count: older.length })}>
+      <p className="m-0">{say('way-back.older-why')}</p>
+      {older.map((old) => (
+        <p
+          className="mt-2 mb-0 text-xs text-muted-foreground"
+          key={`${old.supersededAt} ${old.setId ?? old.rebuiltAt}`}
+        >
+          {say('way-back.older-set', {
+            day: day(old.supersededAt),
+            need: old.threshold,
+            all: old.pieces.length,
+            places: old.pieces.map((piece) => piece.label).join('; ')
+          })}
+        </p>
+      ))}
+    </StatusAlert>
   );
 }

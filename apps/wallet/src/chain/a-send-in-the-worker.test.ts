@@ -2,10 +2,13 @@
 /** A payment made in the worker, from the screen's side: its yes, its record, and what is told when either side ends. */
 import { InMemoryTransactionHistoryStorage, WalletFacade } from '@midnightntwrk/wallet-sdk';
 import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation';
+import { testPasskey } from 'midnight-identity/store/browser-store.test-support';
 import { openTheStore, walletStore } from 'vaults-web-shared/the-wallets-store.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { NETWORK } from '../config.js';
+import type { Proved } from '../session/proved.js';
+import { provedFor } from '../testing/a-passkey-that-answers.js';
 import { aWalletHere, type WalletHere } from './a-wallet-on-a-stand-in.test-support.js';
 import { aWorkerHere, type WorkerHere } from './a-worker-in-this-process.test-support.js';
 import { NIGHT_UNSHIELDED_RAW } from './balance-state.js';
@@ -22,6 +25,10 @@ import { type WalletWorker, walletWorker } from './wallet-worker-client.js';
 let here: WalletHere;
 let workers: WorkerHere[];
 let handedOver: unknown[];
+/** The passkey, asked for the one payment of each test. */
+let yes: Proved<'send'>;
+/** Whether the wallet a passkey was asked in is open still. */
+let stillOpen: boolean;
 /** What the network answers a payment handed to it. */
 let network: () => Promise<never>;
 const neverAnswers = (): Promise<never> => new Promise(() => undefined);
@@ -30,7 +37,8 @@ beforeEach(async () => {
   here = aWalletHere();
   const store = openTheStore(() => here.browser.factory);
   await store.ready();
-  await store.landWallet({ root: here.secret, arrived: 'made', passkeys: [], seen: [] });
+  await store.landWallet({ root: here.secret, arrived: 'made', passkeys: [testPasskey('cred-0')], seen: [] });
+  yes = await provedFor(here.open.walletId, 'send');
   workers = [];
   handedOver = [];
   network = neverAnswers;
@@ -174,8 +182,8 @@ describe('a payment the person confirms', () => {
     const confirm = await once('confirm');
     expect(confirm).toMatchObject({ facts: { stars: 1_000n, nightBefore: 12_000n, readBack: 'transaction' } });
     expect(await recorded()).toEqual([]);
-    sending.confirm();
-    sending.confirm();
+    sending.confirm(yes);
+    sending.confirm(yes);
     await vi.waitFor(() => expect(handedOver).toHaveLength(1), 5_000);
     /* RED WHEN: a payment leaves with no record of it, or before the screen's side said yes. */
     expect(steps).toEqual([
@@ -190,7 +198,7 @@ describe('a payment the person confirms', () => {
     const { sending, once } = aSending(theWorker(), recordsHere());
     await once('confirm');
     vi.spyOn(InMemoryTransactionHistoryStorage.prototype, 'serialize').mockRejectedValue(new Error('no room'));
-    sending.confirm();
+    sending.confirm(yes);
     await vi.waitFor(() => expect(handedOver).toHaveLength(1), 5_000);
     /* RED WHEN: nothing says that the next opening will count this payment's coins as free. */
     await vi.waitFor(async () => expect(await recorded()).toEqual([expect.objectContaining({ unsaved: true })]));
@@ -201,8 +209,8 @@ describe('a payment the person confirms', () => {
     const same = plan();
     const { sending, once } = aSending(theWorker(), full, { of: same });
     await once('confirm');
-    sending.confirm();
-    sending.confirm();
+    sending.confirm(yes);
+    sending.confirm(yes);
     await once('refused');
     const again = { recipientBech32: recipientBech32(same.recipient), stars: same.stars };
     /* RED WHEN: a second press leaves a note nothing ends, and the payment is refused until the page is loaded again. */
@@ -214,7 +222,7 @@ describe('a payment the person confirms', () => {
     const full = { ...kept, write: () => Promise.reject(new Error('the disk is full')) };
     const { sending, once } = aSending(theWorker(), full);
     await once('confirm');
-    sending.confirm();
+    sending.confirm(yes);
     /* RED WHEN: a payment no record could be kept of leaves all the same. */
     expect(await once('refused')).toMatchObject({ code: 'not-saved', details: 'the disk is full' });
     expect(handedOver).toEqual([]);
@@ -234,7 +242,7 @@ describe('a payment the person confirms', () => {
     );
     const first = aSending(worker, kept, { of: same });
     await first.once('confirm');
-    first.sending.confirm();
+    first.sending.confirm(yes);
     await first.once('working', 'proving');
     first.sending.detach();
     const second = aSending(worker, kept, { of: same });
@@ -255,14 +263,57 @@ describe('a payment the person confirms', () => {
   });
 });
 
+describe('a passkey', () => {
+  it.each([
+    ['asked for something else', () => provedFor(here.open.walletId, 'make-pieces')],
+    ['of a wallet closed since', () => provedFor(here.open.walletId, 'send', () => stillOpen)],
+    [
+      'used already',
+      async () => {
+        const spent = await provedFor(here.open.walletId, 'send');
+        spent.use('send', here.open.walletId);
+        return spent;
+      }
+    ]
+  ])('%s sends nothing, and the payment may still be confirmed or left', async (_, asked) => {
+    stillOpen = true;
+    const wrong = await asked();
+    stillOpen = false;
+    const { sending, once } = aSending(theWorker(), recordsHere());
+    await once('confirm');
+    // @ts-expect-error -- a screen that forgets the passkey does not compile
+    expect(() => sending.confirm()).toThrow();
+    // @ts-expect-error -- nor does one that hands on a passkey asked for something else
+    expect(() => sending.confirm(wrong)).toThrow(/nothing was done/u);
+    /* RED WHEN: a payment leaves with no passkey asked for it. */
+    expect(handedOver).toEqual([]);
+    sending.confirm(yes);
+    await vi.waitFor(() => expect(handedOver).toHaveLength(1), 5_000);
+  });
+});
+
 describe('a screen that is left', () => {
+  it('at its confirm card by a lock has its coins given back, and nothing is sent', async () => {
+    const worker = theWorker();
+    const { sending, once } = aSending(worker, recordsHere());
+    await once('confirm');
+    /* The wallet's worker is told to stop before the screen that is put away with it says anything. */
+    const stopping = locked(worker);
+    sending.detach();
+    await Promise.all([stopping, sending.ended]);
+    /* RED WHEN: the coins of a payment nobody confirmed stay set aside after the wallet locked itself. */
+    expect(handedOver).toEqual([]);
+    expect(await recorded()).toEqual([]);
+    expect(await canSpend()).toBe(12_000n);
+  });
+
   it('before Confirm gives the coins back and lets go of the wallet', async () => {
     const worker = theWorker();
     const kept = recordsHere();
     const { sending, once } = aSending(worker, kept);
     await once('confirm');
     sending.detach();
-    sending.confirm();
+    sending.confirm(yes);
     /* RED WHEN: the wallet of a payment nobody will confirm runs on, so it is never saved. */
     await vi.waitFor(async () => expect(await here.row()).toBeDefined(), 5_000);
     await worker.stop();
@@ -276,7 +327,7 @@ describe('a screen that is left', () => {
     const kept = recordsHere();
     const { sending, states, once } = aSending(theWorker(), kept);
     await once('confirm');
-    sending.confirm();
+    sending.confirm(yes);
     sending.detach();
     const told = states.length;
     /* RED WHEN: leaving the screen stops a payment the person confirmed. */
@@ -313,7 +364,7 @@ describe('a wallet locked in the middle of a payment', () => {
     const { sending, once } = aSending(worker, kept, {
       heard: (state) => {
         step(state.name === 'working' ? `working ${state.stage}` : state.name);
-        if (state.name === 'confirm') sending.confirm();
+        if (state.name === 'confirm') sending.confirm(yes);
       }
     });
     await vi.waitFor(() => expect(stopping).toHaveLength(1), 10_000);
@@ -340,7 +391,7 @@ describe('a wallet locked in the middle of a payment', () => {
     const { sending, once } = aSending(theWorker(), kept, {
       heard: (state) => {
         if (state.name === 'working') step(`working ${state.stage}`);
-        if (state.name === 'confirm') sending.confirm();
+        if (state.name === 'confirm') sending.confirm(yes);
       }
     });
     /* RED WHEN: a payment that may have left is told as not sent, or one that did not as if it had. */
@@ -365,7 +416,7 @@ it('a worker that dies as the record is written, before the yes, has sent nothin
   };
   const { sending, once } = aSending(theWorker(), dying);
   await once('confirm');
-  sending.confirm();
+  sending.confirm(yes);
   /* RED WHEN: a payment that got no yes is told as one that may have left, or its record goes on refusing the next. */
   expect(await once('refused')).toMatchObject({ message: expect.stringContaining('Nothing was sent') });
   await vi.waitFor(async () => expect(await recorded()).toEqual([]), 5_000);
@@ -387,7 +438,7 @@ it('a wallet forgotten in another tab as the yes is given sends nothing', async 
   };
   const { sending, once } = aSending(theWorker(), forgetting);
   await once('confirm');
-  sending.confirm();
+  sending.confirm(yes);
   /* RED WHEN: a yes sends from a wallet that is ending. */
   expect(await once('refused')).toMatchObject({ code: 'not-saved' });
   expect(written).toHaveBeenCalledWith(1);
@@ -415,10 +466,14 @@ it('a rehearsal runs in the worker on a chain of its own, and touches neither th
   const worker = theWorker();
   const pretend = { name: 'one', scenario: 'ordinary' } as const;
   const states: SendState[] = [];
-  const sending = startSend({ account: 0, worker: () => worker, pretend }, plan(), (state) => {
-    states.push(state);
-    if (state.name === 'confirm') sending.confirm();
-  });
+  const sending = startSend(
+    { account: 0, walletId: here.open.walletId, worker: () => worker, pretend },
+    plan(),
+    (state) => {
+      states.push(state);
+      if (state.name === 'confirm') sending.confirm(yes);
+    }
+  );
   await vi.waitFor(() => expect(states.at(-1)?.name).toBe('sent'), 20_000);
   worker.endPretend('one');
   await worker.stop();

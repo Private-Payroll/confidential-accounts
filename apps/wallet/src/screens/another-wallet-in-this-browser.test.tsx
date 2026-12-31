@@ -5,13 +5,16 @@ import { identityFromSecret, newSecret } from 'midnight-identity/keys/derivation
 import { GIVEN_NAME, REGISTRY } from 'midnight-identity/profile/attributes';
 import type { ChannelWindow } from 'midnight-identity/profile/channel';
 import { emptyProfile, selfAssert } from 'midnight-identity/profile/model';
-import { WalletKinds } from 'midnight-identity/store';
+import { parseAsk } from 'midnight-identity/profile/request';
+import { loadProfile } from 'midnight-identity/profile/store';
+import { StorageError, WalletKinds } from 'midnight-identity/store';
 import type { TestBrowser } from 'midnight-identity/store/browser-store.test-support';
 import { accountAddressFrom, companyLabelFrom } from 'vaults-core/testing/branded-ids.js';
 import { walletStore } from 'vaults-web-shared/the-wallets-store.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { openWallet } from '../accounts/wallets-held.js';
+import { approveBeforeThePasskey } from '../framing.js';
 import { rememberSignIn, walletSignedInTo, whyNotThisWallet } from '../lib/signed-in-here.js';
 import { messageFrom } from '../testing/a-message.js';
 import { found } from '../testing/found.js';
@@ -68,7 +71,7 @@ const ask = (kind: 'sign-in' | 'unlock') => ({
 type Wallet = Awaited<ReturnType<typeof twoWallets>>['first'];
 
 /** Opens the approval screen for `wallet`, as the open wallet, with `kind` asked. */
-async function asked(wallet: Wallet, kind: 'sign-in' | 'unlock') {
+async function showing(wallet: Wallet, kind: 'sign-in' | 'unlock') {
   cleanup();
   openWallet(wallet.id);
   const opener = watchedOpener();
@@ -96,6 +99,12 @@ async function asked(wallet: Wallet, kind: 'sign-in' | 'unlock') {
     h(messageFrom(opener, ORIGIN, ask(kind)));
   }
   await settled(20);
+  return { opener };
+}
+
+/** The same, ready to be pressed. */
+async function asked(wallet: Wallet, kind: 'sign-in' | 'unlock') {
+  const { opener } = await showing(wallet, kind);
   expect(document.querySelector('[data-unopenable-why]'), 'the screen stopped on the stored details').toBeNull();
   const label = kind === 'sign-in' ? `Sign in to ${ORIGIN}` : `Give ${ORIGIN} the key`;
   return { opener, button: found(screen.getByText(label).closest('button')) };
@@ -155,7 +164,7 @@ describe('a wallet whose OWN record will not open', () => {
     await screen.findByText('Some saved details cannot be opened');
     expect(document.querySelector('[data-unopenable-why]')?.textContent).toContain('damaged');
     /* RED WHEN: a person whose details cannot be read is told nothing that ends it. */
-    expect(screen.getByText(/^To go on, first make recovery pieces/u)).toBeTruthy();
+    expect(document.querySelector('[data-start-details-afresh]')).not.toBeNull();
     expect(document.querySelector('[data-add]')).toBeNull();
     expect(await rowKept(first.id, WalletKinds.profile)).toBe('damaged');
   });
@@ -165,7 +174,105 @@ describe('a wallet whose OWN record will not open', () => {
     await rowPut(first.id, WalletKinds.profile, 'damaged');
     render(<Approve identity={first.identity} secret={first.secret} now={() => NOW} embedder={ORIGIN} />);
     await screen.findByText('Nothing has been shared');
-    expect(screen.getByText(/^To go on, first make recovery pieces/u)).toBeTruthy();
+    expect(document.querySelector('[data-start-details-afresh]')).not.toBeNull();
+  });
+});
+
+describe('details that cannot be read are started afresh', () => {
+  const press = (which: string): void => {
+    fireEvent.click(found(document.querySelector(which), which));
+  };
+  /** The first wallet with details that do not read, its profile on the screen. */
+  async function unread() {
+    const { first, second } = await twoWallets();
+    await keepDetails(second.secret, founder());
+    await rowPut(first.id, WalletKinds.profile, 'damaged');
+    return { first, second };
+  }
+
+  it('only after one yes, given beside what is lost, and nothing else kept here is touched', async () => {
+    const { first, second } = await unread();
+    const seconds = await rowKept(second.id, WalletKinds.profile);
+    const wallets = walletStore()
+      .wallets()
+      .map((w) => w.id);
+    render(<ProfileScreen secret={first.secret} />);
+    await screen.findByText('Some saved details cannot be opened');
+    press('[data-start-details-afresh]');
+    /* RED WHEN: the yes is asked without saying what goes, or that it does not come back. */
+    expect(document.querySelector('[data-details-lost]')?.textContent).toMatch(
+      /cannot be undone.*history of what you/u
+    );
+    press('[data-start-details-no]');
+    await settled();
+    /* RED WHEN: anything goes before the yes, or though the person said no. */
+    expect(await rowKept(first.id, WalletKinds.profile)).toBe('damaged');
+    press('[data-start-details-afresh]');
+    press('[data-start-details-yes]');
+    await screen.findByText('First name');
+    expect(document.querySelector('[data-add]')).not.toBeNull();
+    expect(await loadProfile(walletStore().of(first.id))).toEqual({ of: 'none' });
+    /* RED WHEN: another wallet's details, or a wallet, go with them. */
+    expect(await rowKept(second.id, WalletKinds.profile)).toEqual(seconds);
+    expect(
+      walletStore()
+        .wallets()
+        .map((w) => w.id)
+    ).toEqual(wallets);
+  });
+
+  it('in the approval window, where an ask approved before the passkey then waits for a press', async () => {
+    const { first } = await unread();
+    approveBeforeThePasskey(parseAsk(ask('sign-in'), ORIGIN, NOW));
+    const { opener } = await showing(first, 'sign-in');
+    press('[data-start-details-afresh]');
+    press('[data-start-details-yes]');
+    await screen.findByText(`Sign in to ${ORIGIN}`);
+    await settled(20);
+    /* RED WHEN: a site is answered at once though the record that would have warned of another site was just deleted. */
+    expect(opener.sent).toHaveLength(1);
+    fireEvent.click(screen.getByText(`Sign in to ${ORIGIN}`));
+    await afterTheAnswer(opener);
+    expect((await detailsOf(first.secret)).grants.flatMap((g) => g.disclosures)).toHaveLength(1);
+  });
+
+  it('never where a newer wallet wrote them, nor where they could not be read for the moment', async () => {
+    const { first } = await twoWallets();
+    await keepDetails(first.secret, founder());
+    const of = walletStore().of.bind(walletStore());
+    const read = vi.spyOn(walletStore(), 'of');
+    for (const code of ['newer', 'held-up', 'refused', 'full', 'gone'] as const) {
+      read.mockImplementation((id) => ({
+        ...of(id),
+        read: () => Promise.reject(new StorageError(code, 'a test refuses'))
+      }));
+      render(<ProfileScreen secret={first.secret} />);
+      await screen.findByText('Some saved details cannot be opened');
+      /* RED WHEN: whole details are offered for deletion, because a newer wallet wrote them or a disk was busy. */
+      expect(document.querySelector('[data-start-details-afresh]'), code).toBeNull();
+      expect(document.querySelector('[data-unopenable-why]')?.textContent).not.toContain('damaged');
+      cleanup();
+    }
+    read.mockRestore();
+  });
+
+  it('says so where they could not be, and offers it again', async () => {
+    const { first } = await unread();
+    render(<ProfileScreen secret={first.secret} />);
+    await screen.findByText('Some saved details cannot be opened');
+    press('[data-start-details-afresh]');
+    const of = walletStore().of.bind(walletStore());
+    const refusing = vi.spyOn(walletStore(), 'of').mockImplementation((id) => ({
+      ...of(id),
+      change: () => Promise.reject(new StorageError('held-up', 'a test refuses'))
+    }));
+    press('[data-start-details-yes]');
+    await settled();
+    refusing.mockRestore();
+    /* RED WHEN: a person is let think that their details were started afresh when nothing was. */
+    expect(document.querySelector('[data-details-not-started]')?.textContent).toContain('were not started afresh');
+    expect(await rowKept(first.id, WalletKinds.profile)).toBe('damaged');
+    expect(document.querySelector('[data-start-details-afresh]')).not.toBeNull();
   });
 });
 

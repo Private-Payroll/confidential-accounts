@@ -1,60 +1,25 @@
+/** The browser's passkey prompts, as plain bytes in and out; `passkey/verify.ts` decides whether an answer is acceptable. */
 import { fromBase64Url, toBase64Url } from '../passkey/bytes.js';
-import { PasskeyError } from '../passkey/verify.js';
 import type { AssertionInput, RegistrationInput } from '../passkey/verify.js';
-
-/**
- * THE CEREMONY, AND AS LITTLE ELSE AS POSSIBLE.
- *
- * This is the only file in the library that calls `navigator`, and it is
- * deliberately thin: it turns a challenge into a browser prompt and turns the
- * browser's answer into plain bytes. **Every decision about whether that answer
- * is acceptable is made in `passkey/verify.ts`**, which has no browser in it
- * and is tested against recorded output from a real one.
- *
- * The reason for the split is that this file cannot be tested here — there is
- * no authenticator in a test runner — so the amount of judgement in it is kept
- * near zero. If something here has a branch, it is because the browser forced
- * one.
- *
- * NO PRF, ANYWHERE. §3. The passkey authenticates and never carries
- * key material, so nothing below asks for an extension, checks whether one is
- * supported, or behaves differently if it is not.
- */
+import { PasskeyError } from '../passkey/verify.js';
 
 export interface CreateOptions {
-  /** The domain the credential belongs to. Not the origin — no scheme, no port. */
+  /** The domain the credential belongs to. Not the origin: no scheme, no port. */
   readonly rpId: string;
   /** What the person sees in the prompt. */
   readonly rpName: string;
   /** Base64url, from the host's `ChallengeStore`. */
   readonly challenge: string;
   readonly person: {
-    /**
-     * A stable, opaque handle for this person. **Not an email and not a name**
-     * — it is stored unencrypted on the authenticator and syncs to whatever
-     * account backs it up.
-     */
+    /** An opaque handle, never an email or a name: the authenticator stores it unencrypted, and may copy it to a cloud. */
     readonly id: string;
     /** Shown in the account picker. An email is normal here. */
     readonly name: string;
     readonly displayName: string;
   };
   /**
-   * EVERY CREDENTIAL THIS PERSON ALREADY HAS. Required, not optional.
-   *
-   * A discoverable credential is keyed by (rpId, user.id), so an authenticator
-   * asked for a second one under the same handle **destroys the first**.
-   * `excludeCredentials` is what turns that into a refusal instead. It is not
-   * about what the browser offers.
-   *
-   * The failure it prevents is the bad kind: the ceremony succeeds, the old
-   * credential is already gone from the authenticator, and any failure between
-   * there and saving the new one — an expired challenge while somebody hunts
-   * for their fingerprint, a dropped connection — leaves them with no passkey
-   * at all, on an account that §7.7 allows to hold money.
-   *
-   * Pass an empty array only when the person genuinely has none. Get the list
-   * from `PasskeyStore.forPerson` rather than remembering it.
+   * Every credential this person has under the same handle, or none: an authenticator asked for a second one under a handle
+   * destroys the first, and only this list has it refuse instead.
    */
   readonly existing: readonly string[];
   /** Milliseconds before the browser gives up. Default 120000. */
@@ -67,6 +32,8 @@ export interface GetOptions {
   readonly challenge: string;
   /** Leave empty to let the browser show every passkey it has for this site. */
   readonly allow?: readonly string[];
+  /** The ways each of them was saved with, by its id: the browser then does not offer a phone for one on this machine. */
+  readonly transports?: Readonly<Record<string, readonly string[]>>;
   /** Milliseconds before the browser gives up. Default 120000. */
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
@@ -83,15 +50,15 @@ export function passkeysAvailable(): boolean {
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 
-/**
- * The browser throws `DOMException`s whose names mean several things at once.
- * Translating them here is the one piece of judgement this file is allowed,
- * because a person reading "InvalidStateError" learns nothing and the thing it
- * actually means — *you already have a passkey on this device* — is something
- * they can act on.
- */
-function translate(e: unknown, what: 'create' | 'get'): PasskeyError {
-  const name = (e as { name?: string })?.name ?? '';
+const textIn = (thrown: unknown, field: 'name' | 'message'): string => {
+  if (typeof thrown !== 'object' || thrown === null) return '';
+  const value: unknown = Reflect.get(thrown, field);
+  return typeof value === 'string' ? value : '';
+};
+
+/** The browser's refusal as one a person can act on: the names it throws each mean several things. */
+function translate(thrown: unknown, what: 'create' | 'get'): PasskeyError {
+  const name = textIn(thrown, 'name');
   if (name === 'InvalidStateError') {
     return new PasskeyError('already-registered', 'there is already a passkey for this account on this device.');
   }
@@ -99,42 +66,63 @@ function translate(e: unknown, what: 'create' | 'get'): PasskeyError {
     return new PasskeyError(
       'cancelled',
       what === 'create'
-        ? 'the passkey was not created — it was cancelled, or it timed out.'
-        : 'the sign-in was not completed — it was cancelled, timed out, or no ' + 'matching passkey was offered.'
+        ? 'the passkey was not created: it was cancelled, or it timed out.'
+        : 'the sign-in was not completed: it was cancelled, timed out, or no matching passkey was offered.'
     );
   }
-  if (name === 'NotSupportedError' || name === 'SecurityError' || name === 'AbortError') {
-    return new PasskeyError('malformed', `${name}: ${(e as Error).message}`);
-  }
-  return new PasskeyError('malformed', `${name || 'the browser'}: ${(e as Error)?.message ?? e}`);
+  return new PasskeyError('malformed', `${name || 'the browser'}: ${textIn(thrown, 'message') || String(thrown)}`);
 }
 
-const descriptors = (ids: readonly string[] | undefined): PublicKeyCredentialDescriptor[] | undefined =>
-  ids?.length ? ids.map((id) => ({ type: 'public-key' as const, id: fromBase64Url(id) as BufferSource })) : undefined;
+/* Read by what an answer holds and never by its class: a password manager that stands in for the browser may answer a plain object. */
+const answers = (credential: Credential | null, field: string): boolean =>
+  credential !== null &&
+  'response' in credential &&
+  typeof credential.response === 'object' &&
+  credential.response !== null &&
+  field in credential.response;
+type Answered<R> = PublicKeyCredential & { readonly response: R };
+const isRegistration = (made: Credential | null): made is Answered<AuthenticatorAttestationResponse> =>
+  answers(made, 'getPublicKey');
+const isAssertion = (used: Credential | null): used is Answered<AuthenticatorAssertionResponse> =>
+  answers(used, 'signature');
+
+const bytesOf = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(fromBase64Url(text));
+
+const TRANSPORTS: ReadonlySet<string> = new Set<AuthenticatorTransport>(['ble', 'hybrid', 'internal', 'nfc', 'usb']);
+const isTransport = (way: string): way is AuthenticatorTransport => TRANSPORTS.has(way);
+
+/** The credentials to offer. Ways that are not all known here are left out, since the one missing may be the only one that works. */
+const descriptors = (
+  ids: readonly string[] | undefined,
+  transports: GetOptions['transports'] = {}
+): PublicKeyCredentialDescriptor[] | undefined =>
+  ids?.length
+    ? ids.map((id) => {
+        const ways = [...(transports[id] ?? [])];
+        const known = ways.length > 0 && ways.every(isTransport);
+        return { type: 'public-key', id: bytesOf(id), ...(known ? { transports: ways } : {}) };
+      })
+    : undefined;
 
 /**
- * Make a passkey.
+ * Makes a passkey. No proof of the authenticator's make is asked for, since nothing here depends on it.
  *
- * `attestation` is deliberately `'none'`: we never ask an authenticator to
- * prove its make and model, because no decision here depends on the answer and
- * asking means parsing CBOR from an untrusted source to learn something we
- * would not act on.
+ * @throws PasskeyError `cancelled`, `already-registered`, or `malformed` for anything else the browser says.
  */
 export async function createPasskey(options: CreateOptions): Promise<RegistrationInput> {
   const personHandle = new TextEncoder().encode(options.person.id);
-  let credential: PublicKeyCredential | null;
+  let credential: Credential | null;
   try {
-    credential = (await navigator.credentials.create({
+    credential = await navigator.credentials.create({
       publicKey: {
-        challenge: fromBase64Url(options.challenge) as BufferSource,
+        challenge: bytesOf(options.challenge),
         rp: { id: options.rpId, name: options.rpName },
         user: {
-          id: personHandle as BufferSource,
+          id: personHandle,
           name: options.person.name,
           displayName: options.person.displayName
         },
-        /* ES256 first because every platform authenticator does it; the other two
-         * are here so a hardware key that cannot do P-256 still works. */
+        /* ES256 first, which every platform authenticator does; the others are for a hardware key that cannot do P-256. */
         pubKeyCredParams: [
           { type: 'public-key', alg: -7 },
           { type: 'public-key', alg: -8 },
@@ -145,20 +133,18 @@ export async function createPasskey(options: CreateOptions): Promise<Registratio
           residentKey: 'required',
           requireResidentKey: true
         },
-        excludeCredentials: descriptors(options.existing),
+        excludeCredentials: descriptors(options.existing) ?? [],
         attestation: 'none',
         timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS
       },
       ...(options.signal ? { signal: options.signal } : {})
-    })) as PublicKeyCredential | null;
-  } catch (e) {
-    throw translate(e, 'create');
+    });
+  } catch (thrown) {
+    throw translate(thrown, 'create');
   }
 
-  if (!credential) {
-    throw new PasskeyError('malformed', 'the browser returned no credential.');
-  }
-  const response = credential.response as AuthenticatorAttestationResponse;
+  if (!isRegistration(credential)) throw new PasskeyError('malformed', 'the browser returned no credential.');
+  const { response } = credential;
   const spki = response.getPublicKey();
 
   return {
@@ -172,37 +158,37 @@ export async function createPasskey(options: CreateOptions): Promise<Registratio
   };
 }
 
-/** Use a passkey. */
+/**
+ * Asks for a passkey, and answers what it signed.
+ *
+ * @throws PasskeyError `cancelled`, or `malformed` for anything else the browser says.
+ */
 export async function usePasskey(options: GetOptions): Promise<AssertionInput> {
-  let credential: PublicKeyCredential | null;
+  const allowed = descriptors(options.allow, options.transports);
+  let credential: Credential | null;
   try {
-    credential = (await navigator.credentials.get({
+    credential = await navigator.credentials.get({
       publicKey: {
-        challenge: fromBase64Url(options.challenge) as BufferSource,
+        challenge: bytesOf(options.challenge),
         rpId: options.rpId,
-        allowCredentials: descriptors(options.allow),
+        ...(allowed === undefined ? {} : { allowCredentials: allowed }),
         userVerification: 'required',
         timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS
       },
       ...(options.signal ? { signal: options.signal } : {})
-    })) as PublicKeyCredential | null;
-  } catch (e) {
-    throw translate(e, 'get');
+    });
+  } catch (thrown) {
+    throw translate(thrown, 'get');
   }
 
-  if (!credential) {
-    throw new PasskeyError('malformed', 'the browser returned no assertion.');
-  }
-  const response = credential.response as AuthenticatorAssertionResponse;
+  if (!isAssertion(credential)) throw new PasskeyError('malformed', 'the browser returned no assertion.');
+  const { response } = credential;
 
   return {
     credentialId: credential.id,
     clientDataJSON: new Uint8Array(response.clientDataJSON),
     authenticatorData: new Uint8Array(response.authenticatorData),
     signature: new Uint8Array(response.signature),
-    /* WHOSE IT IS. Dropped by the first version of this file. */
     userHandle: response.userHandle ? toBase64Url(new Uint8Array(response.userHandle)) : null
   };
 }
-
-export { fromBase64Url, toBase64Url };

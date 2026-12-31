@@ -2,7 +2,7 @@
  * The component kit the applications are built from. An amount reaches a screen only through `Amount`, `Balance`, or
  * `AmountFigureOnly` beside `AmountState`; the formatter behind them is not re-exported.
  */
-export { Alert, AlertAction, AlertDescription, AlertTitle } from './components/alert.js';
+export { Alert, AlertDescription, AlertTitle } from './components/alert.js';
 export { Amount, AmountFigureOnly, AmountLoading, type AmountProps } from './components/amount.js';
 export { Avatar, AvatarFallback, AvatarImage } from './components/avatar.js';
 export { Badge } from './components/badge.js';

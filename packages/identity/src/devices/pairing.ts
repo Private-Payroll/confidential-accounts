@@ -2,77 +2,14 @@ import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { x25519 } from '@noble/curves/ed25519.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { fromBase64Url, sameBytes, toBase64Url } from '../passkey/bytes.js';
-import { SECRET_BYTES } from '../keys/derivation.js';
+
 import type { Secret } from '../keys/derivation.js';
+import { SECRET_BYTES } from '../keys/derivation.js';
+import { fromBase64Url, sameBytes, toBase64Url } from '../passkey/bytes.js';
 
 /**
- * GETTING KEYS ONTO A NEW MACHINE BY SCANNING A CODE. §1, §4 step 6.
- *
- * The passkey syncs, so it gets somebody **in** on a new device. It carries no
- * key material by design (§3), so their **keys** still have to arrive, and this
- * is the short way: the new device shows a code, a device that already has the
- * keys scans it, both screens show the same two digits, the person confirms,
- * and the keys cross. Once per device, not once per sign-in.
- *
- * THE FIRST VERSION OF THIS FILE WAS BROKEN AND THE BREAK WAS TOTAL.
- *
- *   It computed the two digits from the sealer's ephemeral key and the scanned
- *   code, with no commitment anywhere. So a relay swapped in its own code, took
- *   the whole secret, then **ground its own ephemeral keypair until the digits
- *   matched the ones it had just watched the other screen display.** 245 tries
- *   — a COUNT, measured. How long those tries took has never been measured in
- *   this repository, so no figure is given here: what matters is that 245 is a
- *   number a laptop reaches without anybody waiting for it. Both screens then
- *   agreed, the person confirmed, and the attack looked exactly like a
- *   successful pairing.
- *
- *   Two digits is one chance in a hundred only against somebody who must fix
- *   their contribution BEFORE learning the target. Without a commitment it is
- *   one in one, and adding digits does not help — four digits is ten thousand
- *   tries, which is the same kind of nothing as 245.
- *
- * SO THE PROTOCOL COMMITS FIRST, and it is four short steps:
- *
- *   1. NEW  shows a code carrying its public key.
- *   2. OLD  scans it, makes an ephemeral key, and sends a COMMITMENT to it —
- *           a hash, revealing nothing.
- *   3. NEW  checks it has not seen that commitment before and answers with a
- *           fresh random NONCE.
- *   4. OLD  reveals its ephemeral key. The digits are a hash of the code key,
- *           the revealed key AND the nonce — so the old device could not have
- *           chosen them, because the nonce did not exist when it committed, and
- *           the new device verifies the commitment before believing any of it.
- *
- * **AND THE OLD DEVICE ONLY ANSWERS ONCE.** Found when the fix above was
- * re-audited. Committing to the key bound one of the two contributions and left
- * the other free: the relay sent a throwaway nonce to learn the ephemeral key,
- * ran the honest side to see what number the other screen would show, then
- * **ground a second nonce** until the old device displayed the same one.
- * Seventy-one tries. The commitment moved the grind; it did not end it.
- *
- * The asymmetry was the tell — the new device already refused a second
- * commitment, *"rather than letting a second device join a conversation already
- * in progress"*, and **the side holding the money refused nothing.** So a
- * pending offer is now one-use and carries its own deadline, and the reveal is
- * the step that spends it.
- *
- * Only now do both screens show a number, and **only after the person confirms
- * is anything sealed.** That is the second half of it: the earlier version
- * sealed the secret before the comparison, so a mismatch was a notification
- * rather than a gate — by the time the person could say stop, the secret had
- * already been produced in a form the attacker could open.
- *
- * WHAT EACH DEFENCE ACTUALLY COVERS:
- *
- *   photographing the code   an offer they cannot open: the code's secret key
- *                            never leaves the new device
- *   swapping the code        the digits differ, and cannot be ground to match
- *   replaying anything       a request is one-use, and a code carries a life
- *                            the scanning device will not exceed
- *
- * NONE OF THE CRYPTOGRAPHY IS OURS: X25519, HKDF-SHA256, XChaCha20-Poly1305,
- * SHA-256, all `@noble`.
+ * Brings a wallet's keys to a new device by codes. The old one commits to its key before the new one chooses a
+ * nonce, so nobody in between can make the numbers match; nothing is sealed until they are compared.
  */
 
 const VERSION = 1;
@@ -102,12 +39,7 @@ export class PairingError extends Error {
   }
 }
 
-/**
- * Held privately by the NEW device. Never shown, never sent.
- *
- * It is a value rather than a handle so a host can keep it, but the secret key
- * inside it is the whole point of the scheme — it must not leave the machine.
- */
+/** What the new device keeps to itself. The secret key inside never leaves it. */
 export interface PairingRequest {
   readonly secretKey: Uint8Array;
   /** The string that becomes a QR code. Safe to display. */
@@ -121,21 +53,12 @@ export interface PairingRequest {
   readonly used: boolean;
 }
 
+const info = (ephemeralPublic: Uint8Array, devicePublic: Uint8Array): Uint8Array =>
+  joined(`midnight-identity/pairing/v${VERSION}/`, ephemeralPublic, devicePublic);
+
 /**
- * Held privately by the OLD device between committing and revealing.
- *
- * **It answers exactly one nonce and it expires.** Revealing is what
- * spends it, and sealing refuses until it has been spent — so the order is
- * enforced rather than conventional, on the side that is holding the account.
- *
- * IT IS A CLASS WITH A MUTABLE FLAG, AND THAT IS THE POINT. Everything else in
- * this library is a frozen value that returns a new one, which is right for
- * things a host stores — but "one use" expressed that way is enforced by the
- * caller remembering to keep the new copy and throw the old one away. **A rule
- * a caller can decline to follow is not a rule.** This one is spent in place.
- *
- * It must never be serialised: it holds the ephemeral secret, and it is alive
- * for about as long as somebody takes to read two digits off a screen.
+ * What the old device keeps to itself between committing and revealing. It answers one nonce, once, spent in
+ * place so no caller can use an old copy. It is never written down: it holds a secret key.
  */
 export class PendingOffer {
   readonly ephemeralSecret: Uint8Array;
@@ -175,7 +98,7 @@ export class PendingOffer {
       throw new PairingError(
         'already-used',
         'this device has already shown a number for this pairing. Start again rather ' +
-          'than answering twice — being asked twice is what somebody in the middle ' +
+          'than answering twice: being asked twice is what somebody in the middle ' +
           'has to do.'
       );
     }
@@ -189,17 +112,8 @@ export interface Commitment {
 }
 
 /**
- * Step four: what travels, and what goes on the screen — **and they are not the
- * same thing.**
- *
- * `ephemeralPublic` is sent. `digits` is displayed and **never transmitted**,
- * which is the entire idea: two devices compute the number independently and a
- * person compares them. A number that arrived over the wire would be a number
- * whoever controls the wire chose.
- *
- * An earlier version put `digits` in the message and had the receiving side
- * check it. That was worse in both directions — it invited a relay to omit the
- * field, and it made the honest caller carry a value it should never have had.
+ * What the old device reveals, and the number it shows. The number is never sent: each device works it out, and a
+ * person compares the two.
  */
 export interface Reveal {
   /** Sent to the other device. */
@@ -243,16 +157,12 @@ export function beginOffer(
   if (now >= scanned.expiresAt) {
     throw new PairingError(
       'expired',
-      'that code has expired. Ask the new device for a fresh one — they last a few ' +
+      'that code has expired. Ask the new device for a fresh one: they last a few ' +
         'minutes on purpose, so a photograph taken earlier is worth nothing.'
     );
   }
-  /*
-   * THE LIFE OF A CODE IS BOUNDED BY THE DEVICE THAT SCANS IT, not by the
-   * device that wrote it. The expiry is a number inside the code, set by the
-   * side there is no reason to trust: without this, a code claiming a hundred
-   * years is accepted, and still accepted a decade later.
-   */
+  /* How long a code lasts is held by the device that scans it: the time inside was written by the side there is no
+   * reason to trust. */
   if (scanned.expiresAt - now > PAIRING_TTL_MS) {
     throw new PairingError(
       'lives-too-long',
@@ -261,15 +171,8 @@ export function beginOffer(
     );
   }
 
-  /*
-   * A FRESH KEYPAIR, FROM THE SYSTEM'S RANDOMNESS, AND NOTHING ELSE.
-   *
-   * Deriving it from anything the other side supplies — the scanned code, for
-   * instance — would be invisible in every test and would mean **anybody who
-   * photographs the code and captures the sealed blob opens it**, because
-   * X25519 opens for either private key. The half that never leaves the new
-   * device is only half the confidentiality; this is the other half.
-   */
+  /* A fresh random key, made from nothing the other side sent: otherwise whoever photographed the code could open
+   * what is sealed. */
   const ephemeral = x25519.keygen();
   const commitment = toBase64Url(sha256(joined(`midnight-identity/pairing-commit/v${VERSION}/`, ephemeral.publicKey)));
 
@@ -303,12 +206,7 @@ export function answerCommitment(
   if (!message?.commitment) {
     throw new PairingError('not-an-offer', 'that is not a commitment.');
   }
-  /*
-   * FRESH RANDOMNESS, AND ITS UNPREDICTABILITY IS THE WHOLE DEFENCE. A constant
-   * here — or a short one — hands the other side back the grind this file was
-   * written about, and no test that only checks "the digits move when the nonce
-   * moves" would notice. `pairing.test.ts` asks whether it is a surprise.
-   */
+  /* Random, and it must be: a nonce that could be guessed lets the other side work towards a number. */
   const nonce = toBase64Url(crypto.getRandomValues(new Uint8Array(SAS_NONCE_BYTES)));
   return {
     request: Object.freeze({ ...request, commitment: message.commitment, nonce }),
@@ -328,11 +226,7 @@ export function revealAndShow(pending: PendingOffer, nonce: string, now: number)
       `the other device answered with ${nonce ? 'too little' : 'nothing'} to fix the ` + 'number by. Start again.'
     );
   }
-  /*
-   * ONE ANSWER, EVER, AND IT IS SPENT IN PLACE. A second reveal with a
-   * different nonce is the whole attack: it lets the other side keep asking
-   * until the number on this screen matches one it has arranged elsewhere.
-   */
+  /* One answer, ever: a second nonce would let the other side ask until the numbers match. */
   pending.answerOnce(nonce);
   return Object.freeze({
     ephemeralPublic: toBase64Url(pending.ephemeralPublic),
@@ -343,11 +237,8 @@ export function revealAndShow(pending: PendingOffer, nonce: string, now: number)
 /* ---------- step 5, on the NEW device: check, then show the same number ---------- */
 
 /**
- * What the new device puts on its screen.
- *
- * It verifies the commitment first: the old device is only allowed the
- * ephemeral key it named before the nonce existed, which is what makes the two
- * digits unguessable rather than merely unlikely.
+ * The number the new device shows, once the key revealed is the one committed to.
+ * @throws PairingError
  */
 export function checkAndShow(request: PairingRequest, revealedKey: string, now: number): string {
   alive(request, now);
@@ -372,24 +263,14 @@ export function checkAndShow(request: PairingRequest, revealedKey: string, now: 
 /* ---------- step 6, on the OLD device: only now, after the person confirms ---------- */
 
 /**
- * Seal the secret.
- *
- * **Called after the person has compared the numbers, never before.** The
- * earlier version sealed at step two, so by the time somebody could say stop,
- * the secret had already been produced in a form the other side could open.
- * The digits need only the public keys and the nonce, so nothing is lost by
- * waiting.
+ * Seals the secret for the new device. Called only once the person has compared the numbers.
+ * @throws PairingError
  */
 export function sealKeys(pending: PendingOffer, secret: Secret, now: number): SealedKeys {
   if (now >= pending.expiresAt) {
     throw new PairingError('expired', 'this pairing has expired. Start it again.');
   }
-  /*
-   * NOTHING IS SEALED BEFORE A NUMBER HAS BEEN SHOWN. Without this the ordering
-   * is a convention rather than a rule, and `sealKeys` succeeds the instant the
-   * code is scanned — which is that second half arriving again through the
-   * back door.
-   */
+  /* Nothing is sealed before a number was shown. */
   if (pending.answeredNonce === null) {
     throw new PairingError(
       'out-of-order',
@@ -423,11 +304,8 @@ export function acceptKeys(
   confirmedDigits: string,
   now: number
 ): { readonly secret: Secret; readonly request: PairingRequest } {
-  /*
-   * `confirmedDigits` is what the person read off the OTHER screen and agreed
-   * to. It is the only place a number crosses between the two devices, and it
-   * crosses through a human — which is the whole design.
-   */
+  /* `confirmedDigits` is what the person read off the other screen: the number passes between the devices through
+   * them alone. */
   const digits = checkAndShow(request, revealedKey, now);
   if (digits !== (confirmedDigits ?? '').trim()) {
     throw new PairingError(
@@ -462,17 +340,8 @@ export function acceptKeys(
 }
 
 /**
- * THE NUMBER BOTH SCREENS SHOW.
- *
- * Two digits from a hash of both public keys **and the nonce the new device
- * chose after the old one had committed**. That last part is what stops it
- * being ground: whoever wants a particular number has to choose their key
- * before the nonce exists.
- *
- * Two digits is then a genuine one-in-a-hundred for somebody in the middle, and
- * that is a deliberate trade — the attack needs them present at that exact
- * moment, the person is looking at both screens, and a longer number is one
- * people stop reading. §1 calls it "match a two-digit number".
+ * The number both screens show: two digits of a hash of both public keys and the nonce, chosen after the old
+ * device committed. Somebody in between has one chance in a hundred.
  */
 export function digitsFor(a: Uint8Array, b: Uint8Array, nonce: string): string {
   const label = new TextEncoder().encode(`midnight-identity/pairing-digits/v${VERSION}/`);
@@ -483,7 +352,7 @@ export function digitsFor(a: Uint8Array, b: Uint8Array, nonce: string): string {
   material.set(b, label.length + a.length);
   material.set(salt, label.length + a.length + b.length);
   const digest = sha256(material);
-  return String((((digest[0] as number) << 8) | (digest[1] as number)) % 100).padStart(2, '0');
+  return String(new DataView(digest.buffer, digest.byteOffset).getUint16(0, false) % 100).padStart(2, '0');
 }
 
 /* ---------- plumbing ---------- */
@@ -492,7 +361,7 @@ function alive(request: PairingRequest, now: number): void {
   if (request.used) {
     throw new PairingError(
       'already-used',
-      'this pairing has already handed over the keys once. Start another one — ' +
+      'this pairing has already handed over the keys once. Start another one: ' +
         'a code that works twice is a code worth stealing.'
     );
   }
@@ -505,7 +374,7 @@ function readBytes(value: string | undefined, what: string): Uint8Array {
   try {
     return fromBase64Url((value ?? '').trim());
   } catch (e) {
-    throw new PairingError('not-an-offer', `${what} is not readable: ${(e as Error).message}`);
+    throw new PairingError('not-an-offer', `${what} is not readable: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
@@ -529,9 +398,6 @@ function joined(label: string, ...parts: readonly Uint8Array[]): Uint8Array {
   }
   return out;
 }
-
-const info = (ephemeralPublic: Uint8Array, devicePublic: Uint8Array): Uint8Array =>
-  joined(`midnight-identity/pairing/v${VERSION}/`, ephemeralPublic, devicePublic);
 
 function encodeCode(code: Code): string {
   const out = new Uint8Array(1 + KEY_BYTES + 8);

@@ -26,10 +26,15 @@ export interface PartRead {
   readonly again: boolean;
 }
 
-/** What one account's private part held when it was last saved. */
+/** What one part of an account held when it was last saved. */
 export interface SavedFigure {
   readonly balances: PartRead['balances'];
   readonly asOf: number;
+}
+/** What the two kinds of money of an account were last saved with; null for one that was never read to its end. */
+export interface SavedFigures {
+  readonly shielded: SavedFigure | null;
+  readonly unshielded: SavedFigure | null;
 }
 
 /** What can be asked of the worker, what it says while it answers, and its answer. */
@@ -40,12 +45,12 @@ export interface WalletAsks {
     readonly news: PartRead;
     readonly answer: null;
   };
-  /** What an account's private part was last saved with, read from this browser alone; null when nothing is saved. It is
+  /** What an account was last saved with, read from this browser alone; null when nothing is saved. It is
    * asked with public keys, so that no money key of an account that is only listed reaches the worker. */
   readonly saved: {
     readonly ask: { readonly account: number; readonly keys: PublicKeys };
     readonly news: never;
-    readonly answer: SavedFigure | null;
+    readonly answer: SavedFigures | null;
   };
   /** One payment, from its coins to its answer. `pretend` makes it on a pretend chain, one for each name. */
   readonly send: {

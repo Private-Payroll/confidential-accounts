@@ -105,10 +105,10 @@ function unlockNotPerWallet(): ReactNode {
       <p className="m-0 text-sm text-muted-foreground" data-not-per-wallet>
         This is one key, for this company and no other: no other company can be opened with it, and no other key of
         yours opens theirs. It is the same key on every device you sign in on, the same key again if you ever have to
-        rebuild this wallet from your recovery pieces, and — this is the part that matters — the same key if you one day
-        open these records somewhere that is not this website at all. That last one is what stops these records being
-        ours rather than yours. It is made from this wallet, though: another wallet held in this browser gives a
-        different key for the same company.
+        bring this wallet back with your 24 words or your recovery pieces, and (this is the part that matters) the same
+        key if you one day open these records somewhere that is not this website at all. That last one is what stops
+        these records being ours rather than yours. It is made from this wallet, though: another wallet held in this
+        browser gives a different key for the same company.
       </p>
     </Section>
   );

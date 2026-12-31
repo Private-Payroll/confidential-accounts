@@ -9,9 +9,11 @@ import { Button, Section, useText } from 'vaults-ui';
 
 import { displayNameOf, MAIN_ACCOUNT, WALLET_ACCOUNTS } from '../accounts/subwallets.js';
 import { accountNamesOf, walletNameOf } from '../accounts/wallet-names.js';
+import { bringsMoney } from '../components/before-money.js';
 import { StatusAlert } from '../components/status.js';
 import { useSession } from '../session.js';
 import { paysCoins } from './approve-slot.js';
+import { JustMadeHere } from './just-made-here.js';
 import type { PaysFrom } from './paying-pick.js';
 import { keepPayingPick, OFFERED, paysFrom } from './paying-pick.js';
 
@@ -108,8 +110,8 @@ export function PaysFromRefused({
   );
 }
 
-/** An ask that pays runs only from an account picked for it, before the passkey or here. The account offered to the
- * site is used only once this wallet's record is read. */
+/** An ask that pays runs only from an account picked for it, before the passkey or here, and only once this wallet's
+ * record is read. */
 export function PaysWhenPicked(props: PaysWhenPickedProps): ReactNode {
   /* Each ask, in each wallet, is judged afresh: a pick kept for one ask never carries into the next. */
   return <PaysWhenPickedFor key={`${props.request.nonce}:${props.thisWallet}`} {...props} />;
@@ -137,9 +139,15 @@ function PaysWhenPickedFor({
   const [pays, setPays] = useState<PaysFrom>(() => paysFrom(request, thisWallet));
   const [pickedHere, setPickedHere] = useState(false);
   if (pays.of === 'another-wallet') return <PaysFromRefused why="another-wallet" onDecline={onDecline} />;
-  /* The account offered to the site is read from this wallet's record, so nothing runs or is offered before it is. */
-  const waitsForOffered = offered === null && (pays.of === 'picked' ? pays.account === OFFERED : !paysCoins(request));
-  if (waitsForOffered)
+  /* Which account the site is offered, and which sites have an account's address, are in this wallet's record, so
+   * nothing runs before it is read. */
+  if (offered === null && pays.of === 'picked' && pays.account !== OFFERED)
+    return (
+      <p className="m-0 text-sm text-muted-foreground" data-reading-record>
+        {t('ask.pays.reading-record')}
+      </p>
+    );
+  if (offered === null && (pays.of === 'picked' || !paysCoins(request)))
     return (
       <p className="m-0 text-sm text-muted-foreground" data-reading-offered>
         {t('ask.pays.reading-offered')}
@@ -177,32 +185,35 @@ function PickInOpenWallet({
   const [account, setAccount] = useState<number>(first);
   const names = accountNamesOf(walletIdOf(secret));
   return (
-    <Section
-      list={false}
-      box={false}
-      aria-label={t('ask.pays.choose')}
-      title={t('ask.pays.choose')}
-      description={t(paidWords(request, 'ask.pays.choose-open'))}
-    >
-      <ul className="plain" data-accounts-in-open-wallet>
-        <AccountChoices
-          names={names}
-          group="paying-account-open"
-          picked={(each) => account === each}
-          disabled={false}
-          onPick={setAccount}
-          marked={(each) => ({ 'data-pays-from-open': String(each) })}
-        />
-      </ul>
-      <div className="flex flex-wrap gap-2" data-ask-actions>
-        <Button size="lg" type="button" variant="default" onClick={() => onPick(account)} data-pay-from-open>
-          {t('ask.pays.use')}
-        </Button>
-        <Button size="lg" type="button" variant="ghost" onClick={onDecline} data-decline>
-          {t('ask.decline')}
-        </Button>
-      </div>
-    </Section>
+    <>
+      {bringsMoney(request) && <JustMadeHere />}
+      <Section
+        list={false}
+        box={false}
+        aria-label={t('ask.pays.choose')}
+        title={t('ask.pays.choose')}
+        description={t(paidWords(request, 'ask.pays.choose-open'))}
+      >
+        <ul className="plain" data-accounts-in-open-wallet>
+          <AccountChoices
+            names={names}
+            group="paying-account-open"
+            picked={(each) => account === each}
+            disabled={false}
+            onPick={setAccount}
+            marked={(each) => ({ 'data-pays-from-open': String(each) })}
+          />
+        </ul>
+        <div className="flex flex-wrap gap-2" data-ask-actions>
+          <Button size="lg" type="button" variant="default" onClick={() => onPick(account)} data-pay-from-open>
+            {t('ask.pays.use')}
+          </Button>
+          <Button size="lg" type="button" variant="ghost" onClick={onDecline} data-decline>
+            {t('ask.decline')}
+          </Button>
+        </div>
+      </Section>
+    </>
   );
 }
 
@@ -227,21 +238,54 @@ export function AccountChoices({
   return (
     <>
       {WALLET_ACCOUNTS.map((each) => (
-        <li key={each}>
-          <label className="flex items-baseline gap-2">
-            <input
-              type="radio"
-              name={group}
-              value={valueFor(each)}
-              checked={picked(each)}
-              disabled={disabled}
-              onChange={() => onPick(each)}
-              {...marked(each)}
-            />
-            <span>{displayNameOf(each, names)}</span>
-          </label>
-        </li>
+        <AccountChoice
+          key={each}
+          group={group}
+          value={valueFor(each)}
+          picked={picked(each)}
+          disabled={disabled}
+          onPick={() => onPick(each)}
+          marked={marked(each)}
+        >
+          {displayNameOf(each, names)}
+        </AccountChoice>
       ))}
     </>
+  );
+}
+
+/** One account to pick, by the words it is named with. */
+export function AccountChoice({
+  group,
+  value,
+  picked,
+  disabled,
+  onPick,
+  marked,
+  children
+}: {
+  readonly group: string;
+  readonly value: string;
+  readonly picked: boolean;
+  readonly disabled: boolean;
+  readonly onPick: () => void;
+  readonly marked: Readonly<Record<string, string>>;
+  readonly children: string;
+}): ReactNode {
+  return (
+    <li>
+      <label className="flex items-baseline gap-2">
+        <input
+          type="radio"
+          name={group}
+          value={value}
+          checked={picked}
+          disabled={disabled}
+          onChange={onPick}
+          {...marked}
+        />
+        <span>{children}</span>
+      </label>
+    </li>
   );
 }

@@ -438,8 +438,8 @@ describe('zero and “I do not know” are different sentences', () => {
     shielded.emit({ name: 'synced', night: 1_000_000n, asOf: Date.now(), others: {} });
     expect(bigBalanceOf(container, 'shielded')).toContain('1');
     /* And the lines say which is which, on the card itself. */
-    expect(screen.getByText(/Unshielded NIGHT — ordinary transfers, the faucet/)).toBeTruthy();
-    expect(screen.getByText(/Shielded — private payments/)).toBeTruthy();
+    expect(screen.getByText(/Unshielded NIGHT: ordinary transfers, the faucet/)).toBeTruthy();
+    expect(screen.getByText(/Shielded: private payments/)).toBeTruthy();
   });
 
   it('the DUST line renders in its OWN unit, and its zero says what it is', () => {
@@ -533,12 +533,10 @@ function homeOver(saved: Readonly<Record<number, { night: bigint; asOf?: number;
     const figure = saved[account];
     return figure === undefined
       ? null
-      : ({
-          name: 'synced',
-          night: figure.night,
-          asOf: figure.asOf ?? Date.now(),
-          others: figure.others ?? {}
-        } as const);
+      : {
+          shielded: { night: figure.night, asOf: figure.asOf ?? Date.now(), others: figure.others ?? {} },
+          unshielded: null
+        };
   };
   return render(
     <SavedFigureContext.Provider value={savedFigure}>
@@ -581,8 +579,8 @@ describe('every wallet, honestly — decided, and the invisible-money answer', (
   it('a wallet with a saved figure shows its last number WITH ITS AGE, not as a fresh fact', async () => {
     homeOver({ 3: { night: 2_500_000n, asOf: new Date(2026, 7, 18, 9, 30).getTime() } });
     await waitFor(() => expect(screen.getByText(/2\.5 tNIGHT/)).toBeTruthy());
-    /* A locale may write the date either way round, so its parts are checked. The row says that it is the shielded side only. */
-    const row = screen.getByText(/2\.5 tNIGHT shielded ·/);
+    /* A locale may write the date either way round, so its parts are checked. */
+    const row = screen.getByText(/2\.5 tNIGHT, private ·/);
     expect(row.textContent).toContain('Aug');
     expect(row.textContent).toMatch(/9:30/);
   });
@@ -596,9 +594,11 @@ describe('every wallet, honestly — decided, and the invisible-money answer', (
       tell({ name: 'synced', night: BigInt(account) * 1_000_000n, asOf: Date.now(), others: {} });
       return () => undefined;
     };
-    /* The sweep reads the SHIELDED side (and says so on the card) — wiring
-     * it through the unshielded engine here would fail the calls assertion. */
-    renderHome(newSecret(), { shielded: auto });
+    const nothing: BalanceEngine = (_identity, _account, tell) => {
+      tell({ name: 'synced', night: 0n, asOf: Date.now(), others: {} });
+      return () => undefined;
+    };
+    renderHome(newSecret(), { shielded: nothing, unshielded: auto });
     openEveryWallet();
     revealEverySlot();
     await waitFor(() => expect(document.querySelectorAll('[data-wallet-balance-row]')).toHaveLength(11));
@@ -609,15 +609,13 @@ describe('every wallet, honestly — decided, and the invisible-money answer', (
     /* Subwallet 10's own number. The preview behind the dialog lists it too, so only the dialog is read. */
     const swept = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(within(swept).getByText(/10 tNIGHT/)).toBeTruthy();
-    /* And the card admits the sweep's limit out loud rather than implying
-     * the rows are the whole balance. */
-    expect(screen.getByText(/read the SHIELDED balance only/)).toBeTruthy();
+    expect(screen.getByText(/for its public and its private money/)).toBeTruthy();
 
     /* RED WHEN: the preview is not told of the sweep's answers, and says it is checking for ever. */
     const preview = [...document.querySelectorAll('[data-wallet-preview-row]')];
     expect(preview.length).toBeGreaterThan(0);
     for (const row of preview) {
-      expect(row.textContent, row.getAttribute('data-account') ?? '').toMatch(/tNIGHT shielded ·/);
+      expect(row.textContent, row.getAttribute('data-account') ?? '').toMatch(/tNIGHT(, public)? ·/);
     }
   });
 
@@ -738,7 +736,11 @@ describe('every private token the wallet holds, from the SDK to the screen', () 
       );
       return () => undefined;
     };
-    renderHome(newSecret(), { shielded: auto });
+    const nothing: BalanceEngine = (_identity, _account, tell) => {
+      tell({ name: 'synced', night: 0n, asOf: Date.now(), others: {} });
+      return () => undefined;
+    };
+    renderHome(newSecret(), { shielded: auto, unshielded: nothing });
     openEveryWallet();
     revealEverySlot();
     await waitFor(() => expect(document.querySelectorAll('[data-wallet-balance-row]')).toHaveLength(11));

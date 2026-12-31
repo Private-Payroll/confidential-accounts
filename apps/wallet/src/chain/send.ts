@@ -84,7 +84,7 @@ export function parseRecipient(raw: string, network: NetworkName): Recipient {
     case 'shield-epk':
       throw new RecipientError(
         'half-an-address',
-        'this is one half of a shielded address — a single key. Paying somebody ' +
+        'this is one half of a shielded address: a single key. Paying somebody ' +
           'needs both halves in one string, the kind that starts mn_shield-addr.'
       );
     default:
@@ -162,12 +162,12 @@ export type SendStage = 'starting' | 'balancing' | 'signing' | 'proving' | 'subm
 
 /** What each stage should say while it runs. */
 export const STAGE_WORDS: Record<SendStage, string> = {
-  starting: 'Reading what this wallet holds — nothing is being sent.',
-  balancing: 'Choosing coins and computing the fee — nothing is being sent.',
-  signing: 'Authorising the coins this payment spends — nothing is being sent yet.',
+  starting: 'Reading what this wallet holds. Nothing is being sent.',
+  balancing: 'Choosing coins and computing the fee. Nothing is being sent.',
+  signing: 'Authorising the coins this payment spends. Nothing is being sent yet.',
   proving:
     'Building the proof. This can take minutes on a real chain, and the ' +
-    'clock above is this wallet’s own — the screen is working, not stuck.',
+    'clock above is this wallet’s own: the screen is working, not stuck.',
   submitting: 'Handing the transaction to the network.'
 };
 

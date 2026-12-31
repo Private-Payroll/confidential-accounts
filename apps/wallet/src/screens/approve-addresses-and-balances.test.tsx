@@ -5,6 +5,7 @@ import { identityFromWords, secretFromWords } from 'midnight-identity/keys/deriv
 import { NETWORK } from 'midnight-identity/network';
 import { readAddressesAndBalancesAnswer } from 'midnight-identity/profile/addresses-and-balances';
 import type { ChannelWindow } from 'midnight-identity/profile/channel';
+import { emptyProfile } from 'midnight-identity/profile/model';
 import { parseAsk } from 'midnight-identity/profile/request';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,6 +22,7 @@ import { act, cleanup, fireEvent, render } from '../testing/render.js';
 import { watchedOpener } from '../testing/settled-channel.js';
 import { Approve } from './approve.js';
 import { ApproveAddressesAndBalances } from './approve-addresses-and-balances.js';
+import type { Giving } from './approve-written-first.js';
 
 /* Where a wallet receives privately and what it holds, each amount marked private or public, handed over with one
  * press and never with the public address. */
@@ -62,6 +64,14 @@ const engineWeSpeakFor = () => {
     }
   };
 };
+/** Keeps every line at once, for the screen drawn by itself. */
+const giving: Giving = {
+  keepProfile: async (change) => ({ profile: change(emptyProfile(NOW)), failed: null }),
+  setProblem: () => undefined,
+  setSentAt: () => undefined,
+  setChannelState: () => undefined,
+  answerOnce: (answer) => void answer()
+};
 const settle = async () => {
   await act(async () => {
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
@@ -89,6 +99,7 @@ const draw = (consent: { ok: true } | { ok: false; says: string } = { ok: true }
         consent={consent}
         whoIsAsking={<p>asker</p>}
         whichWallet={<p>picker</p>}
+        giving={giving}
         onDecline={() => declined.push('declined')}
         now={() => NOW}
       />
@@ -259,6 +270,7 @@ describe('A PAGE ASKING WHERE A WALLET RECEIVES AND WHAT IT HOLDS', () => {
           consent={{ ok: true }}
           whoIsAsking={<p>asker</p>}
           whichWallet={<p>picker</p>}
+          giving={giving}
           onDecline={() => undefined}
           now={() => NOW + 5}
         />
@@ -364,6 +376,7 @@ describe('addresses and balances approved before the passkey', () => {
           consent={{ ok: true }}
           whoIsAsking={<p>asker</p>}
           whichWallet={<p>picker</p>}
+          giving={giving}
           onDecline={() => undefined}
           now={() => NOW}
           answerAtOnce

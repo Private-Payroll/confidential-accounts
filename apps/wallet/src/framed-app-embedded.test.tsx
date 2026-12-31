@@ -59,7 +59,7 @@ describe('a wallet inside the page it was built for', () => {
     unmount();
   });
 
-  for (const hash of ['#/settings', '#/recover', '#/home', '#/kit']) {
+  for (const hash of ['#/settings', '#/recover', '#/words', '#/home', '#/kit']) {
     it(`${hash} is refused inside the frame`, () => {
       window.location.hash = hash;
       const { unmount } = render(
@@ -74,18 +74,19 @@ describe('a wallet inside the page it was built for', () => {
   }
 });
 
-describe('and only in the phases an approval passes through', () => {
-  it('a wallet with no passkey - whose screen makes one - is refused inside the frame', async () => {
+describe('a wallet with no passkey, inside the frame', () => {
+  it('is answered for by the approval route, where nothing makes one', async () => {
     await aWalletHere({ passkeys: [] });
     window.location.hash = '#/approve';
-    const { unmount, findByText } = render(
+    const { unmount } = render(
       <SessionProvider>
         <App />
       </SessionProvider>
     );
-    await findByText(/Everything else in your wallet opens in a tab of its own/);
-    expect(document.querySelector('[data-framed-refusal]')).not.toBeNull();
-    expect(document.querySelectorAll('button')).toHaveLength(0);
+    await waitFor(() => expect(document.querySelector('[data-framed]')).not.toBeNull());
+    expect(document.querySelector('[data-framed-refusal]')).toBeNull();
+    /* RED WHEN: the application's page can have a passkey made for a wallet that is here. */
+    expect(document.body.textContent).not.toMatch(/new passkey/iu);
     unmount();
   });
 });

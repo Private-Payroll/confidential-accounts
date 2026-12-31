@@ -4,7 +4,12 @@ import { type SuperAdminChangeOnTheWire, whyNotInstallable } from 'midnight-iden
 import { toHex } from 'vaults-core/core/crypto.js';
 import { sameCommittee, sameCommitteeKey } from 'vaults-core/midnight/vault-committee.js';
 
-import { committeeWarning, type SuperAdminsSeen, superAdminsSeenHere } from './committee-here.js';
+import {
+  type CommitteeWarning,
+  committeeWarning,
+  type SuperAdminsSeen,
+  superAdminsSeenHere
+} from './committee-here.js';
 import { refusedBeforeSending } from './hand-over.js';
 import {
   PROPOSAL_FILE_FORMAT,
@@ -45,8 +50,8 @@ export interface SuperAdminChangeRaised {
   readonly seen: SuperAdminsSeen;
   /** Keys the change puts on any contract it names, read from each one's committee on the chain: each must sign it with its own key before any wallet signs an update. */
   readonly joining: readonly Key[];
-  /** Said, never refused: one key left, or every key needed (`committeeWarning`). */
-  readonly warnings: readonly string[];
+  /** Said, never refused: one key left, one of several enough, or every key needed (`committeeWarning`). */
+  readonly warnings: readonly CommitteeWarning[];
 }
 
 export interface SuperAdminChangeApproved extends SuperAdminChangeProgress {

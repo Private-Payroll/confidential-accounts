@@ -19,7 +19,7 @@ export function useStoreFollowed({ sayNow, setError, setPhase }: Hand, phase: Ph
       // Read as the store speaks: a forget can be over again before the screen is drawn.
       const standing = store.standing();
       const { phase: open, busy: running } = now.current;
-      if ((open.name === 'unlocked' || open.name === 'gone') && standing.forgotten.includes(walletIdOf(open.secret)))
+      if ('secret' in open && standing.forgotten.includes(walletIdOf(open.secret)))
         setError(sayNow.current('store.forgotten'));
       setPhase((was) => phaseAfter(was, standing, running !== null));
     };
